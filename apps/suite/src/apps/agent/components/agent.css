@@ -45,7 +45,8 @@
   min-width: 0;
   white-space: normal;
 }
-.agent-app nav a {
+/* The app wraps the whole shell, so its links stay out of the app rail and tab bar. */
+.agent-app :where(.agent-sidebar, main) nav a {
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -53,7 +54,7 @@
   border-radius: var(--radius-lg);
   text-decoration: none;
 }
-.agent-app nav a[aria-current="page"] {
+.agent-app :where(.agent-sidebar, main) nav a[aria-current="page"] {
   background: var(--primary-soft);
   color: var(--primary-soft-foreground);
 }

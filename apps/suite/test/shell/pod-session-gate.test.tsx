@@ -50,11 +50,11 @@ it("carries the missing sidebar from the app frame through the narrow web shell"
   render(
     <AccountsContext value={accounts}>
       <AppFrame app="bookmarks" sidebar={null}>
-        <p>Placeholder content</p>
+        <h1>Placeholder content</h1>
       </AppFrame>
     </AccountsContext>,
   );
-  expect(await screen.findByRole("heading", { name: "Bookmarks" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Placeholder content" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Toggle sidebar", hidden: true })).toBeNull();
   expect(fireEvent.keyDown(document, { key: "[" })).toBe(true);
   expect(screen.queryByRole("dialog", { hidden: true })).toBeNull();

@@ -25,7 +25,6 @@ import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import { parseQuickAdd } from "../lib/compose/quick-add";
 import { classifyError } from "../lib/model/errors";
 import { replaceQuery } from "../lib/route/replace-query";
-import { savedFilters } from "../lib/views/filter-query";
 import { isEditing, openAddTask } from "../state/add-focus";
 import { useLiveUpdates } from "../state/live-updates";
 import { useTasksPreferences } from "../state/preferences";
@@ -42,16 +41,6 @@ import { SortMenu } from "./sort-menu";
 import { ViewSearchField } from "./view-search";
 import { ViewToggle } from "./view-toggle";
 
-const VIEW_NAMES: Readonly<Record<string, string>> = {
-  "/tasks/inbox": "Inbox",
-  "/tasks/today": "Today",
-  "/tasks/upcoming": "Upcoming",
-  "/tasks/completed": "Completed",
-  "/tasks/issues": "Team",
-  "/tasks/archived": "Archived projects",
-  "/tasks/productivity": "Productivity",
-};
-
 function TasksChrome({ children }: { children: ReactNode }) {
   const tasks = useTasks();
   const connection = useNeedsConnection();
@@ -63,27 +52,12 @@ function TasksChrome({ children }: { children: ReactNode }) {
     projectList ||
     /^\/tasks\/(today|upcoming|completed|l\/[^/]+|filters(?:\/[^/]+)?)$/.test(pathname);
   const params = useSearchParams();
-  const label = useRouteParams<{ label: string }>("/tasks/l/[label]")?.label;
   const listRef = useRouteParams<{ ref: string }>("/tasks/p/[ref]")?.ref;
   const boardRef = useRouteParams<{ ref: string }>("/tasks/p/[ref]/board")?.ref;
   const ref = listRef ?? boardRef;
   const router = useRouter();
   const [quickAdd, setQuickAdd] = useState(false);
   const restoreFocus = useRef<HTMLElement | null>(null);
-  const title =
-    VIEW_NAMES[pathname] ??
-    savedFilters(
-      tasks.projects.find((project) => project.url === tasks.inboxUrl)?.tracker.savedViews ?? [],
-    ).find((filter) => pathname === `/tasks/filters/${filter.iri.split("#view-")[1]}`)?.name ??
-    (typeof label === "string"
-      ? `@${label}`
-      : ref
-        ? (tasks.projects.find((project) => encodeRef(project.url) === ref)?.tracker.title ??
-          preferences.sharedProjects.find((shared) => encodeRef(shared.url) === ref)?.title ??
-          "Project")
-        : pathname.startsWith("/tasks/issues/")
-          ? "Team"
-          : "Tasks");
   let projectUrl: string | undefined;
   try {
     if (typeof ref === "string") projectUrl = decodeRef(ref);
@@ -293,7 +267,6 @@ function TasksChrome({ children }: { children: ReactNode }) {
         app="tasks"
         flush
         sidebar={<TasksSidebar />}
-        context={<span className="tsk-context-title">{title}</span>}
         actions={
           <>
             <TemplateLauncher app="tasks" />
