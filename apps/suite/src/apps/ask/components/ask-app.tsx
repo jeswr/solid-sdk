@@ -112,7 +112,7 @@ export function AskWorkspace() {
     </div>
   );
   return (
-    <AppFrame app="ask" sidebar={sidebar} context={<span>Ask my pod</span>}>
+    <AppFrame app="ask" sidebar={sidebar}>
       <div className="ask-workspace">
         <header className="ask-intro">
           <div className="ask-emblem">

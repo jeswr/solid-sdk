@@ -330,7 +330,7 @@ test("DOC-11 keyboard selection formatting, slash table, reload and print layout
   await expect(page.getByRole("menuitem", { name: /^Print\b/ })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.emulateMedia({ media: "print" });
-  await expect(page.locator(".docs-editor-shell .ish-topbar")).toBeHidden();
+  await expect(page.locator(".docs-editor-shell .suite-topbar")).toBeHidden();
   await expect(page.locator(".docs-menubar")).toBeHidden();
   await expect(body).toBeVisible();
   expect(

@@ -8,8 +8,7 @@ generated RDF model, Markdown rendering, RSS and all publishing/storage operatio
 No scripts, third-party stylesheet requests or suite runtime are needed to read the output.
 
 `Site` is `https://schema.org/WebSite`; `Page` is `https://schema.org/WebPage`.
-`codegen/publish.ttl`, `codegen/publish.shacl.ttl` and `codegen.config.json` are the
-inputs to `pnpm run codegen`. Every accessor, RDF builder/parser and serializer in
+The inputs to `pnpm run codegen` are `codegen.config.json` and a release of the Website publishing ontology made in [Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/` and pinned in `codegen/concord.json` through [`@jeswr/concord-models`](../../tools/concord-models/README.md). Every accessor, RDF builder/parser and serializer in
 `src/generated/` is generated; `src/model.ts` is a thin validation facade.
 
 The site fields are schema.org `name`, `description`, `author` (display-name string),
@@ -19,7 +18,9 @@ Pages use schema.org `headline`, `text`, `abstract`, `genre` (page or post),
 `creativeWorkStatus` (draft or published), `position`, `datePublished`, `dateModified`,
 `image` and literal `keywords`, plus `https://jeswr.org/ns/publish#slug`.
 All schema.org IRIs use HTTPS. There is no publishing federation sector to narrow.
-The SHACL header documents the local projection and date/author/enum restrictions.
+The model narrows `author` to a display-name string, `creativeWorkStatus` to draft or
+published and `genre` to page or post. Dates are `xsd:dateTime` only and `image` is an
+HTTP(S) address. The facade checks slug grammar and uniqueness.
 
 `validateSite`, `validatePage`, `serializeSite`, `serializePage`, `parseSite` and
 `parsePage` delegate RDF to the generated entities. The facade validates the URL slug

@@ -13,7 +13,7 @@ async function openDuplicates(page: Page) {
   if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
   const host = narrow
     ? page.getByRole("dialog", { name: "Navigation", exact: true })
-    : page.getByRole("complementary", { name: "Contacts navigation", exact: true });
+    : page.getByRole("navigation", { name: "Contacts navigation", exact: true });
   await host.getByRole("link", { name: "Merge duplicates 3", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Merge duplicates", exact: true })).toBeVisible();
   await expect(page.locator(".con-dup-count")).toHaveText("3 groups");

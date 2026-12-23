@@ -146,7 +146,7 @@ for (const keyboardOnly of [false, true]) {
     try {
       await page.goto("/drive");
       await expect(
-        page.getByRole("heading", { level: 2, name: "My Drive", exact: true }),
+        page.getByRole("heading", { level: 1, name: "My Drive", exact: true }),
       ).toBeVisible({ timeout: 30_000 });
       if ((page.viewportSize()?.width ?? 1280) < 768) {
         await activate(
@@ -262,7 +262,7 @@ for (const keyboardOnly of [false, true]) {
       expect(created.status).toBe(201);
       await page.goto(`/drive/f/${encodeRef(folderUrl)}`);
       await expect(
-        page.getByRole("heading", { level: 2, name: folderName, exact: true }),
+        page.getByRole("heading", { level: 1, name: folderName, exact: true }),
       ).toBeVisible();
       const file = page
         .locator("tr[data-url]")
@@ -356,7 +356,7 @@ for (const keyboardOnly of [false, true]) {
         // The file section left the file with its own explicit ACL (Bob removed again).
         await page.goto("/drive");
         await expect(
-          page.getByRole("heading", { level: 2, name: "My Drive", exact: true }),
+          page.getByRole("heading", { level: 1, name: "My Drive", exact: true }),
         ).toBeVisible({ timeout: 30_000 });
         await expect(folder).toBeVisible();
         await expectOutsideStaysPrivate([fileUrl]);

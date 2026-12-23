@@ -5,7 +5,7 @@
 Reusable templates for Docs, Sheets, Notes and Tasks. Built-ins are neutral Markdown,
 plain grids and task titles. Consumers convert these through their own app models.
 
-`templates.ttl`, `templates.shacl.ttl` and `codegen.config.json` generate the metadata
+A release of the Templates ontology made in [Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/` and pinned in `codegen/concord.json` through [`@jeswr/concord-models`](../../tools/concord-models/README.md), and `codegen.config.json` generate the metadata
 model in `src/generated/`. No federation sector currently describes app templates.
 The profile uses `https://jeswr.org/ns/templates#Template`, a subclass of
 `schema:CreativeWork` (also an extra type on metadata); `schema:about` is narrowed to four app slugs,

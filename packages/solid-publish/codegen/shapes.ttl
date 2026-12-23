@@ -1,0 +1,131 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/publish 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/publish/shapes#WebPageShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/WebPage>;
+    sh:property [
+  sh:name "slug";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://jeswr.org/ns/publish#slug>;
+  sh:pattern "\\S"
+], [
+  sh:name "summary";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/abstract>
+], [
+  sh:name "status";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/creativeWorkStatus>;
+  sh:in ("draft" "published")
+], [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/dateModified>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "published";
+  sh:maxCount 1;
+  sh:path <https://schema.org/datePublished>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "kind";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/genre>;
+  sh:in ("page" "post")
+], [
+  sh:name "title";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/headline>;
+  sh:pattern "\\S"
+], [
+  sh:name "image";
+  sh:maxCount 1;
+  sh:path <https://schema.org/image>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "keywords";
+  sh:datatype xsd:string;
+  sh:path <https://schema.org/keywords>
+], [
+  sh:name "position";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/position>;
+  sh:datatype xsd:integer;
+  sh:minInclusive 0
+], [
+  sh:name "body";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/text>
+].
+<https://jeswr.org/ns/publish/shapes#WebSiteShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/WebSite>;
+    sh:property [
+  sh:name "created";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://purl.org/dc/terms/created>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "theme";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://jeswr.org/ns/publish#theme>;
+  sh:in ("paper" "journal" "garden")
+], [
+  sh:name "author";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/author>;
+  sh:pattern "\\S"
+], [
+  sh:name "description";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/description>
+], [
+  sh:name "inLanguage";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/inLanguage>;
+  sh:pattern "\\S"
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/name>;
+  sh:pattern "\\S"
+], [
+  sh:name "publicUrl";
+  sh:maxCount 1;
+  sh:path <https://schema.org/url>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+].

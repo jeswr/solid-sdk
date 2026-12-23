@@ -6,6 +6,7 @@ import { useState } from "react";
 import { AppIcon } from "../components/atoms/app-icon.js";
 import { useDirection } from "../components/direction.js";
 import type { AppSlug, NavigationApp } from "./apps.js";
+import { NavigationLink } from "./navigation-link.js";
 
 export function AppGrid({
   apps,
@@ -93,7 +94,7 @@ export function AppGrid({
             // biome-ignore lint/a11y/useSemanticElements: Layout grid cell.
             // biome-ignore lint/a11y/useFocusableInteractive: The native link receives focus.
             <div role="gridcell" key={app.slug}>
-              <a
+              <NavigationLink
                 href={app.basePath}
                 aria-current={app.slug === currentApp ? "page" : undefined}
                 tabIndex={app.slug === selected ? 0 : -1}
@@ -102,7 +103,7 @@ export function AppGrid({
               >
                 <AppIcon app={app.slug} decorative />
                 <span>{app.name}</span>
-              </a>
+              </NavigationLink>
             </div>
           ))}
         </div>

@@ -5,6 +5,7 @@
 
 import {
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -36,6 +37,8 @@ export interface ShellFrameProps {
     /** Controlled visibility; when omitted, the shell preference owns visibility. */
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
+    /** Where focus goes when the pane closes; defaults to the pane's toggle. */
+    returnFocus?: RefObject<HTMLElement | null>;
   };
   /** Supply AppRail / BottomTabBar; their app registration belongs to the shell app. */
   rail: ReactNode;
@@ -45,11 +48,22 @@ export interface ShellFrameProps {
   children: ReactNode;
   /** Root layouts may supply the suite-wide skip link instead. */
   skipLink?: boolean;
+  /** False when the host names the document itself, so a page's own title is not replaced. */
+  ownsTitle?: boolean;
   /**
    * Single-character `[` / `]` pane shortcuts (WCAG 2.1.4). Hosts with a "turn off
    * single-key shortcuts" setting pass false; the toggle buttons stay. Default true.
    */
   characterShortcuts?: boolean;
+  /** The app on screen, exposed as `data-app` for app-scoped layout rules. */
+  app?: string;
+  /**
+   * Who renders the page's one h1. "frame" (default) prints `pageTitle` above the content.
+   * "content" leaves it to the page, whose own heading would otherwise repeat it.
+   */
+  heading?: "frame" | "content";
+  /** Drop main's padding for apps that lay out their own edges (grids, editors, players). */
+  flush?: boolean;
 }
 
 /** Owns the page's one h1, main scroll container, landmarks and responsive overlays. */
@@ -64,7 +78,11 @@ export function ShellFrame({
   onPreferencesChange,
   children,
   skipLink = true,
+  ownsTitle = true,
   characterShortcuts = true,
+  app,
+  heading = "frame",
+  flush = false,
 }: ShellFrameProps) {
   const frame = useRef<HTMLDivElement>(null);
   const sidebarRegion = useRef<HTMLDivElement>(null);
@@ -90,6 +108,12 @@ export function ShellFrame({
   const sidebarId = useId();
   const detailsId = useId();
   const sidebarOpen = sidebar !== null && (preferences.sidebarOpen ?? desktop);
+  const {
+    returnFocus: detailsReturnFocus,
+    open: _open,
+    onOpenChange: _onOpenChange,
+    ...detailsContent
+  } = details ?? ({ title: "" } as NonNullable<ShellFrameProps["details"]>);
   const detailsOpen = Boolean(details) && (details?.open ?? preferences.detailsOpen ?? desktop);
   // Below 1024px the regions are modal sheets, so at most one can be active. Saved
   // preferences may still say both are open (chosen on a wide viewport); the
@@ -139,6 +163,16 @@ export function ShellFrame({
     [],
   );
 
+  /** The opener may have left the page with the item it opened; main is the last resort. */
+  const restoreDetailsFocus = useCallback(() => {
+    const opener = detailsReturnFocus?.current;
+    if (opener?.isConnected) return opener.focus();
+    const toggle = frame.current?.querySelector<HTMLElement>(
+      'button[aria-label="Toggle details pane"]',
+    );
+    (toggle ?? frame.current?.querySelector<HTMLElement>("#main-content"))?.focus();
+  }, [detailsReturnFocus]);
+
   useLayoutEffect(() => {
     const previousFocus = breakpointFocus.current;
     breakpointFocus.current = null;
@@ -154,8 +188,9 @@ export function ShellFrame({
   }, [desktop, sidebarOpen, detailsOpen, narrowSheet, restoreFocus]);
 
   useEffect(() => {
+    if (!ownsTitle) return;
     document.title = shellDocumentTitle(pageTitle, topBar.appName);
-  }, [pageTitle, topBar.appName]);
+  }, [ownsTitle, pageTitle, topBar.appName]);
 
   useEffect(() => {
     if (!characterShortcuts) return;
@@ -180,6 +215,7 @@ export function ShellFrame({
     <div
       ref={frame}
       className="suite-shell"
+      data-app={app}
       data-sidebar-open={desktop && sidebarOpen}
       data-details-open={desktop && detailsOpen}
     >
@@ -226,9 +262,12 @@ export function ShellFrame({
         id="main-content"
         tabIndex={-1}
         className="suite-main"
-        aria-labelledby="suite-page-title"
+        data-flush={flush ? "" : undefined}
+        {...(heading === "frame"
+          ? { "aria-labelledby": "suite-page-title" }
+          : { "aria-label": pageTitle })}
       >
-        <h1 id="suite-page-title">{pageTitle}</h1>
+        {heading === "frame" && <h1 id="suite-page-title">{pageTitle}</h1>}
         {children}
       </main>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: Escape bubbles from the pane's own controls. */}
@@ -243,15 +282,15 @@ export function ShellFrame({
           if (!desktop || !shouldClosePaneOnEscape(event.nativeEvent, event.target)) return;
           event.preventDefault();
           setDetails(false);
-          restoreFocus("Toggle details pane");
+          restoreDetailsFocus();
         }}
       >
         {desktop && details && (
           <DetailsPane
-            {...details}
+            {...detailsContent}
             onClose={() => {
               setDetails(false);
-              restoreFocus("Toggle details pane");
+              restoreDetailsFocus();
             }}
           />
         )}
@@ -290,10 +329,11 @@ export function ShellFrame({
               open={narrowSheet === "details"}
               onOpenChange={setDetails}
               side="right"
-              title="Details"
-              restoreFocus={() => restoreFocus("Toggle details pane")}
+              title={detailsContent.bare ? detailsContent.title : "Details"}
+              bare={detailsContent.bare ?? false}
+              restoreFocus={restoreDetailsFocus}
             >
-              <DetailsPane {...details} />
+              <DetailsPane {...detailsContent} />
             </ShellSheet>
           )}
         </>

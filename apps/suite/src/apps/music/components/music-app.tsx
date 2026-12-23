@@ -15,9 +15,9 @@ import {
 import { Disc3, Heart, History, House, ListMusic, Music2, Settings2, Users } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { SuiteFrame } from "@/components/interim-shell/suite-frame";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { playlistHref } from "../lib/navigation";
 import { MusicProvider, useMusic } from "../state/music-context";
 import { PlayerProvider } from "../state/player-context";
@@ -38,10 +38,6 @@ function Sidebar() {
   const music = useMusic();
   return (
     <nav className="mus-sidebar" aria-label="Music">
-      <div className="mus-brand">
-        <Music2 aria-hidden="true" size={22} />
-        <span>Music</span>
-      </div>
       <p className="mus-eyebrow">Your library</p>
       <ul>
         {navigation.map(([name, href, Icon]) => (
@@ -115,10 +111,10 @@ function Settings() {
 function Chrome({ children }: { children: ReactNode }) {
   const music = useMusic();
   return (
-    <SuiteFrame
+    <AppFrame
       app="music"
+      flush
       sidebar={<Sidebar />}
-      context={<span className="mus-context">Music</span>}
       search={{ placeholder: "Search in Music", action: "/music/search", scopeLabel: "in Music" }}
       actions={<Settings />}
     >
@@ -131,7 +127,7 @@ function Chrome({ children }: { children: ReactNode }) {
         </div>
         <MusicPlayer />
       </div>
-    </SuiteFrame>
+    </AppFrame>
   );
 }
 function SessionGate({ children }: { children: ReactNode }) {
@@ -171,9 +167,11 @@ function SessionGate({ children }: { children: ReactNode }) {
 }
 export function MusicApp({ children }: { children: ReactNode }) {
   return (
-    <PodSessionProvider>
-      <SessionGate>{children}</SessionGate>
-      <Toaster position="bottom-center" />
-    </PodSessionProvider>
+    <AppSessionGuard>
+      <PodSessionProvider>
+        <SessionGate>{children}</SessionGate>
+        <Toaster position="bottom-center" />
+      </PodSessionProvider>
+    </AppSessionGuard>
   );
 }

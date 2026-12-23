@@ -154,7 +154,9 @@ test("opens the installed app's launch routes offline and falls back only for un
     ...manifest.shortcuts.map((shortcut: { url: string }) => shortcut.url),
   ];
   await page.goto("/home");
-  await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)/ }),
+  ).toBeVisible();
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
     if (!navigator.serviceWorker.controller)
@@ -180,7 +182,9 @@ test("opens the installed app's launch routes offline and falls back only for un
     expect(new URL(page.url()).pathname, path).not.toBe("/signin");
   }
   await page.goto("/home");
-  await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)/ }),
+  ).toBeVisible();
   // A route that was never visited or precached shows the designed fallback instead.
   const response = await page.goto("/sheets");
   expect(response?.status()).toBe(200);

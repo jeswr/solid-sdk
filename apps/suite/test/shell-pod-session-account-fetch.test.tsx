@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { expect, it, vi } from "vitest";
 import { usePodSessionState } from "../src/lib/session/pod-session";
-import { ShellPodSessionProvider } from "../src/lib/session/shell-pod-session";
+import { CLOSING_GRACE_MS, ShellPodSessionProvider } from "../src/lib/session/shell-pod-session";
 import type { PodSession } from "../src/lib/session/types";
 import { AccountsProvider, useAccounts } from "../src/shell/session/accounts-provider";
 import type { SessionBackend, SuiteAccount } from "../src/shell/session/types";
@@ -92,7 +92,7 @@ it("binds the app session to its account's own fetch and ends it on a switch", a
   ]);
 });
 
-it("lets a keepalive teardown request outlive the app's provider, never its account", async () => {
+it("lets a closing app finish its requests, then only keepalive ones, never past its account", async () => {
   localStorage.clear();
   localStorage.setItem(
     "suite.accounts.v1",
@@ -141,16 +141,132 @@ it("lets a keepalive teardown request outlive the app's provider, never its acco
     </AccountsProvider>,
   );
   expect(asAlice.active?.()).toBe(false);
+  // A save that reads before it writes completes just after the app closes; a late poll stops.
+  expect(await (await asAlice.fetch(`${alice.storageUrl}etag`)).text()).toBe("alice");
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now + CLOSING_GRACE_MS);
   await expect(asAlice.fetch(`${alice.storageUrl}poll`)).rejects.toThrow("Sign in to continue");
   const flushed = await asAlice.fetch(`${alice.storageUrl}task`, {
     method: "DELETE",
     keepalive: true,
   });
   expect(await flushed.text()).toBe("alice");
-  // A switch still ends it: a keepalive request never goes out once Alice is not active.
+  clock.mockRestore();
+  // A switch still ends it, grace or keepalive: nothing goes out once Alice is not active.
   await act(() => accounts.switchTo(bob.id));
   await expect(
     asAlice.fetch(`${alice.storageUrl}late`, { method: "DELETE", keepalive: true }),
   ).rejects.toThrow("Sign in to continue");
-  expect(sent).toEqual([`alice ${alice.storageUrl}task`]);
+  await expect(
+    asAlice.fetch(`${alice.storageUrl}late`, { method: "PUT", body: "x" }),
+  ).rejects.toThrow("Sign in to continue");
+  expect(sent).toEqual([`alice ${alice.storageUrl}etag`, `alice ${alice.storageUrl}task`]);
+});
+
+it("refuses a closed app's requests as soon as its account signs out, inside the grace", async () => {
+  localStorage.clear();
+  localStorage.setItem(
+    "suite.accounts.v1",
+    JSON.stringify({ activeId: alice.id, accounts: [alice] }),
+  );
+  const send = vi.fn(async () => new Response("alice"));
+  const signedOut = Promise.withResolvers<void>();
+  const backend: SessionBackend = {
+    kind: "solid",
+    restore: async () => alice,
+    restoreAll: async () => [alice],
+    signIn: async () => alice,
+    signOut: () => signedOut.promise,
+    onExpired: () => () => {},
+    fetchFor: () => send,
+  };
+  let accounts!: ReturnType<typeof useAccounts>;
+  let session: PodSession | undefined;
+  function Probe() {
+    const state = usePodSessionState();
+    session = state.status === "ready" ? state.session : undefined;
+    return null;
+  }
+  function Bridge({ app }: { app: boolean }) {
+    accounts = useAccounts();
+    return app ? (
+      <ShellPodSessionProvider accounts={accounts}>
+        <Probe />
+      </ShellPodSessionProvider>
+    ) : null;
+  }
+  const tree = (app: boolean) => (
+    <AccountsProvider backends={[backend]}>
+      <Bridge app={app} />
+    </AccountsProvider>
+  );
+  const view = await mount(tree(true));
+  const closed = session;
+  if (!closed) throw new Error("Alice's session did not open");
+  await view.render(tree(false));
+  await act(() => {
+    void accounts.signOut(alice.id).catch(() => {});
+  });
+  // The backend has not finished signing out yet: the live account check alone refuses.
+  for (const init of [{}, { method: "PUT", body: "x" }, { method: "DELETE", keepalive: true }])
+    await expect(closed.fetch(`${alice.storageUrl}x`, init)).rejects.toThrow("Sign in to continue");
+  expect(send).not.toHaveBeenCalled();
+  signedOut.resolve();
+});
+
+it("accepts the answer to a request that was in flight when the app closed", async () => {
+  localStorage.clear();
+  localStorage.setItem(
+    "suite.accounts.v1",
+    JSON.stringify({ activeId: alice.id, accounts: [alice, bob] }),
+  );
+  const answers: PromiseWithResolvers<Response>[] = [];
+  const backend: SessionBackend = {
+    kind: "solid",
+    restore: async () => alice,
+    restoreAll: async () => [alice, bob],
+    signIn: async () => alice,
+    signOut: async () => {},
+    onExpired: () => () => {},
+    fetchFor: () => () => {
+      const answer = Promise.withResolvers<Response>();
+      answers.push(answer);
+      return answer.promise;
+    },
+  };
+  let accounts!: ReturnType<typeof useAccounts>;
+  let session: PodSession | undefined;
+  function Probe() {
+    const state = usePodSessionState();
+    session = state.status === "ready" ? state.session : undefined;
+    return null;
+  }
+  function Bridge({ app }: { app: boolean }) {
+    accounts = useAccounts();
+    return app ? (
+      <ShellPodSessionProvider accounts={accounts}>
+        <Probe />
+      </ShellPodSessionProvider>
+    ) : null;
+  }
+  const tree = (app: boolean) => (
+    <AccountsProvider backends={[backend]}>
+      <Bridge app={app} />
+    </AccountsProvider>
+  );
+  const view = await mount(tree(true));
+  const open = session;
+  if (!open) throw new Error("Alice's session did not open");
+  const send = () => open.fetch(`${alice.storageUrl}x`, { method: "PUT", body: "x" });
+  const saved = send();
+  const crossing = send();
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+  await view.render(tree(false));
+  answers[0]?.resolve(new Response("saved"));
+  expect(await (await saved).text()).toBe("saved");
+  // An answer that lands after a switch is still refused.
+  const refused = expect(crossing).rejects.toThrow("Sign in to continue");
+  await act(() => accounts.switchTo(bob.id));
+  answers[1]?.resolve(new Response("saved"));
+  await refused;
 });

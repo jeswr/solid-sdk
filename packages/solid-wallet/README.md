@@ -6,7 +6,7 @@
 Generated document-vault metadata and a private Solid repository for Suite Wallet.
 Experimental and security-critical. Tests require 100% coverage of every handwritten module. Run on Node 24 or a secure browser with WebCrypto.
 
-`codegen/wallet.ttl`, `codegen/wallet.shacl.ttl` and `codegen.config.json` generate
+A release of the Wallet ontology made in [Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/` and pinned in `codegen/concord.json` through [`@jeswr/concord-models`](../../tools/concord-models/README.md), and `codegen.config.json` generate
 all six files in `src/generated/`. `src/model.ts` is a thin facade over
 `entities.WalletItem`; it exports vocabulary constants and permits `undefined`
 to clear optional fields. No RDF accessors are handwritten. Generate with
@@ -19,9 +19,11 @@ The only extension terms are `https://jeswr.org/ns/wallet#itemKind`, `issuerName
 `holderName`, `credential`, and `favourite`. Kind is an eleven-member literal enum.
 Dates are `xsd:date`; timestamps are `xsd:dateTime`. The identity-sector profile
 models people and asserted attributes rather than documents. This package does
-not claim identity-sector conformance; all omissions and projections are recorded
-in the SHACL header. Issuer and holder labels are display strings, never verified
-identity assertions.
+not claim identity-sector conformance; it leaves out
+legal-name, country, assertedBy and Gender Harmony structures. It narrows each file to
+one document with one name and kind, dates without times, required timestamps, and at
+most one attached file and one credential, each an HTTP(S) address. Issuer and holder
+labels are display strings, never verified identity assertions.
 
 `expiryStatus(item, today, days = 30)` uses UTC calendar days. The expiry day and
 30-day boundary are included in `expiring-soon`; documents expire the following

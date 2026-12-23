@@ -186,7 +186,7 @@ test("long Upcoming, Inbox and project lists scroll within the viewport frame", 
     await expect(rows.last()).toBeInViewport();
     expect(await page.evaluate(() => document.scrollingElement?.scrollTop)).toBe(0);
     expect(
-      await page.locator(".ish-frame").evaluate((frame) => frame.getBoundingClientRect().bottom),
+      await page.locator(".suite-shell").evaluate((frame) => frame.getBoundingClientRect().bottom),
     ).toBe(page.viewportSize()?.height);
     const capture = await page.screenshot({ fullPage: true });
     expect(capture.readUInt32BE(20)).toBe(page.viewportSize()?.height);

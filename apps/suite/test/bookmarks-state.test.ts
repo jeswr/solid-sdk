@@ -94,16 +94,16 @@ describe("optimistic bookmark library", () => {
     expect(failure).toHaveBeenCalledOnce();
     expect(repo.update).toHaveBeenCalledTimes(1);
   });
-  it("does not start queued writes after the session is disposed", async () => {
+  it("finishes a change already queued when Bookmarks closes", async () => {
     const { store, repo, first } = setup();
     await store.load();
     const write = store.edit([first.url], { title: "Pending" });
     store.dispose();
     await write;
-    expect(repo.update).not.toHaveBeenCalled();
+    expect(repo.update).toHaveBeenCalledOnce();
   });
-  it("stops a bulk write between records after account teardown", async () => {
-    const { store, repo, first } = setup();
+  it("stops a bulk write when the closed session refuses it, without a notice", async () => {
+    const { store, repo, first, failure } = setup();
     vi.mocked(repo.list).mockResolvedValue({ items: [first, record("two")], skipped: [] });
     await store.load();
     const pending = deferred<StoredBookmark>();
@@ -111,9 +111,11 @@ describe("optimistic bookmark library", () => {
     const write = store.edit([first.url, record("two").url], { title: "Pending" });
     await Promise.resolve();
     store.dispose();
+    vi.mocked(repo.update).mockRejectedValue(new Error("Sign in to continue"));
     pending.resolve(first);
     await write;
-    expect(repo.update).toHaveBeenCalledTimes(1);
+    expect(repo.update).toHaveBeenCalledTimes(2);
+    expect(failure).not.toHaveBeenCalled();
   });
   it("does not publish an in-flight save which settles after account teardown", async () => {
     const { store, repo, first, failure } = setup();
@@ -237,7 +239,7 @@ describe("optimistic bookmark library", () => {
       vi.useRealTimers();
     }
   });
-  it("cancels pending hard deletes when the session closes", async () => {
+  it("carries out a removal still inside its undo window when Bookmarks closes, once", async () => {
     vi.useFakeTimers();
     try {
       const { store, repo, first } = setup();
@@ -247,8 +249,8 @@ describe("optimistic bookmark library", () => {
       store.dispose();
       store.remove([first.url], commit)();
       await vi.advanceTimersByTimeAsync(BOOKMARK_UNDO_MS);
-      expect(repo.remove).not.toHaveBeenCalled();
-      expect(commit).not.toHaveBeenCalled();
+      expect(repo.remove).toHaveBeenCalledExactlyOnceWith(first);
+      expect(commit).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
     }

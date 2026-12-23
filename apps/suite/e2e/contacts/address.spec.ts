@@ -10,7 +10,7 @@ async function newContact(page: Page) {
   if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
   const host = narrow
     ? page.getByRole("dialog", { name: "Navigation", exact: true })
-    : page.getByRole("complementary", { name: "Contacts navigation", exact: true });
+    : page.getByRole("navigation", { name: "Contacts navigation", exact: true });
   const link = host.getByRole("link", { name: "New contact", exact: true });
   if (await link.count()) await link.click();
   else await host.getByRole("button", { name: "New contact", exact: true }).click();

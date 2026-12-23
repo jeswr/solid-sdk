@@ -6,11 +6,11 @@ import { IconButton, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { Grid2X2, List } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { SuiteFrame } from "@/components/interim-shell/suite-frame";
 import { TemplateLauncher } from "@/components/templates/template-picker";
 import { decodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { ShortcutsProvider } from "@/shell/shortcuts/provider";
 import type { NoteFailure, StoredNote } from "../lib/model/store";
 import { noteSearchHref, parseNoteSearch } from "../lib/search-filters";
@@ -129,8 +129,9 @@ function NotesChrome({ children }: { children: ReactNode }) {
     );
   }, [store, session.webId, refresh]);
   return (
-    <SuiteFrame
+    <AppFrame
       app="notes"
+      flush
       sidebar={<NotesSidebar />}
       search={{
         placeholder: "Search notes",
@@ -180,7 +181,7 @@ function NotesChrome({ children }: { children: ReactNode }) {
       <NotesRoutes />
       <NoteFailures failures={purgeFailures} />
       {children}
-    </SuiteFrame>
+    </AppFrame>
   );
 }
 function SessionGate({ children }: { children: ReactNode }) {
@@ -195,7 +196,7 @@ function SessionGate({ children }: { children: ReactNode }) {
       const link = noteLink(reference, root);
       if (link.foreign)
         return (
-          <SuiteFrame app="notes" sidebar={null}>
+          <AppFrame app="notes" flush sidebar={null}>
             <SharedNote
               reference={reference}
               podRoot={root}
@@ -208,13 +209,13 @@ function SessionGate({ children }: { children: ReactNode }) {
                   },
                 })}
             />
-          </SuiteFrame>
+          </AppFrame>
         );
     } catch (error) {
       return (
-        <SuiteFrame app="notes" sidebar={null}>
+        <AppFrame app="notes" flush sidebar={null}>
           <NotesMissingState detail={(error as Error).message} />
-        </SuiteFrame>
+        </AppFrame>
       );
     }
   }
@@ -249,10 +250,12 @@ function SessionGate({ children }: { children: ReactNode }) {
 // a notice raised here (for example while signing out) is not lost when the route leaves /notes.
 export function NotesApp({ children }: { children: ReactNode }) {
   return (
-    <PodSessionProvider>
-      <ShortcutsProvider>
-        <SessionGate>{children}</SessionGate>
-      </ShortcutsProvider>
-    </PodSessionProvider>
+    <AppSessionGuard>
+      <PodSessionProvider>
+        <ShortcutsProvider>
+          <SessionGate>{children}</SessionGate>
+        </ShortcutsProvider>
+      </PodSessionProvider>
+    </AppSessionGuard>
   );
 }

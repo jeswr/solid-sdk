@@ -17,7 +17,7 @@ async function sidebar(page: Page, name: string) {
   if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
   const host = narrow
     ? page.getByRole("dialog", { name: "Navigation", exact: true })
-    : page.getByRole("complementary", { name: "Contacts navigation", exact: true });
+    : page.getByRole("navigation", { name: "Contacts navigation", exact: true });
   const link = host.getByRole("link", { name, exact: true });
   if (await link.count()) await link.click();
   else await host.getByRole("button", { name, exact: true }).click();
@@ -167,7 +167,7 @@ test("closing the only Starred contact after unstarring focuses the empty-state 
   if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
   const nav = narrow
     ? page.getByRole("dialog", { name: "Navigation", exact: true })
-    : page.getByRole("complementary", { name: "Contacts navigation", exact: true });
+    : page.getByRole("navigation", { name: "Contacts navigation", exact: true });
   await nav.getByRole("link", { name: /^Starred/ }).click();
   await page.getByRole("row", { name: "Ada Fern", exact: true }).press("Enter");
   const detail = page.getByRole("region", { name: "Contact details", exact: true });

@@ -22,9 +22,9 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { createContext, type ReactNode, useContext, useState } from "react";
-import { SuiteFrame } from "@/components/interim-shell/suite-frame";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { CATALOGUE, type MetricId } from "../lib/data/metrics";
 import { HealthProvider, useHealth } from "../state/health-context";
 import { FolderRepair } from "./folder-repair";
@@ -59,10 +59,6 @@ function Sidebar() {
   ];
   return (
     <div className="hlt-sidebar">
-      <div className="hlt-brand">
-        <HeartPulse aria-hidden="true" size={24} />
-        <strong>Health</strong>
-      </div>
       <nav aria-label="Health">
         <ul>
           {links.map(({ href, label, icon: Icon }, index) => (
@@ -95,10 +91,10 @@ function Chrome({ children }: { children: ReactNode }) {
   const [measurement, setMeasurement] = useState<MetricId | null>(null);
   return (
     <MeasurementContext value={(metric = "weight") => setMeasurement(metric)}>
-      <SuiteFrame
+      <AppFrame
         app="health"
+        flush
         sidebar={<Sidebar />}
-        context={<span className="hlt-top-context">Health</span>}
         search={{
           placeholder: "Search in Health",
           action: "/health/search",
@@ -144,7 +140,7 @@ function Chrome({ children }: { children: ReactNode }) {
           {saving ? "Saving to your pod…" : ""}
         </div>
         <MeasurementSheet metric={measurement} onClose={() => setMeasurement(null)} />
-      </SuiteFrame>
+      </AppFrame>
     </MeasurementContext>
   );
 }
@@ -183,9 +179,11 @@ function SessionGate({ children }: { children: ReactNode }) {
 }
 export function HealthApp({ children }: { children: ReactNode }) {
   return (
-    <PodSessionProvider>
-      <SessionGate>{children}</SessionGate>
-      <Toaster position="bottom-center" />
-    </PodSessionProvider>
+    <AppSessionGuard>
+      <PodSessionProvider>
+        <SessionGate>{children}</SessionGate>
+        <Toaster position="bottom-center" />
+      </PodSessionProvider>
+    </AppSessionGuard>
   );
 }

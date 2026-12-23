@@ -184,13 +184,17 @@ function SearchBox({
         if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
       }}
     >
-      <Label htmlFor={`${id}-input`}>{t("search.label")}</Label>
+      <Label className="sr-only" htmlFor={`${id}-input`}>
+        {t("search.label")}
+      </Label>
       <div className={styles.field}>
+        <Search className={styles.icon} aria-hidden="true" size={18} strokeWidth={1.75} />
         {scope ? (
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="sm"
+            className={styles.scope}
             aria-label={
               // Visible text leads the name (WCAG 2.5.3 label in name).
               scopeEnabled

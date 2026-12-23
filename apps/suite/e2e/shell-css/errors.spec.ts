@@ -20,7 +20,9 @@ test("scenario 10: an unknown route shows 404 actions and returns Home", async (
   await accessible(page);
   await page.getByRole("link", { name: "Go to Home", exact: true }).click();
   // A document navigation restores the DPoP-bound session before Home can mount.
-  await page.getByRole("heading", { level: 1, name: "Home", exact: true }).waitFor();
+  await page
+    .getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)/ })
+    .waitFor();
   await expect(page).toHaveURL(/\/home\/?$/);
   await accessible(page);
 });

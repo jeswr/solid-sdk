@@ -8,7 +8,7 @@ description: Use when importing Google Timeline exports, modelling private saved
 
 Read [README.md](README.md) for the parser contract, limits, vocabulary and storage guarantees.
 
-All domain entities are generated. Change `codegen/places.ontology.ttl`, `codegen/places.shapes.ttl` and `codegen.config.json`, then regenerate with `pnpm run codegen --update-lock`. Never edit `src/generated/`. Keep the byte-for-byte drift test green. Read the federation-codegen and model-runtime package skills before changing model inputs. `src/model.ts` stays a thin validation/serialisation facade.
+All domain entities are generated. Change the model in Concord and take the new release with `pnpm run concord pull <release>` (never edit `codegen/concord/` or `codegen/shapes.ttl`), or change the field names in `codegen/concord.json` or `codegen.config.json`, then regenerate with `pnpm run codegen --update-lock`. Never edit `src/generated/`. Keep the byte-for-byte drift test green. Read the federation-codegen and model-runtime package skills before changing model inputs. `src/model.ts` stays a thin validation/serialisation facade.
 
 `parseGoogleTimeline(jsonText)` is a pure synchronous parser intended for the future Timeline connector as well as the Places app. It accepts on-device semanticSegments and old monthly timelineObjects, returns stable canonical keys with Date-valued data, performs no I/O and enforces byte, record and path-point caps. Use it in a worker for browser file imports. Do not add geocoding, Google requests or browser-specific APIs to the parser.
 

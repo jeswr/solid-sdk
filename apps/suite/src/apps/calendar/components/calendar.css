@@ -40,20 +40,17 @@
   color: var(--foreground-muted);
   font-size: 13px;
 }
-.cal-top-context {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
+.cal-range,
+.cal-page-title {
+  font-size: var(--text-lg);
+  line-height: var(--lh-lg);
 }
-.cal-top-context > svg {
-  flex-shrink: 0;
-  color: var(--app-calendar);
+.cal-range {
+  margin-inline: 8px;
+  white-space: nowrap;
 }
-.cal-top-context h1 {
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 1.25;
+.cal-page-title {
+  padding: 16px 16px 0;
 }
 .cal-toolbar {
   display: flex;
@@ -489,11 +486,10 @@
   background: var(--app-calendar-soft);
 }
 @media (max-width: 639px) {
-  .cal-top-context h1 {
-    font-size: 14px;
-  }
-  .cal-top-context > svg {
-    display: none;
+  .cal-range {
+    order: -1;
+    flex: 1 0 100%;
+    font-size: var(--text-base);
   }
   .cal-toolbar {
     padding: 8px;
@@ -936,9 +932,13 @@
   display: none;
 }
 @media print {
-  @page {
+  /* Named: a plain @page would set every app's paper, as styles stay loaded between apps. */
+  @page suite-calendar {
     size: landscape;
     margin: 12mm;
+  }
+  body:has([data-app="calendar"]) {
+    page: suite-calendar;
   }
   .cal-toolbar,
   .cal-sync-status,

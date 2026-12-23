@@ -1,0 +1,98 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix wallet: <https://jeswr.org/ns/wallet#> .
+@prefix walletsh: <https://jeswr.org/ns/wallet/shapes#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/wallet/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Wallet"@en ;
+    dcterms:source <https://jeswr.org/ns/wallet/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+walletsh:DigitalDocumentShape a sh:NodeShape ;
+    sh:codeIdentifier "DigitalDocument" ;
+    sh:name "Digital document"@en ;
+    sh:property [ sh:codeIdentifier "associatedMedia" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:associatedMedia ] ,
+        [ sh:codeIdentifier "created" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:created ] ,
+        [ sh:codeIdentifier "credential" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path wallet:credential ] ,
+        [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:description ] ,
+        [ sh:codeIdentifier "expires" ;
+            sh:datatype xsd:date ;
+            sh:maxCount 1 ;
+            sh:path schema:expires ] ,
+        [ sh:codeIdentifier "favourite" ;
+            sh:datatype xsd:boolean ;
+            sh:maxCount 1 ;
+            sh:path wallet:favourite ] ,
+        [ sh:codeIdentifier "holderName" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path wallet:holderName ] ,
+        [ sh:codeIdentifier "identifier" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:identifier ] ,
+        [ sh:codeIdentifier "issuerName" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path wallet:issuerName ] ,
+        [ sh:codeIdentifier "itemKind" ;
+            sh:datatype xsd:string ;
+            sh:in (
+                    "passport"
+                    "identity-card"
+                    "driving-licence"
+                    "residence-permit"
+                    "insurance"
+                    "membership"
+                    "ticket"
+                    "vaccination"
+                    "certificate"
+                    "verifiable-credential"
+                    "other"
+                ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path wallet:itemKind ] ,
+        [ sh:codeIdentifier "keywords" ;
+            sh:datatype xsd:string ;
+            sh:path schema:keywords ] ,
+        [ sh:codeIdentifier "modified" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:modified ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path schema:name ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "validFrom" ;
+            sh:datatype xsd:date ;
+            sh:maxCount 1 ;
+            sh:path schema:validFrom ] ;
+    sh:targetClass schema:DigitalDocument .

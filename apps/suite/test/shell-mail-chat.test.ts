@@ -69,6 +69,8 @@ function TestShell({
   context,
   actions,
   search,
+  heading,
+  flush,
   children,
 }: SuiteShellProps) {
   const [preferences, setPreferences] = useState<ShellPreferences>(defaultShellPreferences);
@@ -79,6 +81,8 @@ function TestShell({
     h(ShortcutProbe),
     h(ShellFrame, {
       pageTitle,
+      ...(heading ? { heading } : {}),
+      ...(flush === undefined ? {} : { flush }),
       sidebar: sidebar ?? { label: "Navigation", sections: [] },
       ...(details ? { details } : {}),
       topBar: {
@@ -143,7 +147,7 @@ it.each([
   "drive",
   "mail",
   "chat",
-] as const)("gives %s one shell h1 and preserves its sidebar landmark", async (app) => {
+] as const)("leaves %s one h1, owned by its content, and preserves its sidebar landmark", async (app) => {
   const title = app[0]?.toUpperCase() + app.slice(1);
   const view = await mount(
     shell(
@@ -155,9 +159,9 @@ it.each([
     ),
   );
   expect([...view.host.querySelectorAll("h1")].map((heading) => heading.textContent)).toEqual([
-    title,
+    "Page content",
   ]);
-  expect(view.host.querySelector("main h2")?.textContent).toBe("Page content");
+  expect(view.host.querySelector("main h2")).toBeNull();
   expect(
     view.host.querySelector(`nav[aria-label="${title} navigation"] nav[aria-label="App sections"]`),
   ).not.toBeNull();
@@ -244,11 +248,10 @@ it.each([
   }
 });
 
-it("keeps Mail's search and saving status with h2 folder content", async () => {
+it("keeps Mail's search and saving status with the folder as h1", async () => {
   setup();
   const view = await mount(shell(h(MailApp, { children: h(FolderPage, { folderKey: "inbox" }) })));
-  expect(view.host.querySelector("main h1")?.textContent).toBe("Mail");
-  expect(view.host.querySelector("main h2")?.textContent).toBe("Inbox");
+  expect([...view.host.querySelectorAll("h1")].map((el) => el.textContent)).toEqual(["Inbox"]);
   expect(
     view.host.querySelector('nav[aria-label="Mail navigation"] nav[aria-label="Mail"]'),
   ).not.toBeNull();
@@ -262,8 +265,8 @@ it("registers Chat search above global search and lets the shell toggle details 
   const view = await mount(shell(h(ChatApp, { children: h(RoomView, { url: room.url }) })));
   const main = view.host.querySelector("main") as HTMLElement;
   const frame = view.host.querySelector(".suite-shell");
-  expect(main.querySelector("h1")?.textContent).toBe("Chat");
-  expect(main.querySelector(".chat-room-heading h2")?.textContent).toBe("Shell room");
+  expect([...main.querySelectorAll("h1")].map((el) => el.textContent)).toEqual(["Shell room"]);
+  expect(main.querySelector(".chat-room-heading h1")?.textContent).toBe("Shell room");
   expect(view.host.querySelector(".chat-app-title")).toBeNull();
   expect(registered.find((shortcut) => shortcut.id === "chat.search")).toMatchObject({
     keys: "/",
