@@ -4,7 +4,6 @@
 // these are the tests that say an app works for a person with their own pod.
 
 import type { Page } from "@playwright/test";
-import { POD_ORIGIN } from "./origins";
 import { expect, settled, sheetCsv, test } from "./people";
 
 const main = (page: Page) => page.getByRole("main");
@@ -419,14 +418,14 @@ test("Health keeps a diary entry", async ({ page }) => {
   await expect(main(page).getByText("Leek soup").first()).toBeVisible();
 });
 
-test("a save still on its way when you leave an app is finished", async ({ page }) => {
+test("a save still on its way when you leave an app is finished", async ({ page, me }) => {
   await page.goto("/notes");
   // Not "Create a note": this person may already have one, and only an empty Notes offers that.
   await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
   await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Left in a hurry");
   await settled(page);
   // From here every write of a note takes two seconds to reach the pod.
-  await page.route(`${POD_ORIGIN}/**`, async (route) => {
+  await page.route(`${me.person.storage}**`, async (route) => {
     if (route.request().method() === "PUT" && route.request().url().includes("/notes/"))
       await new Promise((done) => setTimeout(done, 2_000));
     await route.continue();

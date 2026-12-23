@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { type Locator, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
-import { POD_ORIGIN } from "./origins";
+import { POD_ORIGIN, podUrl } from "./origins";
 import {
   expect,
   logIn,
@@ -28,8 +28,8 @@ test("sign up, first run, make something, sign out and come back to it", async (
     name: "Fern Hollis",
     email: `${username}@registration.invalid`,
     password: `live-${randomUUID()}`,
-    storage: `${POD_ORIGIN}/${username}/`,
-    webId: `${POD_ORIGIN}/${username}/profile/card#me`,
+    storage: podUrl(username),
+    webId: `${podUrl(username)}profile/card#me`,
   };
   await test.step("sign up", async () => {
     await page.goto(`/signup?provider=${encodeURIComponent(`${POD_ORIGIN}/`)}`);

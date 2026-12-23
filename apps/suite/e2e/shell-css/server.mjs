@@ -8,7 +8,8 @@ import { dirname, join } from "node:path";
 
 // Reuse storage-conformance's pinned CSS 7 dependency; do not add an app dependency or use npx.
 // SUITE_CSS_VERSION=8 takes the version 8 preview that the MCP server is tested with.
-const pinned = process.env.SUITE_CSS_VERSION === "8" ? "apps/mcp-server" : "tools/storage-conformance";
+const pinned =
+  process.env.SUITE_CSS_VERSION === "8" ? "apps/mcp-server" : "tools/storage-conformance";
 const requireCss = createRequire(new URL(`../../../../${pinned}/package.json`, import.meta.url));
 const cssPackage = requireCss.resolve("@solid/community-server/package.json");
 const cssPath = dirname(cssPackage);

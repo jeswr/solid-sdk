@@ -2,8 +2,9 @@
 /**
  * Profile editing for onboarding's "Make it yours" step (02-suite-shell §8.3).
  * Name and photo are offered only when the signed-in account may write its
- * profile document (`WAC-Allow: user="… write …"`) and the server gives an
- * ETag, so every write is conditional. Writes reuse Home's form engine: the
+ * profile document (`WAC-Allow: user="… write …"`, or no such header for a
+ * profile in the account's own storage, as ACP servers send none) and the
+ * server gives an ETag, so every write is conditional. Writes reuse Home's form engine: the
  * whole document is read, only the edited statements change, and it is put
  * back with `If-Match`, keeping the issuer, storage and every other statement.
  * The demo and extension sessions stay read-only.
@@ -99,9 +100,13 @@ export async function loadProfileEditor(
       void response.body?.cancel().catch(() => {});
       return READ_ONLY_PROFILE;
     }
-    const allow = parseWacAllow(response.headers.get("wac-allow") ?? "");
+    const allow = response.headers.get("wac-allow");
+    const writable =
+      allow === null
+        ? document.startsWith(account.storageUrl)
+        : parseWacAllow(allow)?.user.includes("write");
     etag = response.headers.get("etag");
-    if (!allow?.user.includes("write") || !etag) {
+    if (!writable || !etag) {
       void response.body?.cancel().catch(() => {});
       return READ_ONLY_PROFILE;
     }
