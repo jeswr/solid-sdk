@@ -456,6 +456,8 @@ it("snaps a moving box to the nearest edges and middles in view", () => {
   expect(snapBox({ x: 200, y: 2, width: 30, height: 30 }, guides, 6).lines).toEqual([
     { axis: "y", at: 0, from: 0, to: 230 },
   ]);
+  const line = (at: number) => ({ axis: "x" as const, at, from: 0, to: 1 });
+  expect(snapBox({ x: 0, y: 0, width: 0, height: 0 }, [line(1), line(3)], 6).dx).toBe(1);
   expect(snapBox({ x: 900, y: 900, width: 1, height: 1 }, guides, 6)).toEqual({
     dx: 0,
     dy: 0,
