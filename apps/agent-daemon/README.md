@@ -97,6 +97,16 @@ snapshots immediately on hints, resync and loss of notification availability.
 Heartbeat RDF is written at startup and every 60 seconds to
 `agent/control/heartbeat.ttl`, including while ingest is suspended.
 
+The owner's account settings are asked for through `executor.accountAccess` before an account is
+listed, again before its messages are imported, and before each message is triaged or drafted for.
+A disconnected account or one with Read off is not listed; if that happens during a batch the batch
+stops and keeps its cursor. With Triage or Draft off, messages are still imported and no model call
+is made for that step; they are not picked up again when it is turned back on. Settings that can't
+be read allow nothing. The executor checks Send itself, for every proposal including those from
+owner conversations. Pass the executor an `accountRecord` lookup that maps each daemon account ID to
+its record, for example with `workspace.account(url)`. The heartbeat's `agent:appliedControl` names
+the newest account control the agent has read for each account, so the owner's app can say it arrived.
+
 The host must construct the executor with fresh, cryptographically verified owner
 controls, approvals and mandates: parsing RDF is insufficient. Its local HALT check
 must read `createLocalState(...).halted` on every gate pass, and use its

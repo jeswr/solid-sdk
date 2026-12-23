@@ -111,6 +111,13 @@ function harness() {
     plan: () => ({ channel: "websocket", reason: "fixture" }),
   };
   const executor = {
+    accountAccess: vi.fn(async (_account: { id: string }, _binding: string) => ({
+      read: true,
+      triage: true,
+      draft: true,
+      send: true,
+    })),
+    appliedControls: vi.fn(async (): Promise<string[]> => []),
     status: vi.fn(async (): Promise<"running" | "paused" | "stopped"> => "running"),
     runOutboxOnce: vi.fn(async () => ({})),
     onControlOrMandateChange: vi.fn(async () => ({})),

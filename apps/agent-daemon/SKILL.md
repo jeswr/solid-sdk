@@ -39,6 +39,8 @@ never grants authority. Channel send imports remain executor-only.
 Wire local.halted and local.assertNotHalted into the executor's asynchronous gate and
 synchronous dispatch fence. CLI resume uses the same verified control adapter and
 removes HALT only after a fresh signed owner Resume; never parse a control as authority.
+Verify controls with `lapsedLimits`, and map daemon accounts to owner records with the executor's
+`accountRecord`: the daemon asks `executor.accountAccess` before listing, triaging or drafting.
 The Resume must be signed after the local stop: compare its browser timestamp strictly
 with the later of HALT's recorded `halted <ISO time>` and its modification time, check
 authorisation again under halt.lock, keep a HALT with no readable time, and reject
