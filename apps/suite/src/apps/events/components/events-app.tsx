@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { Invitation, InviteeData } from "@jeswr/solid-events";
+import { type Invitation, type InviteeData, PublicationError } from "@jeswr/solid-events";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, Toaster, toast } from "@jeswr/suite-ui";
 import {
   ArrowLeft,
@@ -107,7 +107,12 @@ function EventsWorkspace() {
   const invited = useInvited(session, !loading, now);
   const fetch = ownEventFetch(session);
   const go = useCallback((next: Place) => router.push(eventsHref(next)), [router]);
-  const event = place.event ? events.find((row) => row.url === place.event) : undefined;
+  // An event that is deleted elsewhere while it is being edited stays until its form is closed.
+  const [editing, setEditing] = useState<Invitation>();
+  const event = place.event
+    ? (events.find((row) => row.url === place.event) ??
+      (editing?.url === place.event ? editing : undefined))
+    : undefined;
   const lists = {
     upcoming: filterInvitations(events, "upcoming", now),
     past: filterInvitations(events, "past", now),
@@ -190,6 +195,7 @@ function EventsWorkspace() {
             onDuplicate={(source, invitees) =>
               setCreating({ template: duplicateOf(source, now), invitees })
             }
+            onEditing={setEditing}
             onDeleted={() => router.replace(eventsHref({ view: place.view }))}
           />
         ) : place.event ? (
@@ -280,14 +286,25 @@ function EventsWorkspace() {
           onClose={() => setCreating(undefined)}
           template={creating.template}
           invitees={creating.invitees}
-          onSave={(data, { added, send }) => {
-            const url = controller.save(data, added);
-            go({ view: data.publication === "draft" ? "drafts" : "upcoming", event: url });
-            void controller.settled().then(() => {
-              const saved = controller.saved(url);
-              if (send && saved?.publication === "published")
-                void sendInvitations(controller, saved, added);
-            });
+          onSave={async (data, { added, send }) => {
+            const id = crypto.randomUUID();
+            let saved: Invitation;
+            try {
+              saved = await controller.submit(data, { added, removed: [] }, undefined, id);
+            } catch (error) {
+              if (!(error instanceof PublicationError)) throw error;
+              // The event is in the pod: only sharing it failed, which its own page can repeat.
+              toast.error(error.message);
+              await controller.refresh();
+              go({
+                view: error.draftRestored ? "drafts" : "upcoming",
+                event: controller.addressOf(id),
+              });
+              return;
+            }
+            const draft = saved.publication === "draft";
+            go({ view: draft ? "drafts" : "upcoming", event: saved.url });
+            if (send && !draft) void sendInvitations(controller, saved, added);
           }}
         />
       )}

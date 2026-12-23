@@ -199,6 +199,11 @@ it("seeds demo once, leaves other sessions untouched and covers every collection
   const drinks = events.find((e) => e.name === "Harbour Map launch drinks");
   if (!drinks) throw new Error("Missing sample");
   expect(await repository.invitees(drinks)).toHaveLength(3);
+  const draft = events.find((e) => e.publication === "draft");
+  if (!draft) throw new Error("Missing sample");
+  // The app says that only the organiser can see a draft, and checks it.
+  expect(await repository.isShared(draft)).toBe(false);
+  expect(await repository.isShared(drinks)).toBe(true);
   const fetch = vi.fn();
   await ensureEventsSample({ ...session, mode: "solid", publicFetch: fetch, fetch });
   expect(fetch).not.toHaveBeenCalled();

@@ -210,7 +210,7 @@ it("suppresses subscription refresh during saves, reports a failed write, and ch
     await value.controller.settled();
   });
   expect(failure).toHaveBeenLastCalledWith(unsure.message);
-  expect(unsure.message).toContain("Check its sharing settings");
+  expect(unsure.message).toContain("some people may still be able to open it");
   const { RepliesClosedError } = await import("@jeswr/solid-events");
   const closed = new RepliesClosedError(new Error("412"));
   vi.spyOn(value.controller.repository, "create").mockRejectedValueOnce(closed);
@@ -281,7 +281,9 @@ it("reports unreadable invitations while still showing the readable ones", async
   await act(async () => {
     await value.controller.refresh();
   });
-  expect(failure).toHaveBeenCalledWith("Some events couldn't be loaded. The others are shown.");
+  expect(failure).toHaveBeenCalledWith(
+    "Some events couldn't be read just now, so they may be missing or out of date.",
+  );
   expect(value.events).toEqual([]);
   failure.mockRestore();
   await view.unmount();

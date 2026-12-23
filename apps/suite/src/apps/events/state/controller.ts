@@ -7,15 +7,51 @@ import {
   type EventData,
   type Invitation,
   type InviteeData,
+  InviteesError,
+  PublicationError,
+  RepliesClosedError,
   UnshareError,
 } from "@jeswr/solid-events";
 
 /** Deleting stopped part way or was refused; the event is still listed and can be deleted again. */
 export class EventDeletionError extends Error {
   constructor(cause: unknown) {
-    super("Couldn't delete the event. Check your connection and try again.", { cause });
+    super(
+      "Couldn't delete the event, or only part of it. Check your connection and delete it again.",
+      { cause },
+    );
     this.name = "EventDeletionError";
   }
+}
+/** What is stored is not the version that was opened, so saving would undo somebody's change. */
+export class EventChangedError extends Error {
+  constructor(cause?: unknown) {
+    super(
+      "This event was changed or deleted somewhere else after you opened it, so this wasn't saved. Open it again to see the latest version.",
+      { cause },
+    );
+    this.name = "EventChangedError";
+  }
+}
+const isChange = (error: unknown) => {
+  const { code, status } = Object(error) as { code?: unknown; status?: unknown };
+  return code === "precondition-failed" || status === 412 || status === 404;
+};
+/** What to tell the person about a change that failed. */
+export function explain(error: unknown): string {
+  return error instanceof PublicationError ||
+    error instanceof RepliesClosedError ||
+    error instanceof UnshareError ||
+    error instanceof InviteesError ||
+    error instanceof EventDeletionError ||
+    error instanceof EventChangedError
+    ? error.message
+    : "Couldn't save the event. Check your connection and try again.";
+}
+/** Changes to a guest list that go with an event's details. */
+export interface GuestListChanges {
+  added: readonly InviteeData[];
+  removed: readonly string[];
 }
 
 type Repository = ReturnType<typeof createEventsRepository>;
@@ -33,6 +69,8 @@ export interface EventsSnapshot {
 export class EventsController {
   private confirmed = new Map<string, Invitation>();
   private edits = new Map<symbol, Invitation>();
+  /** Which version each save made here started from, and what it became. */
+  private successors = new Map<string, Invitation>();
   private listeners = new Set<() => void>();
   private generation = 0;
   private queue: Promise<unknown> = Promise.resolve();
@@ -67,37 +105,131 @@ export class EventsController {
     const generation = ++this.generation;
     try {
       let events = first && generation === 1 ? await first.catch(() => []) : [];
-      if (!events.length) events = await this.repository.list();
+      const unread = new Set<string>();
+      if (!events.length) events = await this.repository.list((folder) => unread.add(folder));
       if (!this.active || generation !== this.generation) return;
-      this.confirmed = new Map(events.map((e) => [e.url, e]));
+      // One that couldn't be read just now is still there, and may be open in a form.
+      const kept = [...this.confirmed.values()].filter(({ url }) =>
+        unread.has(new URL(".", url).href),
+      );
+      this.confirmed = new Map([...events, ...kept].map((e) => [e.url, e]));
       this.emit({ loading: false, error: false });
     } catch {
       if (this.active && generation === this.generation) this.emit({ loading: false, error: true });
     }
   }
+  /** Where the event made with this `id` will be. */
+  addressOf(id: string): string {
+    return new URL(`${id}/index.ttl`, this.repository.base).href;
+  }
+  /** Save in the background; a failure goes to `onFailure`. Returns the event's address. */
   save(
     data: EventData,
     invitees: InviteeData[] = [],
     existing?: Invitation,
     id: string = crypto.randomUUID(),
   ): string {
-    const url = existing?.url ?? new URL(`${id}/index.ttl`, this.repository.base).href;
+    this.start(data, { added: existing ? [] : invitees, removed: [] }, existing, id);
+    return existing?.url ?? this.addressOf(id);
+  }
+  /** Save for somebody who is waiting: rejects with what went wrong instead of reporting it.
+   * Guests are changed first, and nothing else is saved when that fails: publishing would let in
+   * somebody who is still on the list. Doing it all again after a failure is safe. */
+  async submit(
+    data: EventData,
+    guests: GuestListChanges,
+    existing?: Invitation,
+    id: string = crypto.randomUUID(),
+  ): Promise<Invitation> {
+    let failure: { error: unknown } | undefined;
+    let saved: Invitation | undefined;
+    this.start(
+      data,
+      guests,
+      existing,
+      id,
+      (error) => {
+        failure = { error };
+      },
+      (result) => {
+        saved = result;
+      },
+    );
+    await this.queue;
+    if (failure) throw failure.error;
+    return saved as Invitation;
+  }
+  private start(
+    data: EventData,
+    { added, removed }: GuestListChanges,
+    existing: Invitation | undefined,
+    id: string,
+    onFailure = this.onFailure,
+    onSaved: (result: Invitation) => void = () => {},
+  ) {
+    const url = existing?.url ?? this.addressOf(id);
     const token = Symbol();
     ++this.generation;
     this.edits.set(token, { ...data, url, etag: existing?.etag ?? null });
     this.emit();
-    this.enqueue(token, async () => {
-      let result: Invitation;
-      if (existing) {
-        result = await this.repository.update(this.confirmed.get(url) ?? existing, data);
-      } else {
-        result = await this.repository.create(data, invitees, id);
-      }
-      this.confirmed.set(result.url, result);
-      if ("registrationWarning" in result && typeof result.registrationWarning === "string")
-        this.onWarning(result.registrationWarning);
-    });
-    return url;
+    this.enqueue(
+      token,
+      async () => {
+        let result: Invitation;
+        let from: string | null = null;
+        if (existing) {
+          result = await this.changing(existing, async (current) => {
+            from = current.etag;
+            for (const webId of removed) await this.repository.removeInvitee(current, webId);
+            if (added.length) await this.repository.addInvitees(current, added);
+            return this.repository.update(current, data);
+          });
+        } else {
+          result = await this.repository.create(data, added, id);
+        }
+        this.succeed(from, result);
+        if ("registrationWarning" in result && typeof result.registrationWarning === "string")
+          this.onWarning(result.registrationWarning);
+        onSaved(result);
+      },
+      onFailure,
+    );
+  }
+  private succeed(from: string | null, result: Invitation) {
+    this.confirmed.set(result.url, result);
+    if (from === result.etag) return;
+    // The newest version has no successor, even if an older one was the same.
+    this.successors.delete(`${result.url} ${result.etag}`);
+    this.successors.set(`${result.url} ${from}`, result);
+  }
+  private async changing<T>(
+    existing: Invitation,
+    work: (current: Invitation) => Promise<T>,
+  ): Promise<T> {
+    const current = this.current(existing);
+    try {
+      return await work(current);
+    } catch (error) {
+      throw isChange(error) ? new EventChangedError(error) : error;
+    }
+  }
+  /** The stored version to change, given the one the person was looking at. They may differ by
+   * this controller's own saves only: anything else is somebody's change, on another device or in
+   * another tab, that they haven't seen. */
+  private current(existing: Invitation): Invitation {
+    const held = this.confirmed.get(existing.url);
+    const latest = this.latest(existing);
+    // A cached listing can be older than a save made here, so both are followed forward.
+    if (held && this.latest(held).etag !== latest.etag) throw new EventChangedError();
+    return latest === existing ? (held ?? existing) : latest;
+  }
+  /** What this controller's own saves made of a version. */
+  private latest(version: Invitation): Invitation {
+    for (;;) {
+      const next = this.successors.get(`${version.url} ${version.etag}`);
+      if (!next) return version;
+      version = next;
+    }
   }
   /** The stored version of an event, once a save of it has been confirmed. */
   saved(url: string): Invitation | undefined {
@@ -108,14 +240,15 @@ export class EventsController {
   reshare(existing: Invitation): Promise<boolean> {
     return this.sharing(existing, "reshare");
   }
-  /** Stop sharing a published invitation; it becomes a private draft (sst-4dzw). Queued like
+  /** Stop sharing a published invitation; it becomes a private draft (sst-4dzw). For a draft,
+   * withdraw the access that a failed publication left. Queued like
    * `reshare` and judged by the repository from the stored invitation. */
   unshare(existing: Invitation): Promise<boolean> {
     return this.sharing(existing, "unshare");
   }
   private async sharing(existing: Invitation, action: "reshare" | "unshare"): Promise<boolean> {
     const done = await this.queued(existing, async (current) => {
-      this.confirmed.set(current.url, await this.repository[action](current));
+      this.succeed(current.etag, await this.repository[action](current));
       return true;
     });
     return done ?? false;
@@ -133,16 +266,26 @@ export class EventsController {
       try {
         await this.repository.remove(current);
       } catch (error) {
-        throw error instanceof UnshareError ? error : new EventDeletionError(error);
+        throw error instanceof UnshareError || isChange(error)
+          ? error
+          : new EventDeletionError(error);
       }
       this.confirmed.delete(current.url);
       return true;
     });
     return done ?? false;
   }
-  /** Put a deleted draft back where it was, with its guest list. */
-  restore({ url, etag: _etag, ...data }: Invitation, invitees: InviteeData[]): string {
-    return this.save(data, invitees, undefined, new URL(".", url).pathname.split("/").at(-2));
+  /** Put a deleted draft back where it was, with its whole guest list: false when that failed, and
+   * then it can be tried again. */
+  async restore(
+    { url, etag: _etag, ...data }: Invitation,
+    invitees: readonly InviteeData[],
+  ): Promise<boolean> {
+    const id = new URL(".", url).pathname.split("/").at(-2);
+    return this.submit(data, { added: invitees, removed: [] }, undefined, id).then(
+      () => true,
+      () => false,
+    );
   }
   /** Runs behind earlier edits, on the version they left; undefined when it failed. */
   private queued<T>(
@@ -155,15 +298,15 @@ export class EventsController {
     this.emit();
     let result: T | undefined;
     this.enqueue(token, async () => {
-      result = await work(this.confirmed.get(existing.url) ?? existing);
+      result = await this.changing(existing, work);
     });
     return this.queue.then(() => result);
   }
-  private enqueue(token: symbol, work: () => Promise<void>) {
+  private enqueue(token: symbol, work: () => Promise<void>, onFailure = this.onFailure) {
     this.queue = this.queue
       .then(work)
       .catch((error: unknown) => {
-        this.onFailure(error);
+        onFailure(error);
       })
       .finally(() => {
         this.edits.delete(token);

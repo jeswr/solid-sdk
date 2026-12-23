@@ -3,9 +3,21 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Sonnet 5.5
 
-import { EVENT_STATUS, type Invitation, UnshareError } from "@jeswr/solid-events";
+import {
+  EVENT_STATUS,
+  type Invitation,
+  InviteesError,
+  PublicationError,
+  RepliesClosedError,
+  UnshareError,
+} from "@jeswr/solid-events";
 import { expect, it, vi } from "vitest";
-import { EventDeletionError, EventsController } from "../../src/apps/events/state/controller";
+import {
+  EventChangedError,
+  EventDeletionError,
+  EventsController,
+  explain,
+} from "../../src/apps/events/state/controller";
 
 const event: Invitation = {
   url: "https://host.example/events/e/index.ttl",
@@ -40,6 +52,7 @@ function fixture() {
     registerInTypeIndex: vi.fn(),
     reshare: vi.fn(),
     unshare: vi.fn(),
+    isShared: vi.fn(),
     addInvitees: vi.fn(),
     removeInvitee: vi.fn(),
     remove: vi.fn(),
@@ -350,18 +363,138 @@ it("deletes an event from the list only once the pod has, and explains a failure
   expect(controller.saved(event.url)).toBeUndefined();
   expect(controller.snapshot().events).toEqual([]);
 });
-it("puts a deleted draft back at its own address with its guests", async () => {
+const guestOf = (id: string) => ({
+  webId: `https://${id}.example/me`,
+  event: `${event.url}#it`,
+  invitedAt: new Date(),
+});
+// Undo used to work once: when its request failed, the event and its guest list were lost.
+it("puts a deleted draft back at its own address with its guests, as often as it takes", async () => {
+  const { repository, controller, failure } = fixture();
+  await controller.refresh();
+  const guest = guestOf("g");
+  const draft = { ...event, publication: "draft" as const };
+  repository.create.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(draft);
+  await expect(controller.restore(draft, [guest])).resolves.toBe(false);
+  // The offer to undo says so itself, and is still there.
+  expect(failure).not.toHaveBeenCalled();
+  repository.list.mockResolvedValue([draft]);
+  await expect(controller.restore(draft, [guest])).resolves.toBe(true);
+  expect(controller.saved(event.url)).toEqual(draft);
+  const { url: _url, etag: _etag, ...data } = draft;
+  expect(repository.create.mock.calls).toEqual([
+    [data, [guest], "e"],
+    [data, [guest], "e"],
+  ]);
+});
+it("keeps the last known version of an event that couldn't be read just now", async () => {
+  const { repository, controller } = fixture();
+  const other = { ...event, url: "https://host.example/events/other/index.ttl" };
+  repository.list.mockResolvedValue([event, other]);
+  await controller.refresh();
+  // One failed read used to drop the event, which closed the form it was open in.
+  repository.list.mockImplementation(async (onUnread: (folder: string) => void) => {
+    onUnread("https://host.example/events/e/");
+    onUnread("https://host.example/events/never-read/");
+    return [];
+  });
+  await controller.refresh();
+  expect(controller.snapshot().events).toEqual([event]);
+});
+// The version to change was looked up when saving, so a form opened before somebody else's change
+// silently overwrote it.
+it("refuses to save over a change made elsewhere since the form was opened", async () => {
+  const { repository, controller, failure } = fixture();
+  await controller.refresh();
+  const theirs = { ...event, location: "New hall", etag: '"theirs"' };
+  repository.list.mockResolvedValue([theirs]);
+  await controller.refresh();
+  const nobody = { added: [guestOf("tavi")], removed: ["https://cleo.example/me"] };
+  await expect(
+    controller.submit({ ...event, name: "Dinner" }, nobody, event),
+  ).rejects.toBeInstanceOf(EventChangedError);
+  controller.save({ ...event, name: "Dinner" }, [], event);
+  await controller.settled();
+  expect(failure).toHaveBeenCalledWith(expect.any(EventChangedError));
+  await expect(controller.uninvite(event, "https://cleo.example/me")).resolves.toBeUndefined();
+  for (const change of [repository.update, repository.addInvitees, repository.removeInvitee])
+    expect(change).not.toHaveBeenCalled();
+  expect(controller.snapshot().events).toEqual([theirs]);
+  // The server says the same of a change that hasn't been read here yet.
+  for (const refusal of [
+    { code: "precondition-failed" },
+    { status: 412 },
+    // Deleted meanwhile.
+    { status: 404 },
+  ]) {
+    repository.update.mockRejectedValueOnce(Object.assign(new Error("no"), refusal));
+    await expect(
+      controller.submit(theirs, { added: [], removed: [] }, theirs),
+    ).rejects.toBeInstanceOf(EventChangedError);
+  }
+});
+it("follows its own saves from the version that was opened, but nobody else's", async () => {
   const { repository, controller } = fixture();
   await controller.refresh();
-  const guest = { webId: "https://g.example/me", event: `${event.url}#it`, invitedAt: new Date() };
-  const draft = { ...event, publication: "draft" as const };
-  repository.create.mockResolvedValueOnce(draft);
-  expect(controller.restore(draft, [guest])).toBe(event.url);
-  await controller.settled();
-  const { url: _url, etag: _etag, ...data } = draft;
-  expect(repository.create).toHaveBeenCalledWith(
-    data,
-    [guest],
-    new URL(event.url).pathname.split("/").at(-2),
-  );
+  const versions = ['"two"', '"three"', '"one"'];
+  for (const etag of versions) {
+    repository.update.mockResolvedValueOnce({ ...event, etag });
+    await controller.submit(event, { added: [], removed: [] }, { ...event, etag: '"one"' });
+  }
+  expect(repository.update.mock.calls.map(([current]) => current.etag)).toEqual([
+    '"one"',
+    '"two"',
+    '"three"',
+  ]);
+  // Saved over from somewhere else in between.
+  repository.list.mockResolvedValue([{ ...event, etag: '"theirs"' }]);
+  await controller.refresh();
+  await expect(
+    controller.submit(event, { added: [], removed: [] }, { ...event, etag: '"two"' }),
+  ).rejects.toBeInstanceOf(EventChangedError);
+});
+it("changes guests before the details, and saves no details when that fails", async () => {
+  const { repository, controller, failure } = fixture();
+  await controller.refresh();
+  const saved = { ...event, name: "Dinner", etag: '"two"' };
+  repository.update.mockResolvedValue(saved);
+  const changes = { added: [guestOf("tavi")], removed: ["https://cleo.example/me"] };
+  const refused = new InviteesError("remove", false, new Error("offline"));
+  repository.removeInvitee.mockRejectedValueOnce(refused);
+  await expect(controller.submit(saved, changes, event)).rejects.toBe(refused);
+  expect(repository.addInvitees).not.toHaveBeenCalled();
+  expect(repository.update).not.toHaveBeenCalled();
+  // The form explains it, not a message elsewhere.
+  expect(failure).not.toHaveBeenCalled();
+  await expect(controller.submit(saved, changes, event)).resolves.toEqual(saved);
+  expect(repository.removeInvitee).toHaveBeenLastCalledWith(event, "https://cleo.example/me");
+  expect(repository.addInvitees).toHaveBeenCalledWith(event, changes.added);
+  expect(repository.update).toHaveBeenCalledWith(event, saved);
+});
+it("resolves a new event to what was saved, at the address it was given", async () => {
+  const { repository, controller } = fixture();
+  const url = controller.addressOf("picnic");
+  expect(url).toBe("https://host.example/events/picnic/index.ttl");
+  repository.create.mockResolvedValueOnce({ ...event, url });
+  const guest = guestOf("tavi");
+  await expect(
+    controller.submit(event, { added: [guest], removed: [] }, undefined, "picnic"),
+  ).resolves.toMatchObject({ url });
+  expect(repository.create).toHaveBeenCalledWith(event, [guest], "picnic");
+  await controller.submit(event, { added: [], removed: [] });
+  expect(repository.create.mock.lastCall?.[2]).toMatch(/^[\da-f-]{36}$/);
+});
+it("explains what went wrong in its own words where it can", () => {
+  const cause = new Error("offline");
+  for (const error of [
+    new PublicationError(false, cause),
+    new RepliesClosedError(cause),
+    new UnshareError(false, cause),
+    new InviteesError("add", true, cause),
+    new EventDeletionError(cause),
+    new EventChangedError(),
+  ])
+    expect(explain(error)).toBe(error.message);
+  for (const error of [cause, undefined])
+    expect(explain(error)).toBe("Couldn't save the event. Check your connection and try again.");
 });

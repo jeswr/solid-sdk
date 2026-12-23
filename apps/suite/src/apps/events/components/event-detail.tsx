@@ -3,7 +3,14 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { EVENT_STATUS, type Invitation, type InviteeData, readReplies } from "@jeswr/solid-events";
+import {
+  EVENT_STATUS,
+  type EventData,
+  type Invitation,
+  type InviteeData,
+  PublicationError,
+  readReplies,
+} from "@jeswr/solid-events";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -81,12 +88,15 @@ export function OrganiserDetail({
   back,
   focus = false,
   onDuplicate,
+  onEditing,
   onDeleted,
 }: {
   event: Invitation;
   back?: ReactNode;
   focus?: boolean;
   onDuplicate(event: Invitation, invitees: readonly InviteeData[]): void;
+  /** The version whose form is open; undefined once it is closed. */
+  onEditing?: ((event: Invitation | undefined) => void) | undefined;
   onDeleted(): void;
 }) {
   const { session, controller, saving } = useEvents();
@@ -100,7 +110,16 @@ export function OrganiserDetail({
   const [invitees, setInvitees] = useState<InviteeData[]>();
   const [listFailed, setListFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [open, setOpen] = useState<"edit" | "guests" | "self">();
+  const [open, setOpen] = useState<"guests" | "self">();
+  // The form keeps the version it opened with, whatever is read meanwhile.
+  const [editing, setEditing] = useState<{
+    event: Invitation;
+    invitees: readonly InviteeData[] | undefined;
+  }>();
+  useEffect(() => {
+    onEditing?.(editing?.event);
+    return () => onEditing?.(undefined);
+  }, [editing, onEditing]);
   const [confirm, setConfirm] = useState<Confirm>();
   const sheet = useShareSheet();
   // The guest list is its own set of records, so an edit of the event does not change it.
@@ -121,41 +140,50 @@ export function OrganiserDetail({
       live = false;
     };
   }, [controller, event.url, stored, attempt]);
+  // A publication that failed part way can leave people able to open what is a draft again.
+  const [access, setAccess] = useState<"private" | "shared" | "unknown">("private");
+  const settled = saving === 0;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read again after every change
+  useEffect(() => {
+    if (!stored || !draft || !settled) return;
+    let live = true;
+    void controller.repository.isShared(event).then(
+      (shared) => {
+        if (live) setAccess(shared ? "shared" : "private");
+      },
+      () => {
+        if (live) setAccess("unknown");
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [controller, event.url, event.etag, stored, draft, settled]);
   const guests = invitees ?? [];
   const reachable = guests.filter(({ webId }) => webId);
   const busy = saving > 0 || !stored;
   const answered = new Set(replies.state.replies.map(({ agent }) => agent));
   const waiting = reachable.filter(({ webId }) => !answered.has(webId));
 
-  /** Guests first: publishing then covers exactly them, and it waits when the list could not be
-   * changed. Someone who is still on it would otherwise be let in. */
-  async function save(data: Parameters<typeof controller.save>[0], changes: GuestChanges) {
-    let failed = false;
-    let current = guests;
-    for (const webId of changes.removed) {
-      const list = await controller.uninvite(event, webId);
-      if (list) {
-        current = list;
-        setInvitees(list);
-      } else failed = true;
+  /** The form waits for this. What it rejects with is explained there. */
+  async function save(data: EventData, changes: GuestChanges, opened: Invitation) {
+    const reread = () => setAttempt((n) => n + 1);
+    let saved: Invitation;
+    try {
+      saved = await controller.submit(data, changes, opened);
+    } catch (error) {
+      reread();
+      if (!(error instanceof PublicationError)) throw error;
+      // The changes are saved; only sharing them failed, which this page can repeat.
+      toast.error(error.message);
+      return;
     }
-    if (changes.added.length) {
-      const list = await controller.invite(event, changes.added);
-      if (list) {
-        current = list;
-        setInvitees(list);
-      } else failed = true;
-    }
-    if (failed && draft && data.publication === "published") {
-      data = { ...data, publication: "draft" };
-      toast.warning("Not published, because the guest list couldn't be changed. Try again.");
-    }
-    controller.save(data, [], event);
-    await controller.settled();
-    const saved = controller.saved(event.url);
-    if (failed || !changes.send || saved?.publication !== "published") return;
+    if (changes.added.length || changes.removed.length) reread();
+    if (!changes.send || saved.publication !== "published") return;
     // Publishing tells everyone on the list; an edit tells only the people it added.
-    await sendInvitations(controller, saved, draft ? await latest(saved, current) : changes.added);
+    void (
+      opened.publication === "draft" ? latest(saved, guests) : Promise.resolve(changes.added)
+    ).then((people) => sendInvitations(controller, saved, people));
   }
   /** The stored guest list, which another tab may have changed before this one published. */
   const latest = (saved: Invitation, otherwise: readonly InviteeData[]) =>
@@ -180,11 +208,31 @@ export function OrganiserDetail({
     } catch {
       return setConfirm("delete");
     }
-    if (!(await controller.remove(event))) return;
-    toast.success(`Deleted '${event.name}'`, {
+    if (!(await controller.remove(event))) {
+      // Only the answer may have been lost: then it is gone, and can still be put back.
+      await controller.refresh();
+      if (controller.saved(event.url)) {
+        setAttempt((n) => n + 1);
+        return;
+      }
+    }
+    // Offered again after a failure, for as long as putting it back hasn't worked.
+    const undo = {
       duration: 10_000,
-      action: { label: "Undo", onClick: () => void controller.restore(event, guestList) },
-    });
+      action: {
+        label: "Undo",
+        onClick: () =>
+          void controller.restore(event, guestList).then((restored) => {
+            if (restored) toast.success(`'${event.name}' is back`);
+            else
+              toast.error(
+                `Couldn't bring back '${event.name}'. Check your connection, then try Undo again.`,
+                undo,
+              );
+          }),
+      },
+    };
+    toast.success(`Deleted '${event.name}'`, undo);
     onDeleted();
   }
   const act: Record<Confirm, () => void> = {
@@ -245,7 +293,7 @@ export function OrganiserDetail({
               <Button
                 variant="outline"
                 disabled={busy || (!invitees && !listFailed)}
-                onClick={() => setOpen("edit")}
+                onClick={() => setEditing({ event, invitees })}
               >
                 <Pencil size={16} aria-hidden="true" />
                 Edit
@@ -359,7 +407,35 @@ export function OrganiserDetail({
         <div className="ev-column">
           {draft ? (
             <section className="ev-panel" aria-labelledby="ev-draft-title">
-              <h2 id="ev-draft-title">Only you can see this</h2>
+              <h2 id="ev-draft-title">
+                {access === "private"
+                  ? "Only you can see this"
+                  : access === "shared"
+                    ? "Some people may still be able to open this"
+                    : "This is a draft"}
+              </h2>
+              {access === "shared" && (
+                <>
+                  <p>
+                    It's a draft, but the last time it was shared, access couldn't be taken away
+                    again.
+                  </p>
+                  <Button
+                    className="ev-withdraw"
+                    disabled={busy}
+                    onClick={() =>
+                      void controller.unshare(event).then((done) => {
+                        if (done) toast.success("Only you can open it now");
+                      })
+                    }
+                  >
+                    Withdraw access
+                  </Button>
+                </>
+              )}
+              {access === "unknown" && (
+                <p>Couldn't check whether anyone else can open it. Reload to check again.</p>
+              )}
               <p className="ev-muted">
                 {event.visibility === "link"
                   ? "Publish it to get a link you can share."
@@ -469,13 +545,13 @@ export function OrganiserDetail({
           )}
         </div>
       </div>
-      {open === "edit" && (
+      {editing && (
         <EventForm
           session={session}
-          onClose={() => setOpen(undefined)}
-          existing={event}
-          invitees={invitees}
-          onSave={(data, changes) => void save(data, changes)}
+          onClose={() => setEditing(undefined)}
+          existing={editing.event}
+          invitees={editing.invitees}
+          onSave={(data, changes) => save(data, changes, editing.event)}
         />
       )}
       {open === "guests" && (

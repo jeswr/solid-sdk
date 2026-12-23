@@ -105,6 +105,41 @@ test.describe("organising and being invited", () => {
     await expect(page.getByRole("heading", { name: "2 people invited" })).toBeVisible();
   });
 
+  test("an event that changed in another tab is not overwritten, and the form keeps what was typed", async ({
+    page,
+    context,
+  }) => {
+    await page.goto("/events");
+    await card(page, OPEN_DAY).getByRole("link").click({ timeout: 60_000 });
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const form = page.getByRole("dialog", { name: "Edit event" });
+    await form.getByLabel("Description (optional)", { exact: true }).fill("Typed before the clash");
+
+    const other = await context.newPage();
+    await seedDemoSession(other);
+    await other.goto(page.url());
+    await other.getByRole("button", { name: "Edit", exact: true }).click({ timeout: 60_000 });
+    const theirs = other.getByRole("dialog", { name: "Edit event" });
+    await theirs.getByLabel("Place", { exact: true }).fill("The long barn");
+    await theirs.getByRole("button", { name: "Save changes", exact: true }).click();
+    await expect(theirs).toHaveCount(0);
+    await saved(other);
+    await other.close();
+
+    await form.getByRole("button", { name: "Save changes", exact: true }).click();
+    await expect(form.getByRole("alert")).toContainText("changed or deleted somewhere else");
+    await expect(form.getByLabel("Description (optional)", { exact: true })).toHaveValue(
+      "Typed before the clash",
+    );
+    await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page
+      .getByRole("alertdialog", { name: "Discard your changes?" })
+      .getByRole("button", { name: "Discard" })
+      .click();
+    await expect(form).toHaveCount(0);
+    await expect(page.getByText(/The long barn/).first()).toBeVisible();
+  });
+
   test("a form with unsaved work asks before it closes, and keeps to the window's left edge", async ({
     page,
   }) => {
@@ -122,12 +157,16 @@ test.describe("organising and being invited", () => {
     );
     expect(day?.y).toBe(time?.y);
     await expect(form.getByText(/Try tomorrow/)).toHaveCount(0);
+    // An untouched form closes at once.
+    await page.keyboard.press("Escape");
+    await expect(form).toHaveCount(0);
+    await page.getByRole("button", { name: "New event", exact: true }).click();
     await form.getByLabel("Name", { exact: true }).fill("Half written");
     await form.getByRole("button", { name: "Cancel", exact: true }).click();
     const ask = page.getByRole("alertdialog", { name: "Discard this event?" });
     await ask.getByRole("button", { name: "Keep editing" }).click();
     await expect(form.getByLabel("Name", { exact: true })).toHaveValue("Half written");
-    await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.keyboard.press("Escape");
     await ask.getByRole("button", { name: "Discard" }).click();
     await expect(form).toHaveCount(0);
   });

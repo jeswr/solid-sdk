@@ -3,14 +3,6 @@
 "use client";
 import type { EventData, Invitation, InviteeData } from "@jeswr/solid-events";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
   Button,
   Dialog,
   DialogContent,
@@ -23,6 +15,7 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { useEffect, useRef, useState } from "react";
+import { useDiscardQuestion } from "@/components/discard-question";
 import type { PodSession } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import {
@@ -34,13 +27,12 @@ import {
   moveStart,
   readDate,
 } from "../lib/forms";
+import { explain, type GuestListChanges } from "../state/controller";
 import { GuestPicker } from "./guest-picker";
 import { guestName } from "./guests-dialog";
 
-/** What to do once the details are saved. */
-export interface GuestChanges {
-  added: InviteeData[];
-  removed: string[];
+/** Who to invite and take off along with the details. */
+export interface GuestChanges extends GuestListChanges {
   /** Tell the new guests through their inboxes once the event is published. */
   send: boolean;
 }
@@ -97,12 +89,15 @@ export function EventForm({
 }: {
   session: PodSession;
   onClose(): void;
+  /** The version being edited. Keep it the same while the form is open: a save is refused when
+   * what is stored has moved on from it. */
   existing?: Invitation | undefined;
   /** Details to start a new event from, such as an event being duplicated. */
   template?: Partial<Invitation> | undefined;
   /** Who is invited now, or to start with; undefined when an event's guest list is not known. */
   invitees?: readonly InviteeData[] | undefined;
-  onSave(data: EventData, guests: GuestChanges): void;
+  /** The form stays open, with everything in it, until this resolves, and explains a rejection. */
+  onSave(data: EventData, guests: GuestChanges): Promise<void>;
 }) {
   const from = existing ?? template;
   const [initial] = useState(() => {
@@ -124,17 +119,34 @@ export function EventForm({
   const [error, setError] = useState("");
   const [pending, setPending] = useState<{ data: EventData; guests: GuestChanges }>();
   const [dirty, setDirty] = useState(false);
-  const [leaving, setLeaving] = useState(false);
+  const [saving, setSaving] = useState<"Saving…" | "Publishing…">();
+  const failure = useRef<HTMLParagraphElement>(null);
   const publication = useRef<"draft" | "published">("draft");
   const more = useRef<HTMLDetailsElement>(null);
   const draft = !existing || existing.publication === "draft";
-  useEffect(() => (dirty ? warnBeforeLeaving() : undefined), [dirty]);
+  const unsaved = dirty || !!saving;
+  useEffect(() => (unsaved ? warnBeforeLeaving() : undefined), [unsaved]);
+  // The form can't hold the keyboard while it saves, so a failure takes it.
+  useEffect(() => {
+    if (error) failure.current?.focus();
+  }, [error]);
   const touch = () => setDirty(true);
-  const close = () => (dirty ? setLeaving(true) : onClose());
-  const finish = (data: EventData, guests: GuestChanges) => {
-    onSave(data, guests);
-    onClose();
-  };
+  const { close, question } = useDiscardQuestion(
+    dirty,
+    existing ? "Discard your changes?" : "Discard this event?",
+    onClose,
+  );
+  async function finish({ data, guests }: { data: EventData; guests: GuestChanges }) {
+    setPending(undefined);
+    setSaving(draft && data.publication === "published" ? "Publishing…" : "Saving…");
+    try {
+      await onSave(data, guests);
+      onClose();
+    } catch (reason) {
+      setError(explain(reason));
+      setSaving(undefined);
+    }
+  }
   function submit(form: FormData) {
     const starts = readDate(start, "the start", initial.start);
     if (!starts) throw new Error("Choose when the event starts.");
@@ -160,7 +172,7 @@ export function EventForm({
     };
   }
   return (
-    <Dialog open onOpenChange={(open) => !open && close()}>
+    <Dialog open onOpenChange={(open) => !open && !saving && close()}>
       <DialogContent className="ev-dialog ev-form-dialog">
         <DialogHeader>
           <DialogTitle>
@@ -184,12 +196,14 @@ export function EventForm({
               <Button variant="outline" onClick={() => setPending(undefined)}>
                 Keep editing
               </Button>
-              <Button onClick={() => finish(pending.data, pending.guests)}>Publish</Button>
+              <Button onClick={() => void finish(pending)}>Publish</Button>
             </div>
           </section>
         )}
         <form
           hidden={!!pending}
+          inert={!!saving}
+          aria-busy={!!saving}
           className="ev-form"
           onChange={touch}
           onInvalidCapture={() => more.current?.setAttribute("open", "")}
@@ -200,9 +214,9 @@ export function EventForm({
               const result = submit(new FormData(event.currentTarget));
               if (existing?.publication === "draft" && result.data.publication === "published")
                 setPending(result);
-              else finish(result.data, result.guests);
-            } catch (failure) {
-              setError(failure instanceof Error ? failure.message : "Check the details above.");
+              else void finish(result);
+            } catch (reason) {
+              setError(reason instanceof Error ? reason.message : "Check the details above.");
             }
           }}
         >
@@ -401,12 +415,12 @@ export function EventForm({
             </div>
           </details>
           {error && (
-            <p role="alert" className="ev-error">
+            <p ref={failure} role="alert" tabIndex={-1} className="ev-error">
               {error}
             </p>
           )}
           <div className="ev-form-buttons">
-            <Button variant="ghost" onClick={close}>
+            <Button variant="ghost" disabled={!!saving} onClick={close}>
               Cancel
             </Button>
             {draft ? (
@@ -415,44 +429,34 @@ export function EventForm({
                 <Button
                   type="submit"
                   variant="outline"
+                  disabled={!!saving}
                   onClick={() => {
                     publication.current = "draft";
                   }}
                 >
-                  Save draft
+                  {saving === "Saving…" ? saving : "Save draft"}
                 </Button>
                 <Button
                   type="submit"
+                  disabled={!!saving}
                   onClick={() => {
                     publication.current = "published";
                   }}
                 >
-                  Publish
+                  {saving === "Publishing…" ? saving : "Publish"}
                 </Button>
               </>
             ) : (
-              <Button type="submit">Save changes</Button>
+              <Button type="submit" disabled={!!saving}>
+                {saving ?? "Save changes"}
+              </Button>
             )}
           </div>
         </form>
-        <AlertDialog open={leaving} onOpenChange={setLeaving}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                {existing ? "Discard your changes?" : "Discard this event?"}
-              </AlertDialogTitle>
-              <AlertDialogDescription>
-                What you have entered here hasn't been saved.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Keep editing</AlertDialogCancel>
-              <AlertDialogAction variant="destructive" onClick={onClose}>
-                Discard
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        <p role="status" className="sr-only">
+          {saving}
+        </p>
+        {question}
       </DialogContent>
     </Dialog>
   );

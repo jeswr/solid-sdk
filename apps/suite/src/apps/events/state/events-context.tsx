@@ -1,13 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 "use client";
-import {
-  createEventsRepository,
-  InviteesError,
-  PublicationError,
-  RepliesClosedError,
-  UnshareError,
-} from "@jeswr/solid-events";
+import { createEventsRepository } from "@jeswr/solid-events";
 import { Button, toast } from "@jeswr/suite-ui";
 import {
   createContext,
@@ -21,7 +15,7 @@ import {
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ensureEventsSample } from "../demo/sample";
-import { EventDeletionError, EventsController } from "./controller";
+import { EventsController, explain } from "./controller";
 
 const Context = createContext<{ session: PodSession; controller: EventsController } | null>(null);
 export function EventsProvider({
@@ -40,18 +34,11 @@ export function EventsProvider({
           owner: session.webId,
           demo: session.mode === "demo",
           onInvalidInvitation: () =>
-            toast.error("Some events couldn't be loaded. The others are shown."),
+            toast.error(
+              "Some events couldn't be read just now, so they may be missing or out of date.",
+            ),
         }),
-        (error) =>
-          toast.error(
-            error instanceof PublicationError ||
-              error instanceof RepliesClosedError ||
-              error instanceof UnshareError ||
-              error instanceof InviteesError ||
-              error instanceof EventDeletionError
-              ? error.message
-              : "Couldn't save the event. Check your connection and try again.",
-          ),
+        (error) => toast.error(explain(error)),
         (message) => toast.warning(message),
       ),
     [session],

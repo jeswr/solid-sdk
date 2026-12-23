@@ -142,9 +142,10 @@ separate guest Read grants and the organiser's access remain. Reopening replies 
 Publishing is a multi-resource operation and commits state before it widens access: the `published`
 state is written first, then the audience's grants. For a named audience, publishing and `reshare` then read
 the guest list again (`cache: "no-store"`): anyone who came off it meanwhile loses the access just given, and
-anyone new on it gets it. Publishing or editing a draft first withdraws any access left on it, and saves nothing if that
-can't be confirmed (`UnshareError` with `drafted: true`). `reshare` first withdraws anyone who has access to an
-invitation for named guests without being on its list. If that can't be done, the publication fails like any other. On failure the repository attempts to revoke
+anyone new on it gets it. If that can't be done, the publication fails like any other. Publishing or editing a
+draft first withdraws any access left on it, and saves nothing if that can't be confirmed (`UnshareError` with
+`drafted: true`). `reshare` first withdraws anyone who has access to an invitation for named guests without being
+on its list. On failure the repository attempts to revoke
 the grants and reads them back to confirm withdrawal. It builds the draft from the original
 PUT body and restores it conditionally using the publish response's strong ETag.
 If the response lacks one, the repository reads
