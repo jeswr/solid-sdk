@@ -112,8 +112,8 @@ describe("moving checklist items in a note", () => {
 });
 
 describe("a caret beside folded items", () => {
-  const press = (key: string) => {
-    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+  const press = (key: string, init: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
     editor?.view.dom.dispatchEvent(event);
     return event.defaultPrevented;
   };
@@ -156,6 +156,32 @@ describe("a caret beside folded items", () => {
     editor?.commands.setTextSelection({ from: 3, to: 5 });
     press("Backspace");
     expect(editor?.getText()).not.toContain("eggs");
+  });
+  // Option+Backspace and the Mac's Emacs keys used to get past the guard and join the text.
+  it.each([
+    ["Option+Backspace", "Backspace", { altKey: true }, "plumber", 0],
+    ["Ctrl+H", "h", { ctrlKey: true }, "plumber", 0],
+    ["Option+Delete", "Delete", { altKey: true }, "eggs", 4],
+    ["Ctrl+Option+Backspace", "Backspace", { altKey: true, ctrlKey: true }, "eggs", 4],
+    ["Ctrl+D", "d", { ctrlKey: true }, "eggs", 4],
+    ["Option+D", "d", { altKey: true }, "eggs", 4],
+  ] as const)("guards %s on a Mac, and leaves it to the browser elsewhere", (_, key, init, text, at) => {
+    const platform = vi.spyOn(navigator, "platform", "get");
+    try {
+      for (const mac of [true, false]) {
+        platform.mockReturnValue(mac ? "MacIntel" : "Win32");
+        editor?.destroy();
+        open([row("eggs"), row("milk", 0, true)]);
+        editor?.commands.insertContentAt(editor.state.doc.content.size, "<p>plumber</p>");
+        caret(text, at);
+        expect(press(key, init)).toBe(mac);
+        expect(li("milk").dataset.folded).toBe(mac ? undefined : "true");
+        expect(read()).toEqual(["eggs", "[milk]"]);
+        expect(editor?.getText()).toContain("plumber");
+      }
+    } finally {
+      platform.mockRestore();
+    }
   });
   it("shows the item the caret or its text lands in, but not for a tick elsewhere", () => {
     open([row("milk", 0, true), row("flour", 1, true), row("eggs")]);

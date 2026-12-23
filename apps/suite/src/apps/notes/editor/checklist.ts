@@ -3,7 +3,7 @@ import { TaskItem } from "@tiptap/extension-list";
 import { Fragment, type Node } from "@tiptap/pm/model";
 import { type EditorState, Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
-import { type Editor, Extension } from "@tiptap/react";
+import { type Editor, Extension, isiOS, isMacOS } from "@tiptap/react";
 import { blockEnd, moveRows, type RowStep, stepRows } from "../lib/ui/task-tree";
 
 /** Width of one level of nesting, matching the list's padding in notes.css. */
@@ -353,6 +353,15 @@ export const ChecklistTools = Extension.create<{
       "Shift-Backspace": meet(-1),
       Delete: meet(1),
       "Mod-Delete": meet(1),
+      // Apple keyboards' other names for the same two keys. Elsewhere they belong to the browser.
+      ...((isMacOS() || isiOS()) && {
+        "Alt-Backspace": meet(-1),
+        "Ctrl-h": meet(-1),
+        "Alt-Delete": meet(1),
+        "Ctrl-Alt-Backspace": meet(1),
+        "Ctrl-d": meet(1),
+        "Alt-d": meet(1),
+      }),
       "Alt-Shift-ArrowUp": run("up"),
       "Alt-Shift-ArrowDown": run("down"),
       "Mod-]": run("indent"),
