@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, Input } from "@jeswr/suite-ui";
 import { FileJson, LockKeyhole } from "lucide-react";
@@ -88,18 +89,16 @@ export function ExportView() {
           `${plural(result.skipped.unpairedBloodPressure, "blood pressure reading")} without a matching systolic or diastolic value`,
         result.skipped.undatedRecords &&
           `${plural(result.skipped.undatedRecords, "medication or condition")} without a start date`,
+        result.skipped.unnamedDoses &&
+          `${plural(result.skipped.unnamedDoses, "dose")} of a deleted medication`,
       ].filter((value): value is string => Boolean(value))
     : [];
   return (
     <div className="hlt-page">
       <header className="hlt-page-header">
         <div>
-          <p className="hlt-eyebrow">TAKE IT WITH YOU</p>
           <h1>Export</h1>
-          <p className="hlt-muted">
-            Download your readings, medications and conditions as a FHIR file for a doctor or
-            another health app.
-          </p>
+          <p className="hlt-muted">Download a file for a doctor or another health app.</p>
         </div>
       </header>
       <section className="hlt-panel hlt-import-card hlt-export-card" aria-labelledby="hlt-fhir">
@@ -108,9 +107,9 @@ export function ExportView() {
         </div>
         <h2 id="hlt-fhir">FHIR R4 file</h2>
         <p className="hlt-muted">
-          Readings from the dates you choose: steps, heart rate, weight and blood pressure. Every
-          medication and condition is included. Diary entries, notes, workouts, immunisations and
-          sleep aren't included yet. Dates use your device's time zone ({zone}).
+          Steps, heart rate, weight, blood pressure and logged doses from the dates you choose, with
+          every medication and condition. Sleep, workouts, immunisations, notes, goals and your
+          diary aren't included yet.
         </p>
         <div className="hlt-export-dates">
           <div>
@@ -155,6 +154,10 @@ export function ExportView() {
                 <div>
                   <dt>Medications</dt>
                   <dd>{result.counts.medications}</dd>
+                </div>
+                <div>
+                  <dt>Doses</dt>
+                  <dd>{result.counts.doses}</dd>
                 </div>
                 <div>
                   <dt>Conditions</dt>

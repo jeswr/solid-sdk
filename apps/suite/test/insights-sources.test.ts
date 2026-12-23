@@ -12,14 +12,19 @@ const mock = vi.hoisted(() => ({
   tasks: vi.fn(),
   discover: vi.fn(),
   range: vi.fn(),
+  moods: vi.fn(),
 }));
-vi.mock("@/apps/health/lib/data/metrics", () => ({ loadMeasurements: mock.health }));
+vi.mock("@/apps/health/lib/data/metrics", async (original) => ({
+  ...(await original<typeof import("../src/apps/health/lib/data/metrics")>()),
+  loadMeasurements: mock.health,
+}));
 vi.mock("@/apps/health/lib/data/store", () => ({
   createHealthDataStore: () => ({ base: "https://insights.test/health/" }),
 }));
 vi.mock("@/apps/insights/sources/adapters/money", () => ({
   readMoneyTransactions: mock.money,
 }));
+vi.mock("@/apps/insights/sources/adapters/journal", () => ({ readMoods: mock.moods }));
 vi.mock("@/apps/music/lib/data/history", () => ({ loadHistory: mock.music }));
 vi.mock("@/apps/tasks/lib/model/store", () => ({
   TaskStore: class {
@@ -36,6 +41,7 @@ import {
   adapters,
   calendarSource,
   healthSource,
+  journalSource,
   loadSources,
   moneySource,
   musicSource,
@@ -60,6 +66,7 @@ beforeEach(() => {
   mock.health.mockResolvedValue([]);
   mock.money.mockResolvedValue([]);
   mock.music.mockResolvedValue([]);
+  mock.moods.mockResolvedValue([]);
   mock.projects.mockResolvedValue([]);
   mock.tasks.mockResolvedValue([]);
   mock.discover.mockResolvedValue({ calendars: [], warnings: [] });
@@ -95,7 +102,11 @@ describe("source adapters", () => {
     const result = await moneySource.read(context);
     expect(result.map((s) => s.unit)).toEqual(["EUR", "GBP"]);
     expect(result[0]?.points).toEqual([{ at: "2026-11-02", value: 8 }]);
-    expect(result[1]?.points).toEqual([{ at: "2026-11-01", value: 12.5 }]);
+    // The later row shows that the records reach the 2nd, so that day had no spending.
+    expect(result[1]?.points).toEqual([
+      { at: "2026-11-01", value: 12.5 },
+      { at: "2026-11-02", value: 0 },
+    ]);
   });
   it("requests the overlapping months from Music and counts each playback identity once", async () => {
     mock.music.mockResolvedValue([
@@ -221,22 +232,33 @@ describe("source adapters", () => {
       ["found", 1],
       ["error", 0],
       ["empty", 0],
-      ["unavailable", 0],
     ]);
     expect(result[0]?.series[0]?.points).toHaveLength(2);
     expect(result[0]?.droppedPoints).toBe(3);
     expect(JSON.stringify(result)).not.toContain("secret pod URL");
     expect(session.fetch).not.toHaveBeenCalled();
   });
-  it("has every shipped adapter and leaves mood explicitly unavailable", async () => {
-    expect(adapters.map((a) => a.id)).toEqual(["health", "money", "music", "tasks", "calendar"]);
-    expect((await loadSources(context)).map((s) => s.status)).toEqual([
-      "empty",
-      "empty",
-      "empty",
-      "empty",
-      "empty",
-      "unavailable",
+  it("has every shipped adapter, and an app never used is empty rather than an error", async () => {
+    expect(adapters.map((a) => a.id)).toEqual([
+      "health",
+      "money",
+      "journal",
+      "music",
+      "tasks",
+      "calendar",
+    ]);
+    expect((await loadSources(context)).map((s) => s.status)).toEqual(adapters.map(() => "empty"));
+  });
+  it("reads moods as one to five and nothing else from a journal", async () => {
+    mock.moods.mockResolvedValue([{ at: now, value: 4 }]);
+    expect(await journalSource.read(context)).toEqual([
+      {
+        id: "journal.mood",
+        label: "Mood",
+        unit: "out of 5",
+        aggregation: "mean",
+        points: [{ at: now, value: 4 }],
+      },
     ]);
   });
   it("bounds a stalled source, cancels both transports, and publishes completed sources", async () => {
@@ -280,7 +302,7 @@ describe("source adapters", () => {
       expect(fetch).toHaveBeenCalledTimes(3);
       expect(publicFetch).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(15_000);
-      expect((await load).map(({ status }) => status)).toEqual(["error", "found", "unavailable"]);
+      expect((await load).map(({ status }) => status)).toEqual(["error", "found"]);
       for (const [, init] of [...fetch.mock.calls, ...publicFetch.mock.calls])
         expect(init?.signal?.aborted).toBe(true);
       const cancel = vi.fn(() => Promise.reject(new Error("Transport already closed")));

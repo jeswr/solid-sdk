@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import {
   assertWithinPodScope,
@@ -161,7 +162,12 @@ export function createMoneyStore(
     await write(path, loaded.document, loaded.condition);
     return pair;
   }
-  async function deleteTransaction(key: string, at: string) {
+  /**
+   * Deletes a transaction with everything that belongs to it alone, and returns all that was
+   * stored about it so it can be put back. A blank node has no name of its own: what it says
+   * belongs to whatever points at it.
+   */
+  async function deleteTransaction(key: string, at: string): Promise<MoneyDocument> {
     const path = `transactions/${monthKey(at)}.ttl`;
     const id = `${resolve(path)}#${transactionIdentifier(key)}`;
     const loaded = await read(path);
@@ -170,15 +176,35 @@ export function createMoneyStore(
       throw new TypeError("Transfer legs must be changed together");
     const amount = node.amountNode;
     const subject = DataFactory.namedNode(id);
-    const referenced = [
-      ...loaded.document.dataset.match(null, DataFactory.namedNode(V.amountNode), subject),
-    ].some((quad) => !quad.subject.equals(subject));
-    for (const quad of [...loaded.document.dataset.match(subject)])
-      if (!referenced || !isMonetaryQuad(quad)) loaded.document.dataset.delete(quad);
-    if (amount !== undefined && loaded.document.dataset.match(null, null, amount).size === 0)
-      for (const quad of [...loaded.document.dataset.match(amount)])
-        if (isMonetaryQuad(quad)) loaded.document.dataset.delete(quad);
+    const { dataset } = loaded.document;
+    const removed = new MoneyDocument();
+    const referenced = [...dataset.match(null, DataFactory.namedNode(V.amountNode), subject)].some(
+      (quad) => !quad.subject.equals(subject),
+    );
+    const linked: Quad["object"][] = [];
+    const take = (quad: Quad) => {
+      removed.dataset.add(quad);
+      dataset.delete(quad);
+      linked.push(quad.object);
+    };
+    for (const quad of [...dataset.match(subject)])
+      if (!referenced || !isMonetaryQuad(quad)) take(quad);
+    const seen = new Set<string>();
+    // Grows as blank nodes lead to others.
+    for (const term of linked) {
+      if (term.termType !== "BlankNode" || seen.has(term.value)) continue;
+      seen.add(term.value);
+      const shared = dataset.match(null, null, term).size > 0;
+      for (const quad of [...dataset.match(term)]) {
+        take(quad);
+        // Another record still uses it, so this one only keeps a copy.
+        if (shared) dataset.add(quad);
+      }
+    }
+    if (amount?.termType === "NamedNode" && dataset.match(null, null, amount).size === 0)
+      for (const quad of [...dataset.match(amount)]) if (isMonetaryQuad(quad)) take(quad);
     await write(path, loaded.document, loaded.condition);
+    return removed;
   }
   return {
     resolve,

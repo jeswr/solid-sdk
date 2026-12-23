@@ -1,6 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 import { describe, expect, it, vi } from "vitest";
-import { availableSeries, weekComparison } from "../src/apps/insights/lib/presentation";
 import type { Source } from "../src/apps/insights/lib/sources";
 import { createInsightsStore } from "../src/apps/insights/state/store";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -47,7 +46,7 @@ describe("Insights state", () => {
     expect(notify).toHaveBeenCalledTimes(2);
   });
   it("keeps empty or partial results usable and treats complete failure as an error", async () => {
-    const load = vi.fn().mockResolvedValue([source("error"), source("unavailable")]);
+    const load = vi.fn().mockResolvedValue([source("error"), source("error")]);
     const store = createInsightsStore(session, "UTC", {
       load,
       seed: async () => {},
@@ -168,40 +167,5 @@ describe("Insights state", () => {
     expect(store.getSnapshot().status).toBe("ready");
     const live = createInsightsStore(session, "UTC");
     expect(live.getSnapshot().now).toBeInstanceOf(Date);
-  });
-});
-describe("presentation", () => {
-  const series = {
-    id: "s",
-    label: "S",
-    unit: "u",
-    aggregation: "sum" as const,
-    points: [
-      { at: "2026-11-02", value: 2 },
-      { at: "2026-11-03", value: 4 },
-      { at: "2026-11-09", value: 4 },
-      { at: "2026-11-10", value: 8 },
-      { at: "2026-11-11", value: 100 },
-    ],
-  };
-  it("compares the same elapsed weekdays, excludes today and computes raw-unit deltas", () => {
-    expect(weekComparison(series, now, "UTC")).toEqual({
-      value: 6,
-      previous: 3,
-      delta: 3,
-      days: 2,
-      previousDays: 2,
-      elapsed: 2,
-    });
-    expect(weekComparison(series, new Date("2026-11-09T12:00:00Z"), "UTC").value).toBeNull();
-    expect(weekComparison({ ...series, points: [] }, now, "UTC").delta).toBeNull();
-    expect(
-      weekComparison({ ...series, points: [{ at: "2026-11-10", value: 1 }] }, now, "UTC").delta,
-    ).toBeNull();
-  });
-  it("only offers series with real measurements", () => {
-    expect(
-      availableSeries([{ series: [series, { ...series, points: [] }] }, { series: [] }]),
-    ).toEqual([series]);
   });
 });

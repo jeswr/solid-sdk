@@ -70,7 +70,7 @@ and pinned in `codegen/concord.json` through
 class and property comes from the Workflow vocabulary, Dublin Core, schema.org or PROV, and the
 ontology says only which of them this package's files need, and in what form. To change the model,
 change it in Concord, pull the release, then run `pnpm run codegen --update-lock`. Never edit
-`codegen/concord/` or `codegen/shapes.ttl`.
+`codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`.
 
 No federation-sector shape targets `wf:Task`. The scheduling sector's TaskShape describes a
 different model, and is not used here: `sched:Task`, `sched:summary`, a `sched:dueTime` that is a

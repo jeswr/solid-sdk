@@ -61,7 +61,7 @@ class and property comes from [`drawing.ttl`](./drawing.ttl), Dublin Core, schem
 ontology says only which of them the scene model reads and writes, and in what form. The `draw:` terms
 are defined in `drawing.ttl` alone; the release only names them.
 To change the model, change it in Concord, pull the release, then run
-`pnpm run codegen --update-lock`. Never edit `codegen/concord/` or `codegen/shapes.ttl`.
+`pnpm run codegen --update-lock`. Never edit `codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`.
 
 The committed `src/generated/` holds the manifest, typed runtime shim, normalized SHACL
 and input/output hashes. [`src/scene.ts`](./src/scene.ts) is the thin facade: all nine
@@ -84,8 +84,8 @@ w3id aliases (`also` and `olderTypes` in `codegen/concord.json`), makes the titl
 and singleton, and adds optional singleton `dct:created`, `dct:modified`, `draw:viewBackgroundColor`,
 `schema:about` and `prov:wasGeneratedBy`. The sector's
 required title is deliberately relaxed to preserve the oracle. The scene document is still required,
-the schema version is still a warning and the thumbnail still information (`severity` in
-`codegen/concord.json`). Sector profile metadata and messages are left out. The package's published arbitrary-literal version/background constraints
+the schema version is still a warning and the thumbnail still information: the release states both
+as advice. Sector profile metadata and messages are left out. The package's published arbitrary-literal version/background constraints
 are narrowed to `xsd:string` only in the codegen profile, with public reads carried by
 the facade. `drawing.ttl`, `drawing.shacl.ttl`, their subpath exports and the Node-only
 `/shape` helpers continue to expose the unchanged published package profile.

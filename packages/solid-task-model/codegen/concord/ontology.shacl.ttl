@@ -13,7 +13,7 @@
 
 <https://jeswr.org/ns/profiles/tasks/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Shared tasks"@en ;
-    dcterms:source <https://jeswr.org/ns/profiles/tasks/0.1.0> .
+    dcterms:source <https://jeswr.org/ns/profiles/tasks/1.0.0> .
 
 #################################################################
 ### Shapes

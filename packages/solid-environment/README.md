@@ -133,7 +133,7 @@ and pinned in `codegen/concord.json` through
 class and property comes from SOSA, QUDT, schema.org, RDF Schema or the environment sector, and the
 ontology says only which of them this package's files need, and in what form.
 To change the model, change it in Concord, pull the release, then run
-`pnpm run codegen --update-lock`. Never edit `codegen/concord/` or `codegen/shapes.ttl`.
+`pnpm run codegen --update-lock`. Never edit `codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`.
 
 It keeps every rule of the sector's five shapes, with none left out, narrowed or added, and a test
 compares the two. A sensor's or room's label needs a visible character, and a host platform's label

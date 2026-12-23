@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
 import {
@@ -9,6 +10,7 @@ import {
   ArrowUpFromLine,
   BookOpen,
   BrainCircuit,
+  ClipboardList,
   Footprints,
   HeartPulse,
   LayoutDashboard,
@@ -16,8 +18,8 @@ import {
   Moon,
   Pill,
   Plus,
+  Route,
   Scale,
-  ShieldCheck,
   Syringe,
 } from "lucide-react";
 import Link from "next/link";
@@ -34,60 +36,103 @@ const MeasurementContext = createContext<(metric?: MetricId) => void>(() => {});
 export function useMeasurement() {
   return useContext(MeasurementContext);
 }
-const RECORD_LINKS: [string, string, typeof Pill][] = [
-  ["/health/medications", "Medications", Pill],
-  ["/health/conditions", "Conditions", ShieldCheck],
-  ["/health/immunisations", "Immunisations", Syringe],
+type NavLink = readonly [href: string, label: string, icon: typeof Pill];
+const ICONS: Record<MetricId, typeof Pill> = {
+  steps: Footprints,
+  heartRate: HeartPulse,
+  sleep: Moon,
+  weight: Scale,
+  "blood-pressure": Activity,
+};
+const GROUPS: { label: string; links: readonly NavLink[] }[] = [
+  {
+    label: "Body",
+    links: [
+      ...CATALOGUE.map(
+        (metric): NavLink => [`/health/m/${metric.id}`, metric.label, ICONS[metric.id]],
+      ),
+      ["/health/workouts", "Workouts", Route],
+    ],
+  },
+  {
+    label: "Records",
+    links: [
+      ["/health/medications", "Medications", Pill],
+      ["/health/conditions", "Conditions", ClipboardList],
+      ["/health/immunisations", "Immunisations", Syringe],
+    ],
+  },
+];
+const MORE: readonly NavLink[] = [
   ["/health/knowledge", "Assistant knowledge", BrainCircuit],
-  ["/health/workouts", "Workouts", Footprints],
-  ["/health/diary", "Diary", BookOpen],
   ["/health/import", "Import", ArrowDownToLine],
   ["/health/export", "Export", ArrowUpFromLine],
 ];
-const icons = [Footprints, HeartPulse, Moon, Scale, Activity];
+function Links({ links, pathname }: { links: readonly NavLink[]; pathname: string }) {
+  return (
+    <ul>
+      {links.map(([href, label, Icon]) => {
+        // A single workout, or the diary's patterns, belongs to the page it was opened from.
+        const within =
+          (href === "/health/workouts" && pathname.startsWith("/health/w/")) ||
+          (href === "/health/diary" && pathname.startsWith("/health/diary/"));
+        return (
+          <li key={href}>
+            <Link
+              href={href}
+              aria-current={pathname === href ? "page" : within ? "true" : undefined}
+            >
+              <Icon size={18} aria-hidden="true" />
+              {label}
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 function Sidebar() {
   const pathname = useRoutePathname();
-  const { session } = useHealth();
-  const links = [
-    { href: "/health", label: "Summary", icon: LayoutDashboard },
-    ...CATALOGUE.map((metric, index) => ({
-      href: `/health/m/${metric.id}`,
-      label: metric.label,
-      icon: icons[index] ?? Activity,
-    })),
-    ...RECORD_LINKS.map(([href, label, icon]) => ({ href, label, icon })),
-  ];
+  const inMore = MORE.some(([href]) => href === pathname);
   return (
     <div className="hlt-sidebar">
       <nav aria-label="Health">
-        <ul>
-          {links.map(({ href, label, icon: Icon }, index) => (
-            <li key={href}>
-              {index === 1 && <p className="hlt-nav-label">Metrics</p>}
-              <Link href={href} aria-current={pathname === href ? "page" : undefined}>
-                <Icon size={18} aria-hidden="true" />
-                {label}
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <Links
+          pathname={pathname}
+          links={[
+            ["/health", "Summary", LayoutDashboard],
+            ["/health/diary", "Diary", BookOpen],
+          ]}
+        />
+        {GROUPS.map((group) => (
+          <section key={group.label} aria-label={group.label}>
+            <p className="hlt-nav-label" aria-hidden="true">
+              {group.label}
+            </p>
+            <Links links={group.links} pathname={pathname} />
+          </section>
+        ))}
+        <details className="hlt-nav-more" open={inMore || undefined}>
+          <summary>More</summary>
+          <Links links={MORE} pathname={pathname} />
+        </details>
       </nav>
-      <div className="hlt-sidebar-foot">
-        <p>
-          <LockKeyhole size={16} aria-hidden="true" />
-          Only you can see this
-        </p>
-        <p className="hlt-muted">Your readings stay in your pod.</p>
-        {session.mode === "demo" && (
-          <p className="hlt-muted">Sample data · {session.displayName}</p>
-        )}
-      </div>
+      <p className="hlt-sidebar-foot">
+        <LockKeyhole size={14} aria-hidden="true" />
+        Only you can see this
+      </p>
     </div>
   );
 }
 function Chrome({ children }: { children: ReactNode }) {
   const { boot, retryBoot, saving, store } = useHealth();
-  const knowledge = useRoutePathname() === "/health/knowledge";
+  const pathname = useRoutePathname();
+  const knowledge = pathname === "/health/knowledge";
+  // Pages with an Add or Log button of their own keep that as their one main action.
+  const ownAction =
+    /^\/health\/(?:knowledge|diary|medications|conditions|immunisations|workouts|import|export|w\/|m\/)/.test(
+      pathname ?? "",
+    );
   const [measurement, setMeasurement] = useState<MetricId | null>(null);
   return (
     <MeasurementContext value={(metric = "weight") => setMeasurement(metric)}>
@@ -101,7 +146,7 @@ function Chrome({ children }: { children: ReactNode }) {
           scopeLabel: "in Health",
         }}
         actions={
-          !knowledge && (
+          !ownAction && (
             <Button
               size="sm"
               aria-label="Add measurement"
@@ -119,7 +164,7 @@ function Chrome({ children }: { children: ReactNode }) {
           children
         ) : boot.status === "loading" ? (
           <div className="hlt-page">
-            <h1>Opening your Health records</h1>
+            <h1>Opening Health</h1>
             <LoadingSkeleton preset="grid" label="Preparing private Health storage" />
           </div>
         ) : boot.status === "error" ? (

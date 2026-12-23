@@ -57,6 +57,14 @@ export function uncertaintyNote(fact: Flagged): string {
     .join(" ");
 }
 
+/** What "Needs your review" says beside the badge, or nothing where that would repeat the badge. */
+export function reviewNote(fact: HealthFact): string {
+  const note =
+    uncertaintyNote(fact) ||
+    (fact.validity === "Contradicted" ? "Conflicts with another fact" : (fact.hedge ?? ""));
+  return note.trim().toLowerCase() === beliefLabel(fact.belief).toLowerCase() ? "" : note;
+}
+
 /** Chart coordinates use the first instant of partial dates; Facts retain their precision. */
 export function timelineCoordinate(value?: string): number | undefined {
   if (!value) return undefined;
@@ -153,7 +161,7 @@ export function formatKnowledgeDate(value?: string): string {
   // A value with a time (and perhaps an offset) is shown as the calendar day that was recorded,
   // not the day that instant falls on in UTC. The whole value must still be a valid date-time.
   if (value.length !== 7 && timelineCoordinate(value) === undefined) return value;
-  return date.toLocaleDateString("en-GB", {
+  return date.toLocaleDateString(undefined, {
     ...(value.length === 7 ? {} : { day: "numeric" }),
     month: "short",
     year: "numeric",

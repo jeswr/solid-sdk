@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
   alignDaily,
   calendarDay,
+  chanceBound,
   correlationVerdict,
   dailySeries,
   hourlyAggregation,
@@ -13,6 +15,7 @@ import {
   robustSummary,
   rollingAverage,
   type Series,
+  separateDays,
   shiftDay,
   spearman,
   weekdayAggregation,
@@ -236,6 +239,14 @@ describe("robust statistics and correlations", () => {
     expect(spearman([], []).n).toBe(0);
   });
 });
+/** A wave that still agrees with itself a day or two later. */
+const wave = (label: string, days = 60, sign = 1): Series => ({
+  ...series(label, days),
+  points: series(label, days).points.map((p, i) => ({
+    ...p,
+    value: sign * Math.sin(i * 1.1),
+  })),
+});
 describe("findings", () => {
   it("provides a signed calendar lag with sample size and rank correlation", () => {
     const result = laggedCorrelation(series("walk"), series("sleep"), "UTC", 1);
@@ -248,7 +259,7 @@ describe("findings", () => {
     [30, "moderate"],
     [60, "high"],
   ] as const)("requires sufficient data and describes n=%s", (n, confidence) => {
-    const found = insights([series("Steps", n), series("Sleep", n)], {
+    const found = insights([wave("Steps", n), wave("Sleep", n)], {
       timeZone: "UTC",
       lags: [0, 0],
     });
@@ -258,7 +269,7 @@ describe("findings", () => {
     expect(found[0]?.description).toContain("more than on other observed days");
   });
   it("ranks deterministically, limits results, supports negative relationships and lags", () => {
-    const input = [series("A"), series("B", 60, -1), series("C")];
+    const input = [wave("A"), wave("B", 60, -1), wave("C")];
     const result = insights(input, { timeZone: "UTC" });
     expect(result.length).toBeGreaterThan(1);
     expect(result.some((f) => f.description.includes("less than"))).toBe(true);
@@ -276,6 +287,80 @@ describe("findings", () => {
     ).toBe(true);
     expect(insights(input, { timeZone: "UTC", limit: 0 })).toEqual([]);
     expect(insights(input, { timeZone: "UTC" })).toEqual(result);
+  });
+  it("ignores two measures that share only a rise over time", () => {
+    const drifting = (label: string, seed: number): Series => ({
+      ...series(label),
+      points: series(label).points.map((p, i) => ({ ...p, value: i + ((i * seed) % 13) })),
+    });
+    const pair = [drifting("Savings", 7), drifting("Weight", 3)];
+    expect(laggedCorrelation(pair[0] as Series, pair[1] as Series, "UTC").pearson.strength).toBe(
+      "strong",
+    );
+    expect(insights(pair, { timeZone: "UTC" })).toEqual([]);
+    expect(insights([series("A"), series("B")], { timeZone: "UTC" })).toEqual([]);
+  });
+  it("counts days that carry over into the next as fewer separate ones", () => {
+    const days = Array.from({ length: 60 }, (_, i) => shiftDay("2026-01-01", i));
+    const slow = days.map((_, i) => Math.sin(i / 8));
+    const quick = days.map((_, i) => (i % 2 ? 1 : -1));
+    expect(separateDays(days, slow, slow)).toBeLessThan(6);
+    expect(separateDays(days, slow, quick)).toBe(60);
+    expect(
+      separateDays(
+        days,
+        quick,
+        days.map(() => 0),
+      ),
+    ).toBe(60);
+    const alternate = days.map((_, i) => shiftDay("2026-01-01", i * 2));
+    expect(separateDays(alternate, slow, slow)).toBeLessThan(6);
+  });
+  it("rarely links unrelated measures, even ones that change slowly", () => {
+    let state = 1;
+    const noise = () => {
+      state = (state * 48271) % 2147483647;
+      return state / 2147483647 - 0.5;
+    };
+    const walk = (label: string, carried: number): Series => {
+      let value = 0;
+      return {
+        ...series(label, 120),
+        points: series(label, 120).points.map((p) => {
+          value = carried * value + noise();
+          return { ...p, value };
+        }),
+      };
+    };
+    for (const carried of [0, 0.7, 0.9]) {
+      let told = 0;
+      for (let run = 0; run < 100; run++)
+        told += insights([walk("A", carried), walk("B", carried)], { timeZone: "UTC" }).length;
+      expect(told).toBeLessThanOrEqual(8);
+    }
+    // Weight taken every other day, or three days a week, changes no faster than weight taken daily.
+    const kept: ((i: number) => boolean)[] = [(i) => i % 2 === 0, (i) => [0, 2, 4].includes(i % 7)];
+    for (const carried of [0.9, 0.98])
+      for (const keep of kept) {
+        let told = 0;
+        for (let run = 0; run < 100; run++) {
+          const sparse = walk("A", carried);
+          const pair = [
+            { ...sparse, points: sparse.points.filter((_, i) => keep(i)) },
+            walk("B", carried),
+          ];
+          told += insights(pair, { timeZone: "UTC" }).length;
+        }
+        expect(told).toBeLessThanOrEqual(8);
+      }
+  });
+  it("bounds how often chance alone gives a coefficient this strong", () => {
+    expect(chanceBound(0.99, 3, 1)).toBe(1);
+    expect(chanceBound(0, 100, 10)).toBe(1);
+    expect(chanceBound(1, 14, 10)).toBe(0);
+    expect(chanceBound(-0.4, 100, 1)).toBe(chanceBound(0.4, 100, 1));
+    expect(chanceBound(0.4, 100, 30)).toBeCloseTo(30 * chanceBound(0.4, 100, 1));
+    expect(chanceBound(0.4, 100, 1)).toBeLessThan(chanceBound(0.4, 30, 1));
   });
   it("rejects short, constant, unbalanced and outlier-driven candidate pairs", () => {
     expect(insights([series("A", 13), series("B", 13)], { timeZone: "UTC" })).toEqual([]);

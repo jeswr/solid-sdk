@@ -1,8 +1,10 @@
 @prefix dcterms: <http://purl.org/dc/terms/> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix photos: <https://jeswr.org/ns/profiles/photos#> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix vann: <http://purl.org/vocab/vann/> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
@@ -12,15 +14,18 @@
 #################################################################
 
 <https://jeswr.org/ns/profiles/photos> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/profiles/photos/0.1.0> ;
-    owl:versionInfo "0.1.0" ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/photos/1.0.0> ;
+    owl:versionInfo "1.0.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/photos/0.1.0> ;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/photos/0.1.0> ;
     dcterms:title "Photo library"@en ;
-    dcterms:description "Photographs, videos and albums a person keeps in their Solid pod, with where and how a picture was taken, and a record of what is in the trash. The terms come from schema.org, the Exif and WGS84 position vocabularies, Dublin Core and PROV. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data. The package that uses it also checks map positions, camera settings and the order of an album."@en ;
+    dcterms:description "Photographs, videos and albums a person keeps in their Solid pod, with where and how a picture was taken, and a record of what is in the trash. The terms come from schema.org, the Exif and WGS84 position vocabularies, Dublin Core and PROV. This says which of them a file that follows this profile has, and in what form. The package that uses it also checks map positions, camera settings and the order of an album."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Photo library. Version 0.1.0. https://jeswr.org/ns/profiles/photos" ;
+    dcterms:bibliographicCitation "Photo library. Version 1.0.0. https://jeswr.org/ns/profiles/photos" ;
     dcterms:issued "2026-12-23"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
     dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:type <http://www.w3.org/ns/dx/prof/Profile> ;
     vann:preferredNamespacePrefix "photos" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/photos#"^^xsd:anyURI .
 
@@ -29,23 +34,16 @@
 #################################################################
 
 <http://www.w3.org/2003/01/geo/wgs84_pos#Point> a owl:Class ;
-    rdfs:label "Point"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/01/geo/wgs84_pos#lat> ;
-            owl:allValuesFrom xsd:double ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/01/geo/wgs84_pos#long> ;
-            owl:allValuesFrom xsd:double ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/01/geo/wgs84_pos#lat> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/01/geo/wgs84_pos#long> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:label "Point"@en .
 
 prov:Entity a owl:Class ;
-    rdfs:label "Entity"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
+    rdfs:label "Entity"@en .
+
+photos:Entity-may a owl:Class ;
+    rdfs:label "Entity with optional details"@en ;
+    rdfs:comment "Any Entity described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf prov:Entity ,
+        [ a owl:Restriction ;
             owl:onProperty prov:invalidatedAtTime ;
             owl:allValuesFrom xsd:dateTime ] ,
         [ a owl:Restriction ;
@@ -74,11 +72,16 @@ prov:Entity a owl:Class ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty schema:creativeWorkStatus ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/photos> ;
+    sh:severity sh:Info ;
+    sh:targetClass prov:Entity .
 
-schema:ImageGallery a owl:Class ;
-    rdfs:label "Image gallery"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
+photos:ImageGallery-may a owl:Class ;
+    rdfs:label "ImageGallery with optional details"@en ;
+    rdfs:comment "Any ImageGallery described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf schema:ImageGallery ,
+        [ a owl:Restriction ;
             owl:onProperty schema:dateCreated ;
             owl:allValuesFrom xsd:dateTime ] ,
         [ a owl:Restriction ;
@@ -104,382 +107,440 @@ schema:ImageGallery a owl:Class ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty schema:name ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/photos> ;
+    sh:severity sh:Info ;
+    sh:targetClass schema:ImageGallery .
+
+photos:ImageObject-may a owl:Class ;
+    rdfs:label "ImageObject with optional details"@en ;
+    rdfs:comment "Any ImageObject described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf schema:ImageObject ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#exposureTime> ;
+            owl:allValuesFrom xsd:double ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#fNumber> ;
+            owl:allValuesFrom xsd:double ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#focalLength> ;
+            owl:allValuesFrom xsd:double ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:duration ;
+            owl:allValuesFrom xsd:duration ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings> ;
+            owl:allValuesFrom xsd:integer ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#orientation> ;
+            owl:allValuesFrom xsd:integer ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:height ;
+            owl:allValuesFrom xsd:integer ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:width ;
+            owl:allValuesFrom xsd:integer ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#lensModel> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#make> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#model> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:keywords ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasGeneratedBy ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:thumbnailUrl ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#exposureTime> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#fNumber> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#focalLength> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#lensModel> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#make> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#model> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#orientation> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasGeneratedBy ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:duration ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:height ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:thumbnailUrl ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:width ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/photos> ;
+    sh:severity sh:Info ;
+    sh:targetClass schema:ImageObject .
+
+photos:ListItem-may a owl:Class ;
+    rdfs:label "ListItem with optional details"@en ;
+    rdfs:comment "Any ListItem described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf schema:ListItem ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:position ;
+            owl:allValuesFrom xsd:integer ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:item ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:item ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:position ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/photos> ;
+    sh:severity sh:Info ;
+    sh:targetClass schema:ListItem .
+
+photos:Photograph-may a owl:Class ;
+    rdfs:label "Photograph with optional details"@en ;
+    rdfs:comment "Any Photograph described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf schema:Photograph ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#exposureTime> ;
+            owl:allValuesFrom xsd:double ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#fNumber> ;
+            owl:allValuesFrom xsd:double ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#focalLength> ;
+            owl:allValuesFrom xsd:double ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:duration ;
+            owl:allValuesFrom xsd:duration ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings> ;
+            owl:allValuesFrom xsd:integer ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#orientation> ;
+            owl:allValuesFrom xsd:integer ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:height ;
+            owl:allValuesFrom xsd:integer ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:width ;
+            owl:allValuesFrom xsd:integer ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#lensModel> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#make> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#model> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:keywords ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasGeneratedBy ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:thumbnailUrl ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#exposureTime> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#fNumber> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#focalLength> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#lensModel> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#make> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#model> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#orientation> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasGeneratedBy ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:duration ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:height ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:thumbnailUrl ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:width ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/photos> ;
+    sh:severity sh:Info ;
+    sh:targetClass schema:Photograph .
+
+photos:Point-may a owl:Class ;
+    rdfs:label "Point with optional details"@en ;
+    rdfs:comment "Any Point described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <http://www.w3.org/2003/01/geo/wgs84_pos#Point> ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/01/geo/wgs84_pos#lat> ;
+            owl:allValuesFrom xsd:double ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/01/geo/wgs84_pos#long> ;
+            owl:allValuesFrom xsd:double ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/01/geo/wgs84_pos#lat> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/01/geo/wgs84_pos#long> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/photos> ;
+    sh:severity sh:Info ;
+    sh:targetClass <http://www.w3.org/2003/01/geo/wgs84_pos#Point> .
+
+photos:VideoObject-may a owl:Class ;
+    rdfs:label "VideoObject with optional details"@en ;
+    rdfs:comment "Any VideoObject described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf schema:VideoObject ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#exposureTime> ;
+            owl:allValuesFrom xsd:double ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#fNumber> ;
+            owl:allValuesFrom xsd:double ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#focalLength> ;
+            owl:allValuesFrom xsd:double ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:duration ;
+            owl:allValuesFrom xsd:duration ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings> ;
+            owl:allValuesFrom xsd:integer ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#orientation> ;
+            owl:allValuesFrom xsd:integer ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:height ;
+            owl:allValuesFrom xsd:integer ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:width ;
+            owl:allValuesFrom xsd:integer ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#lensModel> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#make> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#model> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:keywords ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasGeneratedBy ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:thumbnailUrl ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#exposureTime> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#fNumber> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#focalLength> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#lensModel> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#make> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#model> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2003/12/exif/ns#orientation> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasGeneratedBy ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:duration ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:height ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:thumbnailUrl ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:width ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/photos> ;
+    sh:severity sh:Info ;
+    sh:targetClass schema:VideoObject .
+
+schema:ImageGallery a owl:Class ;
+    rdfs:label "Image gallery"@en .
 
 schema:ImageObject a owl:Class ;
-    rdfs:label "Image object"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
-            owl:onProperty dcterms:created ;
-            owl:allValuesFrom xsd:dateTime ] ,
-        [ a owl:Restriction ;
-            owl:onProperty dcterms:modified ;
-            owl:allValuesFrom xsd:dateTime ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:dateCreated ;
-            owl:allValuesFrom xsd:dateTime ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#exposureTime> ;
-            owl:allValuesFrom xsd:double ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#fNumber> ;
-            owl:allValuesFrom xsd:double ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#focalLength> ;
-            owl:allValuesFrom xsd:double ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:duration ;
-            owl:allValuesFrom xsd:duration ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings> ;
-            owl:allValuesFrom xsd:integer ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#orientation> ;
-            owl:allValuesFrom xsd:integer ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:height ;
-            owl:allValuesFrom xsd:integer ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:width ;
-            owl:allValuesFrom xsd:integer ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#lensModel> ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#make> ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#model> ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:description ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:keywords ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:name ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty prov:wasGeneratedBy ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:contentUrl ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:thumbnailUrl ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty dcterms:created ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty dcterms:modified ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#exposureTime> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#fNumber> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#focalLength> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#lensModel> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#make> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#model> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#orientation> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty prov:wasGeneratedBy ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:contentUrl ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:dateCreated ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:description ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:duration ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:height ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:name ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:thumbnailUrl ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:width ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:label "Image object"@en .
 
 schema:ListItem a owl:Class ;
-    rdfs:label "List item"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
-            owl:onProperty schema:position ;
-            owl:allValuesFrom xsd:integer ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:item ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:item ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:position ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:label "List item"@en .
 
 schema:Photograph a owl:Class ;
-    rdfs:label "Photograph"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
-            owl:onProperty dcterms:created ;
-            owl:allValuesFrom xsd:dateTime ] ,
-        [ a owl:Restriction ;
-            owl:onProperty dcterms:modified ;
-            owl:allValuesFrom xsd:dateTime ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:dateCreated ;
-            owl:allValuesFrom xsd:dateTime ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#exposureTime> ;
-            owl:allValuesFrom xsd:double ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#fNumber> ;
-            owl:allValuesFrom xsd:double ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#focalLength> ;
-            owl:allValuesFrom xsd:double ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:duration ;
-            owl:allValuesFrom xsd:duration ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings> ;
-            owl:allValuesFrom xsd:integer ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#orientation> ;
-            owl:allValuesFrom xsd:integer ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:height ;
-            owl:allValuesFrom xsd:integer ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:width ;
-            owl:allValuesFrom xsd:integer ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#lensModel> ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#make> ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#model> ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:description ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:keywords ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:name ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty prov:wasGeneratedBy ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:contentUrl ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:thumbnailUrl ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty dcterms:created ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty dcterms:modified ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#exposureTime> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#fNumber> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#focalLength> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#lensModel> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#make> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#model> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#orientation> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty prov:wasGeneratedBy ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:contentUrl ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:dateCreated ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:description ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:duration ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:height ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:name ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:thumbnailUrl ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:width ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:label "Photograph"@en .
 
 schema:VideoObject a owl:Class ;
-    rdfs:label "Video object"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
-            owl:onProperty dcterms:created ;
-            owl:allValuesFrom xsd:dateTime ] ,
-        [ a owl:Restriction ;
-            owl:onProperty dcterms:modified ;
-            owl:allValuesFrom xsd:dateTime ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:dateCreated ;
-            owl:allValuesFrom xsd:dateTime ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#exposureTime> ;
-            owl:allValuesFrom xsd:double ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#fNumber> ;
-            owl:allValuesFrom xsd:double ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#focalLength> ;
-            owl:allValuesFrom xsd:double ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:duration ;
-            owl:allValuesFrom xsd:duration ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings> ;
-            owl:allValuesFrom xsd:integer ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#orientation> ;
-            owl:allValuesFrom xsd:integer ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:height ;
-            owl:allValuesFrom xsd:integer ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:width ;
-            owl:allValuesFrom xsd:integer ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#lensModel> ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#make> ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#model> ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:description ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:keywords ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:name ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty prov:wasGeneratedBy ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:contentUrl ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:thumbnailUrl ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty dcterms:created ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty dcterms:modified ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#exposureTime> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#fNumber> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#focalLength> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#isoSpeedRatings> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#lensModel> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#make> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#model> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2003/12/exif/ns#orientation> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty prov:wasGeneratedBy ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:contentUrl ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:dateCreated ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:description ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:duration ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:height ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:name ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:thumbnailUrl ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:width ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:label "Video object"@en .
 
 #################################################################
 ### Object properties
@@ -595,8 +656,14 @@ dcterms:license a owl:AnnotationProperty .
 
 dcterms:title a owl:AnnotationProperty .
 
+dcterms:type a owl:AnnotationProperty .
+
 vann:preferredNamespacePrefix a owl:AnnotationProperty .
 
 vann:preferredNamespaceUri a owl:AnnotationProperty .
 
 skos:definition a owl:AnnotationProperty .
+
+sh:severity a owl:AnnotationProperty .
+
+sh:targetClass a owl:AnnotationProperty .

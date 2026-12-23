@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { CATEGORY_SYSTEM, LOINC_SYSTEM, METRIC_CODES, UCUM_SYSTEM } from "./codes";
 import type {
   CodedConcept,
@@ -173,6 +174,7 @@ export function assertFhirBundle(input: unknown): FhirBundle {
     valid(
       resource.resourceType === "Observation" ||
         resource.resourceType === "MedicationStatement" ||
+        resource.resourceType === "MedicationAdministration" ||
         resource.resourceType === "Condition",
     );
     const key = `${resource.resourceType}/${resource.id}`;
@@ -210,6 +212,27 @@ export function assertFhirBundle(input: unknown): FhirBundle {
         subject: patient,
         effectivePeriod,
         dosage: annotation(medication.dosage),
+      };
+    } else if (resource.resourceType === "MedicationAdministration") {
+      const administration = fields(resource, [
+        "resourceType",
+        "id",
+        "status",
+        "medicationCodeableConcept",
+        "subject",
+        "effectiveDateTime",
+      ]);
+      const { status, effectiveDateTime } = administration;
+      valid(status === "completed" || status === "not-done");
+      const concept = fields(administration.medicationCodeableConcept, ["text"]);
+      valid(text(concept.text) && date(effectiveDateTime, false));
+      materialized = {
+        resourceType: "MedicationAdministration",
+        id: resource.id,
+        status,
+        medicationCodeableConcept: { text: concept.text },
+        subject: subject(administration.subject),
+        effectiveDateTime,
       };
     } else {
       const condition = fields(resource, [

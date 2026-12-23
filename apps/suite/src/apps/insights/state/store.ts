@@ -55,10 +55,9 @@ export function createInsightsStore(
         await dependencies.seed(session, now);
         const sources = await dependencies.load({ session, now, timeZone });
         if (captured !== generation) return;
-        const readable = sources.filter((s) => s.status !== "unavailable");
         publish({
           status:
-            readable.length > 0 && readable.every((s) => s.status === "error") ? "error" : "ready",
+            sources.length > 0 && sources.every((s) => s.status === "error") ? "error" : "ready",
           sources,
           now,
           refreshing: false,

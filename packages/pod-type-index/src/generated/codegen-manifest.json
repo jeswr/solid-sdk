@@ -9,8 +9,8 @@
     "major": 0
   },
   "inputs": {
-    "ontology.ttl": "df1c65cd9e698d77dba180de2ed45d6fc0b29ab441db3dbc615fe1923e11ed3b",
-    "shapes.shacl.ttl": "fef017354864118751afb82fddc014f41eb7890b306a7fc4e03d3cf5222cb3a0",
+    "ontology.ttl": "72b58d4c7dc1f974c1ae3f3ed8cb869db6b3a9c652344147e8b50cca32907e75",
+    "shapes.shacl.ttl": "d9a1686bd668b9464e91864af9f91e6bcf42384131ddca14fd85c82554c7c9ad",
     "codegen.config.json": "fd28e3081ae3de0968b7ae0b46e1f2eaef3ade83864308a82701d5b587c05540"
   },
   "outputs": {

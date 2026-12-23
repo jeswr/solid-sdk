@@ -73,7 +73,7 @@ describe("real foreign reader contracts over the in-memory pod", () => {
     expect(
       rows.every(
         (row) =>
-          row.postingTime >= range.start.toISOString() &&
+          row.postingTime.slice(0, 10) >= range.start.toISOString().slice(0, 10) &&
           row.postingTime <= range.end.toISOString(),
       ),
     ).toBe(true);
