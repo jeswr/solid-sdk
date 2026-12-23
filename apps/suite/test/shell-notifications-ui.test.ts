@@ -154,3 +154,40 @@ it("shows no time for an undated inbox notification", async () => {
   expect(undated?.querySelector("time")).toBeNull();
   expect(dated?.querySelector("time")?.getAttribute("dateTime")).toBe(at.toISOString());
 });
+
+it("offers Open for every notification with a link, and no action for one without", async () => {
+  const base = { createdAt: new Date(), read: false };
+  const items = [
+    {
+      ...base,
+      id: "legacy",
+      kind: "system" as const,
+      title: "Your legacy plan needs attention",
+      href: "/settings/legacy",
+    },
+    { ...base, id: "unknown", kind: "system" as const, title: "New inbox notification" },
+    { ...base, id: "comment", kind: "comment" as const, title: "A comment" },
+  ];
+  render(
+    h(CapabilityProvider, {
+      capabilities: {},
+      children: h(NotificationSessionProvider, {
+        accountId: "ui-links",
+        sources: [{ id: "fixture", list: async () => items }],
+        children: h(NotificationsBell, {}),
+      }),
+    }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Notifications, 3 unread" }));
+  // The popover has no size here, so roles inside it count as hidden.
+  const open = await screen.findByText("Open", { selector: "a" });
+  expect(open.textContent).toBe("Open Your legacy plan needs attention");
+  expect(open.getAttribute("href")).toBe("/settings/legacy");
+  expect(screen.queryByText("Reload")).toBeNull();
+  expect(screen.getAllByRole("link", { hidden: true })).toHaveLength(1);
+  // Following it moves inside the suite, so the panel has to close itself.
+  open.addEventListener("click", (event) => event.preventDefault());
+  fireEvent.click(open);
+  await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+  expect(screen.getByRole("button", { name: "Notifications, 2 unread" })).toBeTruthy();
+});

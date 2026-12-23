@@ -72,6 +72,7 @@ export function NotificationsBell({
           aria-label={t("notifications.title")}
         >
           <NotificationsTray
+            onOpen={() => setOpen(false)}
             onOpenSync={() => {
               setOpen(false);
               onOpenSync?.();

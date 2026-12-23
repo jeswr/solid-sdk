@@ -29,6 +29,7 @@ import {
   UNDATED,
 } from "../lib/notifications-model";
 import { useDisplayPreferences } from "../settings/display";
+import { ShellLink } from "../shell-link";
 import styles from "./notifications.module.css";
 
 const icons = {
@@ -47,6 +48,8 @@ export interface NotificationItemProps {
   onDismiss: (id: string) => void;
   onDecide: (id: string, decision: AccessDecision) => Promise<void>;
   onOpenSync?: (() => void) | undefined;
+  /** The person followed the notification's link, so a popover can close. */
+  onOpen?: (() => void) | undefined;
 }
 /** Shared by the shell tray, notification history and the Permissions requests inbox. */
 export function NotificationItem({
@@ -55,6 +58,7 @@ export function NotificationItem({
   onDismiss,
   onDecide,
   onOpenSync,
+  onOpen,
 }: NotificationItemProps) {
   const caps = useCapabilities();
   const { accountIds } = useDisplayPreferences();
@@ -66,6 +70,7 @@ export function NotificationItem({
   const lastDecision = useRef<AccessDecision>({ approve: false });
   const submitting = useRef(false);
   const Icon = icons[item.kind];
+  const href = item.kind === "storage" ? "/settings/storage" : item.href;
   const decide = async (decision: AccessDecision) => {
     if (submitting.current) return;
     submitting.current = true;
@@ -213,22 +218,14 @@ export function NotificationItem({
           >
             Open sync details
           </Button>
-        ) : item.kind === "system" ? (
-          <Button
-            variant="outline"
+        ) : href ? (
+          <ShellLink
+            className={styles.open}
+            href={href}
             onClick={() => {
               markRead();
-              window.location.reload();
+              onOpen?.();
             }}
-          >
-            Reload
-          </Button>
-        ) : (
-          <a
-            className={styles.open}
-            href={item.kind === "storage" ? "/settings/storage" : (item.href ?? "/notifications")}
-            rel="noopener noreferrer"
-            onClick={markRead}
           >
             {item.kind === "storage"
               ? "Manage storage"
@@ -236,8 +233,8 @@ export function NotificationItem({
                 ? "Review request"
                 : "Open"}
             <span className="suite-sr-only"> {item.request?.resourceName ?? item.title}</span>
-          </a>
-        )}
+          </ShellLink>
+        ) : null}
       </div>
       <IconButton
         variant="ghost"

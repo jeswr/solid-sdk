@@ -23,6 +23,7 @@ import { useOptionalUndo } from "../undo/provider";
 import { createNotificationsController, type NotificationsController } from "./controller";
 import { demoNotificationDate } from "./demo-digest";
 import { createDemoNotificationSource } from "./demo-source";
+import { storyNotifications } from "./demo-story";
 import { accountPreferences, showDesktopNotification } from "./desktop";
 import { immediateDesktopNotification, notifyImmediately } from "./digest";
 import type { StoredDigest } from "./digest-store";
@@ -219,7 +220,9 @@ function AccountNotifications({
   const podSource = pod?.key === sessionKey ? pod.source : null;
   const requestSource = pod?.key === sessionKey ? pod.requests : undefined;
   const [synthetic] = useState(() =>
-    demo ? createDemoNotificationSource(demoNotificationDate(accountId), true) : undefined,
+    demo
+      ? createDemoNotificationSource(demoNotificationDate(accountId), true, storyNotifications)
+      : undefined,
   );
   const configuration = useMemo(() => {
     return {
