@@ -165,6 +165,9 @@ test.each([
     const s = server((request) => {
       if (request.url === card)
         return turtle([], { link: `<${description}>; rel="${DESCRIPTION_REL}"` });
+      // A readable `/alice/bob/` is passed, so the walk reaches the claimed root above it.
+      if (request.url === `${root}bob/` && path === "bob/profile/card")
+        return new Response(null, { status: 200 });
       return request.url === root ? answer() : css(request);
     });
     const boundary = createBoundary({}, { fetch: s.fetch });
