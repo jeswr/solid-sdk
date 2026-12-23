@@ -2,7 +2,7 @@
 "use client";
 import { isNativeApp } from "@jeswr/suite-native";
 import { Button, IconButton } from "@jeswr/suite-ui";
-import { ImageOff, Maximize2, Minus, Plus } from "lucide-react";
+import { ImageOff, Map as MapIcon, Maximize2, Minus, Plus } from "lucide-react";
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -10,6 +10,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -90,6 +91,9 @@ export function PlaceMap({
   const native = isNativeApp();
   const images = allowed && online && !native;
   const [broken, setBroken] = useState(false);
+  /** The explanation is open. Until then each map only offers its images. */
+  const [asking, setAsking] = useState(false);
+  const explanation = useId();
 
   const chosen = markers.find(({ id }) => id === selected);
   const picking = !!onPick;
@@ -441,23 +445,55 @@ export function PlaceMap({
           Use the middle of the map
         </Button>
       )}
-      {!allowed && !native && (
-        <p className="pl-map-consent">
-          <span>
-            Map images come from OpenStreetMap, which then sees which area you look at. It isn’t
-            told about your places.
-          </span>
+      {!allowed &&
+        !native &&
+        (asking ? (
+          <div className="pl-map-consent">
+            <p id={explanation}>
+              Map images come from OpenStreetMap, which then sees which area you look at. It isn’t
+              told about your places.
+            </p>
+            <div className="pl-actions">
+              <Button
+                type="button"
+                size="sm"
+                autoFocus
+                aria-describedby={explanation}
+                disabled={!online}
+                onClick={() => {
+                  setAsking(false);
+                  allowMapImages(webId, true);
+                  // The question is gone; keep the keyboard on the map.
+                  frame.current?.focus({ preventScroll: true });
+                }}
+              >
+                Load map images
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setAsking(false);
+                  frame.current?.focus({ preventScroll: true });
+                }}
+              >
+                Not now
+              </Button>
+            </div>
+          </div>
+        ) : (
           <Button
             type="button"
             variant="outline"
             size="sm"
             disabled={!online}
-            onClick={() => allowMapImages(webId, true)}
+            onClick={() => setAsking(true)}
           >
+            <MapIcon size={16} aria-hidden="true" />
             Show map images
           </Button>
-        </p>
-      )}
+        ))}
       {allowed && !native && (!online || broken) && (
         <p role="status" className="pl-muted">
           {online

@@ -26,7 +26,8 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { LocateFixed } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { addDays, clock, dayDate, distance, instantAt } from "../lib/format";
 import { currentPosition } from "../lib/locate";
 import type { Position } from "../lib/map";
@@ -66,7 +67,7 @@ function leaving({ startDay, start }: Times): Pick<Times, "endDay" | "end"> {
   return { endDay: localDay(end), end: clock(end) };
 }
 
-/** Log a visit, or correct one. */
+/** Add a visit, or correct one. */
 export function VisitDialog({
   snapshot,
   controller,
@@ -105,6 +106,11 @@ export function VisitDialog({
     startHere ? arriving : timesOf(visit?.data, now),
   );
   const [notes, setNotes] = useState(visit?.data.notes ?? "");
+  const [opened] = useState({ place, times, notes });
+  const dirty = place !== opened.place || times !== opened.times || notes !== opened.notes;
+  useEffect(() => {
+    if (dirty) return warnBeforeLeaving();
+  }, [dirty]);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState<"locating" | "saving" | null>(null);
   const [nearby, setNearby] = useState<{ at: Position; places: Nearby[] } | null>(null);
@@ -163,7 +169,7 @@ export function VisitDialog({
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent className="pl-dialog" aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle>{visit ? "Edit visit" : "Log a visit"}</DialogTitle>
+          <DialogTitle>{visit ? "Edit visit" : "New visit"}</DialogTitle>
         </DialogHeader>
         <form
           className="pl-form"
@@ -348,7 +354,7 @@ export function VisitDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={offline || !!busy}>
-              {busy === "saving" ? "Saving…" : visit ? "Save visit" : "Log visit"}
+              {busy === "saving" ? "Saving…" : "Save visit"}
             </Button>
           </div>
         </form>

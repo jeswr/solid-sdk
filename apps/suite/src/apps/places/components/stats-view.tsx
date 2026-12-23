@@ -4,12 +4,11 @@ import { historyDays, localDay, type PlaceData, type PlacesSnapshot } from "@jes
 import { Button, EmptyState, IconButton, ToggleGroup, ToggleGroupItem } from "@jeswr/suite-ui";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
-import { capital, distance, duration, plural } from "../lib/format";
+import { capital, distance, duration, monthName, plural } from "../lib/format";
 import { type Comparison, shiftPeriod, summarise } from "../lib/stats";
 import { CategoryIcon, ModeIcon } from "./common";
 
-const months = (at: Date, year = true) =>
-  at.toLocaleDateString("en-GB", { month: "long", ...(year ? { year: "numeric" } : {}) });
+const months = (at: Date, year = true) => monthName(at, year);
 /** "November", or "1 to 23 November" when only part of it is compared. */
 function previousTitle(
   { start, end }: { start: Date; end: Date },

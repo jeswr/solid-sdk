@@ -4,6 +4,7 @@
 import type { PlacesRepository } from "@jeswr/solid-places";
 import { beforeEach, expect, it, vi } from "vitest";
 import { sampleWeek } from "../src/apps/places/demo/sample";
+import { dayTitle, time } from "../src/apps/places/lib/format";
 import { placesController } from "../src/apps/places/state/controller";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
@@ -55,6 +56,7 @@ const unused = () => ({
   removePlace: vi.fn(),
   removeVisit: vi.fn(),
   removeJourney: vi.fn(),
+  restore: vi.fn(),
 });
 const importView = { offline: false, showDay: vi.fn(), showMap: vi.fn() };
 const text = () => document.body.textContent ?? "";
@@ -113,14 +115,22 @@ it("shows a place before its form, and saves only what changed", async () => {
   expect(save).toHaveBeenCalledWith({});
   expect(document.querySelector("form")).toBeNull();
 });
+const listProps = {
+  snapshot,
+  query: "",
+  search: vi.fn(),
+  filter: NO_FILTER,
+  setFilter: vi.fn(),
+  selected: undefined,
+  select: vi.fn(),
+  newPlace: vi.fn(),
+  offline: false,
+};
 it("lists places with words for their visits, and filters by every word typed", async () => {
   const list = (query: string) =>
     h(PlacesList, {
-      snapshot,
-      filter: { ...NO_FILTER, query },
-      setFilter: vi.fn(),
-      selected: undefined,
-      select: vi.fn(),
+      ...listProps,
+      query,
     });
   const ui = await mount(list("blue merewick"));
   expect(document.querySelector('[role="img"][aria-label="Saved"]')).not.toBeNull();
@@ -129,6 +139,10 @@ it("lists places with words for their visits, and filters by every word typed", 
   expect(text()).not.toContain("1 visits");
   await ui.render(list("blue nowhere"));
   expect(text()).toContain("No places match");
+  // The words come from the header's search; the page can only clear them.
+  expect(document.querySelector("input[type=search]")).toBeNull();
+  await click(named("Clear the search for blue nowhere"));
+  expect(listProps.search).toHaveBeenCalledWith("");
 });
 const images = () =>
   [...document.querySelectorAll("img")].filter((image) => image.src.includes("openstreetmap"));
@@ -137,11 +151,7 @@ it("fetches map images only once allowed, and stops when that is taken back", as
   await mount(
     h(MapView, {
       webId,
-      snapshot,
-      filter: NO_FILTER,
-      setFilter: vi.fn(),
-      selected: undefined,
-      select: vi.fn(),
+      ...listProps,
     }),
   );
   expect(named("Map of 1 place").getAttribute("role")).toBe("application");
@@ -150,7 +160,16 @@ it("fetches map images only once allowed, and stops when that is taken back", as
   );
   expect(images()).toHaveLength(0);
   expect(text()).not.toContain("OpenStreetMap contributors");
+  // The explanation used to stand under every map at once.
+  expect(text()).not.toContain("which then sees");
   await click(button("Show map images"));
+  expect(text()).toContain("which then sees which area you look at");
+  expect(images()).toHaveLength(0);
+  await click(button("Not now"));
+  expect(images()).toHaveLength(0);
+  await click(button("Show map images"));
+  await click(button("Load map images"));
+  expect(text()).not.toContain("which then sees");
   expect(images().length).toBeGreaterThan(0);
   for (const image of images()) {
     expect(image.src).toMatch(/^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/);
@@ -173,15 +192,15 @@ it("draws the map without images in the native app, even where they were allowed
 it("shows local times on the most recent day, without the import's own terms", async () => {
   // The suite test environment uses Europe/London: 23:30Z in July is 00:30 the next day.
   const ui = await mount(day());
-  expect(named("Day: Thursday 2 July")).not.toBeNull();
-  expect(document.querySelector("time")?.textContent).toBe("00:30");
+  expect(named(`Day: ${dayTitle("2026-07-02")}`)).not.toBeNull();
+  expect(document.querySelector("time")?.textContent).toBe(time(new Date("2026-07-01T23:30:00Z")));
   expect(text()).toContain("1 visit");
   for (const noise of ["manual", "confidence", "UTC", "1 visits"])
     expect(text()).not.toContain(noise);
   const setDay = vi.fn();
   await ui.render(day({ day: "2026-07-10", setDay }));
-  expect(text()).toContain("Nothing recorded on Friday 10 July");
-  await click(button("Thursday 2 July"));
+  expect(text()).toContain(`Nothing recorded on ${dayTitle("2026-07-10")}`);
+  await click(button(dayTitle("2026-07-02")));
   expect(setDay).toHaveBeenCalledWith("2026-07-02");
 });
 it("offers to finish a visit that has no leaving time yet", async () => {

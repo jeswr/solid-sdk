@@ -11,6 +11,8 @@ export interface PlacesRoute {
   day?: string | undefined;
   /** The statistics' month (YYYY-MM) or year (YYYY). */
   period?: string | undefined;
+  /** The words searched for, in the list and on the map. */
+  query?: string | undefined;
 }
 interface Query {
   get(name: string): string | null;
@@ -36,16 +38,21 @@ export function readRoute(query: Query): PlacesRoute {
     place,
     day: isDay(day) ? day : undefined,
     period: isPeriod(period) ? period : undefined,
+    query: query.get("q")?.trim() || undefined,
   };
 }
 /** The address of a view. Only what the view uses is kept. */
-export function routeHref(pathname: string, { view, place, day, period }: PlacesRoute): string {
-  const query = new URLSearchParams();
-  if (view !== "timeline") query.set("view", view);
-  if (view === "timeline" && day) query.set("day", day);
-  if (view === "stats" && period) query.set("period", period);
-  if (place) query.set("place", place);
-  return query.size ? `${pathname}?${query}` : pathname;
+export function routeHref(
+  pathname: string,
+  { view, place, day, period, query }: PlacesRoute,
+): string {
+  const params = new URLSearchParams();
+  if (view !== "timeline") params.set("view", view);
+  if (view === "timeline" && day) params.set("day", day);
+  if (view === "stats" && period) params.set("period", period);
+  if ((view === "places" || view === "map") && query) params.set("q", query);
+  if (place) params.set("place", place);
+  return params.size ? `${pathname}?${params}` : pathname;
 }
 /** A place's part of the address: its file name, which says nothing about the place. */
 export const placeKey = (url: string) => url.slice(url.lastIndexOf("/") + 1).replace(/\.ttl$/, "");

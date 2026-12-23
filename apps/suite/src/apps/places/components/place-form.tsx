@@ -13,7 +13,8 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { LocateFixed, MapPinned, Search } from "lucide-react";
-import { type ReactNode, useId, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { currentPosition } from "../lib/locate";
 import { type AddressMatch, lookup } from "../lib/lookup";
 import type { Position } from "../lib/map";
@@ -62,6 +63,12 @@ export function PlaceForm({
   });
   const [picking, setPicking] = useState(false);
   const [pasted, setPasted] = useState("");
+  // Every change makes another object.
+  const [opened] = useState(fields);
+  const dirty = fields !== opened || !!pasted;
+  useEffect(() => {
+    if (dirty) return warnBeforeLeaving();
+  }, [dirty]);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState<"locating" | "searching" | "saving" | null>(null);
   const [matches, setMatches] = useState<AddressMatch[] | null>(null);
@@ -331,7 +338,7 @@ export function AddPlaceDialog({ close, children }: { close: () => void; childre
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent className="pl-dialog" aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle>Add a place</DialogTitle>
+          <DialogTitle>New place</DialogTitle>
         </DialogHeader>
         {children}
       </DialogContent>

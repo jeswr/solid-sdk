@@ -17,7 +17,7 @@ import { createPictures, type RecipePictures } from "../src/apps/recipes/state/p
 import { createRecipeState, type RecipeState } from "../src/apps/recipes/state/recipe-state";
 import { act, click, h, mount } from "./drive-ui-dom";
 
-const frame: { search?: { onSubmit?: (query: string) => void } } = {};
+const frame: { search?: { onSubmit?: (query: string) => void } | undefined } = {};
 let currentState: RecipeState;
 let currentPictures: RecipePictures;
 const session = { webId: "https://pod.example/profile#me", storageUrl: "https://pod.example/" };
@@ -94,7 +94,7 @@ function setup(
       etag: '"1"',
       data: next,
     })),
-    remove: vi.fn(async () => {}),
+    remove: vi.fn(async () => undefined),
     ownsPicture: (url) => url.startsWith("https://pod.example/"),
     addPicture: vi.fn(),
     readPicture: vi.fn(),

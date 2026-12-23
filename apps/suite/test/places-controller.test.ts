@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.6
 import {
+  type DeletedRecord,
   entities,
   type JourneyData,
   type PlaceData,
@@ -44,6 +45,8 @@ const initial = (): PlacesSnapshot => ({
   visits: [],
   journeys: [],
 });
+const deleted = (kind: DeletedRecord["kind"], url: string) =>
+  ({ kind, url, data: {}, body: "" }) as unknown as DeletedRecord;
 function setup(demo = false) {
   const repo = {
     base: "https://pod.example/places/",
@@ -70,10 +73,14 @@ function setup(demo = false) {
       data: { ...before.data, ...patch } as VisitData,
     })),
     removePlace: vi.fn<PlacesRepository["removePlace"]>(async (record, visits, removed) => {
-      for (const { url } of [...visits, record]) removed?.(url);
+      for (const { url } of visits) removed?.(deleted("Visit", url));
+      removed?.(deleted("Place", record.url));
     }),
-    removeVisit: vi.fn<PlacesRepository["removeVisit"]>(async () => {}),
-    removeJourney: vi.fn<PlacesRepository["removeJourney"]>(async () => {}),
+    removeVisit: vi.fn<PlacesRepository["removeVisit"]>(async ({ url }) => deleted("Visit", url)),
+    removeJourney: vi.fn<PlacesRepository["removeJourney"]>(async ({ url }) =>
+      deleted("Journey", url),
+    ),
+    restore: vi.fn<PlacesRepository["restore"]>(async () => {}),
   } satisfies PlacesRepository;
   const failed = vi.fn();
   const controller = placesController(repo, demo, failed);
@@ -523,22 +530,59 @@ it("deletes a visit, a journey, and a place with exactly its own visits", async 
     journeys: [journey],
   });
   await controller.open();
-  expect(await controller.removeVisit(visit("one"))).toBe(true);
-  expect(await controller.removeJourney(journey)).toBe(true);
+  expect(await controller.removeVisit(visit("one"))).toEqual([deleted("Visit", visit("one").url)]);
+  expect(await controller.removeJourney(journey)).toEqual([deleted("Journey", journey.url)]);
   expect(controller.getSnapshot().snapshot.journeys).toEqual([]);
-  expect(await controller.removePlace(place)).toBe(true);
+  expect(await controller.removePlace(place)).toEqual([
+    deleted("Visit", visit("two").url),
+    deleted("Place", place.url),
+  ]);
   expect(repo.removePlace).toHaveBeenCalledWith(place, [visit("two")], expect.any(Function));
   expect(controller.getSnapshot().snapshot).toMatchObject({ places: [], visits: [other] });
   // Already gone: nothing to do.
-  expect(await controller.removePlace(place)).toBe(true);
+  expect(await controller.removePlace(place)).toEqual([]);
   expect(repo.removePlace).toHaveBeenCalledTimes(1);
+});
+// A deletion could not be undone, and was asked about each time instead.
+it("puts back what was deleted, and can be asked again after a failure", async () => {
+  const { controller, repo, failed } = setup();
+  const journey = {
+    url: "https://pod.example/places/journeys/1.ttl",
+    etag: '"1"',
+    data: {} as JourneyData,
+  };
+  repo.load.mockResolvedValueOnce({ ...initial(), visits: [visit("one")], journeys: [journey] });
+  await controller.open();
+  const records = [
+    ...((await controller.removePlace(place)) ?? []),
+    ...((await controller.removeJourney(journey)) ?? []),
+  ];
+  repo.restore.mockImplementationOnce(async (_records, restored) => {
+    restored?.({ kind: "Place", record: place });
+    throw new Error("Offline");
+  });
+  expect(await controller.restore(records)).toBeUndefined();
+  expect(failed).toHaveBeenLastCalledWith(expect.stringContaining("Could not put everything back"));
+  expect(controller.getSnapshot().snapshot).toMatchObject({ places: [place], visits: [] });
+  repo.restore.mockImplementationOnce(async (_records, restored) => {
+    restored?.({ kind: "Place", record: place });
+    restored?.({ kind: "Visit", record: visit("one") });
+    restored?.({ kind: "Journey", record: journey });
+  });
+  expect(await controller.restore(records)).toBe(true);
+  expect(repo.restore).toHaveBeenLastCalledWith(records, expect.any(Function));
+  expect(controller.getSnapshot().snapshot).toMatchObject({
+    places: [place],
+    visits: [visit("one")],
+    journeys: [journey],
+  });
 });
 it("explains a failed change, keeps what was not deleted, and stays quiet once closed", async () => {
   const { controller, repo, failed } = setup();
   repo.load.mockResolvedValueOnce({ ...initial(), visits: [visit("one"), visit("two")] });
   await controller.open();
   repo.removePlace.mockImplementationOnce(async (_place, [first], removed) => {
-    removed?.(first!.url);
+    removed?.(deleted("Visit", first!.url));
     throw new Error("Offline");
   });
   expect(await controller.removePlace(place)).toBeUndefined();
@@ -565,7 +609,7 @@ it("shows the places when another change overtakes the opening", async () => {
   const { controller, repo } = setup();
   await controller.open();
   const slow = deferred<PlacesSnapshot>();
-  const added = deferred<void>();
+  const added = deferred<DeletedRecord>();
   repo.load.mockReturnValueOnce(slow.promise);
   const opening = controller.open();
   await vi.waitFor(() => expect(repo.load).toHaveBeenCalledTimes(2));
@@ -573,7 +617,7 @@ it("shows the places when another change overtakes the opening", async () => {
   const removing = controller.removeVisit(visit("one"));
   slow.resolve(initial());
   await opening;
-  added.resolve();
+  added.resolve(deleted("Visit", visit("one").url));
   await removing;
   await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("ready"));
 });

@@ -20,7 +20,7 @@ import {
   IconButton,
 } from "@jeswr/suite-ui";
 import { ChevronLeft, ChevronRight, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
-import { useMemo } from "react";
+import { type CSSProperties, useMemo } from "react";
 import {
   addDays,
   capital,
@@ -153,8 +153,8 @@ export function TimelineView({
           )}
           body={
             days.length
-              ? "Log a visit, or go to a day with history."
-              : "Log a visit, or import your history from Google Maps."
+              ? "Add a visit, or go to a day with history."
+              : "Add a visit, or import your history from Google Maps."
           }
           primaryAction={
             before && (
@@ -175,7 +175,14 @@ export function TimelineView({
         />
       ) : (
         <div className="pl-day-view">
-          <ol className="pl-timeline" aria-label="Visits and journeys">
+          <ol
+            className="pl-timeline"
+            aria-label="Visits and journeys"
+            // "12:30 AM" needs more room than "00:30".
+            style={
+              { "--pl-time": time(bounds.start).length > 5 ? "62px" : "44px" } as CSSProperties
+            }
+          >
             {rows.map((row) => {
               const start = new Date(Math.max(+row.data.startTime, +bounds.start));
               const end = new Date(Math.min(+row.data.endTime, +bounds.end));

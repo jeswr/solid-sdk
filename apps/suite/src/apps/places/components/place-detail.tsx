@@ -102,10 +102,10 @@ export function PlaceDetail({
       <div className="pl-actions">
         <Button variant="outline" size="sm" disabled={offline} onClick={logVisit}>
           <CalendarPlus size={16} aria-hidden="true" />
-          Log a visit
+          New visit
         </Button>
         <IconButton
-          label={data.saved ? "Remove from saved places" : "Save place"}
+          label={data.saved ? "Remove from saved places" : "Add to saved places"}
           size="icon-sm"
           variant="outline"
           disabled={offline}

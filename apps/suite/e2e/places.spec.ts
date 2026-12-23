@@ -39,6 +39,14 @@ async function show(page: Page, name: string) {
   await views(page).getByRole("link", { name, exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
 }
+/** The header's search box, which phones keep behind a button. */
+async function search(page: Page, words: string) {
+  if ((page.viewportSize()?.width ?? 0) < 768)
+    await page.getByRole("button", { name: "Search places" }).click();
+  const box = page.getByRole("searchbox", { name: "Search places" });
+  await box.fill(words);
+  await box.press("Enter");
+}
 async function closeDetails(page: Page) {
   await page
     .getByRole("button", { name: /close details/i })
@@ -92,7 +100,7 @@ test("keeps the view, the day and the open place in the address", async ({ page 
   expect(new URL(page.url()).searchParams.get("day")).toBe(day);
   // A day without history leads to the nearest days with some.
   await page.goto("/places?day=2020-02-03");
-  await expect(page.getByText("Nothing recorded on Monday 3 February 2020")).toBeVisible();
+  await expect(page.getByText(/Nothing recorded on Monday.*2020/)).toBeVisible();
   await check(page);
 });
 
@@ -113,8 +121,13 @@ test("asks before it loads map images, and stops when told", async ({ page }) =>
   await expect(map.locator(".pl-map-marker").first()).toBeVisible();
   await check(page);
   await page.getByRole("button", { name: "Show map images" }).click();
+  await expect(page.getByText(/which then sees which area you look at/)).toBeVisible();
+  await check(page);
+  expect(outside).toEqual([]);
+  await page.getByRole("button", { name: "Load map images" }).click();
   await expect(page.getByRole("link", { name: "© OpenStreetMap contributors" })).toBeVisible();
   await expect.poll(() => outside.length).toBeGreaterThan(0);
+  await expect(page.getByText(/which then sees which area you look at/)).toHaveCount(0);
   for (const url of outside)
     expect(url).toMatch(/^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/);
   await page.reload();
@@ -133,10 +146,10 @@ test("adds a place from a pasted link, corrects it, and logs, edits and deletes 
   page,
 }) => {
   await page.goto("/places");
-  await page.getByRole("button", { name: "Add a place" }).click();
-  const add = page.getByRole("dialog", { name: "Add a place" });
+  await page.getByRole("button", { name: "New place" }).first().click();
+  const add = page.getByRole("dialog", { name: "New place" });
   await add.getByLabel("Name", { exact: true }).fill("Harbour tearoom");
-  await add.getByRole("button", { name: "Add place" }).click();
+  await add.getByRole("button", { name: "Save place" }).click();
   await expect(add.getByRole("alert")).toContainText("Choose where this place is");
   await paste(add, "https://maps.app.goo.gl/abc123");
   await add.getByLabel("Notes").focus();
@@ -147,7 +160,7 @@ test("adds a place from a pasted link, corrects it, and logs, edits and deletes 
   await add.getByLabel("Category").click();
   await page.getByRole("option", { name: "Food" }).click();
   await add.getByLabel("Notes").fill("Closed on Mondays");
-  await add.getByRole("button", { name: "Add place" }).click();
+  await add.getByRole("button", { name: "Save place" }).click();
   await expect(add).toHaveCount(0);
   const details = page.getByRole("region", REGION);
   await expect(details.getByRole("heading", { name: "Harbour tearoom" })).toBeVisible();
@@ -161,13 +174,13 @@ test("adds a place from a pasted link, corrects it, and logs, edits and deletes 
   await expect(details.getByText("1 Quay Street, Merewick")).toBeVisible();
   await expect(details.getByText("Closed on Mondays")).toBeVisible();
   await expect(details.getByRole("button", { name: "Edit place" })).toBeFocused();
-  await details.getByRole("button", { name: "Log a visit" }).click();
-  const visit = page.getByRole("dialog", { name: "Log a visit" });
+  await details.getByRole("button", { name: "New visit" }).click();
+  const visit = page.getByRole("dialog", { name: "New visit" });
   await expect(visit.getByText("Harbour tearoom")).toBeVisible();
   await visit.getByLabel("Arrival time").fill("00:00");
   await visit.getByLabel("Add the leaving time later").click();
   await visit.getByLabel("Notes").fill("Scones");
-  await visit.getByRole("button", { name: "Log visit" }).click();
+  await visit.getByRole("button", { name: "Save visit" }).click();
   const row = events(page).getByRole("listitem").filter({ hasText: "Harbour tearoom" });
   await expect(row).toContainText("Scones");
   await expect(row).toContainText("Arrived");
@@ -184,13 +197,12 @@ test("adds a place from a pasted link, corrects it, and logs, edits and deletes 
   await expect(row).toContainText("Scones and jam");
   await row.getByRole("button", { name: /^Options for/ }).click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
-  const confirm = page.getByRole("alertdialog", { name: "Delete this visit?" });
-  await expect(confirm).toContainText("The place stays.");
-  await page.keyboard.press("Escape");
-  await expect(row.getByRole("button", { name: /^Options for/ })).toBeFocused();
-  await page.keyboard.press("Enter");
+  await expect(row).toHaveCount(0);
+  await expect(page.getByText("Deleted the visit to 'Harbour tearoom'")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(row).toContainText("Scones and jam");
+  await row.getByRole("button", { name: /^Options for/ }).click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
-  await confirm.getByRole("button", { name: "Delete" }).click();
   await expect(row).toHaveCount(0);
   await show(page, "Places");
   await expect(placeRows(page).getByRole("button", { name: "Harbour tearoom" })).toBeVisible();
@@ -199,8 +211,8 @@ test("adds a place from a pasted link, corrects it, and logs, edits and deletes 
 
 test("looks up an address once, and only when asked", async ({ page }) => {
   await page.goto("/places");
-  await page.getByRole("button", { name: "Add a place" }).click();
-  const add = page.getByRole("dialog", { name: "Add a place" });
+  await page.getByRole("button", { name: "New place" }).first().click();
+  const add = page.getByRole("dialog", { name: "New place" });
   await add.getByLabel("Name", { exact: true }).pressSequentially("Tearoom, Gent");
   await expect(add.getByText(/^Sends “Tearoom, Gent” to OpenStreetMap/)).toBeVisible();
   expect(outside).toEqual([]);
@@ -219,7 +231,7 @@ test("looks up an address once, and only when asked", async ({ page }) => {
   await page.keyboard.press("ArrowRight");
   await add.getByRole("button", { name: "Use the middle of the map" }).click();
   await expect(add.getByText("51.048, 3.727", { exact: true })).toHaveCount(0);
-  await add.getByRole("button", { name: "Add place" }).click();
+  await add.getByRole("button", { name: "Save place" }).click();
   await expect(
     page.getByRole("region", REGION).getByRole("heading", { name: "Tearoom, Gent" }),
   ).toBeVisible();
@@ -231,38 +243,40 @@ test("offers the nearest known place for “I’m here now”", async ({ page, c
   await context.grantPermissions(["geolocation"]);
   await context.setGeolocation({ latitude: 51.0545, longitude: 3.7207, accuracy: 20 });
   await page.goto("/places");
-  await page.getByRole("button", { name: "Log a visit" }).click();
-  let visit = page.getByRole("dialog", { name: "Log a visit" });
+  await page.getByRole("button", { name: "New visit" }).first().click();
+  let visit = page.getByRole("dialog", { name: "New visit" });
   await visit.getByRole("button", { name: "I’m here now" }).click();
   await expect(visit.getByRole("button", { name: /Graslei waterfront.*away/ })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
   await expect(visit.getByLabel("Add the leaving time later")).toBeChecked();
-  await visit.getByRole("button", { name: "Log visit" }).click();
+  await visit.getByRole("button", { name: "Save visit" }).click();
   await expect(
     events(page).getByRole("listitem").filter({ hasText: "Graslei waterfront" }),
   ).toContainText("Arrived");
   // Somewhere new: add it on the way, and come back to the visit.
   await context.setGeolocation({ latitude: 52.0, longitude: 1.0, accuracy: 20 });
-  await page.getByRole("button", { name: "Log a visit" }).click();
-  visit = page.getByRole("dialog", { name: "Log a visit" });
+  await page.getByRole("button", { name: "New visit" }).first().click();
+  visit = page.getByRole("dialog", { name: "New visit" });
   await visit.getByRole("button", { name: "I’m here now" }).click();
   await expect(visit.getByText("None of your places is near here yet.")).toBeVisible();
   await visit.getByRole("button", { name: "Add where I am as a new place" }).click();
-  const add = page.getByRole("dialog", { name: "Add a place" });
+  const add = page.getByRole("dialog", { name: "New place" });
   await expect(add.getByText("52, 1", { exact: true })).toBeVisible();
   await add.getByLabel("Name", { exact: true }).fill("Heron bridge");
-  await add.getByRole("button", { name: "Add place" }).click();
+  await add.getByRole("button", { name: "Save place" }).click();
   await expect(visit.getByText("Heron bridge")).toBeVisible();
-  await visit.getByRole("button", { name: "Log visit" }).click();
+  await visit.getByRole("button", { name: "Save visit" }).click();
   await expect(
     events(page).getByRole("button", { name: "Heron bridge", exact: true }),
   ).toBeVisible();
   expect(outside).toEqual([]);
 });
 
-test("filters and sorts places, and says what deleting one takes with it", async ({ page }) => {
+test("filters and sorts places, and puts a deleted place back with its visits", async ({
+  page,
+}) => {
   await page.goto("/places?view=places");
   const names = placeRows(page).getByRole("heading");
   await expect(names.first()).toBeVisible();
@@ -270,22 +284,27 @@ test("filters and sorts places, and says what deleting one takes with it", async
   await page.getByLabel("Sort places").click();
   await page.getByRole("option", { name: "Most visited" }).click();
   await expect(names.first()).toHaveText("The little blue house");
-  await page.getByLabel("Search places").fill("fern merewick");
+  await search(page, "fern merewick");
   await expect(names).toHaveText(["Fern & Finch café"]);
-  await page.getByLabel("Search places").fill("nowhere at all");
+  await expect(page).toHaveURL(/q=fern/);
+  await page.getByRole("button", { name: "Clear the search for fern merewick" }).click();
+  await expect(names).toHaveCount(all);
+  await search(page, "nowhere at all");
   await page.getByRole("button", { name: "Clear filters" }).click();
   await expect(names).toHaveCount(all);
   await check(page);
   await placeRows(page).getByRole("button", { name: "Fern & Finch café" }).click();
   const details = page.getByRole("region", REGION);
   await details.getByRole("button", { name: "Delete place" }).click();
-  const confirm = page.getByRole("alertdialog", { name: "Delete Fern & Finch café?" });
-  await expect(confirm).toContainText(/visits? will be deleted with it/);
-  await confirm.getByRole("button", { name: "Cancel" }).click();
-  await expect(details.getByRole("button", { name: "Delete place" })).toBeFocused();
-  await details.getByRole("button", { name: "Delete place" }).click();
-  await confirm.getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByText(/visits? (was|were) deleted with it/)).toBeVisible();
   await expect(details).toHaveCount(0);
+  await expect(names).toHaveCount(all - 1);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(names).toHaveCount(all);
+  // Its visits are back too.
+  await placeRows(page).getByRole("button", { name: "Fern & Finch café" }).click();
+  await expect(details.getByRole("heading", { name: /^\d+ visits?$/ })).toBeVisible();
+  await details.getByRole("button", { name: "Delete place" }).click();
   await expect(names).toHaveCount(all - 1);
   await expect(page.getByRole("main")).toBeFocused();
   await show(page, "Stats");

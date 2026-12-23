@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import {
+  type DeletedRecord,
   entities,
   type JourneyData,
   type PlaceData,
@@ -229,35 +230,51 @@ export function placesController(
     }, "Could not change this visit. Reload in case it changed elsewhere, then try again.");
   const removeVisit = (visit: RecordValue<VisitData>) =>
     write(async () => {
-      await repository.removeVisit(visit);
+      const deleted = await repository.removeVisit(visit);
       confirmed = { ...confirmed, visits: without(confirmed.visits, visit.url) };
-      return true;
+      return [deleted];
     }, "Could not delete this visit. Reload in case it changed elsewhere, then try again.");
   const removeJourney = (journey: RecordValue<JourneyData>) =>
     write(async () => {
-      await repository.removeJourney(journey);
+      const deleted = await repository.removeJourney(journey);
       confirmed = { ...confirmed, journeys: without(confirmed.journeys, journey.url) };
-      return true;
+      return [deleted];
     }, "Could not delete this journey. Reload in case it changed elsewhere, then try again.");
   /** Deletes the visits to the place too: a visit is nothing without its place. */
   const removePlace = ({ url }: RecordValue<PlaceData>) =>
     write(async () => {
+      const deleted: DeletedRecord[] = [];
       const place = confirmed.places.find((item) => item.url === url);
-      if (!place) return true;
+      if (!place) return deleted;
       const subject = entities.Place.subject(url);
       await repository.removePlace(
         place,
         confirmed.visits.filter(({ data }) => data.place === subject),
-        (removed) => {
+        (record) => {
+          deleted.push(record);
           confirmed = {
             ...confirmed,
-            places: without(confirmed.places, removed),
-            visits: without(confirmed.visits, removed),
+            places: without(confirmed.places, record.url),
+            visits: without(confirmed.visits, record.url),
           };
         },
       );
-      return true;
+      return deleted;
     }, "Could not delete all of this place. Some of its visits may be gone. Reload, then try again.");
+  /** Undo a deletion. Doing it again after a failure only adds what is still missing. */
+  const restore = (deleted: readonly DeletedRecord[]) =>
+    write(async () => {
+      await repository.restore(deleted, ({ kind, record }) => {
+        const { places, visits, journeys } = confirmed;
+        confirmed =
+          kind === "Place"
+            ? { ...confirmed, places: [...without(places, record.url), record] }
+            : kind === "Visit"
+              ? { ...confirmed, visits: [...without(visits, record.url), record] }
+              : { ...confirmed, journeys: [...without(journeys, record.url), record] };
+      });
+      return true;
+    }, "Could not put everything back. Check your connection, then try again.");
   const publishImport = (next: Partial<PlacesState["import"]>) =>
     publish({ import: { ...state.import, ...next } });
   async function readFile(file: File) {
@@ -343,6 +360,7 @@ export function placesController(
     removePlace,
     removeVisit,
     removeJourney,
+    restore,
     importTimeline,
     readFile,
     cancelImport: () => operation?.abort(),

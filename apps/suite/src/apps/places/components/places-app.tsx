@@ -2,49 +2,35 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
+  type DeletedRecord,
   type JourneyData,
   localDay,
   type PlaceData,
   type RecordValue,
   type VisitData,
 } from "@jeswr/solid-places";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  Button,
-  EmptyState,
-  ErrorState,
-  LoadingSkeleton,
-  Toaster,
-  toast,
-} from "@jeswr/suite-ui";
+import { Button, EmptyState, ErrorState, LoadingSkeleton, Toaster, toast } from "@jeswr/suite-ui";
 import {
   CalendarDays,
-  CalendarPlus,
   ChartNoAxesColumn,
   FileUp,
   LockKeyhole,
   Map as MapIcon,
   MapPin,
+  MapPinPlus,
   Plus,
 } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { CreateButton } from "@/components/create-button";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { openPlaces } from "../lib/data";
-import { plural, shortDate } from "../lib/format";
+import { plural } from "../lib/format";
 import type { Position } from "../lib/map";
 import { type PlacesRoute, placeKey, readRoute, routeHref, type View } from "../lib/route";
 import { type PlacesController, placesController } from "../state/controller";
-import { useSubjects } from "./common";
 import { ImportView } from "./import-view";
 import { PlaceDetail } from "./place-detail";
 import { AddPlaceDialog, PlaceForm } from "./place-form";
@@ -107,8 +93,7 @@ type Task =
       visit?: RecordValue<VisitData>;
       place?: RecordValue<PlaceData> | undefined;
       here?: boolean;
-    }
-  | { kind: "delete"; title: string; body: string; run: () => Promise<unknown> };
+    };
 
 /** What to go back to after a dialog. A menu closes with the choice, so that is its button. */
 function openedFrom(element: Element | null) {
@@ -119,6 +104,37 @@ function openedFrom(element: Element | null) {
 function keepFocus(target?: Element | null) {
   if (document.activeElement !== document.body) return;
   (target?.isConnected ? (target as HTMLElement) : document.querySelector("main"))?.focus();
+}
+/** Says what was deleted, and puts it back when asked. */
+function useUndo(controller: PlacesController) {
+  const offers = useRef(new Set<string | number>());
+  // Closing Places closes its storage, after which nothing can be put back.
+  useEffect(() => {
+    const open = offers.current;
+    return () => {
+      for (const id of open) toast.dismiss(id);
+    };
+  }, []);
+  const offer = (what: string, records: DeletedRecord[] | undefined, description?: string) => {
+    // Nothing was deleted, and the controller has said why.
+    if (!records) return;
+    // The keyboard was on what has gone.
+    setTimeout(() => keepFocus());
+    if (!records.length) return;
+    const id = toast.success(`Deleted ${what}`, {
+      description,
+      action: {
+        label: "Undo",
+        onClick: () =>
+          void controller.restore(records).then((restored) => {
+            if (restored) toast.success(`${what[0]?.toUpperCase()}${what.slice(1)} is back`);
+            else offer(what, records, description);
+          }),
+      },
+    });
+    offers.current.add(id);
+  };
+  return offer;
 }
 function Connected({ controller, session }: { controller: PlacesController; session: PodSession }) {
   const state = useSyncExternalStore(
@@ -153,13 +169,26 @@ function Connected({ controller, session }: { controller: PlacesController; sess
   const place = route.place
     ? snapshot.places.find(({ url }) => placeKey(url) === route.place)
     : undefined;
-  const subjects = useSubjects(snapshot);
+  const open = !!place;
+  const wasOpen = useRef(open);
+  // Deleting the open place takes the pane and the button that was pressed with it.
+  useEffect(() => {
+    const closing = wasOpen.current && !open;
+    wasOpen.current = open;
+    if (!closing) return;
+    const timer = setTimeout(() => keepFocus());
+    return () => clearTimeout(timer);
+  }, [open]);
   // Next.js keeps useSearchParams in step with the history API; a router push to the same path
   // would ask the server for a page that never changes.
   const go = (next: Partial<PlacesRoute>) => {
-    const href = routeHref(pathname, { ...route, ...next });
+    // From the address, not this render: a deletion can end after the person has moved on.
+    const now = readRoute(new URLSearchParams(window.location.search));
+    const href = routeHref(pathname, { ...now, ...next });
     if (href !== `${pathname}${window.location.search}`) window.history.pushState(null, "", href);
   };
+  const search = (query: string) =>
+    go({ view: view === "map" ? "map" : "places", place: undefined, query });
   const goTo = (next: View) => go({ view: next, place: undefined });
   const hrefTo = (next: View) => routeHref(pathname, { ...route, view: next, place: undefined });
   const select = (url: string) => go({ place: placeKey(url) });
@@ -170,39 +199,46 @@ function Connected({ controller, session }: { controller: PlacesController; sess
       }),
     [session, controller],
   );
-  const deleteVisit = (visit: RecordValue<VisitData>, name: string) =>
-    setTask({
-      kind: "delete",
-      title: "Delete this visit?",
-      body: `Your visit to ${name} on ${shortDate(visit.data.startTime)} will be deleted. The place stays.`,
-      run: () => controller.removeVisit(visit),
-    });
-  const deleteJourney = (journey: RecordValue<JourneyData>, name: string) =>
-    setTask({
-      kind: "delete",
-      title: "Delete this journey?",
-      body: `“${name}” on ${shortDate(journey.data.startTime)} will be deleted.`,
-      run: () => controller.removeJourney(journey),
-    });
-  const deletePlace = (target: RecordValue<PlaceData>) => {
-    const visits = snapshot.visits.filter(({ data }) => subjects.get(data.place) === target).length;
-    setTask({
-      kind: "delete",
-      title: `Delete ${target.data.name}?`,
-      body: visits
-        ? `Its ${visits === 1 ? "visit" : plural(visits, "visit")} will be deleted with it and disappear from your timeline and stats. This can’t be undone.`
-        : "It has no visits. This can’t be undone.",
-      run: async () => {
-        if (await controller.removePlace(target)) go({ place: undefined });
-      },
-    });
+  const deleted = useUndo(controller);
+  const deleteVisit = async (visit: RecordValue<VisitData>, name: string) => {
+    deleted(`the visit to '${name}'`, await controller.removeVisit(visit));
+  };
+  const deleteJourney = async (journey: RecordValue<JourneyData>, name: string) => {
+    deleted(`'${name}'`, await controller.removeJourney(journey));
+  };
+  const deletePlace = async (target: RecordValue<PlaceData>) => {
+    const records = await controller.removePlace(target);
+    if (records) go({ place: undefined });
+    const visits = (records?.length ?? 0) - 1;
+    deleted(
+      `'${target.data.name}'`,
+      records,
+      visits > 0
+        ? `${visits === 1 ? "Its visit was" : `Its ${plural(visits, "visit")} were`} deleted with it.`
+        : undefined,
+    );
   };
   const ready = state.status === "ready";
+  const locked = !ready || offline;
+  const logVisit = () => setTask({ kind: "visit", place });
+  const newPlace = () => setTask({ kind: "add-place" });
+  const listProps = {
+    snapshot,
+    query: route.query ?? "",
+    search,
+    filter,
+    setFilter,
+    selected: place?.url,
+    select,
+    newPlace,
+    offline,
+  };
   return (
     <AppFrame
       app="places"
       sidebar={
         <div className="pl-sidebar">
+          <CreateButton label="New visit" place="sidebar" onClick={logVisit} disabled={locked} />
           <ViewLinks view={view} href={hrefTo} go={goTo} className="pl-nav" />
           <p className="pl-privacy">
             <LockKeyhole size={16} aria-hidden="true" />
@@ -210,26 +246,18 @@ function Connected({ controller, session }: { controller: PlacesController; sess
           </p>
         </div>
       }
+      search={{
+        placeholder: "Search places",
+        action: pathname,
+        scopeLabel: "in Places",
+        query: route.query ?? "",
+        onSubmit: search,
+      }}
       actions={
-        <>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!ready || offline}
-            onClick={() => setTask({ kind: "add-place" })}
-          >
-            <Plus size={16} aria-hidden="true" />
-            Add a place
-          </Button>
-          <Button
-            size="sm"
-            disabled={!ready || offline}
-            onClick={() => setTask({ kind: "visit", place })}
-          >
-            <CalendarPlus size={16} aria-hidden="true" />
-            Log a visit
-          </Button>
-        </>
+        <Button variant="outline" className="pl-new-place" disabled={locked} onClick={newPlace}>
+          <MapPinPlus size={16} aria-hidden="true" />
+          <span>New place</span>
+        </Button>
       }
       details={
         ready && place ? (
@@ -240,15 +268,14 @@ function Connected({ controller, session }: { controller: PlacesController; sess
             snapshot={snapshot}
             offline={offline}
             save={(patch) => controller.save(place, patch)}
-            logVisit={() => setTask({ kind: "visit", place })}
+            logVisit={logVisit}
             editVisit={(visit) => setTask({ kind: "visit", visit })}
-            removeVisit={(visit) => deleteVisit(visit, place.data.name)}
-            remove={() => deletePlace(place)}
+            removeVisit={(visit) => void deleteVisit(visit, place.data.name)}
+            remove={() => void deletePlace(place)}
             showDay={(day) => go({ view: "timeline", day, place: undefined })}
           />
         ) : undefined
       }
-      detailsTitle="Place"
       onDetailsClose={() => go({ place: undefined })}
     >
       <div className="pl-page">
@@ -258,7 +285,14 @@ function Connected({ controller, session }: { controller: PlacesController; sess
             You’re offline. You can look at your places, and change them once you reconnect.
           </p>
         )}
-        <AppHeading>{HEADINGS[view]}</AppHeading>
+        <div className="pl-heading">
+          <AppHeading>{HEADINGS[view]}</AppHeading>
+          {/* For a window too narrow for the sidebar, or with it closed. */}
+          <Button className="pl-new suite-in-sidebar" disabled={locked} onClick={logVisit}>
+            <Plus size={16} aria-hidden="true" />
+            New visit
+          </Button>
+        </div>
         {state.status === "loading" ? (
           <LoadingSkeleton preset="list" label="Loading your places" />
         ) : state.status === "error" ? (
@@ -298,29 +332,12 @@ function Connected({ controller, session }: { controller: PlacesController; sess
                 select={select}
                 offline={offline}
                 editVisit={(visit) => setTask({ kind: "visit", visit })}
-                removeVisit={deleteVisit}
-                removeJourney={deleteJourney}
+                removeVisit={(...visit) => void deleteVisit(...visit)}
+                removeJourney={(...journey) => void deleteJourney(...journey)}
               />
             )}
-            {view === "map" && (
-              <MapView
-                webId={webId}
-                snapshot={snapshot}
-                filter={filter}
-                setFilter={setFilter}
-                selected={place?.url}
-                select={select}
-              />
-            )}
-            {view === "places" && (
-              <PlacesList
-                snapshot={snapshot}
-                filter={filter}
-                setFilter={setFilter}
-                selected={place?.url}
-                select={select}
-              />
-            )}
+            {view === "map" && <MapView {...listProps} webId={webId} />}
+            {view === "places" && <PlacesList {...listProps} />}
             {view === "stats" && (
               <StatsView
                 snapshot={snapshot}
@@ -343,6 +360,10 @@ function Connected({ controller, session }: { controller: PlacesController; sess
           {state.saving ? "Saving…" : ""}
         </p>
       </div>
+      {/* Not over an open place, a form or an import. */}
+      {!task && !place && view !== "import" && (
+        <CreateButton label="New visit" place="phone" onClick={logVisit} disabled={locked} />
+      )}
       {task?.kind === "add-place" && (
         <AddPlaceDialog close={() => setTask(null)}>
           <PlaceForm
@@ -350,7 +371,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
             snapshot={snapshot}
             position={task.position}
             offline={offline}
-            submitLabel="Add place"
+            submitLabel="Save place"
             cancel={() => setTask(null)}
             submit={async ({ address, notes, ...data }) => {
               const added = await controller.addPlace({
@@ -387,33 +408,12 @@ function Connected({ controller, session }: { controller: PlacesController; sess
           addPlace={(position) => setTask({ kind: "add-place", position, thenVisit: true })}
           saved={({ data }) => {
             setTask(null);
-            if (task.visit) toast.success("Visit saved");
-            else {
+            if (!task.visit)
               go({ view: "timeline", day: localDay(data.startTime), place: undefined });
-              toast.success("Visit logged");
-            }
+            toast.success("Visit saved");
           }}
         />
       )}
-      <AlertDialog open={task?.kind === "delete"} onOpenChange={(open) => !open && setTask(null)}>
-        {task?.kind === "delete" && (
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>{task.title}</AlertDialogTitle>
-              <AlertDialogDescription>{task.body}</AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction
-                variant="destructive"
-                onClick={() => void task.run().then(() => setTimeout(() => keepFocus()))}
-              >
-                Delete
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        )}
-      </AlertDialog>
     </AppFrame>
   );
 }

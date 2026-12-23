@@ -14,8 +14,10 @@ import {
   distance,
   doubt,
   duration,
+  fullDate,
   instantAt,
   journeyTitle,
+  monthName,
   plural,
   shortDate,
   time,
@@ -221,27 +223,34 @@ describe("address lookup", () => {
 
 describe("words for dates, times and amounts", () => {
   const now = new Date("2026-12-23T15:00:00");
+  const gb = "en-GB";
   it("names days as people do", () => {
     expect(dayTitle("2026-12-23", now)).toBe("Today");
     expect(dayTitle("2026-12-22", now)).toBe("Yesterday");
-    expect(dayTitle("2026-12-18", now)).toBe("Friday 18 December");
-    expect(dayTitle("2025-12-18", now)).toBe("Thursday 18 December 2025");
-    expect(shortDate(new Date("2026-11-28T10:00:00"), now)).toBe("28 Nov");
-    expect(shortDate(new Date("2025-11-28T10:00:00"), now)).toBe("28 Nov 2025");
+    expect(dayTitle("2026-12-18", now, gb)).toBe("Friday 18 December");
+    expect(dayTitle("2025-12-18", now, gb)).toBe("Thursday 18 December 2025");
+    expect(shortDate(new Date("2026-11-28T10:00:00"), now, gb)).toBe("28 Nov");
+    expect(shortDate(new Date("2025-11-28T10:00:00"), now, gb)).toBe("28 Nov 2025");
+    // Everyone else gets their own order.
+    expect(dayTitle("2026-12-18", now, "en-US")).toBe("Friday, December 18");
+    const day = new Date("2026-12-18T10:00:00");
+    expect(fullDate(day, gb).replace(",", "")).toBe("Friday 18 December 2026");
+    expect(monthName(day, true, gb)).toBe("December 2026");
+    expect(monthName(day, false, gb)).toBe("December");
     expect(addDays("2026-03-28", 2)).toBe("2026-03-30");
     expect(typeof dayTitle("2026-12-18")).toBe("string");
     expect(typeof shortDate(now)).toBe("string");
   });
   it("writes amounts without false precision", () => {
     expect(plural(1, "visit")).toBe("1 visit");
-    expect(plural(1200, "visit")).toBe("1,200 visits");
+    expect(plural(1200, "visit", "visits", gb)).toBe("1,200 visits");
     expect(plural(2, "day", "nights")).toBe("2 nights");
     expect(capital("food")).toBe("Food");
     const minute = 60_000;
     expect(
       [45, 60, 510, 47 * 60, 48 * 60, 51 * 60].map((minutes) => duration(minutes * minute)),
     ).toEqual(["45 min", "1 h", "8 h 30 min", "47 h", "2 days", "2 days 3 h"]);
-    expect([4, 853, 994, 996, 1500, 101_234].map(distance)).toEqual([
+    expect([4, 853, 994, 996, 1500, 101_234].map((metres) => distance(metres, gb))).toEqual([
       "0 m",
       "850 m",
       "990 m",
@@ -249,9 +258,7 @@ describe("words for dates, times and amounts", () => {
       "1.5 km",
       "101 km",
     ]);
-    expect(journeyTitle({ activityType: "cycling", distance: 1500 } as JourneyData)).toBe(
-      "Cycled 1.5 km",
-    );
+    expect(journeyTitle({ activityType: "cycling", distance: 1500 }, gb)).toBe("Cycled 1.5 km");
   });
   it("mentions confidence only when there is reason to doubt", () => {
     expect(doubt({ confidence: 0.32 } as VisitData)).toBe("Uncertain: 32% likely to be this place");
@@ -263,7 +270,7 @@ describe("words for dates, times and amounts", () => {
     expect(instantAt("2026-12-22", "")).toBeUndefined();
     expect(instantAt("2026-13-45", "09:05")).toBeUndefined();
     expect(clock(new Date("2026-12-22T09:05:00"))).toBe("09:05");
-    expect(time(new Date("2026-12-22T17:30:00"))).toBe("17:30");
+    expect(time(new Date("2026-12-22T17:30:00"), "en-GB")).toBe("17:30");
   });
 });
 
@@ -276,6 +283,7 @@ describe("addresses of views", () => {
     expect(read("day=2026-12-22").day).toBe("2026-12-22");
     expect(read("day=yesterday").day).toBeUndefined();
     expect(read("view=stats&period=2026").period).toBe("2026");
+    expect(read("view=map&q=+tea+room+").query).toBe("tea room");
   });
   it("writes only what the view uses", () => {
     const route = { view: "timeline", day: "2026-12-22", period: "2026", place: "p" } as const;
@@ -283,7 +291,11 @@ describe("addresses of views", () => {
     expect(routeHref("/places", { ...route, view: "stats", place: undefined })).toBe(
       "/places?view=stats&period=2026",
     );
-    expect(routeHref("/places", { view: "timeline" })).toBe("/places");
+    expect(routeHref("/places", { view: "timeline", query: "tea" })).toBe("/places");
+    for (const view of ["map", "places"] as const)
+      expect(routeHref("/places", { view, query: "tea room" })).toBe(
+        `/places?view=${view}&q=tea+room`,
+      );
     expect(placeKey("https://pod.example/places/places/abc.ttl")).toBe("abc");
   });
 });

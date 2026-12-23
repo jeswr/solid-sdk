@@ -10,37 +10,39 @@ import {
 import {
   Button,
   EmptyState,
-  Input,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@jeswr/suite-ui";
-import { Star } from "lucide-react";
+import { Star, X } from "lucide-react";
 import { useMemo } from "react";
 import { plural, shortDate } from "../lib/format";
 import { CategoryIcon, CategorySelect, placeMarker } from "./common";
 import { PlaceMap } from "./place-map";
 
 export interface PlacesFilter {
-  query: string;
   category: PlaceData["category"] | "all";
   saved: boolean;
   sort: "name" | "visits" | "recent";
 }
-export const NO_FILTER: PlacesFilter = { query: "", category: "all", saved: false, sort: "name" };
+export const NO_FILTER: PlacesFilter = { category: "all", saved: false, sort: "name" };
 
 interface Row {
   place: RecordValue<PlaceData>;
   visits: number;
   last: Date | undefined;
 }
-function useRows(snapshot: PlacesSnapshot, { query, category, saved, sort }: PlacesFilter): Row[] {
+function useRows(
+  snapshot: PlacesSnapshot,
+  query: string,
+  { category, saved, sort }: PlacesFilter,
+): Row[] {
   const index = useMemo(() => placeVisitIndex(snapshot), [snapshot]);
   return useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const byName = (a: Row, b: Row) => a.place.data.name.localeCompare(b.place.data.name, "en-GB");
+    const byName = (a: Row, b: Row) => a.place.data.name.localeCompare(b.place.data.name);
     return snapshot.places
       .filter(({ data }) => {
         const text = `${data.name} ${data.address ?? ""} ${data.notes ?? ""}`.toLowerCase();
@@ -64,23 +66,28 @@ function useRows(snapshot: PlacesSnapshot, { query, category, saved, sort }: Pla
   }, [snapshot.places, index, query, category, saved, sort]);
 }
 function FilterRow({
+  query,
+  search,
   filter,
   change,
   sortable = false,
-}: {
-  filter: PlacesFilter;
+}: Pick<ViewProps, "query" | "search" | "filter"> & {
   sortable?: boolean;
   change: (next: Partial<PlacesFilter>) => void;
 }) {
   return (
-    <div className="pl-filters">
-      <Input
-        type="search"
-        aria-label="Search places"
-        placeholder="Search"
-        value={filter.query}
-        onChange={(event) => change({ query: event.target.value })}
-      />
+    // biome-ignore lint/a11y/useSemanticElements: these filter at once; there is no form to submit
+    <div role="group" aria-label="Filters" className="pl-filters">
+      {query && (
+        <Button
+          variant="secondary"
+          aria-label={`Clear the search for ${query}`}
+          onClick={() => search("")}
+        >
+          <span className="pl-filter-query">“{query}”</span>
+          <X size={16} aria-hidden="true" />
+        </Button>
+      )}
       <CategorySelect<PlacesFilter["category"]>
         value={filter.category}
         change={(category) => change({ category })}
@@ -108,7 +115,7 @@ function FilterRow({
         onClick={() => change({ saved: !filter.saved })}
       >
         <Star size={16} aria-hidden="true" fill={filter.saved ? "currentColor" : "none"} />
-        <span className="pl-filter-saved">Saved</span>
+        Saved
       </Button>
     </div>
   );
@@ -162,59 +169,73 @@ function Rows({
 }
 interface ViewProps {
   snapshot: PlacesSnapshot;
+  /** From the search box in the header. */
+  query: string;
+  search: (query: string) => void;
   filter: PlacesFilter;
   setFilter: (next: PlacesFilter) => void;
   selected: string | undefined;
   select: (url: string) => void;
+  newPlace: () => void;
+  offline: boolean;
 }
-function Empty({ snapshot, setFilter }: Pick<ViewProps, "snapshot" | "setFilter">) {
+function Empty({
+  snapshot,
+  search,
+  setFilter,
+  newPlace,
+  offline,
+}: Pick<ViewProps, "snapshot" | "search" | "setFilter" | "newPlace" | "offline">) {
   return snapshot.places.length ? (
     <EmptyState
       variant="filtered-empty"
       headingLevel={2}
       title="No places match"
       body="Try another search, or clear the filters."
-      onClearFilters={() => setFilter(NO_FILTER)}
+      onClearFilters={() => {
+        setFilter(NO_FILTER);
+        search("");
+      }}
     />
   ) : (
     <EmptyState
       headingLevel={2}
       title="No places yet"
-      body="Add a place, or import your history from Google Maps."
+      body="Save the places you like, or import your history from Google Maps."
+      primaryAction={
+        <Button disabled={offline} onClick={newPlace}>
+          New place
+        </Button>
+      }
     />
   );
 }
-export function PlacesList({ snapshot, filter, setFilter, selected, select }: ViewProps) {
-  const rows = useRows(snapshot, filter);
+export function PlacesList(props: ViewProps) {
+  const { snapshot, query, filter, setFilter, selected, select } = props;
+  const rows = useRows(snapshot, query, filter);
   return (
     <section aria-label="Your places">
-      <FilterRow sortable filter={filter} change={(next) => setFilter({ ...filter, ...next })} />
+      <FilterRow {...props} sortable change={(next) => setFilter({ ...filter, ...next })} />
       <p role="status" className="pl-count">
         {plural(rows.length, "place")}
       </p>
       {rows.length ? (
         <Rows rows={rows} selected={selected} select={select} />
       ) : (
-        <Empty snapshot={snapshot} setFilter={setFilter} />
+        <Empty {...props} />
       )}
     </section>
   );
 }
-export function MapView({
-  webId,
-  snapshot,
-  filter,
-  setFilter,
-  selected,
-  select,
-}: ViewProps & { webId: string }) {
-  const rows = useRows(snapshot, filter);
+export function MapView(props: ViewProps & { webId: string }) {
+  const { webId, snapshot, query, filter, setFilter, selected, select } = props;
+  const rows = useRows(snapshot, query, filter);
   const markers = useMemo(() => rows.map(({ place }) => placeMarker(place)), [rows]);
   return (
     <section aria-label="Map of your places">
-      <FilterRow filter={filter} change={(next) => setFilter({ ...filter, ...next })} />
+      <FilterRow {...props} change={(next) => setFilter({ ...filter, ...next })} />
       {snapshot.places.length === 0 ? (
-        <Empty snapshot={snapshot} setFilter={setFilter} />
+        <Empty {...props} />
       ) : (
         <div className="pl-map-view">
           <PlaceMap
@@ -231,7 +252,7 @@ export function MapView({
             {rows.length ? (
               <Rows rows={rows} selected={selected} select={select} />
             ) : (
-              <Empty snapshot={snapshot} setFilter={setFilter} />
+              <Empty {...props} />
             )}
           </div>
         </div>

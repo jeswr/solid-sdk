@@ -43,7 +43,7 @@ import {
   Utensils,
 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { capital, dayDate, dayTitle } from "../lib/format";
+import { capital, dayDate, dayTitle, fullDate } from "../lib/format";
 import type { PlaceMarker } from "./place-map";
 
 const CATEGORY_ICONS: Record<PlaceData["category"], LucideIcon> = {
@@ -176,7 +176,7 @@ export function DayPicker({
           modifiersClassNames={{ marked: "pl-day-marked" }}
           labels={{
             labelDayButton: (at, { marked: has, selected }) =>
-              `${at.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}${has ? ", has history" : ""}${selected ? ", selected" : ""}`,
+              `${fullDate(at)}${has ? ", has history" : ""}${selected ? ", selected" : ""}`,
           }}
           onSelect={(at) => {
             if (at) change(localDay(at));
