@@ -121,7 +121,7 @@ it.each(["x", "2026-02-30", "2026-13-01"])("refuses invalid day %s", (v) =>
   expect(() => dayBounds(v)).toThrow());
 it("builds only coordinate-based OSM links", () => {
   expect(mapLinks(0, 0).open).toContain("mlat=0&mlon=0");
-  expect(mapLinks(90, 180).embed).toContain("180%2C90");
+  expect(mapLinks(90, 180).open).toContain("#map=16/90/180");
   expect(() => mapLinks(NaN, 0)).toThrow();
   expect(() => mapLinks(0, 181)).toThrow();
 });
