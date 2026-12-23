@@ -2,6 +2,7 @@
 // People with real accounts and pods on the live harness's Solid server. Nothing here injects a
 // session: signing in always goes through the suite's own button and the server's login page.
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import {
   type Browser,
   type BrowserContext,
@@ -20,9 +21,12 @@ export interface Person {
   storage: string;
 }
 
+/** Every uncaught exception since a test last emptied this. */
+export const pageErrors: string[] = [];
 const pending = new WeakMap<Page, Set<Request>>();
 /** Count each page's unfinished pod requests, for `settled`. */
 const track = (page: Page) => {
+  page.on("pageerror", (error) => pageErrors.push(`${error.name}: ${error.message}`));
   const active = new Set<Request>();
   pending.set(page, active);
   page.on("request", (request) => {
@@ -144,6 +148,17 @@ export async function settled(page: Page) {
     .toBeGreaterThan(6);
 }
 
+/** The open spreadsheet as the CSV a person can download: its cells are drawn on a canvas. */
+export async function sheetCsv(page: Page): Promise<string> {
+  await page.locator('canvas[id^="univer-sheet-main-canvas"]').first().waitFor();
+  await page.getByRole("button", { name: "File", exact: true }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("menuitem", { name: "Download current sheet as CSV", exact: true }).click(),
+  ]);
+  return (await readFile(await download.path(), "utf8")).trim();
+}
+
 /**
  * One signed-in person per worker, starting from an empty pod. Tests in a worker share that pod,
  * as one person's apps do, so each names what it creates. A page that throws, or that asks its own
@@ -160,15 +175,15 @@ export const test = base.extend<{ page: Page }, { me: SignedIn }>({
   ],
   page: async ({ me }, use) => {
     const page = await me.context.newPage();
-    const problems: string[] = [];
-    page.on("pageerror", (error) => problems.push(`${error.name}: ${error.message}`));
+    const problems = pageErrors;
+    problems.length = 0;
     page.on("response", (response) => {
       if ([401, 403].includes(response.status()) && response.url().startsWith(me.person.storage))
         problems.push(`${response.status()} ${response.request().method()} ${response.url()}`);
     });
     await use(page);
     await page.close();
-    expect.soft(problems).toEqual([]);
+    expect.soft(problems.splice(0)).toEqual([]);
   },
 });
 export { expect };

@@ -9,11 +9,16 @@ import {
   logIn,
   newContext,
   type Person,
+  pageErrors,
   type SignedIn,
   settled,
+  sheetCsv,
   signedIn,
   signIn,
 } from "./people";
+
+/** No page in a journey may throw. Refusals are not failures here: a shared link starts with one. */
+test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
 
 test("sign up, first run, make something, sign out and come back to it", async ({ browser }) => {
   const context = await newContext(browser);
@@ -179,6 +184,40 @@ test.describe("two people", () => {
     await page.close();
   });
 
+  test("a private folder shared from Drive opens for that person", async () => {
+    const page = await alice.context.newPage();
+    await page.goto("/drive/my");
+    await page.getByTestId("drive-upload-input").waitFor({ state: "attached", timeout: 25_000 });
+    await page.keyboard.press("Shift+F");
+    const create = page.getByRole("dialog", { name: "New folder", exact: true });
+    await create.getByRole("textbox").fill("Plot plans");
+    await create.getByRole("button", { name: "Create", exact: true }).click();
+    const row = page.locator("tr[data-url]").filter({ hasText: "Plot plans" });
+    await expect(row).toBeVisible();
+    const url = (await row.getAttribute("data-url")) as string;
+    await page.goto(`/drive/f/${encodeRef(url)}`);
+    await page.getByTestId("drive-upload-input").setInputFiles({
+      name: "beds.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Four beds"),
+    });
+    await expect(page.locator("tr[data-url]").filter({ hasText: "beds.txt" })).toBeVisible();
+    await settled(page);
+    await page.goto("/drive/my");
+    await row.focus();
+    if ((await row.getAttribute("aria-selected")) !== "true") await row.press("Space");
+    await page
+      .getByRole("toolbar", { name: "Selection actions", exact: true })
+      .getByRole("button", { name: "Share", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Share Plot plans", exact: true });
+    await shareWithBob(page, dialog, "Viewer");
+    const theirs = await openShared(`/drive/f/${encodeRef(url)}`);
+    await expect(theirs.locator("tr[data-url]").filter({ hasText: "beds.txt" })).toBeVisible();
+    await theirs.close();
+    await page.close();
+  });
+
   test("a shared Tasks project takes tasks from both people", async () => {
     const page = await alice.context.newPage();
     await page.goto("/tasks/inbox");
@@ -243,7 +282,8 @@ test.describe("two people", () => {
     const dialog = page.getByRole("dialog", { name: /^Share / });
     await shareWithBob(page, dialog, "Editor");
     const theirs = await openShared(await copiedLink(page, dialog));
-    await expect(cell(theirs)).toBeVisible();
+    expect(await sheetCsv(theirs)).toBe("Compost");
+    // Sheets does not yet edit workbooks in another person's pod, whatever role they gave.
     await expect(theirs.getByText("View only").first()).toBeVisible();
     await theirs.close();
     await page.close();

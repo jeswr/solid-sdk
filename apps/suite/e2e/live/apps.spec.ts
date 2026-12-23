@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
-// Every app, starting from an empty pod on a real server: create something through the screens,
+// Every app that keeps something of yours (Home, Ask, Insights and Agent do not), starting from an empty pod on a real server: create something through the screens,
 // reload, and find it again. The demo pod hides most of what a real server does differently, so
 // these are the tests that say an app works for a person with their own pod.
 
 import type { Page } from "@playwright/test";
-import { expect, settled, test } from "./people";
+import { POD_ORIGIN } from "./origins";
+import { expect, settled, sheetCsv, test } from "./people";
 
 const main = (page: Page) => page.getByRole("main");
 const button = (page: Page, name: string | RegExp) =>
@@ -50,6 +51,17 @@ test("Docs keeps a document", async ({ page }) => {
   await expect(main(page).getByText("Trellis plan").first()).toBeVisible();
 });
 
+test("Docs keeps two documents with the same name apart", async ({ page }) => {
+  for (const words of ["The first list", "The second list"]) {
+    await page.goto("/docs/new");
+    await page.getByRole("textbox", { name: "Document title", exact: true }).fill("Shopping");
+    await page.getByRole("textbox", { name: "Document body" }).fill(words);
+    await expect(page.getByText(/^Saved/).first()).toBeVisible();
+    await reload(page);
+    await expect(page.getByText(words)).toBeVisible();
+  }
+});
+
 test("Sheets keeps a spreadsheet", async ({ page }) => {
   await page.goto("/sheets/new");
   const canvas = page.locator('canvas[id^="univer-sheet-main-canvas"]');
@@ -57,6 +69,8 @@ test("Sheets keeps a spreadsheet", async ({ page }) => {
   await page.keyboard.type("Compost");
   await page.keyboard.press("Enter");
   await expect(page.getByText(/^Saved/).first()).toBeVisible();
+  await reload(page);
+  expect(await sheetCsv(page)).toBe("Compost");
   await page.goto("/sheets");
   await expect(main(page).getByText("Untitled spreadsheet").first()).toBeVisible();
 });
@@ -80,11 +94,21 @@ test("Whiteboard keeps a board", async ({ page }) => {
   await page.getByLabel("Board name", { exact: true }).fill("Bed layout");
   await page.getByRole("button", { name: "Create board", exact: true }).click();
   await page.getByRole("button", { name: "Rectangle (R)", exact: true }).click();
+  const shapes = page.locator(".wb-svg > g > *:not(.wb-selection)");
+  await expect(shapes).toHaveCount(0);
+  const canvas = (await page.locator(".wb-svg").boundingBox()) as { x: number; y: number };
+  await page.mouse.move(canvas.x + 200, canvas.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(canvas.x + 360, canvas.y + 300, { steps: 4 });
+  await page.mouse.up();
+  await expect(shapes).toHaveCount(1);
+  await expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
   await reload(page, "/whiteboard");
-  await expect(button(page, "Open Bed layout")).toBeVisible();
+  await button(page, "Open Bed layout").click();
+  await expect(shapes).toHaveCount(1);
 });
 
-test("Drive keeps an uploaded file in a new folder", async ({ page }) => {
+test("Drive keeps an uploaded file", async ({ page }) => {
   await page.goto("/drive");
   await page.getByTestId("drive-upload-input").setInputFiles({
     name: "soil-report.txt",
@@ -113,7 +137,8 @@ test("Photos keeps an uploaded photo", async ({ page }) => {
     mimeType: "image/png",
     buffer: Buffer.from(png, "base64"),
   });
-  const photo = main(page).getByRole("img").first();
+  // The picture itself: its placeholder, shown when it cannot be read, is an image to a screen reader.
+  const photo = main(page).locator("img").first();
   await expect(photo).toBeVisible();
   await reload(page, "/photos");
   await expect(photo).toBeVisible();
@@ -147,7 +172,7 @@ test("Contacts keeps a contact", async ({ page }) => {
   await expect(page.getByText("Hazel Fenn").first()).toBeVisible();
 });
 
-test("Mail keeps an imported mailbox and a draft", async ({ page }) => {
+test("Mail keeps an imported mailbox", async ({ page }) => {
   await page.goto("/mail/inbox");
   await expect(page.getByRole("heading", { name: "Can't reach your storage" })).toHaveCount(0);
   await page.goto("/mail/import");
@@ -186,6 +211,12 @@ test("Chat keeps a room and its messages", async ({ page }) => {
   await expect(page.getByText(/^Sending/)).toHaveCount(0);
   await reload(page);
   await expect(main(page).getByText("Gate code changed").first()).toBeVisible();
+  // A second room may have the same name, and starts empty.
+  await page.goto("/chat/new");
+  await page.getByRole("textbox", { name: "Room name", exact: true }).fill("Allotment");
+  await page.getByRole("button", { name: "Create room", exact: true }).click();
+  await expect(composer).toBeVisible();
+  await expect(main(page).getByText("Gate code changed")).toHaveCount(0);
 });
 
 test("Bookmarks keeps a link", async ({ page }) => {
@@ -232,7 +263,7 @@ test("Recipes keeps an imported recipe", async ({ page }) => {
   await expect(main(page).getByText("Leek soup").first()).toBeVisible();
 });
 
-test("Trips keeps a trip and a booking", async ({ page }) => {
+test("Trips keeps a trip", async ({ page }) => {
   await page.goto("/trips");
   await button(page, "New trip").click();
   await page.getByLabel("Trip name", { exact: true }).fill("Garden show");
@@ -360,7 +391,9 @@ test("Places keeps an imported visit", async ({ page }) => {
     ),
   });
   await page.getByRole("button", { name: "Import into my private pod", exact: true }).click();
-  await expect(page.getByText(/imported/i).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Imported", exact: true })).toBeVisible();
+  await reload(page, "/places");
+  await expect(page.getByText("1 visits", { exact: false }).first()).toBeVisible();
 });
 
 test("Music keeps a playlist", async ({ page }) => {
@@ -383,4 +416,25 @@ test("Health keeps a diary entry", async ({ page }) => {
   await expect(main(page).getByText("Leek soup").first()).toBeVisible();
   await reload(page);
   await expect(main(page).getByText("Leek soup").first()).toBeVisible();
+});
+
+test("a save still on its way when you leave an app is finished", async ({ page }) => {
+  await page.goto("/notes");
+  await button(page, "Create a note").click();
+  await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Left in a hurry");
+  await settled(page);
+  // From here every write of a note takes two seconds to reach the pod.
+  await page.route(`${POD_ORIGIN}/**`, async (route) => {
+    if (route.request().method() === "PUT" && route.request().url().includes("/notes/"))
+      await new Promise((done) => setTimeout(done, 2_000));
+    await route.continue();
+  });
+  await page.getByRole("textbox", { name: "Note text", exact: true }).fill("Shut the cold frame");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("link", { name: "Tasks", exact: true }).first().click();
+  await page.waitForURL(/\/tasks/);
+  await settled(page);
+  await page.unrouteAll({ behavior: "wait" });
+  await page.goto("/notes");
+  await expect(main(page).getByText("Shut the cold frame").first()).toBeVisible();
 });

@@ -45,8 +45,8 @@ Identity cannot authorize retirement after reload; restore must establish its gr
 ## Journeys on a real server
 
 `e2e/live` walks a production build beside a real Community Solid Server, both over HTTPS on this
-machine: signing up, making and reopening something in every app, and two people sharing. The demo
-pod grants its owner everything and answers in memory, so it hides sign-in, access and save bugs.
+machine: signing up, making and reopening something in every app that keeps something of yours (not
+Home, Ask, Insights or Agent), and two people sharing. The demo pod grants its owner everything and answers in memory, so it hides sign-in, access and save bugs.
 
 ```sh
 pnpm run build:live      # a production build whose own provider is the local server

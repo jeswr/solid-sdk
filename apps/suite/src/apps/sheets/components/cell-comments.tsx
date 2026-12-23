@@ -156,7 +156,9 @@ export function CellComments({
       if (isCurrent() && revision === lifetime.revision && !lifetime.initialLoadSettled) {
         lifetime.initialLoadSettled = true;
         engine?.setCommentsLoading?.(false);
-        onLoadingChange?.(false);
+        // Without an engine this was only a head start: it loads again to place the comments, and
+        // the grid refuses edits until then.
+        if (engine) onLoadingChange?.(false);
       }
     }
   };
