@@ -5,7 +5,8 @@ import { currentFolderIri } from "./paths.js";
 
 /**
  * A copy of a mail document with every system folder named in the current spelling. Mail written
- * before the colon was encoded has a literal one, and read as it is, one folder looks like two.
+ * before the colon was encoded has a literal one, and older imports kept spam under a label called
+ * Spam: read as it is, one folder looks like two.
  */
 export function currentFolderNames(dataset: DatasetCore): DatasetCore {
   const current = <T extends Quad_Subject | Quad_Object>(term: T) => {

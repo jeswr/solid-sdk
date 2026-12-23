@@ -47,7 +47,15 @@ describe("shared mail primitives", () => {
     expect(emlSlug("a", "id.ttl")).toBe("mail/a/messages/id.ttl.eml");
     expect(threadSlug("a", "thread/1")).toBe("mail/a/threads/thread~2F1.ttl");
     expect(attachmentSlug("a", "<id>", 2)).toBe("mail/attachments/a/~3Cid~3E-2");
-    expect(SYSTEM_FOLDERS).toEqual(["Inbox", "Sent", "Drafts", "Trash", "Archive", "Starred"]);
+    expect(SYSTEM_FOLDERS).toEqual([
+      "Inbox",
+      "Sent",
+      "Drafts",
+      "Trash",
+      "Archive",
+      "Starred",
+      "Spam",
+    ]);
     for (const [title, key] of [
       ["Inbox", "inbox"],
       ["Sent", "sent"],
@@ -55,6 +63,7 @@ describe("shared mail primitives", () => {
       ["Trash", "trash"],
       ["Archive", "archive"],
       ["Starred", "starred"],
+      ["Spam", "spam"],
     ] as const) {
       expect(folderSlug("a", title)).toBe(`mail/a/folders/system%3A${key}.ttl`);
     }
