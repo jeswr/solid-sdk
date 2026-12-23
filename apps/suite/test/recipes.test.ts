@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import {
   type RecipeData,
   type RecipeRecord,
@@ -10,7 +11,21 @@ import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
 import { ensureSample, SAMPLE_RECIPES } from "../src/apps/recipes/demo/sample";
-import { filterRecipes, recipeFromForm, weekDays } from "../src/apps/recipes/lib/recipes";
+import {
+  facet,
+  filterRecipes,
+  isoDay,
+  listDays,
+  longDay,
+  ownTotal,
+  plannedDays,
+  type RecipeFilter,
+  recipeFromForm,
+  shortDay,
+  totalTime,
+  weekDays,
+  weekLabel,
+} from "../src/apps/recipes/lib/recipes";
 import { createRecipeState } from "../src/apps/recipes/state/recipe-state";
 import type { PodSession } from "../src/lib/session/pod-session";
 
@@ -26,6 +41,15 @@ const data: RecipeData = {
   favourite: false,
 };
 const record: RecipeRecord = { url: "https://pod.example/recipes/a", etag: '"1"', data };
+const PICTURE = "https://pod.example/recipes/pictures/new.webp";
+const everything: RecipeFilter = {
+  query: "",
+  category: "",
+  cuisine: "",
+  tag: "",
+  favourites: false,
+  sort: "name",
+};
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -42,6 +66,11 @@ function setup() {
     create: vi.fn(async (value) => ({ ...record, url: `${record.url}new`, data: value })),
     update: vi.fn(async (original, value) => ({ ...original, data: value, etag: '"2"' })),
     savePlan: vi.fn(async (value) => ({ url: `${record.url}plan`, etag: '"1"', data: value })),
+    remove: vi.fn(async () => {}),
+    ownsPicture: (url) => url.startsWith("https://pod.example/recipes/pictures/"),
+    addPicture: vi.fn(async () => PICTURE),
+    readPicture: vi.fn(async () => new Blob()),
+    removePicture: vi.fn(async () => {}),
   };
   const errors = vi.fn();
   return { store, errors, state: createRecipeState(store, errors) };
@@ -75,20 +104,97 @@ describe("recipe view helpers", () => {
         },
       },
     ];
-    expect(filterRecipes(recipes, "  BEANS Soup ", "", "", false)).toEqual([record]);
+    const names = (filter: Partial<RecipeFilter>) =>
+      filterRecipes(recipes, { ...everything, ...filter }).map((row) => row.data.name);
+    expect(names({ query: "  BEANS Soup " })).toEqual(["Soup"]);
     expect(
-      filterRecipes(recipes, "cook weekend fluffy", "Breakfast", "British", true),
-    ).toHaveLength(1);
-    expect(filterRecipes(recipes, "", "Dinner", "", false)).toEqual([]);
-    expect(filterRecipes(recipes, "", "", "Italian", false)).toEqual([]);
-    expect(filterRecipes(recipes, "", "", "", true)[0]?.data.name).toBe("Pancakes");
-    expect(filterRecipes(recipes, "", "", "", false).map((row) => row.data.name)).toEqual([
-      "Pancakes",
-      "Soup",
-    ]);
+      names({
+        query: "cook weekend fluffy",
+        category: "Breakfast",
+        cuisine: "British",
+        favourites: true,
+      }),
+    ).toEqual(["Pancakes"]);
+    expect(names({ category: "Dinner" })).toEqual([]);
+    expect(names({ cuisine: "Italian" })).toEqual([]);
+    expect(names({ favourites: true })).toEqual(["Pancakes"]);
+    expect(names({ tag: "Weekend" })).toEqual(["Pancakes"]);
+    expect(names({})).toEqual(["Pancakes", "Soup"]);
+    expect(facet(recipes, "keywords")).toEqual(["Weekend"]);
+    expect(facet([...recipes, ...recipes], "category")).toEqual(["Breakfast"]);
+    expect(
+      facet(
+        [
+          { ...record, data: { ...data, cuisine: "Thai" } },
+          { ...record, data: { ...data, cuisine: "Greek" } },
+        ],
+        "cuisine",
+      ),
+    ).toEqual(["Greek", "Thai"]);
+  });
+  it("sorts by age, time and rating, with what is unknown last and names to settle ties", () => {
+    const row = (name: string, extra: Partial<RecipeData>): RecipeRecord => ({
+      ...record,
+      url: name,
+      data: { ...data, name, ...extra },
+    });
+    const recipes = [
+      row("Undated", {}),
+      row("Old", { created: new Date("2026-01-01"), totalTime: "PT2H", rating: 3 }),
+      row("New", { created: new Date("2026-06-01"), prepTime: "PT5M", cookTime: "PT10M" }),
+      row("Another", { rating: 5 }),
+    ];
+    const names = (sort: RecipeFilter["sort"]) =>
+      filterRecipes(recipes, { ...everything, sort }).map((item) => item.data.name);
+    expect(names("newest")).toEqual(["New", "Old", "Another", "Undated"]);
+    expect(names("quickest")).toEqual(["New", "Old", "Another", "Undated"]);
+    expect(names("rating")).toEqual(["Another", "Old", "New", "Undated"]);
+    expect(recipes.map((item) => totalTime(item.data))).toEqual(["", "2 hr", "15 min", ""]);
+  });
+  it("says dates the way people do", () => {
+    expect(isoDay(new Date(2026, 11, 23, 23, 59))).toBe("2026-12-23");
+    expect(shortDay("2027-01-08")).toBe("Fri 8 Jan");
+    expect(longDay("2027-01-08")).toBe("Friday 8 January");
+    expect(weekLabel(weekDays("2026-12-23"))).toBe("21 to 27 December 2026");
+    expect(weekLabel(weekDays("2026-12-01"))).toBe("30 November to 6 December 2026");
+    expect(weekLabel(weekDays("2026-12-31"))).toBe("28 December 2026 to 3 January 2027");
+    expect(listDays([])).toBe("");
+    expect(listDays(["2026-12-21"])).toBe("Mon 21 Dec");
+    expect(listDays(["2026-12-21", "2026-12-24"])).toBe("Mon 21 Dec and Thu 24 Dec");
+    const four = ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"];
+    expect(listDays(four)).toBe("Mon 21 Dec, Tue 22 Dec, Wed 23 Dec and 1 more day");
+    expect(listDays([...four, "2026-12-25"])).toContain("and 2 more days");
+  });
+  it("finds every day a recipe is planned for, across weeks", () => {
+    const subject = `${record.url}#it`;
+    const plan = (name: string, days: object) => ({ url: name, etag: "", data: { name, ...days } });
+    expect(
+      plannedDays(
+        [
+          plan("2026-12-28", { sunday: subject }),
+          plan("2026-12-21", { monday: subject, tuesday: "other" }),
+          plan("Christmas", { monday: subject }),
+        ],
+        subject,
+      ),
+    ).toEqual(["2026-12-21", "2027-01-03"]);
+  });
+  it("adds up the total, and shows one only when it differs", () => {
+    const form = new FormData();
+    form.set("name", "Bread");
+    form.set("prepTime", "10");
+    form.set("cookTime", "35");
+    const summed = recipeFromForm(form);
+    expect(summed.totalTime).toBe("PT45M");
+    expect(ownTotal(summed)).toBeUndefined();
+    form.set("totalTime", "180");
+    const resting = recipeFromForm(form);
+    expect(resting.totalTime).toBe("PT3H");
+    expect(ownTotal(resting)).toBe(180);
+    expect(ownTotal(undefined)).toBeUndefined();
   });
   it("uses Monday-start weeks across month, year and DST boundaries", () => {
-    expect(weekDays(new Date("2026-11-11T12:00:00Z"))).toEqual([
+    expect(weekDays("2026-11-11")).toEqual([
       "2026-11-09",
       "2026-11-10",
       "2026-11-11",
@@ -97,8 +203,8 @@ describe("recipe view helpers", () => {
       "2026-11-14",
       "2026-11-15",
     ]);
-    expect(weekDays(new Date("2027-01-03T12:00:00Z"))[0]).toBe("2026-12-28");
-    expect(weekDays(new Date("2026-03-29T12:00:00Z"), 1)[0]).toBe("2026-03-30");
+    expect(weekDays("2027-01-03")[0]).toBe("2026-12-28");
+    expect(weekDays("2026-03-29", 1)[0]).toBe("2026-03-30");
   });
   it("converts a raw form, preserves created/favourite and reports invalid fields", () => {
     const form = new FormData();
@@ -148,12 +254,12 @@ describe("recipe optimistic state", () => {
     vi.mocked(store.create).mockResolvedValueOnce(saved);
     vi.mocked(store.list).mockResolvedValueOnce({ recipes: [saved], plans: [], skipped: [] });
     const onSaved = vi.fn();
-    state.save(saved.data, undefined, onSaved);
+    state.save(saved.data, { onSaved });
     await vi.waitFor(() => expect(state.getSnapshot().status).toBe("ready"));
     old.resolve({ recipes: [], plans: [], skipped: [] });
     await initial;
     expect(state.getSnapshot()).toMatchObject({ recipes: [saved], pending: 0, status: "ready" });
-    expect(onSaved).toHaveBeenCalledOnce();
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith(saved);
   });
   it("rejects an editor save when a refresh has advanced the original version", async () => {
     const { state, store, errors } = setup();
@@ -162,11 +268,13 @@ describe("recipe optimistic state", () => {
     vi.mocked(store.list).mockResolvedValueOnce({ recipes: [newer], plans: [], skipped: [] });
     await state.refresh();
     const onSaved = vi.fn();
-    state.save({ ...data, name: "Stale title" }, record, onSaved);
+    const onFailed = vi.fn();
+    state.save({ ...data, name: "Stale title" }, { opened: record, onSaved, onFailed });
     expect(state.getSnapshot().recipes).toEqual([newer]);
     await vi.waitFor(() => expect(state.getSnapshot().pending).toBe(0));
     expect(store.update).not.toHaveBeenCalled();
     expect(onSaved).not.toHaveBeenCalled();
+    expect(onFailed).toHaveBeenCalledOnce();
     expect(errors).toHaveBeenCalledWith(expect.objectContaining({ code: "precondition-failed" }));
   });
   it("keeps skipped notices through mutations, replaces them on refresh and clears them on access failure", async () => {
@@ -243,7 +351,7 @@ describe("recipe optimistic state", () => {
     const failed = deferred<RecipeRecord>();
     vi.mocked(store.update).mockReturnValueOnce(failed.promise);
     state.favourite(record.url);
-    state.save({ ...data, name: "Edited soup", favourite: true }, record);
+    state.save({ ...data, name: "Edited soup", favourite: true }, { opened: record });
     failed.reject(new Error("failed favourite"));
     await vi.waitFor(() => expect(state.getSnapshot().pending).toBe(0));
     expect(state.getSnapshot().recipes[0]?.data).toMatchObject({
@@ -290,9 +398,9 @@ describe("recipe optimistic state", () => {
     state.save({ ...data, name: "Toast" });
     expect(state.getSnapshot().recipes).toHaveLength(2);
     await vi.waitFor(() => expect(state.getSnapshot().pending).toBe(0));
-    state.save({ ...data, name: "Bean soup" }, record);
-    state.assign("2026-11-09", "monday", `${record.url}#it`);
-    state.assign("2026-11-09", "tuesday", `${record.url}#it`);
+    state.save({ ...data, name: "Bean soup" }, { opened: record });
+    state.arrange("2026-11-09", { monday: `${record.url}#it` });
+    state.arrange("2026-11-09", { tuesday: `${record.url}#it` });
     await vi.waitFor(() => expect(state.getSnapshot().pending).toBe(0));
     expect(state.getSnapshot().recipes[0]?.data.name).toBe("Bean soup");
     expect(state.getSnapshot().plans).toHaveLength(1);
@@ -300,7 +408,7 @@ describe("recipe optimistic state", () => {
       monday: `${record.url}#it`,
       tuesday: `${record.url}#it`,
     });
-    state.assign("2026-11-09", "monday", undefined);
+    state.arrange("2026-11-09", { monday: undefined });
     await vi.waitFor(() => expect(state.getSnapshot().pending).toBe(0));
     expect(state.getSnapshot().plans[0]?.data.monday).toBeUndefined();
     expect(store.savePlan).toHaveBeenCalledTimes(3);
@@ -346,8 +454,113 @@ describe("recipe optimistic state", () => {
     await state.refresh();
     state.favourite("absent");
     expect(state.getSnapshot().pending).toBe(0);
-    state.save(data, { ...record, url: "absent" });
+    state.save(data, { opened: { ...record, url: "absent" } });
     await vi.waitFor(() => expect(errors).toHaveBeenCalledOnce());
+    state.remove("absent");
+    await vi.waitFor(() => expect(errors).toHaveBeenCalledTimes(2));
+  });
+});
+describe("recipe pictures and deletion", () => {
+  const settled = (state: ReturnType<typeof setup>["state"]) =>
+    vi.waitFor(() => expect(state.getSnapshot().pending).toBe(0));
+  const old = "https://pod.example/recipes/pictures/old.webp";
+  const pictured = { ...record, data: { ...data, image: old } };
+  it("stores a picture with the recipe and removes the one it replaces", async () => {
+    const { state, store } = setup();
+    vi.mocked(store.list).mockResolvedValueOnce({ recipes: [pictured], plans: [], skipped: [] });
+    await state.refresh();
+    state.save(pictured.data, { opened: pictured, picture: new Blob(["x"]) });
+    await settled(state);
+    expect(state.getSnapshot().recipes[0]?.data.image).toBe(PICTURE);
+    expect(store.removePicture).toHaveBeenCalledExactlyOnceWith(old);
+  });
+  it("keeps a picture that another recipe still shows, and one from the web", async () => {
+    const { state, store } = setup();
+    const copy = { ...pictured, url: `${record.url}2` };
+    const web = {
+      ...record,
+      url: `${record.url}3`,
+      data: { ...data, image: "https://web.example/a" },
+    };
+    vi.mocked(store.list).mockResolvedValueOnce({
+      recipes: [pictured, copy, web],
+      plans: [],
+      skipped: [],
+    });
+    await state.refresh();
+    state.remove(copy.url);
+    state.remove(web.url);
+    await settled(state);
+    expect(store.removePicture).not.toHaveBeenCalled();
+    // A picture that can't be deleted is no reason to say that deleting the recipe failed.
+    vi.mocked(store.removePicture).mockRejectedValueOnce(new Error("offline"));
+    const onSaved = vi.fn();
+    state.remove(pictured.url, onSaved);
+    await settled(state);
+    expect(store.removePicture).toHaveBeenCalledExactlyOnceWith(old);
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+  it("removes a new picture when its recipe could not be saved", async () => {
+    const { state, store, errors } = setup();
+    await state.refresh();
+    vi.mocked(store.create).mockRejectedValueOnce(new Error("offline"));
+    state.save(data, { picture: new Blob(["x"]) });
+    await settled(state);
+    expect(store.removePicture).toHaveBeenCalledExactlyOnceWith(PICTURE);
+    expect(errors).toHaveBeenCalledOnce();
+  });
+  it("deletes a recipe, clears it from every plan and leaves the other days", async () => {
+    const { state, store } = setup();
+    const subject = `${record.url}#it`;
+    const plan = (name: string, days: object) => ({
+      url: `https://pod.example/recipes/${name}`,
+      etag: '"1"',
+      data: { name, ...days },
+    });
+    const plans = [
+      plan("2026-12-21", { monday: subject, friday: "https://pod.example/recipes/b#it" }),
+      plan("2026-12-28", { tuesday: "https://pod.example/recipes/b#it" }),
+      plan("2027-01-04", { sunday: subject }),
+    ];
+    vi.mocked(store.list).mockResolvedValueOnce({ recipes: [record], plans, skipped: [] });
+    await state.refresh();
+    vi.mocked(store.savePlan).mockImplementationOnce(async (value) => ({
+      ...(plans[0] as (typeof plans)[0]),
+      data: value,
+    }));
+    vi.mocked(store.savePlan).mockRejectedValueOnce(new Error("offline"));
+    state.remove(record.url);
+    expect(state.getSnapshot().recipes).toEqual([]);
+    await settled(state);
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(record);
+    expect(store.savePlan).toHaveBeenCalledTimes(2);
+    expect(state.getSnapshot().plans.map((item) => item.data)).toEqual([
+      { name: "2026-12-21", friday: "https://pod.example/recipes/b#it" },
+      { name: "2026-12-28", tuesday: "https://pod.example/recipes/b#it" },
+      { name: "2027-01-04", sunday: subject },
+    ]);
+  });
+  it("brings a recipe back when the pod refuses to delete it", async () => {
+    const { state, store, errors } = setup();
+    await state.refresh();
+    vi.mocked(store.remove).mockRejectedValueOnce(new Error("offline"));
+    state.remove(record.url);
+    await settled(state);
+    expect(state.getSnapshot().recipes).toEqual([record]);
+    expect(errors).toHaveBeenCalledOnce();
+  });
+  it("rates a recipe without touching anything else", async () => {
+    const { state, store } = setup();
+    vi.mocked(store.list).mockResolvedValueOnce({
+      recipes: [record, { ...record, url: "other" }],
+      plans: [],
+      skipped: [],
+    });
+    await state.refresh();
+    state.rate(record.url, 4);
+    await settled(state);
+    expect(state.getSnapshot().recipes.map((item) => item.data.rating)).toEqual([4, undefined]);
+    expect(state.getSnapshot().recipes[0]?.data.ingredients).toEqual(data.ingredients);
   });
 });
 describe("recipe demo seed", () => {

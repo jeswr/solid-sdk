@@ -14,6 +14,11 @@
   outline: none;
   text-wrap: balance;
 }
+.recipes-app h2,
+.recipes-cook h2,
+.recipes-sheet h2 {
+  margin: 0;
+}
 .recipes-muted {
   color: var(--foreground-muted);
   font-size: var(--text-sm);
@@ -419,7 +424,7 @@
 }
 .recipes-columns h2,
 .recipes-shopping h2 {
-  margin-bottom: var(--space-3);
+  margin: 0 0 var(--space-3);
   font-size: var(--text-xl);
   font-weight: 600;
 }
@@ -845,6 +850,8 @@
 .recipes-sheet {
   width: min(100vw, 42rem);
   max-width: 42rem;
+  height: 100dvh;
+  max-height: none;
   gap: 0;
 }
 .recipes-form {
@@ -1077,6 +1084,7 @@
   width: 100%;
   max-width: none;
   height: 100dvh;
+  max-height: none;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -1121,10 +1129,12 @@
   background: var(--surface);
 }
 .recipes-cook-ingredients h3 {
+  margin-bottom: var(--space-2);
   font-size: var(--text-lg);
   font-weight: 600;
 }
-.recipes-cook-ingredients label {
+.recipes-cook-ingredients label,
+.recipes-cook-ingredients .recipes-part {
   font-size: var(--text-lg);
 }
 .recipes-cook-ingredients li[data-needed] label {
