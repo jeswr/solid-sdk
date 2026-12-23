@@ -44,7 +44,7 @@ test("pins the documented closed-admission limitation for an explicit rdf:type p
     ] ;`;
   expect(() =>
     generateModel({
-      ontologyTtl: readFileSync(new URL("concord/ontology.ttl", input), "utf8"),
+      ontologyTtl: readFileSync(new URL("ontology.ttl", input), "utf8"),
       shapesTtl: shapes.replace(
         "sh:targetClass <http://www.w3.org/ns/ldp#Resource>;",
         `sh:targetClass <http://www.w3.org/ns/ldp#Resource>;${reservedField}`,

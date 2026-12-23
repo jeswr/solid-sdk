@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   decodeMediaCsv,
+  joinMediaImports,
   MAX_IMPORT_CHARS,
   MAX_IMPORT_ROWS,
   mediaImportDuplicate,
@@ -10,7 +11,11 @@ import {
   mediaImportKey,
   parseGoodreadsCsv,
   parseLetterboxdCsv,
+  parseMediaCsv,
+  parseStoryGraphCsv,
+  serializeMediaCsv,
 } from "../src/imports.js";
+import type { MediaEntry } from "../src/model.js";
 
 const lb = "Name,Year,Watched Date,Rating,Review,Rewatch,Letterboxd URI\n";
 const gr =
@@ -277,4 +282,199 @@ it("distinguishes Goodreads editions by ID and unidentified books by normalized 
     { row: 4, message: "Duplicate item" },
     { row: 7, message: "Duplicate item" },
   ]);
+});
+
+// The column rows below are the ones the services write today.
+const GOODREADS =
+  "Book Id,Title,Author,Author l-f,Additional Authors,ISBN,ISBN13,My Rating,Average Rating,Publisher,Binding,Number of Pages,Year Published,Original Publication Year,Date Read,Date Added,Bookshelves,Bookshelves with positions,Exclusive Shelf,My Review,Spoiler,Private Notes,Read Count,Owned Copies";
+const STORYGRAPH =
+  "Title,Authors,Contributors,ISBN/UID,Format,Read Status,Date Added,Last Date Read,Dates Read,Read Count,Moods,Pace,Character- or Plot-Driven?,Strong Character Development?,Loveable Characters?,Diverse Characters?,Flawed Characters?,Star Rating,Review,Content Warnings,Content Warning Description,Tags,Owned?";
+const storyGraphRow = (cells: Record<string, string>) =>
+  STORYGRAPH.split(",")
+    .map((name) => `"${cells[name] ?? ""}"`)
+    .join(",");
+it("reads a full Goodreads row, with its formula-style ISBNs and HTML line breaks", () => {
+  const { format, entries, issues } = parseMediaCsv(
+    `${GOODREADS}\n42,"The Clockwork Orchard (Orchard, #1)",Ada Fenn,"Fenn, Ada",,"=""0000000001""","=""9780000000019""",4,3.9,Small Press,Paperback,312,2021,2019,2026/12/16,2026/11/02,"book-club","book-club (#1)",read,"Loved it.<br/><br/>Even the ending.",,,2,1\n`,
+  );
+  expect({ format, issues }).toEqual({ format: "goodreads", issues: [] });
+  expect(entries).toEqual([
+    expect.objectContaining({
+      title: "The Clockwork Orchard (Orchard, #1)",
+      creator: "Ada Fenn",
+      year: 2019,
+      finished: "2026-12-16",
+      rating: 4,
+      repeatCount: 1,
+      review: "Loved it.\n\nEven the ending.",
+    }),
+  ]);
+});
+it("reads StoryGraph shelves, dates and quarter-star ratings", () => {
+  const { format, entries, issues } = parseMediaCsv(
+    [
+      STORYGRAPH,
+      storyGraphRow({
+        Title: "Tidewrack",
+        Authors: "Nell Harrow",
+        "Read Status": "read",
+        "Last Date Read": "2026/03/09",
+        "Dates Read": "2024/01/01-2024/01/09, 2026/03/01-2026/03/09",
+        "Read Count": "2",
+        "Star Rating": "4.25",
+        Review: "Salt on every page",
+      }),
+      storyGraphRow({
+        Title: "Half a Map",
+        "Read Status": "read",
+        "Last Date Read": "2026/04",
+        "Star Rating": "0.25",
+      }),
+      storyGraphRow({ Title: "Undated", "Read Status": "read", "Star Rating": "0.0" }),
+      storyGraphRow({ Title: "Set down", "Read Status": "did-not-finish" }),
+      storyGraphRow({ Title: "Next", "Read Status": "to-read" }),
+      storyGraphRow({ Title: "Now", "Read Status": "currently-reading" }),
+    ].join("\n"),
+  );
+  expect({ format, issues }).toEqual({ format: "storygraph", issues: [] });
+  expect(entries[0]).toMatchObject({
+    creator: "Nell Harrow",
+    started: "2026-03-01",
+    finished: "2026-03-09",
+    rating: 4.5,
+    repeatCount: 1,
+    review: "Salt on every page",
+  });
+  expect(entries.map(({ status, rating, finished }) => [status, rating, finished])).toEqual([
+    ["finished", 4.5, "2026-03-09"],
+    ["finished", 0.5, undefined],
+    ["finished", undefined, undefined],
+    ["abandoned", undefined, undefined],
+    ["want", undefined, undefined],
+    ["in-progress", undefined, undefined],
+  ]);
+  expect(parseStoryGraphCsv("Title,Authors,Read Status\n,A,read").issues).toHaveLength(1);
+});
+it("tells a Letterboxd watchlist by its file name and refuses unknown files", () => {
+  const text = "Date,Name,Year,Letterboxd URI\n2026-12-01,Low Water,2024,https://boxd.it/a1";
+  expect(parseMediaCsv(text, "watchlist.csv").entries[0]?.status).toBe("want");
+  expect(parseMediaCsv(text, "watched.csv")).toMatchObject({
+    format: "letterboxd",
+    entries: [{ status: "finished" }],
+  });
+  expect(() => parseMediaCsv("Artist,Track\nA,B")).toThrow(/Letterboxd, Goodreads or StoryGraph/);
+});
+it("joins the files of one Letterboxd export without losing dates, reviews or ratings", () => {
+  const file = (name: string, text: string) => parseMediaCsv(text, name);
+  const { entries } = joinMediaImports([
+    file("watchlist.csv", "Date,Name,Year\n2026-01-01,Low Water,2024\n2026-01-01,Not Yet,2025"),
+    file("watched.csv", "Date,Name,Year\n2026-01-01,Low Water,2024\n2026-01-01,Old One,1990"),
+    file(
+      "ratings.csv",
+      "Date,Name,Year,Rating\n2026-01-01,Low Water,2024,4\n2026-01-01,Rated,2001,3",
+    ),
+    file(
+      "diary.csv",
+      "Date,Name,Year,Rating,Rewatch,Watched Date\n2026-02-02,Low Water,2024,4,,2026-02-01",
+    ),
+    file(
+      "reviews.csv",
+      "Date,Name,Year,Rating,Rewatch,Review,Watched Date\n2026-02-02,Low Water,2024,4,,Lovely,2026-02-01",
+    ),
+  ]);
+  expect(
+    entries.map(({ title, status, finished, review }) => [title, status, finished, review]),
+  ).toEqual([
+    ["Low Water", "finished", "2026-02-01", "Lovely"],
+    ["Rated", "finished", undefined, undefined],
+    ["Old One", "finished", undefined, undefined],
+    ["Not Yet", "want", undefined, undefined],
+  ]);
+});
+it("exports everything an entry holds and reads it back unchanged", () => {
+  const full = {
+    title: '=SUM(1,1) "quoted"',
+    kind: "tv" as const,
+    status: "finished" as const,
+    year: 2025,
+    creator: "'North, Window",
+    started: "2026-01-02",
+    finished: "2026-02-03",
+    rating: 4.5,
+    repeatCount: 0,
+    progress: 8,
+    progressUnit: "episode" as const,
+    review: "Line one\n-line two",
+    cover: "https://pod.example/cover.webp",
+    source: "Manual",
+    origin: "https://tv.example/1",
+  };
+  const plain = { title: "-Minus", kind: "game" as const, status: "want" as const };
+  const csv = serializeMediaCsv([full, plain]);
+  expect(csv).toContain('"\'=SUM(1,1) ""quoted"""');
+  const { format, entries, issues } = parseMediaCsv(csv);
+  expect({ format, issues }).toEqual({ format: "suite", issues: [] });
+  expect(entries).toEqual([full, plain]);
+  expect(parseMediaCsv("Title,Kind,Status\nA,opera,want").issues).toHaveLength(1);
+});
+it("reads back every log of its own export: a reread, an undated one, and one that differs in a field", () => {
+  const dune = { title: "Dune", kind: "book" as const, status: "finished" as const };
+  const logs = [
+    { ...dune, finished: "2024-05-01", rating: 5 },
+    { ...dune, status: "in-progress" as const, started: "2026-12-01", progress: 40 },
+    { title: "Zero", kind: "film" as const, status: "finished" as const },
+    { title: "Zero", kind: "film" as const, status: "finished" as const, finished: "2026-02-03" },
+  ];
+  const file = parseMediaCsv(serializeMediaCsv([...logs, logs[0] as (typeof logs)[0]]));
+  expect(file.entries).toEqual(logs);
+  expect(file.issues).toEqual([{ row: 6, message: "Duplicate item" }]);
+  // The same rule against a library, and when another service's file is read at the same time.
+  const shelf = mediaImportIndex([logs[0] as (typeof logs)[0]]);
+  expect(file.entries.map((entry) => shelf.has(entry, true))).toEqual([true, false, false, false]);
+  const pending = mediaImportIndex([{ ...dune, status: "want" }]);
+  expect(pending.completionTarget(file.entries[0] as MediaEntry, true)).toBeUndefined();
+  pending.add(file.entries[0] as MediaEntry, true);
+  expect(pending.completionTarget({ ...dune, finished: "2026-01-01" })).toBeTruthy();
+  const joined = joinMediaImports([
+    parseLetterboxdCsv("Name,Year,Rating\nZero,,4\nHeat,1995,4"),
+    file,
+    file,
+  ]);
+  expect(joined.entries.map(({ title }) => title)).toEqual([
+    "Dune",
+    "Dune",
+    "Zero",
+    "Zero",
+    "Heat",
+  ]);
+  expect(joined.own?.size).toBe(4);
+  expect(joined.own?.has(joined.entries[4] as MediaEntry)).toBe(false);
+});
+it("keeps a watched date, rating or review that only one row has, whatever the order", () => {
+  const diary = parseLetterboxdCsv(
+    "Name,Year,Watched Date\nHeat,1995,2024-03-01\nHeat,1995,2025-03-01\nAlien,1979,2025-04-01",
+  );
+  const reviews = parseLetterboxdCsv(
+    "Name,Year,Watched Date,Review\nHeat,1995,,Undated thoughts\nAlien,1979,2025-04-01,Still great",
+  );
+  const ratings = parseLetterboxdCsv("Name,Year,Rating\nAlien,1979,5\nHeat,1995,4");
+  for (const files of [
+    [diary, reviews, ratings],
+    [ratings, reviews, diary],
+  ]) {
+    const { entries } = joinMediaImports(files);
+    const facts = entries.map(({ title, finished, rating, review }) =>
+      [title, finished, rating, review].join("|"),
+    );
+    expect(facts.sort()).toEqual([
+      "Alien|2025-04-01|5|Still great",
+      "Heat|2024-03-01||",
+      "Heat|2025-03-01|4|Undated thoughts",
+    ]);
+  }
+  const one = parseLetterboxdCsv(
+    "Name,Year,Watched Date,Rating\nHeat,1995,,4\nHeat,1995,2025-03-01,",
+  );
+  expect(one.entries).toMatchObject([{ finished: "2025-03-01", rating: 4 }]);
+  expect(one.issues).toEqual([{ row: 2, message: "Duplicate item" }]);
 });

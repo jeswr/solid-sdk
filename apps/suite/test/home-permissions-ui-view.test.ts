@@ -192,6 +192,30 @@ describe("permission copy and navigation", () => {
     expect(accessLeft(person, { ...same, removed: { public: {} } }).everyone).toEqual([]);
     expect(accessLeft(all("public", resource.url), same).everyone).toEqual([]);
   });
+  it("reads access to a folder's own listing as access to the listing only", () => {
+    const at = (kind: "person" | "public", url: string, scope?: "resource" | "members") =>
+      row({
+        kind,
+        key: kind,
+        name: "Bob",
+        lines: [{ ...line, key: kind, resources: [{ ...resource, url, ...(scope && { scope }) }] }],
+      });
+    const left = (person: AgentRow, everyone: AgentRow) =>
+      accessLeft(person, {
+        rows: [person, everyone],
+        removed: {},
+        failures: [],
+        truncated: false,
+      }).everyone.length;
+    // A server's default root: anyone can open the root's listing, and nothing in it.
+    expect(left(at("person", `${root}notes/plan.ttl`), at("public", root, "resource"))).toBe(0);
+    expect(left(at("person", `${root}notes/plan.ttl`), at("public", root, "members"))).toBe(1);
+    expect(left(at("person", root, "members"), at("public", root, "resource"))).toBe(0);
+    expect(left(at("person", root, "resource"), at("public", root))).toBe(1);
+    // Taking a person off a folder leaves what is public inside it.
+    expect(left(at("person", root, "members"), at("public", `${root}a.txt`))).toBe(1);
+    expect(left(at("person", root, "resource"), at("public", `${root}a.txt`))).toBe(0);
+  });
   it("builds reversible detail references, including both pseudo agents and bad refs", () => {
     expect(agentId(agentHref(bob).split("/").at(-1) as string)).toBe(bob.id);
     for (const kind of ["public", "authenticated"] as const) {

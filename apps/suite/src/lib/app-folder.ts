@@ -64,7 +64,9 @@ type Access = Audience & { fresh?: boolean };
 interface State {
   access?: { value: Access; at: number; seen: number } | undefined;
   /** The check being made, shared by everything that waits for it. */
-  checking?: { answer: Promise<Access | Response | undefined>; seen: number } | undefined;
+  checking?:
+    | { answer: Promise<Access | Response | undefined>; seen: number; create: boolean }
+    | undefined;
   /** The answer to the request that created the folder, for the app's own request to create it. */
   created?: Response | undefined;
   /** The app has looked at the folder while loading, whether or not it was there. */
@@ -158,16 +160,17 @@ export function appFolder(owner: ContainerOwner, app: FolderApp, at?: string) {
     const value = known();
     if (value) return value;
     if (state.checking) {
-      const { answer, seen } = state.checking;
-      const shared = await answer.catch(() => undefined);
-      // Nothing to share: a check that failed, a look that found no folder to write into, or an
+      const { answer, seen, create: saving } = state.checking;
+      // Saves that wait together fail together, not one time limit after another.
+      const shared = await (create && saving ? answer : answer.catch(() => undefined));
+      // Nothing to share: a look that failed, a look that found no folder to write into, or an
       // answer from before the access was changed.
       if ((shared && seen === lastAccessChange(url)) || !create) return shared;
       return check(send, create);
     }
     const at = Date.now();
     const before = lastAccessChange(url);
-    const checking = { answer: bounded(establish(send, create)), seen: before };
+    const checking = { answer: bounded(establish(send, create)), seen: before, create };
     state.checking = checking;
     try {
       const result = await checking.answer;

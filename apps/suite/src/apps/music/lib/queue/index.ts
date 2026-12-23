@@ -13,4 +13,4 @@ export {
   serialisePls,
 } from "./playlists";
 export type { PlayQueue, QueueAction, QueueEntry, RepeatMode } from "./queue";
-export { createPlayQueue, reducePlayQueue } from "./queue";
+export { atQueueEnd, createPlayQueue, reducePlayQueue, withoutEntries } from "./queue";

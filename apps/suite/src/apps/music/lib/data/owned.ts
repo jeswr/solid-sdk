@@ -279,6 +279,8 @@ export async function linkOwnedRecording(
         const album = new Album(albumId, doc.dataset).stampType();
         if (!hasTitle(album)) album.title = albumName;
         if (!album.artists.length) album.setArtist(artistId);
+        if (metadata.year !== null && metadata.year >= 1000 && !album.year)
+          album.year = metadata.year;
       }
       track.setAlbum(albumId);
     }
@@ -299,6 +301,9 @@ export async function linkOwnedRecording(
       track.clear(`${S}discNumber`);
       track.writeString(`${S}discNumber`, String(metadata.disc));
     }
+    if (metadata.genre && !track.genre) track.genre = metadata.genre;
+    if (!track.strings(`${S}dateCreated`).length)
+      track.writeString(`${S}dateCreated`, new Date().toISOString());
     if (lyricsUrl && !track.lyricsUrl) track.lyricsUrl = lyricsUrl;
     const albumId = track.album?.iri;
     if (coverUrl && albumId) {

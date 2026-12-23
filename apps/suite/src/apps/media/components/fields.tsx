@@ -1,0 +1,173 @@
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+import { type MediaEntry, type MediaKind, MediaPrivacyError } from "@jeswr/solid-media-log";
+import { StorageError } from "@jeswr/storage-client";
+import { Input, Label } from "@jeswr/suite-ui";
+import { BookOpen, Clapperboard, Gamepad2, Tv } from "lucide-react";
+import { type ComponentProps, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { creatorLabel, KIND_LABELS, SHELF_KINDS, type ShelfKind } from "../lib/view";
+
+export const KIND_ICONS = { film: Clapperboard, tv: Tv, book: BookOpen, game: Gamepad2 };
+
+export function Field({
+  label,
+  hint,
+  ...props
+}: { label: string; hint?: string } & Omit<ComponentProps<typeof Input>, "id">) {
+  const id = useId();
+  return (
+    <div className="media-field">
+      <Label htmlFor={id}>{label}</Label>
+      <Input id={id} aria-describedby={hint ? `${id}-hint` : undefined} {...props} />
+      {hint && (
+        <p id={`${id}-hint`} className="media-small">
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+/**
+ * A few choices side by side: arrow keys move between them, as in any set of radio buttons. With
+ * `settle`, moving by keys only counts once the group is left or Enter is pressed, so that passing
+ * a choice doesn't make it.
+ */
+export function Choices<T extends string>({
+  legend,
+  hideLegend = false,
+  value,
+  options,
+  disabled = false,
+  settle = false,
+  onChange,
+}: {
+  legend: string;
+  hideLegend?: boolean;
+  value: T;
+  options: readonly { value: T; label: string; icon?: ReactNode }[];
+  disabled?: boolean;
+  settle?: boolean;
+  onChange: (value: T) => void;
+}) {
+  const name = useId();
+  const [passing, setPassing] = useState<T>();
+  const byKeys = useRef(false);
+  const make = () => {
+    byKeys.current = false;
+    if (passing === undefined) return;
+    setPassing(undefined);
+    if (passing !== value) onChange(passing);
+  };
+  const latest = useRef(make);
+  latest.current = make;
+  useEffect(() => () => latest.current(), []);
+  return (
+    <fieldset
+      className="media-choices"
+      disabled={disabled}
+      onKeyDown={(event) => {
+        if (event.key.startsWith("Arrow")) byKeys.current = settle;
+        else if (event.key === "Enter") make();
+      }}
+      onPointerDown={() => {
+        byKeys.current = false;
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) make();
+      }}
+    >
+      <legend className={hideLegend ? "sr-only" : undefined}>{legend}</legend>
+      <div>
+        {options.map((option) => (
+          <label key={option.value}>
+            <input
+              type="radio"
+              name={name}
+              value={option.value}
+              checked={option.value === (passing ?? value)}
+              onChange={() => {
+                if (byKeys.current) return setPassing(option.value);
+                setPassing(undefined);
+                onChange(option.value);
+              }}
+            />
+            <span>
+              {option.icon}
+              {option.label}
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+export function KindChoices({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: MediaKind;
+  disabled?: boolean;
+  onChange: (kind: MediaKind) => void;
+}) {
+  return (
+    <Choices<MediaKind>
+      legend="Kind"
+      value={value}
+      disabled={disabled ?? false}
+      onChange={onChange}
+      options={[
+        ...SHELF_KINDS.map((kind: ShelfKind) => {
+          const Icon = KIND_ICONS[kind];
+          return {
+            value: kind,
+            label: KIND_LABELS[kind],
+            icon: <Icon size={18} aria-hidden="true" />,
+          };
+        }),
+        // Single episodes come from imports; nobody is asked to choose between the two.
+        ...(value === "episode" ? [{ value, label: KIND_LABELS.episode }] : []),
+      ]}
+    />
+  );
+}
+/** The optional facts of a work, read from the form when it is submitted. */
+export function WorkFields({ kind, data }: { kind: MediaKind; data?: MediaEntry | undefined }) {
+  return (
+    <div className="media-field-pair">
+      <Field
+        label={creatorLabel(kind)}
+        name="creator"
+        defaultValue={data?.creator}
+        maxLength={500}
+      />
+      <Field
+        label="Year"
+        name="year"
+        type="number"
+        inputMode="numeric"
+        min={1000}
+        max={9999}
+        defaultValue={data?.year}
+      />
+    </div>
+  );
+}
+export function formReader(form: HTMLFormElement) {
+  const values = new FormData(form);
+  const text = (name: string) => String(values.get(name) ?? "").trim() || undefined;
+  return {
+    text,
+    number: (name: string) => {
+      const value = text(name);
+      return value === undefined ? undefined : Number(value);
+    },
+  };
+}
+/** What went wrong with a save, in words that say what to do. */
+export function saveError(error: unknown): string {
+  if (error instanceof TypeError || error instanceof MediaPrivacyError) return error.message;
+  if (error instanceof StorageError && error.code === "precondition-failed")
+    return "This item was changed somewhere else. Your changes are still here. Save again to keep them.";
+  return "Couldn't save this. Your changes are still here. Try again.";
+}

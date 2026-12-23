@@ -8,10 +8,11 @@
  */
 
 import { useEffect, useState } from "react";
-import { loadSharing, type SharingSession } from "../lib/sharing/adapter";
+import { isPartialScope, loadSharing, type SharingSession } from "../lib/sharing/adapter";
 import {
   type CachedLoader,
   createCachedLoader,
+  SHARED_VARIES,
   sharedSnapshotLabel,
 } from "../lib/view/sharing-summary";
 import { useDrive } from "./drive-context";
@@ -35,7 +36,8 @@ function loaderFor(http: SharingSession["fetch"]): CachedLoader<string> {
         const [storageUrl, webId, url] = JSON.parse(key) as [string, string, string];
         return loadSharing({ fetch: http, storageUrl, webId }, url).then(
           (snapshot) => sharedSnapshotLabel(snapshot, webId),
-          () => SHARED_UNKNOWN,
+          // A folder that gives people its contents but not itself: shared, but not in one word.
+          (error: unknown) => (isPartialScope(error) ? SHARED_VARIES : SHARED_UNKNOWN),
         );
       },
       {

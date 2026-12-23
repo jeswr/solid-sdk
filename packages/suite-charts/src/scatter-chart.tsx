@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useId } from "react";
 import { leastSquares, linearScale, niceTicks, pearson } from "./scale.js";
@@ -19,6 +20,7 @@ import {
 import type { ScatterChartProps } from "./types.js";
 
 export function ScatterChart(props: ScatterChartProps) {
+  const { formatX = numberText, formatY = numberText } = props;
   const points = props.points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
   const r = props.trend
     ? pearson(
@@ -44,7 +46,7 @@ export function ScatterChart(props: ScatterChartProps) {
             withUnit(props.xLabel, props.xUnit),
             withUnit(props.yLabel, props.yUnit),
           ]}
-          rows={props.points.map((p) => [p.label ?? p.id, numberText(p.x), numberText(p.y)])}
+          rows={props.points.map((p) => [p.label ?? p.id, formatX(p.x), formatY(p.y)])}
         />
       }
     >
@@ -61,6 +63,8 @@ function ScatterPlot({
   yLabel,
   xUnit,
   yUnit,
+  formatX = numberText,
+  formatY = numberText,
   fit,
   width,
   height,
@@ -77,7 +81,7 @@ function ScatterPlot({
     key: p.id,
     px: x(p.x),
     py: y(p.y),
-    text: `${p.label ?? title}, ${xLabel}: ${withUnit(numberText(p.x), xUnit)}, ${yLabel}: ${withUnit(numberText(p.y), yUnit)}`,
+    text: `${p.label ?? title}, ${xLabel}: ${withUnit(formatX(p.x), xUnit)}, ${yLabel}: ${withUnit(formatY(p.y), yUnit)}`,
   }));
   const interaction = usePoints(marks);
   const clip = useId();
@@ -103,12 +107,14 @@ function ScatterPlot({
           right={right}
           top={top}
           bottom={bottom}
+          format={formatY}
           label={withUnit(yLabel, yUnit)}
         />
         <XAxis
           values={niceTicks(...xd, width < 480 ? 3 : 5)}
           scale={x}
           bottom={bottom}
+          format={formatX}
           label={withUnit(xLabel, xUnit)}
         />
         {fit && (

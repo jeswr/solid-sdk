@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6 (playable songs, released years and genres)
+import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createDocument, musicRoot, provision } from "../lib/data/library";
-import { createMusicBinary } from "../lib/data/owned";
+import { SOLID_SUITE_AGENT } from "../lib/data/playback";
 import {
   Album,
   Artist,
@@ -14,11 +16,18 @@ import {
   Playlist,
   readLibrary,
   Store,
+  saveMusic,
   syncLikedPlaylist,
   Track,
 } from "../lib/model";
 import { S } from "../lib/model/vocab";
-import { sampleWav } from "./wav";
+import {
+  type DemoSong,
+  MAX_SONG_SECONDS,
+  MIN_SONG_SECONDS,
+  SONG_STYLES,
+  songMarker,
+} from "./songs/spec";
 
 const pending = new WeakMap<typeof globalThis.fetch, Promise<void>>();
 export function ensureSample(
@@ -35,6 +44,76 @@ export function ensureSample(
   }
   return task;
 }
+const ARTISTS = [
+  "Mira & the Tides",
+  "The Paper Satellites",
+  "Juniper Coast",
+  "Sol Anara",
+  "Lumen Quartet",
+  "Echo Orchard",
+];
+const ALBUMS = [
+  { title: "Soft Horizons", year: 2022, genre: "Ambient" },
+  { title: "Maps of the Evening", year: 2024, genre: "Electronic" },
+  { title: "Saltwater Letters", year: 2019, genre: "Folk" },
+  { title: "A Room of Sun", year: 2023, genre: "Bossa nova" },
+  { title: "After the Rain", year: 2017, genre: "Classical" },
+  { title: "Night Garden", year: 2025, genre: "Downtempo" },
+  { title: "Small Hours", year: 2020, genre: "Piano" },
+  { title: "Golden Thread", year: 2026, genre: "Electronic" },
+];
+const TITLES = [
+  "Morning Glass",
+  "The Long Way Home",
+  "Quiet Current",
+  "Blue Hour",
+  "Wildflower",
+  "Paper Moon",
+  "Lanterns",
+  "Halfway to June",
+  "Open Windows",
+  "Still Water",
+  "Low Tide",
+  "Silver Lines",
+  "Driftwood",
+  "Woven Light",
+  "Northbound",
+  "A Little Further",
+  "Sunroom",
+  "Amber Sky",
+  "First Light",
+  "Warm Rain",
+  "Falling Into Place",
+  "The Green Room",
+  "Cloud Study",
+  "Unfolding",
+  "Slow Sunday",
+  "Night Bloom",
+  "Old Photographs",
+  "Between Stations",
+  "Faraway Fields",
+  "Daybreak",
+  "Small Hours",
+  "Sleepless City",
+  "Passing Trains",
+  "Winter Song",
+  "Almost Home",
+  "Golden Thread",
+  "Cedar Road",
+  "New Leaves",
+  "Last Summer",
+  "Everything in Time",
+];
+/** Every sample song's recipe: its album decides the sound, its own title everything else. */
+export const SAMPLE_SONGS: readonly DemoSong[] = TITLES.map((title, i) => ({
+  style: SONG_STYLES[Math.floor(i / 5)] as DemoSong["style"],
+  seed: Array.from(title).reduce(
+    (hash, char) => (Math.imul(hash, 31) + (char.codePointAt(0) as number)) >>> 0,
+    i,
+  ),
+  seconds: MIN_SONG_SECONDS + 14 + ((i * 37) % (MAX_SONG_SECONDS - MIN_SONG_SECONDS - 14)),
+}));
+
 async function seed(
   session: Pick<PodSession, "mode" | "fetch" | "storageUrl" | "webId">,
   now: Date,
@@ -57,7 +136,16 @@ async function seed(
   }
   const started = `${base}sample-started.ttl`;
   const completed = `${base}sample-complete.ttl`;
-  if (await exists(completed)) return;
+  // The newest marker first, so a settled demo costs one request.
+  const playable = `${base}sample-songs.ttl`;
+  if (await exists(playable)) return;
+  const songUrl = (i: number) => `${base}files/song-${i + 1}.wav`;
+  const putSongs = () => putSampleSongs(fetch, storageUrl, songUrl);
+  if (await exists(completed)) {
+    await makeOldSamplePlayable(fetch, base, songUrl, putSongs);
+    await createMissing(playable, new Store());
+    return;
+  }
   // Existing user libraries must not acquire sample songs. The start marker precedes
   // provisioning, so an interruption at any subsequent write can resume on Retry.
   if (!(await exists(started))) {
@@ -69,96 +157,34 @@ async function seed(
   const marker = await loadMusic(fetch, started);
   now = new Date(new MusicNode(started, marker.dataset).strings(`${S}dateCreated`)[0] as string);
   await provision(fetch, storageUrl, session);
-  const audioUrl = `${base}files/sample-chime.wav`;
-  await createMusicBinary(fetch, storageUrl, audioUrl, sampleWav(), "audio/wav");
-  const artists = [
-    "Mira & the Tides",
-    "The Paper Satellites",
-    "Juniper Coast",
-    "Sol Anara",
-    "Lumen Quartet",
-    "Echo Orchard",
-  ];
-  const albums = [
-    "Soft Horizons",
-    "Maps of the Evening",
-    "Saltwater Letters",
-    "A Room of Sun",
-    "After the Rain",
-    "Night Garden",
-    "Small Hours",
-    "Golden Thread",
-  ];
-  const titles = [
-    "Morning Glass",
-    "The Long Way Home",
-    "Quiet Current",
-    "Blue Hour",
-    "Wildflower",
-    "Paper Moon",
-    "Lanterns",
-    "Halfway to June",
-    "Open Windows",
-    "Still Water",
-    "Low Tide",
-    "Silver Lines",
-    "Driftwood",
-    "Woven Light",
-    "Northbound",
-    "A Little Further",
-    "Sunroom",
-    "Amber Sky",
-    "First Light",
-    "Warm Rain",
-    "Falling Into Place",
-    "The Green Room",
-    "Cloud Study",
-    "Unfolding",
-    "Slow Sunday",
-    "Night Bloom",
-    "Old Photographs",
-    "Between Stations",
-    "Faraway Fields",
-    "Daybreak",
-    "Small Hours",
-    "Sleepless City",
-    "Passing Trains",
-    "Winter Song",
-    "Almost Home",
-    "Golden Thread",
-    "Cedar Road",
-    "New Leaves",
-    "Last Summer",
-    "Everything in Time",
-  ];
+  await putSongs();
   const artistData = new Store();
   const albumData = new Store();
   const trackData = new Store();
-  const artistIds = artists.map((name, i) => {
+  const artistIds = ARTISTS.map((name, i) => {
     const artist = new Artist(`${base}artists/catalog.ttl#artist-${i}`, artistData).stampType();
     artist.title = name;
-    artist.imageUrl = `https://i.scdn.co/image/demo-artist-${i}`;
     return artist.value;
   });
-  const albumIds = albums.map((name, i) => {
+  const albumIds = ALBUMS.map(({ title, year }, i) => {
     const album = new Album(`${base}albums/catalog.ttl#album-${i}`, albumData).stampType();
-    album.title = name;
+    album.title = title;
+    album.year = year;
     album.setArtist(artistIds[i % 6] as string);
-    album.imageUrl = `https://i.scdn.co/image/demo-album-${i}`;
     return album.value;
   });
-  const trackIds = titles.map((title, i) => {
+  const trackIds = TITLES.map((title, i) => {
     const track = new Track(`${base}tracks/catalog.ttl#track-${i}`, trackData).stampType();
     track.title = title;
     track.setArtist(artistIds[Math.floor(i / 5) % 6] as string);
     track.setAlbum(albumIds[Math.floor(i / 5)] as string);
-    track.durationSeconds = i === 0 ? 4 : 165 + ((i * 17) % 120);
-    if (i === 0) track.contentUrl = audioUrl;
+    track.durationSeconds = (SAMPLE_SONGS[i] as DemoSong).seconds;
+    track.contentUrl = songUrl(i);
+    track.genre = (ALBUMS[Math.floor(i / 5)] as (typeof ALBUMS)[number]).genre;
     track.loved = i % 5 === 0;
     track.writeString(`${S}trackNumber`, String((i % 5) + 1));
     track.writeString(`${S}discNumber`, "1");
     track.writeString(`${S}dateCreated`, new Date(now.getTime() - i * 86400000).toISOString());
-    if (i % 7 === 0) track.sourceUrl = `https://open.spotify.com/track/fictional${i}`;
     return track.value;
   });
   await createMissing(`${base}artists/catalog.ttl`, artistData);
@@ -176,6 +202,18 @@ async function seed(
       "After hours",
       "For the last train and the quiet walk home.",
       trackIds.slice(25, 33),
+    ],
+    [
+      "ghent-weekend",
+      "Ghent weekend",
+      "Picked with Carol for the train there and back.",
+      [5, 10, 15, 11, 36, 8, 18, 12, 38].map((i) => trackIds[i] as string),
+    ],
+    [
+      "deep-focus",
+      "Deep focus",
+      "Quiet enough to think, long enough to finish something.",
+      [20, 30, 2, 21, 31, 23, 3, 32, 24, 34, 1, 26].map((i) => trackIds[i] as string),
     ],
   ] as const) {
     const url = `${base}playlists/${slug}.ttl`;
@@ -209,11 +247,62 @@ async function seed(
     const play = new PlaybackEvent(`${url}#sample-${i}`, dataset).stampType();
     play.trackIri = trackIds[artistIndex * 5 + (i % 5)] as string;
     play.startTime = startTime;
-    play.agent = i % 3 === 0 ? "https://open.spotify.com/" : "https://music.example.org/";
+    play.agent = i % 3 === 0 ? "https://open.spotify.com/" : SOLID_SUITE_AGENT;
   }
   for (const [url, dataset] of shards) await createMissing(url, dataset);
   const liked = new Store();
   syncLikedPlaylist(liked, `${base}playlists/liked.ttl#it`, readLibrary(trackData).tracks);
   await createMissing(`${base}playlists/liked.ttl`, liked);
   await createMissing(completed, new Store());
+  await createMissing(playable, new Store());
+}
+
+/** All at once: the demo pod saves writes that arrive together in one go. */
+async function putSampleSongs(
+  fetch: typeof globalThis.fetch,
+  storageUrl: string,
+  songUrl: (i: number) => string,
+): Promise<void> {
+  const scoped = createPodScopedFetch(storageUrl, { fetch, maxRedirects: 0 });
+  await Promise.all(
+    SAMPLE_SONGS.map(async (song, i) => {
+      const response = await scoped(songUrl(i), {
+        method: "PUT",
+        headers: { "Content-Type": "audio/wav", "If-None-Match": "*" },
+        body: songMarker(song),
+      });
+      if (!response.ok && response.status !== 412)
+        throw new MusicWriteError(response.status, response.headers.get("etag"));
+    }),
+  );
+}
+
+/** Demos saved before every song could play get their audio; the person's own changes stay. */
+async function makeOldSamplePlayable(
+  fetch: typeof globalThis.fetch,
+  base: string,
+  songUrl: (i: number) => string,
+  putSongs: () => Promise<void>,
+): Promise<void> {
+  const url = `${base}tracks/catalog.ttl`;
+  let doc: Awaited<ReturnType<typeof loadMusic>>;
+  try {
+    doc = await loadMusic(fetch, url);
+  } catch {
+    // The sample library is gone, so there is nothing to upgrade.
+    return;
+  }
+  const known = new Map(readLibrary(doc.dataset).tracks.map((track) => [track.value, track]));
+  let changed = false;
+  for (const [i, song] of SAMPLE_SONGS.entries()) {
+    const track = known.get(`${url}#track-${i}`);
+    if (!track || (track.contentUrl && !track.contentUrl.endsWith("/files/sample-chime.wav")))
+      continue;
+    track.contentUrl = songUrl(i);
+    track.durationSeconds = song.seconds;
+    changed = true;
+  }
+  if (!changed || !doc.etag) return;
+  await putSongs();
+  await saveMusic(fetch, base, url, doc.dataset, { ifMatch: doc.etag });
 }

@@ -74,7 +74,7 @@ pinned in `codegen/concord.json` through
 class and property comes from the Solid Finance vocabulary,
 the `pod-money` terms, schema.org, SKOS or PROV, and the ontology says only
 which of them this package's files need, and in what form. Rules the sector grades SHOULD or MAY are
-marked `severity` in `codegen/concord.json`.
+advice in the release too.
 
 Compared with `solid-federation-vocab/sectors/finance/finance.shacl.ttl`:
 

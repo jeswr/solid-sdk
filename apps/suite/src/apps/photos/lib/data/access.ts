@@ -1,0 +1,72 @@
+// AUTHORED-BY Claude Opus 5.6
+import { type AgentRef, readGrants, removeGrant } from "@jeswr/pod-access/roles";
+import type { PodSession } from "@/lib/session/pod-session";
+
+/** Someone other than the owner who can open a file: a person, a group, or anyone at all. */
+export type Principal = Extract<AgentRef, { type: "webid" | "group" | "public" }>;
+export type AccessSession = Pick<PodSession, "fetch" | "webId" | "storageUrl" | "mode">;
+
+export const keyOf = (principal: Principal) =>
+  principal.type === "public" ? "public" : `${principal.type} ${principal.id}`;
+export function has(list: readonly Principal[], principal: Principal): boolean {
+  const key = keyOf(principal);
+  return list.some((item) => keyOf(item) === key);
+}
+export function union(...lists: (readonly Principal[])[]): Principal[] {
+  return [...new Map(lists.flat().map((item) => [keyOf(item), item])).values()];
+}
+const options = (session: AccessSession) => ({
+  fetch: session.fetch,
+  root: session.storageUrl,
+  model: "wac" as const,
+  kind: "resource" as const,
+});
+
+/** Whether Photos has no part in who can open a file: it is gone, or not under WAC rules. */
+async function outsideWac(session: AccessSession, url: string): Promise<boolean> {
+  const head = await session.fetch(url, { method: "HEAD", redirect: "error", cache: "no-store" });
+  if (head.status === 404 || head.status === 410) return true;
+  if (!head.ok) return false;
+  const links = head.headers.get("link") ?? "";
+  return (
+    links.includes("http://www.w3.org/ns/solid/acp#") ||
+    /<[^>]*\.acr>/.test(links) ||
+    !/;\s*rel="?[^";,]*\bacl\b/i.test(links)
+  );
+}
+/**
+ * Everyone but the owner who can open a file now. Photos shares through WAC rules only, so a
+ * file that is gone, or on a server without them, is shared with nobody from here. An answer
+ * that couldn't be read is an error, never "nobody".
+ */
+export async function sharedWith(session: AccessSession, url: string): Promise<Principal[]> {
+  try {
+    const { grants } = await readGrants(url, options(session));
+    return union(
+      grants.flatMap(({ agent }): Principal[] =>
+        agent.type === "group" ||
+        agent.type === "public" ||
+        (agent.type === "webid" && agent.id !== session.webId)
+          ? [agent]
+          : [],
+      ),
+    );
+  } catch (error) {
+    if (await outsideWac(session, url)) return [];
+    throw error;
+  }
+}
+/** Ends the access of `who` to one file. Resolves only when the server has confirmed it. */
+export async function endAccess(
+  session: AccessSession,
+  file: string,
+  who: readonly Principal[],
+): Promise<void> {
+  for (const agent of who) {
+    // Whether it worked is what the rules say afterwards, also when only the answer was lost.
+    await removeGrant([file], agent, { ...options(session), webId: session.webId });
+  }
+  if (!who.length) return;
+  const left = await sharedWith(session, file);
+  if (who.some((agent) => has(left, agent))) throw new Error("Access could not be removed");
+}

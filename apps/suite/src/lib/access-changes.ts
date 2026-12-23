@@ -20,19 +20,23 @@ export function folderOfAccessDocument(url: string): string | undefined {
   return pathname[folder.length] === "." ? origin + folder : undefined;
 }
 
-/** Note a request that may have changed the access to a folder, or deleted it. */
+/** Note a request that may have changed the access to a folder or document, or deleted a folder. */
 export function noteAccessChange(method: string, url: string): void {
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return;
   const { origin, pathname } = new URL(url);
-  const folder =
+  const target =
     folderOfAccessDocument(url) ??
-    (method === "DELETE" && pathname.endsWith("/") ? origin + pathname : undefined);
-  if (folder) changes.set(folder, ++count);
+    (method === "DELETE" && pathname.endsWith("/")
+      ? origin + pathname
+      : /\.(?:acl|acr)$/.test(pathname)
+        ? origin + pathname.slice(0, -4)
+        : undefined);
+  if (target) changes.set(target, ++count);
 }
 
-/** Differs from an earlier answer once the access to `folder`, or to a folder above it, changed. */
-export function lastAccessChange(folder: string): number {
+/** Differs from an earlier answer once the access to `url`, or to a folder above it, changed. */
+export function lastAccessChange(url: string): number {
   let last = 0;
-  for (const [changed, at] of changes) if (at > last && folder.startsWith(changed)) last = at;
+  for (const [changed, at] of changes) if (at > last && url.startsWith(changed)) last = at;
   return last;
 }

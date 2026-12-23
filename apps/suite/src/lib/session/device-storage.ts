@@ -18,6 +18,7 @@ import {
   CHANGE_QUEUE_PREFIX,
   NOTES_SNAPSHOT_PREFIX,
 } from "@/apps/notes/lib/offline/keys";
+import { forgetSavedPeople, PHOTO_ACCESS_PREFIX } from "@/apps/photos/state/access-saved";
 import {
   purgeCacheKey,
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
@@ -86,6 +87,9 @@ const byJson: Owns = (rest, { webId }) => {
   const parts = parsed(rest);
   return Array.isArray(parts) && parts[0] === webId;
 };
+/** `[webId, storageUrl]` */
+const byJsonAccount: Owns = (rest, { webId, storageUrl }) =>
+  rest === JSON.stringify([webId, storageUrl]);
 /** Slides: `<kind>:<webId>:<storage>` */
 const byKindAndWebId: Owns = (rest, account, value) =>
   byWebId(rest.slice(rest.indexOf(":") + 1), account, value);
@@ -169,6 +173,21 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     owns: (rest, { webId, storageUrl }) =>
       rest.startsWith(`${JSON.stringify([storageUrl, webId])}.`),
     atSignOut: "delete",
+  },
+  { prefix: "music:queue:1:", owns: byJsonAccount, atSignOut: "delete" },
+  // Only announces a sign-out to other tabs, and is removed at once.
+  {
+    prefix: "music:signed-out:",
+    owns: (rest, { webId }) => rest === JSON.stringify(webId),
+    shared: true,
+    atSignOut: "delete",
+  },
+  {
+    prefix: PHOTO_ACCESS_PREFIX,
+    owns: (rest, { kind, webId, storageUrl }) => rest === JSON.stringify([kind, webId, storageUrl]),
+    atSignOut: "delete",
+    // Changes to who can open photos must still be finished after the next sign-in.
+    remove: forgetSavedPeople,
   },
   { prefix: "publish:outdated:1:", owns: byJsonStorage, atSignOut: "delete" },
   {
@@ -456,7 +475,7 @@ export function discardUnsavedKeys(
       entry.atSignOut === "unsaved"
         ? !entry.prefix.startsWith("solid-suite:chat:")
         : // What a copy left behind for changes that are discarded with the rest.
-          entry.atSignOut === "delete" && !!entry.remove,
+          entry.atSignOut === "delete" && !!entry.copy && !!entry.remove,
     (entry, key, rest) => {
       const account = { id: "", webId, storageUrl: "", kind: "solid" } as const;
       if (entry.owns(rest, account, () => storage?.getItem(key) ?? null)) storage?.removeItem(key);

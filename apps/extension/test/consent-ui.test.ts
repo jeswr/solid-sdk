@@ -97,13 +97,13 @@ it('shows the site, its stated purpose and the account address, readable data ca
     'The site says this is for: build your address book',
   );
   expect(document.querySelector('#webid')?.textContent).toBe('Personal');
-  // An account chooses its own name, so the address is shown beside it here and in the picker.
+  // An account chooses its own name, so its address is shown beside it, and its site in the picker.
   expect(document.querySelector('#account-address')?.textContent).toBe(
     '(https://pod.example/1#me)',
   );
   expect([...document.querySelectorAll('#profile option')].map((o) => o.textContent)).toEqual([
-    'Personal (https://pod.example/1#me)',
-    'Work (https://pod.example/2#me)',
+    'Personal (pod.example)',
+    'Work (pod.example)',
   ]);
   expect(document.body.textContent).not.toMatch(/WebID|https:\/\/schema.org/);
   const card = document.querySelector('article.class-item')!;
@@ -642,4 +642,16 @@ it('lists whole-pod storage roots without source headings or unconfirmed hints',
   expect(document.querySelector('.target-group')).toBeNull();
   expect(document.querySelector('.target-hint')).toBeNull();
   expect(document.querySelectorAll('[data-target-id]')).toHaveLength(2);
+});
+
+it('gives accounts with the same name on one site their whole address in the picker', async () => {
+  const initial = view();
+  await mount({
+    ...initial,
+    profiles: initial.profiles.map((profile) => ({ ...profile, label: 'Personal' })),
+  });
+  expect([...document.querySelectorAll('#profile option')].map((o) => o.textContent)).toEqual([
+    'Personal (https://pod.example/1#me)',
+    'Personal (https://pod.example/2#me)',
+  ]);
 });

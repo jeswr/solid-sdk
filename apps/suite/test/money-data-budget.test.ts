@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
 import { describe, expect, it } from "vitest";
@@ -636,6 +637,8 @@ it("resumes partial demo budgets using the reserved month and never overwrites a
     status: 500,
   });
   expect((await loadBudgetHistory(session)).map((file) => file.month)).toEqual([
+    "2026-06",
+    "2026-07",
     "2026-08",
     "2026-09",
     "2026-10",
@@ -643,7 +646,7 @@ it("resumes partial demo budgets using the reserved month and never overwrites a
   await ensureSample(session, new Date("2026-12-02T12:00:00Z"));
   const files = (await loadBudgetHistory(session)).slice(-2);
   expect(files.map((file) => file.month)).toEqual(["2026-10", "2026-11"]);
-  expect(files.every((file) => file.assignments.length === 8)).toBe(true);
+  expect(files.every((file) => file.assignments.length === 14)).toBe(true);
   const groceries = must(
     files[1]?.assignments.find((row) => row.categoryId.endsWith("#groceries")),
   );

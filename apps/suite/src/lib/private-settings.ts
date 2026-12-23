@@ -58,13 +58,16 @@ export function privateSettingsFetch(
   const known = state.wrapped.get(send);
   if (known) return known;
 
-  function remember<T>(answer: Promise<T>): Remembered<T> {
-    return { answer, at: Date.now(), seen: lastAccessChange(settings) };
+  function remember<T>(answer: Promise<T>, url = settings): Remembered<T> {
+    return { answer, at: Date.now(), seen: lastAccessChange(url) };
   }
-  function current<T>(remembered: Remembered<T> | undefined): Remembered<T> | undefined {
+  function current<T>(
+    remembered: Remembered<T> | undefined,
+    url = settings,
+  ): Remembered<T> | undefined {
     return remembered &&
       Date.now() - remembered.at < OWNER_ONLY_TRUST_MS &&
-      remembered.seen === lastAccessChange(settings)
+      remembered.seen === lastAccessChange(url)
       ? remembered
       : undefined;
   }
@@ -135,11 +138,14 @@ export function privateSettingsFetch(
       if (established instanceof Response) return established;
       if (established !== "existing" && established.state === "wider") return refused();
       if (established === "existing") {
-        let decided = current(state.documents.get(url));
+        let decided = current(state.documents.get(url), url);
         if (!decided) {
           const headers = new Headers(init?.headers ?? request?.headers);
           const asked = permitted(url, headers.get("if-none-match") === "*");
-          const attempt = remember(asked.then(({ allowed }) => allowed));
+          const attempt = remember(
+            asked.then(({ allowed }) => allowed),
+            url,
+          );
           decided = attempt;
           state.documents.set(url, attempt);
           const drop = () => {

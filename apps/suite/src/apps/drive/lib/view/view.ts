@@ -9,7 +9,9 @@
  * pipeline (hide dot-names → filter → sort, folders first).
  */
 
+import { formatDay } from "@/lib/dates";
 import type { DriveItem } from "../client/client";
+import { documentNoun } from "../documents/documents";
 import { formatFileSize } from "../files";
 import { resolveContentType } from "../files/resolve-content-type";
 import { createListComparator, filterEntries, type ListEntry, type TypeFilter } from "../list";
@@ -50,9 +52,11 @@ export function toListEntry(item: DriveItem): ListEntry & { item: DriveItem } {
     modified: item.modified ?? null,
     contentType: item.workbook
       ? "text/csv"
-      : item.kind === "folder"
-        ? null
-        : (resolveContentType(item.name, item.contentType) ?? null),
+      : item.app
+        ? "application/vnd.oasis.opendocument.text"
+        : item.kind === "folder"
+          ? null
+          : (resolveContentType(item.name, item.contentType) ?? null),
     item,
   };
 }
@@ -91,9 +95,8 @@ export function orderedRange(range: ModifiedRange): { from?: string; to?: string
 }
 
 /** Chip text for a custom range, e.g. "1 Nov 2026 – 5 Nov 2026", "From 1 Nov 2026". */
-export function modifiedRangeLabel(range: ModifiedRange, locale = "en-GB"): string {
-  const format = (day: string) =>
-    new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(dayStart(day));
+export function modifiedRangeLabel(range: ModifiedRange, locale?: string): string {
+  const format = (day: string) => formatDay(day, locale);
   const from = parseDay(range.from);
   const to = parseDay(range.to);
   if (from && to) return `${format(from)} – ${format(to)}`;
@@ -166,8 +169,17 @@ export function viewItems<T extends DriveItem>(
   return [...entries].sort(comparator).map((entry) => byUrl.get(entry.url) as T);
 }
 
+/** The day a moment falls on where the reader is. */
+export function formatLocalDay(date: Date, locale?: string): string {
+  const part = (value: number, width: number) => String(value).padStart(width, "0");
+  return formatDay(
+    `${part(date.getFullYear(), 4)}-${part(date.getMonth() + 1, 2)}-${part(date.getDate(), 2)}`,
+    locale,
+  );
+}
+
 /** "Modified" text: relative within 7 days, else a medium date. */
-export function formatModified(date: Date | undefined, now = new Date(), locale = "en"): string {
+export function formatModified(date: Date | undefined, now = new Date(), locale?: string): string {
   if (!date) return "—";
   const diff = now.getTime() - date.getTime();
   if (diff >= 0 && diff < 7 * DAY) {
@@ -179,7 +191,7 @@ export function formatModified(date: Date | undefined, now = new Date(), locale 
     const days = Math.round((startOfDay(now) - startOfDay(date)) / DAY);
     return rtf.format(-days, "day");
   }
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(date);
+  return formatLocalDay(date, locale);
 }
 
 export function formatSize(item: Pick<DriveItem, "kind" | "size">, locale = "en"): string {
@@ -189,8 +201,9 @@ export function formatSize(item: Pick<DriveItem, "kind" | "size">, locale = "en"
 
 /** Friendly type label for the details pane. */
 export function friendlyType(
-  item: Pick<DriveItem, "kind" | "contentType" | "name" | "workbook">,
+  item: Pick<DriveItem, "kind" | "contentType" | "name" | "workbook" | "app">,
 ): string {
+  if (item.app) return documentNoun(item.app);
   if (item.workbook) return "Spreadsheet";
   if (item.kind === "folder") return "Folder";
   const type = resolveContentType(item.name, item.contentType) ?? "";
@@ -312,4 +325,13 @@ export function parseCsvPreview(
 /** Array-only convenience for callers that do not display truncation metadata. */
 export function parseCsv(text: string, maxRows = 200): string[][] {
   return parseCsvPreview(text, maxRows).rows;
+}
+
+/** The letters an avatar shows for someone without a picture. */
+export function initials(name: string): string {
+  const words = name.trim().split(/\s+/u);
+  return [words[0], words.length > 1 ? words.at(-1) : undefined]
+    .map((word) => [...(word ?? "")][0] ?? "")
+    .join("")
+    .toUpperCase();
 }

@@ -178,7 +178,7 @@ pinned in `codegen/concord.json` through
 class and property comes from the Solid Scheduling
 vocabulary, its core, schema.org or Dublin Core, except `jsched:timeZone`, which the Suite adds and the
 sector does not declare. The ontology says only which of them this package's files need, and in
-what form. Rules the sector grades SHOULD or MAY are marked `severity` in `codegen/concord.json`.
+what form. Rules the sector grades SHOULD or MAY are advice in the release too.
 
 Tasks, recurrence rules and calendars follow this package's published `scheduling.shacl.ttl`, except:
 

@@ -854,6 +854,13 @@ describe("review regressions", () => {
     expect(readDrafts(storage, "alice", root)).toEqual([b]);
     // Unsaved boards outlive the session; the sign-out notice offers to discard them.
     expect(readDrafts(storage, "bob", root)).toEqual([b]);
+    // One of two saves that finishes after its account left clears its own draft only.
+    const other = await repository.create("Other", scene());
+    activateDraftOwner(storage, "bob");
+    writeDrafts(storage, "bob", root, [b, other]);
+    activateDraftOwner(storage, null);
+    expect(writeDrafts(storage, "bob", root, [{ ...other, title: "Later" }])).toBe("fenced");
+    expect(readDrafts(storage, "bob", root)).toEqual([other]);
     // A save that finishes after its account left clears the draft it saved.
     activateDraftOwner(storage, null);
     expect(writeDrafts(storage, "bob", root, [])).toBe(true);

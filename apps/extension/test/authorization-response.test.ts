@@ -40,6 +40,9 @@ describe('the provider’s answer to a sign-in', () => {
   it('reports a refusal and an answer from another sign-in', () => {
     const refused = answer({ error: 'access_denied', error_description: 'No', state: 's' });
     expect(() => authorizationCode(refused, expected)).toThrow('access_denied - No');
+    expect(() => authorizationCode(answer({ state: 's' }), expected)).toThrow(
+      'Authorization failed: unknown - ',
+    );
     const stale = answer({ code: 'c', state: 'old', iss: ISSUER });
     expect(() => authorizationCode(stale, expected)).toThrow('does not belong to this sign-in');
   });

@@ -12,6 +12,7 @@ import {
   normaliseExif,
 } from "@jeswr/solid-photos";
 import { parse } from "exifr";
+import { localClock } from "../library/dates.js";
 import { type MovieReading, readMovie } from "./mp4.js";
 
 /** exifr is configured to retain numeric orientation and EXIF wall-clock dates. */
@@ -87,7 +88,7 @@ export interface ImageEncoder {
   readMovie?(original: Blob, strip: boolean): Promise<MovieReading>;
 }
 
-/** Long edge at most 320px; never upscale, preserve aspect ratio after rotation. */
+/** Long edge at most 480px; never upscale, preserve aspect ratio after rotation. */
 export function thumbnailPlan(width: number, height: number, orientation = 1): ThumbnailPlan {
   if (
     ![width, height].every((value) => Number.isSafeInteger(value) && value > 0) ||
@@ -98,7 +99,7 @@ export function thumbnailPlan(width: number, height: number, orientation = 1): T
     throw new TypeError("Invalid image dimensions or orientation");
   }
   if (orientation >= 5) [width, height] = [height, width];
-  const scale = Math.min(1, 320 / Math.max(width, height));
+  const scale = Math.min(1, 480 / Math.max(width, height));
   return {
     width: Math.max(1, Math.round(width * scale)),
     height: Math.max(1, Math.round(height * scale)),
@@ -128,6 +129,21 @@ export interface UploadInput {
   metadata?: CaptureMetadata | undefined;
 }
 
+/** The file name extension of an original, by its media type. */
+const EXTENSIONS: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/tiff": "tif",
+  "image/heic": "heic",
+  "image/avif": "avif",
+  "video/mp4": "mp4",
+  "video/quicktime": "mov",
+  "video/webm": "webm",
+};
+/** The extensions that an upload gives an original, and so the only ones Photos manages. */
+export const isOriginalExtension = (value: string) => Object.values(EXTENSIONS).includes(value);
+
 /** Pure orchestration with an injected encoder; no DOM, clock or random IDs. */
 export async function preparePhoto(
   storage: string,
@@ -140,18 +156,7 @@ export async function preparePhoto(
     throw new TypeError("Expected a storage container URL");
   const root = new URL(base).href;
   const id = identifier(input.id);
-  const extensions: Record<string, string> = {
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "image/webp": "webp",
-    "image/tiff": "tif",
-    "image/heic": "heic",
-    "image/avif": "avif",
-    "video/mp4": "mp4",
-    "video/quicktime": "mov",
-    "video/webm": "webm",
-  };
-  const extension = extensions[input.original.type];
+  const extension = EXTENSIONS[input.original.type];
   if (!extension) throw new TypeError("Unsupported photo or video media type");
   const created = isoDate(now);
   const video = input.original.type.startsWith("video/");
@@ -163,7 +168,9 @@ export async function preparePhoto(
     throw new TypeError("Encoder returned no stripped video");
   const movie = reading?.metadata ?? {};
   const read: ExifMetadata = video ? {} : await readExif(await input.original.arrayBuffer());
-  if (movie.created) read.dateTimeOriginal = movie.created;
+  // A camera's photo date is the time on its clock. A movie holds an instant instead, so it is
+  // turned into the time on this device's clock, and both read the same way in the library.
+  if (movie.created) read.dateTimeOriginal = `${localClock(new Date(movie.created))}Z`;
   if (movie.location) read.location = movie.location;
   const extra = input.metadata;
   // The file's own EXIF wins; outside details only fill gaps, and are validated alike. A movie's

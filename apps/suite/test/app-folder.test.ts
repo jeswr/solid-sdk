@@ -374,6 +374,22 @@ describe("a check that fails", () => {
       vi.useRealTimers();
     }
   });
+  it("ends every save that waits for it at the same time", async () => {
+    const pod = await publicPod();
+    await pod.folder("notes/", false);
+    pod.intercept((url) =>
+      url === `${ROOT}notes/` ? new Promise(() => {}) : Promise.resolve(undefined),
+    );
+    vi.useFakeTimers();
+    try {
+      const put = put1(pod.session, "notes");
+      const saves = Promise.allSettled(["1", "2", "3"].map((name) => put(name)));
+      await vi.advanceTimersByTimeAsync(46_000);
+      expect((await saves).map(({ status }) => status)).toEqual(Array(3).fill("rejected"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("a folder that only its owner can read", () => {
@@ -527,4 +543,14 @@ describe("the pod's settings folder", () => {
     await index.register("https://x.test/Note", { container: `${ROOT}notes/` });
     expect(await index.find("https://x.test/Note")).toEqual([`${ROOT}notes/`]);
   });
+});
+
+it("notes a change to one document's own access without touching its folder's answer", async () => {
+  const { lastAccessChange, noteAccessChange } = await import("../src/lib/access-changes");
+  const folder = `${ROOT}noted/`;
+  const before = lastAccessChange(folder);
+  noteAccessChange("PUT", `${folder}prefs.ttl.acl`);
+  expect(lastAccessChange(`${folder}prefs.ttl`)).toBeGreaterThan(before);
+  expect(lastAccessChange(folder)).toBe(before);
+  expect(lastAccessChange(`${folder}other.ttl`)).toBe(before);
 });
