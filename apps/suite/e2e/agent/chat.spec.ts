@@ -95,7 +95,7 @@ test("inline proposal uses the signed P2 path and Change focuses the composer", 
   await page.goto("/agent/approvals");
   const queued = page
     .getByRole("listitem")
-    .filter({ has: page.getByRole("link", { name: /Dana/ }) });
+    .filter({ has: page.getByRole("heading", { name: "Send an email to Dana Finch" }) });
   await expect(
     queued.getByText("Approved. Your agent will send it within a minute.", { exact: true }),
   ).toBeVisible();
@@ -169,8 +169,10 @@ test("a daemon reply that refers to a proposal renders its ProposalCard", async 
     }),
   ).toBe(true);
   const reply = page.getByRole("listitem").filter({ hasText: "Here is the message I would send." });
-  const card = reply.getByRole("article").filter({ hasText: "Send the agenda to Bob" });
-  await expect(card.getByRole("heading", { name: "Send the agenda to Bob" })).toBeVisible();
+  const card = reply.getByRole("article");
+  await expect(
+    card.getByRole("heading", { name: "Remember that you prefer afternoon meetings" }),
+  ).toBeVisible();
   await expect(card.getByRole("status")).toHaveText("Awaiting your approval");
   await expect(card.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
   await expect(card.getByRole("link", { name: /^Details/ })).toHaveAttribute(
@@ -237,8 +239,14 @@ test("an agent that is away is said in the conversation, with how to start it", 
 }, info) => {
   await openAgent(page, "chat/c/welcome");
   const daemon = daemonDouble(page);
-  await daemon.fetch(daemon.client.paths.heartbeat, { method: "DELETE" });
-  await expect(page.getByText("Your agent isn't set up yet", { exact: true })).toBeVisible();
+  const { heartbeat } = daemon.client.paths;
+  const seen = await (await daemon.fetch(heartbeat)).text();
+  await daemon.fetch(heartbeat, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: seen.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/, "2026-01-02T09:00:00.000Z"),
+  });
+  await expect(page.getByText("Your agent isn't running", { exact: true })).toBeVisible();
   await sendOwnerTurn(page, "Are you there?");
   await expect(page.getByRole("status", { name: "Your agent is thinking" })).toHaveCount(0);
   await expect(page.getByText(/Your messages are saved, and it will answer them/)).toBeVisible();

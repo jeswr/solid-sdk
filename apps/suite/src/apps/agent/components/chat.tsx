@@ -42,6 +42,7 @@ import {
   readOutbox,
   readProposals,
 } from "../lib/readers";
+import { RESTART_STEPS, SETUP_STEPS } from "../lib/setup-steps";
 import { createAgentSigner } from "../lib/sign";
 import { createAgentVerifier } from "../lib/verify";
 import { AgentControl } from "./agent-control";
@@ -49,6 +50,7 @@ import { useApprovalDevice } from "./approval-key-setup-sheet";
 import { Composer } from "./chat-composer";
 import { ConversationList } from "./chat-list";
 import { type PendingTurn, Thread, type ThreadRequests } from "./chat-thread";
+import { SetupSteps } from "./setup-steps";
 import { useDaemonStatus } from "./status-pill";
 import "./chat.css";
 
@@ -70,26 +72,24 @@ function useSteady<T>(query: Query<T>, key: string): Query<T> {
     : query;
 }
 
-function Offline({ lastSeen }: { lastSeen: string | undefined }) {
+function Offline({ lastSeen, address }: { lastSeen: string | undefined; address: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="agent-chat-notice" role="status">
       <p>
-        <strong>{lastSeen ? "Your agent is offline" : "Your agent isn't set up yet"}</strong>
+        <strong>{lastSeen ? "Your agent isn't running" : "Your agent isn't set up yet"}</strong>
         {lastSeen
           ? `It last checked in ${formatWhen(lastSeen)}. Your messages are saved, and it will answer them when it is back.`
           : "It runs on a computer of yours. Your messages are saved, and it will answer them once it has started."}
       </p>
       <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-        How to start it
+        {lastSeen ? "How to start it" : "How to set it up"}
       </Button>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="bottom" className="agent-app agent-detail-sheet">
-          <SheetTitle>How to start your agent</SheetTitle>
-          <SheetDescription>
-            Run this command on the computer where your agent is installed.
-          </SheetDescription>
-          <pre>awp run</pre>
+          <SheetTitle>{lastSeen ? "Start your agent" : "Set up your agent"}</SheetTitle>
+          <SheetDescription>Do this at the computer it runs on.</SheetDescription>
+          <SetupSteps steps={lastSeen ? RESTART_STEPS : SETUP_STEPS} address={address} />
         </SheetContent>
       </Sheet>
     </div>
@@ -320,7 +320,7 @@ function Chat({ id }: { id?: string | undefined }) {
   const quiet = stopped || status.state === "paused";
   let notice: ReactNode = null;
   if (status.state === "offline" && status.query.status === "ready")
-    notice = <Offline lastSeen={status.lastSeen} />;
+    notice = <Offline lastSeen={status.lastSeen} address={session.webId} />;
   else if (quiet)
     notice = (
       <div className="agent-chat-notice" role="status">

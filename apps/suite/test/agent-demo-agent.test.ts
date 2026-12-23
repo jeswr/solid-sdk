@@ -230,6 +230,8 @@ describe("the demo agent's work", () => {
   });
   it("tries again after a failure, and not once it is closed", async () => {
     const f = await working();
+    // An older browser can't arrange turns between tabs; the records still settle who answers.
+    vi.stubGlobal("navigator", {});
     f.load.mockRejectedValueOnce(new Error("offline"));
     const stop = startDemoAgent(f.session, f.client, f.load);
     await f.tick(DEMO_FIRST_PASS_MS);
@@ -242,6 +244,7 @@ describe("the demo agent's work", () => {
     stop();
     await f.tick(DEMO_RETRY_MS);
     expect(f.pass).toHaveBeenCalledTimes(2);
+    vi.stubGlobal("navigator", window.navigator);
   });
   it("takes turns with the owner's other tabs, and does nothing if closed while waiting", async () => {
     const f = await working();

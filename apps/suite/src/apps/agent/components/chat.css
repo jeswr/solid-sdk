@@ -454,7 +454,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
-  box-shadow: 0 8px 28px rgb(0 0 0 / 0.16);
+  box-shadow: var(--shadow-3);
 }
 .agent-commands [role="option"] {
   display: grid;

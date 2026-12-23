@@ -187,7 +187,14 @@ it("debounces each affected Chat container for 300 ms and confines heartbeat cha
   await act(() => f.emit(`${BASE}control/heartbeat.ttl`));
   await act(() => vi.advanceTimersByTime(300));
   expect(reads.mock.calls.length).toBeGreaterThan(0);
-  expect(reads.mock.calls.every(([url]) => String(url).startsWith(`${BASE}control/`))).toBe(true);
+  // Checking who signed a control also reads the owner's profile, and nothing else.
+  expect(
+    reads.mock.calls.every(
+      ([url]) =>
+        String(url).startsWith(`${BASE}control/`) ||
+        String(url).split("#")[0] === DEMO_WEBID.split("#")[0],
+    ),
+  ).toBe(true);
   await view.unmount();
 });
 
@@ -277,12 +284,12 @@ it.each([
   const f = await fixture();
   const view = await mount(f.tree(h(InboxScreen, { binding: "gmail" })));
   await until(() =>
-    [...view.host.querySelectorAll("button")].some(
-      (b) => b.textContent?.includes("Helpers' meeting before the open day"),
+    [...view.host.querySelectorAll("button")].some((b) =>
+      b.textContent?.includes("Helpers' meeting before the open day"),
     ),
   );
-  const opener = [...view.host.querySelectorAll("button")].find(
-    (b) => b.textContent?.includes("Helpers' meeting before the open day"),
+  const opener = [...view.host.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("Helpers' meeting before the open day"),
   );
   if (!opener) throw new Error("Missing fixture button");
   opener.focus();
@@ -754,12 +761,15 @@ it("retains a new verified denial after 500 older approvals with larger random U
   });
   const view = await mount(f.tree(h(ApprovalsScreen, { id: "send-reply" })));
   // Verifying 501 real signatures takes longer under coverage on shared runners.
-  await until(() => Boolean(view.host.textContent?.includes("Declined. Your agent won't do this.")), 20_000);
+  await until(
+    () => Boolean(view.host.textContent?.includes("Declined. Your agent won't do this.")),
+    20_000,
+  );
   expect(view.host.textContent).not.toContain("Too many approval records");
   // Decided, so there is nothing left to press.
-  expect(
-    [...view.host.querySelectorAll("button")].some((b) => b.textContent === "Approve"),
-  ).toBe(false);
+  expect([...view.host.querySelectorAll("button")].some((b) => b.textContent === "Approve")).toBe(
+    false,
+  );
   await view.unmount();
 });
 

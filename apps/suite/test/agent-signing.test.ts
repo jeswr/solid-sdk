@@ -2,6 +2,7 @@
 import { createRequire } from "node:module";
 import { issueApproval, verifyApproval } from "@jeswr/agent-mandate/approval";
 import { issueControlStatement } from "@jeswr/agent-mandate/control";
+import { recordToTurtle } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
@@ -570,13 +571,26 @@ describe("signed approvals and controls", () => {
     await client.create(`${client.paths.control}folder/`, "");
     expect((await readApprovals(client)).filter((r) => !isLoaded(r))).toHaveLength(2);
     expect((await readControl(client)).filter((r) => !isLoaded(r))).toHaveLength(2);
+    const unsigned = `${client.paths.control}unsigned.ttl`;
+    await client.create(
+      unsigned,
+      await recordToTurtle({
+        ...exampleRecords["control-statement"],
+        id: unsigned,
+        kind: "Resume",
+        restrictions: undefined,
+        attributedTo: DEMO_WEBID,
+      }),
+    );
     const rows = loadedRecords(
       await readControl(
         client,
         createAgentVerifier(session, () => now),
       ),
     );
-    expect(rows[0]?.verification).not.toBe("verified");
+    const claimed = rows.find((row) => row.id === unsigned);
+    expect(claimed).toBeDefined();
+    expect(claimed?.verification).not.toBe("verified");
     await setupApprovalKey(session);
     const key = await new ApprovalKeyStore().get(localStorage.getItem(PREF) as string);
     if (!key) throw new Error("Missing test key");
