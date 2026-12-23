@@ -84,15 +84,20 @@ it("a return that finds no entry never swallows a later Back", async () => {
 
 function navigationApi(index: number) {
   const navigation = Object.assign(new EventTarget(), {
-    currentEntry: { index, url: `https://suite.example/${index}` },
+    currentEntry: { index, key: `entry-${index}`, url: `https://suite.example/${index}` },
+    traverseTo: vi.fn((_key: string) => ({
+      committed: Promise.reject(new Error("Overtaken")),
+      finished: Promise.reject(new Error("Overtaken")),
+    })),
   });
   Object.defineProperty(window, "navigation", { configurable: true, value: navigation });
-  return (next: { index: number; url: string }) => {
+  const visit = (next: { index: number; url: string }) => {
     const from = navigation.currentEntry;
-    navigation.currentEntry = next;
+    navigation.currentEntry = { ...next, key: `entry-${next.index}` };
     navigation.dispatchEvent(Object.assign(new Event("currententrychange"), { from }));
     window.dispatchEvent(new PopStateEvent("popstate"));
   };
+  return Object.assign(visit, { traverseTo: navigation.traverseTo });
 }
 
 it("returns exactly where it was, whichever way and however far the move went", () => {
@@ -107,9 +112,29 @@ it("returns exactly where it was, whichever way and however far the move went", 
   expect(go).toHaveBeenLastCalledWith(3);
   expect(confirm).toHaveBeenCalledTimes(2);
   expect(router).not.toHaveBeenCalled();
+  visit({ index: 4, url: "https://suite.example/4" });
   release();
   visit({ index: 0, url: "https://suite.example/0" });
   expect(confirm).toHaveBeenCalledTimes(2);
+  go.mockRestore();
+});
+
+it("returns to the page that was kept when a second Back overtakes the answer", () => {
+  const go = vi.spyOn(history, "go").mockImplementation(() => {});
+  const visit = navigationApi(4);
+  guard();
+  confirm.mockReturnValueOnce(false).mockReturnValueOnce(true);
+  visit({ index: 3, url: "https://suite.example/3" });
+  // The second Back was under way before the answer, so the return lands one entry short.
+  visit({ index: 2, url: "https://suite.example/2" });
+  expect(visit.traverseTo).toHaveBeenCalledExactlyOnceWith("entry-4");
+  visit({ index: 4, url: "https://suite.example/4" });
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(router).not.toHaveBeenCalled();
+  // The next Back is a new question.
+  visit({ index: 3, url: "https://suite.example/3" });
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(router).toHaveBeenCalledOnce();
   go.mockRestore();
 });
 

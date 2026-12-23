@@ -2181,6 +2181,26 @@ describe("a recorded sign-out", () => {
     expect(accounts.accounts.map(({ id }) => id)).toEqual([three.id]);
   });
 
+  it("does not end a newer sign-in, made in another tab after that sign-out finished", async () => {
+    const { solid } = recorded(one, three);
+    const landing: ((account: SuiteAccount) => void)[] = [];
+    solid.restoreAll.mockImplementation(async (onRestored) => {
+      if (onRestored) landing.push(onRestored);
+      onRestored?.(three);
+      return [three];
+    });
+    const discard = vi.fn();
+    await start({ ...solid, unverified: ({ id }: SuiteAccount) => id === one.id, discard });
+    await act(async () => elsewhere(one));
+    // While the record stands, a session that turns up late is let go of.
+    await act(async () => landing.at(-1)?.(one));
+    expect(discard).toHaveBeenCalledExactlyOnceWith(one);
+    markSignedOut([one], false);
+    await act(async () => landing.at(-1)?.(one));
+    expect(discard).toHaveBeenCalledOnce();
+    expect(accounts.accounts.map(({ id }) => id).sort()).toEqual([one.id, three.id].sort());
+  });
+
   it("is heard while the shell is still opening", async () => {
     const { solid } = recorded(one, three);
     const answer = Promise.withResolvers<void>();

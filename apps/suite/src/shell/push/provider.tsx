@@ -220,8 +220,12 @@ export function PushLaunch({ runtime }: { runtime: PushRuntime | null }) {
         return; // Wait for the account provider to render the selected account.
       }
       if (current.status !== "ready" || !current.isActiveAccount(destination.accountId)) return;
-      router.push(destination.route);
-    } else router.push("/notifications");
+    }
+    const route =
+      destination.accountId && signedIn(current, destination.accountId)
+        ? destination.route
+        : "/notifications";
+    if (agreed.current === destination || mayLeave()) router.push(route);
     setDestination(null);
   }, [destination, accounts, router]);
   return null;

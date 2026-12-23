@@ -374,3 +374,27 @@ it("links an inherited folder to Drive and keeps a name the app gave", () => {
     href: ROOT,
   });
 });
+
+it("never saves a group's address as a person while groups are still loading", async () => {
+  const late = `${ROOT}groups/book.ttl#this`;
+  const { open, setPerson } = show();
+  open();
+  await box();
+  await type(late);
+  expect((await screen.findByRole("alert")).textContent).toContain("one of your groups");
+  expect(setPerson).not.toHaveBeenCalled();
+  act(() => groupChoices.report([{ webId: late, displayName: "Book team · 3 members" }], []));
+  await type(late);
+  add();
+  await waitFor(() => expect(share).toHaveBeenCalledWith([late], "viewer"));
+  expect(setPerson).not.toHaveBeenCalled();
+});
+
+it("keeps the box focused while Add is pressed, and takes a held Enter as one press", async () => {
+  show().open();
+  fireEvent.change(await box(), { target: { value: "dana" } });
+  const button = screen.getByRole("button", { name: "Add" });
+  expect(fireEvent.mouseDown(button)).toBe(false);
+  expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
+  expect(fireEvent.keyDown(button, { key: "Enter", repeat: true })).toBe(false);
+});

@@ -5,11 +5,13 @@ export const LEAVE_QUESTION = "Leave without saving your changes?";
 
 /** The part of the Navigation API used here; older browsers do not have it. */
 interface HistoryEntry {
+  readonly key: string;
   readonly index: number;
   readonly url: string | null;
 }
 interface HistoryEntries extends EventTarget {
   readonly currentEntry: HistoryEntry | null;
+  traverseTo(key: string): { committed: Promise<unknown>; finished: Promise<unknown> };
 }
 /** How long to wait for the event of a move made here: one that finds no entry raises none. */
 const EXPECT_MS = 1_000;
@@ -42,8 +44,9 @@ function expectMove() {
     take: clear,
   };
 }
-/** The return after "stay". */
+/** The return after "stay", and the entry it returns to where the browser can name it. */
 const restoring = expectMove();
+let stayOn: HistoryEntry | undefined;
 /** A Back that the person has already agreed to. */
 const agreed = expectMove();
 
@@ -52,6 +55,15 @@ function back(event: Event) {
   left = undefined;
   if (restoring.take()) {
     event.stopImmediatePropagation();
+    // A second Back pressed before the answer lands somewhere else: keep going to the entry.
+    const entries = historyEntries();
+    if (stayOn && entries && entries.currentEntry?.key !== stayOn.key) {
+      restoring.start();
+      const { committed, finished } = entries.traverseTo(stayOn.key);
+      // Another move can overtake it; the event of that one brings it back here.
+      committed.catch(() => {});
+      finished.catch(() => {});
+    }
     return;
   }
   if (agreed.take() || !leavingNeedsWarning()) return;
@@ -62,6 +74,7 @@ function back(event: Event) {
   if (window.confirm(LEAVE_QUESTION)) return;
   event.stopImmediatePropagation();
   restoring.start();
+  stayOn = from;
   // Without the Navigation API the direction is unknown; it is nearly always Back.
   window.history.go(from && to ? from.index - to.index : 1);
 }

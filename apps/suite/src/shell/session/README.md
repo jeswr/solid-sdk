@@ -115,7 +115,7 @@ answer) is neither live nor ended. For such an account:
 
 ## Sign-out is recorded first
 
-Signing out writes the Solid account to `suite.auth.signed-out.v1` in `localStorage` before it waits
+Signing out writes the Solid account to `suite.accounts.signing-out.v1` in `localStorage` before it waits
 for anything (`signed-out.ts`). The record is removed when the backend has finished, or when that
 account signs in again.
 

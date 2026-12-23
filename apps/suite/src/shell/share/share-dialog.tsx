@@ -354,11 +354,12 @@ function SharingContent({
   });
   const recipients = [
     ...contacts.people.filter(
-      (person) => !people.some((existing) => existing.webId === person.webId),
+      (person) => !people.some((existing) => addressOf(existing.webId) === addressOf(person.webId)),
     ),
     ...groups,
   ];
   const isGroup = (person: SharingPerson) => groupIds.has(addressOf(person.webId));
+  const groupsRoot = groupSession && new URL("groups/", groupSession.storageUrl).href;
   const onGroups = useCallback((choices: SharingPerson[], shared: SharingPerson[]) => {
     setGroups(choices);
     setSharedGroups(shared);
@@ -527,6 +528,15 @@ function SharingContent({
         setError(entry.error);
         return;
       }
+      // Groups are listed a moment after the dialog opens, or not at all when that fails.
+      if (
+        groupsRoot &&
+        addressOf(entry.person.webId).startsWith(groupsRoot) &&
+        !isGroup(entry.person)
+      ) {
+        setError("That is the address of one of your groups. Pick the group from the list.");
+        return;
+      }
       if (!selected.some((person) => person.webId === entry.person.webId))
         picked = [...selected, entry.person];
       setSelected(picked);
@@ -570,7 +580,8 @@ function SharingContent({
             // A timed-out or closed add stops before the next person.
             signal.throwIfAborted();
             // Adding a contact never changes an existing person's role implicitly.
-            if (current.current?.people.some((entry) => entry.webId === person.webId))
+            const address = addressOf(person.webId);
+            if (current.current?.people.some((entry) => addressOf(entry.webId) === address))
               throw new Error("Already shared");
             await adapter.setPerson(url, person.webId, newRole, {
               ...(expires ? { expires } : {}),
@@ -728,6 +739,13 @@ function SharingContent({
                 <Button
                   disabled={grantsDisabled || (!selected.length && !query.trim())}
                   onClick={() => void add()}
+                  // Focus stays in the box, or its list would close and move this button away
+                  // from the pointer before the click.
+                  onMouseDown={(event) => event.preventDefault()}
+                  // A held Enter is one press: the next one confirms an address just shown.
+                  onKeyDown={(event) => {
+                    if (event.repeat) event.preventDefault();
+                  }}
                 >
                   Add
                 </Button>
@@ -1081,8 +1099,9 @@ function InheritedFrom({
  */
 function accountAddress(webId: string): string {
   try {
-    const { host, pathname } = new URL(webId);
-    return host + pathname.replace(/(\/profile\/card|\/profile)?\/?$/, "");
+    const { host, pathname, search, hash } = new URL(webId);
+    const path = pathname.replace(/(\/profile\/card|\/profile)?\/?$/, "");
+    return host + path + search + (hash === "#me" ? "" : hash);
   } catch {
     return webId;
   }

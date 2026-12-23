@@ -46,6 +46,26 @@ test("Back asks while an edit is unsaved: staying keeps the text, leaving goes b
   expect(questions).toHaveLength(3);
 });
 
+test("two quick Backs answered with stay keep the address and the text", async ({ page }) => {
+  const { name, questions, answers, address } = await openItem(page);
+  await name.fill("Pax Meadow");
+  answers.push(false, false);
+  await page.evaluate(() => {
+    history.back();
+    history.back();
+  });
+  await expect.poll(() => questions.length).toBeGreaterThan(0);
+  await expect(page).toHaveURL(address);
+  await expect(name).toHaveValue("Pax Meadow");
+  // And it stays there: a late event does not move the address again.
+  await page.waitForTimeout(1_200);
+  expect(page.url()).toBe(address);
+  await name.fill("Pax Meadows");
+  answers.splice(0, answers.length, true);
+  await page.goBack();
+  await expect(list(page)).toBeVisible();
+});
+
 test("Back and Forward ask nothing while nothing is unsaved", async ({ page }) => {
   const { name, questions, address } = await openItem(page);
   await name.fill("Pax Meadow");

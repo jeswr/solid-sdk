@@ -273,6 +273,32 @@ it.each(["cold", "warm"])("switches to Bob before routing his %s notification", 
   await view.unmount();
 });
 
+it("asks before a tap for the account in use leaves unsaved work", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const release = warnBeforeLeaving();
+  const test = fixture();
+  const view = await mount(
+    h(AccountsContext, {
+      value: shell(bob),
+      children: h(PushLaunch, { runtime: test.runtime }),
+    }),
+  );
+  const tap = async (registrationId: string) => {
+    test.tap({ registrationId, route: "/chat/Ym9vaw" });
+    await act(() => window.dispatchEvent(new Event("focus")));
+  };
+  await tap("bob-registration");
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(navigation.push).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
+  await tap("bob-registration");
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(navigation.push).toHaveBeenCalledExactlyOnceWith("/chat/r/Ym9vaw");
+  release();
+  confirm.mockRestore();
+  await view.unmount();
+});
+
 it("asks once before a tap switches account, however often the accounts render meanwhile", async () => {
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   const release = warnBeforeLeaving();

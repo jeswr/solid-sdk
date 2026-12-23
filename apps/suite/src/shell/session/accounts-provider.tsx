@@ -469,7 +469,9 @@ export function AccountsProvider({
           remembered = accountsReducer(remembered, { type: "remove", id: account.id });
     }
     /** Signed out in another tab, or in one that closed before it finished: never listed here. */
-    const signedOut = [...signedOutAccounts()];
+    let signedOut = signedOutAccounts();
+    /** Those that another tab signed out while this one was open. */
+    const elsewhere = new Set<string>();
     const without = (value: AccountsState, gone: readonly SuiteAccount[]) =>
       gone.reduce((state, { id }) => accountsReducer(state, { type: "remove", id }), value);
     remembered = without(remembered, signedOut);
@@ -596,9 +598,18 @@ export function AccountsProvider({
       if (cancelled || sessions.current.has(id)) return;
       if (signedOut.some((item) => item.id === id)) {
         // Still being signed out: only if that fails is there a session left to let go of.
-        if (retiring.current.has(id)) barred.set(id, () => backend.discard?.(account));
-        else backend.discard?.(account);
-        return;
+        if (retiring.current.has(id)) {
+          barred.set(id, () => backend.discard?.(account));
+          return;
+        }
+        // Once the other tab's record is gone its sign-out is over, so this is a newer sign-in,
+        // made there. Letting go of it would end it in that tab too.
+        if (!elsewhere.has(id) || signedOutAccounts().some((item) => item.id === id)) {
+          backend.discard?.(account);
+          return;
+        }
+        elsewhere.delete(id);
+        signedOut = signedOut.filter((item) => item.id !== id);
       }
       if (retiring.current.has(id)) return;
       if (!opened) {
@@ -710,8 +721,9 @@ export function AccountsProvider({
         sessions.current.delete(id);
         unchecked.current.delete(id);
         owner?.signedOutElsewhere?.(account);
+        elsewhere.add(id);
       }
-      signedOut.push(...gone);
+      signedOut = [...signedOut, ...gone];
       if (opened) {
         publish(unlist(current.current, gone));
         for (const account of gone) purgeSignedOut(account);
