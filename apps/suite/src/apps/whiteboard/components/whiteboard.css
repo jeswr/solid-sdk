@@ -89,10 +89,11 @@
   gap: 8px;
   flex-wrap: wrap;
 }
-.wb-card h3 {
+.wb-card h2 {
   font-size: 16px;
   font-weight: 600;
-  margin-bottom: 4px;
+  letter-spacing: normal;
+  margin: 0 0 4px;
   overflow-wrap: anywhere;
 }
 .wb-card-actions {
@@ -127,7 +128,7 @@
   gap: 8px;
   flex-wrap: wrap;
 }
-.wb-editor-title h2 {
+.wb-editor-title h1 {
   font-size: 17px;
   font-weight: 600;
   overflow-wrap: anywhere;

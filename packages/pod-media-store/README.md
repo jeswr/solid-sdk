@@ -262,7 +262,8 @@ container and the saved page. A cold cursor for another path fails with `invalid
   (LWS) are both listed and resume correctly. Each member is checked and fails closed: unparseable descriptions
   are skipped and counted, an empty document counts as `pending`, sub-containers and non-shard children count as
   `foreign`, members outside the shard as `outOfScope`. A media URL a description gives is accepted only inside a
-  shard of the library. An offline pod fails the page rather than reading as empty.
+  shard of the library. An offline pod, or one that answers a description with 429, 502,
+  503 or 504, fails the page rather than hiding its items.
 - `get(descriptionUrl)`: the URL must be a direct child of a shard of the library.
 - `update(descriptionUrl, mutate, { signal? })`: conditional on the observed ETag, re-read and reapplied up to
   `updateAttempts` times. `mutate({ url, body, contentType })` returns the new serialised body (or `undefined` for
