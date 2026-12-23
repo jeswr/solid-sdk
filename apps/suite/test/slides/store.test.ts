@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import {
   type Deck,
   DeckConflictError,
@@ -848,5 +849,158 @@ describe("edit history", () => {
     expect(store.canUndoEdit(url)).toBe(false);
     expect(store.canRedoEdit(url)).toBe(false);
     store.dispose();
+  });
+});
+describe("presentations outside the collection", () => {
+  const url = "https://alice.example/slides/plan.ttl";
+  const theirs = (canWrite?: boolean, name = "Plan"): StoredDeck => ({
+    url,
+    etag: '"7"',
+    deck: newDeck(name, new Date(0)),
+    ...(canWrite === undefined ? {} : { canWrite }),
+  });
+  const names = (store: SlidesStore) => store.getSnapshot().decks.map((entry) => entry.deck.name);
+  const parked = (name = "Mine") =>
+    JSON.stringify({ drafts: [{ url, etag: '"6"', deck: newDeck(name) }] });
+  const refusal = (code: string) => Object.assign(new Error("no"), { code });
+
+  it("edits and saves one that can be changed, and ignores edits to one that can't", async () => {
+    const { store, repo } = setup();
+    store.adopt(theirs(true));
+    store.edit(url, newDeck("Together"));
+    await store.flush();
+    expect(repo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ url, etag: '"7"' }),
+      expect.objectContaining({ name: "Together" }),
+      false,
+    );
+    expect(store.canUndoEdit(url)).toBe(true);
+    // Its owner has since made it view only.
+    store.adopt(theirs(false));
+    store.edit(url, newDeck("Refused"));
+    expect(names(store)).toEqual(["Plan", "Original"]);
+    expect(store.undoEdit(url)).toBeUndefined();
+    store.remove(url);
+    expect(names(store)).toEqual(["Plan", "Original"]);
+    await store.dispose();
+    expect(repo.remove).not.toHaveBeenCalled();
+  });
+  it("keeps unsaved edits in place when the same presentation is opened again", async () => {
+    const { store } = setup([]);
+    store.adopt(theirs());
+    store.edit(url, newDeck("Typing"));
+    store.adopt(theirs(undefined, "Newer"));
+    expect(names(store)).toEqual(["Typing"]);
+    await store.dispose();
+  });
+  it("brings back edits left on this device only once the presentation is opened again", async () => {
+    const { store, repo, persist } = setup([]);
+    store.restore(parked());
+    await vi.advanceTimersByTimeAsync(2000);
+    // Until then its pod isn't asked for anything, and the edits stay on the device.
+    expect(repo.save).not.toHaveBeenCalled();
+    expect(names(store)).toEqual([]);
+    expect(JSON.parse(persist.mock.lastCall?.[0]).drafts).toHaveLength(1);
+    store.adopt(theirs(true));
+    expect(names(store)).toEqual(["Mine"]);
+    await vi.advanceTimersByTimeAsync(700);
+    // Saved against the version they were made to, so a change since is noticed.
+    expect(repo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ etag: '"6"', canWrite: true }),
+      expect.objectContaining({ name: "Mine" }),
+      false,
+    );
+    await store.dispose();
+    const silent = setup([]);
+    silent.store.restore(parked());
+    silent.store.adopt(theirs());
+    expect(silent.store.getSnapshot().decks[0]).not.toHaveProperty("canWrite");
+    await silent.store.dispose();
+  });
+  it("offers those edits as a copy when the presentation can now only be viewed", async () => {
+    const { store, repo } = setup([]);
+    expect(store.keepParked(url)).toBeUndefined();
+    store.restore(parked());
+    store.adopt(theirs(false));
+    expect(names(store)).toEqual(["Plan"]);
+    expect(store.parkedDraft(url)?.name).toBe("Mine");
+    const copy = store.keepParked(url) as string;
+    expect(copy.startsWith(container)).toBe(true);
+    expect(store.parkedDraft(url)).toBeUndefined();
+    await store.flush();
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ name: "Mine (your copy)" }));
+    await store.dispose();
+  });
+  it("says when a pod refuses a save, keeps the edits, and moves them to a copy when asked", async () => {
+    for (const code of ["unauthenticated", "forbidden"]) {
+      const { store, repo, report } = setup([]);
+      vi.mocked(repo.save).mockRejectedValue(refusal(code));
+      store.adopt(theirs());
+      expect(store.keepRefused(url)).toBeUndefined();
+      store.edit(url, newDeck("Mine"));
+      await store.flush();
+      await store.flush();
+      expect(store.getSnapshot()).toMatchObject({ refused: [url], pending: 1, error: true });
+      expect(names(store)).toEqual(["Mine"]);
+      expect(report).not.toHaveBeenCalled();
+      const copy = store.keepRefused(url) as string;
+      expect(store.getSnapshot().refused).toEqual([]);
+      expect(names(store)).toEqual(["Mine (your copy)"]);
+      await store.flush();
+      expect(store.resolveUrl(copy)).toBe(`${container}created.ttl`);
+      await store.dispose();
+    }
+  });
+  it("clears a refusal once a save goes through, or the presentation is opened again", async () => {
+    const { store, repo } = setup([]);
+    vi.mocked(repo.save).mockRejectedValueOnce(refusal("forbidden"));
+    store.adopt(theirs());
+    store.edit(url, newDeck("Mine"));
+    await store.flush();
+    await store.flush();
+    expect(store.getSnapshot()).toMatchObject({ refused: [], pending: 0, error: false });
+    await store.dispose();
+  });
+  it("lets a newer version replace a refusal, keeping the edits to choose from", async () => {
+    const { store, repo } = setup([]);
+    vi.mocked(repo.save)
+      .mockRejectedValueOnce(refusal("forbidden"))
+      .mockRejectedValueOnce(new DeckConflictError(newDeck("Mine"), theirs(true, "Newer")));
+    store.adopt(theirs());
+    store.edit(url, newDeck("Mine"));
+    await store.flush();
+    await store.flush();
+    expect(store.getSnapshot()).toMatchObject({
+      refused: [],
+      conflict: { local: { name: "Mine" } },
+    });
+    expect(names(store)).toEqual(["Newer"]);
+    await store.dispose();
+  });
+  it("still saves this account's own presentations when another pod is unreachable", async () => {
+    const { store, repo, report } = setup();
+    vi.mocked(repo.save).mockImplementation(async (current, deck) => {
+      if (current.url === url) throw new Error("offline");
+      return { ...current, deck };
+    });
+    store.adopt(theirs());
+    store.edit(url, newDeck("Theirs"));
+    store.edit(item().url, newDeck("Ours"));
+    await store.flush();
+    expect(repo.save).toHaveBeenCalledTimes(2);
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().pending).toBe(1);
+    await store.dispose();
+  });
+  it("restores a conflict about one, and refuses stored addresses that aren't web addresses", () => {
+    const { store, report } = setup([]);
+    store.restore(
+      JSON.stringify({
+        drafts: [{ url: "javascript:alert(1)", etag: '"1"', deck: newDeck("x") }],
+        conflicts: [{ url, local: newDeck("Mine"), remote: theirs() }],
+      }),
+    );
+    expect(store.getSnapshot().conflict).toMatchObject({ url, local: { name: "Mine" } });
+    expect(report).toHaveBeenCalledTimes(1);
   });
 });

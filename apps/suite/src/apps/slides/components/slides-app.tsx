@@ -1,20 +1,21 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { presenterChannel } from "../state/presentation";
 import { SlidesProvider } from "../state/slides-context";
 import { PresenterWindow } from "./presenter";
-import { SlideSessionContext } from "./slide-canvas";
+import { SlideSessionContext } from "./slide-picture";
 import { SlidesWorkspace } from "./slides-workspace";
 
 function Opening({ error = false, retry }: { error?: boolean; retry?: () => void }) {
   return (
-    <AppFrame app="slides" sidebar={<div />}>
-      <div className="sld-page">
+    <AppFrame app="slides" flush sidebar={null}>
+      <div className="sld-library">
         <AppHeading>Slides</AppHeading>
         {error ? (
           <ErrorState error="unreachable" actions={retry ? { retry } : {}}>
@@ -38,7 +39,9 @@ function Session() {
       session={state.session}
       fallback={(error, retry) => <Opening error={error} retry={retry} />}
     >
-      <SlidesWorkspace />
+      <Suspense>
+        <SlidesWorkspace />
+      </Suspense>
     </SlidesProvider>
   );
 }

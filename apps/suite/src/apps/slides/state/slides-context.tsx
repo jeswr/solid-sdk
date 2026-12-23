@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { DeckRepository } from "@jeswr/solid-slides";
 import { toast } from "@jeswr/suite-ui";
@@ -13,16 +14,20 @@ import {
 } from "react";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
 import type { PodSession } from "@/lib/session/pod-session";
-import { SlideSessionContext } from "../components/slide-canvas";
+import { SlideSessionContext } from "../components/slide-picture";
 import { seedSlides } from "../demo/sample";
 import { connectSlides } from "../lib/data/connect";
 import { createDraftStorage, type DraftStorage } from "./draft-storage";
 import { SlidesStore } from "./slides-store";
-export const SlidesContext = createContext<{
+
+interface Connection {
   store: SlidesStore;
   repository: DeckRepository;
   session: PodSession;
-} | null>(null);
+  /** Where this device lists the presentations opened from other people (`shared-decks.ts`). */
+  sharedKey: string;
+}
+export const SlidesContext = createContext<Connection | null>(null);
 export function useSlides() {
   const value = useContext(SlidesContext);
   if (!value) throw new Error("Slides needs its provider");
@@ -43,11 +48,7 @@ export function SlidesProvider({
   fallback: (error: boolean, retry: () => void) => ReactNode;
 }) {
   const [attempt, setAttempt] = useState(0);
-  const [connection, setConnection] = useState<{
-    store: SlidesStore;
-    repository: DeckRepository;
-    session: PodSession;
-  } | null>(null);
+  const [connection, setConnection] = useState<Connection | null>(null);
   const [error, setError] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is the explicit retry signal.
   useEffect(() => {
@@ -80,7 +81,8 @@ export function SlidesProvider({
         listing.broken,
       );
       for (const value of saved) store.restore(value);
-      setConnection({ store, repository, session });
+      // Named like a draft, so signing out clears it from this device too.
+      setConnection({ store, repository, session, sharedKey: `${key}:shared` });
     })().catch(() => {
       if (active) setError(true);
     });

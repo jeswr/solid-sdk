@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import { newDeck, newSlide } from "@jeswr/solid-slides";
 import { expect, it, vi } from "vitest";
@@ -8,7 +9,6 @@ import { deckFromSearch, deckHref } from "../../src/apps/slides/lib/deck-link";
 const loads = vi.hoisted(() => [] as string[]);
 vi.mock("../../src/shell/share/verified-wac-adapter", () => ({
   VerifiedWacSharingAdapter: class {
-    constructor(readonly session: unknown) {}
     async load(url: string) {
       loads.push(url);
       return { people: [], general: { mode: "restricted" }, canManage: true };
@@ -16,24 +16,51 @@ vi.mock("../../src/shell/share/verified-wac-adapter", () => ({
   },
 }));
 
-import { DeckSharingAdapter, deckDrawings, deckImages } from "../../src/apps/slides/lib/sharing";
+import {
+  DeckSharingAdapter,
+  deckDrawings,
+  deckImages,
+  isUploadedPicture,
+} from "../../src/apps/slides/lib/sharing";
 import { ShareError } from "../../src/shell/share/types";
 
 const deck = "https://pod.example/slides/one.ttl";
 const signal = new AbortController().signal;
 
+const session = { storageUrl: "https://pod.example/" } as never;
+const upload = "https://pod.example/slides/3f0c1f9e-8a0b-4c6d-9e2f-0123456789ab-plot.png";
+
 it("shares only the presentation file it was opened for", async () => {
-  const adapter = new DeckSharingAdapter({} as never, deck);
+  const adapter = new DeckSharingAdapter(session, deck, newDeck("d", new Date(0)));
   await expect(adapter.load(deck, signal)).resolves.toMatchObject({ canManage: true });
   for (const url of ["https://pod.example/slides/", "https://pod.example/slides/other.ttl"])
     await expect(adapter.load(url, signal)).rejects.toMatchObject({ code: "unsupported" });
   await expect(
-    new DeckSharingAdapter({} as never, "https://pod.example/slides/").load(
+    new DeckSharingAdapter(session, "https://pod.example/slides/", newDeck("d", new Date(0))).load(
       "https://pod.example/slides/",
       signal,
     ),
   ).rejects.toBeInstanceOf(ShareError);
-  expect(loads).toEqual([deck]);
+  expect(new Set(loads)).toEqual(new Set([deck]));
+});
+it("shares the pictures uploaded beside a presentation, and no other file it points at", () => {
+  // Someone who can edit the presentation could point a slide at anything in the pod.
+  const pointed = [
+    upload,
+    "https://pod.example/private/passport.png",
+    "https://pod.example/slides/other.ttl",
+    "https://pod.example/slides/3f0c1f9e-8a0b-4c6d-9e2f-0123456789ab-x/deep.png",
+    "https://elsewhere.example/a.png",
+  ];
+  const slides = pointed.map((image, position) => ({
+    ...newSlide(`${position}`),
+    position,
+    image,
+  }));
+  const adapter = new DeckSharingAdapter(session, deck, { ...newDeck("d", new Date(0)), slides });
+  expect(adapter.pictures).toEqual([upload]);
+  expect(isUploadedPicture(deck, upload)).toBe(true);
+  expect(isUploadedPicture(deck, upload.replace("/slides/", "/photos/"))).toBe(false);
 });
 it("lists each pod image a deck shows once, leaving out images held elsewhere", () => {
   const image = (id: string, url?: string) => ({ ...newSlide(id), ...(url ? { image: url } : {}) });

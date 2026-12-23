@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
-import { newDeck, newSlide } from "@jeswr/solid-slides";
+// AUTHORED-BY Claude Opus 5.6
+import { type Deck, newDeck, newSlide, type Slide } from "@jeswr/solid-slides";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
@@ -8,7 +9,11 @@ import { act, h, mount } from "../drive-ui-dom";
 
 const fixtures = vi.hoisted(() => ({
   props: undefined as Record<string, unknown> | undefined,
-  adapters: [] as unknown[][],
+  load: vi.fn(async (_url: string) => ({
+    people: [],
+    general: { mode: "restricted" },
+    canManage: true,
+  })),
   slides: {} as Record<string, unknown>,
 }));
 vi.mock("../../src/shell/share", () => ({
@@ -20,34 +25,35 @@ vi.mock("../../src/shell/share", () => ({
 }));
 vi.mock("../../src/shell/share/verified-wac-adapter", () => ({
   VerifiedWacSharingAdapter: class {
-    constructor(...args: unknown[]) {
-      fixtures.adapters.push(args);
-    }
+    load = fixtures.load;
+    setGeneralAccess = vi.fn();
   },
 }));
 vi.mock("../../src/apps/slides/state/slides-context", () => ({
   useSlides: () => fixtures.slides,
 }));
 
-import {
-  SHARE_DRAWINGS_NOTICE,
-  SHARE_IMAGES_NOTICE,
-  SHARE_OPEN_NOTICE,
-  ShareDeck,
-} from "../../src/apps/slides/components/share-deck";
+import { ShareDeck } from "../../src/apps/slides/components/share-deck";
 
 const url = "https://pod.example/slides/one.ttl";
-const session = { storageUrl: "https://pod.example/", webId: "https://pod.example/me" };
-
-it("shares the single deck file and says images are shared separately", async () => {
-  const image = "https://pod.example/slides/images/a.png";
+const upload = "https://pod.example/slides/3f0c1f9e-8a0b-4c6d-9e2f-0123456789ab-plot.png";
+const deckWith = (...patches: Partial<Slide>[]): Deck => ({
+  ...newDeck("Deck"),
+  slides: patches.map((patch, position) => ({ ...newSlide(`${position}`), position, ...patch })),
+});
+async function open(deck: Deck, onClose = vi.fn()) {
   fixtures.slides = {
-    session,
-    decks: [{ url, etag: '"1"', deck: { ...newDeck("Deck"), slides: [{ ...newSlide(), image }] } }],
+    session: { storageUrl: "https://pod.example/", webId: "https://pod.example/me" },
   };
-  const onClose = vi.fn();
-  const ui = await mount(h(ShareDeck, { url, title: "Deck", onClose }));
+  const ui = await mount(h(ShareDeck, { url, deck, onClose }));
   await act(async () => {});
+  const { notice } = fixtures.props as { notice?: ReactNode };
+  return { ui, notice: notice === undefined ? undefined : renderToStaticMarkup(notice) };
+}
+
+it("shares the presentation file under its name, with a link that opens it in Slides", async () => {
+  const onClose = vi.fn();
+  const { ui, notice } = await open(deckWith({}), onClose);
   expect(fixtures.props).toMatchObject({
     open: true,
     url,
@@ -56,11 +62,8 @@ it("shares the single deck file and says images are shared separately", async ()
     caps: { publicLinks: true },
     suiteHref: `https://suite.example/slides?deck=${encodeURIComponent(url)}`,
   });
-  expect(fixtures.adapters).toEqual([[session]]);
-  const notice = renderToStaticMarkup(fixtures.props?.notice as ReactNode);
-  expect(notice).toContain(SHARE_IMAGES_NOTICE.replace("can't", "can&#x27;t"));
-  expect(notice).toContain(`<li>${image}</li>`);
-  expect(notice).toContain(SHARE_OPEN_NOTICE.replaceAll("'", "&#x27;"));
+  expect(notice).toBeUndefined();
+  expect(fixtures.props).not.toHaveProperty("additionalAction");
   const change = fixtures.props?.onOpenChange as (open: boolean) => void;
   change(true);
   expect(onClose).not.toHaveBeenCalled();
@@ -68,32 +71,32 @@ it("shares the single deck file and says images are shared separately", async ()
   expect(onClose).toHaveBeenCalledTimes(1);
   await ui.unmount();
 });
-it("leaves out the image notice for a deck without pod images, or one no longer listed", async () => {
-  for (const decks of [[{ url, etag: '"1"', deck: newDeck("Deck") }], []]) {
-    fixtures.slides = { session, decks };
-    const ui = await mount(h(ShareDeck, { url, title: "Deck", onClose: vi.fn() }));
-    await act(async () => {});
-    const notice = renderToStaticMarkup(fixtures.props?.notice as ReactNode);
-    expect(notice).not.toContain("<ul");
-    expect(notice).not.toContain("Drawings are separate");
-    expect(notice).toContain("another person");
-    await ui.unmount();
-  }
+it("shares uploaded pictures along with it, and offers to bring later ones up to date", async () => {
+  const { ui, notice } = await open(deckWith({ image: upload }));
+  expect(notice).toContain("The picture uploaded to this presentation is shared with it.");
+  const action = fixtures.props?.additionalAction as { label: string; run: () => Promise<void> };
+  expect(action.label).toBe("Share pictures");
+  const adapter = fixtures.props?.adapter as { load: (u: string, s: AbortSignal) => Promise<void> };
+  await adapter.load(url, new AbortController().signal);
+  await action.run();
+  expect(fixtures.load.mock.calls.map(([asked]) => asked)).toContain(upload);
+  await ui.unmount();
+  const several = await open(deckWith({ image: upload }, { image: upload.replace("plot", "bed") }));
+  expect(several.notice).toContain("The 2 pictures uploaded to this presentation are shared");
+  await several.ui.unmount();
 });
-it("lists the deck's pod drawings so the owner knows to share them too (review M2)", async () => {
-  const drawing = "https://pod.example/whiteboard/board.ttl";
-  fixtures.slides = {
-    session,
-    decks: [
-      { url, etag: '"1"', deck: { ...newDeck("Deck"), slides: [{ ...newSlide(), drawing }] } },
-    ],
-  };
-  const ui = await mount(h(ShareDeck, { url, title: "Deck", onClose: vi.fn() }));
-  await act(async () => {});
-  const notice = renderToStaticMarkup(fixtures.props?.notice as ReactNode);
-  expect(notice).toContain(SHARE_DRAWINGS_NOTICE);
-  expect(notice).toContain('aria-label="Drawings to share separately"');
-  expect(notice).toContain(`<li>${drawing}</li>`);
-  expect(notice).not.toContain("Images to share separately");
+it("names the pictures and drawings kept elsewhere, which are not shared (review M2)", async () => {
+  const { ui, notice } = await open(
+    deckWith(
+      { image: "https://pod.example/photos/my%20plot.png" },
+      { drawing: "https://pod.example/whiteboard/board.ttl" },
+      { image: "https://elsewhere.example/x.png" },
+    ),
+  );
+  expect(notice).toContain("kept elsewhere in your pod");
+  expect(notice).toContain("<li>my plot.png</li>");
+  expect(notice).toContain("<li>board.ttl (drawing)</li>");
+  expect(notice).not.toContain("elsewhere.example");
+  expect(fixtures.props).not.toHaveProperty("additionalAction");
   await ui.unmount();
 });

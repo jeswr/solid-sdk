@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, h, mount } from "../drive-ui-dom";
@@ -33,7 +34,7 @@ vi.mock("../../src/apps/slides/components/slides-workspace", () => ({
 }));
 vi.mock("../../src/apps/slides/components/presenter", async () => {
   const { useContext } = await import("react");
-  const { SlideSessionContext } = await import("../../src/apps/slides/components/slide-canvas");
+  const { SlideSessionContext } = await import("../../src/apps/slides/components/slide-picture");
   return {
     PresenterWindow: ({ channelId }: { channelId: string }) => {
       fixtures.presenter(channelId, useContext(SlideSessionContext));
