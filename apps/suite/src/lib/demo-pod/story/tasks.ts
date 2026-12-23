@@ -270,6 +270,7 @@ export async function seedTasks(story: StoryContext): Promise<void> {
         time: "18:00",
       },
       { id: "library-books", title: "Take the library books back", due: addDays(dates.today, 1) },
+      { id: "umbrella", title: "Give Maya her umbrella back", due: addDays(dates.today, -1) },
       {
         id: "water-seedlings",
         title: "Water the seedlings",
