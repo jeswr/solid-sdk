@@ -99,9 +99,14 @@ const ATTRIBUTES: readonly (readonly [RegExp, Attribute])[] = [
 /** What to give someone for a birthday is not when it is. */
 const PRESENT = /\b(?:presents?|gifts?|buy|bought|getting|get|give)\b/u;
 
-function written({ kind, value }: PodFact, corpus: Corpus): string {
+function written({ kind, label, value }: PodFact, corpus: Corpus): string {
   const date = kind === "date" ? corpus.calendar.read(value) : undefined;
-  return date ? longDay(date.day, corpus.calendar.today) : clean(value, 200);
+  if (!date) return clean(value, 200);
+  const day = longDay(date.day, corpus.calendar.today);
+  // Nobody asks which weekday someone was born on.
+  return date.day.slice(0, 4) < "2000" || label.toLowerCase() === "birthday"
+    ? day.replace(/^\p{L}+ /u, "")
+    : day;
 }
 
 /** Labels that describe an item but are too common as words to be what a question asks for. */

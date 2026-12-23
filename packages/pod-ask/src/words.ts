@@ -27,6 +27,8 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   [/\bwe've\b/gu, "we have"],
   [/\bhaven't\b/gu, "have not"],
   [/\bhasn't\b/gu, "has not"],
+  [/\bwen\b/gu, "when"],
+  [/\bfood shop(?:s|ping)?\b/gu, "groceries"],
   [/\bdon't\b/gu, "do not"],
   [/\be-mail(s?)\b/gu, "email$1"],
   // One act under several names: a website, shop or map that opens to the public.

@@ -85,7 +85,7 @@ export const spending: Answerer = (context) => {
       full,
     );
   const price = /\bhow much (?:is|are|was|were) (?:my|our|the)\b/u.test(full);
-  if (!cost && !income && !spend && !price) return undefined;
+  if ((!cost && !income && !spend && !price) || /\bshould\b/u.test(full)) return undefined;
   // "What does Bob still need to pay?" is about his money, not the owner's.
   if (
     reading.mentions.some(({ said }) =>

@@ -51,6 +51,7 @@ export const excerpt: Answerer = ({ corpus, reading }) => {
     ? kind?.kinds
     : undefined;
   if (!terms.length) return undefined;
+  const counted = /\bhow (?:much|many)\b/u.test(reading.full);
   const ranked = corpus.entries
     .filter(
       (entry) =>
@@ -62,12 +63,15 @@ export const excerpt: Answerer = ({ corpus, reading }) => {
     .map((entry) => ({
       entry,
       coverage: corpus.relevance(entry, terms).coverage,
-      score: corpus.bm25(entry, terms),
+      // An amount is more likely to be in a table than in a sentence.
+      score: corpus.bm25(entry, terms) * (counted && entry.item.kind === "sheet" ? 1.6 : 1),
     }))
     // A question about Maya is not answered by a text that never names her.
     .filter(
       ({ entry, coverage }) =>
-        coverage >= ENOUGH && mentions.every(({ stems }) => corpus.relevance(entry, stems).all),
+        coverage >= ENOUGH &&
+        (entry.item.kind !== "contact" || !!entry.item.text) &&
+        mentions.every(({ stems }) => corpus.relevance(entry, stems).all),
     )
     .sort((a, b) => b.score * b.coverage ** 2 - a.score * a.coverage ** 2);
   const spoken = ranked.filter(({ entry }) => entry.item.text);

@@ -60,11 +60,17 @@ function subjectOf({ corpus, reading }: Context, drop: ReadonlySet<string>): str
 }
 
 /** Items with a time that match, best first. Those that fit equally well are ordered by time. */
-function dated(context: Context, terms: readonly string[], past: boolean): Hit[] {
+function dated(
+  context: Context,
+  terms: readonly string[],
+  past: boolean,
+  suits: (span: Span) => boolean = () => true,
+): Hit[] {
   const { corpus, reading } = context;
   const { period } = reading;
   const wanted = reading.kind?.kinds;
-  const towards = /\bto (?:the )?([a-z]+)/u.exec(reading.text)?.[1];
+  const place = /\bto (?:the )?([a-z]+)/u.exec(reading.text)?.[1];
+  const towards = reading.corrected.find(([from]) => from === place)?.[1] ?? place;
   const hits = having(corpus, terms).flatMap(({ entry, score }): Hit[] => {
     const { item } = entry;
     let span: Span | undefined;
@@ -91,7 +97,7 @@ function dated(context: Context, terms: readonly string[], past: boolean): Hit[]
       span = { start: entry.date, lastDay: entry.date.day };
       fit -= 0.35;
     }
-    if (!span) return [];
+    if (!span || !suits(span)) return [];
     if (wanted?.includes(item.kind)) fit += 0.3;
     // "The launch" is the thing that ends in that word, not a rehearsal for it.
     if (item.kind !== "task" && [...entry.title].at(-1) === terms.at(-1)) fit += 0.2;
@@ -131,6 +137,17 @@ function twins(first: Hit, hits: readonly Hit[]): Hit[] {
         ? [...first.entry.title].some((term) => other.entry.title.has(term))
         : true),
   );
+}
+
+/** The same thing kept in another app, found by its day and by what the two titles share. */
+function copiesOf({ entry, span }: Hit, context: Context): Hit[] {
+  return context.corpus.entries.flatMap((other) => {
+    if (other.item.kind === entry.item.kind || !["event", "booking"].includes(other.item.kind))
+      return [];
+    if ([...other.title].filter((term) => entry.title.has(term)).length < 2) return [];
+    const at = other.spans.find(({ start }) => start.day === span.start.day);
+    return at ? [{ entry: other, span: at, score: 0 }] : [];
+  });
 }
 
 function sentence({ entry, span }: Hit, context: Context): string {
@@ -188,13 +205,19 @@ export const when: Answerer = (context) => {
   const [first] = hits;
   if (!first) return undefined;
   const { item } = first.entry;
-  const same = twins(first, hits);
+  const twinned = twins(first, hits);
+  const same = [
+    ...twinned,
+    ...copiesOf(first, context).filter(
+      (copy) => !twinned.some(({ entry }) => entry === copy.entry),
+    ),
+  ];
   const understood = `${ending ? "The end" : "The time"} of ${quote(typed(reading, terms), 80)}${during(reading.period)}`;
   const { today } = corpus.calendar;
   if (ending && (first.span.end || first.span.lastDay !== first.span.start.day)) {
     const { end, lastDay } = first.span;
     const over = isOver(first.span, corpus);
-    const time = end?.time ? ` at ${end.time}` : "";
+    const time = end?.time ? (end.day > lastDay ? " at midnight" : ` at ${end.time}`) : "";
     const arrives = ["flight", "train"].includes(bookingType(item));
     const text = arrives
       ? `Your ${bookingType(item)}${fact(item, "to") ? ` to ${clean(fact(item, "to")?.value ?? "", 80)}` : ""} ${over ? "arrived" : "arrives"} ${onDay(end?.day ?? lastDay, today)}${time}.`
@@ -271,7 +294,12 @@ export const howLong: Answerer = (context) => {
   );
   const terms = subjectOf(context, drop);
   if (!terms.length) return undefined;
-  const [first] = dated(context, terms, since);
+  const back = since || (length && reading.past);
+  // "How many nights" and "how long are we" are about the stay, not the journey there.
+  const stays = /\bnights?\b|\bhow (?:long|many days) (?:are|am|were|was) (?:we|i)\b/u.test(full)
+    ? dated(context, terms, back, (span) => span.lastDay !== span.start.day)
+    : [];
+  const [first] = stays.length ? stays : dated(context, terms, back);
   if (!first) return undefined;
   const { entry, span } = first;
   const { today } = corpus.calendar;

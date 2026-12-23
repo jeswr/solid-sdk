@@ -90,9 +90,15 @@ export function read(question: string, corpus: Corpus): Reading {
       .find((typed) => words(fold(typed)).join("") === word) ?? word;
   const kindName = found?.word.term;
   if (found && kindName) said.push({ word: found.text, term: kindName });
-  for (const word of words(rest)) {
+  // "How many days" says what to count in, not what about.
+  const subject = rest.replace(/\bhow many (?:days|weeks|months|nights|hours|sleeps)\b/gu, " ");
+  // "Where did I plant the sunflowers?": a note may use another verb, so an unknown one is left out.
+  const verb = /\b(?:did|do|have|can|should) (?:i|we) ([a-z]+)\b/u.exec(subject)?.[1];
+  for (const word of words(subject)) {
     if (isStop(word)) continue;
     let term = stem(word);
+    if (word === verb && !corpus.knows(term) && words(subject).filter((w) => !isStop(w)).length > 1)
+      continue;
     // A possessive or plural name: "Carols" for "Carol's".
     if (names.has(term)) {
       said.push({ word: spelled(word), term });
@@ -101,9 +107,13 @@ export function read(question: string, corpus: Corpus): Reading {
     if (kindStems.has(term)) continue;
     const capital = new RegExp(`\\S\\s+${word}\\b`, "iu").exec(question)?.[0];
     const name = capital !== undefined && /\s\p{Lu}\S*$/u.test(capital);
-    if (!corpus.knows(term) && (word.length > 6 || (word.length > 4 && !name))) {
+    if (!corpus.knows(term) && word.length > 4) {
       const near = nearest(term, corpus);
-      if (near) {
+      // Someone else with a similar name is not a slip of the keyboard.
+      if (
+        near &&
+        !(name && corpus.people.some(({ tokens }) => tokens.some((t) => stem(t) === near)))
+      ) {
         corrected.push([word, near]);
         term = near;
       }
