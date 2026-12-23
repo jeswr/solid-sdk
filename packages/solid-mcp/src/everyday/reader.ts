@@ -17,6 +17,7 @@ import { POD_READ_TIMEOUT_MS, withPodDataAccess, withPodFetchLimits } from "../p
 import { type PodPort, podSearchLimits } from "../pod-port.js";
 import { SearchBudget, searchLimit } from "../search-budget.js";
 import { EverydayToolError } from "./error.js";
+import { quoted } from "./result.js";
 
 const SOLID = "http://www.w3.org/ns/solid/terms#";
 const PREFERENCES = "http://www.w3.org/ns/pim/space#preferencesFile";
@@ -24,6 +25,8 @@ const RDF_ACCEPT = "text/turtle, application/ld+json;q=0.9";
 /** A personal pod's everyday items; an operator's searchLimits.maxResources takes precedence. */
 const MAX_RESOURCES = 2000;
 const CONCURRENCY = 12;
+/** A longer address could not be passed back as an id, and would only fill the answer. */
+const MAX_URL = 2000;
 
 export interface AppDocument {
   /** The document's own URL after any redirect, which its subjects are named from. */
@@ -50,10 +53,17 @@ function documentUrl(url: string): string {
 const missing = (error: unknown) => [404, 410].includes(status(error) ?? 0);
 
 export class AppReader {
-  /** Reading stopped at the time or resource limit, so something may be left out. */
-  incomplete = false;
-  /** Documents that are there but could not be read. */
-  unreadable = 0;
+  /** Reading stopped at the time limit, or at the most items one call may read. */
+  private timedOut = false;
+  private full = false;
+  private remark: string | undefined;
+  /** When items carry dates, the most recently changed are read first. */
+  private newestFirst = false;
+  /** Items that are there but could not be read. */
+  private unreadable = 0;
+  /** Folders, calendars and lists that could not be read, so that nothing in them was seen. */
+  private readonly unopened = new Set<string>();
+  private readonly changed = new Map<string, string>();
   private reads = 0;
   private failure: unknown;
   private readonly output: PodOutput;
@@ -69,7 +79,7 @@ export class AppReader {
 
   /** Scope and exclusion filtering, without reading. */
   allowed(url: string): string | undefined {
-    const target = this.output.candidate(url);
+    const target = url.length <= MAX_URL ? this.output.candidate(url) : undefined;
     if (!target) return undefined;
     try {
       requireRegisteredReadAccess(target, this.withheld);
@@ -83,24 +93,58 @@ export class AppReader {
     return this.budget.active;
   }
 
+  /** Reading stopped early, so something may be left out. */
+  get incomplete(): boolean {
+    return this.timedOut || this.full || this.remark !== undefined;
+  }
+
+  /** Something is missing from the answer, for whatever reason. */
+  get partial(): boolean {
+    return this.incomplete || this.unreadable > 0 || this.unopened.size > 0;
+  }
+
+  /** The folders, calendars and lists that could not be read, in words; undefined when all were. */
+  get closed(): string | undefined {
+    const names = [...this.unopened].map(quoted);
+    if (!names.length) return undefined;
+    return names.length > 5
+      ? `${names.slice(0, 5).join(", ")} and ${names.length - 5} more`
+      : names.join(", ");
+  }
+
+  /** The answer was cut short outside this class: by the time, or as `remark` explains. */
+  stop(remark?: string): void {
+    if (this.budget.active && remark) this.remark = remark;
+    else this.timedOut = true;
+  }
+
   private async bounded<T>(operation: () => Promise<T>): Promise<T> {
     if (!this.budget.active) throw new ReadBudgetSpent();
     // A port that ignores the abort signal must not hold the call open.
     return Promise.race([operation(), this.expired]);
   }
 
-  /** Count what could not be read instead of failing the whole call. */
-  note(error: unknown): void {
-    if (error instanceof ReadBudgetSpent || this.budget.spent) this.incomplete = true;
-    else {
-      this.unreadable += 1;
-      this.failure ??= error;
+  /**
+   * Count what could not be read instead of failing the whole call. `place` is the address of a
+   * folder, calendar or list, without which everything in it goes unseen.
+   */
+  note(error: unknown, place?: string): void {
+    if (error instanceof ReadBudgetSpent || this.budget.spent) {
+      if (this.budget.full) this.full = true;
+      else this.timedOut = true;
+      return;
     }
+    if (place) this.unopened.add(itemId(this.pod, place));
+    else this.unreadable += 1;
+    this.failure ??= error;
   }
 
   /** When nothing at all could be read, an empty answer would be wrong: report why. */
-  requireSomeAccess(): void {
-    if (this.reads === 0 && this.failure !== undefined) throw this.failure;
+  requireSomeAccess(
+    otherwise = "The pod could not be read, so nothing is known about what is there. Do not say that there is nothing. Try again in a moment.",
+  ): void {
+    if (this.reads > 0 || this.failure === undefined) return;
+    throw isUnknown(this.failure) ? new EverydayToolError(otherwise) : this.failure;
   }
 
   /** A parsed RDF document, or undefined when it is missing or is another kind of file. */
@@ -136,40 +180,50 @@ export class AppReader {
     try {
       const entries = await this.bounded(() => this.output.candidates(target));
       this.reads += 1;
-      return entries
-        .filter(
-          (entry) =>
-            !entry.isContainer &&
-            isDirectChild(entry.url, target) &&
-            !/\.(?:acl|acr|meta)$/i.test(new URL(entry.url).pathname),
-        )
-        .map((entry) => entry.url);
+      const files = entries.filter(
+        (entry) =>
+          !entry.isContainer &&
+          isDirectChild(entry.url, target) &&
+          !/\.(?:acl|acr|meta)$/i.test(new URL(entry.url).pathname),
+      );
+      for (const { url, modified } of files) if (modified) this.changed.set(url, modified);
+      return files.map((entry) => entry.url);
     } catch (error) {
-      if (!missing(error)) this.note(error);
+      if (!missing(error)) this.note(error, target);
       return [];
     }
   }
 
-  /** Read many documents at once, keeping what `use` returns in the order given. */
+  /**
+   * Read many documents at once, keeping what `use` returns in the order given. Those changed
+   * most recently are read first, in case not all can be. Set `places` when each document stands
+   * for a calendar or list.
+   */
   async each<T>(
     urls: Iterable<string>,
     use: (document: AppDocument) => T | undefined,
+    { places = false } = {},
   ): Promise<T[]> {
     const queue = [...new Set(urls)];
+    const recent = (at: number) => this.changed.get(queue[at] as string) ?? "";
+    const order = queue
+      .map((_, at) => at)
+      .sort((a, b) => (recent(a) < recent(b) ? 1 : recent(a) > recent(b) ? -1 : a - b));
+    if (queue.length && queue.every((url) => this.changed.has(url))) this.newestFirst = true;
     const found = new Array<T | undefined>(queue.length);
     let next = 0;
     const worker = async () => {
       while (next < queue.length) {
-        const at = next++;
+        const at = order[next++] as number;
         if (!this.budget.active) {
-          this.incomplete = true;
+          this.timedOut = true;
           return;
         }
         try {
           const document = await this.document(queue[at] as string);
           if (document) found[at] = use(document);
         } catch (error) {
-          this.note(error);
+          this.note(error, places ? queue[at] : undefined);
         }
       }
     };
@@ -243,8 +297,17 @@ export class AppReader {
   /** The advice that goes with a partial answer. */
   hints(): string[] {
     return [
-      ...(this.incomplete
+      ...(this.timedOut
         ? ["Reading stopped at the time limit, so some items may be missing."]
+        : []),
+      ...(this.remark ? [this.remark] : []),
+      ...(this.full
+        ? [
+            `There are more items than one call can read (${this.budget.most}), so ${this.newestFirst ? "those changed longest ago are missing" : "some are missing"}.`,
+          ]
+        : []),
+      ...(this.closed
+        ? [`${this.closed} could not be read, so everything in it is missing from this answer.`]
         : []),
       ...(this.unreadable
         ? [
@@ -311,14 +374,19 @@ export async function withAppReader<T>(
     return await withPodFetchLimits(
       (fetcher) => budget.wrap(fetcher),
       async () => {
-        const places = await Promise.race([withheldPlaces(pod, source), expired]);
+        const places = await Promise.race([withheldPlaces(pod, source), expired]).catch((error) => {
+          // Discovery hides its reasons; running out of budget is one to give.
+          throw budget.spent ? new ReadBudgetSpent() : error;
+        });
         return operation(new AppReader(pod, budget, expired, places));
       },
     );
   } catch (error) {
     if (error instanceof ReadBudgetSpent || (budget.spent && isUnknown(error)))
       throw new EverydayToolError(
-        "The pod took too long to answer. Try again, or ask for a narrower range.",
+        budget.full
+          ? `The pod holds more items than one call can read (${budget.most}). Try something narrower.`
+          : "The pod took too long to answer. Try again, or ask for a narrower range.",
       );
     throw error;
   } finally {
@@ -337,6 +405,16 @@ function isUnknown(error: unknown): boolean {
 /** A short, stable name for an item: its path inside the pod. */
 export function itemId(pod: PodPort, url: string): string {
   return url.slice(pod.root.length);
+}
+
+/** The id of another item that a file names, when it is one that could be in this pod. */
+export function linkedId(pod: PodPort, iri: string): string | undefined {
+  try {
+    const url = podScopedUrlOrUndefined({ podRoot: pod.root }, iri);
+    return url && url.length <= MAX_URL ? itemId(pod, documentUrl(url)) || undefined : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Accept the id a tool returned, or the item's full address. */

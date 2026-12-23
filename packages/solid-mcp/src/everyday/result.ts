@@ -40,6 +40,13 @@ export function quoted(name: string): string {
   return `"${line(name, 80).replaceAll('"', "'")}"`;
 }
 
+/** Names shown in an answer, or in a sentence of ours: enough to choose from, never endless. */
+export const MOST_NAMES = 100;
+export function namesOf(names: readonly string[]): string {
+  const shown = names.slice(0, 15).map(quoted).join(", ");
+  return names.length > 15 ? `${shown} and ${names.length - 15} more` : shown;
+}
+
 /** The same data twice, as the protocol asks: for hosts that read structure, and for the rest. */
 export function jsonResult(data: Record<string, unknown>): CallToolResult {
   const text = JSON.stringify(data);

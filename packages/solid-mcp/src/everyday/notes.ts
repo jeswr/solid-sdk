@@ -143,13 +143,13 @@ export function noteTools(pod: PodPort, readOnly: boolean): PodTool[] {
                 ...describe(pod, note),
                 excerpt: note.text ? excerpt(note.text, wanted) : undefined,
               })),
-              truncated: more > 0 || reader.incomplete,
+              truncated: more > 0 || reader.partial,
               hint: hintOf(
                 more > 0 &&
                   `${more} more match. Add a word to narrow it, or raise limit (up to 50).`,
                 ...reader.hints(),
                 !found.length &&
-                  !reader.incomplete &&
+                  !reader.partial &&
                   (wanted.length > 1
                     ? "Nothing contains all of those words. Try fewer or different ones."
                     : "Nothing found."),
@@ -254,6 +254,7 @@ export function noteTools(pod: PodPort, readOnly: boolean): PodTool[] {
           for (const label of new Set(added)) keywords.add(DataFactory.literal(visible(label)));
           await createDocument(pod, url, dataset, {
             place: "the Notes app",
+            app: "Notes",
             listTool: "notes_search",
             allowShared,
           });

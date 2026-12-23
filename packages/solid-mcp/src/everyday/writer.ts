@@ -35,25 +35,49 @@ function unconfirmed(error: unknown, listTool: string): unknown {
       );
 }
 
+/** The place must be private to the owner, or shared with their consent. */
+async function requireAudience(
+  pod: PodPort,
+  url: string,
+  { place, allowShared }: { place: string; allowShared?: boolean | undefined },
+): Promise<"private" | "shared"> {
+  const before = await audience(pod, url);
+  if (before === "unverifiable")
+    throw new EverydayToolError(
+      `This pod could not confirm who can see ${place}, so nothing was saved. The person can check its sharing in their pod, or do this in the app.`,
+    );
+  if (before === "shared" && !allowShared)
+    throw new EverydayToolError(
+      `Other people can see ${place}, so nothing was saved. Ask the person whether that is fine; if it is, call again with allowShared: true.`,
+    );
+  return before;
+}
+
+/** A name that matched nothing may belong to a place that failed to open. */
+export function maybeUnreadable(what: string, closed: string, app: string): EverydayToolError {
+  return new EverydayToolError(
+    `${what} was not found, but could be among what could not be read: ${closed}. Try again; if it keeps happening, ask the person to look in the ${app} app.`,
+  );
+}
+
+/** For a place that is there but closed to us: never advise replacing what nobody could read. */
+export function unreadablePlace(what: string, app: string): EverydayToolError {
+  return new EverydayToolError(
+    `${what} could not be read, so nothing was saved. Try again; if it keeps happening, ask the person to open it in the ${app} app.`,
+  );
+}
+
 /**
  * Create a document that must not exist yet. `place` names where it goes in words, for example
- * `the list "Shopping"`. The place must be private to the owner, or shared with their consent.
+ * `the list "Shopping"`, and `app` the app that shows it.
  */
 export async function createDocument(
   pod: PodPort,
   url: string,
   dataset: Store,
-  options: { place: string; listTool: string; allowShared?: boolean | undefined },
+  options: { place: string; app: string; listTool: string; allowShared?: boolean | undefined },
 ): Promise<void> {
-  const before = await audience(pod, url);
-  if (before === "unverifiable")
-    throw new EverydayToolError(
-      `This pod could not confirm who can see ${options.place}, so nothing was saved. The person can check its sharing in their pod, or add this in the app.`,
-    );
-  if (before === "shared" && !options.allowShared)
-    throw new EverydayToolError(
-      `Other people can see ${options.place}, so nothing was saved. Ask the person whether that is fine; if it is, call again with allowShared: true.`,
-    );
+  const before = await requireAudience(pod, url, options);
   const output = new PodOutput(pod);
   let etag: string | undefined;
   try {
@@ -65,6 +89,8 @@ export async function createDocument(
     );
     etag = result.etag;
   } catch (error) {
+    if (conflicted(error) || (error instanceof Error && error.message === WRITE_ETAG_REQUIRED))
+      throw unreadablePlace(`${options.place.replace(/^t/, "T")} already exists but`, options.app);
     throw unconfirmed(error, options.listTool);
   }
   if (before === "shared") return;
@@ -92,12 +118,18 @@ const conflicted = (error: unknown) =>
 /**
  * Change an existing document: read it, apply `change`, and save only if nobody else saved in
  * between. After one conflict the change is applied afresh to the newer version; never a third
- * time, and never over a version that was not read.
+ * time, and never over a version that was not read. New words, which `change` reports as
+ * `newText`, need the same consent as a new item.
  */
-export async function updateDocument<T>(
+export async function updateDocument<T extends { newText: boolean }>(
   pod: PodPort,
   url: string,
-  options: { listTool: string; missing: string },
+  options: {
+    listTool: string;
+    missing: string;
+    place: string;
+    allowShared?: boolean | undefined;
+  },
   change: (document: AppDocument) => T,
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
@@ -105,6 +137,7 @@ export async function updateDocument<T>(
     if (!document) throw new EverydayToolError(options.missing);
     const result = change(document);
     if (!document.etag || !strongWriteEtag(document.etag)) throw new Error(WRITE_ETAG_REQUIRED);
+    const seenBy = result.newText ? await requireAudience(pod, document.url, options) : undefined;
     try {
       await new PodOutput(pod).write(
         document.url,
@@ -112,13 +145,19 @@ export async function updateDocument<T>(
         "text/turtle",
         { ifMatch: document.etag },
       );
-      return result;
     } catch (error) {
       if (!conflicted(error)) throw unconfirmed(error, options.listTool);
       if (attempt > 0)
         throw new EverydayToolError(
           "Someone else kept changing this at the same time, so nothing was saved. Try again in a moment.",
         );
+      continue;
     }
+    // Sharing may have changed in between. Unlike a new item, this one can't be taken back.
+    if (seenBy === "private" && (await audience(pod, document.url)) !== "private")
+      throw new EverydayToolError(
+        `The change was saved in ${options.place}, but the pod could not confirm that it is private. Tell the person to check its sharing.`,
+      );
+    return result;
   }
 }
