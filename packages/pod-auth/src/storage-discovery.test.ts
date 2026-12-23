@@ -130,12 +130,22 @@ test("a claimed, self-identifying container holding the document directly is the
   expect(boundary.discovery()).toEqual({ source: "storage-description", root });
 });
 
-test("a CSS 7.2 pod-location profile whose private pod root is claimed past the profile container learns nothing", async () => {
-  // Indistinguishable from a claimed broader server storage past a private pod root (N1).
-  const { boundary, requests } = await learn(css);
-  expect(boundary.storages()).toEqual([]);
-  expect(boundary.discovery()).toEqual({ source: "none", reason: "no-storage-declared" });
-  // Profile GET, description GET, then every ancestor up to the claimed root; nothing else.
+const typedRoot = () =>
+  new Response(null, {
+    headers: { link: `${STORAGE_TYPE}, <${description}>; rel="${DESCRIPTION_REL}"` },
+  });
+
+test.each([
+  ["public, as CSS 7.2 file.json makes it", typedRoot],
+  ["private", unauthorized],
+])("a new pod whose root is %s is learned past its private profile folder", async (_name, answer) => {
+  const { boundary, requests } = await learn((request) =>
+    request.url === root ? answer() : css(request),
+  );
+  expect(boundary.discovery()).toEqual({ source: "storage-description", root });
+  expect(boundary.storages()).toEqual([root]);
+  expect(boundary.allows("https://pod.example/bob/x")).toBe(false);
+  expect(boundary.allows("https://pod.example/")).toBe(false);
   expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual([
     `GET ${document}`,
     `GET ${description}`,
@@ -145,14 +155,57 @@ test("a CSS 7.2 pod-location profile whose private pod root is claimed past the 
   expectAnonymous(requests);
 });
 
-test("a public claimed root past the private profile container is refused", async () => {
-  const { boundary } = await learn((request) =>
-    request.url === root
-      ? new Response(null, {
-          headers: { link: `${STORAGE_TYPE}, <${description}>; rel="${DESCRIPTION_REL}"` },
-        })
-      : css(request),
-  );
+test.each([
+  typedRoot,
+  unauthorized,
+])("a claimed root past a private folder is refused unless it holds the document at profile/card", async (answer) => {
+  // `/alice/` could be a server storage here, and `/alice/bob/` a private pod inside it.
+  for (const path of ["bob/card", "bob/profile/card", "people/card", "profile/me"]) {
+    const card = `${root}${path}`;
+    const s = server((request) => {
+      if (request.url === card)
+        return turtle([], { link: `<${description}>; rel="${DESCRIPTION_REL}"` });
+      // A readable `/alice/bob/` is passed, so the walk reaches the claimed root above it.
+      if (request.url === `${root}bob/` && path === "bob/profile/card")
+        return new Response(null, { status: 200 });
+      return request.url === root ? answer() : css(request);
+    });
+    const boundary = createBoundary({}, { fetch: s.fetch });
+    await boundary.learn(`${card}#me`, new AbortController().signal);
+    expect(boundary.discovery()).toEqual({ source: "none", reason: "no-storage-declared" });
+  }
+});
+
+test("a claimed origin root is refused even with the document at profile/card", async () => {
+  const card = "https://pod.example/profile/card";
+  const described = "https://pod.example/.well-known/solid";
+  for (const answer of [typedRoot, unauthorized]) {
+    const s = server((request) => {
+      if (request.url === card)
+        return turtle([], { link: `<${described}>; rel="${DESCRIPTION_REL}"` });
+      if (request.url === described) return describesStorages("../");
+      if (request.url === "https://pod.example/")
+        return answer === unauthorized
+          ? answer()
+          : new Response(null, { headers: { link: STORAGE_TYPE } });
+      return request.url === "https://pod.example/profile/" ? unauthorized() : undefined;
+    });
+    const boundary = createBoundary({}, { fetch: s.fetch });
+    await boundary.learn(`${card}#me`, new AbortController().signal);
+    expect(boundary.discovery()).toEqual({ source: "none", reason: "no-storage-declared" });
+  }
+});
+
+test.each([
+  ["served from outside it", "https://pod.example/.well-known/solid", [root]],
+  ["that also claims the server root", description, [root, "https://pod.example/"]],
+])("a conventional pod root is refused on a description %s", async (_name, described, storages) => {
+  const { boundary } = await learn((request) => {
+    if (request.url === document) return profile(`<${described}>; rel="${DESCRIPTION_REL}"`);
+    if (request.url === described) return describesStorages(...storages);
+    return css(request);
+  });
+  expect(boundary.storages()).toEqual([]);
   expect(boundary.discovery()).toEqual({ source: "none", reason: "no-storage-declared" });
 });
 

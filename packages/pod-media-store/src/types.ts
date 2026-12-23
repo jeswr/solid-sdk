@@ -315,7 +315,11 @@ export interface MediaStore<T, I> {
   readonly library: string | null;
   /** True only for a URL strictly inside the library container tree. */
   isInsideLibrary(url: string): boolean;
-  /** Probe whether the library (or, before it exists, the storage root) is readable by others. */
+  /**
+   * Probe whether the library is readable by others. Before one is known it asks what a container
+   * made in the storage root would inherit; `ensureLibrary` may still adopt an existing folder
+   * with rules of its own, so show the `exposure` it returns rather than this one.
+   */
   checkExposure(signal?: AbortSignal): Promise<Result<ExposureState>>;
   /**
    * Find the library through the Type Index, or create it and register it in the private index,
