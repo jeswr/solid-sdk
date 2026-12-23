@@ -237,11 +237,14 @@ describe("command palette sources", () => {
       "New task",
       "Upload file",
       "New folder",
+      "New transaction",
     ]);
     actions[0]?.run();
     expect(navigate).toHaveBeenCalledWith("/docs/new");
     actions[3]?.run();
     expect(navigate).toHaveBeenCalledWith("/drive/my?create=folder");
+    actions[4]?.run();
+    expect(navigate).toHaveBeenCalledWith("/money/transactions?create=transaction");
   });
   it("attaches create links to the matching launcher app only", () => {
     const navigate = vi.fn();

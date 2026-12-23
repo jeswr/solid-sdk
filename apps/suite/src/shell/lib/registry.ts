@@ -87,6 +87,12 @@ export const createLinks: readonly CreateLink[] = [
     href: `/drive/my?${CREATE_PARAM}=folder`,
     app: "drive",
   },
+  {
+    id: "money.new",
+    label: "New transaction",
+    href: `/money/transactions?${CREATE_PARAM}=transaction`,
+    app: "money",
+  },
 ];
 
 /** The same address without its create request, so a reload or Back doesn't create again. */
