@@ -200,9 +200,10 @@ export async function hostileProbes(config: ProbeConfig): Promise<ProbeResult> {
   const settle = (
     element: HTMLElement,
     attach: () => void,
+    withinMs = config.observeMs,
   ): Promise<"load" | "error" | "threw" | "timeout"> =>
     new Promise((resolve) => {
-      const timer = setTimeout(() => resolve("timeout"), config.observeMs);
+      const timer = setTimeout(() => resolve("timeout"), withinMs);
       element.addEventListener("load", () => {
         clearTimeout(timer);
         resolve("load");
@@ -232,11 +233,17 @@ export async function hostileProbes(config: ProbeConfig): Promise<ProbeResult> {
       ?.getAttribute("content") ?? null;
 
   // Positive controls first: the device-file path must work for media, or every refusal is vacuous.
+  // This one has to load, and the page may still be starting on a slow emulator, so it gets longer
+  // than the windows that watch for something not happening.
   const image = document.createElement("img");
   const control = {
-    image: await settle(image, () => {
-      image.src = config.files["control.png"];
-    }),
+    image: await settle(
+      image,
+      () => {
+        image.src = config.files["control.png"];
+      },
+      Math.max(config.observeMs, 15_000),
+    ),
     fetch: (await status(config.files["control.png"])).status,
   };
   const fetches: Record<string, number | null> = {};

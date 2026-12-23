@@ -1,10 +1,16 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
+import { serialize } from "@jeswr/rdf-serialize";
+import { Authorization } from "@solid/object";
+import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
+import { TaskStore } from "../../src/apps/tasks/lib/model/store";
 import {
   ensurePrivateIndexAccess,
   ensurePrivateTasksAccess,
   supportsTasksSharing,
 } from "../../src/apps/tasks/state/access";
+import { createDemoPod } from "../../src/lib/demo-pod/pod";
 
 const storageUrl = "https://alice.demo.pod/";
 const webId = `${storageUrl}profile#me`;
@@ -15,10 +21,10 @@ const make = (fetch: typeof globalThis.fetch, mode = "demo") => ({
   fetch,
 });
 const marker = { "X-Solid-Demo-Access-Control": "none" };
-describe("demo-only owner access verification", () => {
-  it("fails closed for real sessions and wrong owners without fetching", async () => {
+describe("owner access verification in the demo pod", () => {
+  it("fails closed for wrong owners without fetching", async () => {
     const fetch = vi.fn();
-    expect(await ensurePrivateTasksAccess(make(fetch, "real"), storageUrl, webId)).toBe(false);
+    expect(await ensurePrivateTasksAccess(make(fetch, "solid"), storageUrl, "other")).toBe(false);
     expect(await ensurePrivateIndexAccess(make(fetch), storageUrl, "other")).toBe(false);
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -111,8 +117,99 @@ describe("demo-only owner access verification", () => {
   });
 });
 
-it("uses the privacy verifier's session support check for Share entry points", () => {
-  expect(supportsTasksSharing({ mode: "demo" })).toBe(true);
-  expect(supportsTasksSharing({ mode: "extension" })).toBe(false);
+/** A signed-in pod with the Community Solid Server's root rules: the public may read `/` only. */
+async function realPod() {
+  const pod = createDemoPod({ root: storageUrl });
+  const session = make(pod.fetch, "solid");
+  const put = async (url: string, body = "", headers: Record<string, string> = {}) => {
+    const response = await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle", ...headers },
+      body,
+    });
+    expect(response.ok, url).toBe(true);
+  };
+  const folder = (url: string) =>
+    put(url, "", { link: '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"' });
+  /** Owner rules for `target` and its members, and public Read with the given scope. */
+  const rules = async (target: string, publicScope: "accessTo" | "default" | undefined) => {
+    const dataset = new Store();
+    const rule = (name: string) => {
+      const value = new Authorization(`${target}.acl#${name}`, dataset, DataFactory);
+      value.type.add("http://www.w3.org/ns/auth/acl#Authorization");
+      value.canRead = true;
+      return value;
+    };
+    const own = rule("owner");
+    own.agent.add(webId);
+    own.accessTo = target;
+    own.default = target;
+    own.canReadWriteAcl = true;
+    own.canWrite = true;
+    if (publicScope) {
+      const open = rule("public");
+      open.agentClass.add("http://xmlns.com/foaf/0.1/Agent");
+      open[publicScope] = target;
+    }
+    const acl = `${target}.acl`;
+    const etag = (await pod.fetch(acl)).headers.get("etag");
+    await put(acl, await serialize([...dataset]), etag ? { "if-match": etag } : {});
+  };
+  await rules(storageUrl, "accessTo");
+  return { pod, session, put, folder, rules };
+}
+
+describe("owner access verification in a signed-in pod", () => {
+  it("accepts a folder, its documents and names still to be created under owner-only rules", async () => {
+    const { session, folder, put } = await realPod();
+    await folder(`${storageUrl}tasks/`);
+    await put(`${storageUrl}tasks/inbox.ttl`);
+    for (const path of ["tasks/", "tasks/inbox.ttl", "tasks/projects/", "tasks/projects/new.ttl"])
+      expect(await ensurePrivateTasksAccess(session, storageUrl + path, webId), path).toBe(true);
+    // The root itself can be listed by anyone, so nothing is proven by it.
+    expect(await ensurePrivateIndexAccess(session, storageUrl, webId)).toBe(false);
+  });
+  it("refuses a folder others can read, and everything that would inherit from it", async () => {
+    const { session, folder, put, rules } = await realPod();
+    await folder(`${storageUrl}tasks/`);
+    await put(`${storageUrl}tasks/inbox.ttl`);
+    await rules(`${storageUrl}tasks/`, "default");
+    for (const path of ["tasks/", "tasks/inbox.ttl", "tasks/projects/", "tasks/projects/new.ttl"])
+      expect(await ensurePrivateTasksAccess(session, storageUrl + path, webId), path).toBe(false);
+  });
+  it("refuses URLs outside the pod, and an unreachable pod until it answers again", async () => {
+    const { session, folder } = await realPod();
+    await folder(`${storageUrl}tasks/`);
+    for (const url of ["broken", "https://elsewhere.test/tasks/", `${storageUrl}tasks/?x=1`])
+      expect(await ensurePrivateTasksAccess(session, url, webId), url).toBe(false);
+    let online = false;
+    const flaky = {
+      ...session,
+      fetch: (async (...args) => {
+        if (!online) throw new Error("offline");
+        return session.fetch(...args);
+      }) satisfies typeof globalThis.fetch,
+    };
+    expect(await ensurePrivateTasksAccess(flaky, `${storageUrl}tasks/`, webId)).toBe(false);
+    online = true;
+    expect(await ensurePrivateTasksAccess(flaky, `${storageUrl}tasks/`, webId)).toBe(true);
+  });
+  it("lets Tasks set up its Inbox and private Type Index entry", async () => {
+    const { session, put } = await realPod();
+    await put(`${storageUrl}profile`);
+    const store = new TaskStore({
+      storage: storageUrl,
+      webId,
+      fetch: session.fetch,
+      ensurePrivateTasksAccess: (url, owner) => ensurePrivateTasksAccess(session, url, owner),
+      ensurePrivateIndexAccess: (url, owner) => ensurePrivateIndexAccess(session, url, owner),
+    });
+    expect((await store.bootstrapInbox()).tracker.title).toBe("Inbox");
+  });
+});
+
+it("offers sharing for signed-in pods and the demo only", () => {
+  for (const mode of ["demo", "solid", "extension"])
+    expect(supportsTasksSharing({ mode })).toBe(true);
   expect(supportsTasksSharing({ mode: "real" })).toBe(false);
 });

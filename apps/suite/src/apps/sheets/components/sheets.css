@@ -190,6 +190,8 @@
 .sht-univer {
   position: absolute;
   inset: 0;
+  /* The engine's own layers stay below the covers that say it is loading. */
+  isolation: isolate;
   overflow: hidden;
 }
 .sht-grid-loading {
@@ -199,6 +201,21 @@
   display: grid;
   place-content: center;
   background: var(--surface);
+}
+.sht-grid-preparing {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-content: center;
+  /* The cells stay readable; the words appear only if this takes a moment. */
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  animation: sht-preparing 200ms 400ms both;
+}
+@keyframes sht-preparing {
+  from {
+    opacity: 0;
+  }
 }
 .sht-import-options {
   display: grid;

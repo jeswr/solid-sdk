@@ -1,0 +1,333 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix environment: <https://jeswr.org/ns/profiles/environment#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/environment> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/environment/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Indoor air readings"@en ;
+    dcterms:description "Readings from air quality monitors and air purifiers at home or at work: what was measured, in which room, by which sensor, when, and in what unit. The terms come from the SOSA sensor vocabulary, the QUDT units vocabulary, schema.org, RDF Schema and the Solid Indoor Environment vocabulary. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data. The package that uses it also checks that the unit fits what was measured."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Indoor air readings. Version 0.1.0. https://jeswr.org/ns/profiles/environment" ;
+    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-23"^^xsd:date ;
+    vann:preferredNamespacePrefix "environment" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/environment#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+<http://qudt.org/schema/qudt/QuantityValue> a owl:Class ;
+    rdfs:label "Quantity value"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty <http://qudt.org/schema/qudt/unit> ;
+            owl:allValuesFrom [ a owl:Class ;
+                    owl:intersectionOf (
+                            skos:Concept
+                            [ a owl:Restriction ;
+                                owl:onProperty skos:inScheme ;
+                                owl:hasValue environment:UnitList ]
+                        ) ] ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://qudt.org/schema/qudt/numericValue> ;
+            owl:allValuesFrom xsd:decimal ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://qudt.org/schema/qudt/numericValue> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://qudt.org/schema/qudt/unit> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+
+skos:Concept a owl:Class .
+
+skos:ConceptScheme a owl:Class .
+
+<http://www.w3.org/ns/sosa/FeatureOfInterest> a owl:Class ;
+    rdfs:label "Feature of interest"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty rdfs:label ;
+            owl:allValuesFrom environment:LabelRange ] ,
+        [ a owl:Restriction ;
+            owl:onProperty rdfs:label ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+
+<http://www.w3.org/ns/sosa/Observation> a owl:Class ;
+    rdfs:label "Observation"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/sosa/observedProperty> ;
+            owl:allValuesFrom [ a owl:Class ;
+                    owl:intersectionOf (
+                            skos:Concept
+                            [ a owl:Restriction ;
+                                owl:onProperty skos:inScheme ;
+                                owl:hasValue environment:ObservedPropertyList ]
+                        ) ] ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/sosa/hasResult> ;
+            owl:allValuesFrom <http://qudt.org/schema/qudt/QuantityValue> ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/sosa/resultTime> ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/sosa/hasFeatureOfInterest> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/sosa/madeBySensor> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/sosa/hasFeatureOfInterest> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/sosa/hasResult> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/sosa/madeBySensor> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/sosa/observedProperty> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/sosa/resultTime> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+
+<http://www.w3.org/ns/sosa/Platform> a owl:Class ;
+    rdfs:label "Platform"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty rdfs:label ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty rdfs:label ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+<http://www.w3.org/ns/sosa/Sensor> a owl:Class ;
+    rdfs:label "Sensor"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:manufacturer ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:model ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/sosa/isHostedBy> ;
+            owl:allValuesFrom <http://www.w3.org/ns/sosa/Platform> ] ,
+        [ a owl:Restriction ;
+            owl:onProperty rdfs:label ;
+            owl:allValuesFrom environment:LabelRange ] ,
+        [ a owl:Restriction ;
+            owl:onProperty rdfs:label ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/sosa/isHostedBy> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:manufacturer ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:model ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+#################################################################
+### Object properties
+#################################################################
+
+<http://qudt.org/schema/qudt/unit> a owl:ObjectProperty ;
+    rdfs:label "unit"@en .
+
+skos:broader a owl:ObjectProperty .
+
+skos:inScheme a owl:ObjectProperty .
+
+skos:topConceptOf a owl:ObjectProperty .
+
+<http://www.w3.org/ns/sosa/hasFeatureOfInterest> a owl:ObjectProperty ;
+    rdfs:label "has feature of interest"@en .
+
+<http://www.w3.org/ns/sosa/hasResult> a owl:ObjectProperty ;
+    rdfs:label "has result"@en .
+
+<http://www.w3.org/ns/sosa/isHostedBy> a owl:ObjectProperty ;
+    rdfs:label "is hosted by"@en .
+
+<http://www.w3.org/ns/sosa/madeBySensor> a owl:ObjectProperty ;
+    rdfs:label "made by sensor"@en .
+
+<http://www.w3.org/ns/sosa/observedProperty> a owl:ObjectProperty ;
+    rdfs:label "observed property"@en .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+<http://qudt.org/schema/qudt/numericValue> a owl:DatatypeProperty ;
+    rdfs:label "numeric value"@en .
+
+skos:notation a owl:DatatypeProperty .
+
+<http://www.w3.org/ns/sosa/resultTime> a owl:DatatypeProperty ;
+    rdfs:label "result time"@en .
+
+schema:manufacturer a owl:DatatypeProperty ;
+    rdfs:label "manufacturer"@en .
+
+schema:model a owl:DatatypeProperty ;
+    rdfs:label "model"@en .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:created a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:modified a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+skos:prefLabel a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+environment:LabelRange a rdfs:Datatype ;
+    rdfs:label "non-blank name"@en ;
+    skos:definition "A name with at least one visible character."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:string ;
+            owl:withRestrictions (
+                    [ xsd:minLength "1"^^xsd:nonNegativeInteger ]
+                    [ xsd:pattern "[\\s\\S]*\\S[\\s\\S]*" ]
+                ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/environment> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "indoor-air-readings#1" .
+
+#################################################################
+### Individuals
+#################################################################
+
+<http://qudt.org/vocab/unit/DEG_C> a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "degrees Celsius"@en ;
+    skos:definition "Temperature on the Celsius scale."@en ;
+    skos:inScheme environment:UnitList ;
+    skos:topConceptOf environment:UnitList .
+
+<http://qudt.org/vocab/unit/MicroGM-PER-M3> a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "micrograms per cubic metre"@en ;
+    skos:definition "The mass of a substance, in micrograms, in each cubic metre of air."@en ;
+    skos:inScheme environment:UnitList ;
+    skos:topConceptOf environment:UnitList .
+
+<http://qudt.org/vocab/unit/PERCENT> a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "percent"@en ;
+    skos:definition "Parts in every hundred."@en ;
+    skos:inScheme environment:UnitList ;
+    skos:topConceptOf environment:UnitList .
+
+<http://qudt.org/vocab/unit/PPM> a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "parts per million"@en ;
+    skos:definition "The number of parts of a substance in every million parts of air."@en ;
+    skos:inScheme environment:UnitList ;
+    skos:topConceptOf environment:UnitList .
+
+<http://qudt.org/vocab/unit/UNITLESS> a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "no unit"@en ;
+    skos:definition "A plain number, such as an index or a fan setting."@en ;
+    skos:inScheme environment:UnitList ;
+    skos:topConceptOf environment:UnitList .
+
+environment:ObservedPropertyList a owl:NamedIndividual , skos:ConceptScheme ;
+    skos:prefLabel "what can be measured"@en ;
+    skos:definition "The kinds of reading an air monitor or air purifier gives."@en ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/environment> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "indoor-air-readings#1" .
+
+environment:UnitList a owl:NamedIndividual , skos:ConceptScheme ;
+    skos:prefLabel "units of air readings"@en ;
+    skos:definition "The units a reading is given in."@en ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/environment> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "indoor-air-readings#1" .
+
+<https://jeswr.org/ns/sectors/environment#AirQualityIndex> a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "air quality index"@en ;
+    skos:definition "The device’s own index of air quality. Values from different devices may not be comparable."@en ;
+    skos:inScheme environment:ObservedPropertyList ;
+    skos:topConceptOf environment:ObservedPropertyList .
+
+<https://jeswr.org/ns/sectors/environment#AirTemperature> a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "air temperature"@en ;
+    skos:definition "The temperature of the air."@en ;
+    skos:inScheme environment:ObservedPropertyList ;
+    skos:topConceptOf environment:ObservedPropertyList .
+
+<https://jeswr.org/ns/sectors/environment#CO2Concentration> a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "carbon dioxide level"@en ;
+    skos:definition "How much of the air is carbon dioxide, in parts per million."@en ;
+    skos:inScheme environment:ObservedPropertyList ;
+    skos:topConceptOf environment:ObservedPropertyList .
+
+<https://jeswr.org/ns/sectors/environment#FanSpeedLevel> a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "fan speed setting"@en ;
+    skos:definition "The number of the purifier’s fan speed setting. It is not how fast the fan turns."@en ;
+    skos:inScheme environment:ObservedPropertyList ;
+    skos:topConceptOf environment:ObservedPropertyList .
+
+<https://jeswr.org/ns/sectors/environment#FilterLifeRemaining> a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "filter life left"@en ;
+    skos:definition "The device’s estimate of how much of the filter’s life is left, as a percentage."@en ;
+    skos:inScheme environment:ObservedPropertyList ;
+    skos:topConceptOf environment:ObservedPropertyList .
+
+<https://jeswr.org/ns/sectors/environment#PM10MassConcentration> a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "particles (PM10)"@en ;
+    skos:definition "The mass of airborne particles at most 10 micrometres across, for each cubic metre of air."@en ;
+    skos:inScheme environment:ObservedPropertyList ;
+    skos:topConceptOf environment:ObservedPropertyList .
+
+<https://jeswr.org/ns/sectors/environment#PM2_5MassConcentration> a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "fine particles (PM2.5)"@en ;
+    skos:definition "The mass of airborne particles at most 2.5 micrometres across, for each cubic metre of air."@en ;
+    skos:inScheme environment:ObservedPropertyList ;
+    skos:topConceptOf environment:ObservedPropertyList .
+
+<https://jeswr.org/ns/sectors/environment#RelativeHumidity> a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "relative humidity"@en ;
+    skos:definition "The relative humidity of the air, as a percentage."@en ;
+    skos:inScheme environment:ObservedPropertyList ;
+    skos:topConceptOf environment:ObservedPropertyList .
+
+<https://jeswr.org/ns/sectors/environment#VOCIndex> a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "volatile organic compounds index"@en ;
+    skos:definition "The device’s own index of volatile organic compounds in the air. Each device has its own scale."@en ;
+    skos:inScheme environment:ObservedPropertyList ;
+    skos:topConceptOf environment:ObservedPropertyList .

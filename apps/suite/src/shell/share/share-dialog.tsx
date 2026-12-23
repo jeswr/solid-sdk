@@ -35,7 +35,10 @@ import {
   TooltipProvider,
   toast,
 } from "@jeswr/suite-ui";
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { shortWebId } from "@/lib/profile/display-name";
+import { useDisplayNames } from "@/lib/profile/use-display-names";
+import { SessionContext } from "@/lib/session/shell-pod-session";
 import type { GroupsSession } from "../groups/client";
 import { GroupSharing } from "../groups/group-sharing";
 import {
@@ -324,6 +327,16 @@ function SharingContent({
       for (const toastId of toasts.current) toast.dismiss(toastId);
     };
   }, [adapter, url, attempt]);
+  // Access rules hold only Account IDs, so names come from each person's public profile.
+  const session = useContext(SessionContext);
+  const unnamed = (state?.people ?? []).filter((person) => !person.name);
+  const profileName = useDisplayNames(unnamed.map((person) => person.webId));
+  const named = (person: SharePerson): SharePerson => {
+    if (person.name) return person;
+    const own = session.status === "ready" && session.session.webId === person.webId;
+    const name = own ? session.session.displayName : profileName(person.webId);
+    return name && name !== shortWebId(person.webId) ? { ...person, name } : person;
+  };
   const readOnly = !online || state?.readOnly || !state?.canManage;
   const disabled = !!readOnly || !!saving || blocked;
   const grants = sharingGrantPolicy(state);
@@ -604,7 +617,8 @@ function SharingContent({
               People with access
             </h2>
             <ul className={styles.people}>
-              {[...state.people]
+              {state.people
+                .map(named)
                 .sort((a, b) => Number(b.role === "owner") - Number(a.role === "owner"))
                 .map((person) => (
                   <li
@@ -630,11 +644,13 @@ function SharingContent({
                       </strong>
                       {/* 02 §6: every named row has a secondary line so two people with the
                           same name stay distinguishable (also for keyboard users): the full
-                          Account ID when "Show Account IDs in lists" (02 §9) is on, else the
-                          host. A row without a name already shows its Account ID as the name. */}
+                          Account ID when "Show Account IDs in lists" (02 §9) is on, else its
+                          short address. A row without a name already shows its Account ID as the name. */}
                       {person.name && (
                         <span className={styles.account}>
-                          {accountIds ? `Account ID: ${person.webId}` : accountHost(person.webId)}
+                          {accountIds
+                            ? `Account ID: ${person.webId}`
+                            : accountAddress(person.webId)}
                         </span>
                       )}
                       {person.inherited && (
@@ -939,9 +955,14 @@ function SharingContent({
   );
 }
 
-function accountHost(webId: string): string {
+/**
+ * The Account ID without its scheme or usual profile path. Anyone can choose any name, and many
+ * people can share a host, so the host alone would not say whose account this is.
+ */
+function accountAddress(webId: string): string {
   try {
-    return new URL(webId).host;
+    const { host, pathname } = new URL(webId);
+    return host + pathname.replace(/(\/profile\/card|\/profile)?\/?$/, "");
   } catch {
     return webId;
   }

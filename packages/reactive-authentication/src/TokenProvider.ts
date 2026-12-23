@@ -30,6 +30,16 @@ export interface TokenProvider {
   matches(request: Request, challenge?: ChallengeContext): Promise<boolean>;
 
   /**
+   * Whether the client may ask for credentials before the first attempt, instead of waiting for a 401.
+   * Return `true` only for resources the user owns and while a session for them exists: a publicly
+   * readable resource never challenges, so without this its owner is answered as an anonymous visitor
+   * (with a visitor's `WAC-Allow`). The client then calls {@link upgrade} without a challenge and with
+   * `interactive: false`; if that fails, or the server rejects the credentials or redirects a safe
+   * request, it falls back to the unauthenticated first attempt.
+   */
+  preempts?(request: Request): boolean;
+
+  /**
    * Returns a copy of `request` with credentials attached. Must honour `request.signal`, and must attach
    * credentials only for `request.url` (e.g. a fresh DPoP proof per request). The returned request must
    * retain cancellation for the provider's captured generation, including after this method resolves.

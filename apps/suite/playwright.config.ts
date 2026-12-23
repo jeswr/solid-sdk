@@ -15,7 +15,7 @@ export default defineConfig({
   testDir: "./e2e",
   // Visual baselines, live-CSS scenarios and the phone app (playwright.phone.config.ts) have
   // their own configs.
-  testIgnore: ["**/visual/**", "**/shell-css/**", "**/phone/**"],
+  testIgnore: ["**/visual/**", "**/shell-css/**", "**/live/**", "**/phone/**"],
   outputDir: "../../artifacts/playwright/DS-01",
   fullyParallel: true,
   workers: 2,

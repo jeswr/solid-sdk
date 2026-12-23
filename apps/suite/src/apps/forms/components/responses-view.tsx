@@ -49,7 +49,7 @@ export function ResponsesView({ form, close }: { form: FormModel; close: () => v
         <div>
           <AppHeading>{form.label} · Responses</AppHeading>
           <p className="fm-muted">
-            Answers remain in respondents' pods. Automatic inbox delivery is coming later.
+            Answers saved in your pod appear here. Other people's answers stay in their own pods.
           </p>
         </div>
         <div className="fm-actions">

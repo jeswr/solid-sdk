@@ -102,10 +102,15 @@ describe("owner-only destination verifier", () => {
   }
 
   async function seedPublicRead(fetch: typeof globalThis.fetch, url: string, members: boolean) {
-    const policy = ownerPolicy(ownerWebId, members);
+    const policy = ownerPolicy(ownerWebId, true);
     const [owner] = policy.grants;
     if (!owner) throw new Error("Expected an owner grant");
-    policy.grants.push({ ...owner, modes: new Set(["read"]), who: [[{ kind: "public" }]] });
+    policy.grants.push({
+      ...owner,
+      modes: new Set(["read"]),
+      who: [[{ kind: "public" }]],
+      appliesTo: members ? "both" : "resource",
+    });
     await fetch(`${url}.acl`, {
       method: "PUT",
       body: await writeWac(policy, url, `${url}.acl`),
@@ -123,6 +128,32 @@ describe("owner-only destination verifier", () => {
       `HEAD ${parent}.acl`,
       `GET ${parent}.acl`,
     ]);
+  });
+
+  it("creates a folder in a publicly readable pod root whose member defaults are private", async () => {
+    // The Community Solid Server default. Refusing it left Calendar unable to create anything.
+    const { pod, verify, requests } = fixture();
+    await seedPublicRead(pod.fetch, root, false);
+    expect(await verify(target)).toBe(true);
+    expect(requests().filter((request) => request.startsWith("PUT "))).toEqual([
+      `PUT ${parent}`,
+      `PUT ${container}`,
+    ]);
+    // A document directly in that root sits in a public listing, so it still refuses.
+    expect(await verify(`${root}note.ttl`)).toBe(false);
+  });
+
+  it("creates nothing in a pod root whose members would be public", async () => {
+    const { pod, verify, requests } = fixture();
+    await seedPublicRead(pod.fetch, root, true);
+    expect(await verify(target)).toBe(false);
+    expect(requests().some((request) => request.startsWith("PUT "))).toBe(false);
+  });
+
+  it("still refuses a folder below the root that is itself public", async () => {
+    const { pod, verify } = fixture();
+    await seedPublicRead(pod.fetch, parent, false);
+    expect(await verify(target)).toBe(false);
   });
 
   it("stops at an unreadable ACL without attempting to create anything", async () => {
@@ -657,6 +688,50 @@ describe("owner-only destination checks: review int3 A-3 to A-7", () => {
       expect(await checks.verifyPrivateDestination(target)).toBe(expected);
       expect(await checks.confirmPrivateWrite(target, { etag: '"v1"' })).toBe(expected);
     }
+  });
+
+  // The CSS dialect cannot tell what a new member of the root would get, so the root's own rules
+  // decide, as they do for any other container.
+  it.each([
+    ["an owner-only", ownerWebId, true],
+    ["somebody else's", "https://eve.example/profile/card#me", false],
+  ])("creates a container in %s CSS-dialect ACP root (%s): %s", async (_, agent, allowed) => {
+    const acr = (resource: string, who: string) => `
+      @prefix acl: <http://www.w3.org/ns/auth/acl#>.
+      @prefix acp: <http://www.w3.org/ns/solid/acp#>.
+      <> a acp:AccessControlResource; acp:resource <${resource}>;
+        acp:accessControl <#c>; acp:memberAccessControl <#c>.
+      <#c> acp:apply <#p>.
+      <#p> acp:allow acl:Read, acl:Write, acl:Control; acp:allOf <#m>.
+      <#m> acp:agent <${who}>.`;
+    const documents = new Map([
+      [root, ""],
+      [`${root}.acr`, acr(root, agent)],
+    ]);
+    const created: string[] = [];
+    const { storage } = storageFor(undefined, "acp", async (input, init) => {
+      const url = String(input);
+      if (init?.method === "PUT") {
+        created.push(url);
+        documents.set(url, "").set(`${url}.acr`, acr(url, ownerWebId));
+        return new Response(null, { status: 201 });
+      }
+      const body = documents.get(url);
+      if (body === undefined) return new Response(null, { status: 404 });
+      const links = [`<${url}.acr>; rel="acl"`];
+      if (url === root) links.push('<http://www.w3.org/ns/pim/space#Storage>; rel="type"');
+      return new Response(init?.method === "HEAD" ? null : body, {
+        headers: { link: links.join(", "), etag: '"v1"', "content-type": "text/turtle" },
+      });
+    });
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => storage,
+      acpDialect: "css",
+    });
+    expect(await checks.verifyPrivateDestination(target)).toBe(allowed);
+    expect(created).toEqual(allowed ? [container] : []);
   });
 
   it("A-6: a rejected open is not cached for verification or confirmation", async () => {

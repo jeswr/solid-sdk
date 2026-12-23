@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+import { containerExists } from "@/lib/existing-container";
 import { type ContainerOwner, ownerOnlyContainers } from "@/lib/private-container";
 import { createMoneyStore, MoneyIoError } from "../model";
 /**
@@ -32,7 +33,7 @@ export async function ensureContainer(client: MoneyClient, path: string) {
     },
     body: "",
   });
-  if (!response.ok && response.status !== 412) throw new MoneyIoError(response.status);
+  if (!response.ok && !containerExists(response)) throw new MoneyIoError(response.status);
   await privacyOf(client).require(url.href, response.ok);
 }
 /**

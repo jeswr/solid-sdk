@@ -1,0 +1,103 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/type-index> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/type-index/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Type indexes"@en ;
+    dcterms:description "The lists in a Solid pod that say where each kind of thing is kept, and how to find those lists from a person’s profile. The terms come from the Solid terms vocabulary, the Workspace vocabulary and FOAF. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Type indexes. Version 0.1.0. https://jeswr.org/ns/profiles/type-index" ;
+    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-23"^^xsd:date ;
+    vann:preferredNamespacePrefix "typeindex" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/type-index#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+<http://www.w3.org/ns/solid/terms#TypeIndex> a owl:Class ;
+    rdfs:label "Type index"@en .
+
+<http://www.w3.org/ns/solid/terms#TypeRegistration> a owl:Class ;
+    rdfs:label "Type registration"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/solid/terms#forClass> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/solid/terms#instance> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/solid/terms#instanceContainer> ;
+            owl:allValuesFrom owl:Thing ] .
+
+foaf:Agent a owl:Class ;
+    rdfs:label "Agent"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/pim/space#preferencesFile> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/solid/terms#privateTypeIndex> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/solid/terms#publicTypeIndex> ;
+            owl:allValuesFrom owl:Thing ] .
+
+#################################################################
+### Object properties
+#################################################################
+
+<http://www.w3.org/ns/pim/space#preferencesFile> a owl:ObjectProperty ;
+    rdfs:label "preferences file"@en .
+
+<http://www.w3.org/ns/solid/terms#forClass> a owl:ObjectProperty ;
+    rdfs:label "for class"@en .
+
+<http://www.w3.org/ns/solid/terms#instance> a owl:ObjectProperty ;
+    rdfs:label "instance"@en .
+
+<http://www.w3.org/ns/solid/terms#instanceContainer> a owl:ObjectProperty ;
+    rdfs:label "instance container"@en .
+
+<http://www.w3.org/ns/solid/terms#privateTypeIndex> a owl:ObjectProperty ;
+    rdfs:label "private type index"@en .
+
+<http://www.w3.org/ns/solid/terms#publicTypeIndex> a owl:ObjectProperty ;
+    rdfs:label "public type index"@en .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:created a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:modified a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .

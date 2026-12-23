@@ -23,7 +23,7 @@ describe("delivery plan", () => {
     const relay = plan({ relay: true });
     expect(relay.map(({ name }) => name)).toEqual(["relay-redis", "relay-e2e"]);
     const suite = plan({ suite: true });
-    expect(suite.map(({ name }) => name)).toEqual(["suite-smoke", "shell-css-smoke", "tasks-css"]);
+    expect(suite.map(({ name }) => name)).toEqual(["suite-smoke", "suite-live", "tasks-css"]);
     for (const file of [
       ".github/workflows/gate.yml",
       "scripts/gate-plan.mjs",
@@ -51,7 +51,7 @@ describe("delivery plan", () => {
   });
 
   it("keeps whole regression files, welcome, shell and real CSS in bounded PR runs", () => {
-    const [demo, css] = plan({ suite: true });
+    const [demo, live] = plan({ suite: true });
     expect(demo.config).toBe("playwright.config.ts");
     expect(demo.project).toBe("1280-light");
     for (const file of [
@@ -64,13 +64,12 @@ describe("delivery plan", () => {
       "shell/sign-in",
     ])
       expect(demo.specs.split(" ")).toContain(`e2e/${file}.spec.ts`);
-    expect(css.config).toBe("playwright.css.config.ts");
-    expect(css.specs).toContain("e2e/shell-css/sign-in.spec.ts");
-    for (const row of [demo, css]) {
-      expect(row.specs.split(" ").length).toBeLessThanOrEqual(10);
-      for (const spec of row.specs.split(" "))
-        expect(existsSync(new URL(`../apps/suite/${spec}`, import.meta.url)), spec).toBe(true);
-    }
+    expect(demo.specs.split(" ").length).toBeLessThanOrEqual(10);
+    for (const spec of demo.specs.split(" "))
+      expect(existsSync(new URL(`../apps/suite/${spec}`, import.meta.url)), spec).toBe(true);
+    // Every live journey runs: unfiltered, against its own production build.
+    expect(live).toEqual({ name: "suite-live", config: "playwright.live.config.ts" });
+    expect(plan({ full: true })).toContainEqual(live);
   });
 
   it("runs unfiltered six-project coverage nightly and manually, plus both Home capability variants", () => {

@@ -268,7 +268,7 @@ describe("demo Send", () => {
     let conflicts = 0;
     const { client, drafts, sent } = setup(
       (fetch) => async (url, init) =>
-        init?.method === "PUT" && String(url).includes(`system:${kind}`) && conflicts-- > 0
+        init?.method === "PUT" && String(url).includes(`system%3A${kind}`) && conflicts-- > 0
           ? new Response(null, { status: 412 })
           : fetch(url, init),
     );
@@ -294,7 +294,7 @@ describe("demo Send", () => {
       (fetch) => async (url, init) =>
         armed &&
         init?.method === "PUT" &&
-        String(url).includes(phase === "thread" ? "/threads/" : `system:${phase}`)
+        String(url).includes(phase === "thread" ? "/threads/" : `system%3A${phase}`)
           ? new Response(null, { status })
           : fetch(url, init),
     );

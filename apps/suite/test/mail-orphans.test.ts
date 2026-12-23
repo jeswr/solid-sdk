@@ -13,7 +13,7 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { accessorOwner, countFolderAccess, emptyMailbox } from "./mail/helpers";
 
 const root = "https://mail.example/mail/personal/";
-const folder = `${root}folders/system:inbox.ttl#it`;
+const folder = `${root}folders/system%3Ainbox.ttl#it`;
 const missing = `${root}threads/missing.ttl#it`;
 
 describe("mail rows without loaded threads", () => {

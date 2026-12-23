@@ -1,0 +1,64 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/drawing 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/profiles/drawing/shapes#SceneShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/drawing#Scene>, <https://w3id.org/jeswr/drawing#Scene>;
+    sh:property [
+  sh:name "created";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/created>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "title";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/title>;
+  sh:datatype xsd:string
+], [
+  sh:name "about";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path schema:about
+], [
+  sh:name "wasGeneratedBy";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <http://www.w3.org/ns/prov#wasGeneratedBy>
+], [
+  sh:name "sceneDocument";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path [
+  sh:alternativePath (<https://jeswr.org/ns/drawing#sceneDocument> <https://w3id.org/jeswr/drawing#sceneDocument>)
+];
+  sh:minCount 1
+], [
+  sh:name "schemaVersion";
+  sh:maxCount 1;
+  sh:path [
+  sh:alternativePath (<https://jeswr.org/ns/drawing#schemaVersion> <https://w3id.org/jeswr/drawing#schemaVersion>)
+];
+  sh:datatype xsd:string;
+  sh:severity sh:Warning
+], [
+  sh:name "thumbnail";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path [
+  sh:alternativePath (<https://jeswr.org/ns/drawing#thumbnail> <https://w3id.org/jeswr/drawing#thumbnail>)
+];
+  sh:severity sh:Info
+], [
+  sh:name "viewBackgroundColor";
+  sh:maxCount 1;
+  sh:path [
+  sh:alternativePath (<https://jeswr.org/ns/drawing#viewBackgroundColor> <https://w3id.org/jeswr/drawing#viewBackgroundColor>)
+];
+  sh:datatype xsd:string
+].
