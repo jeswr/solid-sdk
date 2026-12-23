@@ -185,7 +185,7 @@ it("shows adherence and history for one medication, and logs a dose taken as nee
     day: "numeric",
     month: "short",
   });
-  await eventually(() => click(button(`Mark ${today} as taken`, dialog())));
+  await eventually(() => click(button(`Mark as taken, ${today}`, dialog())));
   await eventually(() =>
     expect(dialog().textContent).toContain("1 of 1 dose taken in the last 7 days"),
   );

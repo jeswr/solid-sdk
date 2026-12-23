@@ -41,7 +41,7 @@ test("a medication shows how the last week went, and a missed day can be filled 
   await expect(sheet).toContainText("1 tablet · Every day at 8:00");
   const today = sheet.getByRole("listitem").filter({ hasText: "Sun 1 Nov" });
   await expect(today).toContainText("Due");
-  await today.getByRole("button", { name: /^Mark Sun 1 Nov as taken$/ }).click();
+  await today.getByRole("button", { name: /^Mark as taken, Sun 1 Nov$/ }).click();
   await expect(today).toContainText("Taken at 12:00");
   await accessible(page);
 });

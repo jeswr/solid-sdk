@@ -172,7 +172,7 @@ export function MedicationDetail({
                       <button
                         type="button"
                         className="hlt-text-button"
-                        aria-label={`Mark ${day} as taken`}
+                        aria-label={`Mark as taken, ${day}`}
                         onClick={mark("taken")}
                       >
                         Mark as taken
