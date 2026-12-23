@@ -10,7 +10,9 @@ import {
   Popover,
   toast,
 } from "@jeswr/suite-ui";
+import type { Transaction } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { Check, MessageSquarePlus, Pencil, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
@@ -19,6 +21,7 @@ import { focusDocument } from "../editor/focus";
 import {
   resolveSuggestions,
   type Suggestion,
+  suggestionAction,
   suggestionAt,
   suggestionUnsupported,
 } from "../lib/editor/suggestions";
@@ -77,10 +80,16 @@ export function SuggestionPopover({ editor, session }: { editor: Editor; session
   const acceptButton = useRef<HTMLButtonElement>(null);
   const keyboardReview = useRef(false);
   useEffect(() => {
-    const update = () => {
+    const update = ({ transaction }: { transaction: Transaction }) => {
       const next = suggestionAt(editor.state);
       setActive(next);
-      setDismissed((previous) => (previous === next?.id ? previous : undefined));
+      // While someone writes a suggestion the popover would only cover the page. It opens
+      // when they come back to the suggestion with a click, the arrow keys or the shortcut.
+      const writing =
+        transaction.docChanged &&
+        !transaction.getMeta(suggestionAction) &&
+        !transaction.getMeta(ySyncPluginKey)?.isChangeOrigin;
+      setDismissed((previous) => (writing || previous === next?.id ? next?.id : undefined));
     };
     const dom = editor.view.dom;
     const click = (event: MouseEvent) => {

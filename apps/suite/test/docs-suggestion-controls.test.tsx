@@ -120,11 +120,14 @@ it("follows caret movement into a deletion, dismisses with Escape and reopens on
     expect(screen.queryByRole("dialog", { name: "Review suggestion" })).toBeNull(),
   );
   fireEvent.click(editor.view.dom);
-  // A different suggestion resets dismissal.
+  // The popover stays out of the way of a suggestion being written, and opens on return to it.
   await act(async () => {
     editor.commands.setTextSelection(4);
     editor.commands.insertContent("another");
   });
+  await waitFor(() => expect(screen.getByRole("status").textContent).toContain("insertion"));
+  expect(screen.queryByRole("dialog", { name: "Review suggestion" })).toBeNull();
+  fireEvent.click(document.querySelector("ins") as HTMLElement);
   popup = await screen.findByRole("dialog", { name: "Review suggestion" });
   expect(popup.textContent).toContain("Suggested addition");
   await act(async () => editor.commands.setTextSelection(2));
@@ -317,7 +320,7 @@ it("leaves unrelated shortcuts alone, clears the announcement outside a suggesti
   fireEvent(editor.view.dom, new Event("docs-review-suggestion"));
   expect(screen.queryByRole("dialog", { name: "Review suggestion" })).toBeNull();
   await act(async () => insert());
-  await screen.findByRole("dialog", { name: "Review suggestion" });
+  expect(screen.getByRole("status").textContent).toContain("insertion");
   fireEvent.keyDown(editor.view.dom, { key: "a", code: "KeyA" });
   fireEvent.keyDown(editor.view.dom, { key: "A", code: "KeyA", ctrlKey: true, altKey: true });
   await act(async () => editor.commands.setTextSelection(1));
@@ -373,6 +376,8 @@ it("keeps typing focus when a new suggestion opens after an earlier keyboard rev
   fireEvent.click(button("Accept"));
   await waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
   await act(async () => editor.commands.insertContent("again"));
+  expect(screen.queryByRole("dialog", { name: "Review suggestion" })).toBeNull();
+  fireEvent.click(document.querySelector("ins") as HTMLElement);
   await screen.findByRole("dialog", { name: "Review suggestion" });
   await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
   expect(document.activeElement).toBe(editor.view.dom);

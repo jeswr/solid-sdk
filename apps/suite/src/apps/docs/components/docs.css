@@ -1219,8 +1219,9 @@
     transform: none;
     zoom: var(--docs-zoom);
   }
+  /* The page fills the space between the menus and the bar, so a tap anywhere starts writing. */
   .docs-page .tiptap {
-    min-height: 50dvh;
+    min-height: calc(100dvh - 260px);
   }
   .docs-empty {
     padding: 64px 8px;
@@ -1231,6 +1232,10 @@
   }
 }
 @media (pointer: coarse) {
+  /* There are no keys to press. */
+  .docs-editor-menu kbd {
+    display: none;
+  }
   .docs-toolbar button[data-slot] {
     min-width: 40px;
     min-height: 44px;
@@ -1364,7 +1369,8 @@
   font-weight: 600;
 }
 /* The buttons above the versions, each on its own line with the same edges as the list. */
-.docs-version-history > button {
+.docs-version-history > button,
+.docs-version-history > span > button {
   width: 100%;
   margin-bottom: 8px;
 }
@@ -1462,14 +1468,12 @@
 /* AUTHORED-BY Codex GPT-6.1-Sol */
 .docs-comment-anchor {
   color: var(--foreground);
-  background: color-mix(in oklab, var(--warning) 30%, var(--surface));
+  background: color-mix(in oklab, var(--warning) 22%, var(--surface));
   cursor: pointer;
   border-bottom: 2px solid var(--warning);
 }
 .docs-comment-anchor-active {
-  background: var(--warning);
-  color: var(--warning-foreground);
-  border-bottom-color: var(--warning-foreground);
+  background: color-mix(in oklab, var(--warning) 48%, var(--surface));
 }
 .docs-comments-sidebar {
   width: 320px;
