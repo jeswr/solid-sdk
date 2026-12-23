@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Correcting what the library says about a song, album or artist, and taking songs out of it. */
 import { createPodScopedFetch, normalizePodBase, podScopedUrl } from "@jeswr/guarded-fetch";
+import { ShownError } from "../errors";
 import {
   Album,
   Artist,
@@ -15,7 +16,7 @@ import {
   Track,
 } from "../model";
 import { MO, S } from "../model/vocab";
-import { documentUrl, type Library, musicRoot, requireEtag } from "./library";
+import { documentUrl, type Library, loadLibrary, musicRoot, requireEtag } from "./library";
 import { listPlaylists } from "./playlists";
 import { fingerprint } from "./scrobbles";
 
@@ -152,14 +153,22 @@ function remove(id: string, dataset: Store): void {
 /**
  * Remove songs, the albums and artists left with nothing, and their places in playlists. Files
  * that Music itself stored go too; a file that lives in Drive is only unlinked.
+ *
+ * What is left with nothing is decided from the whole library as it is in the pod now: a song that
+ * could not be read, or that another device has just added, may still need its album or file.
  */
 export async function removeTracks(
   fetch: typeof globalThis.fetch,
   storage: string,
-  library: Library,
   ids: ReadonlySet<string>,
 ): Promise<void> {
   const files = workspace(fetch, storage);
+  // Without a failure report, one unreadable document stops the whole read.
+  const library = await loadLibrary(fetch, storage).catch(() => {
+    throw new ShownError(
+      "Some of your music couldn’t be read, so nothing was deleted. Try again in a moment.",
+    );
+  });
   const removed = library.models.tracks.filter((track) => ids.has(track.value));
   const albums = library.albums.filter(
     (album) => album.tracks.length > 0 && album.tracks.every((track) => ids.has(track.id)),
@@ -189,23 +198,19 @@ export async function removeTracks(
   }
   await files.save();
 
-  const kept = new Set([
-    ...library.models.tracks
-      .filter((track) => !ids.has(track.value))
-      .flatMap((track) => [track.contentUrl, track.lyricsUrl, track.imageUrl]),
-    ...library.models.albums
-      .filter((album) => !albumIds.has(album.value))
-      .map((album) => album.imageUrl),
-  ]);
   const own = new URL("files/", musicRoot(normalizePodBase(storage))).href;
   const unused = new Set(
     [
       ...removed.flatMap((track) => [track.contentUrl, track.lyricsUrl, track.imageUrl]),
       ...albums.map((album) => album.imageUrl),
-    ].filter((url): url is string =>
-      Boolean(url && !kept.has(url) && podScopedUrl(own, url, { allowRoot: false })),
-    ),
+    ].filter((url): url is string => Boolean(url && podScopedUrl(own, url, { allowRoot: false }))),
   );
-  // The library no longer mentions them, so a file that will not go is only wasted space.
+  if (!unused.size) return;
+  // Asked again after the save. A file left behind is only wasted space, so any doubt keeps it.
+  const now = await loadLibrary(fetch, storage).catch(() => undefined);
+  if (!now) return;
+  for (const track of now.models.tracks)
+    for (const url of [track.contentUrl, track.lyricsUrl, track.imageUrl]) unused.delete(url ?? "");
+  for (const album of now.models.albums) unused.delete(album.imageUrl ?? "");
   await Promise.allSettled([...unused].map((url) => files.scoped(url, { method: "DELETE" })));
 }

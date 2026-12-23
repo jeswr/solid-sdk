@@ -9,9 +9,19 @@ import {
   renameArtist,
 } from "../src/apps/music/lib/data/catalog";
 import { loadHistory } from "../src/apps/music/lib/data/history";
-import { loadLibrary, musicRoot } from "../src/apps/music/lib/data/library";
-import { listPlaylists } from "../src/apps/music/lib/data/playlists";
-import { MusicWriteError } from "../src/apps/music/lib/model";
+import {
+  createDocument,
+  loadLibrary,
+  type MusicTrack,
+  musicRoot,
+} from "../src/apps/music/lib/data/library";
+import {
+  deletePlaylist,
+  listPlaylists,
+  type MusicPlaylist,
+  restorePlaylist,
+} from "../src/apps/music/lib/data/playlists";
+import { loadMusic, MusicWriteError, Store, saveMusic, Track } from "../src/apps/music/lib/model";
 import {
   builtInTracks,
   conditionComplete,
@@ -103,7 +113,7 @@ describe("correcting the library", () => {
       .map((track) => track.contentUrl ?? "");
     const status = async (url: string) => (await pod.fetch(url, { method: "HEAD" })).status;
     expect(await status(files[0] ?? "")).toBe(200);
-    await removeTracks(pod.fetch, root, library, ids);
+    await removeTracks(pod.fetch, root, ids);
     const after = await load();
     expect(after.tracks).toHaveLength(40 - ids.size);
     expect(after.albums.some(({ id }) => id === album.id)).toBe(false);
@@ -123,11 +133,64 @@ describe("correcting the library", () => {
       if (init?.method === "DELETE") deleted.push(String(input));
       return pod.fetch(input, init);
     };
-    const model = library.models.tracks.find((track) => track.value === song.id);
-    if (model) model.contentUrl = drive;
-    await removeTracks(watched, root, library, new Set([song.id]));
+    const doc = await loadMusic(pod.fetch, song.id.split("#")[0] as string);
+    new Track(song.id, doc.dataset).contentUrl = drive;
+    await saveMusic(pod.fetch, root, doc.url, doc.dataset, { ifMatch: doc.etag as string });
+    await removeTracks(watched, root, new Set([song.id]));
     expect(deleted).not.toContain(drive);
     expect((await pod.fetch(drive)).status).toBe(200);
+  });
+
+  it("deletes nothing while part of the library cannot be read", async () => {
+    const { pod, library } = await open();
+    const album = titled(library.albums, "Soft Horizons");
+    const writes: string[] = [];
+    const partly: typeof fetch = async (input, init) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (init?.method && !["GET", "HEAD"].includes(init.method)) writes.push(url);
+      return url.endsWith("/albums/catalog.ttl")
+        ? new Response(null, { status: 500 })
+        : pod.fetch(input, init);
+    };
+    await expect(
+      removeTracks(partly, root, new Set(album.tracks.map((track) => track.id))),
+    ).rejects.toThrow("nothing was deleted");
+    expect(writes).toEqual([]);
+  });
+
+  it("keeps an album and a file that another device has just begun to use", async () => {
+    const { pod, load, library } = await open();
+    const album = titled(library.albums, "Soft Horizons");
+    const [shared, ...rest] = album.tracks.map(
+      (track) => library.tracks.find(({ id }) => id === track.id) as MusicTrack,
+    );
+    // Not in the library that is on screen.
+    const url = `${musicRoot(root)}tracks/new.ttl`;
+    const dataset = new Store();
+    const added = new Track(`${url}#it`, dataset).stampType();
+    added.title = "Just added";
+    added.setAlbum(album.id);
+    added.contentUrl = shared?.contentUrl;
+    await createDocument(pod.fetch, root, url, dataset);
+    await removeTracks(pod.fetch, root, new Set(album.tracks.map((track) => track.id)));
+    const status = async (url = "") => (await pod.fetch(url, { method: "HEAD" })).status;
+    expect(await status(shared?.contentUrl)).toBe(200);
+    expect(await status(rest[0]?.contentUrl)).toBe(404);
+    expect(titled((await load()).albums, "Soft Horizons").tracks).toHaveLength(1);
+  });
+
+  it("puts a deleted playlist back as it was", async () => {
+    const { pod, load, library } = await open();
+    const before = listPlaylists(library);
+    const list = before.find(({ name }) => name === "Ghent weekend") as MusicPlaylist;
+    const deleted = await deletePlaylist(pod.fetch, root, list);
+    expect((await pod.fetch(list.id.split("#")[0] as string)).status).toBe(404);
+    const back = await restorePlaylist(pod.fetch, root, deleted);
+    const after = listPlaylists(await load()).find(({ id }) => id === list.id);
+    expect(after).toEqual({ ...list, etag: back.etag });
+    // Never over a newer one at the same address.
+    await restorePlaylist(pod.fetch, root, deleted);
+    expect(listPlaylists(await load())).toHaveLength(before.length);
   });
 
   it("does not read any song while opening the library", async () => {
@@ -227,6 +290,38 @@ describe("smart playlists", () => {
     await store.save(saved, []);
     await expect(store.save(saved, [mine])).rejects.toBeInstanceOf(MusicWriteError);
     await expect(store.save(empty, [mine])).rejects.toBeInstanceOf(MusicWriteError);
+  });
+
+  it("keep what they do not understand in the file, and leave a newer file alone", async () => {
+    const { pod } = await open();
+    const url = `${musicRoot(root)}smart-playlists.json`;
+    const good = list([{ field: "liked", test: "yes", value: "" }], { limit: 25 });
+    const later = { ...good, id: "later", order: "mood" };
+    const put = (body: unknown) =>
+      pod.fetch(url, {
+        method: "PUT",
+        body: JSON.stringify(body),
+        headers: { "Content-Type": "application/json" },
+      });
+    const saved = async () => (await pod.fetch(url)).json();
+    const store = smartStore(pod.fetch, root);
+    await put({ version: 1, theme: "x", playlists: [later, { ...good, colour: "red" }, null] });
+    const { limit: _, ...unlimited } = good;
+    const next = await store.save(await store.load(), [unlimited, { ...good, id: "two" }]);
+    const entries = [later, { ...unlimited, colour: "red" }, null];
+    expect(await saved()).toEqual({
+      version: 1,
+      theme: "x",
+      playlists: [...entries, { ...good, id: "two" }],
+    });
+    await store.save(next, []);
+    expect((await saved()).playlists).toEqual([later, null]);
+
+    await put({ version: 2, playlists: [good] });
+    const newer = await store.load();
+    expect(newer.playlists).toEqual([good]);
+    await expect(store.save(newer, [])).rejects.toThrow("newer version");
+    expect((await saved()).playlists).toEqual([good]);
   });
 
   it("skip entries they do not understand", async () => {

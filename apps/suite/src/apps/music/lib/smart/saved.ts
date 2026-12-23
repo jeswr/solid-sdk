@@ -6,6 +6,7 @@
 import { createPodScopedFetch, readBoundedText } from "@jeswr/guarded-fetch";
 import type { Library, MusicTrack } from "../data/library";
 import { musicRoot, requireEtag, sortTracks } from "../data/library";
+import { ShownError } from "../errors";
 import { MusicWriteError, type Playback } from "../model";
 import { evaluateSmartPlaylist } from "./evaluate";
 import type { SmartPlaylistRule, SmartPlaylistSort } from "./types";
@@ -50,8 +51,15 @@ export interface SavedSmartPlaylist {
 export interface SmartSnapshot {
   readonly playlists: readonly SavedSmartPlaylist[];
   readonly etag: string | null;
+  /** The file as it was read, so that a save keeps what this version of Music doesn't know. */
+  readonly source?: SmartFile;
+}
+interface SmartFile {
+  readonly version?: unknown;
+  readonly playlists: readonly unknown[];
 }
 
+const VERSION = 1;
 const DAY_MS = 86_400_000;
 const MAX_BYTES = 256 * 1024;
 const fold = (text: string) =>
@@ -173,25 +181,46 @@ const smartUrl = (storage: string) => new URL("smart-playlists.json", musicRoot(
 export const smartId = (storage: string, key: string) =>
   `${smartUrl(storage)}#${encodeURIComponent(key)}`;
 
-function parseSaved(input: unknown): SavedSmartPlaylist[] {
-  const list = (input as { version?: unknown; playlists?: unknown } | null)?.playlists;
-  if (!Array.isArray(list)) throw new Error("Unreadable smart playlists");
-  return list.flatMap((entry: Partial<SavedSmartPlaylist> | null) => {
-    const { id, name, match, conditions, order, limit } = entry ?? {};
-    if (
-      typeof id !== "string" ||
-      typeof name !== "string" ||
-      !name.trim() ||
-      (match !== "all" && match !== "any") ||
-      !Array.isArray(conditions) ||
-      !conditions.every((condition) => conditionComplete(condition)) ||
-      typeof order !== "string" ||
-      !Object.hasOwn(SMART_ORDERS, order) ||
-      (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
-    )
-      return [];
-    return [{ id, name, match, conditions, order, ...(limit === undefined ? {} : { limit }) }];
+function parseFile(input: unknown): SmartFile {
+  if (!Array.isArray((input as Partial<SmartFile> | null)?.playlists))
+    throw new Error("Unreadable smart playlists");
+  return input as SmartFile;
+}
+/** An entry this version understands, or undefined. */
+function parseEntry(entry: unknown): SavedSmartPlaylist | undefined {
+  const { id, name, match, conditions, order, limit } =
+    (entry as Partial<SavedSmartPlaylist> | null) ?? {};
+  if (
+    typeof id !== "string" ||
+    typeof name !== "string" ||
+    !name.trim() ||
+    (match !== "all" && match !== "any") ||
+    !Array.isArray(conditions) ||
+    !conditions.every((condition) => conditionComplete(condition)) ||
+    typeof order !== "string" ||
+    !Object.hasOwn(SMART_ORDERS, order) ||
+    (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
+  )
+    return undefined;
+  return { id, name, match, conditions, order, ...(limit === undefined ? {} : { limit }) };
+}
+/** The entries to save: known ones as they are now, the others exactly as they were. */
+function mergeEntries(
+  former: readonly unknown[],
+  playlists: readonly SavedSmartPlaylist[],
+): unknown[] {
+  const left = new Map(playlists.map((playlist) => [playlist.id, playlist]));
+  const kept = former.flatMap((entry) => {
+    const known = parseEntry(entry);
+    if (!known) return [entry];
+    const next = left.get(known.id);
+    left.delete(known.id);
+    if (!next) return [];
+    // A field a later version added stays with its playlist.
+    const { limit: _, ...rest } = entry as SavedSmartPlaylist;
+    return [{ ...rest, ...next }];
   });
+  return [...kept, ...left.values()];
 }
 export function smartStore(fetch: typeof globalThis.fetch, storage: string) {
   const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
@@ -201,22 +230,33 @@ export function smartStore(fetch: typeof globalThis.fetch, storage: string) {
       const response = await scoped(url);
       if (response.status === 404) return { playlists: [], etag: null };
       if (!response.ok) throw new MusicWriteError(response.status, response.headers.get("etag"));
+      const source = parseFile(JSON.parse(await readBoundedText(response, MAX_BYTES)));
       return {
-        playlists: parseSaved(JSON.parse(await readBoundedText(response, MAX_BYTES))),
+        playlists: source.playlists.flatMap((entry) => parseEntry(entry) ?? []),
         etag: requireEtag(response.headers.get("etag")),
+        source,
       };
     },
     async save(current: SmartSnapshot, playlists: readonly SavedSmartPlaylist[]) {
+      if (current.source && current.source.version !== VERSION)
+        throw new ShownError(
+          "Your smart playlists were last saved by a newer version of Music. Reload this page to change them.",
+        );
+      const source: SmartFile = {
+        ...current.source,
+        version: VERSION,
+        playlists: mergeEntries(current.source?.playlists ?? [], playlists),
+      };
       const headers = new Headers({ "Content-Type": "application/json" });
       if (current.etag === null) headers.set("If-None-Match", "*");
       else headers.set("If-Match", current.etag);
       const response = await scoped(url, {
         method: "PUT",
         headers,
-        body: JSON.stringify({ version: 1, playlists }),
+        body: JSON.stringify(source),
       });
       if (!response.ok) throw new MusicWriteError(response.status, response.headers.get("etag"));
-      return { playlists, etag: requireEtag(response.headers.get("etag")) };
+      return { playlists, etag: requireEtag(response.headers.get("etag")), source };
     },
   };
 }
