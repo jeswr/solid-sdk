@@ -165,8 +165,8 @@ describe("shell layout", () => {
     // An app can open details programmatically while a saved sidebar sheet is active.
     fireEvent.click(show);
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(screen.getByRole("dialog", { name: "Details" })).toBeTruthy();
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Details" }), { key: "[" });
+    expect(screen.getByRole("dialog", { name: "Budget" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Budget" }), { key: "[" });
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByRole("dialog", { name: "Drive sections" })).toBeTruthy();
     expect(show.getAttribute("aria-pressed")).toBe("false");
@@ -235,6 +235,18 @@ describe("shell layout", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.activeElement).toBe(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+  // AUTHORED-BY Claude Opus 5.6
+  it("titles the phone details sheet after its content, once", async () => {
+    desktop = false;
+    render(<Frame controlledDetails initial={{ sidebarOpen: false, detailsOpen: false }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show app details" }));
+    const sheet = screen.getByRole("dialog", { name: "Budget" });
+    expect(within(sheet).getAllByRole("heading", { name: "Budget" })).toHaveLength(1);
+    expect(within(sheet).queryByRole("heading", { name: "Details" })).toBeNull();
+    expect(within(sheet).getByRole("complementary", { name: "Budget" })).toBeTruthy();
+    expect(within(sheet).getAllByRole("button", { name: "Close details" })).toHaveLength(1);
+    await accessible();
   });
   it("provides landmarks, one content title and the document title", async () => {
     render(<Frame />);
@@ -474,7 +486,7 @@ describe("shell layout", () => {
       for (const listener of listeners) listener();
     });
     const sheet = screen.getByRole("dialog", {
-      name: region === "sidebar" ? "Drive sections" : "Details",
+      name: region === "sidebar" ? "Drive sections" : "Budget",
     });
     await waitFor(() => expect(sheet.contains(document.activeElement)).toBe(true));
     expect(update).not.toHaveBeenCalled();
@@ -496,12 +508,12 @@ describe("shell layout", () => {
     await accessible();
     fireEvent.keyDown(document.activeElement ?? drawer, { key: "]" });
     expect(screen.queryByRole("dialog", { name: "Drive sections" })).toBeNull();
-    expect(screen.getByRole("dialog", { name: "Details" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Budget" })).toBeTruthy();
     await accessible();
     // The auto-focused close control opens a tooltip, which owns the first Escape.
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     expect(screen.queryByRole("tooltip")).toBeNull();
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Details" }), { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Budget" }), { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() =>
       expect(document.activeElement).toBe(
@@ -539,7 +551,7 @@ describe("shell layout", () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "]" });
     expect(update).toHaveBeenLastCalledWith({ sidebarOpen: false, detailsOpen: true });
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(screen.getByRole("dialog", { name: "Details" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Budget" })).toBeTruthy();
     expect(sidebarToggle.getAttribute("aria-expanded")).toBe("false");
     expect(detailsToggle.getAttribute("aria-expanded")).toBe("true");
     await accessible();
