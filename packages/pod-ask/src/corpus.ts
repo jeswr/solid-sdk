@@ -1,0 +1,290 @@
+// AUTHORED-BY Claude Opus 5.6
+/** The items of a pod, indexed once for the questions asked about them. */
+import { addDays, type Calendar, type Moment } from "./calendar.js";
+import type { PodFact, PodItem } from "./items.js";
+import { fold, isStop, stem, stems, words } from "./words.js";
+
+/** Long documents are read this far, so that one huge file cannot stall an answer. */
+const MAX_TEXT = 60_000;
+
+export interface Span {
+  start: Moment;
+  /** The last day it covers; an event that ends at midnight does not cover the next day. */
+  lastDay: string;
+  end?: Moment;
+}
+export interface Entry {
+  readonly item: PodItem;
+  readonly title: ReadonlySet<string>;
+  /** Group, place, people and facts: what someone would file or describe it by. */
+  readonly side: ReadonlySet<string>;
+  readonly body: ReadonlyMap<string, number>;
+  readonly length: number;
+  readonly spans: readonly Span[];
+  readonly due?: Moment;
+  readonly date?: Moment;
+}
+export interface Person {
+  readonly name: string;
+  readonly tokens: readonly string[];
+}
+/** A name in the question and everybody it could mean. */
+export interface Mention {
+  readonly stems: readonly string[];
+  readonly said: string;
+  readonly people: readonly Person[];
+}
+export interface Relevance {
+  /** Share of the question's words found, with rare words counting for more. */
+  coverage: number;
+  /** The same, with a word in the title worth more than one in the body. */
+  score: number;
+  all: boolean;
+}
+
+export function fact(item: PodItem, ...labels: string[]): PodFact | undefined {
+  return item.facts?.find(({ label }) => labels.includes(label.toLowerCase()));
+}
+const bookingType = (item: PodItem) => stem(fold(fact(item, "type")?.value ?? ""));
+
+export class Corpus {
+  readonly entries: readonly Entry[];
+  readonly people: readonly Person[];
+  readonly #frequency = new Map<string, number>();
+  readonly #averageLength: number;
+
+  constructor(
+    items: readonly PodItem[],
+    readonly calendar: Calendar,
+    readonly owner?: string,
+  ) {
+    const seen = new Set<string>();
+    const unique = items.filter(({ url }) => !seen.has(url) && seen.add(url));
+    this.entries = unique.map((item) => this.#index(item, unique));
+    this.#averageLength =
+      this.entries.reduce((sum, { length }) => sum + length, 0) / (this.entries.length || 1);
+    for (const { title, side, body } of this.entries)
+      for (const term of new Set([...title, ...side, ...body.keys()]))
+        this.#frequency.set(term, (this.#frequency.get(term) ?? 0) + 1);
+    this.people = this.#names();
+  }
+
+  #index(item: PodItem, items: readonly PodItem[]): Entry {
+    const { calendar } = this;
+    const title = new Set(stems(item.title));
+    const side = new Set(
+      stems(
+        [
+          item.group,
+          item.location,
+          item.from,
+          ...(item.people ?? []),
+          ...(item.facts ?? []).flatMap(({ kind, label, value }) =>
+            kind === "date" ? [label] : [label, value],
+          ),
+        ]
+          .filter(Boolean)
+          .join(" . "),
+      ),
+    );
+    // The way home: the same kind of journey, the other way round, after the way out.
+    const from = fact(item, "from")?.value;
+    const to = fact(item, "to")?.value;
+    if (
+      from &&
+      to &&
+      items.some(
+        (other) =>
+          other !== item &&
+          bookingType(other) === bookingType(item) &&
+          fact(other, "from")?.value === to &&
+          fact(other, "to")?.value === from &&
+          (other.start ?? "") < (item.start ?? ""),
+      )
+    )
+      for (const word of ["return", "home", "back"]) side.add(word);
+    const body = new Map<string, number>();
+    const text = (item.text ?? "").slice(0, MAX_TEXT);
+    let length = title.size + side.size;
+    for (const term of stems(text)) {
+      body.set(term, (body.get(term) ?? 0) + 1);
+      length++;
+    }
+    const spans = (
+      item.occurrences?.length
+        ? item.occurrences
+        : item.start
+          ? [{ start: item.start, end: item.end }]
+          : []
+    ).flatMap(({ start: first, end: last }): Span[] => {
+      const start = calendar.read(first);
+      if (!start) return [];
+      const read = calendar.read(last);
+      const end = read && read.day >= start.day ? read : undefined;
+      const midnight = end?.time === "00:00" && end.day > start.day;
+      return [
+        {
+          start,
+          lastDay: midnight ? addDays(end.day, -1) : (end?.day ?? start.day),
+          ...(end ? { end } : {}),
+        },
+      ];
+    });
+    const due = calendar.read(item.due);
+    const date = calendar.read(item.date);
+    return {
+      item,
+      title,
+      side,
+      body,
+      length,
+      spans: spans.sort((a, b) => a.start.at - b.start.at),
+      ...(due ? { due } : {}),
+      ...(date ? { date } : {}),
+    };
+  }
+
+  #names(): Person[] {
+    const names = new Map<string, Person>();
+    const add = (name: string | undefined) => {
+      const tokens = words(fold(name ?? ""));
+      if (name && tokens.length && !names.has(tokens.join(" ")))
+        names.set(tokens.join(" "), { name: name.trim(), tokens });
+    };
+    for (const { item } of this.entries) if (item.kind === "contact") add(item.title);
+    for (const { item } of this.entries) {
+      add(item.from);
+      item.people?.forEach(add);
+    }
+    const all = [...names.values()];
+    // "Bob" in a chat is the one Bob in the contacts, not a second person.
+    return all.filter(
+      (person) =>
+        person.tokens.length > 1 ||
+        !all.some((other) => other !== person && other.tokens[0] === person.tokens[0]),
+    );
+  }
+
+  isOwner(name: string | undefined): boolean {
+    return !!name && !!this.owner && fold(name) === fold(this.owner);
+  }
+
+  /** The person that a name in an item means, so that "Bob" and "Bob Meadow" are one. */
+  person(name: string): Person | undefined {
+    const tokens = words(fold(name));
+    const exact = this.people.find((person) => person.tokens.join(" ") === tokens.join(" "));
+    if (exact) return exact;
+    const first = this.people.filter((person) => person.tokens[0] === tokens[0]);
+    return tokens.length === 1 && first.length === 1 ? first[0] : undefined;
+  }
+
+  /** Names in the question. `question` keeps its capitals: "Will" is a name, "will" is not. */
+  mentions(question: string): Mention[] {
+    const said = [...question.matchAll(/[\p{L}\p{M}\p{N}.'’-]+/gu)].flatMap(
+      ({ 0: word, index }) => {
+        const token = words(fold(word))[0];
+        const capital = /^\p{Lu}/u.test(word) && question.slice(0, index).trim() !== "";
+        return token ? [{ word: word.replace(/['’]s?$|[.?,!]+$/gu, ""), token, capital }] : [];
+      },
+    );
+    const mentions: Mention[] = [];
+    for (let at = 0; at < said.length; at++) {
+      const here = said[at] as (typeof said)[number];
+      const usable = (person: Person) => !this.isOwner(person.name);
+      const full = this.people
+        .filter(usable)
+        .filter(
+          ({ tokens }) =>
+            tokens.length > 1 && tokens.every((token, index) => said[at + index]?.token === token),
+        )
+        .sort((a, b) => b.tokens.length - a.tokens.length)[0];
+      if (full) {
+        const length = full.tokens.length;
+        const people = this.people.filter(
+          (person) => person.tokens.join(" ") === full.tokens.join(" "),
+        );
+        mentions.push({ stems: full.tokens.map(stem), said: full.name, people });
+        at += length - 1;
+        continue;
+      }
+      if (isStop(here.token) && !here.capital) continue;
+      const matches = (token: string | undefined) =>
+        token === here.token || (token !== undefined && `${token}s` === here.token);
+      const people = this.people
+        .filter(usable)
+        .filter(
+          ({ tokens }) => matches(tokens[0]) || (tokens.length > 1 && matches(tokens.at(-1))),
+        );
+      const first = people.filter(({ tokens }) => matches(tokens[0]));
+      const chosen = first.length ? first : people;
+      if (chosen.length) {
+        const token = chosen[0]?.tokens.find(matches) as string;
+        mentions.push({ stems: [stem(token)], said: here.word, people: chosen });
+      }
+    }
+    return mentions;
+  }
+
+  /** How much a word says about an item: rare words more, words in no item the most. */
+  weight(term: string): number {
+    const found = this.#frequency.get(term) ?? 0;
+    return Math.log1p((this.entries.length - found + 0.5) / (found + 0.5));
+  }
+  knows(term: string): boolean {
+    return this.#frequency.has(term);
+  }
+  get vocabulary(): Iterable<string> {
+    return this.#frequency.keys();
+  }
+
+  relevance(entry: Entry, terms: readonly string[]): Relevance {
+    let total = 0;
+    let covered = 0;
+    let score = 0;
+    let all = true;
+    for (const term of terms) {
+      const weight = this.weight(term);
+      const place = entry.title.has(term)
+        ? 1
+        : entry.side.has(term)
+          ? 0.8
+          : entry.body.has(term)
+            ? 0.5
+            : 0;
+      total += weight;
+      score += weight * place;
+      if (place) covered += weight;
+      else all = false;
+    }
+    return total
+      ? { coverage: covered / total, score: score / total, all }
+      : { coverage: 1, score: 1, all };
+  }
+
+  /** BM25 with the title counted three times and the side fields twice. */
+  bm25(entry: Entry, terms: readonly string[]): number {
+    let score = 0;
+    const norm = 1.2 * (0.25 + 0.75 * (entry.length / (this.#averageLength || 1)));
+    for (const term of terms) {
+      const frequency =
+        (entry.title.has(term) ? 3 : 0) +
+        (entry.side.has(term) ? 2 : 0) +
+        (entry.body.get(term) ?? 0);
+      score += (this.weight(term) * frequency * 2.2) / (frequency + norm);
+    }
+    return score;
+  }
+}
+
+const sentences = new Intl.Segmenter("en-GB", { granularity: "sentence" });
+/** Lines of a text, with long ones cut into sentences. */
+export function passages(text: string): string[] {
+  return text
+    .slice(0, MAX_TEXT)
+    .split(/\n+/u)
+    .flatMap((line) =>
+      line.length > 220 ? [...sentences.segment(line)].map(({ segment }) => segment) : [line],
+    )
+    .map((line) => line.replace(/\s+/gu, " ").trim())
+    .filter((line) => /[\p{L}\p{N}]/u.test(line));
+}

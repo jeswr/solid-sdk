@@ -30,6 +30,19 @@ export interface PodFact {
   kind?: "date" | "email" | "phone" | "reference" | "text";
 }
 
+export interface PodOccurrence {
+  start: string;
+  end?: string;
+}
+
+/**
+ * Labels that `answerQuestion` knows more about than their name: "email", "phone", "address",
+ * "birthday", "organisation", "expires", "number", "issued by", "booking reference",
+ * "flight number", "type" ("flight", "train", "stay" and so on for a booking), "from", "to",
+ * "assigned to", "status" ("unread") and "part of" (a parent category). Any other label can be
+ * asked for by its own words, for example "balance" or "servings".
+ */
+
 /**
  * One thing from the owner's pod, reduced to what a question can be answered from. The caller
  * reads the pod and maps its RDF to items; this package never fetches or parses RDF.
@@ -44,16 +57,28 @@ export interface PodItem {
   title: string;
   /** Plain text of its body, if it has one. */
   text?: string;
-  /** Start and end of an event, booking or trip: an ISO day (all day) or an ISO instant. */
+  /**
+   * Start and end of an event, booking or trip: an ISO day (all day) or an ISO instant.
+   * An `end` that is a day is the last day itself, not the day after it.
+   */
   start?: string;
   end?: string;
+  /**
+   * Every time it takes place, soonest first, when there is more than one: a repeating event
+   * near today, or the visits to a place. `start` and `end` are then one of these.
+   */
+  occurrences?: readonly PodOccurrence[];
   /** When a task is due: an ISO day or an ISO instant. */
   due?: string;
   done?: boolean;
-  /** When it was sent, written, paid or saved. */
+  /** When it was sent, written, paid or saved; for a task that is done, when it was finished. */
   date?: string;
+  /** Money paid out is negative and money received is positive, as on a bank statement. */
   amount?: { value: number; currency: string };
-  /** Spending category, project, notebook, calendar or chat name. */
+  /**
+   * Spending category, project, notebook, calendar or chat name. A move between the owner's own
+   * accounts has the group "Transfers", so that it never counts as spending or income.
+   */
   group?: string;
   /** Names of the people in it: attendees, participants, the sender of a message. */
   people?: readonly string[];
