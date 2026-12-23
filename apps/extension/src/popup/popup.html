@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="../shared/suite-tokens.css" />
   <link rel="stylesheet" href="popup.css" />
   <link rel="stylesheet" href="../popup/profiles.css" />
+  <link rel="stylesheet" href="../save/save.css" />
 </head>
 <body>
   <a class="skip-link" href="#content">Skip to account</a>
@@ -38,17 +39,9 @@
     </div>
 
     <main id="content">
-      <!-- Signed out: the suite-wide login surface, driven by MessageBridgeLoginController
-           (see account-surface.ts, shared with the side panel) so the actual auth still
-           runs in the service worker. The panel's OWN auto-restore is disabled via the
-           `.autoRestore = false` PROPERTY in account-surface.ts (NOT a markup attribute —
-           the surface owns the restore flow; see the note there). -->
+      <!-- Signed out: the sign-in form (popup/sign-in-form.ts). The service worker signs in. -->
       <section id="signed-out" hidden>
-        <div id="login-form">
-          <jeswr-login-panel id="login-panel" webid-label="Account ID"
-            subtitle="Your account ID is a URL."
-            add-account-label="Use a different account"></jeswr-login-panel>
-        </div>
+        <div id="login-form"></div>
       </section>
 
       <!-- Restoring / signing in -->
@@ -59,6 +52,8 @@
 
       <!-- Signed in -->
       <section id="signed-in" hidden>
+        <p id="account-notice" class="form-error" role="alert" hidden></p>
+        <section id="save" class="card" aria-label="Save"></section>
         <div class="account-card">
           <jeswr-account-menu id="account-menu"></jeswr-account-menu>
           <div class="account-details">

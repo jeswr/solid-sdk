@@ -59,7 +59,7 @@ beforeEach(() => {
       return Response.json({
         access_token: 'fixture-access',
         refresh_token: 'fixture-refresh',
-        id_token: new jose.UnsecuredJWT({ webid: WEBID }).encode(),
+        id_token: new jose.UnsecuredJWT({ webid: WEBID, iss: ISSUER }).encode(),
         expires_in: 3600,
       });
     }

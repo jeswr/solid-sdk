@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 4.8
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 /**
  * Legacy session migration plus extension settings in `chrome.storage.local`.
  * New sessions, keys, grants and pod settings belong to ProfileStore in IndexedDB;
@@ -20,6 +21,7 @@
  * The refresh token is never logged; only the WebID/display is ever surfaced to a page.
  */
 
+import { MAX_DEFAULT_TAGS, SAVE_DEFAULTS, type SaveDefaults } from '../shared/save';
 import { type ClassGrant, pruneExpiredGrants, sanitiseGrants } from './core/class-grant';
 
 const KEYS = {
@@ -32,6 +34,7 @@ const KEYS = {
   grantedOrigins: 'solid:granted-origins',
   classGrants: 'solid:class-grants',
   authParams: 'solid:auth-params',
+  saveDefaults: 'solid:save-defaults',
 } as const;
 
 /**
@@ -182,6 +185,25 @@ export async function saveClientIdMode(mode: unknown): Promise<void> {
     throw new Error('Invalid clientIdMode setting; expected document or dcr.');
   }
   await set(KEYS.clientIdMode, mode);
+}
+
+/** What every save starts with. An unreadable value falls back to the shipped defaults. */
+export async function loadSaveDefaults(): Promise<SaveDefaults> {
+  const stored = await get<Partial<SaveDefaults>>(KEYS.saveDefaults);
+  return {
+    suggest: typeof stored?.suggest === 'boolean' ? stored.suggest : SAVE_DEFAULTS.suggest,
+    tags:
+      typeof stored?.tags === 'string'
+        ? stored.tags.slice(0, MAX_DEFAULT_TAGS)
+        : SAVE_DEFAULTS.tags,
+  };
+}
+
+export async function saveSaveDefaults(value: unknown): Promise<void> {
+  const { suggest, tags } = (value ?? {}) as Partial<SaveDefaults>;
+  if (typeof suggest !== 'boolean' || typeof tags !== 'string')
+    throw new Error('Those save settings can’t be used.');
+  await set(KEYS.saveDefaults, { suggest, tags: tags.trim().slice(0, MAX_DEFAULT_TAGS) });
 }
 
 export async function loadClientIds(): Promise<Record<string, string>> {

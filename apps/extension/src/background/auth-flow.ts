@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
+// AUTHORED-BY Claude Opus 5.6
 /**
  * The Solid-OIDC authorization-code + PKCE + DPoP login, adapted for the MV3 service
  * worker (no `window`): the interactive redirect is driven by
@@ -23,7 +24,7 @@ import {
 } from './client-id';
 import { createDpopProof, dpopThumbprint, generateDpopKeyPair } from './core/dpop';
 import { isLoopbackHost } from './core/origin-policy';
-import { parseWebIdProfile, selectIssuer } from './core/webid';
+import { parseWebIdProfile, selectIssuer, type WebIdProfile } from './core/webid';
 import {
   type AuthParams,
   clearAuthParams,
@@ -32,6 +33,14 @@ import {
   type StoredSession,
   saveAuthParams,
 } from './session-store';
+import {
+  isBareSite,
+  readPublicDocument,
+  SignInError,
+  sameIssuer,
+  signInUrl,
+  verifyClaimedAccount,
+} from './sign-in-address';
 
 const SCOPE = CLIENT_ID_SCOPE;
 
@@ -58,9 +67,21 @@ async function fetchOidcConfig(issuer: string): Promise<OidcConfig> {
     throw new Error(`Failed to fetch OIDC configuration (${response.status}) from ${wellKnown}`);
   }
   const config = (await response.json()) as OidcConfig;
+  if (typeof config?.issuer !== 'string') throw new Error(`Invalid OIDC configuration: ${issuer}`);
   // OIDC Discovery §4.3: the returned issuer must equal the requested one.
   if (config.issuer.replace(/\/$/, '') !== issuer.replace(/\/$/, '')) {
     throw new Error(`Issuer mismatch: requested ${issuer}, discovery returned ${config.issuer}`);
+  }
+  // The code, its verifier and the tokens go to these addresses, so they get the same rule.
+  const local = isLoopbackHost(new URL(issuer).hostname);
+  for (const endpoint of [
+    config.authorization_endpoint,
+    config.token_endpoint,
+    ...(config.registration_endpoint === undefined ? [] : [config.registration_endpoint]),
+  ]) {
+    assertIssuerTransport(endpoint);
+    if (!local && isLoopbackHost(new URL(endpoint).hostname))
+      throw new Error(`Refusing a provider endpoint on this computer: ${endpoint}`);
   }
   return config;
 }
@@ -113,13 +134,65 @@ async function pkceChallenge(verifier: string): Promise<string> {
   return jose.base64url.encode(new Uint8Array(digest));
 }
 
-export interface InitiateLoginOptions {
-  readonly webId: string;
+/** What a sign-in starts from. Only an account's own profile gives a `webId` here. */
+interface SignInTarget {
+  readonly config: OidcConfig;
+  readonly account?: { readonly webId: string; readonly profile: WebIdProfile };
+}
+
+type ChooseIssuer = (issuers: string[]) => Promise<string>;
+
+async function accountTarget(
+  webId: string,
+  turtle: string,
+  choose: ChooseIssuer,
+): Promise<SignInTarget> {
+  const profile = parseWebIdProfile(webId, turtle);
+  const issuer = await selectIssuer(profile, webId, choose);
+  return { config: await fetchOidcConfig(issuer), account: { webId, profile } };
+}
+
+/**
+ * A person's own address: a site alone is tried as a provider first, anything longer as an
+ * account first. Nothing is guessed beyond those two readings.
+ */
+async function addressTarget(address: string, choose: ChooseIssuer): Promise<SignInTarget> {
+  const url = signInUrl(address);
+  const provider = async (): Promise<SignInTarget> => {
+    const issuer = new URL(url);
+    issuer.hash = '';
+    issuer.search = '';
+    return { config: await fetchOidcConfig(issuer.href) };
+  };
+  const account = async (): Promise<SignInTarget> => {
+    const { response, text } = await readPublicDocument(url.href, 'text/turtle');
+    if (!response.ok) throw new Error(`No account at ${url.href}`);
+    return accountTarget(url.href, text, choose);
+  };
+  for (const attempt of isBareSite(url) ? [provider, account] : [account, provider]) {
+    try {
+      return await attempt();
+    } catch {
+      // The other reading may still answer.
+    }
+  }
+  throw new SignInError(
+    'We couldn’t find a provider or an account at that address. Check it and try again.',
+  );
+}
+
+export type InitiateLoginOptions = (
+  | { readonly webId: string }
+  | {
+      /** What a person typed or chose: their provider or their own account address. */
+      readonly address: string;
+    }
+) & {
   /** A Client Identifier Document URL to log in as (page-supplied or the extension's own). */
   readonly clientId?: string;
   /** Resolve a multi-issuer ambiguity (the user picks). Defaults to the first issuer. */
   readonly chooseIssuer?: (issuers: string[]) => Promise<string>;
-}
+};
 
 /**
  * Run the interactive authorization-code (DPoP) login for a WebID. The worker commits the
@@ -131,17 +204,12 @@ export async function initiateLogin(options: InitiateLoginOptions): Promise<{
   name: string | null;
   photoUrl: string | null;
 }> {
-  const { webId } = options;
   const clientIdMode = await loadClientIdMode();
-  const turtle = await fetchProfile(webId);
-  const profile = parseWebIdProfile(webId, turtle);
-  const issuer = await selectIssuer(
-    profile,
-    webId,
-    options.chooseIssuer ?? (async (issuers) => issuers[0]),
-  );
-
-  const config = await fetchOidcConfig(issuer);
+  const choose = options.chooseIssuer ?? (async (issuers) => issuers[0]);
+  const { config, account } =
+    'webId' in options
+      ? await accountTarget(options.webId, await fetchProfile(options.webId), choose)
+      : await addressTarget(options.address, choose);
   const redirectUri = getRedirectUri();
 
   // A page-declared document keeps precedence. Only the extension's trusted setting can
@@ -150,7 +218,7 @@ export async function initiateLogin(options: InitiateLoginOptions): Promise<{
   if (!clientId) {
     if (clientIdMode === 'document') {
       if (!(await isPublishedClientIdReachable(PUBLISHED_CLIENT_ID_URL))) {
-        throw new Error('The published Client ID Document is unavailable or invalid.');
+        throw new SignInError('The published Client ID Document is unavailable or invalid.');
       }
       clientId = PUBLISHED_CLIENT_ID_URL;
     } else {
@@ -196,6 +264,11 @@ export async function initiateLogin(options: InitiateLoginOptions): Promise<{
   });
 
   const credentials = await completeLogin(callbackUrl);
+  const { webId, issuer } = credentials.session;
+  // The issuer was read from the requested account's own profile. Any other account the
+  // provider names has to be checked before the caller can store a session for it.
+  const profile =
+    account?.webId === webId ? account.profile : await verifyClaimedAccount(webId, issuer);
   return { ...credentials, name: profile.name, photoUrl: profile.photoUrl };
 }
 
@@ -257,6 +330,9 @@ async function completeLogin(
   };
 
   const idToken = jose.decodeJwt(tokens.id_token);
+  if (typeof idToken.iss !== 'string' || !sameIssuer(idToken.iss, params.issuer)) {
+    throw new Error('Issuer mismatch in the ID token — aborting login.');
+  }
   const webId = (idToken.webid as string) || (idToken.sub as string);
   if (!webId) throw new Error('No WebID in the ID token.');
 

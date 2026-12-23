@@ -43,7 +43,7 @@ describe('profile UI controller', () => {
     const send = vi.fn().mockResolvedValue(snapshot);
     const controller = new ProfileController(vi.fn(), send);
     expect(await controller.add(' https://fixture.invalid/me ')).toBe(true);
-    expect(send).toHaveBeenLastCalledWith({ type: 'SOLID_PROFILE_ADD', webId: profile.webId });
+    expect(send).toHaveBeenLastCalledWith({ type: 'SOLID_PROFILE_ADD', address: profile.webId });
     await controller.rename('1', ' Work ');
     expect(send).toHaveBeenLastCalledWith({
       type: 'SOLID_PROFILE_RENAME',

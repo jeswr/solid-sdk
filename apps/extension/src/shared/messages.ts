@@ -13,6 +13,7 @@
 
 import type { FieldCategory } from '../content/formfill/detect';
 import type { FormFillField, FormFillValue } from './formfill';
+import type { SaveDefaults, SaveRequest } from './save';
 
 /** A namespacing tag on every page↔content postMessage so we ignore unrelated messages. */
 export const CHANNEL = 'solid-browser-ext' as const;
@@ -64,6 +65,15 @@ export interface LoginRequest {
   readonly clientId?: string;
 }
 
+/**
+ * Sign in from the extension's own form, by provider or account address. A web page can only
+ * send `SOLID_LOGIN`, which names an account.
+ */
+export interface SignInRequest {
+  readonly type: 'SOLID_SIGN_IN';
+  readonly address: string;
+}
+
 export interface LogoutRequest {
   readonly type: 'SOLID_LOGOUT';
   readonly stampedOrigin?: string;
@@ -99,7 +109,7 @@ export interface Profile {
 /** Accepted only from browser-attested popup/side-panel contexts. */
 export type ProfileRequest =
   | { readonly type: 'SOLID_PROFILES_LIST' }
-  | { readonly type: 'SOLID_PROFILE_ADD'; readonly webId: string }
+  | { readonly type: 'SOLID_PROFILE_ADD'; readonly address: string }
   | { readonly type: 'SOLID_PROFILE_RENAME'; readonly profileId: string; readonly label: string }
   | { readonly type: 'SOLID_PROFILE_REMOVE'; readonly profileId: string }
   | { readonly type: 'SOLID_PROFILE_SET_DEFAULT'; readonly profileId: string };
@@ -257,11 +267,16 @@ export type SettingsRequest =
       readonly type: 'SOLID_SETTINGS_SET_CLIENT_ID_MODE';
       /** `dcr` or `document`; the worker validates the value against that closed set. */
       readonly clientIdMode: 'dcr' | 'document';
+    }
+  | {
+      readonly type: 'SOLID_SETTINGS_SET_SAVE_DEFAULTS';
+      readonly saveDefaults: SaveDefaults;
     };
 
 export interface SettingsResponse {
   readonly ok?: boolean;
   readonly clientIdMode?: 'dcr' | 'document';
+  readonly saveDefaults?: SaveDefaults;
   readonly error?: string;
 }
 
@@ -329,6 +344,8 @@ export type WorkerRequest =
   | ProfileRequest
   | FetchRequest
   | LoginRequest
+  | SignInRequest
+  | SaveRequest
   | LogoutRequest
   | GetStateRequest
   | SetClientIdRequest
@@ -386,6 +403,12 @@ export interface SessionState {
     name: string | null;
     photoUrl: string | null;
   }>;
+  /**
+   * Why the last sign-in from the extension's own form failed. The toolbar popup closes when
+   * the provider's window opens, so it is shown the next time a surface opens. Extension
+   * contexts only.
+   */
+  readonly signInError?: string;
 }
 
 export interface ActionResult {

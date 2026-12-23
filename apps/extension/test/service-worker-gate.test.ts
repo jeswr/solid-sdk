@@ -1058,7 +1058,7 @@ function profileMessage(type: string, extra: Record<string, unknown> = {}) {
 describe('ProfileStore runtime API and adversarial isolation', () => {
   const actions = [
     { type: 'SOLID_PROFILES_LIST' },
-    { type: 'SOLID_PROFILE_ADD', webId: 'https://hostile.example/#me' },
+    { type: 'SOLID_PROFILE_ADD', address: 'https://hostile.example/#me' },
     { type: 'SOLID_PROFILE_RENAME', profileId: '1', label: 'Hijacked' },
     { type: 'SOLID_PROFILE_REMOVE', profileId: '1' },
     { type: 'SOLID_PROFILE_SET_DEFAULT', profileId: '2' },
@@ -1144,30 +1144,30 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     vi.doMock('../src/background/auth-flow', () => ({ initiateLogin, refreshSession: vi.fn() }));
     await loadWorker();
     expect(
-      (await profileMessage('SOLID_PROFILE_ADD', { webId: credentials.session.webId }))
+      (await profileMessage('SOLID_PROFILE_ADD', { address: credentials.session.webId }))
         .defaultProfileId,
     ).toBe('1');
     for (let i = 2; i <= 8; i++) {
       next = await profileCredentials(String(i));
-      const result = await profileMessage('SOLID_PROFILE_ADD', { webId: next.session.webId });
+      const result = await profileMessage('SOLID_PROFILE_ADD', { address: next.session.webId });
       expect(result.ok).toBe(true);
       expect(result.defaultProfileId).toBe('1');
     }
     expect(profileDb.state.records).toHaveLength(8);
     expect(profileDb.state.records[1].grantedOrigins).toEqual([]);
     const rejected = await profileMessage('SOLID_PROFILE_ADD', {
-      webId: 'https://ninth.example/#me',
+      address: 'https://ninth.example/#me',
     });
-    expect(rejected.error).toMatch(/8 profiles/);
+    expect(rejected.error).toMatch(/8 accounts/);
     expect(initiateLogin).toHaveBeenCalledTimes(8);
     next = credentials;
-    expect((await profileMessage('SOLID_PROFILE_ADD', { webId: next.session.webId })).ok).toBe(
+    expect((await profileMessage('SOLID_PROFILE_ADD', { address: next.session.webId })).ok).toBe(
       true,
     );
     expect(profileDb.state.records).toHaveLength(8);
-    initiateLogin.mockRejectedValueOnce(new Error('fixture cancelled'));
-    expect((await profileMessage('SOLID_PROFILE_ADD', { webId: next.session.webId })).error).toBe(
-      'fixture cancelled',
+    initiateLogin.mockRejectedValueOnce(new Error('Authorization was cancelled.'));
+    expect((await profileMessage('SOLID_PROFILE_ADD', { address: next.session.webId })).error).toBe(
+      'Sign-in was closed before it finished.',
     );
     expect(storage.has('solid:session')).toBe(false);
     expect(idbDpopKey).toBeUndefined();

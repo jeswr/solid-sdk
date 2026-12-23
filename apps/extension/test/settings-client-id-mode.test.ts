@@ -19,6 +19,7 @@ import {
   loadClientIdMode,
   saveClientIdMode,
 } from '../src/background/session-store';
+import { SAVE_DEFAULTS } from '../src/shared/save';
 import { MemoryProfileDb, profileCredentials } from './profile-fixtures';
 
 let profileDb: MemoryProfileDb;
@@ -240,13 +241,21 @@ describe('settings messages (real service-worker listener)', () => {
       clientIdMode: 'dcr',
     });
     expect(storage.has(KEY)).toBe(false);
-    expect(await setMode('document')).toEqual({ ok: true, clientIdMode: 'document' });
+    expect(await setMode('document')).toEqual({
+      ok: true,
+      clientIdMode: 'document',
+      saveDefaults: SAVE_DEFAULTS,
+    });
     expect(storage.get(KEY)).toBe('document');
     expect(await send({ type: 'SOLID_SETTINGS_GET' }, settingsPage)).toEqual({
       ok: true,
       clientIdMode: 'document',
     });
-    expect(await setMode('dcr')).toEqual({ ok: true, clientIdMode: 'dcr' });
+    expect(await setMode('dcr')).toEqual({
+      ok: true,
+      clientIdMode: 'dcr',
+      saveDefaults: SAVE_DEFAULTS,
+    });
     expect(storage.get(KEY)).toBe('dcr');
   });
 
@@ -256,7 +265,11 @@ describe('settings messages (real service-worker listener)', () => {
       ['document', { ...settingsPage, url: `${SETTINGS_URL}?from=menu#modes` }],
       ['dcr', { id: EXTENSION_ID, origin: ORIGIN, url: SETTINGS_URL }],
     ] as const) {
-      expect(await setMode(mode, sender)).toEqual({ ok: true, clientIdMode: mode });
+      expect(await setMode(mode, sender)).toEqual({
+        ok: true,
+        clientIdMode: mode,
+        saveDefaults: SAVE_DEFAULTS,
+      });
       expect(storage.get(KEY)).toBe(mode);
     }
   });
@@ -380,7 +393,11 @@ describe('settings messages (real service-worker listener)', () => {
     storage.set(KEY, 'broken');
     const reply = await send({ type: 'SOLID_SETTINGS_GET' }, settingsPage);
     expect(reply).toEqual({ error: 'Invalid clientIdMode setting; expected document or dcr.' });
-    expect(await setMode('dcr')).toEqual({ ok: true, clientIdMode: 'dcr' });
+    expect(await setMode('dcr')).toEqual({
+      ok: true,
+      clientIdMode: 'dcr',
+      saveDefaults: SAVE_DEFAULTS,
+    });
   });
 
   it('no page message can set the mode through another request type', async () => {
@@ -427,7 +444,7 @@ describe('a mode change applies to the next sign-in only', () => {
     await store.login(alice.session, alice.keyPair, { ...alice.display, photoUrl: null });
     return alice;
   }
-  const addProfile = () => send({ type: 'SOLID_PROFILE_ADD', webId }, popup);
+  const addProfile = () => send({ type: 'SOLID_PROFILE_ADD', address: webId }, popup);
   const registrations = () => fetchCalls.filter((url) => url === registrationEndpoint);
 
   it('leaves a signed-in profile, its tokens and its client identity untouched', async () => {
@@ -439,7 +456,11 @@ describe('a mode change applies to the next sign-in only', () => {
     const records = structuredClone(profileDb.state);
     fetchCalls.length = 0;
 
-    expect(await setMode('document')).toEqual({ ok: true, clientIdMode: 'document' });
+    expect(await setMode('document')).toEqual({
+      ok: true,
+      clientIdMode: 'document',
+      saveDefaults: SAVE_DEFAULTS,
+    });
 
     // No network, no re-registration, no sign-out and no rewrite of the stored session.
     expect(fetchCalls).toEqual([]);
@@ -475,7 +496,7 @@ describe('a mode change applies to the next sign-in only', () => {
     // Back to dcr: the next sign-in registers and reaches the authorization prompt.
     fetchCalls.length = 0;
     await setMode('dcr');
-    expect((await addProfile()).error).toContain('Authorization was cancelled');
+    expect((await addProfile()).error).toContain('Sign-in was closed');
     expect(registrations()).toHaveLength(1);
     expect(fetchCalls).not.toContain(PUBLISHED_CLIENT_ID_URL);
     expect(new URL(launch.mock.calls[0][0].url).searchParams.get('client_id')).toBe(

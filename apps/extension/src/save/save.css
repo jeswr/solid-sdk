@@ -1,0 +1,182 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+/* The save form and the sign-in form, in the popup, the side panel and the save window. */
+[hidden] { display: none !important; }
+.save-window .container { max-width: var(--dialog-md); margin-inline: auto; padding: var(--space-4); }
+.save-app {
+  margin: 0 0 var(--space-4);
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--weight-lg);
+}
+.card { overflow-wrap: anywhere; }
+.card, #login-form {
+  min-width: 0;
+  padding: var(--space-4);
+  margin-bottom: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.card:empty { display: none; }
+:is(#save, #login-form) h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  line-height: var(--lh-lg);
+  font-weight: var(--weight-lg);
+  letter-spacing: var(--tracking-lg);
+}
+:is(#save, #login-form) h3 {
+  margin: var(--space-3) 0 var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--weight-lg);
+}
+/* Focus moves here so a screen reader reads the result; it is not a control. */
+.save-heading:focus { outline: none; }
+.save-address, .form-hint {
+  margin: var(--space-1) 0 0;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+}
+.save-address { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.save-message { margin: var(--space-2) 0 0; }
+.form-error {
+  margin: var(--space-2) 0 0;
+  color: var(--destructive);
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+  overflow-wrap: anywhere;
+}
+.form-error:empty, .form-hint:empty { margin: 0; }
+.field, .save-fields { min-width: 0; margin-top: var(--space-3); }
+.field:empty { margin: 0; }
+.field-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0 var(--space-3); }
+.field label, #sign-in-other label {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--weight-lg);
+}
+:is(.field, .field-row) :is(input, textarea, select) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-h, 36px);
+  padding: var(--space-1\.5) var(--space-3);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+}
+:is(.field, .field-row) input::placeholder { color: var(--foreground-muted); opacity: 1; }
+.field textarea { resize: vertical; }
+.field-row { display: flex; gap: var(--space-2); }
+#sign-in-other { margin-top: var(--space-4); }
+.save-kinds {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+}
+.save-kinds legend {
+  padding: 0 0 var(--space-1);
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--weight-lg);
+}
+.save-kinds label { position: relative; flex: 1; cursor: pointer; }
+.save-kinds input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.save-kinds span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-h, 36px);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+}
+.save-kinds input:checked + span {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+  font-weight: var(--weight-lg);
+}
+.save-kinds input:focus-visible + span { outline: 2px solid var(--ring); outline-offset: 2px; }
+.save-notice p {
+  margin: var(--space-3) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+}
+.save-notice a, .form-hint a { color: var(--primary); }
+.save-more { margin-top: var(--space-3); }
+.save-more summary {
+  min-height: var(--space-6);
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  line-height: var(--space-6);
+  cursor: pointer;
+}
+.save-lines {
+  max-height: 180px;
+  margin: var(--space-2) 0 0;
+  padding-inline-start: var(--space-6);
+  overflow: auto;
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+}
+.save-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
+.primary, .secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-h, 36px);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
+  font: inherit;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+}
+.secondary:hover { background: var(--surface-2); }
+.primary {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+#save-form .save-actions .primary { flex: 1; }
+.primary:disabled { opacity: 0.7; cursor: default; }
+.save-launch { width: 100%; margin-bottom: var(--space-3); }
+.provider-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.choice {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--row-h, 44px);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.choice:hover { background: var(--surface-2); }
+.choice-text { min-width: 0; overflow-wrap: anywhere; }
+.choice strong { display: block; font-weight: var(--weight-lg); }
+.choice small { color: var(--foreground-muted); font-size: var(--text-sm); line-height: var(--lh-sm); }
+[aria-busy="true"] > .provider-list .choice, #login-form[aria-busy="true"] .choice { opacity: 0.6; }
+@media (pointer: coarse) {
+  :is(.field, .field-row) :is(input, textarea, select), .save-kinds span, .save-more summary, .primary, .secondary { min-height: 44px; }
+}
