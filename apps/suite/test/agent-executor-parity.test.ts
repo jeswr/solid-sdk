@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 /**
  * Parity between the approvals screen and the real executor. The e2e specs drive a daemon double;
  * here the Suite's own signer writes approvals and controls to the demo pod, and the real
@@ -296,5 +297,24 @@ describe("UI-signed decisions through the real executor", () => {
     });
     expect(h.binding.send.transmit).not.toHaveBeenCalled();
     expect(h.records.get(entry.proposal.id)).toBeUndefined();
+  });
+
+  it("sends nothing from an account the owner disconnected, a day and a month later", async () => {
+    const { h, entry, shown, signer, executor, client } = await parity("parity-disconnect");
+    await signer.signApproval(await shown(), "approve");
+    const disconnect = await signer.signControl("SetBindingState", {
+      target: client.paths.resolveSlug("accounts", "gmail"),
+      binding: h.binding.id,
+      bindingState: "disabled",
+    });
+    for (const days of [0, 1, 31]) {
+      h.state.at = new Date(Date.parse(NOW) + days * 86_400_000).toISOString();
+      expect(await executor.transmit(entry.proposal.id)).toEqual({
+        status: "refused",
+        reason: "account-send-off",
+      });
+    }
+    expect(h.binding.send.transmit).not.toHaveBeenCalled();
+    expect(await executor.appliedControls()).toEqual([disconnect.id]);
   });
 });

@@ -1,10 +1,22 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
-import { type Account, accountBinding, foldBindingControls } from "@jeswr/agent-model";
+// AUTHORED-BY Claude Opus 5.6
+import {
+  type Account,
+  accountBinding,
+  foldBindingControls,
+  latestBindingControls,
+} from "@jeswr/agent-model";
 import { type AgentClient, createAgentClient, isLoaded, type Row, type Unreadable } from "./client";
 import type { ProfileSession } from "./profile";
-import { type DisplayControl, loadedRecords, readAccounts, readControl } from "./readers";
+import {
+  type DisplayControl,
+  type Heartbeat,
+  loadedRecords,
+  readAccounts,
+  readControl,
+} from "./readers";
 import { createAgentSigner } from "./sign";
 import { createAgentVerifier } from "./verify";
 
@@ -69,24 +81,25 @@ export function accountLoginCommand(account: Pick<Account, "id" | "channel" | "c
 
 type AccountControl = DisplayControl;
 
+/** The owner's verified settings for one account, whatever their dates: the fold decides those. */
 function accountControls(
-  account: Account,
+  account: Pick<Account, "id">,
   controls: readonly AccountControl[],
   owner: string,
-  now: number,
 ) {
   return controls.filter(
     (control) =>
       control.verification === "verified" &&
       control.attributedTo === owner &&
       control.kind === "SetBindingState" &&
-      control.target === account.id &&
-      control.binding === accountBinding(account) &&
-      Date.parse(control.createdAt) <= now &&
-      Date.parse(control.expires) > now,
+      control.target === account.id,
   );
 }
-/** A signed change remains visible while the daemon catches up with its account record. */
+/**
+ * The account's settings now, by the same rules the agent applies: a disconnect or a switched-off
+ * action stands until a later change allows it again; a change that allows something counts only
+ * while it is current.
+ */
 export function overlayAccountControls(
   account: Account,
   controls: readonly AccountControl[],
@@ -95,11 +108,26 @@ export function overlayAccountControls(
 ): Account {
   return foldBindingControls(
     account,
-    accountControls(account, controls, owner, now).map((control) => ({
+    accountControls(account, controls, owner).map((control) => ({
       ...control,
       type: "control-statement" as const,
     })),
+    now,
   );
+}
+
+/**
+ * Whether the agent's computer has said, in its last check-in, that it read the newest change to
+ * this account. Undefined when the owner has signed no change.
+ */
+export function settingsReceived(
+  account: Pick<Account, "id">,
+  controls: readonly AccountControl[],
+  heartbeat: Heartbeat | undefined,
+  owner: string,
+): boolean | undefined {
+  const [latest] = latestBindingControls(accountControls(account, controls, owner));
+  return latest && (heartbeat?.applied.includes(latest.id) ?? false);
 }
 
 export async function readAccountSettings(
@@ -114,6 +142,8 @@ export async function readAccountSettings(
       createAgentVerifier(session, () => new Date(now)),
     ),
   ]);
+  // A missed disconnect would show as connected, so a partial listing is not shown at all.
+  if (!controls.complete) throw new Error("There are too many agent controls to check.");
   return [
     ...accounts.map((row) =>
       isLoaded(row)
@@ -131,6 +161,15 @@ export type AccountSettings = Pick<Account, "restrictions" | "bindingState">;
 export interface AccountPatch {
   restrictions?: Partial<Account["restrictions"]>;
   bindingState?: Account["bindingState"];
+}
+/** The latest change to the account is dated in this device's future, so nothing can follow it yet. */
+export class ClockAheadError extends Error {
+  constructor() {
+    super(
+      "This account was last changed on a device whose clock is ahead of this one. Check the time on your devices, then try again.",
+    );
+    this.name = "ClockAheadError";
+  }
 }
 /** Read through HTTP caches, including the listing and the owner's verification keys. */
 export async function persistAccountPatch(
@@ -153,26 +192,32 @@ export async function persistAccountPatch(
       fresh.read(id, "account"),
       readControl(fresh, createAgentVerifier(verifiedSession, now)),
     ]);
-    if (controls.some((c) => !isLoaded(c))) throw new Error("Couldn't check the latest settings.");
-    const relevant = accountControls(
-      row.record,
-      loadedRecords(controls),
-      session.webId,
-      now().getTime(),
-    );
+    if (!controls.complete || controls.some((c) => !isLoaded(c)))
+      throw new Error("Couldn't check the latest settings.");
+    const relevant = accountControls(row.record, loadedRecords(controls), session.webId);
     return {
       settings: overlayAccountControls(row.record, relevant, session.webId, now().getTime()),
       controls: relevant,
     };
   };
   const before = await read();
-  await createAgentSigner(verifiedSession, fresh, now).signControl("SetBindingState", {
-    target: id,
-    binding: accountBinding(before.settings),
-    // A restriction toggle cannot reconnect an account, even if a disconnect races the signature.
-    ...(patch.bindingState ? { bindingState: patch.bindingState } : {}),
-    ...(patch.restrictions ? { restrictions: patch.restrictions } : {}),
-  });
+  // Changes apply in signing order, so this one must be later than every one already stored,
+  // even one from a device whose clock is ahead.
+  const newest = Math.max(...before.controls.map((control) => Date.parse(control.createdAt)));
+  const permits =
+    patch.bindingState === "connected" || Object.values(patch.restrictions ?? {}).includes(true);
+  if (permits && newest > now().getTime()) throw new ClockAheadError();
+  await createAgentSigner(verifiedSession, fresh, now).signControl(
+    "SetBindingState",
+    {
+      target: id,
+      binding: accountBinding(before.settings),
+      // A restriction toggle cannot reconnect an account, even if a disconnect races the signature.
+      ...(patch.bindingState ? { bindingState: patch.bindingState } : {}),
+      ...(patch.restrictions ? { restrictions: patch.restrictions } : {}),
+    },
+    newest,
+  );
   const after = await read();
   return applyPatch(after.settings, {});
 }
