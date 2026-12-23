@@ -2308,6 +2308,7 @@ chrome.runtime.onMessage.addListener(
         return true;
       case 'SOLID_SAVE_DRAFT':
       case 'SOLID_SAVE_CHECK':
+      case 'SOLID_SAVE_CALENDARS':
       case 'SOLID_SAVE_COMMIT':
       case 'SOLID_SAVE_UNDO':
         respond(saves.handle(message, sender));

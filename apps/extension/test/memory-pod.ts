@@ -8,7 +8,7 @@ import { DataFactory, Parser, Writer } from 'n3';
 
 const LDP = 'http://www.w3.org/ns/ldp#';
 const TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
-const { namedNode, quad } = DataFactory;
+const { literal, namedNode, quad } = DataFactory;
 
 export const POD = 'https://pod.example/alex/';
 export const WEBID = `${POD}profile/card#me`;
@@ -37,6 +37,17 @@ export class MemoryPod {
     this.files.set(url, { body, version: (this.files.get(url)?.version ?? 0) + 1 });
   }
 
+  /** Give `url` its own access document: the owner in full, plus `extra` rules. */
+  share(url: string, extra = ''): void {
+    const target = `acl:accessTo <${url}>${url.endsWith('/') ? `; acl:default <${url}>` : ''}`;
+    this.put(
+      `${url}.acl`,
+      `@prefix acl: <http://www.w3.org/ns/auth/acl#>. @prefix foaf: <http://xmlns.com/foaf/0.1/>.
+<#owner> a acl:Authorization; acl:agent <${WEBID}>; ${target}; acl:mode acl:Read, acl:Write, acl:Control.
+${extra && `<#other> a acl:Authorization; ${extra}; ${target}; acl:mode acl:Read.`}`,
+    );
+  }
+
   /** Every resource that is neither a folder nor an access document. */
   documents(): string[] {
     return [...this.files.keys()].filter((url) => !url.endsWith('/') && !url.endsWith('.acl'));
@@ -47,8 +58,22 @@ export class MemoryPod {
     writer.addQuad(quad(namedNode(url), namedNode(TYPE), namedNode(`${LDP}BasicContainer`)));
     for (const child of this.files.keys()) {
       const rest = child.startsWith(url) ? child.slice(url.length) : '';
-      if (rest && !rest.replace(/\/$/, '').includes('/') && !rest.endsWith('.acl'))
+      if (rest && !rest.replace(/\/$/, '').includes('/') && !rest.endsWith('.acl')) {
         writer.addQuad(quad(namedNode(url), namedNode(`${LDP}contains`), namedNode(child)));
+        // One second per version, as a server's modified times would move on.
+        writer.addQuad(
+          quad(
+            namedNode(child),
+            namedNode('http://purl.org/dc/terms/modified'),
+            literal(
+              new Date(
+                1_800_000_000_000 + (this.files.get(child)?.version ?? 0) * 1000,
+              ).toISOString(),
+              namedNode('http://www.w3.org/2001/XMLSchema#dateTime'),
+            ),
+          ),
+        );
+      }
     }
     let text = '';
     writer.end((_error, result) => {

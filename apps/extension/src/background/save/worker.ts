@@ -7,6 +7,7 @@
 import type { Profile } from '../../shared/messages';
 import type {
   PageDraft,
+  SaveCalendarsResponse,
   SaveCheckResponse,
   SaveCommitResponse,
   SaveDefaults,
@@ -17,13 +18,15 @@ import type {
   SaveUndoResponse,
 } from '../../shared/save';
 import { refusalMessage, savableAddress } from './address';
-import { pageDraft } from './details';
-import { SaveError, saveErrorMessage } from './errors';
+import { line, pageDraft } from './details';
+import { SaveError, type SaveErrorCode, saveErrorCode, saveErrorMessage } from './errors';
 import { type PageReading, readTab } from './extract';
 import {
   type CollectionSettings,
+  calendarAudience,
   findSaved,
   listCalendars,
+  type SavedResource,
   type Seen,
   type SeenStore,
   saveItem,
@@ -38,6 +41,15 @@ const COLLECTIONS = 'solid:save-collections';
 const MAX_DRAFTS = 5;
 const MAX_RECEIPTS = 20;
 const CHECK_TIMEOUT_MS = 8_000;
+/** Refusals that hold whatever became of an earlier request in the same save. */
+const DEFINITE: ReadonlySet<SaveErrorCode> = new Set<SaveErrorCode>([
+  'private',
+  'forbidden',
+  'busy',
+  'full',
+  'invalid',
+  'calendars',
+]);
 const KINDS: ReadonlySet<unknown> = new Set<SaveKind>(['bookmark', 'recipe', 'event']);
 
 export const SAVE_COMMAND = 'save-page';
@@ -105,13 +117,21 @@ export class SaveWorker {
         Object.entries(receipts).filter(([, receipt]) => receipt.profileId !== profileId),
       ),
     );
+    // In turn after any check still writing down what it read.
+    await this.update(SEEN + profileId, () => ({}));
     await chrome.storage.session.remove(SEEN + profileId);
   }
 
   async handle(
     message: SaveRequest,
     sender: chrome.runtime.MessageSender | undefined,
-  ): Promise<SaveDraftResponse | SaveCheckResponse | SaveCommitResponse | SaveUndoResponse> {
+  ): Promise<
+    | SaveDraftResponse
+    | SaveCheckResponse
+    | SaveCalendarsResponse
+    | SaveCommitResponse
+    | SaveUndoResponse
+  > {
     if (!isSaveSurface(sender)) return { error: 'Saving needs the extension’s own window.' };
     try {
       switch (message.type) {
@@ -119,14 +139,27 @@ export class SaveWorker {
           return await this.draft(message);
         case 'SOLID_SAVE_CHECK':
           return await this.check(message);
+        case 'SOLID_SAVE_CALENDARS':
+          return await this.calendars(message.profileId);
         case 'SOLID_SAVE_COMMIT':
           return await this.commit(message.profileId, message.item);
         case 'SOLID_SAVE_UNDO':
           return await this.undo(message.undoId);
       }
     } catch (error) {
-      return { error: saveErrorMessage(error) };
+      return {
+        error: saveErrorMessage(error),
+        ...(saveErrorCode(error) === 'unconfirmed' ? { unconfirmed: true } : {}),
+      };
     }
+  }
+
+  /** Why an account's pod gave no answer: signed out, or `otherwise` while it is still active. */
+  private async ended(profileId: string, otherwise: SaveError): Promise<SaveError> {
+    const { profiles } = await this.deps.profiles();
+    return profiles.some(({ id, sessionState }) => id === profileId && sessionState === 'active')
+      ? otherwise
+      : new SaveError('signed-out');
   }
 
   private async draft(
@@ -143,33 +176,46 @@ export class SaveWorker {
     if ('error' in stored) return { error: stored.error };
     const { profiles, defaultProfileId } = await this.deps.profiles();
     const active = profiles.filter((profile) => profile.sessionState === 'active');
+    // An account a website added may be someone else's: the person has to pick it themselves.
+    const theirs = active.filter(({ addedByPage }) => !addedByPage);
     return {
       ok: true,
       draft: stored.draft,
       defaults,
-      accounts: active.map(({ id, label, webId }) => ({ id, label, host: new URL(webId).host })),
-      profileId: active.some(({ id }) => id === defaultProfileId)
-        ? defaultProfileId
-        : (active.at(0)?.id ?? null),
+      accounts: active.map(({ id, label, webId, addedByPage }) => ({
+        id,
+        // The name comes from the account's own profile, so it can claim anything.
+        label: line(label, 60),
+        host: new URL(webId).host,
+        ...(addedByPage ? { addedByPage } : {}),
+      })),
+      profileId: (theirs.find(({ id }) => id === defaultProfileId) ?? theirs.at(0))?.id ?? null,
     };
   }
 
   private async tabDraft(
     tabId: number,
     defaults: SaveDefaults,
-    selection?: string,
+    chosen?: { readonly address?: string; readonly title?: string; readonly selection?: string },
   ): Promise<StoredDraft> {
     const before = await chrome.tabs.get(tabId).catch(() => undefined);
+    // The tab went elsewhere after the menu was used: save the page the person was looking at,
+    // with what they selected there, and take nothing from the page that replaced it.
+    if (chosen?.address && before?.url !== chosen.address) return chosenDraft(chosen);
     const address = before?.url || before?.pendingUrl;
     if (!savableAddress(address)) return { error: refusalMessage(address) };
     const read = await readTab(tabId);
     const tab = (await chrome.tabs.get(tabId).catch(() => undefined)) ?? before;
     const url = savableAddress(tab?.url);
     if (!url) return { error: refusalMessage(tab?.url) };
+    if (chosen?.address && tab?.url !== chosen.address) return chosenDraft(chosen);
     // The tab moved on while it was being read: keep its new address, not the old content.
     const reading: PageReading | null = tab?.url === before?.url ? read : null;
     return {
-      draft: pageDraft(url, tab?.title, reading, { selection, suggest: defaults.suggest }),
+      draft: pageDraft(url, tab?.title, reading, {
+        selection: chosen?.selection,
+        suggest: defaults.suggest,
+      }),
     };
   }
 
@@ -180,47 +226,83 @@ export class SaveWorker {
     const url = savableAddress(message.url);
     if (!url || !KINDS.has(kind)) return { ok: true };
     const result = await this.deps.withPod(message.profileId, async (pod) => {
-      const calendars = kind === 'event' ? await listCalendars(pod) : [];
-      const bounded: SavePod = {
-        ...pod,
-        signal: AbortSignal.any([pod.signal, AbortSignal.timeout(CHECK_TIMEOUT_MS)]),
-      };
-      // Not knowing only risks a second copy, so a slow or refusing pod doesn't block the save.
-      const saved = await findSaved(
-        bounded,
-        { kind, url, ...(message.start ? { start: String(message.start) } : {}) },
-        this.seen(message.profileId),
-        calendars,
-      ).catch(() => undefined);
-      return {
-        ok: true,
-        ...(saved ? { saved } : {}),
-        ...(kind === 'event'
-          ? { calendars: calendars.map(({ url: id, title }) => ({ url: id, title })) }
-          : {}),
-      };
+      const calendars = kind === 'event' ? await listCalendars(pod) : undefined;
+      const timeout = AbortSignal.timeout(CHECK_TIMEOUT_MS);
+      const progress = { made: false };
+      try {
+        const saved = await findSaved(
+          { ...pod, signal: AbortSignal.any([pod.signal, timeout]) },
+          { kind, url, ...(message.start ? { start: String(message.start) } : {}) },
+          this.seen(message.profileId, pod.signal, progress),
+          calendars?.calendars,
+        );
+        if (saved) return { ok: true, saved };
+        return { ok: true, ...(saved === null && !calendars?.incomplete ? { checked: true } : {}) };
+      } catch {
+        // Not knowing only risks a second copy, so a slow or refusing pod doesn't block the save.
+        return { ok: true, ...(timeout.aborted && progress.made ? { more: true } : {}) };
+      }
     });
-    if (!result) throw new SaveError('signed-out');
+    if (!result) throw await this.ended(message.profileId, new SaveError('unreachable'));
     return result;
   }
 
-  private seen(profileId: string): SeenStore {
-    const key = SEEN + profileId;
-    return {
-      get: async (folder) => (await this.session<Record<string, Seen>>(key))[folder] ?? {},
-      // Best effort: without it the next check reads the folder again.
-      set: (folder, seen) =>
-        this.update<Record<string, Seen>>(key, (all) => ({ ...all, [folder]: seen })).catch(
-          () => {},
+  private async calendars(profileId: string): Promise<SaveCalendarsResponse> {
+    const result = await this.deps.withPod(profileId, async (pod) => {
+      const { calendars, incomplete } = await listCalendars(pod);
+      return {
+        ok: true,
+        calendars: await Promise.all(
+          calendars.map(async (calendar) => ({
+            url: calendar.url,
+            title: calendar.title,
+            audience: await calendarAudience(pod, calendar),
+          })),
         ),
+        ...(incomplete ? { incomplete } : {}),
+      };
+    });
+    if (!result) throw await this.ended(profileId, new SaveError('unreachable'));
+    return result;
+  }
+
+  private seen(profileId: string, account: AbortSignal, progress: { made: boolean }): SeenStore {
+    const key = SEEN + profileId;
+    const held = async (folder: string) =>
+      (await this.session<Record<string, Seen>>(key))[folder] ?? {};
+    return {
+      get: held,
+      // Best effort: without it the next check reads the folder again.
+      set: async (folder, seen) => {
+        if (Object.keys(seen).length > Object.keys(await held(folder)).length) progress.made = true;
+        // Once the account signs out or is removed, nothing about it may be written down again.
+        await this.update<Record<string, Seen>>(key, (all) =>
+          account.aborted ? all : { ...all, [folder]: seen },
+        ).catch(() => {});
+      },
     };
   }
 
   private async commit(profileId: string, item: SaveItem): Promise<SaveCommitResponse> {
     if (!item || typeof item !== 'object') throw new SaveError('invalid');
     const settings = await collectionSettings();
-    const saved = await this.deps.withPod(profileId, (pod) => saveItem(pod, item, settings));
-    if (!saved) throw new SaveError('signed-out');
+    // Whether any write left, and whether one left without an answer that settles it.
+    const writes = { sent: false, unanswered: false };
+    let saved: SavedResource | null;
+    try {
+      saved = await this.deps.withPod(profileId, (pod) =>
+        saveItem({ ...pod, fetch: watchWrites(pod.fetch, writes) }, item, settings),
+      );
+    } catch (error) {
+      const code = saveErrorCode(error);
+      if (code === 'failed' ? writes.sent : writes.unanswered && !DEFINITE.has(code))
+        throw new SaveError('unconfirmed');
+      throw error;
+    }
+    if (!saved) {
+      if (writes.sent) throw new SaveError('unconfirmed');
+      throw await this.ended(profileId, new SaveError('stopped'));
+    }
     const { etag } = saved;
     if (!etag) return { ok: true, openUrl: saved.openUrl };
     const undoId = crypto.randomUUID();
@@ -242,13 +324,24 @@ export class SaveWorker {
       await undoSave(pod, receipt.url, receipt.etag);
       return true;
     });
-    if (!done) throw new SaveError('signed-out');
+    if (!done)
+      throw await this.ended(
+        receipt.profileId,
+        new SaveError('failed', 'We can’t confirm the undo. Check your pod.'),
+      );
     await this.update<Receipt>(RECEIPTS, ({ [undoId]: _done, ...rest }) => rest);
     return { ok: true };
   }
 
   /** Open the save window for a menu choice or the keyboard shortcut. */
-  async open(request: { tabId?: number; link?: string; selection?: string }): Promise<void> {
+  async open(request: {
+    tabId?: number;
+    link?: string;
+    selection?: string;
+    /** The tab's address and title when the person chose. */
+    address?: string;
+    title?: string;
+  }): Promise<void> {
     const defaults = await this.deps.defaults();
     let stored: StoredDraft;
     if (request.link !== undefined) {
@@ -258,7 +351,7 @@ export class SaveWorker {
         ? { draft: pageDraft(url, '', { description: '', selection: '', blocks: [] }, defaults) }
         : { error: refusalMessage(request.link) };
     } else if (request.tabId === undefined) stored = { error: refusalMessage(undefined) };
-    else stored = await this.tabDraft(request.tabId, defaults, request.selection);
+    else stored = await this.tabDraft(request.tabId, defaults, request);
     const id = crypto.randomUUID();
     await this.update<StoredDraft>(DRAFTS, (drafts) => ({
       ...latest(drafts, MAX_DRAFTS - 1),
@@ -303,6 +396,8 @@ export class SaveWorker {
           ? { link: info.linkUrl ?? '' }
           : {
               tabId: tab?.id,
+              address: tab?.url ?? info.pageUrl,
+              title: tab?.title,
               ...(info.menuItemId === 'solid-save-selection'
                 ? { selection: info.selectionText ?? '' }
                 : {}),
@@ -310,9 +405,46 @@ export class SaveWorker {
       ).catch(() => {});
     });
     chrome.commands?.onCommand.addListener((command, tab) => {
-      if (command === SAVE_COMMAND) void this.open({ tabId: tab?.id }).catch(() => {});
+      if (command === SAVE_COMMAND)
+        void this.open({ tabId: tab?.id, address: tab?.url, title: tab?.title }).catch(() => {});
     });
   }
+}
+
+/** A draft from what Chrome said about a page when it was chosen, without reading any page. */
+function chosenDraft(chosen: {
+  readonly address?: string;
+  readonly title?: string;
+  readonly selection?: string;
+}): StoredDraft {
+  const url = savableAddress(chosen.address);
+  if (!url) return { error: refusalMessage(chosen.address) };
+  const reading: PageReading = { description: '', selection: '', blocks: [] };
+  return {
+    draft: pageDraft(url, chosen.title, reading, { selection: chosen.selection, suggest: false }),
+  };
+}
+
+/** Notes each write that leaves, and any whose answer was lost or came from a failing server. */
+function watchWrites(
+  send: typeof fetch,
+  writes: { sent: boolean; unanswered: boolean },
+): typeof fetch {
+  return async (input, init) => {
+    const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+    if (/^(?:GET|HEAD|OPTIONS)$/i.test(method)) return send(input, init);
+    writes.sent = true;
+    try {
+      const response = await send(input, init);
+      // 501 and 507 say that nothing was stored; other server errors can follow a stored write.
+      if (response.status >= 500 && response.status !== 501 && response.status !== 507)
+        writes.unanswered = true;
+      return response;
+    } catch (error) {
+      writes.unanswered = true;
+      throw error;
+    }
+  };
 }
 
 /** An entry by an id from a message, never an inherited name such as `constructor`. */

@@ -4,7 +4,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountSignInForm } from '../src/popup/sign-in-form';
 import { mountSaveForm } from '../src/save/save-form';
-import type { SaveCommitResponse, SaveDraftResponse, SaveRequest } from '../src/shared/save';
+import type {
+  SaveCalendarsResponse,
+  SaveCheckResponse,
+  SaveCommitResponse,
+  SaveDraftResponse,
+  SaveRequest,
+} from '../src/shared/save';
 import { expectAccessible } from './permission-a11y';
 
 const HTML = '<img src=x onerror=alert(1)>';
@@ -12,7 +18,8 @@ const account = (id: string, label = 'Alex') => ({ id, label, host: 'pod.example
 let root: HTMLElement;
 let draft: SaveDraftResponse;
 let committed: SaveCommitResponse;
-let already: object;
+let already: SaveCheckResponse;
+let calendars: SaveCalendarsResponse;
 let sent: SaveRequest[];
 
 beforeEach(() => {
@@ -22,6 +29,7 @@ beforeEach(() => {
   root = document.getElementById('root') as HTMLElement;
   sent = [];
   already = {};
+  calendars = { ok: true, calendars: [] };
   committed = { ok: true, openUrl: 'https://solid-suite.vercel.app/bookmarks', undoId: 'u' };
   draft = {
     ok: true,
@@ -36,6 +44,7 @@ beforeEach(() => {
         sent.push(message);
         if (message.type === 'SOLID_SAVE_DRAFT') reply(draft);
         else if (message.type === 'SOLID_SAVE_CHECK') reply({ ok: true, ...already });
+        else if (message.type === 'SOLID_SAVE_CALENDARS') reply(calendars);
         else if (message.type === 'SOLID_SAVE_COMMIT') reply(committed);
         else reply({ ok: true });
       },
@@ -56,6 +65,30 @@ async function show(options = {}) {
   await settle();
   return form;
 }
+const type = (name: string, value: string) => {
+  field(name).value = value;
+  field(name).dispatchEvent(new Event(field(name).matches('select') ? 'change' : 'input'));
+};
+const press = async (name: string) => {
+  [...root.querySelectorAll('button')].find(({ textContent }) => textContent === name)?.click();
+  await settle();
+};
+const alertText = () =>
+  [...root.querySelectorAll('[role=alert]')].map(({ textContent }) => textContent).join('');
+const calendar = (title: string, audience: 'private' | 'unknown' | 'shared' | 'public') => ({
+  url: `https://pod.example/calendar/${title}.ttl`,
+  title,
+  audience,
+});
+const eventDraft = () => {
+  draft = {
+    ...draft,
+    draft: {
+      ...(draft.draft as NonNullable<typeof draft.draft>),
+      event: { name: 'Orchestra', allDay: true, start: '2027-03-04' },
+    },
+  };
+};
 const commits = () => sent.filter(({ type }) => type === 'SOLID_SAVE_COMMIT');
 
 describe('the save form', () => {
@@ -160,6 +193,187 @@ describe('the save form', () => {
     expect(root.querySelector('[role=alert]')?.textContent).toBe('Your pod is full.');
     expect(field('title').value).toBe('Mine');
     expect(commits()[0]).toMatchObject({ profileId: '2', item: { title: 'Mine' } });
+  });
+
+  // Back to the form used to start again: the first account, and the page's own words.
+  it('goes back to the same account and edits after an undo', async () => {
+    draft = { ...draft, accounts: [account('1'), account('2', 'Work')] };
+    await show();
+    type('account', '2');
+    type('title', 'Mine');
+    await submit();
+    await press('Undo');
+    await press('Back to the form');
+    expect(field('account').value).toBe('2');
+    expect(field('title').value).toBe('Mine');
+    expect(field('title').disabled).toBe(false);
+    await submit();
+    expect(commits()[1]).toMatchObject({ profileId: '2', item: { title: 'Mine' } });
+  });
+
+  it('makes the person choose when only a website has vouched for an account', async () => {
+    const evil = { id: '9', label: 'Alex', host: 'evil.example', addedByPage: true };
+    draft = { ...draft, accounts: [evil], profileId: null };
+    await show();
+    await expectAccessible(document);
+    await submit();
+    expect(commits()).toEqual([]);
+    expect(alertText()).toBe('Choose an account.');
+    expect(document.activeElement).toBe(field('account'));
+    expect(root.textContent).toContain('Alex (evil.example)');
+    type('account', '9');
+    expect(root.textContent).toContain('Saves to evil.example.');
+    expect(root.textContent).toContain('A website added this account.');
+    await submit();
+    expect(commits()).toHaveLength(1);
+  });
+
+  it('says who can see it with several accounts too', async () => {
+    draft = { ...draft, accounts: [account('1'), account('2', 'Work')] };
+    await show();
+    expect(root.textContent).toContain('Saves to pod.example. Only you can see it.');
+    await submit();
+    expect(root.textContent).toContain('Alex (pod.example)');
+  });
+
+  // A lost answer used to say "try again", which makes a second copy.
+  it.each([
+    [
+      'finds it',
+      { ok: true, saved: { openUrl: 'https://solid-suite.vercel.app/bookmarks' } },
+      'This save reached your pod.',
+      'Save another copy',
+    ],
+    ['finds nothing', { ok: true, checked: true }, 'isn’t in your pod', 'Save bookmark'],
+    ['can’t tell', { ok: true }, 'can’t confirm the save', 'Save bookmark'],
+  ])('looks in the pod after an unconfirmed save, and %s', async (_name, found, text, button) => {
+    already = { ok: true, checked: true };
+    await show();
+    // The extension's worker stopped, so nobody answers.
+    const { sendMessage } = chrome.runtime;
+    chrome.runtime.sendMessage = ((message: SaveRequest, reply: (value?: unknown) => void) => {
+      if (message.type !== 'SOLID_SAVE_COMMIT') return sendMessage(message, reply as never);
+      sent.push(message);
+      already = found;
+      reply();
+    }) as never;
+    await submit();
+    expect(root.textContent).toContain(text);
+    const save = root.querySelector('[type=submit]') as HTMLButtonElement;
+    expect(save.textContent).toBe(button);
+    expect(save.disabled).toBe(false);
+    expect(sent.slice(-2).map((message) => message.type)).toEqual([
+      'SOLID_SAVE_COMMIT',
+      'SOLID_SAVE_CHECK',
+    ]);
+    await expectAccessible(document);
+  });
+
+  it('does not credit an unconfirmed save with a copy that was there before', async () => {
+    already = { ok: true, saved: { openUrl: 'https://solid-suite.vercel.app/bookmarks' } };
+    committed = { error: 'We can’t confirm the save.', unconfirmed: true };
+    await show();
+    await submit();
+    expect(root.textContent).not.toContain('reached your pod');
+    expect(alertText()).toBe('We can’t confirm the save.');
+  });
+
+  it('keeps asking about a large library until it has an answer', async () => {
+    const { sendMessage } = chrome.runtime;
+    let asked = 0;
+    chrome.runtime.sendMessage = ((message: SaveRequest, reply: (value: unknown) => void) => {
+      if (message.type === 'SOLID_SAVE_CHECK')
+        already =
+          ++asked < 3
+            ? { more: true }
+            : { saved: { openUrl: 'https://solid-suite.vercel.app/bookmarks' } };
+      return sendMessage(message, reply as never);
+    }) as never;
+    await show();
+    expect(asked).toBe(3);
+    expect(root.textContent).toContain('You already saved this');
+  });
+
+  it('lists what else a recipe save stores, as text', async () => {
+    draft = {
+      ...draft,
+      draft: {
+        ...(draft.draft as NonNullable<typeof draft.draft>),
+        recipe: { name: 'Beans', ingredients: [], instructions: [] },
+        recipeFacts: [
+          ['By', HTML],
+          ['Picture address', 'https://img.example/b.jpg'],
+        ],
+      },
+    };
+    await show();
+    expect([...root.querySelectorAll('dd')].map(({ textContent }) => textContent)).toEqual([
+      HTML,
+      'https://img.example/b.jpg',
+    ]);
+    expect(root.querySelector('img')).toBeNull();
+    await expectAccessible(document);
+  });
+
+  describe('choosing a calendar', () => {
+    beforeEach(eventDraft);
+    const item = () => (commits().at(-1) as { item: object } | undefined)?.item;
+
+    it('makes the first one only when there is none', async () => {
+      await show();
+      expect(root.textContent).toContain('makes one called “My calendar”. Only you can see it.');
+      await submit();
+      expect(item()).toMatchObject({ calendarUrl: '' });
+    });
+
+    // A failed read used to be shown as having no calendar.
+    it.each([
+      [{ error: 'Your pod didn’t answer.' }, 'Your pod didn’t answer.'],
+      [{ ok: true, calendars: [], incomplete: true }, 'Your calendars couldn’t be loaded.'],
+    ])('does not say there is none when they failed to load: %#', async (reply, text) => {
+      calendars = reply;
+      await show();
+      expect(root.textContent).toContain(text);
+      expect(root.textContent).not.toContain('My calendar');
+      await submit();
+      expect(commits()).toEqual([]);
+      calendars = { ok: true, calendars: [calendar('Home', 'private')] };
+      await press('Try again');
+      expect(root.textContent).toContain('Goes in your “Home” calendar. Only you can see it.');
+      await submit();
+      expect(item()).toMatchObject({ calendarUrl: calendar('Home', 'private').url });
+    });
+
+    it.each([
+      ['shared', 'Other people can see'],
+      ['public', 'Anyone can see this calendar.'],
+      ['unknown', 'couldn’t check who can see'],
+    ] as const)('makes the person choose a %s calendar, and says so', async (audience, text) => {
+      calendars = { ok: true, calendars: [calendar('Family', audience)] };
+      await show();
+      await submit();
+      expect(commits()).toEqual([]);
+      expect(alertText()).toBe('Choose a calendar.');
+      expect(document.activeElement).toBe(field('calendar'));
+      type('calendar', calendar('Family', audience).url);
+      expect(root.querySelector('#save-calendar-hint')?.textContent).toContain(text);
+      await expectAccessible(document);
+      await submit();
+      expect(item()).toMatchObject({ audience });
+    });
+
+    it('prefers one only the person can see, and warns again if that changed', async () => {
+      const [family, home] = [calendar('Family', 'public'), calendar('Home', 'private')];
+      calendars = { ok: true, calendars: [family, home] };
+      committed = { error: 'More people may be able to see this calendar than before.' };
+      await show();
+      expect(field('calendar').value).toBe(home.url);
+      calendars = { ok: true, calendars: [family, { ...home, audience: 'shared' }] };
+      await submit();
+      expect(alertText()).toContain('More people');
+      expect(field('calendar').value).toBe(home.url);
+      expect(root.querySelector('#save-calendar-hint')?.textContent).toContain('Other people');
+    });
   });
 
   it('explains a page it cannot save, and hands over when nobody is signed in', async () => {

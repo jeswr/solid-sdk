@@ -37,12 +37,21 @@ export interface PageEvent {
   readonly description?: string;
 }
 
+/** Who, besides the person, can see what goes in a calendar. */
+export type CalendarAudience = 'private' | 'unknown' | 'shared' | 'public';
+
+/** For a save that may or may not have reached the pod. */
+export const UNCONFIRMED =
+  'Something went wrong and we can’t confirm the save. Check your pod before trying again.';
+
 export interface PageDraft {
   readonly url: string;
   readonly title: string;
   readonly description: string;
   readonly note: string;
   readonly recipe?: PageRecipe;
+  /** The rest of what a recipe save stores, as a label and plain text. */
+  readonly recipeFacts?: readonly (readonly [label: string, value: string])[];
   readonly event?: PageEvent;
   /** The page itself could not be read, so only its address and title are filled in. */
   readonly limited?: boolean;
@@ -62,6 +71,8 @@ export interface SaveAccount {
   readonly id: string;
   readonly label: string;
   readonly host: string;
+  /** A website, not the person, added it. */
+  readonly addedByPage?: boolean;
 }
 
 export type SaveItem =
@@ -90,8 +101,10 @@ export type SaveItem =
       readonly start: string;
       readonly end: string;
       readonly location: string;
-      /** One of the calendars the worker listed; empty creates the first one. */
+      /** One of the calendars the worker listed; empty creates the first when there is none. */
       readonly calendarUrl: string;
+      /** Who the form said can see that calendar; the save stops if it is now more people. */
+      readonly audience?: CalendarAudience;
     };
 
 /** Accepted only from this extension's own popup, side panel and save window. */
@@ -105,6 +118,7 @@ export type SaveRequest =
       readonly url: string;
       readonly start?: string;
     }
+  | { readonly type: 'SOLID_SAVE_CALENDARS'; readonly profileId: string }
   | { readonly type: 'SOLID_SAVE_COMMIT'; readonly profileId: string; readonly item: SaveItem }
   | { readonly type: 'SOLID_SAVE_UNDO'; readonly undoId: string };
 
@@ -114,6 +128,7 @@ export interface SaveDraftResponse {
   readonly draft?: PageDraft;
   readonly defaults?: SaveDefaults;
   readonly accounts?: readonly SaveAccount[];
+  /** The account to preselect. Null when the person has to choose one. */
   readonly profileId?: string | null;
 }
 export interface SaveCheckResponse {
@@ -121,12 +136,28 @@ export interface SaveCheckResponse {
   readonly error?: string;
   /** Present when this page is already in the pod. */
   readonly saved?: { readonly openUrl: string; readonly savedAt?: string };
-  /** For events: the calendars to choose from. */
-  readonly calendars?: readonly { readonly url: string; readonly title: string }[];
+  /** Every saved item was looked at, so no `saved` means this page is not there. */
+  readonly checked?: boolean;
+  /** The library is large and only part of it was read. Asking again goes on from there. */
+  readonly more?: boolean;
+}
+export interface SaveCalendar {
+  readonly url: string;
+  readonly title: string;
+  readonly audience: CalendarAudience;
+}
+export interface SaveCalendarsResponse {
+  readonly ok?: boolean;
+  readonly error?: string;
+  readonly calendars?: readonly SaveCalendar[];
+  /** Some calendars exist but could not be read. */
+  readonly incomplete?: boolean;
 }
 export interface SaveCommitResponse {
   readonly ok?: boolean;
   readonly error?: string;
+  /** The save may have reached the pod although it failed here. */
+  readonly unconfirmed?: boolean;
   readonly openUrl?: string;
   /** Present while the save can still be taken back. */
   readonly undoId?: string;

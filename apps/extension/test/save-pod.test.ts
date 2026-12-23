@@ -8,6 +8,7 @@ import { discoverCalendars, loadRange } from '../../suite/src/apps/calendar/stat
 import type { FetchSession } from '../src/background/core/authenticated-fetch';
 import { generateDpopKeyPair } from '../src/background/core/dpop';
 import {
+  calendarAudience,
   calendarEvent,
   findSaved,
   listCalendars,
@@ -264,7 +265,7 @@ describe('what is saved', () => {
   });
 
   it('makes a first calendar and writes an event the Calendar app shows on both days', async () => {
-    expect(await listCalendars(target)).toEqual([]);
+    expect(await listCalendars(target)).toEqual({ calendars: [], incomplete: false });
     const saved = await saveItem(target, event(), settings);
     expect(saved.openUrl).toContain('2027-03-04');
     const account = { webId: WEBID, storageUrl: POD, fetch: pod.fetch, publicFetch: pod.fetch };
@@ -284,7 +285,15 @@ describe('what is saved', () => {
     expect(shown).toContain('2027-03-06');
     // A second event joins the same calendar.
     await saveItem(target, event({ title: 'Encore', calendarUrl: calendars[0].url }), settings);
-    expect(await listCalendars(target)).toHaveLength(1);
+    expect((await listCalendars(target)).calendars).toHaveLength(1);
+  });
+
+  // The storage client reports a folder that is already there as a taken name, which used to
+  // stop every event save on a pod with an empty calendar folder.
+  it('makes a first calendar in a folder that is already there', async () => {
+    pod.put(`${POD}calendar/`, '');
+    await saveItem(target, event(), settings);
+    expect((await listCalendars(target)).calendars).toHaveLength(1);
   });
 
   it('refuses a calendar this account does not have', async () => {
@@ -292,6 +301,122 @@ describe('what is saved', () => {
     await expect(
       saveItem(target, event({ calendarUrl: 'https://evil.example/cal.ttl' }), settings),
     ).rejects.toThrow('Choose a calendar');
+  });
+
+  describe('which calendar, and who sees it', () => {
+    const FAMILY = `${POD}calendar/family.ttl`;
+    const FRIEND = 'acl:agent <https://friend.example/#me>';
+    const EVERYONE = 'acl:agentClass foaf:Agent';
+    const stored = () =>
+      pod.documents().filter((url) => url.startsWith(POD) && /calendar\/.+\/.+/.test(url));
+    const audience = async () => {
+      const { calendars } = await listCalendars(target);
+      return calendarAudience(target, calendars[0]);
+    };
+    beforeEach(async () => {
+      const saved = await saveItem(target, event(), settings);
+      await undoSave(target, saved.url, saved.etag as string);
+      const [calendar] = (await listCalendars(target)).calendars;
+      for (const [url, file] of [...pod.files])
+        if (url.startsWith(calendar.container) || url === calendar.url) {
+          pod.files.delete(url);
+          pod.put(
+            url.replace('my-calendar', 'family'),
+            file.body.replaceAll('my-calendar', 'family'),
+          );
+        }
+    });
+
+    // An empty choice used to take the first calendar, even one other people can read.
+    it('never picks an existing calendar for the person', async () => {
+      pod.share(FAMILY.replace('.ttl', '/'), EVERYONE);
+      await expect(saveItem(target, event(), settings)).rejects.toThrow('Choose a calendar');
+      expect(stored()).toEqual([]);
+    });
+
+    it.each([
+      ['private', () => {}],
+      ['private', () => pod.share(FAMILY.replace('.ttl', '/'))],
+      ['shared', () => pod.share(FAMILY.replace('.ttl', '/'), FRIEND)],
+      ['public', () => pod.share(FAMILY.replace('.ttl', '/'), EVERYONE)],
+      ['public', () => pod.share(FAMILY, EVERYONE)],
+      ['public', () => pod.share(`${POD}calendar/`, EVERYONE)],
+      [
+        'public',
+        () => {
+          // No folder for the events yet: they would inherit from the one above.
+          pod.files.delete(FAMILY.replace('.ttl', '/'));
+          pod.share(`${POD}calendar/`, EVERYONE);
+          pod.share(FAMILY);
+        },
+      ],
+      ['unknown', () => pod.put(`${FAMILY.replace('.ttl', '/')}.acl`, '<#x> <#y> "z".')],
+      [
+        'unknown',
+        () => {
+          pod.intercept = ({ url }) =>
+            url.endsWith('.acl') ? new Response(null, { status: 500 }) : undefined;
+        },
+      ],
+    ] as const)('reads that it is %s: %#', async (expected, arrange) => {
+      arrange();
+      expect(await audience()).toBe(expected);
+    });
+
+    it('stops when more people can see it than the form said', async () => {
+      const chosen = { calendarUrl: FAMILY };
+      pod.share(FAMILY.replace('.ttl', '/'), FRIEND);
+      for (const said of [undefined, 'private', 'unknown', 'nonsense', 'constructor'])
+        await expect(
+          saveItem(target, event({ ...chosen, audience: said as never }), settings),
+        ).rejects.toThrow('More people');
+      expect(stored()).toEqual([]);
+      await saveItem(target, event({ ...chosen, audience: 'shared' }), settings);
+      expect(stored()).toHaveLength(1);
+      pod.share(FAMILY.replace('.ttl', '/'), EVERYONE);
+      await expect(
+        saveItem(target, event({ ...chosen, audience: 'shared' }), settings),
+      ).rejects.toThrow('More people');
+    });
+
+    // "None" and "couldn't be read" used to look the same.
+    it('does not make a first calendar when one exists but can’t be read', async () => {
+      pod.intercept = ({ method, url }) =>
+        method === 'GET' && url === FAMILY ? new Response(null, { status: 500 }) : undefined;
+      expect(await listCalendars(target)).toEqual({ calendars: [], incomplete: true });
+      await expect(saveItem(target, event(), settings)).rejects.toMatchObject({
+        code: 'calendars',
+      });
+      expect(pod.documents().filter((url) => url.includes('my-calendar'))).toEqual([]);
+    });
+  });
+
+  // The Suite holds back a calendar it couldn't confirm private, but only in memory: after the
+  // worker restarts it is listed again.
+  it('says who can see a calendar that a stopped worker had held back', async () => {
+    pod.put(`${POD}calendar/`, '');
+    let refuse = false;
+    pod.intercept = ({ method, url }) => {
+      if (method === 'PUT' && url.endsWith('my-calendar.ttl')) {
+        pod.share(url, 'acl:agentClass foaf:Agent');
+        refuse = true;
+      }
+      return method === 'DELETE' ? new Response(null, { status: 403 }) : undefined;
+    };
+    await expect(saveItem(target, event(), settings)).rejects.toThrow('could not be removed');
+    expect(refuse).toBe(true);
+    pod.intercept = undefined;
+    vi.resetModules();
+    const restarted = await import('../src/background/save/library');
+    const { calendars } = await restarted.listCalendars(target);
+    expect(calendars).toHaveLength(1);
+    expect(await restarted.calendarAudience(target, calendars[0])).toBe('public');
+    await expect(restarted.saveItem(target, event(), settings)).rejects.toThrow(
+      'Choose a calendar',
+    );
+    await expect(
+      restarted.saveItem(target, event({ calendarUrl: calendars[0].url }), settings),
+    ).rejects.toThrow('More people');
   });
 
   it('writes nothing where anyone could read it', async () => {
@@ -337,13 +462,54 @@ describe('what is saved', () => {
     };
     const ask = (url: string, kind: 'bookmark' | 'recipe' = 'bookmark') =>
       findSaved(target, { kind, url }, seen);
-    expect(await ask(PAGE)).toBeUndefined();
+    expect(await ask(PAGE)).toBeNull();
     await saveItem(target, bookmark(), settings);
     await saveItem(target, recipe(), settings);
     expect((await ask(PAGE))?.savedAt).toMatch(/^\d{4}-/);
     expect((await ask(PAGE, 'recipe'))?.openUrl).toContain('/recipes');
-    expect(await ask('https://news.example/story?id=2')).toBeUndefined();
+    expect(await ask('https://news.example/story?id=2')).toBeNull();
     expect([...held.keys()]).toEqual([`${POD}bookmarks/`, `${POD}recipes/`]);
+  });
+
+  // It used to remember what it had read only after reading everything, so a library too large
+  // for one check started from nothing each time and never gave an answer.
+  it('goes on from where a check ran out of time, and forgets what is gone', async () => {
+    for (let index = 0; index < 20; index++)
+      await saveItem(
+        target,
+        bookmark({ url: `https://news.example/${index}`, title: `${index}` }),
+        settings,
+      );
+    const held = new Map<string, Record<string, Seen>>([
+      [`${POD}bookmarks/`, { gone: ['1', null, null] }],
+    ]);
+    const seen = {
+      get: async (folder: string) => held.get(folder) ?? {},
+      set: async (folder: string, value: Record<string, Seen>) => void held.set(folder, value),
+    };
+    const isItem = ({ method, url }: { method: string; url: string }) =>
+      method === 'GET' && /\/bookmarks\/[^/]+$/.test(url) && !url.endsWith('.acl');
+    const wanted = { kind: 'bookmark', url: PAGE } as const;
+    const short = new AbortController();
+    let reads = 0;
+    pod.intercept = (request) => {
+      if (isItem(request) && ++reads === 12) short.abort();
+      return undefined;
+    };
+    await expect(findSaved({ ...target, signal: short.signal }, wanted, seen)).rejects.toThrow();
+    const kept = Object.keys(held.get(`${POD}bookmarks/`) ?? {});
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept).not.toContain('gone');
+    // Requests already on their way when the time ran out.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    reads = 0;
+    expect(await findSaved(target, wanted, seen)).toBeNull();
+    expect(reads).toBe(20 - kept.length);
+    // An item that can't be read might be this page, so "not saved" can't be claimed.
+    held.clear();
+    pod.intercept = (request) =>
+      isItem(request) ? new Response(null, { status: 500 }) : undefined;
+    expect(await findSaved(target, wanted, seen)).toBeUndefined();
   });
 
   it('undoes exactly the save it made, and leaves one that has changed since', async () => {
