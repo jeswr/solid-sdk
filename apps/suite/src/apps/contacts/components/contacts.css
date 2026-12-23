@@ -830,6 +830,11 @@
 .con-wizard .su-drop-actions button:nth-child(2) {
   display: none;
 }
+.con-import-labels {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .con-wizard .su-drop-zone {
   display: flex;
   flex-direction: column;

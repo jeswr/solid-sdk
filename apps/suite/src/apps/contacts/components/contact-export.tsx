@@ -3,11 +3,21 @@
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import { exportContacts } from "../lib/import-export";
-import type { ContactData } from "../lib/model";
+import type { ContactData, ContactGroupData, Snapshot } from "../lib/model";
 
-/** Save these contacts as one vCard file. Returns whether the download started. */
-export function downloadContacts(contacts: readonly ContactData[]): boolean {
+/** Save these contacts and their labels as one vCard file, and say what it leaves out. */
+export function downloadContacts(
+  people: readonly Snapshot<ContactData>[],
+  groups: readonly Snapshot<ContactGroupData>[],
+): void {
   try {
+    const labels = new Map<string, string[]>();
+    for (const { data } of groups)
+      for (const id of data.members ?? []) labels.set(id, [...(labels.get(id) ?? []), data.name]);
+    const contacts = people.map(({ url, data }) => ({
+      ...data,
+      labels: labels.get(`${url}#this`) ?? [],
+    }));
     const url = URL.createObjectURL(
       new Blob([exportContacts(contacts)], { type: "text/vcard;charset=utf-8" }),
     );
@@ -18,9 +28,11 @@ export function downloadContacts(contacts: readonly ContactData[]): boolean {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return true;
+    toast(`Exported ${contacts.length === 1 ? "1 contact" : `${contacts.length} contacts`}`, {
+      description:
+        "Labels are included. Types on emails and phones, such as work, aren't, and a photo is only its web address.",
+    });
   } catch {
     toast.error("Could not export these contacts. Please try again.");
-    return false;
   }
 }

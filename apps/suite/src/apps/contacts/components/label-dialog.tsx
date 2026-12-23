@@ -14,18 +14,22 @@ import { useId, useState } from "react";
 export function LabelDialog({
   title,
   initial = "",
+  taken = [],
   onSave,
   onClose,
   onCloseAutoFocus,
 }: {
   title: string;
   initial?: string;
+  /** Names of other labels, which can't be used again. */
+  taken?: readonly string[];
   onSave(name: string): void;
   onClose(): void;
   onCloseAutoFocus?(event: Event): void;
 }) {
   const field = useId();
   const [name, setName] = useState(initial);
+  const [error, setError] = useState("");
   return (
     <Dialog
       open
@@ -44,6 +48,13 @@ export function LabelDialog({
             event.stopPropagation();
             const next = name.trim();
             if (!next) return;
+            const same = taken.find(
+              (label) => label.toLocaleLowerCase() === next.toLocaleLowerCase(),
+            );
+            if (same !== undefined) {
+              setError(`You already have a label called ${same}.`);
+              return;
+            }
             onClose();
             if (next !== initial) onSave(next);
           }}
@@ -54,10 +65,20 @@ export function LabelDialog({
             autoFocus
             autoComplete="off"
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setName(event.target.value);
+              setError("");
+            }}
             maxLength={80}
             required
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? `${field}-error` : undefined}
           />
+          {error && (
+            <p id={`${field}-error`} className="con-field-error" role="alert">
+              {error}
+            </p>
+          )}
           <Button type="submit" disabled={!name.trim()}>
             Save label
           </Button>

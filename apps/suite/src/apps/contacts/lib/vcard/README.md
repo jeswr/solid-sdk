@@ -49,7 +49,9 @@ Absent optional properties remain absent; explicit empty values remain present. 
 in a structured component serialize as empty components and parse as `[""]`.
 
 Malformed envelopes, unsupported/missing versions, missing FN, invalid structured arity and
-invalid encodings throw `SyntaxError` without including contact data. Serialization rejects
+invalid encodings throw `SyntaxError` without including contact data. `readVCards(text)` reads
+the same cards but leaves out the ones it can't read, returning `{ cards, skipped }`, so one
+damaged or vCard 2.1 card never stops the rest of a file. Serialization rejects
 invalid header tokens, invalid URI values and v3 parameter quotes/newlines it cannot represent.
 The API is a supported-field converter, not a lossless file editor or full vCard validator.
 

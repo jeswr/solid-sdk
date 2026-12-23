@@ -66,7 +66,8 @@ export function SelectionBar({
     );
   };
   return (
-    <div className="con-selection" role="toolbar" aria-label="Selected contacts">
+    // biome-ignore lint/a11y/useSemanticElements: A fieldset is for form fields; these are actions.
+    <div className="con-selection" role="group" aria-label="Selected contacts">
       <IconButton label="Clear selection" size="icon-sm" variant="ghost" onClick={onClear}>
         <X size={18} aria-hidden="true" />
       </IconButton>
@@ -110,10 +111,7 @@ export function SelectionBar({
           size="sm"
           variant="outline"
           disabled={!people.length}
-          onClick={() => {
-            if (downloadContacts(people.map((person) => person.data)))
-              toast(`Exported ${countText(people.length)}`);
-          }}
+          onClick={() => downloadContacts(people, groups)}
         >
           <Download size={16} aria-hidden="true" />
           Export

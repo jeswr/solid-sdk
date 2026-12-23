@@ -111,8 +111,8 @@ export class IntentRunner {
           await membership(this.model, intent.bookUrl, label, `${url}#this`, true);
       }
       // The contact survives, so the copy we may have put in the trash must not.
-      const { trash } = duplicate;
-      if (trash && touched.has(`trash:${url}`)) await discardCreated(this.model, trash);
+      if (touched.has(`trash:${url}`))
+        await discardCreated(this.model, duplicate.trash as SavedDocument);
     }
   }
   /** The trash copies a merge makes, kept in its record so a replay adopts the same documents. */

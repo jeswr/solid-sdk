@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import {
   useAddressBook,
   useContactMutations,
@@ -59,6 +59,27 @@ export function ContactsSidebar() {
   /** The label being named; a new one has no identifier. */
   const [editing, setEditing] = useState<{ id?: string; name: string }>();
   const [deleting, setDeleting] = useState<{ id: string; name: string; href: string }>();
+  // How many of the listed contacts each view holds, counted once per change to the contacts.
+  const ids = useMemo(() => new Set(data.people.map((p) => `${p.url}#this`)), [data.people]);
+  const labelled = useMemo(
+    () =>
+      new Map(
+        groups.map((group) => [
+          `${group.url}#this`,
+          (group.data.members ?? []).filter((member) => ids.has(member)).length,
+        ]),
+      ),
+    [groups, ids],
+  );
+  const starred = useMemo(() => [...stars].filter((id) => ids.has(id)).length, [stars, ids]);
+  const frequent = useMemo(
+    () =>
+      frequentContacts(
+        [...ids].map((id) => ({ id })),
+        usage,
+      ).length,
+    [ids, usage],
+  );
   // A zero says nothing worth reading, so only views that hold something have a count.
   const link = (href: string, label: string, icon: ReactNode, count = 0) => (
     <Link
@@ -86,20 +107,12 @@ export function ContactsSidebar() {
           <Users size={18} aria-hidden="true" />,
           data.people.length,
         )}
-        {link(
-          "/contacts/starred",
-          "Starred",
-          <Star size={18} aria-hidden="true" />,
-          data.people.filter((p) => stars.has(`${p.url}#this`)).length,
-        )}
+        {link("/contacts/starred", "Starred", <Star size={18} aria-hidden="true" />, starred)}
         {link(
           "/contacts/frequent",
           "Frequently contacted",
           <History size={18} aria-hidden="true" />,
-          frequentContacts(
-            data.people.map((p) => ({ id: `${p.url}#this` })),
-            usage,
-          ).length,
+          frequent,
         )}
       </nav>
       <div>
@@ -125,7 +138,7 @@ export function ContactsSidebar() {
                   href,
                   group.data.name,
                   <Tag size={18} aria-hidden="true" />,
-                  data.people.filter((p) => group.data.members?.includes(`${p.url}#this`)).length,
+                  labelled.get(id),
                 )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
@@ -169,7 +182,7 @@ export function ContactsSidebar() {
           type="button"
           className="con-nav-link"
           disabled={!data.people.length}
-          onClick={() => downloadContacts(data.people.map((person) => person.data))}
+          onClick={() => downloadContacts(data.people, groups)}
         >
           <Download size={18} aria-hidden="true" />
           <span>Export all (.vcf)</span>
@@ -185,6 +198,9 @@ export function ContactsSidebar() {
         <LabelDialog
           title={editing.id ? "Rename label" : "New label"}
           initial={editing.name}
+          taken={groups
+            .filter((group) => `${group.url}#this` !== editing.id)
+            .map((group) => group.data.name)}
           onClose={() => setEditing(undefined)}
           onSave={(name) =>
             void (
@@ -203,11 +219,7 @@ export function ContactsSidebar() {
           <AlertDialogTitle>Delete the label {deleting?.name}?</AlertDialogTitle>
           <AlertDialogDescription>
             {(() => {
-              const members = data.people.filter((p) =>
-                groups
-                  .find((group) => `${group.url}#this` === deleting?.id)
-                  ?.data.members?.includes(`${p.url}#this`),
-              ).length;
+              const members = labelled.get(deleting?.id ?? "") ?? 0;
               return members
                 ? `It comes off ${countText(members)}. The contacts themselves are kept.`
                 : "No contacts have it.";

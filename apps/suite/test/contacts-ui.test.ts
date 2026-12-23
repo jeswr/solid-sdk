@@ -406,7 +406,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await view.unmount();
   });
 
-  it("shows an error, not the saved copy, for a failure while online, then the copy once offline", async () => {
+  it("keeps the contacts with a notice, not the saved copy, for a failure while online, then the copy once offline", async () => {
     // AUTHORED-BY Claude Opus 5.5
     const view = await setup();
     await act(async () => env.push("/contacts/import"));
@@ -416,7 +416,8 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     view.fetch.mockRejectedValue(new Error("Account session is unavailable"));
     await act(async () => env.refresh());
     expect(view.host.querySelector('[aria-label="Offline copy"]')).toBeNull();
-    expect(view.host.querySelector('.con-list [role="alert"]')).not.toBeNull();
+    expect(view.host.textContent).toContain("Contacts not updated");
+    expect(findRow(view.host, "Ada Fern")).not.toBeNull();
     // A network failure the browser has not yet reported is an error too, until it does.
     view.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
     await act(async () => env.refresh());
@@ -710,6 +711,70 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await click(view.host.querySelector('.con-wizard a[href*="created="]') as Element);
     await settle(() => expect(findRow(view.host, "Imported Person")).not.toBeNull());
     expect(view.host.querySelectorAll("[data-collection-item]")).toHaveLength(1);
+    await view.unmount();
+  });
+  it("imports what it can from a mixed file as one change, with the file's labels", async () => {
+    const view = await setup();
+    await act(async () => env.push("/contacts/import"));
+    const picker = view.host.querySelector('[aria-label="Choose files"]') as HTMLInputElement;
+    const card = (name: string, fields: string, version = "3.0") =>
+      `BEGIN:VCARD\r\nVERSION:${version}\r\nFN:${name}\r\n${fields}\r\nEND:VCARD\r\n`;
+    const file = new File(
+      [
+        card("Iris Import", "TEL:(202) 555-0147\r\nTEL:*100#\r\nCATEGORIES:Family,Walkers") +
+          card("Old Olga", "TEL;HOME:555", "2.1") +
+          card("Ivo Import", "URL:https://shop.example/\r\nCATEGORIES:Walkers"),
+      ],
+      "phone.vcf",
+    );
+    Object.defineProperty(picker, "files", { configurable: true, value: [file] });
+    await act(async () => {
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const wizard = () => view.host.querySelector(".con-wizard") as Element;
+    await settle(() => expect(wizard().querySelector("table")).not.toBeNull());
+    expect(wizard().querySelector('[role="alert"]')?.textContent).toContain(
+      "1 contact couldn't be read, so it isn't listed.",
+    );
+    const text = wizard().textContent;
+    expect(text).toContain("read as numbers in United States");
+    expect(text).toContain("+1 202 555 0147");
+    expect(text).toContain("left out: phone *100#.");
+    expect(text).toContain("left out: website https://shop.example/.");
+    expect(text).toContain("Also add the labels in the file: Family, Walkers");
+    view.fetch.mockClear();
+    await click(button(wizard(), "Import 2 contacts"));
+    await settle(() => expect(wizard().textContent).toContain("2 contacts imported. 0 failed."));
+    // The people index is not read again, with everyone in it, for each contact added.
+    const people = view.fetch.mock.calls.filter(
+      ([input, init]) =>
+        String(input).includes("/contacts/people/") && (init?.method ?? "GET") === "GET",
+    );
+    expect(people.length).toBeLessThan(80);
+    const labels = () => view.host.querySelector('nav[aria-label="Labels"]')?.textContent;
+    expect(labels()).toContain("Walkers2");
+    expect(labels()).toContain("Family15");
+    await view.unmount();
+  });
+  it("exports with labels, and says what the file leaves out", async () => {
+    const view = await setup();
+    const files: Blob[] = [];
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, {
+        createObjectURL: (blob: Blob) => {
+          files.push(blob);
+          return "blob:contacts";
+        },
+        revokeObjectURL: () => {},
+      }),
+    );
+    await click(button(view.host, "Export all (.vcf)"));
+    expect(vi.mocked(toast).mock.lastCall).toEqual([
+      "Exported 40 contacts",
+      { description: expect.stringContaining("Labels are included.") },
+    ]);
+    expect(await files[0]?.text()).toMatch(/CATEGORIES:.*Family/);
     await view.unmount();
   });
   it("filters labels and highlights search while keeping search inside the current label", async () => {

@@ -511,6 +511,20 @@ describe("merged-away contacts go to Trash", () => {
     expect([...pod.files.keys()].filter((url) => url.includes("/.trash/"))).toEqual([]);
   });
 
+  it("stops, changing nothing, when Trash answers that a copy is already there", async () => {
+    const { controller, pod } = await harness();
+    pod.fail = (url, method) =>
+      url.includes("/.trash/") && method === "PUT"
+        ? new Response(null, { status: 412 })
+        : undefined;
+    const alice = pod.files.get(ALICE)?.body;
+    await expect(
+      controller.merge(`${ALICE}#this`, [`${COPY}#this`, `${CAROL}#this`], {}),
+    ).rejects.toMatchObject(conflict);
+    expect(pod.files.get(ALICE)?.body).toBe(alice);
+    expect([pod.files.has(COPY), pod.files.has(CAROL)]).toEqual([true, true]);
+  });
+
   it("finishes a merge begun before merges used Trash, without repeating a delete", async () => {
     const { controller, pod, intents, storage, make } = await harness({ listed: true });
     pod.fail = (url, method) =>

@@ -1,7 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { describe, expect, it, vi } from "vitest";
-import { parseVCards, serializeVCards, type VCard } from "../src/apps/contacts/lib/vcard";
+import {
+  parseVCards,
+  readVCards,
+  serializeVCards,
+  type VCard,
+} from "../src/apps/contacts/lib/vcard";
 import { apple, google, quotedPrintable, version4 } from "./fixtures/vcard/exports";
 
 const wrap = (lines: string, version = "4.0") =>
@@ -488,6 +493,27 @@ describe("malformed input", () => {
   ])("rejects malformed input without exposing values (%s)", (text, message) => {
     expect(() => parseVCards(text)).toThrow(SyntaxError);
     expect(() => parseVCards(text)).toThrow(message);
+  });
+
+  it.each([
+    ["an old version", wrap("", "2.1")],
+    ["a malformed line", wrap("broken")],
+    ["a malformed quoted-printable header", wrap("bad.name.extra;ENCODING=QUOTED-PRINTABLE:a=\nb")],
+    ["a card cut short", "BEGIN:VCARD\nVERSION:4.0\nFN:Cut"],
+  ])("reads the cards around %s and counts it", (_, bad) => {
+    const good = (name: string) => wrap("").replace("FN:Test", `FN:${name}`);
+    const file = readVCards([good("One"), bad, good("Two")].join("\n"));
+    expect(file.cards.map((card) => card.fn)).toEqual(["One", "Two"]);
+    expect(file.skipped).toBe(1);
+    expect(readVCards([good("One"), bad].join("\n"))).toMatchObject({
+      cards: [{ fn: "One" }],
+      skipped: 1,
+    });
+  });
+
+  it("ignores text outside cards", () => {
+    const file = readVCards(`stray\n${wrap("")}\nEND:VCARD\nstray`);
+    expect(file).toMatchObject({ cards: [{ fn: "Test" }], skipped: 0 });
   });
 
   it("rejects invalid object versions, URI values and header injection", () => {

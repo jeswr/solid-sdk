@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { click, h, mount } from "./drive-ui-dom";
+import { act, click, h, mount } from "./drive-ui-dom";
 
 const env = vi.hoisted(() => ({ photo: undefined as string | undefined }));
 vi.mock("next/link", () => ({ default: "a" }));
@@ -27,10 +27,12 @@ const showPhoto = (host: Element) =>
   [...host.querySelectorAll("button")].find((button) => button.textContent === "Show photo");
 
 const requested: string[] = [];
+const images: HTMLImageElement[] = [];
 
 beforeEach(() => {
   env.photo = undefined;
   requested.length = 0;
+  images.length = 0;
   // Record every image address the page asks the browser to load.
   const image = window.HTMLImageElement.prototype;
   const src = Object.getOwnPropertyDescriptor(image, "src");
@@ -41,6 +43,7 @@ beforeEach(() => {
     },
     set(value: string) {
       requested.push(value);
+      images.push(this);
       src?.set?.call(this, value);
     },
   });
@@ -57,6 +60,29 @@ describe("a contact's photo loads only when asked (review L8)", () => {
     await click(button as Element);
     expect(showPhoto(host)).toBeUndefined();
     expect(requested).toEqual(["https://tracker.example/p.png"]);
+  });
+
+  it("keeps the button, and so the focus, and says when the photo can't be loaded", async () => {
+    env.photo = "https://tracker.example/gone.png";
+    const { host } = await mount(detail());
+    const button = showPhoto(host) as HTMLButtonElement;
+    button.focus();
+    await click(button);
+    expect(button.isConnected).toBe(true);
+    expect(button.textContent).toBe("Hide photo");
+    expect(document.activeElement).toBe(button);
+    await act(async () => {
+      images.at(-1)?.dispatchEvent(new Event("error"));
+    });
+    expect(button.textContent).toBe("Show photo");
+    expect(host.querySelector('.con-detail-header [role="status"]')?.textContent).toBe(
+      "The photo couldn't be loaded.",
+    );
+    // Trying again clears the message.
+    await click(button);
+    expect(host.querySelector('.con-detail-header [role="status"]')?.textContent).toBe("");
+    await click(button);
+    expect(button.textContent).toBe("Show photo");
   });
 
   it("offers nothing when the contact has no photo", async () => {

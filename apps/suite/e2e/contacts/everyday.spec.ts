@@ -20,7 +20,7 @@ async function select(page: Page, names: string[]) {
   for (const name of names) await contactRow(page, name).getByRole("checkbox").click();
   await expect(bar(page)).toContainText(`${names.length} selected`);
 }
-const bar = (page: Page) => page.getByRole("toolbar", { name: "Selected contacts", exact: true });
+const bar = (page: Page) => page.getByRole("group", { name: "Selected contacts", exact: true });
 
 test("a link opens New contact filled in, and saves", async ({ page }) => {
   await page.goto(

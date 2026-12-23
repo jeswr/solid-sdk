@@ -17,15 +17,29 @@ import {
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { readCardDav } from "../lib/carddav";
+import { phoneRegion } from "../lib/form-schema";
 import {
+  fileLabels,
+  type ImportLabel,
+  type ImportPreview,
   type ImportResult,
-  type ImportRow,
   importContacts,
   previewVcards,
 } from "../lib/import-export";
 import { useAddressBook, useContactMutations } from "../state/contacts-context";
-import { encodeContactRef } from "../state/data";
+import { displayPhone, encodeContactRef, homeCountry } from "../state/data";
 import { ContactLoadError } from "./contact-load-error";
+
+/** Up to this many, the new contacts are listed by themselves: the address names each one. */
+const MAX_LISTED = 100;
+
+/** Failures that share a reason, told together. */
+function byReason(failed: ImportResult["failed"]): [string, string[]][] {
+  const reasons = new Map<string, string[]>();
+  for (const { name, reason } of failed)
+    reasons.set(reason, [...(reasons.get(reason) ?? []), name]);
+  return [...reasons];
+}
 
 export function ContactImport() {
   const state = useAddressBook();
@@ -38,10 +52,12 @@ export function ContactImport() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [rows, setRows] = useState<ImportRow[]>([]);
+  const [{ rows, skipped }, setPreview] = useState<ImportPreview>({ rows: [], skipped: 0 });
   const [label, setLabel] = useState("none");
+  const [keepLabels, setKeepLabels] = useState(true);
   const [completed, setCompleted] = useState(0);
   const [result, setResult] = useState<ImportResult>();
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const running = useRef(false);
   useEffect(() => {
@@ -59,11 +75,14 @@ export function ContactImport() {
   useEffect(() => {
     heading.current?.focus();
   }, [step]);
+  // The country the form reads local numbers in, so the same number means the same in both.
+  const region = phoneRegion(homeCountry(navigator.language));
   const preview = (text: string) => {
-    setRows(
+    setPreview(
       previewVcards(
         text,
         state.data.people.map((person) => person.data),
+        region,
       ),
     );
     setError("");
@@ -111,6 +130,17 @@ export function ContactImport() {
     );
   const book = state.book;
   const selected = rows.filter((row) => row.include).length;
+  const named = fileLabels(rows);
+  const addLabel = async ({ id, name }: ImportLabel, ids: readonly string[]) => {
+    const known = state.data.groups.find(
+      (group) => group.data.name.toLowerCase() === name.toLowerCase(),
+    );
+    await mutations.setLabels(
+      ids,
+      id ?? (known ? `${known.url}#this` : await mutations.createLabel(name)),
+      true,
+    );
+  };
   return (
     <section className="con-wizard" aria-label="Import contacts">
       <h1>Import contacts</h1>
@@ -243,6 +273,20 @@ export function ContactImport() {
       {step === 2 && (
         <>
           <p>Choose which contacts to import. Duplicates are unchecked by default.</p>
+          {skipped > 0 && (
+            <p role="alert">
+              {skipped === 1 ? "1 contact" : `${skipped} contacts`} couldn't be read, so{" "}
+              {skipped === 1 ? "it isn't" : "they aren't"} listed. This happens with damaged
+              contacts and with older files (vCard 2.1): export again as vCard 3.0 or 4.0 if you
+              can.
+            </p>
+          )}
+          <p className="con-field-help">
+            {region &&
+              `Phone numbers without a country code are read as numbers in ${new Intl.DisplayNames(["en"], { type: "region" }).of(region)}. `}
+            Photos stored inside the file, and details Contacts has no place for, aren't imported.
+            Keep the original file.
+          </p>
           <div className="con-import-table">
             <table>
               <caption>Contacts to import</caption>
@@ -270,11 +314,12 @@ export function ContactImport() {
                         checked={row.include}
                         disabled={!row.valid}
                         onCheckedChange={(checked) =>
-                          setRows((rows) =>
-                            rows.map((item, at) =>
+                          setPreview((preview) => ({
+                            ...preview,
+                            rows: preview.rows.map((item, at) =>
                               at === index ? { ...item, include: checked === true } : item,
                             ),
-                          )
+                          }))
                         }
                       />
                     </td>
@@ -282,7 +327,7 @@ export function ContactImport() {
                     <td>
                       {row.data.emails?.map((email) => email.replace(/^mailto:/i, "")).join(", ")}
                     </td>
-                    <td>{row.data.phones?.join(", ")}</td>
+                    <td>{row.data.phones?.map(displayPhone).join(", ")}</td>
                     <td id={`con-import-warnings-${index}`}>
                       {row.duplicates.length > 0 && (
                         <p className="con-duplicate">
@@ -316,6 +361,18 @@ export function ContactImport() {
               </SelectContent>
             </Select>
           </div>
+          {named.length > 0 && (
+            <div className="con-import-labels">
+              <Checkbox
+                id="con-import-file-labels"
+                checked={keepLabels}
+                onCheckedChange={(checked) => setKeepLabels(checked === true)}
+              />
+              <label htmlFor="con-import-file-labels">
+                Also add the labels in the file: {named.join(", ")}
+              </label>
+            </div>
+          )}
           <p role="status" aria-live="polite">
             {selected} contacts selected
           </p>
@@ -327,13 +384,20 @@ export function ContactImport() {
                 running.current = true;
                 setStep(3);
                 setBusy(true);
+                const chosen = state.data.groups.find((group) => `${group.url}#this` === label);
                 void importContacts(
                   rows,
-                  (data) => mutations.create(data),
-                  label === "none" ? undefined : (id) => mutations.setLabel(id, label, true),
+                  {
+                    createMany: (contacts, options) => mutations.createMany(contacts, options),
+                    addLabel,
+                  },
+                  {
+                    label: chosen && { id: label, name: chosen.data.name },
+                    fromFile: keepLabels,
+                  },
                   setCompleted,
                 )
-                  .then(setResult)
+                  .then(setResult, () => setUnconfirmed(true))
                   .finally(() => {
                     setBusy(false);
                     running.current = false;
@@ -354,21 +418,32 @@ export function ContactImport() {
             {completed} of {selected} contacts processed{busy ? "…" : "."}
           </p>
           <progress aria-label="Import progress" value={completed} max={selected} />
+          {unconfirmed && (
+            <>
+              <p role="alert">
+                The import didn't finish. Some contacts may have been added, so check your contacts
+                before you try again.
+              </p>
+              <Button asChild>
+                <Link href="/contacts">All contacts</Link>
+              </Button>
+            </>
+          )}
           {result && (
             <>
               <p>
                 {result.imported.length} contacts imported. {result.failed.length} failed.
               </p>
-              {result.failed.length > 0 && (
-                <p role="alert">
-                  Could not import: {result.failed.join(", ")}. Review your address book before
-                  retrying those contacts.
+              {byReason(result.failed).map(([reason, names]) => (
+                <p role="alert" key={reason}>
+                  Could not import {names.join(", ")}. {reason}
                 </p>
-              )}
+              ))}
               {result.labelFailed.length > 0 && (
                 <p role="alert">
-                  Contacts were saved, but the label could not be added to:{" "}
-                  {result.labelFailed.join(", ")}. Add the label from their details.
+                  The contacts were saved, but not with these labels:{" "}
+                  {result.labelFailed.join(", ")}. To add a label, select the contacts in the list
+                  and choose Label.
                 </p>
               )}
               <Button asChild>
@@ -376,7 +451,7 @@ export function ContactImport() {
                   href={
                     label !== "none" && !result.labelFailed.length && result.imported.length
                       ? `/contacts/label/${encodeContactRef(book.url, label)}`
-                      : result.imported.length
+                      : result.imported.length && result.imported.length <= MAX_LISTED
                         ? `/contacts?created=${result.imported.map((id) => encodeContactRef(book.url, id)).join(",")}`
                         : "/contacts"
                   }
