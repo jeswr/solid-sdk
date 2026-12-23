@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import {
@@ -29,6 +30,7 @@ import {
   httpIri,
   isStrongEtag,
   loadChat,
+  loadLatestMessage,
   loadMessages,
   loadRoom,
   loadRooms,
@@ -66,7 +68,8 @@ import {
   type SearchMessage,
   type SearchSnippet,
 } from "../search";
-import { attachmentLinks, personLabel } from "../text";
+import { hasLink } from "../search/match";
+import { attachmentLinks, messagePlainText, personLabel } from "../text";
 import { aggregateReactions, type ReactionSummary } from "../timeline";
 import {
   deliverInvitations,
@@ -104,6 +107,16 @@ export interface Message extends ChatMessage {
   edited: boolean;
   reactions: ReactionSummary[];
 }
+/** What the conversation list says about one room, from the days its unread count reads. */
+export interface RoomSummary {
+  unread: number;
+  /** The newest message of those days that still has text, the account's own included. */
+  latest?: Message;
+  /** Whether the room has older days, so a room without a `latest` may still have messages. */
+  older: boolean;
+}
+/** Most rooms whose latest message is looked for outside the days the unread count reads. */
+export const MAX_QUIET_ROOMS = 20;
 export interface ChatSearchOptions {
   days?: number;
   maxRooms?: number;
@@ -194,6 +207,16 @@ function slug(name: string): string {
       .replace(/-$/, "") || "room"
   );
 }
+/** When a room was created, or undefined when its claim is not a usable day before `now`. */
+function roomStart(claim: string | undefined, now: Date): Date | undefined {
+  const created = new Date(claim ?? NaN);
+  return Number.isFinite(created.getTime()) &&
+    created.getUTCFullYear() >= 1 &&
+    created.getUTCFullYear() <= 9999 &&
+    created.getTime() <= now.getTime()
+    ? created
+    : undefined;
+}
 /** Reaction sources kept for toggles; least recently loaded documents are evicted first. */
 const MAX_REACTION_SOURCES = 512;
 /** Attach cancellation without changing the RDF model's fetch seam (pod-access's one helper). */
@@ -230,6 +253,8 @@ export class ChatClient {
   private readonly invitationRooms: InvitationRoomCache = new Map();
   private readonly inboxReader;
   private joinedCache: JoinedRoom[] | undefined;
+  /** Each quiet room's latest message, looked up once: its older days rarely change. */
+  private readonly quiet = new Map<string, Promise<Message | undefined>>();
   constructor(
     private readonly sessionFetch: typeof globalThis.fetch,
     readonly storageUrl: string,
@@ -261,6 +286,10 @@ export class ChatClient {
     httpIri(webId);
     this.preferences = new PreferencesStore(this.fetch, storageUrl);
     if (displayName) this.resolvedNames.set(webId, displayName);
+  }
+  /** A name `profile` has already read, without a request. */
+  knownName(webId: string): string | undefined {
+    return this.resolvedNames.get(webId);
   }
   canOpen(url: string): boolean {
     return isWithinPodScope(this.storageUrl, url);
@@ -441,14 +470,7 @@ export class ChatClient {
           const room = rooms[index] as JoinedRoom;
           try {
             if ("error" in room) throw room.error;
-            const created = room.created ? new Date(room.created) : new Date(NaN);
-            const since =
-              Number.isFinite(created.getTime()) &&
-              created.getUTCFullYear() >= 1 &&
-              created.getUTCFullYear() <= 9999 &&
-              created.getTime() <= before.getTime()
-                ? created
-                : undefined;
+            const since = roomStart(room.created, before);
             const page = await this.messages(room.url, {
               before,
               days: budget,
@@ -520,7 +542,11 @@ export class ChatClient {
           authorName: (this.resolvedNames.get(author) ?? message.author ?? "Unknown author")
             .slice(0, MAX_MESSAGE_FIELD_LENGTH)
             .toWellFormed(),
-          text: message.content.toWellFormed(),
+          // What a reader sees: an address behind a chip or a file name is never matched.
+          text: messagePlainText(message.content, room.url)
+            .slice(0, MAX_MESSAGE_TEXT_LENGTH)
+            .toWellFormed(),
+          hasLink: hasLink(message.content),
           createdAt,
           hasAttachment: attachmentLinks(message.content, room.url).length > 0,
           inReplyTo: message.inReplyTo ?? null,
@@ -638,12 +664,17 @@ export class ChatClient {
       for (const [id, found] of source) reactions.set(id, [...(reactions.get(id) ?? []), ...found]);
     this.remember(messages, reactions);
   }
+  /** An edited or deleted message may be the one `latestMessage` found. */
+  private changed(room: string): void {
+    this.quiet.delete(roomContainer(room));
+  }
   private own(subject: string): void {
     if (this.known.get(subject)?.author !== this.webId)
       throw new ChatClientError("not-own-message");
   }
   async edit(room: string, subject: string, text: string): Promise<void> {
     this.own(subject);
+    this.changed(room);
     this.remember(
       readMessages(
         (await saveMessageEdit(this.fetch, room, subject, this.webId, text, new Date())).dataset,
@@ -652,6 +683,7 @@ export class ChatClient {
   }
   async remove(room: string, subject: string): Promise<void> {
     this.own(subject);
+    this.changed(room);
     this.remember(
       readMessages(
         (await deleteOwnMessage(this.fetch, room, subject, this.webId, new Date())).dataset,
@@ -660,6 +692,7 @@ export class ChatClient {
   }
   async moderate(room: string, subject: string): Promise<void> {
     if (!this.known.has(subject)) throw new ChatClientError("missing-message");
+    this.changed(room);
     this.remember(
       readMessages(
         (await removeMessage(this.fetch, room, subject, this.webId, new Date())).dataset,
@@ -973,20 +1006,30 @@ export class ChatClient {
     }
   }
   async unreadCounts(rooms: readonly { url: string }[]): Promise<Record<string, number>> {
+    const summaries = await this.roomSummaries(rooms);
+    return Object.fromEntries(Object.entries(summaries).map(([url, { unread }]) => [url, unread]));
+  }
+  /** Each room's unread count and newest message, both from one read of its last seven days. */
+  async roomSummaries(
+    rooms: readonly { url: string; created?: string | undefined }[],
+    { signal }: { signal?: AbortSignal | undefined } = {},
+  ): Promise<Record<string, RoomSummary>> {
     const { data } = await this.preferences.read();
     // Rooms run together: the shared read limiter is the only bound. All settle before a failure.
     const pairs = await mapConcurrent(
       rooms,
-      async ({ url }) => {
-        const page = await this.messages(url, { background: true });
-        const messages = page.messages
-          .filter(
-            (message) =>
-              !message.deleted &&
-              message.author !== undefined &&
-              message.author !== this.webId &&
-              message.published !== undefined,
-          )
+      async ({ url, created }) => {
+        const page = await this.messages(url, {
+          background: true,
+          signal,
+          // Days before the room existed hold nothing.
+          since: roomStart(created, new Date()),
+        });
+        const dated = page.messages.filter(
+          (message) => !message.deleted && message.published !== undefined,
+        );
+        const messages = dated
+          .filter((message) => message.author !== undefined && message.author !== this.webId)
           .map((message) => ({
             id: message.id,
             roomId: url,
@@ -994,9 +1037,9 @@ export class ChatClient {
             timestamp: Date.parse(message.published as string),
             mentionIds: [],
           }));
-        return [
-          url,
-          countUnread(
+        const latest = dated.at(-1);
+        const summary: RoomSummary = {
+          unread: countUnread(
             {
               roomId: url,
               lastRead: data.find((marker) => marker.roomId === url)?.lastRead ?? null,
@@ -1004,11 +1047,30 @@ export class ChatClient {
             },
             this.webId,
           ).unreadCount,
-        ] as const;
+          ...(latest ? { latest } : {}),
+          older: page.next !== null,
+        };
+        return [url, summary] as const;
       },
       Math.max(rooms.length, 1),
     );
     return Object.fromEntries(pairs);
+  }
+  /**
+   * The newest message of a room with none in the last seven days, found through the room's
+   * folders (see `loadLatestMessage`). Asked for once per room while this client lives; a failed
+   * lookup is asked for again next time.
+   */
+  latestMessage(url: string): Promise<Message | undefined> {
+    let found = this.quiet.get(url);
+    if (!found) {
+      found = loadLatestMessage(this.fetch, url, { reader: this.webId, map: this.readMap }).then(
+        (message) => message && displayMessage(message),
+      );
+      this.quiet.set(url, found);
+      found.catch(() => this.quiet.delete(url));
+    }
+    return found;
   }
   inviteLink(room: string, origin: string): string {
     return `${new URL(origin).origin}/chat/r/${encodeRef(roomContainer(room))}`;

@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # Chat client
 
@@ -183,6 +184,10 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   the newest seven-day page, excluding own messages, deletions and edit revisions. Rooms
   are counted concurrently under the shared read limiter, behind the open room's timeline.
   Read markers advance only to confirmed messages rendered in the timeline.
+  `roomSummaries(rooms)` returns that count with the newest message of the same page, so the
+  conversation list's previews cost no extra reads. For a room with nothing in those days,
+  `latestMessage(room)` finds the newest message through the room's folders (`loadLatestMessage`
+  in the model), once per client; the list asks for at most `MAX_QUIET_ROOMS`, two at a time.
 - Own messages become tasks using the existing same-subject overlay and `wf:dateDue`.
   Somebody else's message becomes a linked personal task under `tasks/`, since room members
   with Read/Append cannot rewrite the original day. Edit/Delete and the composer edit shortcut
@@ -221,7 +226,9 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   Duplicate IDs prefer the most specific owning container, then listed order; failures retain
   listed order regardless of request completion.
   Foreign notes without authors/timestamps use “Unknown author”/the Unix epoch. Deleted
-  notes and tombstones are excluded. Attachments and reply relations are not yet represented
+  notes and tombstones are excluded. The searched and quoted text is what a reader sees
+  (`messagePlainText`): a chip is its title and an attached file its name, so the address behind
+  either never matches; a plain link keeps its address. Attachments and reply relations are not yet represented
   by this client, so `has:attachment` and `is:thread` do not match; text link/mention filters
   use the pure engine. Query and zone failures propagate as its typed `SearchError`.
 

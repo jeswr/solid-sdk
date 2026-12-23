@@ -1,17 +1,27 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { notifySavedText } from "@jeswr/suite-sdk/chips";
-import { Button, IconButton, toast } from "@jeswr/suite-ui";
+import { Button, FileTypeIcon, IconButton, toast } from "@jeswr/suite-ui";
 import { Paperclip, Send, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ChipTextarea } from "@/components/chips";
 import { usePodSessionState } from "@/lib/session/pod-session";
-import { RequiresOnline } from "@/shell/sync/requires-online";
+import { RequiresOnline, useNeedsConnection } from "@/shell/sync/requires-online";
 import type { Message } from "../lib/client";
 import { ChatModelError } from "../lib/model";
-import { useChatActions, useDraft } from "../state/chat-context";
+import { attachmentLabel, joinAttachments, splitAttachments } from "../lib/text";
+import { useChat, useChatActions, useDraft } from "../state/chat-context";
+import { EmojiButton } from "./emoji";
+
+/** Files taken from one choice, paste or drop. */
+export const MAX_FILES_AT_ONCE = 10;
+/** A phone's keyboard has no Shift+Enter: there Enter starts a new line and the button sends. */
+const touchKeyboard = () =>
+  typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches;
+const hasFiles = (transfer: DataTransfer | null) => !!transfer?.types.includes("Files");
 export function Composer({
   url,
   send,
@@ -22,6 +32,7 @@ export function Composer({
   draftKey = url,
   label = "Message",
   attach,
+  detach,
 }: {
   url: string;
   send: (text: string) => void;
@@ -35,36 +46,106 @@ export function Composer({
   label?: string;
   /** Uploads a file into the room and returns its address; absent, no Attach button shows. */
   attach?: ((file: File) => Promise<string>) | undefined;
+  /** Deletes a file this composer just uploaded and that was taken out before sending. */
+  detach?: ((address: string) => Promise<void>) | undefined;
 }) {
+  const { local } = useChat();
+  const needsConnection = useNeedsConnection();
   const actions = useChatActions();
   const sessionState = usePodSessionState();
   const [storedDraft, setStoredDraft] = useDraft(draftKey);
   const [editDraft, setEditDraft] = useState("");
-  const draft = editing ? editDraft : storedDraft;
-  const setDraft = editing ? setEditDraft : setStoredDraft;
+  const whole = editing ? editDraft : storedDraft;
+  const setWhole = editing ? setEditDraft : setStoredDraft;
+  // Attached files are part of the draft (and so survive leaving the room), but are shown as
+  // files below the words rather than as addresses among them.
+  const { text: draft, files } = splitAttachments(whole, url);
+  const setDraft = (text: string) => setWhole(joinAttachments(text, files));
   const [saving, setSaving] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const form = useRef<HTMLFormElement>(null);
   const [uploading, setUploading] = useState("");
-  const upload = async (file: File) => {
-    if (!attach) return;
-    setUploading(file.name);
-    try {
-      const address = await attach(file);
-      // The link goes in the draft, so the sender can add words before sending it.
-      const current = field.current?.value ?? draft;
-      setDraft(current.trim() ? `${current.trimEnd()}\n${address}` : address);
-      field.current?.focus();
-    } catch (error) {
-      toast.error(
-        error instanceof ChatModelError && error.code === "too-large"
-          ? "Files over 25 MB can't be attached. Share them from Drive instead."
-          : "Couldn't attach the file. Try again.",
-      );
-    } finally {
-      setUploading("");
+  const [dropping, setDropping] = useState(false);
+  const uploaded = useRef(new Set<string>());
+  const caret = useRef<number | null>(null);
+  const canAttach = !!attach && !disabledReason && !editing && !uploading;
+  const addFiles = async (chosen: File[]) => {
+    if (!attach || !canAttach || !chosen.length) return;
+    if (needsConnection.disabled) {
+      toast.error(needsConnection.reason);
+      return;
     }
+    if (chosen.length > MAX_FILES_AT_ONCE)
+      toast(`Attach up to ${MAX_FILES_AT_ONCE} files at a time. The first ones were added.`);
+    for (const file of chosen.slice(0, MAX_FILES_AT_ONCE)) {
+      setUploading(file.name);
+      try {
+        const address = await attach(file);
+        uploaded.current.add(address);
+        // Read again: the sender may have typed, or left the room, while the file uploaded.
+        const now = splitAttachments(local.draft(draftKey), url);
+        local.setDraft(draftKey, joinAttachments(now.text, [...now.files, address]));
+      } catch (error) {
+        toast.error(
+          error instanceof ChatModelError && error.code === "too-large"
+            ? `${file.name} is over 25 MB. Share it from Drive instead.`
+            : `Couldn't attach ${file.name}. Try again.`,
+        );
+      }
+    }
+    setUploading("");
+    field.current?.focus();
   };
+  const removeFile = (address: string) => {
+    setWhole(
+      joinAttachments(
+        draft,
+        files.filter((file) => file !== address),
+      ),
+    );
+    field.current?.focus();
+    // Only a file uploaded here and never sent: any other address may be in use elsewhere.
+    if (!editing && uploaded.current.delete(address)) void detach?.(address).catch(() => {});
+  };
+  const insert = (emoji: string) => {
+    const node = field.current;
+    const start = node?.selectionStart ?? draft.length;
+    const end = node?.selectionEnd ?? start;
+    setDraft(`${draft.slice(0, start)}${emoji}${draft.slice(end)}`);
+    caret.current = start + emoji.length;
+  };
+  // Files can be dropped anywhere on the conversation, not only on the message field.
+  const accept = useRef(addFiles);
+  accept.current = addFiles;
+  useEffect(() => {
+    const area = form.current?.closest<HTMLElement>(".chat-room, .chat-thread");
+    if (!area || !canAttach) return;
+    const over = (event: DragEvent) => {
+      if (!hasFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      setDropping(true);
+    };
+    const leave = (event: DragEvent) => {
+      if (!(event.relatedTarget instanceof Node && area.contains(event.relatedTarget)))
+        setDropping(false);
+    };
+    const drop = (event: DragEvent) => {
+      setDropping(false);
+      if (!hasFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      void accept.current([...(event.dataTransfer?.files ?? [])]);
+    };
+    area.addEventListener("dragover", over);
+    area.addEventListener("dragleave", leave);
+    area.addEventListener("drop", drop);
+    return () => {
+      setDropping(false);
+      area.removeEventListener("dragover", over);
+      area.removeEventListener("dragleave", leave);
+      area.removeEventListener("drop", drop);
+    };
+  }, [canAttach]);
   const id = useId();
   useEffect(() => {
     setEditDraft(editing?.content ?? "");
@@ -78,35 +159,38 @@ export function Composer({
       node.style.height = `${Math.min(node.scrollHeight, 192)}px`;
     }
   }, [draft]);
+  const content = joinAttachments(draft.trimEnd(), files);
   const submit = async () => {
-    if (!draft.trim() || disabledReason || saving) return;
+    if (!content.trim() || disabledReason || saving || uploading) return;
     if (editing) {
       setSaving(true);
       try {
-        await actions.edit(url, editing.id, draft);
+        await actions.edit(url, editing.id, content);
         if (sessionState.status === "ready")
           void notifySavedText(
             sessionState.session,
             editing.id,
             editing.content,
-            draft,
+            content,
             "Chat message",
           ).catch(() => {});
         onEdit(undefined);
-        setDraft("");
+        setWhole("");
       } catch {
         toast.error("Couldn't save your edit. Your draft is still here.");
       } finally {
         setSaving(false);
       }
     } else {
-      send(draft);
-      setDraft("");
+      send(content);
+      setWhole("");
+      uploaded.current.clear();
       field.current?.focus();
     }
   };
   return (
     <form
+      ref={form}
       className="chat-composer"
       onSubmit={(event) => {
         event.preventDefault();
@@ -130,21 +214,22 @@ export function Composer({
             <input
               ref={picker}
               type="file"
+              multiple
               hidden
               tabIndex={-1}
               aria-hidden="true"
               onChange={(event) => {
-                const file = event.target.files?.[0];
+                const chosen = [...(event.target.files ?? [])];
                 event.target.value = "";
-                if (file) void upload(file);
+                void addFiles(chosen);
               }}
             />
             {/* An upload is not queued like a message: it needs a connection. */}
             <RequiresOnline>
               <IconButton
-                label="Attach file"
+                label="Attach files"
                 variant="ghost"
-                disabled={!!disabledReason || !!editing || !!uploading}
+                disabled={!canAttach}
                 onClick={() => picker.current?.click()}
               >
                 <Paperclip size={18} aria-hidden="true" />
@@ -152,6 +237,15 @@ export function Composer({
             </RequiresOnline>
           </>
         )}
+        <EmojiButton
+          disabled={!!disabledReason || saving}
+          onPick={insert}
+          onClosed={() => {
+            const at = caret.current ?? draft.length;
+            field.current?.focus();
+            field.current?.setSelectionRange(at, at);
+          }}
+        />
         <ChipTextarea
           id={id}
           ref={field}
@@ -161,9 +255,16 @@ export function Composer({
           disabled={!!disabledReason || saving}
           aria-describedby={`${id}-hint`}
           onChange={(event) => setDraft(event.target.value)}
+          onPaste={(event) => {
+            // Text copied with a picture of itself (from a document or a sheet) stays text.
+            const { files: pasted, types } = event.clipboardData;
+            if (!pasted.length || types.includes("text/plain") || !canAttach) return;
+            event.preventDefault();
+            void addFiles([...pasted]);
+          }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter" && !event.shiftKey) {
+            if (event.key === "Enter" && !event.shiftKey && !touchKeyboard()) {
               event.preventDefault();
               void submit();
             }
@@ -171,7 +272,7 @@ export function Composer({
               event.preventDefault();
               onEdit(undefined);
             }
-            if (event.key === "ArrowUp" && !draft && lastOwn && !editing) {
+            if (event.key === "ArrowUp" && !whole && lastOwn && !editing) {
               event.preventDefault();
               onEdit(lastOwn);
             }
@@ -180,20 +281,50 @@ export function Composer({
         <Button
           type="submit"
           aria-label={editing ? "Save edit" : "Send message"}
-          disabled={!draft.trim() || !!disabledReason || saving}
+          disabled={!content.trim() || !!disabledReason || saving || !!uploading}
         >
           <Send aria-hidden="true" size={18} />
           <span className="chat-send-label">{editing ? "Save" : "Send"}</span>
         </Button>
       </div>
-      {uploading && (
-        <p className="chat-hint" role="status">
-          Uploading {uploading}…
+      {files.length > 0 && (
+        <ul className="chat-draft-files" aria-label="Attached files">
+          {files.map((file) => (
+            <li key={file}>
+              <FileTypeIcon name={attachmentLabel(file)} size={24} decorative />
+              <span className="chat-file-name">{attachmentLabel(file)}</span>
+              <IconButton
+                label={`Remove ${attachmentLabel(file)}`}
+                size="icon-sm"
+                variant="ghost"
+                disabled={saving || !!uploading}
+                onClick={() => removeFile(file)}
+              >
+                <X size={14} aria-hidden="true" />
+              </IconButton>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="chat-hint" role="status">
+        {uploading && `Uploading ${uploading}…`}
+      </p>
+      {disabledReason ? (
+        <p className="chat-hint" id={`${id}-hint`}>
+          {disabledReason}
+        </p>
+      ) : (
+        // Seen while typing on a device with a keyboard; it takes no room of its own.
+        <p className="chat-hint chat-compose-hint" id={`${id}-hint`}>
+          **bold** *italic* `code` · @ to link something · Enter to send · Shift+Enter for a new
+          line
         </p>
       )}
-      <p className="chat-hint" id={`${id}-hint`}>
-        {disabledReason || <>*bold* _italic_ `code` · Enter to send · Shift+Enter for a new line</>}
-      </p>
+      {dropping && (
+        <div className="chat-drop" aria-hidden="true">
+          Drop to attach
+        </div>
+      )}
     </form>
   );
 }

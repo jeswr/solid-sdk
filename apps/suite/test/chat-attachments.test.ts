@@ -182,7 +182,7 @@ async function pick(host: Element, file: File) {
   await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 }
 
-it("attaches a picked file by adding its link to the draft, and explains failures", async () => {
+it("attaches picked files below the draft, and explains failures", async () => {
   const pod = createDemoPod({ root: ROOT });
   const session: ChatSession = {
     mode: "demo",
@@ -211,29 +211,34 @@ it("attaches a picked file by adding its link to the draft, and explains failure
     h(ChatProvider, { session, children: h(Composer, { ...props, attach }) }),
   );
   const field = view.host.querySelector("textarea") as HTMLTextAreaElement;
-  const button = view.host.querySelector('button[aria-label="Attach file"]') as HTMLButtonElement;
+  const button = view.host.querySelector('button[aria-label="Attach files"]') as HTMLButtonElement;
   const clicked = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
   await click(button);
   expect(clicked).toHaveBeenCalled();
   await pick(view.host, new File(["x"], "Plan.pdf"));
   expect(view.host.querySelector('[role="status"]')?.textContent).toBe("Uploading Plan.pdf…");
   await act(async () => finish(`${ROOM}0a1b2c3d-Plan.pdf`));
-  expect(field.value).toBe(`${ROOM}0a1b2c3d-Plan.pdf`);
-  expect(view.host.querySelector('[role="status"]')).toBeNull();
-  // A second file goes on its own line after the existing text.
+  const attached = () =>
+    [...view.host.querySelectorAll('[aria-label="Attached files"] .chat-file-name')].map(
+      (node) => node.textContent,
+    );
+  expect(attached()).toEqual(["Plan.pdf"]);
+  // The words stay words: no address is written into the message being typed.
+  expect(field.value).toBe("");
+  expect(view.host.querySelector('[role="status"]')?.textContent).toBe("");
   await pick(view.host, new File(["x"], "b.png"));
   await act(async () => finish(`${ROOM}0a1b2c3d-b.png`));
-  expect(field.value).toBe(`${ROOM}0a1b2c3d-Plan.pdf\n${ROOM}0a1b2c3d-b.png`);
+  expect(attached()).toEqual(["Plan.pdf", "b.png"]);
+  await click(view.host.querySelector('[aria-label="Remove Plan.pdf"]') as Element);
+  expect(attached()).toEqual(["b.png"]);
   const { toast } = await import("@jeswr/suite-ui");
   const error = vi.spyOn(toast, "error");
   attach.mockRejectedValueOnce(new ChatModelError("too-large"));
   await pick(view.host, new File(["x"], "big.bin"));
-  expect(error).toHaveBeenLastCalledWith(
-    "Files over 25 MB can't be attached. Share them from Drive instead.",
-  );
+  expect(error).toHaveBeenLastCalledWith("big.bin is over 25 MB. Share it from Drive instead.");
   attach.mockRejectedValueOnce(new Error("offline"));
   await pick(view.host, new File(["x"], "c.bin"));
-  expect(error).toHaveBeenLastCalledWith("Couldn't attach the file. Try again.");
+  expect(error).toHaveBeenLastCalledWith("Couldn't attach c.bin. Try again.");
   // An empty pick does nothing; without an attach handler no button shows.
   const before = attach.mock.calls.length;
   const input = view.host.querySelector('input[type="file"]') as HTMLInputElement;
@@ -243,5 +248,5 @@ it("attaches a picked file by adding its link to the draft, and explains failure
   });
   expect(attach.mock.calls.length).toBe(before);
   await view.render(h(ChatProvider, { session, children: h(Composer, props) }));
-  expect(view.host.querySelector('button[aria-label="Attach file"]')).toBeNull();
+  expect(view.host.querySelector('button[aria-label="Attach files"]')).toBeNull();
 });

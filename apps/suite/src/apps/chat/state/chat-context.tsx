@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { createPodClient } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -21,7 +22,14 @@ import {
 } from "react";
 import { demoPublicFetch } from "@/lib/demo-pod/constants";
 import type { PodSession } from "@/lib/session/pod-session";
-import { ChatClient, classifyChatError, type JoinedRoom, type Message } from "../lib/client";
+import {
+  ChatClient,
+  classifyChatError,
+  type JoinedRoom,
+  MAX_QUIET_ROOMS,
+  type Message,
+  type RoomSummary,
+} from "../lib/client";
 import { ChatModelError, type ReadPreferences } from "../lib/model";
 import { liveQueueFactory } from "./discard-unsent";
 import { ChatLocalState, dismissRoomInvitations, INVITATIONS_JOINED } from "./local-state";
@@ -347,6 +355,21 @@ export function useMessages(url: string, since?: string) {
         next = result.next;
         if (!next) break;
         before = next;
+        // A room quiet for more than a week opens at its last conversation, not on a blank page.
+        if (!page && !all.length) {
+          const latest = await client.latestMessage(url).catch(() => undefined);
+          const at = new Date(latest?.published ?? NaN);
+          if (at.getTime() < next.getTime() + 86_400_000) {
+            const week = await client.messages(url, {
+              before: at,
+              ...(since ? { since: new Date(since) } : {}),
+            });
+            all.push(...week.messages);
+            next = week.next;
+            if (!next) break;
+            before = next;
+          }
+        }
       }
       const messages = [...new Map(all.map((message) => [message.id, message])).values()].sort(
         (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
@@ -383,18 +406,70 @@ export function useSend(url: string) {
     send: (text: string, inReplyTo?: string) => chat.send(url, text, inReplyTo),
   };
 }
-export function useUnread() {
+/**
+ * Unread counts and latest messages for the conversation list. One read of each room's last seven
+ * days answers both; a room quiet for longer is looked up once per visit, after that read, two
+ * rooms at a time and at most `MAX_QUIET_ROOMS` of them. The previous answers stay on screen
+ * while a refresh runs.
+ */
+export function useRoomSummaries(
+  rooms: readonly JoinedRoom[] | undefined,
+): AsyncResult<Record<string, RoomSummary>> {
   const { client } = useChat();
-  const rooms = useRooms();
-  const urls = (rooms.data ?? [])
-    .filter((room) => !("error" in room))
-    .map((room) => room.url)
-    .join("\n");
-  const load = useCallback(
-    () => client.unreadCounts(urls ? urls.split("\n").map((url) => ({ url })) : []),
-    [client, urls],
+  const key = JSON.stringify(
+    (rooms ?? []).flatMap((room) => ("error" in room ? [] : [[room.url, room.created ?? null]])),
   );
-  return useAsync(load);
+  const result = useAsync(
+    useCallback(
+      (signal: AbortSignal) =>
+        client.roomSummaries(
+          (JSON.parse(key) as [string, string | null][]).map(([url, created]) => ({
+            url,
+            created: created ?? undefined,
+          })),
+          { signal },
+        ),
+      [client, key],
+    ),
+    true,
+    client,
+  );
+  const [quiet, setQuiet] = useState<{ client: ChatClient; found: Record<string, Message> }>();
+  const summaries = result.data;
+  useEffect(() => {
+    if (!summaries) return;
+    let live = true;
+    const urls = Object.entries(summaries)
+      .filter(([, summary]) => !summary.latest && summary.older)
+      .map(([url]) => url)
+      .slice(0, MAX_QUIET_ROOMS);
+    if (!urls.length) return;
+    void (async () => {
+      const found: Record<string, Message> = {};
+      const next = async () => {
+        for (let url = urls.shift(); live && url !== undefined; url = urls.shift()) {
+          // A preview is optional: a room that cannot be looked up simply shows none.
+          const message = await client.latestMessage(url).catch(() => undefined);
+          if (message) found[url] = message;
+        }
+      };
+      await Promise.all([next(), next()]);
+      if (live) setQuiet({ client, found });
+    })();
+    return () => {
+      live = false;
+    };
+  }, [client, summaries]);
+  const data = useMemo(() => {
+    if (!summaries || quiet?.client !== client) return summaries;
+    return Object.fromEntries(
+      Object.entries(summaries).map(([url, summary]) => {
+        const latest = summary.latest ?? quiet.found[url];
+        return [url, latest ? { ...summary, latest } : summary];
+      }),
+    );
+  }, [client, summaries, quiet]);
+  return { ...result, data };
 }
 export function useReadPreferences() {
   const { client } = useChat();

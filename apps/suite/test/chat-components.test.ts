@@ -24,6 +24,7 @@ vi.mock("../src/apps/chat/components/chat-app", () => ({
   RoomName: ({ room }: { room: { name: string } }) => room.name,
   ChatFailure: () => h("p", { role: "alert" }, "Can't open this room"),
   ChatEmpty: () => h("p", null, "No conversations yet"),
+  useNarrow: () => false,
 }));
 const routing = vi.hoisted(() => ({
   replace: vi.fn(),
@@ -770,9 +771,7 @@ it("rejects external and sibling-pod room routes before making any request", asy
         children: h(RoomRoute, { reference: encodeRef(url) }),
       }),
     );
-    expect(view.host.textContent).toContain(
-      "Opening conversations in other pods arrives with sign-in.",
-    );
+    expect(view.host.textContent).toContain("Chat can't open conversations there yet");
     expect(fetch).not.toHaveBeenCalled();
     await view.unmount();
   }
@@ -937,7 +936,7 @@ it("opens a room with no invitees immediately instead of showing the invite step
   expect(routing.replace).toHaveBeenCalledWith(
     `/chat/r/${encodeRef(`${ROOT}chat/rooms/just-me/`)}`,
   );
-  expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain("Invite people");
+  expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain("Invite link");
 });
 
 it("offers own Edit/Delete in v2 member rooms and explicit Remove message to the owner", async () => {
@@ -1004,9 +1003,10 @@ it("offers own Edit/Delete in v2 member rooms and explicit Remove message to the
 it.each([
   true,
   false,
-])("offers a Copy link fallback only for failed members within this pod: %s", async (samePod) => {
+])("names who was not reached with the link to send them, and says so when their pod is elsewhere: %s", async (samePod) => {
   const { toast } = await import("@jeswr/suite-ui");
   const pod = createDemoPod({ root: ROOT });
+  const before = toast.getHistory().length;
   const writeText = vi.fn().mockResolvedValue(undefined);
   const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
@@ -1033,26 +1033,18 @@ it.each([
     await click(document.querySelector(".su-picker-input button") as HTMLElement);
     await click(document.querySelector('button[type="submit"]') as HTMLElement);
     // Creating a room now settles its writes before resolving, so allow the creation to finish.
-    await vi.waitFor(() =>
-      expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Invite people"),
+    const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement;
+    await vi.waitFor(() => expect(dialog().textContent).toContain("Send them the link"));
+    expect(dialog().textContent).toContain(
+      `Chat couldn't deliver an invitation to ${samePod ? `${ROOT}bob/profile#me` : "https://bob.example.org/profile/card#me"}. Send them this link by email or message.`,
     );
-    const notice = toast.getHistory().at(-1);
-    if (!notice || !("title" in notice)) throw new Error("Missing delivery notice");
-    const title = typeof notice.title === "function" ? notice.title() : notice.title;
-    expect(renderToStaticMarkup(h("div", null, title))).toContain(
-      samePod ? "notify 1 member. Share the invite link instead." : "notify 1 member.",
-    );
-    if (!samePod) {
-      expect(notice.action).toBeUndefined();
-      expect(renderToStaticMarkup(h("div", null, title))).not.toContain("Share the invite link");
-      return;
-    }
-    const action = notice?.action;
-    if (!action || typeof action !== "object" || !("onClick" in action))
-      throw new Error("Missing toast action");
-    expect(action.label).toBe("Copy link");
-    await act(() =>
-      action.onClick({ defaultPrevented: false } as Parameters<typeof action.onClick>[0]),
+    expect(dialog().textContent?.includes("can't open the conversation yet")).toBe(!samePod);
+    // The dialog says it all: no second notice on top of it.
+    expect(toast.getHistory()).toHaveLength(before);
+    await click(
+      [...dialog().querySelectorAll("button")].find(
+        (node) => node.textContent === "Copy invite link",
+      ) as HTMLElement,
     );
     expect(writeText).toHaveBeenCalledWith(
       `https://suite.example/chat/r/${encodeRef(`${ROOT}chat/rooms/invited-room/`)}`,
@@ -1197,8 +1189,13 @@ it("offers Undo after Leave room, which joins the room again", async () => {
   );
   const named = (text: string) =>
     [...view.host.querySelectorAll("button")].find((node) => node.textContent === text);
-  await vi.waitFor(() => expect(named("Leave room")).toBeDefined());
-  await click(named("Leave room") as HTMLElement);
+  const options = () => view.host.querySelector('[aria-label="Conversation options"]');
+  await vi.waitFor(() => expect(options()).not.toBeNull());
+  await key(options() as HTMLElement, "Enter");
+  const leave = [...document.querySelectorAll('[role="menuitem"]')].find(
+    (node) => node.textContent === "Leave room",
+  );
+  await click(leave as HTMLElement);
   await vi.waitFor(() => expect(named("Join room")).toBeDefined());
   expect((await client.joinedRooms()).map((joined) => joined.url)).not.toContain(room.url);
   const notice = toast.getHistory().at(-1);
@@ -1212,6 +1209,6 @@ it("offers Undo after Leave room, which joins the room again", async () => {
   await act(() =>
     action.onClick({ defaultPrevented: false } as Parameters<typeof action.onClick>[0]),
   );
-  await vi.waitFor(() => expect(named("Leave room")).toBeDefined());
+  await vi.waitFor(() => expect(named("Join room")).toBeUndefined());
   expect((await client.joinedRooms()).map((joined) => joined.url)).toContain(room.url);
 });

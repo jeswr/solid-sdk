@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
@@ -16,7 +17,7 @@ import {
   IconButton,
   toast,
 } from "@jeswr/suite-ui";
-import { MoreHorizontal, SmilePlus } from "lucide-react";
+import { ArrowDown, MoreHorizontal, SmilePlus } from "lucide-react";
 import {
   type KeyboardEvent,
   type RefObject,
@@ -27,7 +28,7 @@ import {
   useState,
 } from "react";
 import type { Message } from "../lib/client";
-import { personLabel } from "../lib/text";
+import { messagePlainText, personLabel } from "../lib/text";
 import {
   buildTimeline,
   mainTimeline,
@@ -38,8 +39,11 @@ import {
   visibleReactions,
 } from "../lib/timeline";
 import { type Outgoing, useChat, useChatActions } from "../state/chat-context";
+import { ChatAvatar } from "./avatar";
 import { useProfile } from "./chat-app";
+import { EmojiChoices, REACTION_EMOJI } from "./emoji";
 import { MessageText } from "./message-text";
+import { PersonMenu } from "./person-menu";
 
 type TimelineMessage = Message & {
   status?: "sending" | "failed" | undefined;
@@ -47,14 +51,6 @@ type TimelineMessage = Message & {
   stale?: true | undefined;
   queueId?: string | undefined;
 };
-const REACTION_EMOJI = ["👍", "❤️", "😂", "🎉", "😮", "😢", "🙏", "👀"];
-function ReactionChoices({ react }: { react: (emoji: string) => void }) {
-  return REACTION_EMOJI.map((emoji) => (
-    <DropdownMenuItem key={emoji} aria-label={`React with ${emoji}`} onSelect={() => react(emoji)}>
-      {emoji}
-    </DropdownMenuItem>
-  ));
-}
 function formatTime(at: string) {
   return new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
@@ -82,6 +78,7 @@ function MessageArticle({
   canRewrite,
   canModerate = false,
   readOnly = false,
+  direct = false,
   highlighted,
   thread,
   onThread,
@@ -100,6 +97,8 @@ function MessageArticle({
   canModerate?: boolean;
   /** A room Chat only reads (a SolidOS chat): no reactions. */
   readOnly?: boolean;
+  /** A direct message: a person's menu leaves out opening the conversation already open. */
+  direct?: boolean;
   highlighted: boolean;
   /** The replies to this message, shown in the main timeline only. */
   thread?: ThreadSummary | undefined;
@@ -156,12 +155,20 @@ function MessageArticle({
       aria-label={`${name}, ${time}`}
       onFocus={onFocus}
     >
-      <span className="chat-avatar" aria-hidden="true">
-        {grouped ? "" : name.slice(0, 1).toUpperCase()}
-      </span>
+      {grouped ? (
+        <span className="chat-avatar-space" aria-hidden="true" />
+      ) : (
+        <PersonMenu webId={message.author ?? ""} name={name} direct={direct} decorative>
+          <ChatAvatar id={message.author ?? ""} name={name} />
+        </PersonMenu>
+      )}
       <div className="chat-message-body">
         <div className="chat-message-meta">
-          {!grouped && <strong>{name}</strong>}
+          {!grouped && (
+            <PersonMenu webId={message.author ?? ""} name={name} direct={direct}>
+              <strong>{name}</strong>
+            </PersonMenu>
+          )}
           <time className="chat-timestamp" dateTime={message.published} title={message.published}>
             {time}
           </time>
@@ -267,7 +274,7 @@ function MessageArticle({
                 className="chat-reaction-picker"
                 aria-label="Add reaction"
               >
-                <ReactionChoices react={react} />
+                <EmojiChoices emoji={REACTION_EMOJI} verb="React with" onPick={react} />
               </DropdownMenuContent>
             </DropdownMenu>
           )}
@@ -291,7 +298,7 @@ function MessageArticle({
                       className="chat-reaction-picker"
                       aria-label="Add reaction"
                     >
-                      <ReactionChoices react={react} />
+                      <EmojiChoices emoji={REACTION_EMOJI} verb="React with" onPick={react} />
                     </DropdownMenuSubContent>
                   </DropdownMenuPortal>
                 </DropdownMenuSub>
@@ -320,18 +327,16 @@ function MessageArticle({
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem onSelect={() => onTask(message)}>Turn into task</DropdownMenuItem>
-              {message.author !== session.webId && (
-                <DropdownMenuItem
-                  onSelect={() => {
-                    void navigator.clipboard.writeText(message.content).then(
-                      () => toast.success("Message copied"),
-                      () => toast.error("Couldn't copy message"),
-                    );
-                  }}
-                >
-                  Copy text
-                </DropdownMenuItem>
-              )}
+              <DropdownMenuItem
+                onSelect={() => {
+                  void navigator.clipboard.writeText(messagePlainText(message.content, url)).then(
+                    () => toast.success("Message copied"),
+                    () => toast.error("Couldn't copy message"),
+                  );
+                }}
+              >
+                Copy text
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -356,6 +361,7 @@ export function Timeline({
   canRewrite,
   canModerate = false,
   readOnly = false,
+  direct = false,
   onRendered,
   thread,
   onThread,
@@ -378,6 +384,8 @@ export function Timeline({
   canModerate?: boolean;
   /** A room Chat only reads (a SolidOS chat): no reactions, edits or replies. */
   readOnly?: boolean;
+  /** The conversation is a direct message with one person. */
+  direct?: boolean;
   onRendered?: (at: number) => void;
   /** Show only this thread (its root, then its replies) instead of the room's main timeline. */
   thread?: string | undefined;
@@ -394,6 +402,10 @@ export function Timeline({
   const anchor = useRef<{ id: string; top: number } | null>(null);
   const known = useRef<Set<string> | null>(null);
   const nearBottom = useRef(true);
+  // How the "Jump to latest" button reads: shown while scrolled up, counting what has arrived.
+  const [away, setAway] = useState(false);
+  const [missed, setMissed] = useState(0);
+  const sent = useRef<Set<string> | null>(null);
   const ownHistoryRequest = useRef(false);
   const historyRequest = historyLoading ?? ownHistoryRequest;
   const [announcement, setAnnouncement] = useState("");
@@ -457,6 +469,16 @@ export function Timeline({
   const virtual = rows.length > 200;
   const start = virtual ? Math.max(0, Math.min(windowStart, rows.length - 200)) : 0;
   const rendered = rows.slice(start, start + 200);
+  // A sent message's address changes when it reaches the pod (its document is then known). Its
+  // row must stay the same element: a picture in it would load twice, and an open menu or dialog
+  // would close. Only a repeated author and fragment falls back to the whole address.
+  const usedKeys = new Set<string>();
+  const rowKey = ({ author, id }: TimelineMessage) => {
+    const short = `${author ?? ""} ${id.slice(id.indexOf("#"))}`;
+    const key = usedKeys.has(short) ? id : short;
+    usedKeys.add(key);
+    return key;
+  };
   const newestRendered = rendered.reduce(
     (at, { message }) =>
       !message.status && message.published ? Math.max(at, Date.parse(message.published)) : at,
@@ -480,12 +502,33 @@ export function Timeline({
       // Backwards pages are explicitly anchored, and never announce history.
       if (!historyRequest.current && added.length)
         setAnnouncement(
-          `${added.length} new ${added.length === 1 ? "message" : "messages"}. ${added.map((message) => message.content).join(" ")}`,
+          `${added.length} new ${added.length === 1 ? "message" : "messages"}. ${added.map((message) => messagePlainText(message.content, url)).join(" ")}`,
         );
+      // Only what this list shows below: a reply elsewhere is not something to jump to.
+      const below = added.filter((message) =>
+        thread === undefined ? !message.inReplyTo : message.inReplyTo === thread,
+      ).length;
+      if (!historyRequest.current && !nearBottom.current && below) {
+        setAway(true);
+        setMissed((count) => count + below);
+      }
     }
     known.current = ids;
     if (!loading) historyRequest.current = false;
-  }, [messages, session.webId, loading, historyRequest]);
+  }, [messages, thread, session.webId, loading, historyRequest, url]);
+  // Sending from further up the history shows the message just sent.
+  useLayoutEffect(() => {
+    const ids = new Set(
+      outgoing
+        .filter((message) => (message.inReplyTo === undefined) === (thread === undefined))
+        .map((message) => message.id),
+    );
+    if (sent.current && [...ids].some((id) => !sent.current?.has(id))) {
+      nearBottom.current = true;
+      anchor.current = null;
+    }
+    sent.current = ids;
+  }, [outgoing, thread]);
   useLayoutEffect(() => {
     const node = scroll.current;
     if (!node) return;
@@ -558,6 +601,31 @@ export function Timeline({
     const timer = setTimeout(() => setHighlighted(undefined), 3000);
     return () => clearTimeout(timer);
   }, [highlighted]);
+  // A taller composer, a phone's keyboard or a rotated screen must not cover the latest message.
+  useEffect(() => {
+    const node = scroll.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (nearBottom.current && !anchor.current) node.scrollTop = node.scrollHeight;
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const settle = () => {
+    setAway(!nearBottom.current);
+    if (nearBottom.current) setMissed(0);
+  };
+  const jumpToLatest = () => {
+    const node = scroll.current;
+    if (!node) return;
+    nearBottom.current = true;
+    anchor.current = null;
+    if (virtual) setWindowStart(rows.length - 200);
+    node.scrollTop = node.scrollHeight;
+    settle();
+    // The button is about to go: keep the keyboard in the messages.
+    node.focus({ preventScroll: true });
+  };
   const older = () => {
     if (loading || !hasOlder) return;
     const node = scroll.current;
@@ -591,7 +659,12 @@ export function Timeline({
     else requestAnimationFrame(() => article()?.focus());
   };
   const keyboard = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.target instanceof Element && event.target.closest("button,a,[role=menu]")) return;
+    // A picture's dialog is outside the list on the page, but its keys arrive here too.
+    if (
+      event.target instanceof Element &&
+      event.target.closest("button,a,[role=menu],[role=dialog]")
+    )
+      return;
     // A fast second key press arrives before the first one's focus has rendered, so read the
     // latest target from a ref rather than from state or the DOM.
     const current = target.current ?? focused;
@@ -628,7 +701,7 @@ export function Timeline({
         );
     }
   };
-  return (
+  const log = (
     <div
       className="chat-timeline"
       ref={scroll}
@@ -643,6 +716,7 @@ export function Timeline({
         const node = scroll.current;
         if (!node) return;
         nearBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60;
+        settle();
         if (virtual && !anchor.current) {
           let cumulative = 0;
           let index = 0;
@@ -676,7 +750,7 @@ export function Timeline({
         </div>
         {virtual && <div style={{ height: topHeight }} aria-hidden="true" />}
         {rendered.map(({ message, grouped, day }) => (
-          <div key={message.id} data-row-id={message.id}>
+          <div key={rowKey(message)} data-row-id={message.id}>
             {day && (
               <div className="chat-day">
                 <span>{dayLabel(day)}</span>
@@ -690,7 +764,9 @@ export function Timeline({
             <MessageArticle
               url={url}
               message={message}
-              grouped={grouped}
+              // The "New messages" line starts a new block, so its first message says whose it is.
+              grouped={grouped && firstUnread !== message.id}
+              direct={direct}
               highlighted={highlighted === message.id}
               tabIndex={focused === message.id ? 0 : -1}
               onFocus={() => setFocused(message.id)}
@@ -717,6 +793,17 @@ export function Timeline({
       <div className="sr-only" aria-atomic="true">
         {announcement}
       </div>
+    </div>
+  );
+  return (
+    <div className="chat-timeline-frame">
+      {log}
+      {away && rows.length > 0 && (
+        <Button variant="outline" size="sm" className="chat-jump" onClick={jumpToLatest}>
+          <ArrowDown size={16} aria-hidden="true" />
+          {missed > 0 ? `${missed} new ${missed === 1 ? "message" : "messages"}` : "Jump to latest"}
+        </Button>
+      )}
     </div>
   );
 }

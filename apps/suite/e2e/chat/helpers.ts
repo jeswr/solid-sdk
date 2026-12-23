@@ -43,7 +43,7 @@ export async function createRoom(page: Page, name = "Book club") {
   await page.getByRole("textbox", { name: "Room name", exact: true }).fill(name);
   await page.getByRole("button", { name: "Create room", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "New conversation", exact: true })).toBeHidden();
-  await expect(page.getByRole("heading", { name, level: 2, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name, level: 1, exact: true })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();
 }
 export async function send(page: Page, text: string) {

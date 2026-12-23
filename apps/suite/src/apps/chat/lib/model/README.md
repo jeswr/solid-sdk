@@ -74,6 +74,13 @@ for AS2 and LongChat messages. No hooks, React, shell or suite-sdk imports.
 Callers explicitly select the room/storage and inject the authenticated fetch.
 All requests refuse redirects and stay in that scope. The server remains the permission authority.
 
+## Latest message of a quiet room
+
+`loadLatestMessage(fetch, room, { reader, map })` opens the newest year, month and day folder of
+each member (or of the room itself in v1 and SolidOS chats) and returns the newest message with
+text. It reads the index and at most four documents per member, and nothing for a room with more
+than `MAX_LATEST_FOLDERS` members. A newest day holding only deleted messages is not looked past.
+
 ## Room layout v2 (sst-l5s6, sst-tgk5)
 
 New rooms and direct messages use `<room>/members/<key>/yyyy/mm/dd.ttl`, where
