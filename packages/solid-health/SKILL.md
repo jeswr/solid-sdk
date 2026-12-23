@@ -6,13 +6,14 @@ description: Use when writing or reading imported health-sector observations, se
 
 # Health observations
 
-Read README.md and codegen/health.shapes.ttl before changing the write profile. The
-sector source of truth is ../solid-federation-vocab/sectors/health/health.shacl.ttl.
+Read README.md before changing the write profile: it lists every difference from the sector source of
+truth, ../solid-federation-vocab/sectors/health/health.shacl.ttl. The model is the Concord release
+pinned in `codegen/concord.json`. Change the model in Concord and pull the release with `pnpm run concord pull <release>`; never edit
+`codegen/concord/` or `codegen/shapes.ttl`.
 Use buildObservation and parseObservations; never handwrite domain accessor classes
 or model manifests. HealthObservation, HealthCode and HealthInstant are generated
 constructor aliases. Keep the facade's patient locality, unit policy and explicit
-lexical timezone check. Do not widen the profile or rewrite the ontology's timestamp
-range to conceal a generator gap.
+lexical timezone check. Do not widen the profile to conceal a generator gap.
 
 Use code for source field codes and loincCode only for real LOINC codes. Schemes are
 coding systems, never source field identifiers. Preserve document-local patients;

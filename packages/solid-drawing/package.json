@@ -58,7 +58,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/drawing.ontology.ttl --shapes codegen/drawing.shapes.ttl --config codegen/codegen.config.json --out src/generated"
+    "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/concord/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated"
   },
   "dependencies": {
     "@jeswr/fetch-rdf": "workspace:*",
@@ -78,6 +79,7 @@
     "typescript": "^5",
     "vitest": "^3.2.6",
     "@jeswr/rdf-engine": "workspace:*",
+    "@jeswr/concord-models": "workspace:*",
     "@jeswr/federation-codegen": "workspace:*"
   },
   "engines": {

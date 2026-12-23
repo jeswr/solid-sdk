@@ -125,8 +125,23 @@ lookups. Named graphs are rejected. The day builder also applies observation/qua
 
 The complete sector SHACL is in
 [`environment.shacl.ttl`](../solid-federation-vocab/sectors/environment/environment.shacl.ttl).
-`codegen/environment.shapes.ttl` preserves all its constraints without omissions or
-narrowing. Config adds HTTP(S) policy. Property/unit pairing, explicit timezones and
+
+The model is a release of the Indoor air readings ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/`
+and pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
+class and property comes from SOSA, QUDT, schema.org, RDF Schema or the environment sector, and the
+ontology says only which of them this package's files need, and in what form.
+To change the model, change it in Concord, pull the release, then run
+`pnpm run codegen --update-lock`. Never edit `codegen/concord/` or `codegen/shapes.ttl`.
+
+It keeps every rule of the sector's five shapes, with none left out, narrowed or added, and a test
+compares the two. A sensor's or room's label needs a visible character, and a host platform's label
+is optional. A room is a `sosa:FeatureOfInterest`, not a host platform: a separate `sosa:Platform` can
+host a sensor. Links to sensors and rooms may lead to other files, so they have to be addresses but
+what they lead to is not checked; a reading's quantity is in the same file and is. The sector's
+descriptions of its nine observable properties stay there; the ontology lists them as codes.
+Config adds HTTP(S) policy. Property/unit pairing, finite numbers, explicit timezones and
 resource budgets are facade policy, not extra SHACL constructs.
 
 ```sh

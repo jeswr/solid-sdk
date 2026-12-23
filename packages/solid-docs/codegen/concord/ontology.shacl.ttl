@@ -1,0 +1,238 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix pd: <https://jeswr.org/ns/pod-docs#> .
+@prefix pdsh: <https://jeswr.org/ns/pod-docs/shapes#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/pod-docs/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Written documents"@en ;
+    dcterms:source <https://jeswr.org/ns/pod-docs/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+pdsh:AnnotationShape a sh:NodeShape ;
+    sh:codeIdentifier "Annotation" ;
+    sh:name "Annotation"@en ;
+    sh:property [ sh:codeIdentifier "anchorEnd" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minLength 1 ;
+            sh:path pd:anchorEnd ] ,
+        [ sh:codeIdentifier "anchorStart" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minLength 1 ;
+            sh:path pd:anchorStart ] ,
+        [ sh:codeIdentifier "bodyValue" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <http://www.w3.org/ns/oa#bodyValue> ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "created" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:created ] ,
+        [ sh:codeIdentifier "creator" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path dcterms:creator ] ,
+        [ sh:codeIdentifier "hasSelector" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/ns/oa#hasSelector> ] ,
+        [ sh:codeIdentifier "hasSource" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/ns/oa#hasSource> ] ,
+        [ sh:codeIdentifier "hasTarget" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/ns/oa#hasTarget> ] ,
+        [ sh:codeIdentifier "invalidatedAtTime" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path prov:invalidatedAtTime ] ,
+        [ sh:codeIdentifier "mentions" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:mentions ] ,
+        [ sh:codeIdentifier "modified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:modified ] ,
+        [ sh:codeIdentifier "motivatedBy" ;
+            sh:in ( <http://www.w3.org/ns/oa#commenting> <http://www.w3.org/ns/oa#replying> ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <http://www.w3.org/ns/oa#motivatedBy> ] ,
+        [ sh:codeIdentifier "resolved" ;
+            sh:datatype xsd:boolean ;
+            sh:maxCount 1 ;
+            sh:path pd:resolved ] ,
+        [ sh:codeIdentifier "resolvedAt" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path pd:resolvedAt ] ,
+        [ sh:codeIdentifier "resolvedBy" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path pd:resolvedBy ] ,
+        [ sh:codeIdentifier "wasInvalidatedBy" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasInvalidatedBy ] ;
+    sh:targetClass <http://www.w3.org/ns/oa#Annotation> .
+
+pdsh:DocumentShape a sh:NodeShape ;
+    sh:codeIdentifier "Document" ;
+    sh:name "Document"@en ;
+    sh:property [ sh:codeIdentifier "assets" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path pd:assets ] ,
+        [ sh:codeIdentifier "body" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path pd:body ] ,
+        [ sh:codeIdentifier "comments" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path pd:comments ] ,
+        [ sh:codeIdentifier "created" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:created ] ,
+        [ sh:codeIdentifier "creator" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path dcterms:creator ] ,
+        [ sh:codeIdentifier "currentRevision" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path pd:currentRevision ] ,
+        [ sh:codeIdentifier "format" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path pd:format ] ,
+        [ sh:codeIdentifier "identifier" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path dcterms:identifier ] ,
+        [ sh:codeIdentifier "modified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:modified ] ,
+        [ sh:codeIdentifier "title" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path dcterms:title ] ,
+        [ sh:codeIdentifier "updateLog" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path pd:updateLog ] ,
+        [ sh:codeIdentifier "wasDerivedFrom" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasDerivedFrom ] ,
+        [ sh:codeIdentifier "wordCount" ;
+            sh:maxCount 1 ;
+            sh:minInclusive 0 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path schema:wordCount ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ;
+    sh:targetClass pd:Document .
+
+pdsh:EntityShape a sh:NodeShape ;
+    sh:codeIdentifier "Entity" ;
+    sh:name "Revision"@en ;
+    sh:property [ sh:codeIdentifier "body" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path pd:body ] ,
+        [ sh:codeIdentifier "created" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:created ] ,
+        [ sh:codeIdentifier "creator" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path dcterms:creator ] ,
+        [ sh:codeIdentifier "format" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path pd:format ] ,
+        [ sh:codeIdentifier "generatedAtTime" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path prov:generatedAtTime ] ,
+        [ sh:codeIdentifier "label" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path rdfs:label ] ,
+        [ sh:codeIdentifier "snapshot" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path pd:snapshot ] ,
+        [ sh:codeIdentifier "versionKind" ;
+            sh:datatype xsd:string ;
+            sh:in ( "named" "automatic" ) ;
+            sh:maxCount 1 ;
+            sh:path pd:versionKind ] ,
+        [ sh:codeIdentifier "wasAttributedTo" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasAttributedTo ] ,
+        [ sh:codeIdentifier "wasRevisionOf" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasRevisionOf ] ;
+    sh:targetClass prov:Entity .
+
+pdsh:TextQuoteSelectorShape a sh:NodeShape ;
+    sh:codeIdentifier "TextQuoteSelector" ;
+    sh:name "Quoted text"@en ;
+    sh:property [ sh:codeIdentifier "exact" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:minLength 1 ;
+            sh:path <http://www.w3.org/ns/oa#exact> ] ,
+        [ sh:codeIdentifier "prefix" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <http://www.w3.org/ns/oa#prefix> ] ,
+        [ sh:codeIdentifier "suffix" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <http://www.w3.org/ns/oa#suffix> ] ;
+    sh:targetClass <http://www.w3.org/ns/oa#TextQuoteSelector> .
