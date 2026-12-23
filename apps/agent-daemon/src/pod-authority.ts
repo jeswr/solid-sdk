@@ -8,6 +8,7 @@ import {
 } from "@jeswr/agent-mandate";
 import { createVcMandateVerifier, parseMandateCredential } from "@jeswr/agent-mandate/verify";
 import { type ControlStatement, recordFromTurtle } from "@jeswr/agent-model";
+import type { PodAuth } from "@jeswr/pod-auth";
 import {
   createBitstringStatusResolver,
   createWebIdKeyResolver,
@@ -31,7 +32,7 @@ export interface PodAuthorityOptions {
   readonly ownerWebId: string;
   readonly agentWebId: string;
   /** Reads WebID profiles; never follows redirects. */
-  readonly profileFetch: typeof fetch;
+  readonly profileFetch: PodAuth["fetch"];
   readonly now?: () => Date;
 }
 

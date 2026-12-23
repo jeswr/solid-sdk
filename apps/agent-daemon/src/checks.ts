@@ -52,7 +52,7 @@ const MODEL_FIXES: Record<GatewayFailure, string> = {
 export async function checkModel(
   store: CredentialStore,
   model: AgentSettings["model"],
-  fetch?: GatewayOptions["fetch"],
+  modelFetch?: GatewayOptions["fetch"],
 ): Promise<CheckResult> {
   if (!model)
     return note("No AI model yet, so your agent can't answer questions. Run awp setup to add one.");
@@ -74,7 +74,7 @@ export async function checkModel(
     },
   };
   try {
-    const gateway = modelGateway(store, model, fetch, {
+    const gateway = modelGateway(store, model, modelFetch, {
       maxTokens: 2_000,
       maxTurns: 4,
       maxRetries: 0,

@@ -15,7 +15,7 @@ export function isLocalServer(url: string): boolean {
 }
 
 /** Credential-free, DNS-pinned transport that never follows a redirect. */
-export function anonymousFetch(url: string): typeof fetch {
+export function anonymousFetch(url: string): PodAuth["fetch"] {
   return createNodeGuardedFetch({ allowLoopback: isLocalServer(url), maxRedirects: 0 });
 }
 
@@ -38,6 +38,17 @@ export function clientCredentials(
     ...(isLocalServer(storageRoot) &&
       isLocalServer(credentials.issuer) && { allowInsecureLoopback: true }),
   };
+}
+
+/**
+ * Where a Community Solid Server takes subscriptions to changes. It sits beside the pods, not
+ * inside one, and needs the sign-in; without it every new message waits for a poll. Always on
+ * the storage's own origin, and in the server's reserved folder, which no pod can occupy.
+ */
+export function subscriptionBoundary(issuer: string, storageRoot: string): string {
+  const { origin } = new URL(storageRoot);
+  const base = new URL(issuer).origin === origin ? issuer : `${origin}/`;
+  return new URL(".notifications/", base).href;
 }
 
 export function savedPodCredentials(
@@ -110,7 +121,7 @@ export function openWorkspace(
 }
 
 /** Read public profiles: the owner's own pod with the sign-in, any other server without it. */
-export function profileFetch(io: typeof fetch, storageRoot: string): typeof fetch {
+export function profileFetch(io: PodAuth["fetch"], storageRoot: string): PodAuth["fetch"] {
   const anonymous = anonymousFetch(storageRoot);
   return (input, init) => {
     const url = input instanceof Request ? input.url : String(input);

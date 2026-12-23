@@ -38,7 +38,7 @@ export function modelGateway(
   store: CredentialStore,
   model: NonNullable<AgentSettings["model"]>,
   /** Tests only: a scripted provider. No setting, file or argument can choose a transport. */
-  fetch?: GatewayOptions["fetch"],
+  modelFetch?: GatewayOptions["fetch"],
   limits: Partial<Pick<GatewayOptions, "maxTokens" | "maxTurns" | "maxRetries" | "effort">> = {},
 ): Gateway {
   return createGateway({
@@ -50,7 +50,7 @@ export function modelGateway(
     // Sent only to models known to accept it.
     ...(ANTHROPIC_MODELS.some(({ id }) => id === model.name) && { effort: "medium" as const }),
     ...limits,
-    ...(fetch && { fetch }),
+    ...(modelFetch && { fetch: modelFetch }),
   });
 }
 

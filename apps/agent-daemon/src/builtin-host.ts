@@ -26,6 +26,7 @@ import {
   openWorkspace,
   profileFetch,
   savedPodCredentials,
+  subscriptionBoundary,
 } from "./pod-link.js";
 import { createRememberApprovals, type RememberApprovalStore } from "./remember.js";
 import { guardRememberQueue } from "./remember-command.js";
@@ -245,7 +246,10 @@ export function createBuiltinHost(o: BuiltinHostOptions): CliHost {
     // Signing in first gives a plain reason when that is what fails.
     await (await openPod(credentials, settings)).close();
     return composeDaemon({
-      credentials: clientCredentials(credentials, storageRoot),
+      credentials: {
+        ...clientCredentials(credentials, storageRoot),
+        boundary: [storageRoot, subscriptionBoundary(credentials.issuer, storageRoot)],
+      },
       storageRoot,
       ownerWebId,
       privateTypeIndex,

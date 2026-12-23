@@ -17,6 +17,8 @@ const { terminalPrompter } = await import("../dist/terminal.js");
 
 // Everything the agent writes is for its owner alone.
 process.umask(0o077);
+// Node's notices for developers (from libraries) mean nothing to the person at the terminal.
+process.removeAllListeners("warning");
 const controller = new AbortController();
 const stop = () => controller.abort();
 process.once("SIGINT", stop);

@@ -3,6 +3,7 @@
 import { issueApproval, issueControlStatement } from "@jeswr/agent-mandate";
 import { type ConversationTurn, fromRdf, recordToTurtle } from "@jeswr/agent-model";
 import { parseRdf } from "@jeswr/fetch-rdf";
+import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
 import { forClientCredentials } from "@jeswr/pod-auth/node";
 import { type KeyPair, publishVerificationMethod } from "@jeswr/solid-vc";
 import { createPodClient, type StorageClient } from "@jeswr/storage-client";
@@ -20,6 +21,8 @@ import { createAccountToken } from "../src/css-account.js";
 import type { Prompter } from "../src/prompter.js";
 import { EMAIL, freePort, PASSWORD, registerPod, startServer } from "./css-accounts.js";
 
+/** Without any sign-in. */
+const loopback = createNodeGuardedFetch({ allowLoopback: true, maxRedirects: 0 });
 const MODEL_KEY = "sk-scripted-provider-key-0001";
 let directory: string;
 let home: string;
@@ -74,7 +77,7 @@ const modelFetch = async (url: string | URL | Request, init?: RequestInit) => {
   const target = new URL(url instanceof Request ? url.url : url);
   expect(target.origin).toBe("https://api.openai.com");
   const { port } = model.address() as AddressInfo;
-  return fetch(`http://127.0.0.1:${port}${target.pathname}`, init);
+  return loopback(`http://127.0.0.1:${port}${target.pathname}`, init);
 };
 
 beforeAll(async () => {
@@ -244,7 +247,7 @@ it("goes from nothing to an agent that answers, remembers, stops and resumes", a
   const index = link(prefs, "http://www.w3.org/ns/solid/terms#privateTypeIndex");
   for (const url of [preferences, index, `${pod}agent/`, `${pod}agent/descriptors/agent.ttl`]) {
     expect((await ownerAuth.fetch(url)).status).toBe(200);
-    expect((await fetch(url)).status).toBe(401);
+    expect((await loopback(url)).status).toBe(401);
   }
 
   // Private files, and no secret where it doesn't belong.
