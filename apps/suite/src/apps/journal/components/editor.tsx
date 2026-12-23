@@ -218,6 +218,7 @@ export function Editor({
       drafts.send(draft);
       controller.save(data, entry, photos, () => drafts.remove(draft, version), {
         draft,
+        version,
         // Written over an older version than the one shown: the pod must refuse it, so the
         // person can choose, rather than follow this page's own later save.
         exact: !!entry && entries.find((item) => item.url === entry.url)?.etag !== entry.etag,

@@ -387,6 +387,113 @@ it("reads a heavy draft's pictures back from the pod before saving it", async ()
   expect(sent()?.files).toEqual(heavy);
 });
 
+const heavyDraft = () => {
+  const files = { p: { dataURL: `data:image/png;base64,${"A".repeat(PICTURE_ROOM)}` } };
+  const scene = { ...addElement(emptyScene(), imageReference(0, 0, 10, 10, "p")), files };
+  activateDraftOwner(localStorage, session.webId);
+  const whole = stored("Plan", scene);
+  new BoardDrafts(localStorage, session.webId, session.storageUrl).write(whole, new Set(["p"]));
+  return whole;
+};
+const missing = () => new StorageError("not-found", { method: "GET", url: "x" });
+
+it("asks about a heavy draft whose board was deleted elsewhere, and copies what is left", async () => {
+  // Every save failed before reaching the pod, so the question never came.
+  heavyDraft();
+  pod.list.mockResolvedValue([]);
+  pod.read.mockReset();
+  pod.read.mockRejectedValue(missing());
+  pod.save.mockClear();
+  pod.create.mockReset();
+  pod.create.mockImplementation(async (title: string, scene: Board["scene"]) =>
+    stored(title, scene),
+  );
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Open Plan" }));
+  await wait(900);
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  const dialog = screen.getByRole("dialog", { name: "This board was deleted elsewhere" });
+  expect(dialog.textContent).toContain("pictures were only in your pod");
+  expect(pod.save).not.toHaveBeenCalled();
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Keep a copy" })));
+  expect(screen.getByRole("article", { name: "Plan — copy" })).toBeTruthy();
+  expect(screen.getAllByRole("article")).toHaveLength(1);
+  expect(screen.getByText(/the copy leaves gaps/)).toBeTruthy();
+  expect(drafts()).toEqual([]);
+});
+
+it("reads a heavy draft's pictures again on Retry", async () => {
+  const whole = heavyDraft();
+  pod.list.mockResolvedValue([]);
+  pod.read.mockReset();
+  pod.read.mockRejectedValue(new Error("503"));
+  pod.save.mockClear();
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Open Plan" }));
+  await wait(900);
+  expect(pod.save).not.toHaveBeenCalled();
+  pod.read.mockResolvedValue(whole);
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Retry save" })));
+  await wait(900);
+  expect(sent()?.files).toEqual(whole.scene.files);
+  expect(status()).toBe("Saved");
+  expect(document.querySelector(".wb-svg image")).toBeTruthy();
+});
+
+it("keeps the drawing of a closed tab when the same board is changed here", async () => {
+  // This tab's next edit replaced the closed tab's copy, and its clean save removed it.
+  const plan = stored("Plan", emptyScene());
+  pod.list.mockResolvedValue([plan]);
+  const { rerender } = render(<WhiteboardApp />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Open Plan" }));
+  const theirs = addElement(emptyScene(), rectangle(0, 0, 77, 77));
+  new BoardDrafts(localStorage, session.webId, session.storageUrl).write({
+    ...plan,
+    scene: theirs,
+  });
+  // Reconnecting reads the stored drafts, but not over the board open here.
+  for (const state of ["offline", "online"]) {
+    connection.state = state;
+    rerender(<WhiteboardApp />);
+    await act(async () => {});
+  }
+  draw();
+  await wait(900);
+  expect(status()).toBe("Saved");
+  expect(drafts()).toMatchObject([{ scene: { elements: [{ width: 77 }] } }]);
+});
+
+it.each([
+  "to the list",
+  "to another app",
+])("sends strokes on a new board after going back %s before it has an address", async (where) => {
+  pod.list.mockResolvedValue([]);
+  pod.save.mockClear();
+  const settle = await newBoard();
+  draw();
+  if (where === "to another app") cleanup();
+  else fireEvent.click(screen.getByRole("button", { name: "All boards" }));
+  await settle();
+  await wait(50);
+  expect(pod.save).toHaveBeenCalledOnce();
+  expect(sent()?.elements).toHaveLength(1);
+  expect(drafts()).toEqual([]);
+});
+
+it("keeps strokes on a new board in this browser when sending them fails", async () => {
+  pod.list.mockResolvedValue([]);
+  const settle = await newBoard();
+  draw();
+  cleanup();
+  pod.save.mockRejectedValueOnce(new Error("503"));
+  await settle();
+  await wait(50);
+  expect(drafts()).toMatchObject([{ title: "Fresh", scene: { elements: [{}] } }]);
+});
+
 it("deletes at once, names the board and can undo", async () => {
   pod.list.mockResolvedValue([stored("Plan", emptyScene())]);
   pod.create.mockReset();

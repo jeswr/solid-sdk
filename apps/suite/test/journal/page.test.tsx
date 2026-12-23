@@ -499,6 +499,44 @@ it("edits the version that failed to save, with its photos, instead of the old e
   );
 });
 
+it("gives failed words a draft of their own when another tab carried on with theirs", async () => {
+  await render();
+  await click("New entry");
+  await type(words(), "Mine");
+  await click("Save entry");
+  const [data, , , settled, options] = vi.mocked(state.controller.save).mock.lastCall ?? [];
+  if (!data || !options?.draft) throw new Error("Missing save");
+  const sent = state.drafts.stored(options.draft);
+  if (!sent) throw new Error("Missing draft");
+  createJournalDrafts(() => localStorage, account).put({
+    ...sent,
+    text: "Theirs",
+    updated: sent.updated + 1000,
+  });
+  const existing = { ...entry, mood: "good" as const };
+  state.failed = [
+    {
+      id: 7,
+      key: "draft:x",
+      data: { text: "Mine", created: data.created, mood: "good" },
+      existing,
+      conflict: false,
+      settled,
+      ...options,
+    },
+  ];
+  await render();
+  await click("Edit");
+  state.failed = [];
+  await render();
+  expect(words()?.value).toBe("Mine");
+  await type(words(), "Mine, longer");
+  expect(state.drafts.getSnapshot().map((draft) => draft.text)).toEqual(
+    expect.arrayContaining(["Theirs", "Mine, longer"]),
+  );
+  expect(state.drafts.getSnapshot()).toHaveLength(2);
+});
+
 it("lets a new entry that failed be written further", async () => {
   state.failed = [{ id: 3, key: "draft:x", data: { ...entry, text: "Refused" }, conflict: false }];
   await render();

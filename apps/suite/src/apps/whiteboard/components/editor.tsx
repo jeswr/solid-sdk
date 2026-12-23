@@ -52,6 +52,7 @@ import {
   wrapText,
   writtenIn,
 } from "@jeswr/excalidraw-scene";
+import { StorageError } from "@jeswr/storage-client";
 import {
   Button,
   Dialog,
@@ -185,6 +186,7 @@ export function BoardEditor({
   onRename,
   retain,
   onCopy,
+  onDeleted,
   hasDraft,
   onWriter,
   pictures,
@@ -199,6 +201,8 @@ export function BoardEditor({
   onRename?: ((title: string) => void) | undefined;
   retain: (b: Board, pending: boolean) => void;
   onCopy: (scene: Scene) => void;
+  /** Saving found that the board is no longer in the pod. */
+  onDeleted?: (() => void) | undefined;
   hasDraft: boolean;
   onWriter?: (id: string, writer: BoardAutosave) => () => void;
   /** The pod's copies of pictures this browser's draft leaves out, once they have been read. */
@@ -272,8 +276,8 @@ export function BoardEditor({
   opening.current = () => fitTo(board.scene);
   useLayoutEffect(() => opening.current(), []);
 
-  const callbacks = useRef({ onChange, retain, onCopy });
-  callbacks.current = { onChange, retain, onCopy };
+  const callbacks = useRef({ onChange, retain, onCopy, onDeleted });
+  callbacks.current = { onChange, retain, onCopy, onDeleted };
   // The pod may open while the board is already being drawn on.
   const pod = useRef(repository);
   pod.current = repository;
@@ -294,11 +298,13 @@ export function BoardEditor({
         });
       if (status === "conflict") {
         setConflict(latest.current);
-        void access
-          .read(saved.descriptor)
-          .then(setRemote, () =>
-            toast.error("Couldn't load the other version. Your drawing is still safe here."),
-          );
+        void access.read(saved.descriptor).then(setRemote, (error) => {
+          const { onDeleted } = callbacks.current;
+          if (onDeleted && error instanceof StorageError && error.code === "not-found") {
+            setConflict(null);
+            onDeleted();
+          } else toast.error("Couldn't load the other version. Your drawing is still safe here.");
+        });
       }
     });
   });

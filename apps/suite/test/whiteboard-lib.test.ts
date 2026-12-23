@@ -550,10 +550,75 @@ describe("unsaved boards kept in this browser", () => {
     expect(ids(new BoardDrafts(storage, "me", root))).toEqual(["a", "b"]);
     expect(storage.getItem(shared)).toBeNull();
     expect(ids(new BoardDrafts(storage, "me", root))).toEqual(["a", "b"]);
-    new BoardDrafts(storage, "me", root).write(draft("a", [], { title: "Newer" }));
+    const tab = new BoardDrafts(storage, "me", root);
+    tab.read();
+    tab.write(draft("a", [], { title: "Newer" }));
     put();
     const read = new BoardDrafts(storage, "me", root).read();
     expect(read.map((b) => b.title).sort()).toEqual(["Newer", "b"]);
+  });
+  it("keeps boards under the shared key until each is stored under its own", () => {
+    // The shared key went first, so boards the browser refused to store again were lost.
+    const storage = store();
+    const shared = `whiteboard.drafts.v1:me:${encodeURIComponent(root)}`;
+    const old = (id: string) => ({ ...draft(id), json: JSON.stringify(scene()) });
+    storage.setItem(
+      shared,
+      JSON.stringify({ owner: "me", root, boards: [old("a"), old("b"), old("c")] }),
+    );
+    const refusing = {
+      ...storage,
+      get length() {
+        return storage.length;
+      },
+      setItem(key: string, value: string) {
+        if (key.endsWith(":b") || key.endsWith(":c")) throw new Error("quota");
+        storage.setItem(key, value);
+      },
+    };
+    const tab = new BoardDrafts(refusing, "me", root);
+    expect(ids(tab)).toEqual(["a", "b", "c"]);
+    expect(JSON.parse(storage.getItem(shared) as string).boards).toMatchObject([
+      { id: "b" },
+      { id: "c" },
+    ]);
+    // Nor does it go because this tab holds a newer version that isn't stored.
+    expect(tab.read({ has: (id) => id === "b" }).map((b) => b.id)).toEqual(["a", "c"]);
+    tab.write(draft("a", [rectangle(0, 0, 1, 1)]));
+    expect(JSON.parse(storage.getItem(shared) as string).boards).toHaveLength(2);
+    // One the pod has since taken doesn't come back.
+    tab.remove("b");
+    expect(ids(new BoardDrafts(storage, "me", root))).toEqual(["a", "c"]);
+    expect(storage.getItem(shared)).toBeNull();
+    // What isn't a list of boards is left alone, and doesn't stop a write.
+    storage.setItem(shared, "broken");
+    expect(new BoardDrafts(storage, "me", root).write(draft("d"))).toBe(true);
+  });
+  it("writes beside another tab's copy of the same board, not over it", () => {
+    const storage = store();
+    const words = (value: string) => draft("a", [text(0, 0, value)]);
+    const said = (boards: Board[]) => boards.map((b) => b.scene.elements[0]?.text);
+    const tab = () => new BoardDrafts(storage, "me", root);
+    const [closed, here] = [tab(), tab()];
+    here.read();
+    closed.write(words("Theirs"));
+    here.write(words("Mine"));
+    here.write(words("Mine, longer"));
+    expect(
+      said(
+        [...storage.map.values()].flatMap((raw) => {
+          if (!raw.startsWith("{")) return [];
+          return [{ scene: JSON.parse(JSON.parse(raw).boards[0].json) } as Board];
+        }),
+      ),
+    ).toEqual(["Theirs", "Mine, longer"]);
+    // One copy of a board at a time; the next once that one is done with.
+    const next = tab();
+    expect(said(next.read())).toEqual(["Theirs"]);
+    next.remove("a");
+    expect(said(next.read())).toEqual(["Mine, longer"]);
+    here.remove("a");
+    expect(next.read()).toEqual([]);
   });
   it("ignores a board filed under another's key, and storage that is blocked", () => {
     const storage = store();

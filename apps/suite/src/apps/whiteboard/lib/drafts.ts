@@ -54,11 +54,14 @@ const weight = (file: unknown) => {
   const data = (file as { dataURL?: unknown } | null)?.dataURL;
   return typeof data === "string" ? data.length : 0;
 };
+/** The pictures a drawing shows but does not hold. */
+export const missingPictures = (scene: Scene): string[] =>
+  scene.elements
+    .filter((e) => !e.isDeleted && e.fileId && !Object.hasOwn(scene.files, e.fileId as string))
+    .map((e) => e.fileId as string);
 /** Puts back pictures that a drawing shows but does not hold. */
 export function fillPictures(scene: Scene, pictures: Scene["files"]): Scene {
-  const missing = scene.elements
-    .map((e) => e.fileId as string)
-    .filter((id) => id && !Object.hasOwn(scene.files, id) && Object.hasOwn(pictures, id));
+  const missing = missingPictures(scene).filter((id) => Object.hasOwn(pictures, id));
   if (!missing.length) return scene;
   const found = Object.fromEntries(missing.map((id) => [id, pictures[id]]));
   return { ...scene, files: { ...scene.files, ...found } };
@@ -108,11 +111,15 @@ function boardsIn(raw: string | null, owner: string, root: string): Board[] {
 }
 /**
  * This tab's view of one account's unsaved boards in one pod. Each board has its own key, so tabs
- * with different boards open never touch each other's copies.
+ * with different boards open never touch each other's copies. A tab that finds another tab's work
+ * under a board's key leaves it there and carries on under `<key>:<random>`. The next visit reads
+ * one copy of each board; the others wait their turn, and saving one asks before overwriting.
  */
 export class BoardDrafts {
   /** What this tab last read or wrote under each key: only that is its own to remove. */
   private readonly mine = new Map<string, string>();
+  /** The key this tab uses for each board. */
+  private readonly places = new Map<string, string>();
   constructor(
     private readonly storage: DraftStorage,
     private readonly owner: string,
@@ -124,6 +131,21 @@ export class BoardDrafts {
   }
   private keyOf(id: string) {
     return `${this.shared}:${encodeURIComponent(id)}`;
+  }
+  /** Takes a board out of the shared key, once it has a key of its own or is not needed. */
+  private unshare(id: string) {
+    const { storage, shared } = this;
+    try {
+      const raw = storage.getItem(shared);
+      if (!raw) return;
+      const envelope = JSON.parse(raw);
+      const boards = envelope.boards.filter((board: Board) => board.id !== id);
+      if (!boards.length) storage.removeItem(shared);
+      else if (boards.length < envelope.boards.length)
+        storage.setItem(shared, JSON.stringify({ ...envelope, boards }));
+    } catch {
+      // It stays there, and is offered again.
+    }
   }
   /** Every stored board, but for those this tab already holds a newer version of. */
   read(held: { has(id: string): boolean } = new Set()): Board[] {
@@ -139,14 +161,18 @@ export class BoardDrafts {
       for (const name of names.slice(0, 100)) {
         const raw = storage.getItem(name) as string;
         const [board] = boardsIn(raw, owner, root);
-        if (!board || this.keyOf(board.id) !== name || held.has(board.id)) continue;
+        if (!board || held.has(board.id) || found.has(board.id)) continue;
+        const own = this.keyOf(board.id);
+        if (name !== own && !name.startsWith(`${own}:`)) continue;
         this.mine.set(name, raw);
+        this.places.set(board.id, name);
         found.set(board.id, board);
       }
       const old = boardsIn(storage.getItem(shared), owner, root);
-      if (old.length) storage.removeItem(shared);
+      // Each leaves the shared key only once it is stored under its own.
       for (const board of old)
-        if (!found.has(board.id) && !held.has(board.id)) {
+        if (found.has(board.id)) this.unshare(board.id);
+        else if (!held.has(board.id)) {
           found.set(board.id, board);
           this.write(board);
         }
@@ -177,8 +203,14 @@ export class BoardDrafts {
         root,
         boards: [{ ...rest, ...(left.length ? { awaiting: left } : {}), json }],
       });
-      storage.setItem(this.keyOf(board.id), raw);
-      this.mine.set(this.keyOf(board.id), raw);
+      let name = this.places.get(board.id) ?? this.keyOf(board.id);
+      const there = storage.getItem(name);
+      if (there !== this.mine.get(name) && boardsIn(there, owner, root).length)
+        name = `${this.keyOf(board.id)}:${crypto.randomUUID()}`;
+      storage.setItem(name, raw);
+      this.places.set(board.id, name);
+      this.mine.set(name, raw);
+      this.unshare(board.id);
       return true;
     } catch {
       return false;
@@ -186,12 +218,14 @@ export class BoardDrafts {
   }
   /** Removes a board's copy, unless another tab has written a newer one. */
   remove(id: string): void {
-    const name = this.keyOf(id);
+    const name = this.places.get(id) ?? this.keyOf(id);
     try {
+      this.unshare(id);
       if (this.storage.getItem(name) === this.mine.get(name)) this.storage.removeItem(name);
     } catch {
       // Storage is blocked, so nothing was kept there.
     }
     this.mine.delete(name);
+    this.places.delete(id);
   }
 }

@@ -50,6 +50,7 @@ import {
   BoardDrafts,
   draftOwners,
   fillPictures,
+  missingPictures,
   purgeDraftOwner,
 } from "../lib/drafts";
 import {
@@ -66,6 +67,7 @@ import { BoardList } from "./board-list";
 import { BoardEditor } from "./editor";
 import { NameDialog } from "./name-dialog";
 
+const isMissing = (error: unknown) => error instanceof StorageError && error.code === "not-found";
 function SessionGate() {
   const state = usePodSessionState();
   useEffect(() => {
@@ -134,6 +136,8 @@ function Boards({ session }: { session: PodSession }) {
   const deleting = useRef(new Set<string>());
   const latest = useRef(boards);
   latest.current = boards;
+  const openId = useRef(selected);
+  openId.current = selected;
   // The last rename asked for, and the last one the pod took, for each board.
   const renames = useRef(new Map<string, { title: string; saved?: Board }>());
   // A new board changes id when the pod saves it. Its editor stays open under the first one.
@@ -183,19 +187,45 @@ function Boards({ session }: { session: PodSession }) {
     podPictures.current.set(board.id, new Set(Object.keys(board.scene.files)));
     return board;
   }, []);
+  /** Puts back the pictures a draft left out, from the pod's copy of its board. */
+  const recover = useCallback(
+    (id: string, source: Board) => {
+      const draft = dirty.current.get(id);
+      if (!draft) return;
+      recovered.current.set(id, source.scene.files);
+      noteInPod(source);
+      const { awaiting: _, ...rest } = draft;
+      const whole = { ...rest, scene: fillPictures(rest.scene, source.scene.files) };
+      dirty.current.set(id, whole);
+      if (live.current) setBoards((current) => current.map((b) => (b.id === id ? whole : b)));
+    },
+    [noteInPod],
+  );
   const access = useMemo((): BoardAccess => {
     const pod = repository ?? disconnectedBoards;
     return {
       read: async (url) => noteInPod(await pod.read(url)),
       save: async (board, scene, keepalive) => {
+        // Without its pictures the board must not be sent, so each try reads them again.
+        if (dirty.current.get(board.id)?.awaiting?.length)
+          recover(
+            board.id,
+            await pod.read(board.descriptor).catch((error) => {
+              if (!isMissing(error)) throw error;
+              // Deleted elsewhere is a conflict, as it is for a board saved without this read.
+              throw new StorageError("precondition-failed", {
+                url: board.descriptor,
+                method: "GET",
+                message: "This board was deleted elsewhere",
+              });
+            }),
+          );
         const pictures = recovered.current.get(board.id);
-        if (dirty.current.get(board.id)?.awaiting?.length && !pictures)
-          throw new Error("This board's pictures have not been read from your pod yet");
         const whole = pictures ? fillPictures(scene, pictures) : scene;
         return noteInPod(await pod.save(board, whole, keepalive));
       },
     };
-  }, [repository, noteInPod]);
+  }, [repository, noteInPod, recover]);
   /** Gives a new board its address, carrying over what was drawn since it was sent. */
   const settle = useCallback(
     (id: string, saved: Board, sent: Scene) => {
@@ -221,6 +251,24 @@ function Boards({ session }: { session: PodSession }) {
     },
     [keep, noteInPod],
   );
+  /** Sends a new board. An open editor sends later strokes itself; without one they go here. */
+  const send = useCallback(
+    async (id: string, title: string, scene: Scene, pod: WhiteboardRepository) => {
+      let saved = await pod.create(title, scene);
+      let sent = scene;
+      try {
+        while (!live.current || openId.current !== id) {
+          const drawn = dirty.current.get(id)?.scene;
+          if (!drawn || drawn === sent) break;
+          saved = await pod.save(saved, dropDeleted(drawn), true);
+          sent = drawn;
+        }
+      } finally {
+        settle(id, saved, sent);
+      }
+    },
+    [settle],
+  );
   const connection = useConnectionState();
   const previousConnection = useRef(connection);
   useEffect(() => {
@@ -233,7 +281,10 @@ function Boards({ session }: { session: PodSession }) {
     live.current = true;
     let active = true;
     arrived.current.clear();
-    for (const b of drafts?.read(dirty.current) ?? []) {
+    for (const b of drafts?.read({
+      // An open editor carries on with its own version, not one another tab left.
+      has: (id) => dirty.current.has(id) || writers.current.has(id),
+    }) ?? []) {
       dirty.current.set(b.id, b);
       pendingFields.current.set(b.id, new Set(["scene"]));
       if (b.descriptor && b.metadata.title !== b.title)
@@ -265,7 +316,7 @@ function Boards({ session }: { session: PodSession }) {
           if (draft.descriptor || creating.current.has(id)) continue;
           creating.current.add(id);
           try {
-            settle(id, await repo.create(draft.title, draft.scene), draft.scene);
+            await send(id, draft.title, draft.scene, repo);
           } catch {
             /* Keep the local board for another connection attempt. */
           } finally {
@@ -278,12 +329,7 @@ function Boards({ session }: { session: PodSession }) {
           const source =
             loaded.find((b) => b.id === id) ??
             (await repo.read(draft.descriptor).catch(() => undefined));
-          const draftNow = dirty.current.get(id);
-          if (!source || !draftNow) continue;
-          recovered.current.set(id, source.scene.files);
-          noteInPod(source);
-          const { awaiting: _, ...rest } = draftNow;
-          dirty.current.set(id, { ...rest, scene: fillPictures(rest.scene, source.scene.files) });
+          if (source) recover(id, source);
         }
 
         if (!active) return;
@@ -373,7 +419,7 @@ function Boards({ session }: { session: PodSession }) {
   const keepConflictCopy = () => {
     if (conflicted) {
       const latest = dirty.current.get(conflicted.id) ?? conflicted;
-      create(`${latest.title} — copy`, latest.scene);
+      copy(latest, `${latest.title} — copy`, latest.scene);
       if (remoteDeleted) forget(conflicted);
     }
     if (otherVersion) update(otherVersion, true);
@@ -384,7 +430,7 @@ function Boards({ session }: { session: PodSession }) {
     try {
       return await access.read(board.descriptor);
     } catch (error) {
-      if (error instanceof StorageError && error.code === "not-found") return "deleted";
+      if (isMissing(error)) return "deleted";
       if (live.current) toast.error("Couldn't load the other version. You can still keep a copy.");
       return null;
     }
@@ -427,9 +473,16 @@ function Boards({ session }: { session: PodSession }) {
       return;
     }
     creating.current.add(id);
-    void task(async () => settle(id, await repository.create(title, scene), scene))
+    void task(() => send(id, title, scene, repository))
       .catch(() => {})
       .finally(() => creating.current.delete(id));
+  };
+  /** Copies a person's own version, saying so when some of its pictures are lost. */
+  const copy = (from: Board, title: string, drawn: Scene) => {
+    const scene = fillPictures(drawn, recovered.current.get(from.id) ?? {});
+    create(title, scene);
+    if (missingPictures(scene).length)
+      toast.warning("Some pictures are no longer in your pod, so the copy leaves gaps for them.");
   };
   const remove = (board: Board) => {
     if (!repository) return;
@@ -456,7 +509,7 @@ function Boards({ session }: { session: PodSession }) {
         await repository.remove(saved);
       } catch (error) {
         // A board that is already gone is what this deletion asked for: succeed quietly.
-        if (!(error instanceof StorageError && error.code === "not-found")) {
+        if (!isMissing(error)) {
           if (!isConflict(error)) throw error;
           const found = await readRemote(board);
           if (found !== "deleted") {
@@ -496,8 +549,7 @@ function Boards({ session }: { session: PodSession }) {
       retain(saved, false, "title");
       if (live.current) updateMetadata(saved);
     }).catch((error) => {
-      if (isConflict(error) || (error instanceof StorageError && error.code === "not-found"))
-        void showConflict(optimistic);
+      if (isConflict(error) || isMissing(error)) void showConflict(optimistic);
     });
   };
   const board = boards.find((b) => b.id === selected);
@@ -521,17 +573,15 @@ function Boards({ session }: { session: PodSession }) {
       (found) => {
         if (active) setBoards((current) => [...current.filter((b) => b.id !== found.id), found]);
       },
-      (error) =>
-        leave(
-          error instanceof StorageError && error.code === "not-found"
-            ? gone
-            : "This board couldn't be opened. Try again.",
-        ),
+      (error) => leave(isMissing(error) ? gone : "This board couldn't be opened. Try again."),
     );
     return () => {
       active = false;
     };
   }, [missing, selected, show, repository, access]);
+  const picturesLost =
+    conflicted !== null &&
+    missingPictures((dirty.current.get(conflicted.id) ?? conflicted).scene).length > 0;
   const recent = recentBoards(boards);
   const sidebar = (
     <div className="wb-sidebar">
@@ -574,7 +624,8 @@ function Boards({ session }: { session: PodSession }) {
         onBack={() => show(null)}
         onChange={update}
         retain={retain}
-        onCopy={(scene) => create(`${board.title} — recovered copy`, scene)}
+        onCopy={(scene) => copy(board, `${board.title} — recovered copy`, scene)}
+        onDeleted={() => void showConflict(board, "deleted")}
         hasDraft={dirty.current.has(board.id)}
       />
     );
@@ -674,6 +725,7 @@ function Boards({ session }: { session: PodSession }) {
               {remoteDeleted
                 ? "Keep your local drawing as a new board, or dismiss this message."
                 : "Keep your drawing as a separate board, or reload the version from your pod."}
+              {picturesLost && " Some of its pictures were only in your pod and can't be copied."}
             </DialogDescription>
             <DialogFooter>
               <Button

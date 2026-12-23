@@ -33,7 +33,18 @@ export interface LibrarySnapshot {
 export interface Unsaved {
   left: number;
   total: number;
+  /** Set once Bookmarks has closed, when no form is left to give the words back to. */
+  closed?: { text: string };
 }
+/** What the person typed or pasted for a change. */
+const typedText = (change: Change): string => {
+  if (change.kind === "add") return change.items.map((item) => item.data.url).join("\n");
+  if (change.kind !== "edit") return "";
+  return Object.values(change.patch)
+    .flat()
+    .filter((value) => typeof value === "string" && value)
+    .join("\n");
+};
 const sameValue = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 const editConflict = () =>
   new Error(
@@ -213,7 +224,12 @@ export function createLibraryStore(
         }
       }
       finishPending(change);
-      if (failure && !disposed) onFailure(failure, { left, total: ids.length });
+      if (failure)
+        onFailure(failure, {
+          left,
+          total: ids.length,
+          ...(disposed ? { closed: { text: typedText(change) } } : {}),
+        });
       return !failure;
     };
     const task = queue.then(run);

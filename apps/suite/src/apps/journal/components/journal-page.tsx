@@ -251,10 +251,27 @@ export function JournalPage() {
     write({ id, entry, start: draft, stale });
   };
   /** The version the pod did not take, with its photos. It is a draft again until it is saved. */
-  const rewrite = ({ id, data, existing, photos, draft = crypto.randomUUID() }: FailedEdit) => {
-    controller.takeBack(id);
+  const rewrite = (edit: FailedEdit) => {
+    const { data, existing, photos } = edit;
+    let { draft = crypto.randomUUID() } = edit;
+    controller.takeBack(edit.id);
     drafts.recall(draft);
-    if (data) write({ id: draft, entry: existing, start: data, photos: photos as File[] });
+    if (!data) return;
+    const theirs = drafts.stored(draft);
+    if (theirs && theirs.updated !== edit.version) {
+      // Another tab carried on with this draft, so these words become one of their own.
+      draft = crypto.randomUUID();
+      const { title = "", text, tags = [], location = "", weather = "", images = [], mood } = data;
+      drafts.put({
+        id: draft,
+        updated: Date.now(),
+        created: data.created.toISOString(),
+        ...{ title, text, tags: [...tags], location, weather, images: [...images] },
+        ...(mood ? { mood } : {}),
+        ...(existing?.etag ? { entry: { url: existing.url, etag: existing.etag } } : {}),
+      });
+    }
+    write({ id: draft, entry: existing, start: data, photos: photos as File[] });
   };
   const editEntry = (entry: JournalEntry) => {
     const held = writings.find((item) => item.entry?.url === entry.url);

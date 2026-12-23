@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { parseBookmark } from "@jeswr/solid-bookmark";
@@ -12,10 +13,13 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useOptionalAccounts } from "@/shell/session/accounts-context";
+import type { AccountsContextValue } from "@/shell/session/accounts-provider";
 import { ensureSample } from "../demo/sample";
 import { createLibraryStore, type LibraryStore, type Unsaved } from "./library-store";
 
@@ -54,9 +58,15 @@ export function BookmarksProvider({
   const [store, setStore] = useState<LibraryStore | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const accounts = useRef<AccountsContextValue | null>(null);
+  accounts.current = useOptionalAccounts();
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries storage discovery.
   useEffect(() => {
     let live = true;
+    const opening = accounts.current;
+    /** The session's own `active` ends with the app, so ask the shell. */
+    const current = () =>
+      !opening?.active || opening.isActiveAccount(opening.active.id, opening.sessionVersion);
     const controller = new AbortController();
     let opened: LibraryStore | undefined;
     let off: (() => void) | undefined;
@@ -97,7 +107,23 @@ export function BookmarksProvider({
         if (!live) return;
         opened = createLibraryStore(
           repository,
-          (error, unsaved) => toast.error(saveFailureMessage(error, unsaved)),
+          (error, unsaved) => {
+            const message = saveFailureMessage(error, unsaved);
+            if (!unsaved.closed) return toast.error(message);
+            // The person moved to another app. After a switch of account it is not theirs to see.
+            if (!current()) return;
+            const { text } = unsaved.closed;
+            toast.error(`Bookmarks: ${message}`, {
+              duration: Number.POSITIVE_INFINITY,
+              ...(text && {
+                description: "What you typed wasn't saved.",
+                action: {
+                  label: "Copy it",
+                  onClick: () => void navigator.clipboard.writeText(text),
+                },
+              }),
+            });
+          },
           async (url) => {
             try {
               const { dataset, etag } = await storage.readRdf(url, {

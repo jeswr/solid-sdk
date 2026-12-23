@@ -17,6 +17,7 @@ import {
 } from "../src/apps/bookmarks/state/bookmarks-context";
 import { undoHovered } from "../src/apps/bookmarks/state/undo-window";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { AccountsContext } from "../src/shell/session/accounts-context";
 
 vi.mock("@jeswr/storage-client", async (original) => ({
   ...(await original<typeof import("@jeswr/storage-client")>()),
@@ -337,6 +338,48 @@ it("keeps a bookmark on screen when its newer version cannot be read", async () 
   } finally {
     await f.close();
   }
+});
+it("says when an edit fails after leaving Bookmarks, unless the account changed", async () => {
+  // The failure went unreported, so the typed words were gone without a sign.
+  const writeText = vi.fn();
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const isActiveAccount = vi.fn(() => true);
+  const accounts = { active: { id: "alice" }, sessionVersion: 4, isActiveAccount };
+  const leaveMidSave = async (typed: string, shell: unknown) => {
+    const f = fixture();
+    let refuse!: (error: Error) => void;
+    vi.mocked(f.repo.update).mockReturnValueOnce(new Promise((_, no) => (refuse = no)));
+    const Edit = () => {
+      const store = useBookmarks();
+      const patch = typed ? { notes: typed } : { archived: true };
+      const edit = () => void store?.edit(["https://pod.example/one.ttl"], patch);
+      return <button type="button" onClick={edit} />;
+    };
+    await act(async () =>
+      f.root.render(
+        <AccountsContext value={shell as never}>
+          <BookmarksProvider session={{ ...f.session, active: () => false }}>
+            <Edit />
+          </BookmarksProvider>
+        </AccountsContext>,
+      ),
+    );
+    await act(async () => f.host.querySelector("button")?.click());
+    await f.close();
+    await act(async () => refuse(new Error("offline")));
+  };
+  await leaveMidSave("Read chapter two", accounts);
+  expect(isActiveAccount).toHaveBeenCalledWith("alice", 4);
+  const [message, options] = notify.mock.lastCall ?? [];
+  expect(message).toBe("Bookmarks: Couldn't save your change. Try again.");
+  options.action.onClick();
+  expect(writeText).toHaveBeenCalledExactlyOnceWith("Read chapter two");
+  await leaveMidSave("", null);
+  expect(notify.mock.lastCall?.[1]).toEqual({ duration: Number.POSITIVE_INFINITY });
+  notify.mockClear();
+  isActiveAccount.mockReturnValue(false);
+  await leaveMidSave("Private", accounts);
+  expect(notify).not.toHaveBeenCalled();
 });
 it("says how many bookmarks a partly failed change left", async () => {
   const f = fixture();

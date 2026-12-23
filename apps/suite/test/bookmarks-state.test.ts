@@ -104,7 +104,7 @@ describe("optimistic bookmark library", () => {
     await write;
     expect(repo.update).toHaveBeenCalledOnce();
   });
-  it("stops a bulk write when the closed session refuses it, without a notice", async () => {
+  it("stops a bulk write when the closed session refuses it, and hands back what was typed", async () => {
     const { store, repo, first, failure } = setup();
     vi.mocked(repo.list).mockResolvedValue({ items: [first, record("two")], skipped: [] });
     await store.load();
@@ -117,10 +117,28 @@ describe("optimistic bookmark library", () => {
     pending.resolve(first);
     await write;
     expect(repo.update).toHaveBeenCalledTimes(2);
-    expect(failure).not.toHaveBeenCalled();
+    expect(failure).toHaveBeenCalledExactlyOnceWith(expect.any(Error), {
+      left: 1,
+      total: 2,
+      closed: { text: "Pending" },
+    });
+  });
+  it("hands back links, but no text for other changes, that fail after Bookmarks closes", async () => {
+    const { store, repo, first, failure } = setup();
+    await store.load();
+    vi.mocked(repo.create).mockRejectedValue(new Error("offline"));
+    vi.mocked(repo.update).mockRejectedValue(new Error("offline"));
+    const add = store.add([{ id: "x", data: { url: "https://example.net/", title: "New" } }]);
+    const tag = store.tag([first.url], ["new"]);
+    store.dispose();
+    await Promise.all([add, tag]);
+    expect(failure.mock.calls.map(([, unsaved]) => unsaved.closed)).toEqual([
+      { text: "https://example.net/" },
+      { text: "" },
+    ]);
   });
   it("does not publish an in-flight save which settles after account teardown", async () => {
-    const { store, repo, first, failure } = setup();
+    const { store, repo, first } = setup();
     await store.load();
     const pending = deferred<StoredBookmark>();
     vi.mocked(repo.update).mockReturnValueOnce(pending.promise);
@@ -132,7 +150,6 @@ describe("optimistic bookmark library", () => {
     pending.reject(new Error("Late failure"));
     await write;
     expect(listener).not.toHaveBeenCalled();
-    expect(failure).not.toHaveBeenCalled();
   });
   it("keeps local IDs stable on refresh and skips unchanged fields and duplicate tags", async () => {
     const { store, repo, first } = setup();

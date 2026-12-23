@@ -19,6 +19,8 @@ type Edit = {
   exact?: boolean;
   /** The draft kept in this browser for this edit. */
   draft?: string;
+  /** The version of that draft which was sent; undefined when it could not be stored. */
+  version?: number | undefined;
   /** Called once the pod has this edit or the person discards it: its draft can go. */
   settled?: (() => void) | undefined;
 };
@@ -124,7 +126,7 @@ export class JournalController {
     existing?: JournalEntry,
     photos: Blob[] = [],
     settled?: () => void,
-    options: Pick<Edit, "exact" | "draft"> = {},
+    options: Pick<Edit, "exact" | "draft" | "version"> = {},
   ): void {
     this.enqueue({
       id: ++this.generation,
@@ -248,7 +250,7 @@ export class JournalController {
               photos: edit.photos ?? [],
               settled: edit.settled,
               ...(edit.exact ? { exact: true } : {}),
-              ...(edit.draft ? { draft: edit.draft } : {}),
+              ...(edit.draft ? { draft: edit.draft, version: edit.version } : {}),
               ...(current ? { existing: current } : {}),
               ...(error instanceof JournalPrivacyError ? { privacyMessage: error.message } : {}),
               conflict:
