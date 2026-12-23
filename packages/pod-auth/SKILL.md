@@ -177,8 +177,9 @@ first; storage failures are harmless. Providers use monograms by default; host-s
   root, strictly inside a claimed container (CSS `default.json` claims `/`; Alice must get `/alice/`,
   and `/solid/alice/` behind `-b .../solid/`). Any claimed container, typed `/`, typed 401, or typed
   container without a description past a passed one learns nothing (a claimed `/solid/` above a
-  private `/solid/alice/card` pod root must never be learned; pod-location configs like `file.json`
-  with a `/profile/` sub-container therefore learn nothing). Never widen to another origin, a
+  private `/solid/alice/card` pod root must never be learned). One exception, for new CSS `file.json` pods:
+  a claimed root whose document is exactly `<root>profile/card`, which is the only claimed container
+  holding it and serves the description itself, is learned (typed or 401, never the origin root). Never widen to another origin, a
   sibling, a descendant, or a readable
   container that does not self-identify. Report the outcome in `Identity.storageDiscovery`
   (`profile`, `storage-description`, `storage-type`, or `none` with `no-storage-declared`,
