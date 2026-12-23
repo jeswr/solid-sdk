@@ -264,7 +264,7 @@ describe("publishAccess never gives the public Read on RSVPs", () => {
     const { storage } = await layout();
     vi.mocked(createAccessClient).mockReturnValue({ model: () => "acp" } as AccessClient);
     await expect(publishAccess(storage, eventUrl, baseEvent(), [])).rejects.toThrow("WAC");
-    await expect(revokeAccess(storage, eventUrl, baseEvent(), [])).rejects.toThrow("WAC");
+    await expect(revokeAccess(storage, eventUrl, OWNER)).rejects.toThrow("WAC");
     await expect(withdrawReplyRead(storage, eventUrl, baseEvent())).rejects.toThrow("WAC");
     await expect(closeReplies(storage, eventUrl, OWNER)).rejects.toThrow("WAC");
   });
@@ -331,15 +331,7 @@ describe("revokeAccess", () => {
       { agent: CLEO, id: "#safe", modes: ["read"] },
       { agent: CLEO, id: "#safe", modes: ["read"] },
     ]);
-    await expect(
-      revokeAccess(
-        storage,
-        eventUrl,
-        baseEvent({ visibility: "invitees" }),
-        [invitee(CLEO)],
-        "css",
-      ),
-    ).rejects.toThrow("confirm");
+    await expect(revokeAccess(storage, eventUrl, OWNER, "css")).rejects.toThrow("confirm");
     expect(access.revoke.mock.calls).toEqual([
       [eventUrl, "#safe"],
       [replies, "#safe"],
@@ -373,7 +365,7 @@ describe("revokeAccess", () => {
     ] as const) {
       const event = baseEvent({ visibility, guestListVisible: visibility === "invitees" });
       await publishAccess(storage, eventUrl, event, [invitee(CLEO)]);
-      await revokeAccess(storage, eventUrl, event, [invitee(CLEO)]);
+      await revokeAccess(storage, eventUrl, OWNER);
       for (const url of [eventUrl, replies]) {
         const policy = await policyOf(storage, url);
         expect(publicModes(policy).size).toBe(0);
@@ -386,8 +378,8 @@ describe("revokeAccess", () => {
   });
   it("tolerates a rule that was never granted", async () => {
     const { storage } = await layout();
-    await revokeAccess(storage, eventUrl, baseEvent(), []);
-    await revokeAccess(storage, eventUrl, baseEvent({ visibility: "invitees" }), [invitee(CLEO)]);
+    await revokeAccess(storage, eventUrl, OWNER);
+    await revokeAccess(storage, eventUrl, OWNER);
   });
   it("throws when it cannot confirm the withdrawal", async () => {
     const { storage } = await layout();
@@ -397,7 +389,7 @@ describe("revokeAccess", () => {
       if (url.endsWith(".acl")) throw new Error("offline");
       return write(url, ...rest);
     };
-    await expect(revokeAccess(storage, eventUrl, baseEvent(), [])).rejects.toThrow("confirm");
+    await expect(revokeAccess(storage, eventUrl, OWNER)).rejects.toThrow("confirm");
   });
 });
 

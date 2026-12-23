@@ -101,10 +101,13 @@ has access without being on the guest list, then grants exactly the new WebIDs w
 (Read on the invitation, Append on `rsvps/` while it is scheduled, inherited Read for a visible guest list)
 and verifies it; nobody else's access is renewed. If anything fails, or the invitation changed meanwhile,
 only the new guests' access is withdrawn and confirmed gone and their records are removed again. Removing
-withdraws and confirms first, deletes the record, then withdraws once more in case an overlapping `reshare`
-read the old list. Failures throw `InviteesError` (`operation`, `accessWithdrawn`; when it is false, the
-person stays on the guest list so a later removal or `unshare` still covers them). Drafts change records
-only. A link invitation keeps its public access: named guests there are a list, not an audience. Replies a
+withdraws and confirms first, deletes the record, then withdraws once more in case an overlapping publication
+or `reshare` read the old list. Failures throw `InviteesError` with `operation`, `accessWithdrawn` and
+`listed`. When a removal's first withdrawal can't be confirmed, the person stays on the guest list
+(`listed: true`). When only the second can't, they are already off it (`listed: false`): removing them again
+withdraws their access without a record, and so does `unshare`. Drafts change records only, and both calls
+read the invitation again afterwards: if it was published meanwhile, a removed guest's access is withdrawn
+and a new guest's is granted. A link invitation keeps its public access: named guests there are a list, not an audience. Replies a
 removed guest sent are kept.
 
 `remove(invitation)` deletes a private draft or a cancelled invitation with its replies, guest list and Type
@@ -121,9 +124,11 @@ actual access enforcement.
 
 Visibility and the guest-list setting are fixed after creation. Saved drafts can be published after
 confirmation. `unshare(invitation)` stops sharing a published invitation: judged from the stored
-invitation (`cache: "no-store"`, organiser-only, ETag must match), it revokes the audience's grants and
-confirms they are gone, then writes the invitation back as a private draft, which can be published
-again. After the draft write it withdraws access once more, so a `reshare` that read the published
+invitation (`cache: "no-store"`, organiser-only, ETag must match), it revokes every grant on the invitation
+and its replies except the organiser's and confirms that none is left, then writes the invitation back as a private draft, which can be published
+again. On WAC and ACP alike that covers people who aren't on the guest list, groups, signed-in agents and the
+public, whoever granted it, because a draft is private. A rule that also covers the organiser is never deleted.
+The same withdrawal follows a failed publication or `reshare`. After the draft write it withdraws access once more, so a `reshare` that read the published
 state before that write cannot leave a shared draft. It throws `UnshareError` (`sharingWithdrawn`
 false: a check before the withdrawal refused, or the withdrawal could not be confirmed, and nothing
 was written, unless `drafted` is true: the draft was written but the second withdrawal could not be
@@ -134,7 +139,9 @@ not saved only for a 412, and otherwise that it may not have been.
 Cancellation and postponement revoke guest Append grants before writing the new status;
 separate guest Read grants and the organiser's access remain. Reopening replies is deferred.
 Publishing is a multi-resource operation and commits state before it widens access: the `published`
-state is written first, then the audience's grants. On failure the repository attempts to revoke
+state is written first, then the audience's grants. For a named audience, publishing and `reshare` then read
+the guest list again (`cache: "no-store"`): anyone who came off it meanwhile loses the access just given, and
+anyone new on it gets it. If that can't be done, the publication fails like any other. On failure the repository attempts to revoke
 the grants and reads them back to confirm withdrawal. It builds the draft from the original
 PUT body and restores it conditionally using the publish response's strong ETag.
 If the response lacks one, the repository reads

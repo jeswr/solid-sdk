@@ -59,7 +59,7 @@ async function open(model: "wac" | "acp") {
     const found: Record<string, string[]> = {};
     for (const { agent, modes } of await access.grants(target)) {
       if (agent === OWNER) continue;
-      const key = typeof agent === "string" ? agent : "public";
+      const key = typeof agent === "string" ? agent : (Object.keys(agent)[0] as string);
       found[key] = [...new Set([...(found[key] ?? []), ...modes])].sort();
     }
     return found;
@@ -394,4 +394,257 @@ it("refuses to delete a folder that holds other files, and finishes one that sto
   };
   await pod.repository.remove(draft);
   expect(await pod.repository.list()).toEqual([]);
+});
+
+// Another tab changing the guest list while this one shares: access must end up on exactly the
+// people the stored list names. Publishing and sharing again used to grant from the list they had
+// read at the start, and a removal judged from a draft never withdrew anything.
+/** Run `other` once, after this tab has read the guest list and before it grants anything. */
+function between(storage: StorageClient, other: () => Promise<unknown>) {
+  const head = storage.head.bind(storage);
+  const state = { ran: false };
+  storage.head = async (at, ...rest) => {
+    if (at === replies && !state.ran) {
+      state.ran = true;
+      await other();
+    }
+    return head(at, ...rest);
+  };
+  return state;
+}
+const ownerModes = async (pod: Awaited<ReturnType<typeof open>>, target: string) =>
+  (await pod.access.grants(target)).filter((g) => g.agent === OWNER).flatMap((g) => g.modes);
+
+for (const model of ["wac", "acp"] as const) {
+  it(`gives nobody access who was removed elsewhere while the draft was published on ${model}`, async () => {
+    const pod = await open(model);
+    const draft = await pod.repository.create(
+      named({ publication: "draft", guestListVisible: true }),
+      [guest(CLEO), guest(TAVI)],
+      "supper",
+    );
+    const other = between(pod.storage, () => pod.repository.removeInvitee(draft, CLEO));
+    await pod.repository.update(draft, { ...draft, publication: "published" });
+    expect(other.ran).toBe(true);
+    expect(await pod.list()).toEqual([TAVI]);
+    expect(await pod.modes(url)).toEqual({ [TAVI]: ["read"] });
+    expect(await pod.modes(replies)).toEqual({ [TAVI]: ["append", "read"] });
+    expect(await ownerModes(pod, url)).toContain("control");
+  });
+  it(`withdraws from a guest removed as a draft that was published before their record went on ${model}`, async () => {
+    const pod = await open(model);
+    const draft = await pod.repository.create(
+      named({ publication: "draft" }),
+      [guest(CLEO), guest(TAVI)],
+      "supper",
+    );
+    const remove = pod.storage.delete.bind(pod.storage);
+    pod.storage.delete = async (at, ...rest) => {
+      pod.storage.delete = remove;
+      await pod.repository.update(draft, { ...draft, publication: "published" });
+      expect(await pod.modes(url)).toEqual({ [CLEO]: ["read"], [TAVI]: ["read"] });
+      return remove(at, ...rest);
+    };
+    await pod.repository.removeInvitee(draft, CLEO);
+    expect(await pod.modes(url)).toEqual({ [TAVI]: ["read"] });
+    expect(await pod.modes(replies)).toEqual({ [TAVI]: ["append"] });
+  });
+  it(`gives nobody access again who was removed elsewhere while it was shared again on ${model}`, async () => {
+    const pod = await open(model);
+    const event = await pod.repository.create(named(), [guest(CLEO), guest(TAVI)], "supper");
+    const other = between(pod.storage, () => pod.repository.removeInvitee(event, CLEO));
+    // ACP can't tell existing Append from inherited Append after a revocation, so it refuses.
+    if (model === "acp") await expect(pod.repository.reshare(event)).rejects.toThrow();
+    else await pod.repository.reshare(event);
+    expect(other.ran).toBe(true);
+    expect(await pod.modes(url)).toEqual({ [TAVI]: ["read"] });
+    expect(await pod.modes(replies)).toEqual({ [TAVI]: ["append"] });
+  });
+  it(`gives access to a guest added elsewhere while the draft was published on ${model}`, async () => {
+    const pod = await open(model);
+    const draft = await pod.repository.create(
+      named({ publication: "draft" }),
+      [guest(CLEO)],
+      "supper",
+    );
+    const other = between(pod.storage, () =>
+      pod.repository.addInvitees(draft, [
+        guest(TAVI),
+        { displayName: "Marlowe", event: draft.url, invitedAt: new Date() },
+      ]),
+    );
+    await pod.repository.update(draft, { ...draft, publication: "published" });
+    expect(other.ran).toBe(true);
+    expect(await pod.modes(url)).toEqual({ [CLEO]: ["read"], [TAVI]: ["read"] });
+    expect(await pod.modes(replies)).toEqual({ [CLEO]: ["append"], [TAVI]: ["append"] });
+  });
+  it(`gives access to a guest added to a draft that was published before they were listed on ${model}`, async () => {
+    const pod = await open(model);
+    const draft = await pod.repository.create(
+      named({ publication: "draft" }),
+      [guest(CLEO)],
+      "supper",
+    );
+    const create = pod.storage.create.bind(pod.storage);
+    pod.storage.create = async (...args) => {
+      pod.storage.create = create;
+      await pod.repository.update(draft, { ...draft, publication: "published" });
+      return create(...args);
+    };
+    await pod.repository.addInvitees(draft, [guest(TAVI)]);
+    expect(await pod.modes(url)).toEqual({ [CLEO]: ["read"], [TAVI]: ["read"] });
+    expect(await pod.modes(replies)).toEqual({ [CLEO]: ["append"], [TAVI]: ["append"] });
+  });
+  it(`stops sharing with people who aren't on the guest list on ${model}, keeping the organiser`, async () => {
+    const pod = await open(model);
+    const event = await pod.repository.create(named(), [guest(CLEO)], "supper");
+    await pod.access.share(url, { agent: MARLOWE, modes: ["read"] }, {});
+    await pod.access.share(replies, { agent: MARLOWE, modes: ["append"] }, {});
+    await pod.access.share(url, { agent: { public: true }, modes: ["read"] }, {});
+    await pod.access.share(url, { agent: { authenticated: true }, modes: ["read"] }, {});
+    if (model === "wac")
+      await pod.access.share(
+        replies,
+        { agent: { group: `${ROOT}groups/friends#it` }, modes: ["append"] },
+        {},
+      );
+    const draft = await pod.repository.unshare(event);
+    expect(draft.publication).toBe("draft");
+    for (const target of [url, replies]) {
+      expect(await pod.modes(target)).toEqual({});
+      expect(await ownerModes(pod, target)).toEqual(
+        expect.arrayContaining(["read", "write", "control"]),
+      );
+    }
+    expect(await pod.list()).toEqual([CLEO]);
+  });
+}
+it("takes back access from people invited here who were removed elsewhere meanwhile", async () => {
+  const pod = await open("wac");
+  const event = await pod.repository.create(named(), [guest(CLEO)], "supper");
+  const share = pod.storage.writeRdf.bind(pod.storage);
+  let ran = false;
+  pod.storage.writeRdf = async (at, ...rest) => {
+    const result = await share(at, ...rest);
+    if (at === `${replies}.acl` && !ran) {
+      ran = true;
+      await pod.repository.removeInvitee(event, TAVI);
+    }
+    return result;
+  };
+  const left = await pod.repository.addInvitees(event, [guest(TAVI), guest(MARLOWE)]);
+  expect(left.map((g) => g.webId).sort()).toEqual([CLEO, MARLOWE]);
+  expect(await pod.modes(url)).toEqual({ [CLEO]: ["read"], [MARLOWE]: ["read"] });
+  expect(await pod.modes(replies)).toEqual({ [CLEO]: ["append"], [MARLOWE]: ["append"] });
+});
+it("leaves nobody with access when adding to a draft fails while it is being published", async () => {
+  const pod = await open("wac");
+  const draft = await pod.repository.create(named({ publication: "draft" }), [], "supper");
+  const create = pod.storage.create.bind(pod.storage);
+  let files = 0;
+  pod.storage.create = async (parent, ...rest) => {
+    if (!parent.endsWith("invitees/")) return create(parent, ...rest);
+    if (++files === 1) return create(parent, ...rest);
+    // Tavi is on the list, so this publication lets him in; then Marlowe's record fails.
+    await pod.repository.update(draft, { ...draft, publication: "published" });
+    expect(await pod.modes(url)).toEqual({ [TAVI]: ["read"] });
+    throw new Error("offline");
+  };
+  await expect(
+    pod.repository.addInvitees(draft, [guest(TAVI), guest(MARLOWE)]),
+  ).rejects.toMatchObject({ operation: "add", accessWithdrawn: true });
+  expect(await pod.list()).toEqual([]);
+  expect(await pod.modes(url)).toEqual({});
+  expect(await pod.modes(replies)).toEqual({});
+});
+it("says so when the second withdrawal after a failed invitation can't be confirmed", async () => {
+  const pod = await open("wac");
+  const event = await pod.repository.create(named(), [guest(CLEO)], "supper");
+  const failing = refuse(pod.storage, `${url}.acl`);
+  const remove = pod.storage.delete.bind(pod.storage);
+  pod.storage.delete = async (at, ...rest) => {
+    failing.on = false;
+    await pod.access.share(url, { agent: TAVI, modes: ["read"] }, {});
+    failing.on = true;
+    return remove(at, ...rest);
+  };
+  await expect(pod.repository.addInvitees(event, [guest(TAVI)])).rejects.toMatchObject({
+    operation: "add",
+    accessWithdrawn: false,
+  });
+});
+it("publishes to nobody when it can't read the guest list again afterwards", async () => {
+  const pod = await open("wac");
+  const draft = await pod.repository.create(
+    named({ publication: "draft" }),
+    [guest(CLEO)],
+    "supper",
+  );
+  const listing = vi.mocked(readContainerMembers);
+  const list = listing.getMockImplementation() as typeof readContainerMembers;
+  let reads = 0;
+  listing.mockImplementation(async (fetch, at, options) => {
+    if (at.endsWith("invitees/") && ++reads > 1) throw new Error("offline");
+    return list(fetch, at, options);
+  });
+  await expect(
+    pod.repository.update(draft, { ...draft, publication: "published" }),
+  ).rejects.toMatchObject({ sharingWithdrawn: true, draftRestored: true });
+  expect(await pod.modes(url)).toEqual({});
+  expect(await pod.modes(replies)).toEqual({});
+});
+it("keeps public access when a link invitation's guest list changes while it is published", async () => {
+  const pod = await open("wac");
+  const draft = await pod.repository.create(
+    { ...eventData(), publication: "draft" },
+    [guest(CLEO)],
+    "supper",
+  );
+  between(pod.storage, () => pod.repository.removeInvitee(draft, CLEO));
+  await pod.repository.update(draft, { ...draft, publication: "published" });
+  expect(await pod.modes(url)).toEqual({ public: ["read"] });
+  expect(await pod.modes(replies)).toEqual({ public: ["append"] });
+});
+it("takes a guest out of a rule they share with the organiser without touching the organiser", async () => {
+  const pod = await open("wac");
+  const event = await pod.repository.create(named(), [guest(CLEO)], "supper");
+  const { etag } = await pod.storage.head(`${url}.acl`);
+  await pod.storage.write(
+    `${url}.acl`,
+    `@prefix acl: <http://www.w3.org/ns/auth/acl#>.
+<#owner> a acl:Authorization; acl:accessTo <${url}>; acl:agent <${OWNER}>, <${CLEO}>, <${url}.acl#owner>;
+  acl:mode acl:Read, acl:Write, acl:Control.`,
+    { contentType: "text/turtle", ifMatch: etag as string },
+  );
+  // An agent named like the rule itself can't be used to delete the organiser's rule.
+  await expect(pod.repository.unshare(event)).rejects.toBeInstanceOf(UnshareError);
+  expect(await ownerModes(pod, url)).toEqual(["read", "write", "control"]);
+  expect(await pod.modes(url)).not.toHaveProperty([CLEO]);
+});
+it("says a guest is off the list when only the second withdrawal failed", async () => {
+  const pod = await open("wac");
+  const event = await pod.repository.create(named(), [guest(CLEO)], "supper");
+  const remove = pod.storage.delete.bind(pod.storage);
+  pod.storage.delete = async (at, ...rest) => {
+    pod.storage.delete = remove;
+    await pod.access.share(url, { agent: CLEO, modes: ["read"] }, {});
+    refuse(pod.storage, `${url}.acl`);
+    return remove(at, ...rest);
+  };
+  const failure = await pod.repository.removeInvitee(event, CLEO).catch((error: unknown) => error);
+  expect(failure).toMatchObject({ operation: "remove", accessWithdrawn: false, listed: false });
+  expect((failure as Error).message).toContain("off the guest list");
+  expect((failure as Error).message).not.toContain("still on");
+  expect(await pod.list()).toEqual([]);
+});
+it("touches no access when nobody could be added to a draft", async () => {
+  const pod = await open("wac");
+  const draft = await pod.repository.create(named({ publication: "draft" }), [], "supper");
+  pod.storage.create = vi.fn().mockRejectedValue(new Error("offline"));
+  const grants = vi.spyOn(pod.storage, "readRdf");
+  await expect(pod.repository.addInvitees(draft, [guest(TAVI)])).rejects.toMatchObject({
+    operation: "add",
+    accessWithdrawn: true,
+  });
+  expect(grants.mock.calls.filter(([at]) => at === `${url}.acl`)).toEqual([]);
 });

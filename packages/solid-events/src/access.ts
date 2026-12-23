@@ -335,46 +335,60 @@ export async function publishAccess(
   }
 }
 
-/** Undo `publishAccess`, then re-read both documents to confirm nothing remains for the audience.
- * Throws when it cannot confirm; the caller then reports that sharing must be checked. */
-export async function revokeAccess(
+/** Take away every grant that `leaving` picks on both documents, then re-read them to confirm
+ * that none is left. The organiser's own access is never picked or touched: a rule that also
+ * holds anyone who stays is left alone, so the confirmation fails instead. */
+async function withdraw(
   storage: StorageClient,
   eventUrl: string,
-  event: EventData,
-  invitees: readonly InviteeData[],
+  owner: string,
+  leaving: (agent: AccessGrant["agent"]) => boolean,
   acpDialect?: AcpDialect,
 ): Promise<void> {
   const access = sharing(storage, acpDialect);
-  const replies = new URL("rsvps/", eventUrl).href;
-  const audience = audienceOf(event, invitees);
-  const remaining = (agent: unknown) =>
-    audience.some((a) => (typeof a === "string" ? a === agent : isPublic(agent)));
-  for (const url of [eventUrl, replies]) {
-    // ACP string selectors match policy IDs before WebIDs. Revoke the
-    // audience's own named policies so an ID collision cannot remove Control.
-    if (access.model() === "acp") {
-      // If one document is unavailable, still withdraw access on the other.
-      const grants = await access.grants(url).catch(() => []);
-      const ids = new Set(grants.filter((g) => remaining(g.agent)).map((g) => g.id));
-      for (const id of ids) {
-        if (id && id !== event.organizer) await access.revoke(url, id).catch(() => undefined);
-      }
-    } else for (const agent of audience) await access.revoke(url, agent).catch(() => undefined);
+  const acp = access.model() === "acp";
+  const left = ({ agent }: AccessGrant) => agent !== owner && leaving(agent);
+  const targets = [eventUrl, new URL("rsvps/", eventUrl).href];
+  for (const url of targets) {
+    // If one document is unavailable, still withdraw access on the other.
+    const grants = await access.grants(url).catch(() => []);
+    const going = grants.filter(left);
+    const ids = new Set(grants.map(({ id }) => id));
+    const kept = new Set(grants.filter((grant) => !left(grant)).map(({ id }) => id));
+    // A string selects a rule by its id before an agent by its IRI, so an agent named like a
+    // rule could remove the organiser's. ACP policies name one agent and are revoked by id; a
+    // WAC rule can name several, and revoking by agent keeps the others in it.
+    const keys = acp
+      ? going.flatMap(({ id }) => (id && id !== owner && !kept.has(id) ? [id] : []))
+      : going.flatMap(({ agent }) => {
+          const key = typeof agent === "object" && "group" in agent ? agent.group : agent;
+          return typeof key === "string" && ids.has(key) ? [] : [key];
+        });
+    for (const key of new Map(keys.map((key) => [JSON.stringify(key), key])).values())
+      await access.revoke(url, key).catch(() => undefined);
   }
-  for (const url of [eventUrl, replies]) {
+  for (const url of targets) {
     const grants = await access.grants(url);
-    const acp = access.model() === "acp";
-    if (acp) requireOrganizer(grants, event.organizer);
-    if (grants.some((grant) => (acp ? grant.agent !== event.organizer : remaining(grant.agent))))
-      throw new Error("Couldn't confirm that sharing was withdrawn");
+    if (acp) requireOrganizer(grants, owner);
+    if (grants.some(left)) throw new Error("Couldn't confirm that access was withdrawn");
   }
-  if (access.model() === "acp") await confirmParent(storage, eventUrl, event.organizer, acpDialect);
 }
 
-/** Withdraw some named guests from an invitation that stays shared with everyone else, then
- * re-read both documents to confirm that none of them has access left. The organiser and every
- * other agent keep theirs: on ACP a policy that also covers anyone else is left alone, so the
- * confirmation fails instead of taking their access too. */
+/** Leave both documents to the organiser alone: whoever an invitation was shared with, on the
+ * guest list or not, in public, or as a group. Throws when it cannot confirm that; the caller
+ * then reports that sharing must be checked. */
+export async function revokeAccess(
+  storage: StorageClient,
+  eventUrl: string,
+  owner: string,
+  acpDialect?: AcpDialect,
+): Promise<void> {
+  await withdraw(storage, eventUrl, owner, () => true, acpDialect);
+  if (sharing(storage, acpDialect).model() === "acp")
+    await confirmParent(storage, eventUrl, owner, acpDialect);
+}
+
+/** Withdraw some named guests from an invitation that stays shared with everyone else. */
 export async function revokeGuests(
   storage: StorageClient,
   eventUrl: string,
@@ -382,24 +396,13 @@ export async function revokeGuests(
   webIds: readonly string[],
   acpDialect?: AcpDialect,
 ): Promise<void> {
-  const access = sharing(storage, acpDialect);
-  const acp = access.model() === "acp";
-  const leaving = new Set(webIds.filter((webId) => webId !== owner));
-  const left = ({ agent }: AccessGrant) => typeof agent === "string" && leaving.has(agent);
-  const targets = [eventUrl, new URL("rsvps/", eventUrl).href];
-  for (const url of targets) {
-    if (acp) {
-      const grants = await access.grants(url).catch(() => []);
-      const kept = new Set(grants.filter((grant) => !left(grant)).map((grant) => grant.id));
-      for (const id of new Set(grants.filter(left).map((grant) => grant.id)))
-        if (id && !kept.has(id)) await access.revoke(url, id).catch(() => undefined);
-    } else for (const webId of leaving) await access.revoke(url, webId).catch(() => undefined);
-  }
-  for (const url of targets) {
-    const grants = await access.grants(url);
-    if (acp) requireOrganizer(grants, owner);
-    if (grants.some(left)) throw new Error("Couldn't confirm that access was withdrawn");
-  }
+  await withdraw(
+    storage,
+    eventUrl,
+    owner,
+    (agent) => typeof agent === "string" && webIds.includes(agent),
+    acpDialect,
+  );
 }
 
 async function confirmParent(
