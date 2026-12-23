@@ -501,6 +501,18 @@ it("skips and reports empty or unrelated RDF records while preserving valid item
   expect(await repository.list(report)).toEqual([expect.objectContaining(good)]);
   expect(report.mock.calls.map(([url]) => url).sort()).toEqual([empty.url, stray.url].sort());
 });
+it("says nothing about the records of a folder that turns out to be shared", async () => {
+  const { repository, storage } = fixture();
+  await repository.initialise();
+  await storage.create(repository.base, "", { name: "empty.ttl", contentType: "text/turtle" });
+  permissions.read.mockImplementation(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return refusedFor("non-owner");
+  });
+  const report = vi.fn();
+  await expect(repository.list(report)).rejects.toThrow(WalletPrivacyError);
+  expect(report).not.toHaveBeenCalled();
+});
 it("cleans up its empty resource after a failed first metadata write", async () => {
   const { repository, storage } = fixture();
   await repository.initialise();

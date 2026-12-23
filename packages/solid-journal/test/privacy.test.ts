@@ -614,10 +614,13 @@ describe("store wiring", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       return originalRead(url, options);
     });
-    await expect(store.list({ onPrivacySkip: vi.fn() })).rejects.toMatchObject({
+    const skipped = vi.fn();
+    await expect(store.list({ onPrivacySkip: skipped })).rejects.toMatchObject({
       canMakePrivate: true,
     });
     await new Promise((resolve) => setTimeout(resolve, 60));
+    // Nothing is said about entries of a folder that was refused.
+    expect(skipped).not.toHaveBeenCalled();
     expect(read.mock.calls.length).toBeLessThanOrEqual(12);
   });
 });

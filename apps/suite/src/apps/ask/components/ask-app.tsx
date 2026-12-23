@@ -58,7 +58,8 @@ function SourceLink({ source, number }: { source: AskPassage; number: number }) 
     </a>
   );
 }
-export function AskWorkspace() {
+/** With `retry`, the pod could not be read: a question asked meanwhile stays, and waits for it. */
+export function AskWorkspace({ retry }: { retry?: (() => void) | undefined }) {
   const { controller, state } = useAsk();
   const [question, setQuestion] = useState("");
   const [scope, setScope] = useState<AppSlug>();
@@ -213,7 +214,12 @@ export function AskWorkspace() {
             </Button>
           ))}
         </fieldset>
-        <p className="ask-muted ask-coverage" role="status">
+        {retry && (
+          <ErrorState error="unreachable" actions={{ retry }}>
+            <p>We couldn't read your pod to answer from it. Reconnect and try again.</p>
+          </ErrorState>
+        )}
+        <p className="ask-muted ask-coverage" role="status" hidden={retry !== undefined}>
           {retrieval ? (
             <>
               {retrieval.count} resources indexed in this session. Search covers readable labels and
@@ -230,7 +236,7 @@ export function AskWorkspace() {
             appear as sources.
           </p>
         )}
-        <div aria-live="polite" aria-busy={busy || state.status === "preparing"}>
+        <div aria-live="polite" aria-busy={busy || (state.status === "preparing" && !retry)}>
           {state.status === "idle" && (
             <div className="ask-start">
               <EmptyState
@@ -247,7 +253,7 @@ export function AskWorkspace() {
               </div>
             </div>
           )}
-          {state.status === "preparing" && (
+          {state.status === "preparing" && !retry && (
             <LoadingSkeleton preset="document" count={3} label="Reading your pod to answer…" />
           )}
           {busy && (
@@ -428,15 +434,21 @@ export function AskWorkspace() {
 }
 
 function Connected({ session }: { session: PodSession }) {
-  const [boot, setBoot] = useState<{ controller?: AskController; error?: boolean }>({});
+  const [controller, setController] = useState<AskController>();
+  const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries search initialisation
   useEffect(() => {
-    const abort = new AbortController();
     // The question box is usable at once; answers wait until the pod has been read.
     // No model until the agent gateway offers a grounded completion: answers are extracts.
-    const controller = new AskController(undefined, undefined, session.mode === "demo");
-    setBoot({ controller });
+    const created = new AskController(undefined, undefined, session.mode === "demo");
+    setController(created);
+    return () => created.dispose();
+  }, [session]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries search initialisation
+  useEffect(() => {
+    if (!controller) return;
+    const abort = new AbortController();
+    setFailed(false);
     void ensureAskSample(session)
       .then(() => {
         abort.signal.throwIfAborted();
@@ -444,25 +456,14 @@ function Connected({ session }: { session: PodSession }) {
       })
       .then((retrieval) => controller.ready(retrieval))
       .catch(() => {
-        if (!abort.signal.aborted) setBoot({ error: true });
+        if (!abort.signal.aborted) setFailed(true);
       });
-    return () => {
-      abort.abort();
-      controller.dispose();
-    };
-  }, [session, attempt]);
-  if (boot.error)
-    return (
-      <div className="ask-workspace">
-        <ErrorState error="unreachable" actions={{ retry: () => setAttempt((value) => value + 1) }}>
-          <p>We couldn't prepare your pod's search index. Reconnect and try again.</p>
-        </ErrorState>
-      </div>
-    );
-  if (!boot.controller) return null;
+    return () => abort.abort();
+  }, [session, controller, attempt]);
+  if (!controller) return null;
   return (
-    <AskContext value={boot.controller}>
-      <AskWorkspace />
+    <AskContext value={controller}>
+      <AskWorkspace retry={failed ? () => setAttempt((value) => value + 1) : undefined} />
     </AskContext>
   );
 }

@@ -46,6 +46,7 @@ async function tab() {
   return import("../src/lib/demo-pod/browser");
 }
 
+/** What a tab on an earlier version does to the saved pod: save its record, or delete it. */
 async function stored(value: unknown) {
   const db = await new Promise<IDBDatabase>((resolve) => {
     const request = indexedDB.open("solid-suite-demo", 1);
@@ -54,7 +55,8 @@ async function stored(value: unknown) {
   });
   await new Promise<void>((resolve) => {
     const tx = db.transaction("pods", "readwrite");
-    tx.objectStore("pods").put(value, DEMO_ROOT);
+    if (value === undefined) tx.objectStore("pods").delete(DEMO_ROOT);
+    else tx.objectStore("pods").put(value, DEMO_ROOT);
     tx.oncomplete = () => resolve();
   });
   db.close();
@@ -564,15 +566,78 @@ it("folds a long log of edits into a new snapshot that other tabs still reconcil
   for (let index = 0; index < MAX_LOG_ENTRIES; index++)
     await pod.fetch(url(index), { method: "PUT", body: String(index) });
   await pod.fetch(url(0), { method: "DELETE" });
-  // The deletion was the commit over the limit: one snapshot and its marker remain.
-  expect((await records()).size).toBe(2);
+  // The deletion was the commit over the limit: one snapshot remains.
+  expect((await records()).size).toBe(1);
   expect((await stale.fetch(url(1), { method: "PUT", body: "late" })).status).toBe(205);
-  expect((await records()).size).toBe(3);
+  expect((await records()).size).toBe(2);
   const reloaded = await (await tab()).getDemoPod();
   expect(reloaded.has(url(0))).toBe(false);
   expect(await (await reloaded.fetch(url(1))).text()).toBe("late");
   expect(reloaded.has(url(MAX_LOG_ENTRIES - 1))).toBe(true);
 }, 30_000);
+
+it("folds the log when the files in it grow large, not only when it grows long", async () => {
+  storage();
+  const { MAX_LOG_BYTES } = await import("../src/lib/demo-pod/storage");
+  const pod = await (await tab()).getDemoPod();
+  const url = `${DEMO_ROOT}drive/large`;
+  const put = (size: number) =>
+    pod.fetch(url, { method: "PUT", body: new Uint8Array(size).fill(1) });
+  await put(MAX_LOG_BYTES - 10);
+  expect((await records()).size).toBe(2);
+  await put(20);
+  expect((await records()).size).toBe(1);
+  const saved = await (await (await tab()).getDemoPod()).fetch(url);
+  expect((await saved.arrayBuffer()).byteLength).toBe(20);
+});
+
+it("makes room by folding the log when the browser's storage is full", async () => {
+  storage();
+  const pod = await (await tab()).getDemoPod();
+  const url = `${DEMO_ROOT}drive/kept`;
+  await pod.fetch(url, { method: "PUT", body: "1" });
+  const put = IDBObjectStore.prototype.put;
+  let error = "QuotaExceededError";
+  vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+    this: IDBObjectStore,
+    value: unknown,
+    key?: IDBValidKey,
+  ) {
+    if (value && typeof value === "object" && "snapshot" in value)
+      return put.call(this, value, key);
+    Object.defineProperty(this.transaction, "error", {
+      get: () => new DOMException("No more commits", error),
+      set: () => {},
+    });
+    this.transaction.abort();
+    return {} as IDBRequest<IDBValidKey>;
+  });
+  expect((await pod.fetch(url, { method: "PUT", body: "2" })).ok).toBe(true);
+  expect((await records()).size).toBe(1);
+  error = "UnknownError";
+  await expect(pod.fetch(url, { method: "PUT", body: "3" })).rejects.toThrow("No more commits");
+  vi.restoreAllMocks();
+  expect(await (await (await (await tab()).getDemoPod()).fetch(url)).text()).toBe("2");
+});
+
+it.each([
+  ["resets the demo", undefined],
+  ["saves its own copy", { revision: "old-tab", snapshot: { version: 1 } }],
+])("keeps working when a tab on the version before this storage format %s", async (_, value) => {
+  storage();
+  const seed = await buildDemoSeed(Date.now());
+  const old = createDemoPod({ root: DEMO_ROOT, seed });
+  await stored({ revision: "old", snapshot: old.snapshot() });
+  const pod = await (await tab()).getDemoPod();
+  const url = `${DEMO_ROOT}drive/mine`;
+  await pod.fetch(url, { method: "PUT", body: "1" });
+  // The old record shared a key with the new snapshot, so this left commits without one:
+  // every later save waited for ever, and the edits before it were lost.
+  await stored(value);
+  expect((await pod.fetch(url, { method: "PUT", body: "2" })).ok).toBe(true);
+  const reopened = await (await tab()).getDemoPod();
+  expect(await (await reopened.fetch(url)).text()).toBe("2");
+});
 
 it("replays a deleted folder and starts again after another tab resets the pod", async () => {
   storage();

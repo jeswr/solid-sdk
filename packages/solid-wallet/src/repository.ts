@@ -363,9 +363,13 @@ export function createWalletRepository(options: {
       for (const url of first.invalid) onInvalidRecord?.(url);
       return items;
     }
-    const { checked, items } = observe(onInvalidRecord);
+    const invalid: string[] = [];
+    const { checked, items } = observe((url) => void invalid.push(url));
     await checked;
-    return items;
+    const listed = await items;
+    // Reported only now: a folder that fails its check says nothing about what it holds.
+    for (const url of invalid) onInvalidRecord?.(url);
+    return listed;
   }
   // A missing mutation validator requires a fresh HEAD, bound to matching metadata.
   // Never attach another writer's version to our older local representation.

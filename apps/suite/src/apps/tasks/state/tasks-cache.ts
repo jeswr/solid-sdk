@@ -186,13 +186,15 @@ export class TasksCache {
         .filter((project) => isSharedTrackerUrl(project.url))
         .map((project) => [project.url, project.title]),
     );
-    for (const url of this.sharedProjects.keys()) if (!next.has(url)) this.forgetSharedProject(url);
+    const removed = [...this.sharedProjects.keys()].filter((url) => !next.has(url));
+    for (const url of removed) this.forgetSharedProject(url);
     for (const url of next.keys()) this.removedSharedProjects.delete(url);
     this.sharedProjects = next;
     await this.start();
     if (this.baseline.status === "error") return;
     // Opening reads the list it was given meanwhile; every render hands over an equal one.
-    if ([...next.keys()].every((url) => this.sharedRead.has(url))) return;
+    // Removing one drops whatever read was under way, so that read has to be made again.
+    if (!removed.length && [...next.keys()].every((url) => this.sharedRead.has(url))) return;
     await this.refreshProjects().catch((error: unknown) => {
       this.onFailure(error, () => {
         void this.setSharedProjects(projects);

@@ -122,6 +122,19 @@ it("lets one caller give up without cancelling the others, and cancels when all 
   expect(calls).toHaveLength(2);
 });
 
+it("ends a joined body once every caller has given up after the headers", async () => {
+  const { calls, fetch } = server();
+  const callers = [new AbortController(), new AbortController()];
+  const reads = callers.map(({ signal }) => fetch(URL_A, { signal }));
+  calls[0]?.answer();
+  await Promise.all(reads);
+  callers[0]?.abort();
+  expect(calls[0]?.init.signal?.aborted).toBe(false);
+  // A deadline used to be forgotten once the headers arrived, so a stalled body never ended.
+  callers[1]?.abort();
+  expect(calls[0]?.init.signal?.aborted).toBe(true);
+});
+
 it("still ends the body of a lone read when its caller aborts after the headers", async () => {
   const { calls, fetch } = server();
   const controller = new AbortController();

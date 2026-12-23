@@ -27,6 +27,37 @@ it("shows the cards in few round trips, then the storage total, reading nothing 
   expect(repeatedReads(counted.trips)).toEqual([]);
 });
 
+it("refreshes the cards without waiting for a storage count that is still running", async () => {
+  const { visit } = await openSession();
+  const { session } = visit();
+  // The count asks for every resource with HEAD; the cards don't.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let holding = true;
+  const store = domainStore({
+    ...session,
+    fetch: async (input, init) => {
+      if (holding && init?.method === "HEAD") await held;
+      return session.fetch(input, init);
+    },
+  } as HomeSession);
+  const first = store.refresh();
+  await vi.waitFor(() => expect(store.getSnapshot().status).toBe("ready"), { interval: 1 });
+  const url = `${DEMO_ROOT}drive/late.txt`;
+  await session.fetch(url, { method: "PUT", body: "late" });
+  holding = false;
+  await store.refresh();
+  const { used, updated } = store.getSnapshot();
+  expect(updated).toBe(1);
+  expect(used).toBeGreaterThan(0);
+  // The older count finishes last, and doesn't replace the newer total.
+  release();
+  await first;
+  expect(store.getSnapshot().used).toBe(used);
+});
+
 const walk = (fetch: typeof globalThis.fetch, maxRequests?: number) =>
   loadPermissions({
     fetch,

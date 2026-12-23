@@ -141,6 +141,8 @@ function createDomainStore(session: HomeSession) {
   const listeners = new Set<() => void>();
   let pending: Promise<void> | undefined;
   let dirty = false;
+  /** Counts refreshes, so that a storage total never outlives the cards it was counted for. */
+  let round = 0;
   let lastFocus = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let detach: (() => void) | undefined;
@@ -165,10 +167,22 @@ function createDomainStore(session: HomeSession) {
       });
       return Promise.resolve();
     }
+    const current = ++round;
+    let open = true;
+    /** The cards are settled: a waiting refresh can start, and new ones needn't wait. */
+    const finish = () => {
+      if (!open) return;
+      open = false;
+      pending = undefined;
+      if (dirty) {
+        dirty = false;
+        void refresh();
+      }
+    };
     const background = snapshot.status !== "loading";
     publish({ ...snapshot, refreshing: background });
     const profileUrl = session.webId.split("#")[0] as string;
-    pending = (async () => {
+    const work = (async () => {
       try {
         const unavailable: string[] = [];
         // One response per request within this refresh: the per-domain scans and the
@@ -319,9 +333,12 @@ function createDomainStore(session: HomeSession) {
           loadedAt: Date.now(),
         });
         // Counting every folder takes longer than finding the cards, so it reports afterwards.
+        finish();
         const used = await usage;
-        publish({ ...snapshot, used, measuring: false });
+        if (current === round) publish({ ...snapshot, used, measuring: false });
       } catch (error) {
+        // A newer refresh has taken over, so this one has nothing left to say.
+        if (current !== round) return;
         const url = error instanceof RdfFetchError ? (error.url ?? profileUrl) : profileUrl;
         const items = confirmedUnavailable(error)
           ? snapshot.items.filter((item) => !affectsItem(url, item))
@@ -336,14 +353,11 @@ function createDomainStore(session: HomeSession) {
           failures: [{ url, error }],
         });
       } finally {
-        pending = undefined;
-        if (dirty) {
-          dirty = false;
-          void refresh();
-        }
+        finish();
       }
     })();
-    return pending;
+    pending = work;
+    return work;
   };
   const invalidate = () => {
     clearTimeout(timer);

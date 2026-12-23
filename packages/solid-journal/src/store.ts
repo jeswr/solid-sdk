@@ -221,9 +221,13 @@ export function createJournalStore(
         for (const url of first.skipped) onPrivacySkip?.(url);
         return entries;
       }
-      const { checked, entries } = observe(onPrivacySkip);
+      const skipped: string[] = [];
+      const { checked, entries } = observe(onPrivacySkip && ((url) => void skipped.push(url)));
       await checked;
-      return entries;
+      const listed = await entries;
+      // Reported only now: a folder that fails its check says nothing about what it holds.
+      for (const url of skipped) onPrivacySkip?.(url);
+      return listed;
     },
     async read(url) {
       owned(url);

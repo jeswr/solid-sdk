@@ -5,9 +5,11 @@
  * rewrite every file in the pod. The log is folded into a new snapshot when it grows long.
  *
  * Records in the one object store (its version is unchanged, so saved demos stay readable):
- * - `DEMO_ROOT`: `{ revision, snapshot }`, the format earlier versions wrote for every commit;
- * - `[DEMO_ROOT, revision, 0]`: marks a snapshot written by this module;
- * - `[DEMO_ROOT, revision, n]`: the nth commit on top of that snapshot.
+ * - `[LOG, revision, 0]`: a snapshot;
+ * - `[LOG, revision, n]`: the nth commit on top of that snapshot;
+ * - `DEMO_ROOT`: what earlier versions saved, for as long as nothing newer is there. The first
+ *   commit on top of it writes a snapshot of its own. A tab that still runs an earlier version
+ *   goes on using this record by itself, and nothing that it does there is read again.
  *
  * The keys alone identify the latest state, so the compare-and-set never loads the snapshot.
  * The store holds only this pod.
@@ -17,9 +19,11 @@ import type { DemoPodSnapshot, DemoResource } from "./pod";
 
 const DB_NAME = "solid-suite-demo";
 const STORE = "pods";
-const KEY = DEMO_ROOT;
-/** Commits kept in the log before the next one writes a full snapshot again. */
+const LEGACY_KEY = DEMO_ROOT;
+const LOG = "demo-log";
+/** Commits, and bytes of file content, that the log may hold before it becomes a new snapshot. */
 export const MAX_LOG_ENTRIES = 200;
+export const MAX_LOG_BYTES = 8 * 1024 * 1024;
 
 type Container = DemoPodSnapshot["containers"][number][1];
 
@@ -39,6 +43,10 @@ interface LogEntry {
 export interface StoredPod extends StoredSnapshot {
   /** Commits on top of the snapshot record. */
   readonly entries: number;
+  /** File content held by those commits. */
+  readonly bytes: number;
+  /** Read from the record of an earlier version. */
+  readonly legacy?: boolean;
 }
 
 /** Thrown when the browser refuses storage, so the demo never accepts edits it would lose. */
@@ -97,6 +105,17 @@ function changesBetween<T>(
   return changes;
 }
 
+const contentBytes = (log: readonly LogEntry[]) =>
+  log.reduce(
+    (total, { resources }) =>
+      resources.reduce((sum, [, resource]) => sum + (resource?.body.byteLength ?? 0), total),
+    0,
+  );
+
+/** Whether a key belongs to this format: `[LOG, revision, number]`. */
+const isLogKey = (key: IDBValidKey | undefined): key is [string, string, number] =>
+  Array.isArray(key) && key[0] === LOG;
+
 export function readStored(db: IDBDatabase): Promise<StoredPod | undefined> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE);
@@ -104,17 +123,18 @@ export function readStored(db: IDBDatabase): Promise<StoredPod | undefined> {
     const keys = store.getAllKeys();
     const values = store.getAll();
     tx.oncomplete = () => {
-      // Keys sort strings before arrays, and the log by commit number.
-      const stored = keys.result[0] === KEY ? storedSnapshot(values.result[0]) : undefined;
-      if (!stored) return resolve(undefined);
-      const log = values.result.filter((entry, index): entry is LogEntry => {
-        const key = keys.result[index];
-        return Array.isArray(key) && key[1] === stored.revision && entry !== null;
-      });
-      const { snapshot, revision } = stored;
+      // A snapshot replaces every record before it, and keys sort by commit number.
+      const first = keys.result.findIndex(isLogKey);
+      if (first < 0) {
+        const old = storedSnapshot(values.result[keys.result.indexOf(LEGACY_KEY)]);
+        return resolve(old && { ...old, entries: 0, bytes: 0, legacy: true });
+      }
+      const { snapshot, revision } = values.result[first] as StoredSnapshot;
+      const log = values.result.slice(first + 1) as LogEntry[];
       resolve({
         revision,
         entries: log.length,
+        bytes: contentBytes(log),
         snapshot: {
           version: 1,
           etagSeq: log.at(-1)?.etagSeq ?? snapshot.etagSeq,
@@ -129,7 +149,7 @@ export function readStored(db: IDBDatabase): Promise<StoredPod | undefined> {
         },
       });
     };
-    tx.onabort = tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }
 
@@ -141,14 +161,15 @@ function compare(
 ): void {
   const keys = store.getAllKeys();
   keys.onsuccess = () => {
-    if (!expected) return result(keys.result.length === 0);
     const last = keys.result.at(-1);
-    result(
-      Array.isArray(last)
-        ? last[1] === expected.revision && last[2] === expected.entries
-        : // A snapshot from an earlier version has no marker until its first new commit.
-          last === KEY && expected.entries === 0,
-    );
+    if (isLogKey(last))
+      return result(
+        !expected?.legacy && last[1] === expected?.revision && last[2] === expected.entries,
+      );
+    if (expected && !expected.legacy) return result(false);
+    // An earlier version's record carries its revision inside.
+    const old = store.get(LEGACY_KEY);
+    old.onsuccess = () => result(storedSnapshot(old.result)?.revision === expected?.revision);
   };
 }
 
@@ -160,7 +181,7 @@ export function isCurrent(db: IDBDatabase, expected: StoredPod | undefined): Pro
       current = value;
     });
     tx.oncomplete = () => resolve(current);
-    tx.onabort = tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }
 
@@ -169,10 +190,40 @@ export function isCurrent(db: IDBDatabase, expected: StoredPod | undefined): Pro
  * with undefined when another tab got there first. The comparison and the write run in the
  * same IndexedDB transaction.
  */
-export function commit(
+export async function commit(
   db: IDBDatabase,
   expected: StoredPod | undefined,
   snapshot: DemoPodSnapshot,
+): Promise<StoredPod | undefined> {
+  if (expected && !expected.legacy && expected.entries < MAX_LOG_ENTRIES) {
+    const entry: LogEntry = {
+      etagSeq: snapshot.etagSeq,
+      resources: changesBetween(expected.snapshot.resources, snapshot.resources),
+      containers: changesBetween(expected.snapshot.containers, snapshot.containers),
+    };
+    const bytes = expected.bytes + contentBytes([entry]);
+    if (bytes <= MAX_LOG_BYTES)
+      try {
+        return await save(
+          db,
+          expected,
+          { ...expected, entries: expected.entries + 1, bytes, snapshot },
+          entry,
+        );
+      } catch (error) {
+        // Without room for one more commit, a snapshot can still fit: it replaces the whole log.
+        if ((error as DOMException | null)?.name !== "QuotaExceededError") throw error;
+      }
+  }
+  return save(db, expected, { revision: crypto.randomUUID(), entries: 0, bytes: 0, snapshot });
+}
+
+/** Write `next`, as one log entry or else as a snapshot that replaces everything stored. */
+function save(
+  db: IDBDatabase,
+  expected: StoredPod | undefined,
+  next: StoredPod,
+  entry?: LogEntry,
 ): Promise<StoredPod | undefined> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, "readwrite");
@@ -180,27 +231,17 @@ export function commit(
     let committed: StoredPod | undefined;
     compare(store, expected, (current) => {
       if (!current) return;
-      if (expected && expected.entries < MAX_LOG_ENTRIES) {
-        const entries = expected.entries + 1;
-        store.put(
-          {
-            etagSeq: snapshot.etagSeq,
-            resources: changesBetween(expected.snapshot.resources, snapshot.resources),
-            containers: changesBetween(expected.snapshot.containers, snapshot.containers),
-          } satisfies LogEntry,
-          [KEY, expected.revision, entries],
-        );
-        committed = { revision: expected.revision, entries, snapshot };
-        return;
-      }
-      const revision = crypto.randomUUID();
-      store.clear();
-      store.put({ revision, snapshot } satisfies StoredSnapshot, KEY);
-      store.put(null, [KEY, revision, 0]);
-      committed = { revision, entries: 0, snapshot };
+      if (!entry) store.clear();
+      const { revision, snapshot } = next;
+      store.put(entry ?? ({ revision, snapshot } satisfies StoredSnapshot), [
+        LOG,
+        revision,
+        next.entries,
+      ]);
+      committed = next;
     });
     tx.oncomplete = () => resolve(committed);
-    tx.onabort = tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }
 
@@ -209,6 +250,6 @@ export function clearStored(db: IDBDatabase): Promise<void> {
     const tx = db.transaction(STORE, "readwrite");
     tx.objectStore(STORE).clear();
     tx.oncomplete = () => resolve();
-    tx.onabort = tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }

@@ -9,6 +9,8 @@
  * older than its own last write. The start must also be recent. A change someone else made is
  * announced after it happened, so a request sent within one round trip of the announcement
  * already sees that change; an older one might not, and a reload must not settle for it.
+ *
+ * Once a joined response has arrived, its body is stopped when every caller has given up.
  */
 export const JOIN_WINDOW_MS = 25;
 
@@ -48,7 +50,7 @@ export function coalesceReads(fetch: typeof globalThis.fetch): typeof globalThis
     return new Promise((resolve, reject) => {
       let settled = false;
       const leave = () => {
-        // Only a lone caller's listener outlives the headers: its signal still ends the body.
+        // The listener outlives the headers, so that deadlines still end a stalled body.
         settled = true;
         reject(signal?.reason);
         if (--flight.waiting === 0) flight.controller.abort(signal?.reason);
@@ -59,7 +61,6 @@ export function coalesceReads(fetch: typeof globalThis.fetch): typeof globalThis
           if (settled) return;
           settled = true;
           // Every joined caller reads its own copy; a lone caller gets the response itself.
-          if (flight.joined) signal?.removeEventListener("abort", leave);
           resolve(flight.joined ? response.clone() : response);
         },
         (error: unknown) => {
