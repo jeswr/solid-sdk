@@ -42,6 +42,22 @@ preserves backend state and blocks reauthentication. Missing ownership metadata 
 ownership changes produce an informational diagnostic. A remembered account row without an accepted
 Identity cannot authorize retirement after reload; restore must establish its grant snapshot first.
 
+## Journeys on a real server
+
+`e2e/live` walks a production build beside a real Community Solid Server, both over HTTPS on this
+machine: signing up, making and reopening something in every app, and two people sharing. The demo
+pod grants its owner everything and answers in memory, so it hides sign-in, access and save bugs.
+
+```sh
+pnpm run build:live      # a production build whose own provider is the local server
+pnpm run test:e2e:live   # starts the servers, runs the journeys, stops them
+```
+
+A page fails its test on an uncaught error, or when its owner's own pod answers 401 or 403.
+`SUITE_LIVE_REUSE=1` uses a stack already started with `node e2e/live/stack.mjs`;
+`SUITE_E2E_CHROMIUM` names another Chromium. Run them with `--trace off`: a trace would hold the
+throwaway accounts' sign-in.
+
 ## Spotify connection
 
 Spotify Connect offers streaming-history ZIP/JSON import without a Spotify Web API app,

@@ -7,7 +7,7 @@ import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch
 import { parseContainerMembers } from "@jeswr/ldp-container";
 import { STATUS_LIST_ACCEPT } from "@jeswr/solid-vc";
 import { Store } from "n3";
-import { containerExists } from "@/lib/existing-container";
+import { containerExists } from "../../../lib/existing-container";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { agentPaths } from "./paths";
 import { readRdfDocument, STATUS_LIST_TYPES } from "./rdf";
