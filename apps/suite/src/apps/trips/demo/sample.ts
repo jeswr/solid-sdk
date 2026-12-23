@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
-import type { ReservationInput, TripsStore } from "@jeswr/solid-trips";
+import { type ReservationInput, type TripsStore, zonedTime } from "@jeswr/solid-trips";
 import { ALICE, BOOKINGS, storyDates } from "@/lib/demo-pod/story/facts";
 import type { PodSession } from "@/lib/session/pod-session";
 
@@ -20,6 +20,7 @@ export function ensureSample(
   seeds.set(session.fetch, task);
   return task;
 }
+/** Lisbon and London share a clock all year; Ghent is an hour ahead. */
 async function seed(store: TripsStore, now: Date) {
   if ((await store.load()).trips.length) return;
   const { ghent, lisbon } = storyDates(now.getTime());
@@ -47,8 +48,8 @@ async function seed(store: TripsStore, now: Date) {
           toCode: "LIS",
           from: "London Heathrow",
           to: "Lisbon",
-          start: `${lisbon.start}T09:30:00+00:00`,
-          end: `${lisbon.start}T12:15:00+00:00`,
+          start: zonedTime(`${lisbon.start}T09:30`, "Europe/Lisbon"),
+          end: zonedTime(`${lisbon.start}T12:15`, "Europe/Lisbon"),
           trust: "verified",
         },
         {
@@ -57,8 +58,8 @@ async function seed(store: TripsStore, now: Date) {
           reservationNumber: BOOKINGS.stay,
           title: "Casa da Aurora (fictional)",
           address: "12 Example Square, Lisbon",
-          start: `${lisbon.start}T15:00:00+00:00`,
-          end: `${lisbon.end}T11:00:00+00:00`,
+          start: zonedTime(`${lisbon.start}T15:00`, "Europe/Lisbon"),
+          end: zonedTime(`${lisbon.end}T11:00`, "Europe/Lisbon"),
           trust: "unverified",
         },
         {
@@ -70,8 +71,8 @@ async function seed(store: TripsStore, now: Date) {
           toCode: "LHR",
           from: "Lisbon",
           to: "London Heathrow",
-          start: `${lisbon.end}T17:20:00+00:00`,
-          end: `${lisbon.end}T20:00:00+00:00`,
+          start: zonedTime(`${lisbon.end}T17:20`, "Europe/Lisbon"),
+          end: zonedTime(`${lisbon.end}T20:00`, "Europe/Lisbon"),
           trust: "verified",
         },
       ],
@@ -90,8 +91,8 @@ async function seed(store: TripsStore, now: Date) {
           number: "ER81",
           from: "London St Pancras",
           to: "Ghent Sint-Pieters",
-          start: `${ghent.start}T10:00:00+00:00`,
-          end: `${ghent.start}T14:05:00+00:00`,
+          start: zonedTime(`${ghent.start}T10:00`, "Europe/London"),
+          end: zonedTime(`${ghent.start}T14:05`, "Europe/Brussels"),
           trust: "verified",
         },
         {
@@ -100,8 +101,8 @@ async function seed(store: TripsStore, now: Date) {
           provider: "Example Stays",
           reservationNumber: "STAY17",
           address: "8 Example Quay, Ghent",
-          start: `${ghent.start}T15:00:00+00:00`,
-          end: `${ghent.end}T11:00:00+00:00`,
+          start: zonedTime(`${ghent.start}T15:00`, "Europe/Brussels"),
+          end: zonedTime(`${ghent.end}T11:00`, "Europe/Brussels"),
           trust: "verified",
         },
         {
@@ -112,8 +113,8 @@ async function seed(store: TripsStore, now: Date) {
           number: "ER96",
           from: "Ghent Sint-Pieters",
           to: "London St Pancras",
-          start: `${ghent.end}T16:10:00+00:00`,
-          end: `${ghent.end}T19:20:00+00:00`,
+          start: zonedTime(`${ghent.end}T16:10`, "Europe/Brussels"),
+          end: zonedTime(`${ghent.end}T19:20`, "Europe/London"),
           trust: "verified",
         },
       ],

@@ -1,246 +1,654 @@
 /* AUTHORED-BY Codex (GPT-6.1 Sol) */
+/* AUTHORED-BY Claude Opus 5.6 */
 .tr-page {
-  max-width: 1120px;
+  max-width: 1040px;
   margin: 0 auto;
-  padding: clamp(20px, 4vw, 48px);
+  padding: 32px clamp(16px, 4vw, 48px) 64px;
   color: var(--foreground);
 }
-.tr-toolbar {
+.tr-page h1 {
+  margin: 0;
+  font-size: clamp(26px, 3vw, 34px);
+  line-height: 1.2;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.tr-muted,
+.tr-hint {
+  color: var(--foreground-muted);
+}
+.tr-hint {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.tr-head {
   display: flex;
   align-items: start;
   justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 24px;
   flex-wrap: wrap;
+  gap: 16px 24px;
+  margin-bottom: 24px;
 }
-.tr-page h1,
-.tr-toolbar h2 {
-  font-size: clamp(28px, 3vw, 38px);
-  line-height: 1.2;
-  font-weight: 650;
-  letter-spacing: -0.035em;
-  margin: 8px 0 12px;
+.tr-head > div:first-child {
+  flex: 1 1 320px;
+  min-width: 0;
 }
-.tr-eyebrow {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--foreground-muted);
+.tr-head .tr-muted {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 6px;
 }
-.tr-muted,
-.tr-trip-body > p,
-.tr-booking p {
-  color: var(--foreground-muted);
-}
-.tr-actions,
-.tr-detail-actions,
-.tr-confirmation {
+.tr-actions {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
-.tr-detail-actions {
-  margin-bottom: 24px;
-}
-.tr-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr));
-  gap: 24px;
-}
-.tr-trip {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  overflow: hidden;
-}
-.tr-trip-art {
-  min-height: 160px;
+.tr-away {
+  border-radius: 999px;
+  padding: 2px 10px;
   background: var(--primary-soft);
   color: var(--primary-soft-foreground);
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  justify-content: center;
+  font-size: 13px;
+  font-weight: 550;
+}
+.tr-back {
+  display: inline-flex;
   align-items: center;
-  font-size: 22px;
+  gap: 6px;
+  min-height: 32px;
+  margin-bottom: 8px;
+  color: var(--foreground-muted);
+  border-radius: 6px;
 }
-.tr-trip-body {
-  padding: 24px;
-}
-.tr-trip-body h2 {
-  margin: 10px 0;
-  font-size: 20px;
-  font-weight: 600;
-}
-.tr-trip-body h2 button {
-  text-align: left;
-  cursor: pointer;
-  border-radius: 4px;
-}
-.tr-trip-body h2 button:hover {
+.tr-back:hover {
+  color: var(--foreground);
   text-decoration: underline;
 }
-.tr-trip-body h2 button:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 5px;
-}
+
+/* The views are in the sidebar where it is docked, and in the page where it is behind a menu. */
 .tr-sidebar {
   padding: 24px 16px;
 }
-.tr-brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 22px;
-  margin-bottom: 18px;
-}
 .tr-sidebar > p {
+  margin: 24px 12px 0;
+  font-size: 13px;
+  line-height: 1.5;
   color: var(--foreground-muted);
-  line-height: 1.6;
-  margin-bottom: 24px;
 }
-.tr-sidebar nav {
+.tr-views {
   display: grid;
-  gap: 8px;
+  gap: 4px;
 }
-.tr-sidebar nav button {
+.tr-views [data-slot="button"] {
   justify-content: start;
 }
-.tr-private {
-  margin-top: 48px;
-  font-size: 12px;
-  color: var(--foreground-muted);
+.tr-tabs {
+  display: none;
+}
+
+.tr-notes a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tr-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 20px;
+}
+.tr-trip {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.tr-trip:hover {
+  border-color: var(--primary);
+}
+.tr-trip-art {
+  position: relative;
   display: flex;
-  gap: 8px;
+  align-items: end;
   flex-wrap: wrap;
+  gap: 8px;
+  min-height: 104px;
+  padding: 16px 20px;
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+  font-size: 18px;
+  font-weight: 550;
 }
-.tr-private p {
-  width: 100%;
+.tr-trip-art > span {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
-.tr-save {
-  min-height: 20px;
+.tr-trip-art > .tr-away {
+  background: var(--surface);
+  color: var(--foreground);
+}
+/* The "load picture" button and the picture itself fill the band; the words stay readable. */
+.tr-trip-art > [data-slot="button"] {
+  position: relative;
+  z-index: 1;
+  flex-basis: 100%;
+}
+.tr-trip-art img {
+  object-fit: cover;
+}
+.tr-trip-art img ~ .tr-pin {
+  display: none;
+}
+.tr-trip-art img ~ span {
+  position: relative;
+  flex: none;
+  max-width: 100%;
+  margin-right: auto;
+  padding: 2px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--foreground);
+}
+.tr-trip-art img ~ .tr-away {
+  position: relative;
+}
+.tr-trip-body {
+  display: grid;
+  gap: 4px;
+  padding: 16px 20px 20px;
   color: var(--foreground-muted);
-  font-size: 13px;
-  margin-bottom: 12px;
 }
+.tr-trip-body h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--foreground);
+}
+/* The whole card opens the trip, with one link and one name for it. */
+.tr-trip-body h2 a {
+  color: inherit;
+}
+.tr-trip-body h2 a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+}
+.tr-trip-body h2 a:focus-visible {
+  outline: none;
+}
+.tr-trip-body h2 a:focus-visible::after {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.tr-trip-next {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  color: var(--foreground);
+}
+.tr-trip-next > span,
+.tr-next {
+  margin-right: 8px;
+  color: var(--primary);
+  font-weight: 650;
+}
+
 .tr-notice,
 .tr-notes,
 .tr-suggestions {
   border-radius: 12px;
   background: var(--surface-2);
-  padding: 20px;
+  padding: 16px 20px;
   margin-bottom: 24px;
 }
 .tr-notes {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.tr-save {
+  position: fixed;
+  z-index: 5;
+  inset-inline: 0;
+  bottom: 16px;
+  width: fit-content;
+  max-width: calc(100vw - 32px);
+  margin: 0 auto;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--foreground-muted);
+  font-size: 13px;
+}
+.tr-save:empty {
+  display: none;
 }
 .tr-suggestions article {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 16px;
-  padding: 16px 0;
-  border-bottom: 1px solid var(--border);
+  gap: 12px 24px;
+  padding: 16px 0 4px;
 }
-.tr-suggestions h2,
-.tr-day h2 {
-  font-size: 17px;
+.tr-suggestions article + article {
+  border-top: 1px solid var(--border);
+}
+.tr-suggestions h3 {
   font-weight: 600;
-  margin-bottom: 16px;
 }
+.tr-jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  width: 100%;
+  min-height: 44px;
+  margin-bottom: 24px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+}
+.tr-jump:hover {
+  text-decoration: underline;
+}
+.tr-suggestions .tr-notice {
+  padding: 0;
+  margin: 0 0 8px;
+}
+
 .tr-day {
-  margin-bottom: 32px;
+  padding: 12px 0 16px;
+  border-top: 1px solid var(--border);
+}
+.tr-day-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+}
+.tr-day-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.tr-day-head > [data-slot="button"],
+.tr-day-head > button {
+  margin-left: auto;
+  color: var(--foreground-muted);
+}
+.tr-day-head .tr-muted {
+  font-size: 13px;
+}
+.tr-today {
+  border-radius: 999px;
+  padding: 1px 10px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 12px;
+  font-weight: 600;
+}
+.tr-free {
+  color: var(--foreground-muted);
+  padding: 2px 0;
 }
 .tr-booking {
-  display: flex;
-  gap: 18px;
-  padding: 24px;
+  scroll-margin-top: 72px;
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  gap: 0 16px;
+  padding: 16px 12px 16px 20px;
   border: 1px solid var(--border);
   background: var(--surface);
   border-radius: 12px;
-  margin-bottom: 12px;
+  margin-top: 8px;
 }
-.tr-type-icon {
-  color: var(--primary);
-  padding-top: 2px;
+.tr-booking[data-brief] {
+  padding-block: 10px;
 }
-.tr-booking-main {
-  flex: 1;
-  min-width: 0;
+.tr-booking[data-next] {
+  border-color: var(--primary);
+  box-shadow: inset 4px 0 0 var(--primary);
 }
-.tr-booking h3 {
+.tr-when {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--foreground-muted);
+}
+.tr-when time {
+  color: var(--foreground);
   font-size: 18px;
   font-weight: 600;
-  margin: 6px 0;
+  line-height: 1.35;
 }
-.tr-card-top {
+.tr-booking-main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  color: var(--foreground-muted);
+  overflow-wrap: anywhere;
+}
+.tr-booking-main > * {
+  min-width: 0;
+}
+.tr-booking-main strong,
+.tr-route {
+  color: var(--foreground);
+  font-weight: 550;
+}
+.tr-booking h3 {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.tr-lead {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
-}
-.tr-booking p {
-  margin: 7px 0;
-  overflow-wrap: anywhere;
-}
-.tr-confirmation {
-  margin: 12px 0;
+  gap: 4px 12px;
   font-size: 13px;
 }
-.tr-confirmation strong {
+.tr-next {
+  margin-right: 0;
+}
+.tr-booking-menu {
+  margin-top: -6px;
+}
+.tr-unverified,
+.tr-confirmation button,
+.tr-zone button {
+  cursor: pointer;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+}
+.tr-unverified {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   color: var(--foreground);
-  margin-left: 8px;
-  user-select: all;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.tr-explain {
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.tr-explain [data-slot="button"] {
+  justify-self: start;
+}
+.tr-place {
+  display: inline-flex;
+  align-items: start;
+  gap: 6px;
+  width: fit-content;
+  color: var(--primary);
+}
+.tr-place svg {
+  flex: none;
+  margin-top: 4px;
+}
+.tr-place:hover > span,
+.tr-confirmation button:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tr-confirmation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 6px;
+}
+.tr-confirmation button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  background: var(--surface-2);
+  color: var(--foreground-muted);
+  user-select: text;
+}
+.tr-confirmation strong {
+  font-weight: 650;
+  letter-spacing: 0.04em;
+}
+
+.tr-dialog textarea {
+  min-height: 120px;
+}
+.tr-dialog {
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
 }
 .tr-form,
 .tr-field {
   display: grid;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
 }
 .tr-form {
-  gap: 18px;
+  gap: 16px;
 }
 .tr-fields {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
-.tr-dialog {
-  max-height: 90dvh;
-  overflow-y: auto;
+.tr-form fieldset {
+  min-width: 0;
 }
-@media (max-width: 600px) {
-  .tr-fields {
-    grid-template-columns: 1fr;
+.tr-moment legend {
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.tr-zone {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--foreground-muted);
+}
+.tr-zone button {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tr-select {
+  width: 100%;
+  min-height: var(--control-h);
+  padding: 0 10px;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--foreground);
+}
+.tr-moment .tr-select {
+  margin-top: 8px;
+}
+.tr-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tr-kinds label {
+  position: relative;
+  cursor: pointer;
+}
+.tr-kinds input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.tr-kinds span {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 14px;
+}
+.tr-kinds input:checked + span {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+  font-weight: 550;
+}
+.tr-kinds input:focus-visible + span {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.tr-more[open] {
+  display: grid;
+  gap: 12px;
+}
+.tr-more summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--primary);
+}
+.tr-more > .tr-field {
+  margin-top: 12px;
+}
+.tr-error {
+  color: var(--destructive);
+}
+.tr-form-actions {
+  display: flex;
+  justify-content: end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tr-found {
+  display: grid;
+  border-block: 1px solid var(--border);
+}
+.tr-found li {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+}
+.tr-found li + li {
+  border-top: 1px solid var(--border);
+}
+.tr-found label {
+  font-weight: 550;
+}
+.tr-found p {
+  font-size: 13px;
+  color: var(--foreground-muted);
+}
+
+@media (max-width: 1023px) {
+  .tr-tabs {
+    display: flex;
+    gap: 4px;
+    margin: 0 0 16px -8px;
+    overflow-x: auto;
+  }
+}
+@media (max-width: 767px) {
+  .tr-page {
+    padding: 16px 16px 48px;
+  }
+  .tr-back,
+  .tr-place,
+  .tr-unverified,
+  .tr-more summary,
+  .tr-confirmation button {
+    min-height: 44px;
+    align-items: center;
+  }
+  .tr-more summary {
+    display: flex;
+  }
+  .tr-place svg {
+    margin-top: 0;
+  }
+  .tr-lead .tr-unverified {
+    margin-block: -11px;
+  }
+  .tr-confirmation {
+    gap: 4px 8px;
+    font-size: 14px;
+  }
+  .tr-zone button {
+    min-height: 44px;
+    padding: 0 8px;
+  }
+  .tr-kinds span {
+    min-height: 44px;
   }
   .tr-booking {
-    padding: 16px;
-    gap: 12px;
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+    gap: 0 8px;
+    padding: 12px 4px 12px 14px;
   }
-  .tr-actions {
-    width: 100%;
+  .tr-save {
+    bottom: calc(72px + env(safe-area-inset-bottom));
   }
-  .tr-page {
+  .tr-dialog {
     padding: 20px 16px;
   }
 }
-.tr-trip-art {
-  position: relative;
-}
-.tr-trip-art img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.tr-trip-art img ~ svg,
-.tr-trip-art img ~ span {
-  position: relative;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--foreground);
+@media print {
+  .tr-page {
+    max-width: none;
+    padding: 0;
+  }
+  .tr-back,
+  .tr-jump,
+  .tr-actions,
+  .tr-tabs,
+  .tr-notice,
+  .tr-suggestions,
+  .tr-save,
+  .tr-booking-menu,
+  .tr-unverified,
+  .tr-day-head button,
+  .tr-confirmation svg {
+    display: none;
+  }
+  .tr-booking,
+  .tr-day-head {
+    break-inside: avoid;
+  }
+  .tr-day-head {
+    break-after: avoid;
+  }
+  .tr-booking,
+  .tr-booking[data-next] {
+    border: 0;
+    box-shadow: none;
+    padding: 6px 0;
+    margin: 0;
+  }
+  .tr-confirmation button,
+  .tr-notes {
+    padding: 0;
+    background: none;
+  }
+  .tr-place {
+    color: inherit;
+  }
 }
