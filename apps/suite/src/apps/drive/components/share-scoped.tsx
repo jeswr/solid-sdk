@@ -46,6 +46,43 @@ const PUBLIC_WARNINGS: Record<Scope, string> = {
 
 const groupRoles = (groups: readonly GroupAccess[]) =>
   groups.map((group) => [group.id, group.role]).sort();
+export interface NarrowedAccess {
+  agent: { type: "webid" | "group"; id: string } | { type: "public" };
+  /** Some access is left. */
+  reduced: boolean;
+}
+const RANK: Record<SharingRole | "none", number> = {
+  none: 0,
+  viewer: 1,
+  commenter: 2,
+  editor: 3,
+  owner: 4,
+};
+/** Everyone whose access to the items inside is lower in `after` than it was in `before`. */
+export function narrowedContents(
+  before: ScopedSharingSnapshot,
+  after: ScopedSharingSnapshot,
+): NarrowedAccess[] {
+  const lower = (
+    was: readonly { id: string; role: SharingRole }[],
+    now: readonly { id: string; role: SharingRole }[],
+    type: "webid" | "group",
+  ) =>
+    was.flatMap(({ id, role }) => {
+      const left = now.find((entry) => entry.id === id)?.role ?? "none";
+      return RANK[left] < RANK[role] ? [{ agent: { type, id }, reduced: left !== "none" }] : [];
+    });
+  const people = ({ contents }: ScopedSharingSnapshot) =>
+    contents.people.map(({ webId, role }) => ({ id: webId, role }));
+  return [
+    ...lower(people(before), people(after), "webid"),
+    ...lower(before.groups.contents, after.groups.contents, "group"),
+    ...(RANK[after.contents.link] < RANK[before.contents.link]
+      ? [{ agent: { type: "public" as const }, reduced: after.contents.link !== "none" }]
+      : []),
+  ];
+}
+
 /** Whether both scopes give everyone the same access, so the ordinary dialog applies again. */
 export function scopesMatch(snapshot: ScopedSharingSnapshot): boolean {
   const roles = (state: SharingState, groups: readonly GroupAccess[]) =>
@@ -356,6 +393,7 @@ export function ScopedSharing({
   resource,
   disabledReason,
   onSaved,
+  onNarrowed,
   onMatched,
   onSavingChange,
 }: {
@@ -363,6 +401,8 @@ export function ScopedSharing({
   resource: string;
   disabledReason?: string | undefined;
   onSaved: () => void;
+  /** AUTHORED-BY Claude Opus 5.6: access the items inside no longer get, or get less of. */
+  onNarrowed?: (narrowed: readonly NarrowedAccess[]) => void;
   /** Both scopes now match: the ordinary sharing dialog can take over and announce `message`. */
   onMatched: (message: string) => void;
   /** Lets the dialog keep every dismissal route closed while a save is in flight. */
@@ -448,6 +488,8 @@ export function ScopedSharing({
       const { snapshot: fresh, changed } = await applyScopedSharing(session, snapshot, selection);
       if (started !== generation.current) return;
       if (changed) onSaved();
+      const narrowed = narrowedContents(snapshot, fresh);
+      if (narrowed.length) onNarrowed?.(narrowed);
       show(fresh, changed ? "Sharing saved" : "Sharing already up to date");
     } catch (reason) {
       if (started !== generation.current) return;
@@ -455,6 +497,8 @@ export function ScopedSharing({
       if (reason instanceof ScopedSharingIncompleteError) {
         // Part of the selection may be stored: show the reloaded access, never "saved".
         onSaved();
+        const narrowed = narrowedContents(snapshot, reason.snapshot);
+        if (narrowed.length) onNarrowed?.(narrowed);
         show(reason.snapshot, "Sharing not saved as chosen");
       } else if (reason instanceof SharingRefreshError) {
         setSnapshot(undefined);

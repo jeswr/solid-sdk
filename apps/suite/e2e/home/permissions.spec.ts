@@ -123,7 +123,7 @@ test("People: keyboard toggle, inherited confirmation, saved policy and Undo; Ma
     name: "Make private?",
     exact: true,
   });
-  await expect(removePublic).toContainText("Remove all public and signed-in access");
+  await expect(removePublic).toContainText("Remove the public and signed-in access found so far.");
   await removePublic.getByRole("button", { name: "Remove access", exact: true }).focus();
   await page.keyboard.press("Enter");
   await expect(publicCard).toHaveCount(0);
@@ -175,9 +175,11 @@ test("Revoke all and r shortcut list data types and remove all former lines", as
     name: "Remove all access for Bob Meadow?",
     exact: true,
   });
+  // The demo pod is larger than one check covers, so the copy says what it can't answer for.
   await expect(confirm).toContainText(
-    "Bob Meadow will no longer be able to see or change Files. You can share again later.",
+    "This removes the access to Files that was given to Bob Meadow. Some of your pod couldn't be checked, so there may be access this doesn't remove.",
   );
+  await expect(confirm).toContainText(`Account ID: ${BOB}`);
   await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(bob.locator(".su-permission-trigger")).toBeFocused();
   await bob.getByRole("button", { name: "Revoke all", exact: true }).click();
@@ -186,7 +188,9 @@ test("Revoke all and r shortcut list data types and remove all former lines", as
   await expect(bob).toHaveCount(0);
   await expect.poll(() => savedText(page, `${ROOT}drive/Work/.acl`)).not.toContain(BOB);
   await expect(
-    page.locator("[data-sonner-toast]").filter({ hasText: "Bob Meadow no longer has access" }),
+    page
+      .locator("[data-sonner-toast]")
+      .filter({ hasText: "The access given to Bob Meadow was removed" }),
   ).toBeVisible();
   await accessible(page);
   await page.reload();

@@ -324,7 +324,7 @@ Validate with `lint`, dependency-first `build`, `typecheck`, `test`, the migrato
 
 The public `./roles` API is documented in README.md: role/mode mapping, neutral AgentRef and RoleGrant types,
 `grantsWithRoles`, `readGrants`, `setGrants`, `addGrant`, `removeGrant`, `removeCopiedGrants` (call it after
-removing a WAC folder role, or the agent keeps the rules copied into items inside it; resume with `resumeFrom:
+removing a WAC folder role for a person, group or the public, or they keep the rules copied into items inside it; resume with `resumeFrom:
 result.next` while `status === 'more'`; the cursor keeps earlier failures so the end is `partial`, never a retry
 loop; limits are validated), and branded `RoleError` classification via `isRoleError`. Export helpers through
 `src/roles/index.ts` only; no mutable reader/error classes may escape. New public API changes must update this

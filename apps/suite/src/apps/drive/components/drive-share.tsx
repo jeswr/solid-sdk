@@ -8,6 +8,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ShareDialog, type ShareKind, wacShareCapabilities } from "../../../shell/share";
+import { clearInside } from "../../../shell/share/inside-access";
+import { InsideNotices, useInsideAccess } from "../../../shell/share/use-inside-access";
 import type { DriveItem } from "../lib/client/client";
 import {
   type applySharing,
@@ -59,6 +61,7 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
   const [scoped, setScoped] = useState(false);
   const [scopedSaving, setScopedSaving] = useState(false);
   const [announcement, setAnnouncement] = useState("");
+  const inside = useInsideAccess();
   const focusDone = useRef(false);
   const active = useRef<DriveSharingAdapter>(undefined);
   const folder = item.url.endsWith("/");
@@ -174,8 +177,21 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
                 setRevision((value) => value + 1);
               }}
               onSavingChange={setScopedSaving}
+              onNarrowed={(narrowed) => {
+                for (const { agent, reduced } of narrowed)
+                  void inside.start({
+                    key: agent.type === "public" ? "public" : agent.id,
+                    name: agent.type === "public" ? "anyone with the link" : agent.id,
+                    reduced,
+                    run: (options) => clearInside([item.url], agent, session, options),
+                  });
+              }}
             />
           )}
+          <InsideNotices
+            entries={inside.entries}
+            onContinue={(walk, before) => void inside.start(walk, before)}
+          />
           <p role="status">{announcement}</p>
         </div>
       }

@@ -456,6 +456,7 @@ function RecordDetail({ entry, entries }: { entry: AuditEntry; entries: AuditEnt
 function AuditorShare({ onClose }: { onClose: () => void }) {
   const { client, session } = useAgentWorkspace();
   const adapter = useMemo(() => auditSharingAdapter(session, client.paths), [session, client]);
+  const targets = useMemo(() => adapter.targets.map((target) => target.url), [adapter]);
   return (
     <ShareDialog
       open
@@ -468,6 +469,9 @@ function AuditorShare({ onClose }: { onClose: () => void }) {
       adapter={adapter}
       caps={auditShareCapabilities}
       roles={AUDIT_SHARE_ROLES}
+      groupSession={session}
+      groupTargets={targets}
+      groupsRemoveOnly
       suiteHref={adapter.url}
       selfWebId={session.webId}
       notice={

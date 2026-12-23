@@ -3,8 +3,9 @@
 /**
  * The Requests inbox view model (03-home-permissions §2.5): requester names, the ConsentSheet
  * headline rule, one card per Home data type, the pending/decided split and plain-language copy.
- * Requests are requester-authored and untrusted: the only IRI ever shown is an unsorted class's own
- * IRI, as secondary text under its name, so the owner can see exactly what was asked for.
+ * Requests are requester-authored and untrusted: the only IRIs ever shown are the account that
+ * would get access and an unsorted class's own IRI, as secondary text under each name, so the
+ * owner can see exactly who is asking and for what.
  */
 
 import {
@@ -54,6 +55,14 @@ export function isReadable(entry: AccessRequestEntry): entry is ReadableRequest 
 /** The requester's host, shown beside a requester-chosen name (which proves nothing). */
 export function requesterHost(entry: Pick<ReadableRequest, "requester">): string | undefined {
   return httpUrl(entry.requester)?.host;
+}
+
+/**
+ * The account a share would reach, in full: many people can have one host, and the name is the
+ * requester's own choice. Percent-encoded by the URL parser, so nothing in it can hide or reorder.
+ */
+export function requesterId(entry: Pick<ReadableRequest, "requester">): string {
+  return httpUrl(entry.requester)?.href ?? entry.requester;
 }
 
 /** The notification's own name, else the requester's host, else "Someone". */

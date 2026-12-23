@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+import type { AgentRef } from "@jeswr/pod-access/roles";
 import type { SharingGeneralAccess, SharingGrantRestrictions } from "@jeswr/suite-ui";
+import type { InsideAccess, InsideOptions } from "./inside-access";
 
 export type ShareRole = "viewer" | "commenter" | "editor" | "manager";
 export type ShareKind = "file" | "folder" | "document" | "chatroom";
@@ -50,6 +52,11 @@ export interface SharingAdapter {
     url: string,
     req: { role: ShareRole; message?: string; purpose?: string },
   ): Promise<void>;
+  /**
+   * AUTHORED-BY Claude Opus 5.6: for a folder whose access for `agent` was just removed or
+   * reduced, take the copies of it off items inside that have their own access document.
+   */
+  clearInside?(url: string, agent: AgentRef, opts?: InsideOptions): Promise<InsideAccess>;
   /** An adapter may narrow roles further, e.g. a document without a comments resource. */
   supportsCommenter?: boolean;
   supportsGeneralCommenter?: boolean;
