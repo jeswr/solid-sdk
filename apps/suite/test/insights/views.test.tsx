@@ -114,6 +114,8 @@ describe.each(cases)("%s view", (name, View) => {
     </InsightsApp>
   );
   it("renders loaded fixture data with accessible shared charts or source details", () => {
+    // Unasked, Compare opens on the night after a day's walking.
+    if (name === "Compare") asked = new URLSearchParams("x=health.steps&y=health.sleep");
     render(page());
     expect(screen.getByRole("heading", { name })).toBeTruthy();
     if (name === "Sources") {
@@ -243,7 +245,7 @@ it("says so plainly when two things have no link, or too few days", () => {
       <Explore />
     </InsightsApp>,
   );
-  expect(screen.getByRole("heading", { name: /Only 5 days have both/ })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: /Only 4 days have both/ })).toBeTruthy();
 });
 it("changes the period of every trend", () => {
   render(

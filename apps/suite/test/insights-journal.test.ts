@@ -70,4 +70,25 @@ describe("moods from the journal", () => {
         : session.fetch(input, init);
     await expect(readMoods({ ...session, fetch })).rejects.toThrow();
   });
+  it("leaves out an entry that others can read, as the Journal does", async () => {
+    const session = await setup();
+    await write(session);
+    const listing = await (await session.fetch(`${session.storageUrl}journal/`)).text();
+    const names = [...new Set(listing.match(/[0-9a-f-]{36}\.ttl/g))];
+    expect(names).toHaveLength(3);
+    for (const name of names) {
+      const entry = `${session.storageUrl}journal/${name}`;
+      const shared = await session.fetch(`${entry}.acl`, {
+        method: "PUT",
+        headers: { "content-type": "text/turtle" },
+        body: `@prefix acl: <http://www.w3.org/ns/auth/acl#>.
+          <#owner> a acl:Authorization; acl:agent <${session.webId}>; acl:accessTo <${entry}>;
+            acl:mode acl:Read, acl:Write, acl:Control.
+          <#public> a acl:Authorization; acl:agentClass <http://xmlns.com/foaf/0.1/Agent>;
+            acl:accessTo <${entry}>; acl:mode acl:Read.`,
+      });
+      expect(shared.ok).toBe(true);
+    }
+    expect(await readMoods(session)).toEqual([]);
+  });
 });
