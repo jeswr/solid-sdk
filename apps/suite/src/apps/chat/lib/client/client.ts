@@ -5,12 +5,7 @@
 // AUTHORED-BY Claude Opus 5.6
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
-import {
-  assertWithinPodScope,
-  createPodScopedFetch,
-  isWithinPodScope,
-  refuseRedirects,
-} from "@jeswr/guarded-fetch";
+import { createPodScopedFetch, isWithinPodScope, refuseRedirects } from "@jeswr/guarded-fetch";
 import { createInboxReader, withAbortSignal } from "@jeswr/pod-access/notify";
 import {
   type ConcurrentMapper,
@@ -20,6 +15,7 @@ import {
 import { encodeRef } from "../../../../lib/refs";
 import {
   addRoomMembers as addModelRoomMembers,
+  type BlockedPerson,
   ChatIoError,
   type ChatMessage,
   ChatModelError,
@@ -29,11 +25,13 @@ import {
   deleteOwnMessage,
   httpIri,
   isStrongEtag,
+  loadBlocked,
   loadChat,
   loadLatestMessage,
   loadMessages,
   loadRoom,
   loadRooms,
+  MAX_LATEST_FOLDERS,
   type MemberContainer,
   memberDocument,
   messageResource,
@@ -49,6 +47,7 @@ import {
   removeRoomMembers as removeModelRoomMembers,
   repairRoomAccess as repairModelRoomAccess,
   roomContainer,
+  saveBlocked,
   saveJoinedRoom,
   saveMessageEdit,
   saveMessageTask,
@@ -82,6 +81,20 @@ import {
   readInvitations,
 } from "./invitations";
 import { PreferencesStore } from "./preferences-store";
+import {
+  MAX_REMOTE_FOLDERS,
+  MAX_REMOTE_LIST,
+  MAX_REMOTE_MESSAGES,
+  MAX_REMOTE_NAME,
+  MAX_REMOTE_TEXT,
+  plainLine,
+  REMOTE_FILE_TIMEOUT_MS,
+  type RemoteFetchOptions,
+  RemoteRoomError,
+  RoomGrants,
+  remoteRoomFetch,
+  withinDay,
+} from "./remote";
 import { findSolidOsChats } from "./solidos";
 
 export interface Room {
@@ -95,13 +108,32 @@ export interface Room {
   formerContainers?: MemberContainer[];
   /** A chat SolidOS made: Chat shows it but does not post, react or edit in it. */
   solidOs?: true;
+  /** Kept in somebody else's pod, which serves whatever it likes: its owner controls never show. */
+  remote?: true;
   isDirect: boolean;
   lastActivity?: Date;
 }
 export interface CreatedRoom extends Room {
   invitations: InvitationDelivery[];
 }
-export type JoinedRoom = Room | { url: string; error: unknown };
+/** What this device remembers of a room in another pod, to name it before it is opened again. */
+export interface KnownRoom {
+  name: string;
+  /** The other person, in a direct message. */
+  partner?: string;
+}
+export type JoinedRoom = Room | { url: string; error: unknown; known?: KnownRoom | undefined };
+/** A room in another pod the person has not opened in this session. */
+export const isClosedRoom = (room: JoinedRoom): boolean =>
+  "error" in room && remoteRefusal(room.error) === "closed";
+/** Why Chat kept away from a room in another pod, wherever in a failed read that is said. */
+export function remoteRefusal(error: unknown): RemoteRoomError["code"] | undefined {
+  for (let cause = error, depth = 0; cause instanceof Error && depth < 4; depth++) {
+    if (cause instanceof RemoteRoomError) return cause.code;
+    cause = cause.cause;
+  }
+  return undefined;
+}
 export interface Message extends ChatMessage {
   deleted: boolean;
   edited: boolean;
@@ -175,6 +207,7 @@ export function ownAttachment(room: Room, webId: string, file: string): boolean 
  */
 export function formerAttachment(room: Room, webId: string, file: string): boolean {
   return (
+    !room.remote &&
     room.creator === webId &&
     !!room.formerContainers?.some((folder) => directlyIn(folder.url, file))
   );
@@ -206,6 +239,42 @@ function slug(name: string): string {
       .slice(0, 48)
       .replace(/-$/, "") || "room"
   );
+}
+/** A room in another pod as Chat shows it: a bounded name and member list, the reader kept in it. */
+function remoteResult(room: Room, reader: string): Room {
+  const members = room.members.includes(reader)
+    ? [reader, ...room.members.filter((member) => member !== reader)]
+    : room.members;
+  return {
+    ...room,
+    remote: true,
+    name: plainLine(room.name, MAX_REMOTE_NAME),
+    members: members.slice(0, MAX_REMOTE_LIST),
+  };
+}
+/** The newest messages of a page from another pod that belong to the room, each bounded. */
+function remoteMessages(room: string, messages: readonly ChatMessage[]): ChatMessage[] {
+  return messages
+    .filter((message) => {
+      try {
+        messageResource(room, message.id);
+        return true;
+      } catch {
+        return false;
+      }
+    })
+    .slice(-MAX_REMOTE_MESSAGES)
+    .map(({ published, ...message }) => {
+      const at = withinDay(message.id, published);
+      return {
+        ...message,
+        content: message.content.slice(0, MAX_REMOTE_TEXT),
+        ...(at === undefined ? {} : { published: at }),
+      };
+    })
+    .sort(
+      (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
+    );
 }
 /** When a room was created, or undefined when its claim is not a usable day before `now`. */
 function roomStart(claim: string | undefined, now: Date): Date | undefined {
@@ -253,6 +322,12 @@ export class ChatClient {
   private readonly invitationRooms: InvitationRoomCache = new Map();
   private readonly inboxReader;
   private joinedCache: JoinedRoom[] | undefined;
+  /** One queue per other host, so a slow one holds up nothing but its own rooms. */
+  private readonly hosts = new Map<string, ConcurrentMapper>();
+  /** Rooms in other pods read in this session, for the list and search. */
+  private readonly remoteRooms = new Map<string, Room>();
+  /** People whose reactions, unread messages and previews are left out (see `setBlocked`). */
+  private blocked: ReadonlySet<string> = new Set();
   /** Each quiet room's latest message, looked up once: its older days rarely change. */
   private readonly quiet = new Map<string, Promise<Message | undefined>>();
   constructor(
@@ -266,6 +341,8 @@ export class ChatClient {
      * pods have no reachable inboxes) nothing is sent and every invitee gets the invite link.
      */
     readonly notifyAgents = true,
+    /** Rooms in other pods the person agreed to open (see `RoomGrants`). */
+    readonly grants: RoomGrants = new RoomGrants(),
   ) {
     this.fetch = createPodScopedFetch(roomContainer(storageUrl), {
       fetch: refuseRedirects(sessionFetch),
@@ -291,8 +368,44 @@ export class ChatClient {
   knownName(webId: string): string | undefined {
     return this.resolvedNames.get(webId);
   }
+  /** Whether `url` is in the account's own pod. */
   canOpen(url: string): boolean {
     return isWithinPodScope(this.storageUrl, url);
+  }
+  /**
+   * How one operation reaches a room: the account's own pod, or, for a room in another pod, a
+   * fetch that ends with the person's consent. Throws before any request for a room that was not
+   * opened. `requests` bounds what the operation may ask of the other pod.
+   */
+  private at(room: string, options: RemoteFetchOptions = {}) {
+    const url = roomContainer(room);
+    if (this.canOpen(url))
+      return { url, remote: false, fetch: this.fetch, map: this.readMap, urgent: this.timelineMap };
+    if (!this.grants.isOpen(url)) throw new RemoteRoomError("closed");
+    const { origin } = new URL(url);
+    const map = this.hosts.get(origin) ?? createConcurrentMapper(4);
+    this.hosts.set(origin, map);
+    const urgent: ConcurrentMapper = (items, work) => map(items, work, { priority: true });
+    const fetch = remoteRoomFetch(this.sessionFetch, this.grants, url, options);
+    return { url, remote: true, fetch, map, urgent };
+  }
+  /** Read a file by its address: in the account's own pod, or in an open room elsewhere. */
+  openFile = async (url: string, init?: RequestInit): Promise<Response> => {
+    if (this.canOpen(url)) return this.fetch(url, init);
+    const room = this.grants.holding(url);
+    if (!room) throw new RemoteRoomError("closed");
+    return this.at(room, { file: true }).fetch(url, init);
+  };
+  /** Leave these people's reactions, unread messages, previews and search results out. */
+  setBlocked(people: ReadonlySet<string>): void {
+    this.blocked = people;
+    this.quiet.clear();
+  }
+  blockedPeople(): Promise<BlockedPerson[]> {
+    return loadBlocked(this.fetch, this.storageUrl, this.webId);
+  }
+  saveBlocked(webId: string, blocked: boolean): Promise<BlockedPerson[]> {
+    return saveBlocked(this.fetch, this.storageUrl, this.webId, webId, blocked, new Date());
   }
   async joinedRooms({
     signal,
@@ -317,6 +430,15 @@ export class ChatClient {
           signal?.throwIfAborted();
           const index = cursor++;
           const url = rooms[index] as string;
+          // Another pod is never asked here: what is known of the room so far stands for it, so
+          // one that is slow or down never holds up this list.
+          if (!this.canOpen(url)) {
+            joined[index] = (this.grants.isOpen(url) && this.remoteRooms.get(url)) || {
+              url,
+              error: this.grants.isOpen(url) ? undefined : new RemoteRoomError("closed"),
+            };
+            continue;
+          }
           try {
             joined[index] =
               (cached &&
@@ -350,9 +472,13 @@ export class ChatClient {
   }
   async room(url: string, { signal }: { signal?: AbortSignal | undefined } = {}): Promise<Room> {
     signal?.throwIfAborted();
-    const { room } = await loadRoom(abortableFetch(this.fetch, signal), url);
+    const at = this.at(url);
+    const { room } = await loadRoom(abortableFetch(at.fetch, signal), url);
     if (!room) throw new ChatModelError("invalid-input");
-    return roomResult(url, room);
+    if (!at.remote) return roomResult(url, room);
+    const result = remoteResult(roomResult(url, room), this.webId);
+    this.remoteRooms.set(at.url, result);
+    return result;
   }
   /** Empty sources are dropped, so only documents that hold reactions count toward the cap. */
   private rememberSource(url: string, source: Map<string, Reaction[]>): void {
@@ -368,7 +494,10 @@ export class ChatClient {
     return messages.map((message) => {
       const result = displayMessage(message);
       result.reactions = reactions
-        ? aggregateReactions(reactions.get(message.id) ?? [], this.webId)
+        ? aggregateReactions(
+            (reactions.get(message.id) ?? []).filter(({ actorId }) => !this.blocked.has(actorId)),
+            this.webId,
+          )
         : (this.known.get(message.id)?.reactions ?? []);
       this.known.set(result.id, result);
       return result;
@@ -391,12 +520,14 @@ export class ChatClient {
       background?: boolean;
     } = {},
   ): Promise<{ messages: Message[]; next: Date | null; dropped?: number }> {
-    const page = await loadMessages(abortableFetch(this.fetch, signal), url, before, since, days, {
+    const at = this.at(url, { requests: 1 + days * MAX_REMOTE_FOLDERS });
+    const page = await loadMessages(abortableFetch(at.fetch, signal), url, before, since, days, {
       reader: this.webId,
-      map: background ? this.readMap : this.timelineMap,
+      map: background ? at.map : at.urgent,
     });
+    const messages = at.remote ? remoteMessages(url, page.messages) : page.messages;
     const reactions = new Map<string, Reaction[]>();
-    const known = new Set(page.messages.map((message) => message.id));
+    const known = new Set(messages.map((message) => message.id));
     for (const document of page.documents) {
       const source = readReactions(document.dataset, document.url, known, page.memberContainers);
       this.rememberSource(document.url, source);
@@ -404,9 +535,9 @@ export class ChatClient {
         reactions.set(message, [...(reactions.get(message) ?? []), ...found]);
     }
     return {
-      messages: this.remember(page.messages, reactions),
+      messages: this.remember(messages, reactions),
       next: page.next,
-      dropped: page.dropped,
+      dropped: page.dropped + page.messages.length - messages.length,
     };
   }
   async search(
@@ -460,36 +591,40 @@ export class ChatClient {
     };
     const pages: { messages: Message[]; next: Date | null }[] = [];
     const before = new Date();
-    let cursor = 0;
     const skipped = new Set<number>();
-    await Promise.all(
-      Array.from({ length: Math.min(4, rooms.length) }, async () => {
-        while (cursor < rooms.length) {
+    const searchNext = (queue: number[], signal: AbortSignal | undefined) => async () => {
+      for (let index = queue.shift(); index !== undefined; index = queue.shift()) {
+        signal?.throwIfAborted();
+        const room = rooms[index] as JoinedRoom;
+        try {
+          if ("error" in room) throw room.error;
+          const since = roomStart(room.created, before);
+          const page = await this.messages(room.url, {
+            before,
+            days: budget,
+            since,
+            signal,
+            background: true,
+          });
           signal?.throwIfAborted();
-          const index = cursor++;
-          const room = rooms[index] as JoinedRoom;
-          try {
-            if ("error" in room) throw room.error;
-            const since = roomStart(room.created, before);
-            const page = await this.messages(room.url, {
-              before,
-              days: budget,
-              since,
-              signal,
-              background: true,
-            });
-            signal?.throwIfAborted();
-            pages[index] = page;
-            result.droppedRecords += page.dropped ?? 0;
-            result.searchedRooms++;
-            if (page.next) reasons.add("days");
-          } catch {
-            signal?.throwIfAborted();
-            skipped.add(index);
-          }
+          pages[index] = page;
+          result.droppedRecords += page.dropped ?? 0;
+          result.searchedRooms++;
+          if (page.next) reasons.add("days");
+        } catch {
+          signal?.throwIfAborted();
+          skipped.add(index);
         }
-      }),
-    );
+      }
+    };
+    const [own, elsewhere]: [number[], number[]] = [[], []];
+    for (const [index, room] of rooms.entries())
+      (this.canOpen(room.url) ? own : elsewhere).push(index);
+    // Rooms in other pods are searched beside one's own, each host bounded by its own queue.
+    await Promise.all([
+      ...Array.from({ length: Math.min(4, own.length) }, searchNext(own, signal)),
+      ...elsewhere.map((index) => searchNext([index], signal)()),
+    ]);
     const snapshot = new Map<
       string,
       { room: ChatSearchRoom; message: Message; record: SearchMessage }
@@ -503,6 +638,7 @@ export class ChatClient {
       if (skipped.has(index)) result.skipped.push(summary);
       for (const message of pages[index]?.messages ?? []) {
         if (message.deleted || message.tombstone || message.deletedAt !== undefined) continue;
+        if (message.author !== undefined && this.blocked.has(message.author)) continue;
         const createdAt = message.published ? Date.parse(message.published) : 0;
         const author = message.author ?? "unknown";
         try {
@@ -588,7 +724,8 @@ export class ChatClient {
       content: text,
       ...(inReplyTo !== undefined ? { inReplyTo } : {}),
     };
-    const send = () => sendMessage(this.fetch, room, input);
+    const { fetch } = this.at(room);
+    const send = () => sendMessage(fetch, room, input);
     let document: Awaited<ReturnType<typeof sendMessage>>;
     try {
       document = await send();
@@ -601,11 +738,11 @@ export class ChatClient {
     return messages.find((message) => message.id === `${document.url}#${id}`) as Message;
   }
   async react(room: string, subject: string, emoji: string): Promise<void> {
-    assertWithinPodScope(this.storageUrl, roomContainer(room));
+    const { fetch } = this.at(room);
     messageResource(room, subject);
     let resolved: Awaited<ReturnType<typeof reactionDocument>>;
     try {
-      resolved = await reactionDocument(this.fetch, room, subject, this.webId);
+      resolved = await reactionDocument(fetch, room, subject, this.webId);
     } catch (error) {
       if (error instanceof ChatModelError && error.code === "missing-message")
         throw new ChatClientError("missing-message");
@@ -627,13 +764,13 @@ export class ChatClient {
         if (!isStrongEtag(document.etag)) {
           // A PATCH response often has no ETag, or a weak one: re-read before the next write,
           // keeping the member filter so rejected statements never enter the cache.
-          const fresh = await loadChat(this.fetch, roomContainer(room), document.url);
+          const fresh = await loadChat(fetch, roomContainer(room), document.url);
           document = context
             ? { ...fresh, dataset: memberDocument(fresh.dataset, fresh.url, this.webId).dataset }
             : fresh;
         }
         document = await unreact(
-          this.fetch,
+          fetch,
           room,
           {
             ...input,
@@ -644,12 +781,7 @@ export class ChatClient {
         );
       }
     } else {
-      document = await react(
-        this.fetch,
-        room,
-        { ...input, id: crypto.randomUUID(), emoji },
-        resolved,
-      );
+      document = await react(fetch, room, { ...input, id: crypto.randomUUID(), emoji }, resolved);
     }
     if (context)
       document.dataset = memberDocument(document.dataset, document.url, this.webId).dataset;
@@ -677,7 +809,8 @@ export class ChatClient {
     this.changed(room);
     this.remember(
       readMessages(
-        (await saveMessageEdit(this.fetch, room, subject, this.webId, text, new Date())).dataset,
+        (await saveMessageEdit(this.at(room).fetch, room, subject, this.webId, text, new Date()))
+          .dataset,
       ),
     );
   }
@@ -686,16 +819,19 @@ export class ChatClient {
     this.changed(room);
     this.remember(
       readMessages(
-        (await deleteOwnMessage(this.fetch, room, subject, this.webId, new Date())).dataset,
+        (await deleteOwnMessage(this.at(room).fetch, room, subject, this.webId, new Date()))
+          .dataset,
       ),
     );
   }
   async moderate(room: string, subject: string): Promise<void> {
     if (!this.known.has(subject)) throw new ChatClientError("missing-message");
+    // Only rooms in one's own pod are one's own to moderate, whatever another pod says.
+    if (!this.canOpen(room)) throw new ChatModelError("not-author");
     this.changed(room);
     this.remember(
       readMessages(
-        (await removeMessage(this.fetch, room, subject, this.webId, new Date())).dataset,
+        (await removeMessage(this.at(room).fetch, room, subject, this.webId, new Date())).dataset,
       ),
     );
   }
@@ -707,7 +843,7 @@ export class ChatClient {
         readMessages(
           (
             await saveMessageTask(
-              this.fetch,
+              this.at(room).fetch,
               room,
               subject,
               this.webId,
@@ -1004,6 +1140,9 @@ export class ChatClient {
     } finally {
       this.roomsGeneration++;
     }
+    // Leaving also ends the consent: nothing goes to that pod after it.
+    this.remoteRooms.delete(url);
+    this.grants.close(url);
   }
   async unreadCounts(rooms: readonly { url: string }[]): Promise<Record<string, number>> {
     const summaries = await this.roomSummaries(rooms);
@@ -1026,7 +1165,10 @@ export class ChatClient {
           since: roomStart(created, new Date()),
         });
         const dated = page.messages.filter(
-          (message) => !message.deleted && message.published !== undefined,
+          (message) =>
+            !message.deleted &&
+            message.published !== undefined &&
+            !(message.author !== undefined && this.blocked.has(message.author)),
         );
         const messages = dated
           .filter((message) => message.author !== undefined && message.author !== this.webId)
@@ -1064,13 +1206,19 @@ export class ChatClient {
   latestMessage(url: string): Promise<Message | undefined> {
     let found = this.quiet.get(url);
     if (!found) {
-      found = loadLatestMessage(this.fetch, url, { reader: this.webId, map: this.readMap }).then(
-        (message) => message && displayMessage(message),
-      );
+      found = this.newest(url);
       this.quiet.set(url, found);
       found.catch(() => this.quiet.delete(url));
     }
     return found;
+  }
+  private async newest(url: string): Promise<Message | undefined> {
+    const at = this.at(url, { requests: 1 + 4 * MAX_LATEST_FOLDERS });
+    const found = await loadLatestMessage(at.fetch, url, { reader: this.webId, map: at.map });
+    const message = found && at.remote ? remoteMessages(url, [found])[0] : found;
+    return message && !(message.author !== undefined && this.blocked.has(message.author))
+      ? displayMessage(message)
+      : undefined;
   }
   inviteLink(room: string, origin: string): string {
     return `${new URL(origin).origin}/chat/r/${encodeRef(roomContainer(room))}`;
@@ -1091,8 +1239,8 @@ export class ChatClient {
   }
   /** Upload a file into the room for a message to link to; returns its address. */
   async attach(room: string, file: Blob & { name: string }): Promise<string> {
-    assertWithinPodScope(this.storageUrl, roomContainer(room));
-    return uploadAttachment(this.fetch, room, this.webId, file);
+    const at = this.at(room, { timeoutMs: REMOTE_FILE_TIMEOUT_MS });
+    return uploadAttachment(at.fetch, room, this.webId, file);
   }
   /**
    * Delete a file this account attached to the room (see `ownAttachment`), or, with `moderate`,
@@ -1103,10 +1251,12 @@ export class ChatClient {
     url: string,
     { moderate = false }: { moderate?: boolean } = {},
   ): Promise<void> {
-    assertWithinPodScope(this.storageUrl, roomContainer(room));
-    await deleteModelAttachment(this.fetch, room, this.webId, url, { moderate });
+    if (moderate && !this.canOpen(room)) throw new ChatModelError("not-author");
+    await deleteModelAttachment(this.at(room).fetch, room, this.webId, url, { moderate });
   }
   async files(room: string) {
-    return (await loadRoomFiles(this.fetch, room, { reader: this.webId, map: this.readMap })).files;
+    const at = this.at(room, { requests: 1 + 20 * MAX_REMOTE_FOLDERS });
+    const { files } = await loadRoomFiles(at.fetch, room, { reader: this.webId, map: at.map });
+    return at.remote ? files.slice(0, MAX_REMOTE_LIST) : files;
   }
 }
