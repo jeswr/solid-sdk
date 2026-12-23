@@ -58,6 +58,17 @@ describe("Home header access seam", () => {
     expect(render({ asOf })).not.toContain("offline");
     expect(render({ offline: true })).not.toContain("as of");
   });
+  it("gives counts as minimums when a large pod wasn't checked to the end", () => {
+    const some = render({ access: { apps: 2, people: 6, publicItems: 4, partial: true } });
+    expect(some).toContain("At least 2 apps and 6 people have access");
+    expect(some.replaceAll("<!-- -->", "")).toContain(
+      "Anyone with the link can see at least 4 items",
+    );
+    expect(some).toContain("Part of your pod hasn&#x27;t been checked.");
+    const none = render({ access: { apps: 0, people: 0, publicItems: 0, partial: true } });
+    expect(none).not.toContain("Only you have access");
+    expect(none).toContain("Nobody else has access to the parts checked so far.");
+  });
   it("settles an empty access snapshot as owner-only access", () => {
     const empty = render({ access: { apps: 0, people: 0, publicItems: 0 } });
     expect(empty).toContain("Only you have access");

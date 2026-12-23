@@ -34,6 +34,34 @@ describe("domain discovery", () => {
     expect(first.items.map(domainItemKey)).toEqual(second.items.map(domainItemKey));
   });
 
+  it("passes over an app's other files in a container without reporting a failure", async () => {
+    const container = `${STORAGE}bookmarks/`;
+    const listed = `${container}settings.json`;
+    const film = `${container}film.ttl`;
+    const linked = fixtureFetch({
+      [container]: `<> a ldp:BasicContainer; ldp:contains <${listed}>, <${film}>.`,
+      [film]: '<#it> a schema:Movie; schema:name "A film".',
+    });
+    const fetch = (async (input, init) =>
+      String(input) === listed
+        ? new Response("{}", { headers: { "content-type": "application/json" } })
+        : linked(input, init)) as typeof globalThis.fetch;
+    const forClass = `${NS.SCHEMA}Movie`;
+    const options = { storage: STORAGE, fetch };
+    const found = await discoverDomainItems("media", {
+      ...options,
+      typeIndex: [{ forClass, container }],
+    });
+    expect(found.failures).toEqual([]);
+    expect(found.items.map((item) => item.title)).toEqual(["A film"]);
+    // A registration that points straight at the file is a broken promise worth reporting.
+    const registered = await discoverDomainItems("media", {
+      ...options,
+      typeIndex: [{ forClass, instance: listed }],
+    });
+    expect(registered.failures.map((failure) => failure.url)).toEqual([listed]);
+  });
+
   it("caps each document at 200 records and reports how many it holds", async () => {
     const urls = Array.from({ length: 6 }, (_, index) => `${STORAGE}history-${index}.ttl`);
     const fetch = fixtureFetch(

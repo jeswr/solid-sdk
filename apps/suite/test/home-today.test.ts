@@ -120,7 +120,12 @@ describe("Home's today", () => {
       item(`docs/${name}.ttl`, "documents", "docs", "<#it> a schema:Thing.", at(20 + index, 9)),
     );
     const recent = recentWork(
-      [...docs, event("dinner", at(23, 19)), task("late", at(21, 10))],
+      [
+        ...docs,
+        event("dinner", at(23, 19)),
+        task("late", at(21, 10)),
+        item("bookmarks/link", "documents", "bookmarks", "", at(23, 14)),
+      ],
       pod,
       2,
     );
