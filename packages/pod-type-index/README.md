@@ -146,7 +146,7 @@ and pinned in `codegen/concord.json` through
 class and property comes from the Solid terms vocabulary, the Workspace vocabulary or FOAF, and the
 ontology says only which of them this package reads, and in what form.
 To change the model, change it in Concord, pull the release, then run
-`pnpm run codegen --update-lock`. Never edit `codegen/concord/` or `codegen/shapes.ttl`.
+`pnpm run codegen --update-lock`. Never edit `codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`.
 
 There is no federation sector for Type Indexes. All existing
 Solid/PIM IRIs are retained exactly. `src/generated/` contains the manifest, typed shim,

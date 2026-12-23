@@ -59,8 +59,8 @@ and pinned in `codegen/concord.json` through
 [`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
 class and property comes from schema.org, SIOC or Dublin Core, and the ontology says only which of
 them this package's files need, and in what form. To change the model, change it in Concord, pull
-the release, then run `pnpm run codegen --update-lock`. Never edit `codegen/concord/` or
-`codegen/shapes.ttl`.
+the release, then run `pnpm run codegen --update-lock`. Never edit `codegen/concord/`,
+`codegen/ontology.ttl` or `codegen/shapes.ttl`.
 
 There is no federation mail sector to narrow. The profile models every existing accessor: optional scalar strings/dates/IRIs,
 unbounded IRI sets, and integer attachment sizes. Links remain flat IRIs so sibling

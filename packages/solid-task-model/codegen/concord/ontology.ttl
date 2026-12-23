@@ -3,7 +3,9 @@
 @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix sdo: <http://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix tasks: <https://jeswr.org/ns/profiles/tasks#> .
 @prefix vann: <http://purl.org/vocab/vann/> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
@@ -12,15 +14,18 @@
 #################################################################
 
 <https://jeswr.org/ns/profiles/tasks> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/profiles/tasks/0.1.0> ;
-    owl:versionInfo "0.1.0" ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/tasks/1.0.0> ;
+    owl:versionInfo "1.0.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/tasks/0.1.0> ;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/tasks/0.1.0> ;
     dcterms:title "Shared tasks"@en ;
-    dcterms:description "Tasks and issues kept in Solid pods and shared between apps, with who asked for them, who is doing them, when they are due and how they relate to each other. The terms come from the Workflow vocabulary, Dublin Core, schema.org and PROV. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data. Whether a task is open or closed is given by its type, which the package that uses this profile checks."@en ;
+    dcterms:description "Tasks and issues kept in Solid pods and shared between apps, with who asked for them, who is doing them, when they are due and how they relate to each other. The terms come from the Workflow vocabulary, Dublin Core, schema.org and PROV. This says which of them a file that follows this profile has, and in what form. Whether a task is open or closed is given by its type, which the package that uses this profile checks."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Shared tasks. Version 0.1.0. https://jeswr.org/ns/profiles/tasks" ;
+    dcterms:bibliographicCitation "Shared tasks. Version 1.0.0. https://jeswr.org/ns/profiles/tasks" ;
     dcterms:issued "2026-12-23"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
     dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:type <http://www.w3.org/ns/dx/prof/Profile> ;
     vann:preferredNamespacePrefix "tasks" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/tasks#"^^xsd:anyURI .
 
@@ -29,8 +34,13 @@
 #################################################################
 
 <http://www.w3.org/2005/01/wf/flow#Task> a owl:Class ;
-    rdfs:label "Task"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
+    rdfs:label "Task"@en .
+
+tasks:Task-rules a owl:Class ;
+    rdfs:label "Task in this profile"@en ;
+    rdfs:comment "Any Task as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <http://www.w3.org/2005/01/wf/flow#Task> ,
+        [ a owl:Restriction ;
             owl:onProperty dcterms:created ;
             owl:allValuesFrom xsd:dateTime ] ,
         [ a owl:Restriction ;
@@ -125,7 +135,9 @@
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty prov:wasDerivedFrom ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/tasks> ;
+    sh:targetClass <http://www.w3.org/2005/01/wf/flow#Task> .
 
 #################################################################
 ### Object properties
@@ -196,8 +208,12 @@ dcterms:issued a owl:AnnotationProperty .
 
 dcterms:license a owl:AnnotationProperty .
 
+dcterms:type a owl:AnnotationProperty .
+
 vann:preferredNamespacePrefix a owl:AnnotationProperty .
 
 vann:preferredNamespaceUri a owl:AnnotationProperty .
 
 skos:definition a owl:AnnotationProperty .
+
+sh:targetClass a owl:AnnotationProperty .

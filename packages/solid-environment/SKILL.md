@@ -17,7 +17,7 @@ Generate every RDF accessor using `@jeswr/federation-codegen`; never edit
 `src/generated/`. The model is the Concord release pinned in `codegen/concord.json`, which keeps every
 rule of the five sector shapes; a test compares the two, so change both together.
 Change the model in Concord and pull the release with `pnpm run concord pull <release>`; never edit
-`codegen/concord/` or `codegen/shapes.ttl`.
+`codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`.
 Read [the generator skill](../federation-codegen/SKILL.md) before changing inputs;
 run the codegen script with `--update-lock` after reviewing the input change.
 The drift test must compare all regenerated artifacts byte-for-byte.

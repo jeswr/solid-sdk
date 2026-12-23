@@ -1,0 +1,63 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/tasks 1.0.0, without its rule classes. Do not edit.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+<https://jeswr.org/ns/profiles/tasks> a owl:Ontology;
+    owl:versionIRI <https://jeswr.org/ns/profiles/tasks/1.0.0>;
+    owl:versionInfo "1.0.0";
+    owl:priorVersion <https://jeswr.org/ns/profiles/tasks/0.1.0>;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/tasks/0.1.0>;
+    <http://purl.org/dc/terms/title> "Shared tasks"@en;
+    <http://purl.org/dc/terms/description> "Tasks and issues kept in Solid pods and shared between apps, with who asked for them, who is doing them, when they are due and how they relate to each other. The terms come from the Workflow vocabulary, Dublin Core, schema.org and PROV. This says which of them a file that follows this profile has, and in what form. Whether a task is open or closed is given by its type, which the package that uses this profile checks."@en;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/bibliographicCitation> "Shared tasks. Version 1.0.0. https://jeswr.org/ns/profiles/tasks";
+    <http://purl.org/dc/terms/issued> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/license> <https://creativecommons.org/licenses/by/4.0/>;
+    <http://purl.org/dc/terms/modified> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/type> <http://www.w3.org/ns/dx/prof/Profile>;
+    <http://purl.org/vocab/vann/preferredNamespacePrefix> "tasks";
+    <http://purl.org/vocab/vann/preferredNamespaceUri> "https://jeswr.org/ns/profiles/tasks#"^^<http://www.w3.org/2001/XMLSchema#anyURI>.
+<http://purl.org/dc/terms/title> a owl:DatatypeProperty;
+    rdfs:label "title"@en.
+<http://purl.org/dc/terms/description> a owl:DatatypeProperty;
+    rdfs:label "description (Dublin Core)"@en.
+<http://purl.org/dc/terms/created> a owl:DatatypeProperty;
+    rdfs:label "created"@en.
+<http://purl.org/dc/terms/bibliographicCitation> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/issued> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/license> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/modified> a owl:DatatypeProperty;
+    rdfs:label "modified"@en.
+<http://purl.org/dc/terms/type> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespacePrefix> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespaceUri> a owl:AnnotationProperty.
+<http://www.w3.org/2005/01/wf/flow#Task> a owl:Class;
+    rdfs:label "Task"@en.
+<http://www.w3.org/2005/01/wf/flow#dateDue> a owl:DatatypeProperty;
+    rdfs:label "date due"@en.
+<http://www.w3.org/ns/prov#endedAtTime> a owl:DatatypeProperty;
+    rdfs:label "ended at time"@en.
+<http://schema.org/position> a owl:DatatypeProperty;
+    rdfs:label "position"@en.
+<http://schema.org/priority> a owl:DatatypeProperty;
+    rdfs:label "priority"@en.
+<http://www.w3.org/2005/01/wf/flow#description> a owl:DatatypeProperty;
+    rdfs:label "description"@en.
+<http://purl.org/dc/terms/creator> a owl:ObjectProperty;
+    rdfs:label "creator"@en.
+<http://purl.org/dc/terms/isPartOf> a owl:ObjectProperty;
+    rdfs:label "is part of"@en.
+<http://purl.org/dc/terms/isReplacedBy> a owl:ObjectProperty;
+    rdfs:label "is replaced by"@en.
+<http://purl.org/dc/terms/relation> a owl:ObjectProperty;
+    rdfs:label "relation"@en.
+<http://purl.org/dc/terms/requires> a owl:ObjectProperty;
+    rdfs:label "requires"@en.
+<http://www.w3.org/2005/01/wf/flow#assignee> a owl:ObjectProperty;
+    rdfs:label "assignee"@en.
+<http://www.w3.org/2005/01/wf/flow#tracker> a owl:ObjectProperty;
+    rdfs:label "tracker"@en.
+<http://www.w3.org/ns/prov#wasDerivedFrom> a owl:ObjectProperty;
+    rdfs:label "was derived from"@en.
+<http://www.w3.org/ns/shacl#targetClass> a owl:AnnotationProperty.
+<http://www.w3.org/2004/02/skos/core#definition> a owl:AnnotationProperty.

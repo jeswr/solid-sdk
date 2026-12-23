@@ -3,6 +3,7 @@
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix vann: <http://purl.org/vocab/vann/> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
@@ -12,15 +13,18 @@
 #################################################################
 
 <https://jeswr.org/ns/profiles/health> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/profiles/health/0.1.0> ;
-    owl:versionInfo "0.1.0" ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/health/1.0.0> ;
+    owl:versionInfo "1.0.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/health/0.1.0> ;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/health/0.1.0> ;
     dcterms:title "Health readings"@en ;
-    dcterms:description "Health readings a person brings into their Solid pod from a device or an app, such as heart rate, steps and sleep: what was measured, the value and its unit, when, and who it is about. The terms come from the Solid Health vocabulary and its core, OWL-Time, the QUDT units vocabulary, schema.org, Dublin Core and RDF Schema. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data. The package that uses it also asks for a time zone and checks that the person is described in the same file."@en ;
+    dcterms:description "Health readings a person brings into their Solid pod from a device or an app, such as heart rate, steps and sleep: what was measured, the value and its unit, when, and who it is about. The terms come from the Solid Health vocabulary and its core, OWL-Time, the QUDT units vocabulary, schema.org, Dublin Core and RDF Schema. This says which of them a file that follows this profile has, and in what form. The package that uses it also asks for a time zone and checks that the person is described in the same file."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Health readings. Version 0.1.0. https://jeswr.org/ns/profiles/health" ;
+    dcterms:bibliographicCitation "Health readings. Version 1.0.0. https://jeswr.org/ns/profiles/health" ;
     dcterms:issued "2026-12-23"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
     dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:type <http://www.w3.org/ns/dx/prof/Profile> ;
     vann:preferredNamespacePrefix "health" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/health#"^^xsd:anyURI .
 
@@ -34,13 +38,7 @@ skos:ConceptScheme a owl:Class .
 
 <http://www.w3.org/2006/time#Instant> a owl:Class ;
     rdfs:label "Moment"@en ;
-    rdfs:subClassOf <http://www.w3.org/2006/time#TemporalEntity> ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2006/time#inXSDDateTimeStamp> ;
-            owl:allValuesFrom xsd:dateTime ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2006/time#inXSDDateTimeStamp> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:subClassOf <http://www.w3.org/2006/time#TemporalEntity> .
 
 <http://www.w3.org/2006/time#TemporalEntity> a owl:Class ;
     rdfs:label "Moment or period"@en .
@@ -48,9 +46,11 @@ skos:ConceptScheme a owl:Class .
 <https://jeswr.org/ns/core#Person> a owl:Class ;
     rdfs:label "Person"@en .
 
-<https://jeswr.org/ns/sectors/health#CodeableConcept> a owl:Class ;
-    rdfs:label "Coded concept"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
+health:CodeableConcept-rules a owl:Class ;
+    rdfs:label "CodeableConcept in this profile"@en ;
+    rdfs:comment "Any CodeableConcept as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#CodeableConcept> ,
+        [ a owl:Restriction ;
             owl:onProperty <https://jeswr.org/ns/core#inScheme> ;
             owl:allValuesFrom [ a owl:Class ;
                     owl:intersectionOf (
@@ -73,21 +73,41 @@ skos:ConceptScheme a owl:Class .
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty <https://jeswr.org/ns/core#inScheme> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#CodeableConcept> .
 
-<https://jeswr.org/ns/sectors/health#HeartRateObservation> a owl:Class ;
-    rdfs:label "Heart rate observation"@en ;
-    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#VitalSign> ,
+health:HeartRateObservation-rules a owl:Class ;
+    rdfs:label "HeartRateObservation in this profile"@en ;
+    rdfs:comment "Any HeartRateObservation as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#HeartRateObservation> ,
         [ a owl:Restriction ;
             owl:onProperty <https://jeswr.org/ns/sectors/health#hasUnit> ;
             owl:hasValue <http://qudt.org/vocab/unit/BEAT-PER-MIN> ] ,
         [ a owl:Restriction ;
             owl:onProperty <https://jeswr.org/ns/sectors/health#hasUnit> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#HeartRateObservation> .
 
-<https://jeswr.org/ns/sectors/health#Observation> a owl:Class ;
-    rdfs:label "Observation"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
+health:Instant-rules a owl:Class ;
+    rdfs:label "Instant in this profile"@en ;
+    rdfs:comment "Any Instant as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <http://www.w3.org/2006/time#Instant> ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2006/time#inXSDDateTimeStamp> ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2006/time#inXSDDateTimeStamp> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    sh:targetClass <http://www.w3.org/2006/time#Instant> .
+
+health:Observation-rules a owl:Class ;
+    rdfs:label "Observation in this profile"@en ;
+    rdfs:comment "Any Observation as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation> ,
+        [ a owl:Restriction ;
             owl:onProperty <https://jeswr.org/ns/sectors/health#hasUnit> ;
             owl:allValuesFrom [ a owl:Class ;
                     owl:intersectionOf (
@@ -146,27 +166,53 @@ skos:ConceptScheme a owl:Class .
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty schema:name ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#Observation> .
 
-<https://jeswr.org/ns/sectors/health#SleepObservation> a owl:Class ;
-    rdfs:label "Sleep observation"@en ;
-    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation> ,
+health:SleepObservation-rules a owl:Class ;
+    rdfs:label "SleepObservation in this profile"@en ;
+    rdfs:comment "Any SleepObservation as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#SleepObservation> ,
         [ a owl:Restriction ;
             owl:onProperty <https://jeswr.org/ns/sectors/health#hasUnit> ;
             owl:hasValue <http://qudt.org/vocab/unit/SEC> ] ,
         [ a owl:Restriction ;
             owl:onProperty <https://jeswr.org/ns/sectors/health#hasUnit> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#SleepObservation> .
 
-<https://jeswr.org/ns/sectors/health#StepCountObservation> a owl:Class ;
-    rdfs:label "Step count observation"@en ;
-    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation> ,
+health:StepCountObservation-rules a owl:Class ;
+    rdfs:label "StepCountObservation in this profile"@en ;
+    rdfs:comment "Any StepCountObservation as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#StepCountObservation> ,
         [ a owl:Restriction ;
             owl:onProperty <https://jeswr.org/ns/sectors/health#hasUnit> ;
             owl:hasValue <http://qudt.org/vocab/unit/NUM> ] ,
         [ a owl:Restriction ;
             owl:onProperty <https://jeswr.org/ns/sectors/health#hasUnit> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#StepCountObservation> .
+
+<https://jeswr.org/ns/sectors/health#CodeableConcept> a owl:Class ;
+    rdfs:label "Coded concept"@en .
+
+<https://jeswr.org/ns/sectors/health#HeartRateObservation> a owl:Class ;
+    rdfs:label "Heart rate observation"@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#VitalSign> .
+
+<https://jeswr.org/ns/sectors/health#Observation> a owl:Class ;
+    rdfs:label "Observation"@en .
+
+<https://jeswr.org/ns/sectors/health#SleepObservation> a owl:Class ;
+    rdfs:label "Sleep observation"@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation> .
+
+<https://jeswr.org/ns/sectors/health#StepCountObservation> a owl:Class ;
+    rdfs:label "Step count observation"@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation> .
 
 <https://jeswr.org/ns/sectors/health#VitalSign> a owl:Class ;
     rdfs:label "Vital sign"@en ;
@@ -246,6 +292,8 @@ dcterms:provenance a owl:AnnotationProperty .
 
 dcterms:title a owl:AnnotationProperty .
 
+dcterms:type a owl:AnnotationProperty .
+
 vann:preferredNamespacePrefix a owl:AnnotationProperty .
 
 vann:preferredNamespaceUri a owl:AnnotationProperty .
@@ -253,6 +301,8 @@ vann:preferredNamespaceUri a owl:AnnotationProperty .
 skos:definition a owl:AnnotationProperty .
 
 skos:prefLabel a owl:AnnotationProperty .
+
+sh:targetClass a owl:AnnotationProperty .
 
 #################################################################
 ### Datatypes
