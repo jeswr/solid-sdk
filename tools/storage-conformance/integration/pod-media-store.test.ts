@@ -330,13 +330,15 @@ function informed(client: typeof storage): typeof storage {
 }
 
 const ownerOnlyVia = (view: typeof storage) =>
-  exposureFromOwnerOnly((url) => checkOwnerOnly({ storage: view, url, ownerWebId: running.webId }));
+  exposureFromOwnerOnly((url, _signal, question) =>
+    checkOwnerOnly({ storage: view, url, ownerWebId: running.webId, ...question }),
+  );
 
 const openStore = (extra: Partial<MediaStoreOptions<Model, Input>> = {}) =>
   openMediaStore<Model, Input>({
     storage,
     features,
-    typeIndex: typeIndexFor(),
+    typeIndex: extra.typeIndex ?? typeIndexFor(),
     classes: [CLASS],
     defaultContainerName: "media",
     parse,
@@ -345,6 +347,97 @@ const openStore = (extra: Partial<MediaStoreOptions<Model, Input>> = {}) =>
     maxBytes: 64 * MiB,
     ...extra,
   });
+
+describe("pod-media-store on a pod as the server makes it", () => {
+  // CSS 7.2.0's own root ACL for a new pod: anyone may list the root, and only the owner's access
+  // is passed on. `cssTarget` replaces it with an owner-only one, so put the shipped rules back.
+  const shipped = (extra = "") => `@prefix acl: <http://www.w3.org/ns/auth/acl#>.
+@prefix foaf: <http://xmlns.com/foaf/0.1/>.
+<#public> a acl:Authorization; acl:agentClass foaf:Agent; acl:accessTo <./>; acl:mode acl:Read.
+<#owner> a acl:Authorization; acl:agent <profile/card#me>; acl:accessTo <./>; acl:default <./>;
+  acl:mode acl:Read, acl:Write, acl:Control. ${extra}`;
+  const status = async (url: string) => {
+    const response = await fetch(url);
+    await response.body?.cancel();
+    return response.status;
+  };
+  let target: RunningTarget;
+
+  beforeAll(async () => {
+    target = await cssTarget.start();
+  }, 180_000);
+  afterAll(() => target?.stop(), 60_000);
+
+  const open = async (rules: string) => {
+    const written = await target.fetch(`${target.root}.acl`, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: rules,
+    });
+    assert(written.ok, `root ACL: ${written.status}`);
+    expect(await status(target.root)).toBe(200);
+    const client = await createPodClient({ fetch: target.fetch, storage: target.root });
+    return ok(
+      await openStore({
+        ...client,
+        typeIndex: createTypeIndex({ ...client, profile: target.webId, fetch: target.fetch }),
+        exposure: exposureFromOwnerOnly((url, signal, question) =>
+          checkOwnerOnly({
+            storage: client.storage,
+            url,
+            ownerWebId: target.webId,
+            signal,
+            ...question,
+          }),
+        ),
+      }),
+    );
+  };
+
+  it.each([
+    [
+      "Read is passed on",
+      "<#d> a acl:Authorization; acl:agentClass foaf:Agent; acl:default <./>; acl:mode acl:Read.",
+    ],
+    [
+      "Control of the root is open to anyone",
+      "<#c> a acl:Authorization; acl:agentClass foaf:Agent; acl:accessTo <./>; acl:mode acl:Control.",
+    ],
+  ])("creates nothing when %s", async (_name, extra) => {
+    const listed = await open(shipped(extra));
+    expect(ok(await listed.ensureLibrary())).toMatchObject({ url: null, exposure: "exposed" });
+    const missing = await target.fetch(`${target.root}media/`, { method: "HEAD" });
+    expect(missing.status).toBe(404);
+  });
+
+  it("creates the library, registers it privately and keeps the file from strangers", async () => {
+    const listed = await open(shipped());
+    const library = ok(await listed.ensureLibrary());
+    expect(library).toMatchObject({ created: true, exposure: "private" });
+    const saved = ok(
+      await listed.put({
+        bytes: pngBytes(4242),
+        contentType: "image/png",
+        extension: ".png",
+        createdAt: AT,
+        description: { name: "private" },
+      }),
+    );
+    for (const url of [
+      library.url as string,
+      saved.binaryUrl,
+      saved.descriptionUrl,
+      `${target.root}settings/prefs.ttl`,
+      `${target.root}settings/privateTypeIndex.ttl`,
+    ])
+      expect([url, await status(url)]).toEqual([url, 401]);
+    // Another session finds it through the private index.
+    expect(ok(await (await open(shipped())).ensureLibrary())).toMatchObject({
+      url: library.url,
+      created: false,
+    });
+  });
+});
 
 describe("pod-media-store against a real Community Solid Server", () => {
   beforeAll(async () => {

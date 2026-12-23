@@ -443,40 +443,68 @@ describe("Solid discovery and bootstrap adversarial cases", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["Write and Control on the document", { write: true, control: true }, undefined, true],
-    ["a server that sends no WAC-Allow", null, undefined, true],
-    ["a document without Control", { write: true, control: false }, undefined, false],
-    ["an unreadable document", null, fail("forbidden", 403), false],
-    ["a missing document", null, fail("not-found", 404), false],
-  ] as const)("on a root answered as anonymous, asks the root's access document: %s", async (_name, allow, failure, creates) => {
-    const { index, storage } = await setup();
-    const original = storage.head;
-    vi.spyOn(storage, "head").mockImplementation(async (url, opts) => {
-      if (url === `${ROOT}.acl`) {
-        if (failure) throw failure;
-        return { ...(await original(ROOT, opts)), url, allow: allow as never };
-      }
-      if (url !== ROOT) return original(url, opts);
-      const links = new Map([["acl", [{ target: `${ROOT}.acl`, params: {} }]]]);
-      return { ...(await original(url, opts)), allow: null, links };
-    });
-    const registered = index.register(CLASS, LOCATION);
-    if (!creates) return expect(registered).rejects.toMatchObject({ code: "forbidden" });
-    await registered;
-    expect(await index.find(CLASS)).toEqual([LOCATION.container]);
-  });
+  describe("a root whose HEAD does not show the session's own access", () => {
+    const Owner = { read: true, append: true, write: true, control: true };
+    const Listed = { ...Owner, append: false, write: false, control: false };
+    /** `access` answers the root's access document; `root` and `settings` are their own `allow`. */
+    async function listed(
+      access: unknown,
+      {
+        root = null,
+        settings = Owner,
+        document = `${ROOT}.acl`,
+      }: { root?: unknown; settings?: unknown; document?: string } = {},
+    ) {
+      const made = await setup();
+      const original = made.storage.head;
+      vi.spyOn(made.storage, "head").mockImplementation(async (url, opts) => {
+        if (url === document) {
+          if (access instanceof Error) throw access;
+          return { ...(await original(ROOT, opts)), url, allow: access as never };
+        }
+        const head = await original(url, opts);
+        if (url === `${ROOT}settings/`) return { ...head, allow: settings as never };
+        if (url !== ROOT) return head;
+        const links = new Map([["acl", [{ target: document, params: {} }]]]);
+        return { ...head, allow: root as never, links };
+      });
+      return { ...made, create: vi.spyOn(made.storage, "create") };
+    }
 
-  it("does not read a failing server as a refusal", async () => {
-    const { index, storage } = await setup();
-    const original = storage.head;
-    vi.spyOn(storage, "head").mockImplementation(async (url, opts) => {
-      if (url === `${ROOT}.acl`) throw fail("unavailable" as never, 503);
-      if (url !== ROOT) return original(url, opts);
-      const links = new Map([["acl", [{ target: `${ROOT}.acl`, params: {} }]]]);
-      return { ...(await original(url, opts)), allow: null, links };
+    it("bootstraps when the root's access document shows Write and Control", async () => {
+      const { index } = await listed(Owner);
+      await index.register(CLASS, LOCATION);
+      expect(await index.find(CLASS)).toEqual([LOCATION.container]);
     });
-    await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ status: 503 });
+
+    it.each([
+      ["shows no Control", { ...Owner, control: false }, {}],
+      ["reports no access", null, {}],
+      ["is unreadable", fail("forbidden", 403), {}],
+      ["is missing", fail("not-found", 404), {}],
+      ["is outside the storage", Owner, { document: "https://other.example/.acl" }],
+      ["would contradict the root's own answer", Owner, { root: Listed }],
+    ])("creates nothing when that document %s", async (_name, access, more) => {
+      const { index, create } = await listed(access, more);
+      await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ code: "forbidden" });
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it("does not read a failing server as a refusal", async () => {
+      const { index } = await listed(fail("unavailable" as never, 503));
+      await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ status: 503 });
+    });
+
+    it("creates no private document where the root passes its public access on", async () => {
+      const { index, storage, create } = await listed(Owner, { settings: null });
+      await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ code: "forbidden" });
+      expect(create.mock.calls.map(([parent]) => parent)).toEqual([ROOT]);
+      await expect(storage.head(`${ROOT}settings/prefs.ttl`)).rejects.toMatchObject({
+        status: 404,
+      });
+      await index.register(CLASS, LOCATION, { index: "public" });
+      expect(await index.find(CLASS)).toEqual([LOCATION.container]);
+    });
   });
 
   it.each([

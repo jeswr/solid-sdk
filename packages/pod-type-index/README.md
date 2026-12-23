@@ -94,8 +94,10 @@ declare `solid:TypeIndex` on the document URL before registration or unregistrat
 type identity returns `StorageError('conflict')`. The mutation path rejects auxiliary URLs,
 including ACL/ACR/metadata suffixes and targets advertised in inspected Link headers, with
 `StorageError('invalid-response')`. This applies to profile, preferences, and index documents.
-Discovery retains support for legacy untyped indexes. Bootstrap requires reported root Write and Control access; when a publicly listed root answers as if to an
-anonymous reader (no `allow`), being able to read the root's own access document settles it instead.
+Discovery retains support for legacy untyped indexes. Bootstrap requires reported root Write and Control access; when the root reports no
+`allow` (a publicly listed one, to a session that signs only after a 401), the root's own access document may report
+them instead. A private document is then created only in a folder that does report them, which shows that anonymous
+readers are refused there; otherwise registration fails with `forbidden` and may leave an empty `settings/`.
 Only a confirmed 404 permits creation. `storage.create` uses a decoded `name` when it reproduces
 the target URL and `exactUrl` when encoding the name would change a link. Both use a Solid PUT
 with `If-None-Match: *`. Edits require a strong observed ETag and `writeRdf` with `ifMatch`;

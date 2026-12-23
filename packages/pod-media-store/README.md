@@ -365,8 +365,9 @@ before writing into the library and before writing into a shard (`put`, `attachT
 `private`. `exposed` refuses with `exposed` / `library-exposed`. Anything else (`unknown`, a probe that throws,
 any other value, or no `exposure` option at all) refuses with `exposed` / `exposure-unknown`, unless the one
 exception below applies. A `private` answer is cached per container for `exposureTtlMs` (default 60 s); an
-inconclusive answer is never cached. `checkExposure()` runs the probe on demand (on the library, or the storage
-root before it exists; a failed probe reads as `unknown`). `exposureFromOwnerOnly` returns `unknown` only for a
+inconclusive answer is never cached. `checkExposure()` runs the probe on demand (on the library or, before one
+is known, for what a container made in the storage root would inherit; a failed probe reads as `unknown`). An
+existing unregistered folder can have rules of its own, so after `ensureLibrary` show the `exposure` it returned. `exposureFromOwnerOnly` returns `unknown` only for a
 check that completed and could not tell; a check that throws or rejects is rethrown, which the store treats
 as a failed probe that `allowUnknownExposureFor` can never lift. The package never writes `.acl` or `.acr`. On LWS the
 adapter answers `unknown`, so LWS needs `allowUnknownExposureFor` or a probe of the caller's own.
