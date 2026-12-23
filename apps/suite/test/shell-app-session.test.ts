@@ -168,6 +168,8 @@ it("blocks old handles when a session provider unmounts during sign-out", async 
   const value = accounts();
   const mounted = await mount(tree(value));
   const pod = session();
+  // Sign-out retires the account in live state before any provider unmounts.
+  value.isActiveAccount = () => false;
   await mounted.unmount();
   await expect(pod.fetch(alice.storageUrl)).rejects.toThrow("Sign in to continue");
   expect(value.fetch).not.toHaveBeenCalled();

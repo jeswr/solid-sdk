@@ -18,7 +18,7 @@ export function CalendarSettings() {
   const [secondZone, setSecondZone] = useSecondZone(session.webId);
   return (
     <section className="cal-settings" aria-labelledby="cal-settings-title">
-      <h2 id="cal-settings-title">Calendar settings</h2>
+      <h1 id="cal-settings-title">Calendar settings</h1>
       <label className="cal-week-preference">
         Open Calendar in
         <select

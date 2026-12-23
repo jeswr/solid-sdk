@@ -53,14 +53,8 @@ function Workspace() {
   return (
     <AppFrame
       app="publish"
-      context={<span>Publish · {site?.data.name ?? "Your sites"}</span>}
       sidebar={
         <div className="pub-sidebar">
-          <div className="pub-brand">
-            <PenLine size={23} aria-hidden="true" />
-            <strong>Publish</strong>
-          </div>
-          <p className="pub-muted">A little corner of the web.</p>
           <nav aria-label="Publish navigation">
             <Button variant={!site ? "secondary" : "ghost"} onClick={() => choose()}>
               All sites

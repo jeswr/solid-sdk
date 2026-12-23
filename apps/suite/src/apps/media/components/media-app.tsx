@@ -126,11 +126,6 @@ function Tracker({ session }: { session: PodSession }) {
       app="media"
       sidebar={
         <div className="media-sidebar">
-          <strong className="media-brand">
-            <Clapperboard size={22} aria-hidden="true" />
-            Media
-          </strong>
-          <p className="media-muted">Your shelves</p>
           <nav aria-label="Media shelves">
             {shelves.map(({ kind, label, icon: Icon }) => (
               <Button
@@ -162,8 +157,6 @@ function Tracker({ session }: { session: PodSession }) {
             Your year
           </Button>
           <p className="media-sidebar-foot media-muted">
-            Watch. Read. Play.
-            <br />A little record of what stayed with you.
             {session.mode === "demo" && (
               <>
                 <br />

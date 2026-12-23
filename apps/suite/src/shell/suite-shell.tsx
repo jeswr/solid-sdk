@@ -4,9 +4,11 @@
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
 import {
+  AppIcon,
   AppRail,
   type AppSlug,
   BottomTabBar,
+  NavigationLinkProvider,
   type RailPreferences,
   type RailPreferencesBinding,
   RailPreferencesProvider,
@@ -19,7 +21,6 @@ import {
   type ShellPreferences,
 } from "@jeswr/suite-ui/shell";
 import { OfflinePill } from "@jeswr/suite-ui/sync";
-import { useRouter } from "next/navigation";
 import { type ReactNode, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { followsDrawerLink } from "@/components/interim-shell/suite-frame";
 import { useRoutePathname } from "@/lib/route-params";
@@ -38,6 +39,7 @@ import { useShellSearchSource } from "./search/search-context";
 import { useAccounts } from "./session/accounts-provider";
 import { SessionGuard } from "./session/session-guard";
 import { useOptionalPreferences } from "./settings/preferences";
+import { ShellLink, useShellNavigate } from "./shell-link";
 import { GlobalShortcuts } from "./shortcuts/global-shortcuts";
 import { ShortcutsProvider, useShortcutSettings } from "./shortcuts/provider";
 import { useRecentTitle } from "./sync/offline-provider";
@@ -50,6 +52,12 @@ export interface SuiteShellProps {
   pageTitle: string;
   sidebar?: ShellFrameProps["sidebar"];
   context?: ReactNode;
+  /** The context replaces the app name (an editor's title field). */
+  contextOnly?: boolean;
+  /** Who renders the page's h1; see ShellFrame. */
+  heading?: ShellFrameProps["heading"];
+  /** Let the page lay out its own edges. */
+  flush?: boolean;
   actions?: ReactNode;
   details?: ShellFrameProps["details"];
   /** App-specific search UI and routing, when supplied by an existing app. */
@@ -110,6 +118,9 @@ function Frame({
   pageTitle,
   sidebar,
   context,
+  contextOnly = false,
+  heading = "frame",
+  flush = false,
   actions,
   details,
   search,
@@ -119,7 +130,7 @@ function Frame({
   const t = useT();
   // The registry compares slash-free routes; the native export adds a trailing slash.
   const pathname = useRoutePathname();
-  const router = useRouter();
+  const navigate = useShellNavigate();
   const shellSource = useShellSearchSource();
   const sync = useSyncSnapshot();
   const [syncOpen, setSyncOpen] = useState(false);
@@ -133,7 +144,7 @@ function Frame({
     ? `${pageTitle === app.name ? app.name : `${pageTitle} · ${app.name}`} · Solid Suite`
     : undefined;
   useEffect(() => {
-    if (title) setDocumentTitle(title);
+    if (title) setDocumentTitle(title, document, "shell");
   }, [title]);
   useRecentTitle(title);
   const [preferences, setPreferences] = useState<ShellPreferences>(defaultShellPreferences);
@@ -205,74 +216,85 @@ function Frame({
       ...item,
       name: t(`apps.${item.slug}`),
     })),
-    (href) => router.push(href),
+    (href) => navigate(href),
   );
   return (
-    <RailPreferencesProvider value={railBinding}>
-      <ShellFrame
-        skipLink={false}
-        characterShortcuts={characterKeys}
-        pageTitle={pageTitle}
-        preferences={desktop ? preferences : { ...preferences, sidebarOpen: drawerOpen }}
-        onPreferencesChange={updateShell}
-        rail={
-          <AppRail
-            currentApp={slug}
-            apps={apps}
-            showBacklog={env.NEXT_PUBLIC_SHOW_BACKLOG_APPS}
-            account={account}
-            notifications={<NotificationsBell onOpenSync={() => setSyncOpen(true)} />}
-          />
-        }
-        tabBar={
-          <BottomTabBar
-            currentApp={slug}
-            apps={apps}
-            showBacklog={env.NEXT_PUBLIC_SHOW_BACKLOG_APPS}
-          />
-        }
-        sidebar={
-          sidebar === undefined
-            ? {
-                label: t("shell.sections", { name: app.name }),
-                sections: app.sidebar?.({ pathname }) ?? [],
-              }
-            : sidebar
-        }
-        {...(details ? { details } : {})}
-        topBar={{
-          appName: app.name,
-          context,
-          actions: (
-            <>
-              {actions}
-              <a className="suite-feedback-link" href="/feedback">
-                {t("shell.feedback")}
-              </a>
-            </>
-          ),
-          account: <div className="shell-mobile-account">{account}</div>,
-          bell: <NotificationsBell mobile />,
-          offlinePill: <OfflinePill snapshot={sync} onOpen={() => setSyncOpen(true)} />,
-          search: search ?? (
-            <GlobalSearch
-              source={searchSource ?? shellSource}
-              scope={{ app: slug, label: app.name }}
-              onOpen={(result) => router.push(result.href)}
-              onSeeAll={(query, scope) =>
-                router.push(
-                  `/search?q=${encodeURIComponent(query)}${scope ? `&scope=${scope}` : ""}`,
-                )
-              }
+    <NavigationLinkProvider value={ShellLink}>
+      <RailPreferencesProvider value={railBinding}>
+        <ShellFrame
+          skipLink={false}
+          ownsTitle={false}
+          app={slug}
+          heading={heading}
+          flush={flush}
+          characterShortcuts={characterKeys}
+          pageTitle={pageTitle}
+          preferences={desktop ? preferences : { ...preferences, sidebarOpen: drawerOpen }}
+          onPreferencesChange={updateShell}
+          rail={
+            <AppRail
+              currentApp={slug}
+              apps={apps}
+              showBacklog={env.NEXT_PUBLIC_SHOW_BACKLOG_APPS}
+              account={account}
+              notifications={<NotificationsBell onOpenSync={() => setSyncOpen(true)} />}
             />
-          ),
-        }}
-      >
-        {children}
-      </ShellFrame>
-      <ShellSyncSheet open={syncOpen} onOpenChange={setSyncOpen} />
-      <WalkthroughDock />
-    </RailPreferencesProvider>
+          }
+          tabBar={
+            <BottomTabBar
+              currentApp={slug}
+              apps={apps}
+              showBacklog={env.NEXT_PUBLIC_SHOW_BACKLOG_APPS}
+            />
+          }
+          sidebar={
+            sidebar === undefined
+              ? {
+                  label: t("shell.sections", { name: app.name }),
+                  sections: app.sidebar?.({ pathname }) ?? [],
+                }
+              : sidebar && {
+                  ...sidebar,
+                  brand: (
+                    <>
+                      <AppIcon app={slug} size={32} decorative />
+                      {app.name}
+                    </>
+                  ),
+                }
+          }
+          {...(details ? { details } : {})}
+          topBar={{
+            appName: app.name,
+            context,
+            contextOnly,
+            actions,
+            account: <div className="shell-mobile-account">{account}</div>,
+            bell: <NotificationsBell mobile />,
+            offlinePill: <OfflinePill snapshot={sync} onOpen={() => setSyncOpen(true)} />,
+            search:
+              search !== undefined ? (
+                search
+              ) : (
+                <GlobalSearch
+                  source={searchSource ?? shellSource}
+                  scope={{ app: slug, label: app.name }}
+                  onOpen={(result) => navigate(result.href)}
+                  onSeeAll={(query, scope) =>
+                    navigate(
+                      `/search?q=${encodeURIComponent(query)}${scope ? `&scope=${scope}` : ""}`,
+                    )
+                  }
+                />
+              ),
+          }}
+        >
+          {children}
+        </ShellFrame>
+        <ShellSyncSheet open={syncOpen} onOpenChange={setSyncOpen} />
+        <WalkthroughDock />
+      </RailPreferencesProvider>
+    </NavigationLinkProvider>
   );
 }
 

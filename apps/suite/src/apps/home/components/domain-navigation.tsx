@@ -25,9 +25,13 @@ export function DomainNavigation({
   const router = useRouter();
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll on route changes and when counts first appear
   useEffect(() => {
-    row.current
-      ?.querySelector('[aria-current="page"]')
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // Move the row only: scrollIntoView would also scroll the page down to it on arrival.
+    const strip = row.current;
+    const tab = strip?.querySelector('[aria-current="page"]')?.getBoundingClientRect();
+    if (!strip || !tab) return;
+    const view = strip.getBoundingClientRect();
+    if (tab.left < view.left) strip.scrollLeft += tab.left - view.left;
+    else if (tab.right > view.right) strip.scrollLeft += tab.right - view.right;
   }, [active, counts.size]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {

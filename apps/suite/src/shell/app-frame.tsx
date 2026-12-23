@@ -4,13 +4,10 @@
 import { useT } from "@jeswr/suite-i18n/react";
 import { type AppSlug, LoadingSkeleton } from "@jeswr/suite-ui";
 import { type ComponentProps, lazy, type ReactNode, Suspense } from "react";
-import {
-  SearchBox,
-  SuiteFrame,
-  type SuiteFrameProps,
-} from "@/components/interim-shell/suite-frame";
+import { SuiteFrame, type SuiteFrameProps } from "@/components/interim-shell/suite-frame";
 import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
 import { loadGuard, loadShell } from "./app-frame-loaders";
+import { AppSearch } from "./search/app-search";
 import { useOptionalAccounts } from "./session/accounts-context";
 
 // The native export keeps its sign-in placeholder (mobile auth integration pending), so its
@@ -33,6 +30,10 @@ type AppFrameProps = Omit<SuiteFrameProps, "app"> & {
   detailsOpen?: boolean;
   detailsTitle?: string;
   onDetailsOpenChange?: (open: boolean) => void;
+  /** The app lays out its own edges and details heading, so the shell adds neither. */
+  flush?: boolean;
+  /** One open document: its title replaces the app name, and search makes room for its actions. */
+  editor?: boolean;
 };
 
 const Shell = lazy(async () => ({ default: (await loadShell()).SuiteShell }));
@@ -84,12 +85,15 @@ export function AppFrame({
   detailsOpen,
   detailsTitle,
   onDetailsOpenChange,
+  flush: flushProp = false,
+  editor = false,
   ...props
 }: AppFrameProps) {
   const t = useT();
   const accounts = useShellAccounts();
-  if (!accounts) return <SuiteFrame {...props} />;
+  const flush = flushProp || editor;
   const title = pageTitle ?? t(`apps.${props.app}`);
+  if (!accounts) return <SuiteFrame {...props} context={props.context ?? title} />;
   return (
     // A cold load paints a placeholder while the shell chunk arrives (#620 F14).
     <Suspense fallback={<LoadingSkeleton preset="list" label={t("common.loading")} />}>
@@ -105,14 +109,19 @@ export function AppFrame({
                 header: props.sidebar,
               }
         }
+        heading="content"
+        flush={flush}
         context={props.context}
+        contextOnly={editor}
         actions={props.actions}
-        search={props.search ? <SearchBox search={props.search} /> : undefined}
+        search={editor ? null : props.search ? <AppSearch search={props.search} /> : undefined}
         {...(props.details || detailsOpen !== undefined
           ? {
               details: {
                 title: detailsTitle ?? t("shell.details"),
                 children: detailsOpen === false ? null : props.details,
+                bare: flush,
+                ...(props.detailsReturnFocus ? { returnFocus: props.detailsReturnFocus } : {}),
                 open: detailsOpen ?? true,
                 onOpenChange:
                   onDetailsOpenChange ?? ((open: boolean) => !open && props.onDetailsClose?.()),
@@ -126,9 +135,8 @@ export function AppFrame({
   );
 }
 
-/** ShellFrame supplies the page h1; app content keeps its heading in standalone previews. */
+/** The app's own page heading. The shell prints none, so level 1 is the page's one h1. */
 export function AppHeading({ level = 1, ...props }: ComponentProps<"h1"> & { level?: 1 | 2 }) {
-  const accounts = useShellAccounts();
-  const Heading = level === 2 ? (accounts ? "h3" : "h2") : accounts ? "h2" : "h1";
+  const Heading = level === 2 ? "h2" : "h1";
   return <Heading {...props} />;
 }

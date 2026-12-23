@@ -37,7 +37,12 @@ test("walkthrough ticks survive reload and Go starts the demo with a collapsible
   ).toBeChecked();
   await page.locator("#step-docs").getByRole("link", { name: "Go", exact: true }).click();
   await expect(page).toHaveURL(/\/docs$/);
+  await page
+    .getByRole("button", { name: /^Account: / })
+    .filter({ visible: true })
+    .click();
   await expect(page.getByRole("link", { name: "Give feedback", exact: true })).toBeInViewport();
+  await page.keyboard.press("Escape");
   await expect(guide.getByRole("heading")).toHaveText("Try now: Docs");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

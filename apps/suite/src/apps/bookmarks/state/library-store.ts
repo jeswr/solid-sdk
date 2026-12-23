@@ -52,7 +52,7 @@ export function createLibraryStore(
 ) {
   const confirmed = new Map<string, StoredBookmark>();
   const pending: Change[] = [];
-  const deleteTimers = new Set<ReturnType<typeof setTimeout>>();
+  const deleteTimers = new Map<ReturnType<typeof setTimeout>, () => void>();
   const remainingImports = new Map<string, BookmarkItem>();
   const listeners = new Set<() => void>();
   let snapshot: LibrarySnapshot = {
@@ -134,12 +134,11 @@ export function createLibraryStore(
     publish();
   };
   const schedule = (change: Change): Promise<void> => {
+    // Runs on after `dispose`: the session still sends briefly, and only as this account.
     const run = async () => {
-      if (disposed) return;
       let failure: unknown;
       const ids = change.kind === "add" ? change.items.map((item) => item.id) : change.ids;
       for (const [position, id] of ids.entries()) {
-        if (disposed) return;
         const record = confirmed.get(id);
         try {
           if (change.kind === "add") {
@@ -220,12 +219,13 @@ export function createLibraryStore(
       if (disposed) return () => {};
       const change: Change = { kind: "remove", ids };
       addPending(change);
-      const timer = setTimeout(() => {
+      const commit = () => {
         deleteTimers.delete(timer);
         void schedule(change);
         onCommit();
-      }, BOOKMARK_UNDO_MS);
-      deleteTimers.add(timer);
+      };
+      const timer = setTimeout(commit, BOOKMARK_UNDO_MS);
+      deleteTimers.set(timer, commit);
       return () => {
         if (!deleteTimers.delete(timer)) return;
         clearTimeout(timer);
@@ -234,10 +234,14 @@ export function createLibraryStore(
     },
     settled: () => queue,
     dispose() {
+      // Leaving Bookmarks confirms a removal still inside its undo window, and lets changes
+      // already queued finish, instead of dropping what the person asked for.
+      for (const [timer, commit] of [...deleteTimers]) {
+        clearTimeout(timer);
+        commit();
+      }
       disposed = true;
       readGeneration++;
-      for (const timer of deleteTimers) clearTimeout(timer);
-      deleteTimers.clear();
       remainingImports.clear();
       listeners.clear();
     },

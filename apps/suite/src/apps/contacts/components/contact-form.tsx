@@ -28,6 +28,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { type FieldErrors, type FieldPath, useFieldArray, useForm } from "react-hook-form";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import {
   type ContactFormValues,
   contactFormData,
@@ -172,16 +173,7 @@ function ContactDraft({
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
   }, []);
-  useEffect(() => {
-    const unload = (event: BeforeUnloadEvent) => {
-      if (dirty && !submitted.current) {
-        event.preventDefault();
-        event.returnValue = "";
-      }
-    };
-    addEventListener("beforeunload", unload);
-    return () => removeEventListener("beforeunload", unload);
-  }, [dirty]);
+  useEffect(() => warnBeforeLeaving(() => dirty && !submitted.current), [dirty]);
   const input = (
     name:
       | "name"

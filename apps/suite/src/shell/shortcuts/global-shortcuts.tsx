@@ -1,9 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useState } from "react";
+import { useShellNavigate } from "@/shell/shell-link";
 import { isShortcutLayerTarget } from "../lib/shortcuts";
 import {
   CommandPalette,
@@ -26,13 +26,13 @@ const destinations = [
   ["s", "Settings", "/settings"],
 ] as const;
 function GoToShortcut({ letter, name, href }: { letter: string; name: string; href: string }) {
-  const router = useRouter();
+  const navigate = useShellNavigate();
   useShortcut({
     id: `global.go.${letter}`,
     keys: `g ${letter}`,
     label: `Go to ${name}`,
     group: "Global",
-    run: () => router.push(href),
+    run: () => navigate(href),
   });
   return null;
 }
@@ -56,7 +56,7 @@ export function GlobalShortcuts({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const { resolvedTheme, setTheme } = useTheme();
-  const router = useRouter();
+  const navigate = useShellNavigate();
   const [helpReturn, setHelpReturn] = useState<HTMLElement | null>(null);
   const accounts = useOptionalAccounts();
   const { characterKeys } = useShortcutSettings();
@@ -137,10 +137,10 @@ export function GlobalShortcuts({
           // help sheet and its switch can always be reopened (WCAG 2.1.4).
           onOpenHelp={openHelp}
           {...(onOpenApps ? { onOpenApps } : {})}
-          createActions={createActions ?? paletteCreateActions((href) => router.push(href))}
+          createActions={createActions ?? paletteCreateActions((href) => navigate(href))}
           actions={actions}
           recent={recent ?? accountRecent}
-          onSearch={onSearch ?? ((query) => router.push(`/search?q=${encodeURIComponent(query)}`))}
+          onSearch={onSearch ?? ((query) => navigate(`/search?q=${encodeURIComponent(query)}`))}
         />
       )}
     </>

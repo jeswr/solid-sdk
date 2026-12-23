@@ -1,0 +1,252 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix wallet: <https://jeswr.org/ns/wallet#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/wallet> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/wallet/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Wallet"@en ;
+    dcterms:description "Important documents and credentials a person keeps in their Solid pod, such as passports, tickets and certificates."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Wallet. Version 0.1.0. https://jeswr.org/ns/wallet" ;
+    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-23"^^xsd:date ;
+    vann:preferredNamespacePrefix "wallet" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/wallet#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+schema:DigitalDocument a owl:Class ;
+    rdfs:label "Digital document"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty wallet:favourite ;
+            owl:allValuesFrom xsd:boolean ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:expires ;
+            owl:allValuesFrom xsd:date ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:validFrom ;
+            owl:allValuesFrom xsd:date ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty wallet:holderName ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty wallet:issuerName ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:identifier ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:keywords ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty wallet:credential ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:associatedMedia ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty wallet:itemKind ;
+            owl:allValuesFrom wallet:ItemKindValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom wallet:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty wallet:itemKind ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty wallet:credential ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty wallet:favourite ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty wallet:holderName ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty wallet:issuerName ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:associatedMedia ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:expires ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:identifier ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:validFrom ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+#################################################################
+### Object properties
+#################################################################
+
+wallet:credential a owl:ObjectProperty ;
+    rdfs:label "credential"@en ;
+    skos:definition "The original verifiable credential, kept unchanged in its own file."@en ;
+    rdfs:domain schema:DigitalDocument ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/wallet> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "wallet#1" .
+
+schema:associatedMedia a owl:ObjectProperty ;
+    rdfs:label "associated media"@en .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+dcterms:created a owl:DatatypeProperty ;
+    rdfs:label "created"@en .
+
+dcterms:modified a owl:DatatypeProperty ;
+    rdfs:label "modified"@en .
+
+wallet:favourite a owl:DatatypeProperty ;
+    rdfs:label "favourite"@en ;
+    skos:definition "Whether the person has marked the item as a favourite."@en ;
+    rdfs:domain schema:DigitalDocument ;
+    rdfs:range xsd:boolean ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/wallet> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "wallet#1" .
+
+wallet:holderName a owl:DatatypeProperty ;
+    rdfs:label "holder name"@en ;
+    skos:definition "The name of the person the document is for, as written on it. It is not a verified identity."@en ;
+    rdfs:domain schema:DigitalDocument ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/wallet> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "wallet#1" .
+
+wallet:issuerName a owl:DatatypeProperty ;
+    rdfs:label "issuer name"@en ;
+    skos:definition "The name of whoever issued the document, as written on it. It is not a verified identity."@en ;
+    rdfs:domain schema:DigitalDocument ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/wallet> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "wallet#1" .
+
+wallet:itemKind a owl:DatatypeProperty ;
+    rdfs:label "item kind"@en ;
+    skos:definition "What kind of document a wallet item is."@en ;
+    rdfs:domain schema:DigitalDocument ;
+    rdfs:range wallet:ItemKindValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/wallet> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "wallet#1" .
+
+schema:description a owl:DatatypeProperty ;
+    rdfs:label "description"@en .
+
+schema:expires a owl:DatatypeProperty ;
+    rdfs:label "expires"@en .
+
+schema:identifier a owl:DatatypeProperty ;
+    rdfs:label "identifier"@en .
+
+schema:keywords a owl:DatatypeProperty ;
+    rdfs:label "keywords"@en .
+
+schema:name a owl:DatatypeProperty ;
+    rdfs:label "name"@en .
+
+schema:validFrom a owl:DatatypeProperty ;
+    rdfs:label "valid from"@en .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+wallet:ItemKindValue a rdfs:Datatype ;
+    rdfs:label "wallet item kind"@en ;
+    skos:definition "The kinds of document a wallet can hold."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf (
+                    "passport"
+                    "identity-card"
+                    "driving-licence"
+                    "residence-permit"
+                    "insurance"
+                    "membership"
+                    "ticket"
+                    "vaccination"
+                    "certificate"
+                    "verifiable-credential"
+                    "other"
+                ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/wallet> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "wallet#1" .
+
+wallet:NonBlankText a rdfs:Datatype ;
+    rdfs:label "non-blank text"@en ;
+    skos:definition "Text with at least one visible character."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:string ;
+            owl:withRestrictions ( [ xsd:pattern "[\\s\\S]*\\S[\\s\\S]*" ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/wallet> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "wallet#1" .

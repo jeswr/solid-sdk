@@ -141,9 +141,11 @@ test("scenario 1: parses quick add, creates Home and its label before saving, th
   expect(label?.id).toBe(`${home}#label-bills`);
   expect(task?.types.has(label?.id ?? "missing")).toBe(true);
   expect(await readTasks(page)).toHaveLength(0);
-  await expect(page.locator(".ish-sidebar").locator('a[href="/tasks/inbox"]')).toContainText("0");
+  await expect(page.locator(".suite-sidebar-slot").locator('a[href="/tasks/inbox"]')).toContainText(
+    "0",
+  );
   await expect(
-    page.locator(".ish-sidebar").locator(`a[href="/tasks/p/${encodeRef(home)}"]`),
+    page.locator(".suite-sidebar-slot").locator(`a[href="/tasks/p/${encodeRef(home)}"]`),
   ).toContainText("1");
   await input.fill("Buy milk today p1");
   await input.press("Enter");

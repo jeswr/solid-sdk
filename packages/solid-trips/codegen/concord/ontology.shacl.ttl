@@ -1,0 +1,566 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sdo: <http://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix trips: <https://jeswr.org/ns/trips#> .
+@prefix tripssh: <https://jeswr.org/ns/trips/shapes#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/trips/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Trips"@en ;
+    dcterms:source <https://jeswr.org/ns/trips/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+tripssh:AirportShape a sh:NodeShape ;
+    sh:codeIdentifier "Airport" ;
+    sh:name "Airport"@en ;
+    sh:property [ sh:codeIdentifier "iataCode" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:iataCode ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:name ] ;
+    sh:targetClass sdo:Airport .
+
+tripssh:BusReservationShape a sh:NodeShape ;
+    sh:codeIdentifier "BusReservation" ;
+    sh:name "Bus reservation"@en ;
+    sh:property [ sh:codeIdentifier "dateModified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path sdo:dateModified ] ,
+        [ sh:codeIdentifier "emailMarkupTrust" ;
+            sh:datatype xsd:string ;
+            sh:in ( "verified" "unverified" ) ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/fedcon#emailMarkupTrust> ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:name ] ,
+        [ sh:codeIdentifier "provider" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:provider ] ,
+        [ sh:codeIdentifier "reservationFor" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:reservationFor ] ,
+        [ sh:codeIdentifier "reservationNumber" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:reservationNumber ] ,
+        [ sh:codeIdentifier "reservationStatus" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:reservationStatus ] ,
+        [ sh:codeIdentifier "underName" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:underName ] ,
+        [ sh:codeIdentifier "wasDerivedFrom" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasDerivedFrom ] ;
+    sh:targetClass sdo:BusReservation .
+
+tripssh:BusTripShape a sh:NodeShape ;
+    sh:codeIdentifier "BusTrip" ;
+    sh:name "Bus trip"@en ;
+    sh:property [ sh:codeIdentifier "arrivalBusStop" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:arrivalBusStop ] ,
+        [ sh:codeIdentifier "arrivalTime" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:arrivalTime ] ,
+        [ sh:codeIdentifier "busNumber" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:busNumber ] ,
+        [ sh:codeIdentifier "departureBusStop" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:departureBusStop ] ,
+        [ sh:codeIdentifier "departureTime" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:departureTime ] ;
+    sh:targetClass sdo:BusTrip .
+
+tripssh:CarShape a sh:NodeShape ;
+    sh:codeIdentifier "Car" ;
+    sh:name "Car"@en ;
+    sh:property [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:name ] ;
+    sh:targetClass sdo:Car .
+
+tripssh:EventReservationShape a sh:NodeShape ;
+    sh:codeIdentifier "EventReservation" ;
+    sh:name "Event reservation"@en ;
+    sh:property [ sh:codeIdentifier "dateModified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path sdo:dateModified ] ,
+        [ sh:codeIdentifier "emailMarkupTrust" ;
+            sh:datatype xsd:string ;
+            sh:in ( "verified" "unverified" ) ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/fedcon#emailMarkupTrust> ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:name ] ,
+        [ sh:codeIdentifier "provider" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:provider ] ,
+        [ sh:codeIdentifier "reservationFor" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:reservationFor ] ,
+        [ sh:codeIdentifier "reservationNumber" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:reservationNumber ] ,
+        [ sh:codeIdentifier "reservationStatus" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:reservationStatus ] ,
+        [ sh:codeIdentifier "underName" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:underName ] ,
+        [ sh:codeIdentifier "wasDerivedFrom" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasDerivedFrom ] ;
+    sh:targetClass sdo:EventReservation .
+
+tripssh:EventShape a sh:NodeShape ;
+    sh:codeIdentifier "Event" ;
+    sh:name "Event"@en ;
+    sh:property [ sh:codeIdentifier "location" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:location ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:name ] ,
+        [ sh:codeIdentifier "startDate" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:startDate ] ;
+    sh:targetClass sdo:Event .
+
+tripssh:FlightReservationShape a sh:NodeShape ;
+    sh:codeIdentifier "FlightReservation" ;
+    sh:name "Flight reservation"@en ;
+    sh:property [ sh:codeIdentifier "dateModified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path sdo:dateModified ] ,
+        [ sh:codeIdentifier "emailMarkupTrust" ;
+            sh:datatype xsd:string ;
+            sh:in ( "verified" "unverified" ) ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/fedcon#emailMarkupTrust> ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:name ] ,
+        [ sh:codeIdentifier "provider" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:provider ] ,
+        [ sh:codeIdentifier "reservationFor" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:reservationFor ] ,
+        [ sh:codeIdentifier "reservationNumber" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:reservationNumber ] ,
+        [ sh:codeIdentifier "reservationStatus" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:reservationStatus ] ,
+        [ sh:codeIdentifier "underName" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:underName ] ,
+        [ sh:codeIdentifier "wasDerivedFrom" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasDerivedFrom ] ;
+    sh:targetClass sdo:FlightReservation .
+
+tripssh:FlightShape a sh:NodeShape ;
+    sh:codeIdentifier "Flight" ;
+    sh:name "Flight"@en ;
+    sh:property [ sh:codeIdentifier "arrivalAirport" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:arrivalAirport ] ,
+        [ sh:codeIdentifier "arrivalTime" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:arrivalTime ] ,
+        [ sh:codeIdentifier "departureAirport" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:departureAirport ] ,
+        [ sh:codeIdentifier "departureTime" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:departureTime ] ,
+        [ sh:codeIdentifier "flightNumber" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:flightNumber ] ;
+    sh:targetClass sdo:Flight .
+
+tripssh:FoodEstablishmentReservationShape a sh:NodeShape ;
+    sh:codeIdentifier "FoodEstablishmentReservation" ;
+    sh:name "Food establishment reservation"@en ;
+    sh:property [ sh:codeIdentifier "dateModified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path sdo:dateModified ] ,
+        [ sh:codeIdentifier "emailMarkupTrust" ;
+            sh:datatype xsd:string ;
+            sh:in ( "verified" "unverified" ) ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/fedcon#emailMarkupTrust> ] ,
+        [ sh:codeIdentifier "endTime" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:endTime ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:name ] ,
+        [ sh:codeIdentifier "provider" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:provider ] ,
+        [ sh:codeIdentifier "reservationFor" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:reservationFor ] ,
+        [ sh:codeIdentifier "reservationNumber" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:reservationNumber ] ,
+        [ sh:codeIdentifier "reservationStatus" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:reservationStatus ] ,
+        [ sh:codeIdentifier "startTime" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:startTime ] ,
+        [ sh:codeIdentifier "underName" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:underName ] ,
+        [ sh:codeIdentifier "wasDerivedFrom" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasDerivedFrom ] ;
+    sh:targetClass sdo:FoodEstablishmentReservation .
+
+tripssh:FoodEstablishmentShape a sh:NodeShape ;
+    sh:codeIdentifier "FoodEstablishment" ;
+    sh:name "Food establishment"@en ;
+    sh:property [ sh:codeIdentifier "address" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:address ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:name ] ;
+    sh:targetClass sdo:FoodEstablishment .
+
+tripssh:LodgingBusinessShape a sh:NodeShape ;
+    sh:codeIdentifier "LodgingBusiness" ;
+    sh:name "Lodging business"@en ;
+    sh:property [ sh:codeIdentifier "address" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:address ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:name ] ;
+    sh:targetClass sdo:LodgingBusiness .
+
+tripssh:LodgingReservationShape a sh:NodeShape ;
+    sh:codeIdentifier "LodgingReservation" ;
+    sh:name "Lodging reservation"@en ;
+    sh:property [ sh:codeIdentifier "checkinTime" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:checkinTime ] ,
+        [ sh:codeIdentifier "checkoutTime" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:checkoutTime ] ,
+        [ sh:codeIdentifier "dateModified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path sdo:dateModified ] ,
+        [ sh:codeIdentifier "emailMarkupTrust" ;
+            sh:datatype xsd:string ;
+            sh:in ( "verified" "unverified" ) ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/fedcon#emailMarkupTrust> ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:name ] ,
+        [ sh:codeIdentifier "provider" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:provider ] ,
+        [ sh:codeIdentifier "reservationFor" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:reservationFor ] ,
+        [ sh:codeIdentifier "reservationNumber" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:reservationNumber ] ,
+        [ sh:codeIdentifier "reservationStatus" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:reservationStatus ] ,
+        [ sh:codeIdentifier "underName" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:underName ] ,
+        [ sh:codeIdentifier "wasDerivedFrom" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasDerivedFrom ] ;
+    sh:targetClass sdo:LodgingReservation .
+
+tripssh:OrganizationShape a sh:NodeShape ;
+    sh:codeIdentifier "Organization" ;
+    sh:name "Organization"@en ;
+    sh:property [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:name ] ;
+    sh:targetClass sdo:Organization .
+
+tripssh:PersonShape a sh:NodeShape ;
+    sh:codeIdentifier "Person" ;
+    sh:name "Person"@en ;
+    sh:property [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:name ] ;
+    sh:targetClass sdo:Person .
+
+tripssh:PlaceShape a sh:NodeShape ;
+    sh:codeIdentifier "Place" ;
+    sh:name "Place"@en ;
+    sh:property [ sh:codeIdentifier "address" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:address ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:name ] ;
+    sh:targetClass sdo:Place .
+
+tripssh:RentalCarReservationShape a sh:NodeShape ;
+    sh:codeIdentifier "RentalCarReservation" ;
+    sh:name "Rental car reservation"@en ;
+    sh:property [ sh:codeIdentifier "dateModified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path sdo:dateModified ] ,
+        [ sh:codeIdentifier "dropoffLocation" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:dropoffLocation ] ,
+        [ sh:codeIdentifier "dropoffTime" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:dropoffTime ] ,
+        [ sh:codeIdentifier "emailMarkupTrust" ;
+            sh:datatype xsd:string ;
+            sh:in ( "verified" "unverified" ) ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/fedcon#emailMarkupTrust> ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:name ] ,
+        [ sh:codeIdentifier "pickupLocation" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:pickupLocation ] ,
+        [ sh:codeIdentifier "pickupTime" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:pickupTime ] ,
+        [ sh:codeIdentifier "provider" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:provider ] ,
+        [ sh:codeIdentifier "reservationFor" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:reservationFor ] ,
+        [ sh:codeIdentifier "reservationNumber" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:reservationNumber ] ,
+        [ sh:codeIdentifier "reservationStatus" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:reservationStatus ] ,
+        [ sh:codeIdentifier "underName" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:underName ] ,
+        [ sh:codeIdentifier "wasDerivedFrom" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasDerivedFrom ] ;
+    sh:targetClass sdo:RentalCarReservation .
+
+tripssh:TrainReservationShape a sh:NodeShape ;
+    sh:codeIdentifier "TrainReservation" ;
+    sh:name "Train reservation"@en ;
+    sh:property [ sh:codeIdentifier "dateModified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path sdo:dateModified ] ,
+        [ sh:codeIdentifier "emailMarkupTrust" ;
+            sh:datatype xsd:string ;
+            sh:in ( "verified" "unverified" ) ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/fedcon#emailMarkupTrust> ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:name ] ,
+        [ sh:codeIdentifier "provider" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:provider ] ,
+        [ sh:codeIdentifier "reservationFor" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:reservationFor ] ,
+        [ sh:codeIdentifier "reservationNumber" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:reservationNumber ] ,
+        [ sh:codeIdentifier "reservationStatus" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:reservationStatus ] ,
+        [ sh:codeIdentifier "underName" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:underName ] ,
+        [ sh:codeIdentifier "wasDerivedFrom" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasDerivedFrom ] ;
+    sh:targetClass sdo:TrainReservation .
+
+tripssh:TrainTripShape a sh:NodeShape ;
+    sh:codeIdentifier "TrainTrip" ;
+    sh:name "Train trip"@en ;
+    sh:property [ sh:codeIdentifier "arrivalStation" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:arrivalStation ] ,
+        [ sh:codeIdentifier "arrivalTime" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:arrivalTime ] ,
+        [ sh:codeIdentifier "departureStation" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:departureStation ] ,
+        [ sh:codeIdentifier "departureTime" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:departureTime ] ,
+        [ sh:codeIdentifier "trainNumber" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:trainNumber ] ;
+    sh:targetClass sdo:TrainTrip .
+
+tripssh:TripShape a sh:NodeShape ;
+    sh:codeIdentifier "Trip" ;
+    sh:name "Trip"@en ;
+    sh:property [ sh:codeIdentifier "archived" ;
+            sh:datatype xsd:boolean ;
+            sh:maxCount 1 ;
+            sh:path trips:archived ] ,
+        [ sh:codeIdentifier "created" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:created ] ,
+        [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:description ] ,
+        [ sh:codeIdentifier "endDate" ;
+            sh:datatype xsd:date ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path sdo:endDate ] ,
+        [ sh:codeIdentifier "image" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:image ] ,
+        [ sh:codeIdentifier "modified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:modified ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path sdo:name ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "startDate" ;
+            sh:datatype xsd:date ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path sdo:startDate ] ,
+        [ sh:codeIdentifier "subjectOf" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:subjectOf ] ,
+        [ sh:codeIdentifier "touristDestination" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:touristDestination ] ;
+    sh:targetClass sdo:Trip .

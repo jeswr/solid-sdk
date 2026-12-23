@@ -20,7 +20,7 @@ for (const { extension, mimeType, body } of [
     const name = `upload-${testInfo.project.name}-${randomUUID()}.${extension}`;
     await page.goto("/drive");
     await expect(
-      page.getByRole("heading", { level: 2, name: "My Drive", exact: true }),
+      page.getByRole("heading", { level: 1, name: "My Drive", exact: true }),
     ).toBeVisible({
       timeout: 30_000,
     });

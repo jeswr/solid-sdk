@@ -1,0 +1,622 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/trips 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/trips/shapes#AirportShape> a sh:NodeShape;
+    sh:targetClass schema:Airport;
+    sh:property [
+  sh:name "iataCode";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:iataCode
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name
+].
+<https://jeswr.org/ns/trips/shapes#BusReservationShape> a sh:NodeShape;
+    sh:targetClass schema:BusReservation;
+    sh:property [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path schema:dateModified;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "title";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name
+], [
+  sh:name "provider";
+  sh:maxCount 1;
+  sh:path schema:provider;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "booking";
+  sh:maxCount 1;
+  sh:path schema:reservationFor;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "reservationNumber";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:reservationNumber
+], [
+  sh:name "status";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:reservationStatus
+], [
+  sh:name "underName";
+  sh:maxCount 1;
+  sh:path schema:underName;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "source";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "trust";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/fedcon#emailMarkupTrust>;
+  sh:in ("verified" "unverified")
+].
+<https://jeswr.org/ns/trips/shapes#BusTripShape> a sh:NodeShape;
+    sh:targetClass schema:BusTrip;
+    sh:property [
+  sh:name "to";
+  sh:maxCount 1;
+  sh:path schema:arrivalBusStop;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "end";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:arrivalTime
+], [
+  sh:name "number";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:busNumber
+], [
+  sh:name "from";
+  sh:maxCount 1;
+  sh:path schema:departureBusStop;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "start";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:departureTime
+].
+<https://jeswr.org/ns/trips/shapes#CarShape> a sh:NodeShape;
+    sh:targetClass schema:Car;
+    sh:property [
+  sh:name "title";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name
+].
+<https://jeswr.org/ns/trips/shapes#EventShape> a sh:NodeShape;
+    sh:targetClass schema:Event;
+    sh:property [
+  sh:name "location";
+  sh:maxCount 1;
+  sh:path schema:location;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "title";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name
+], [
+  sh:name "start";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:startDate
+].
+<https://jeswr.org/ns/trips/shapes#EventReservationShape> a sh:NodeShape;
+    sh:targetClass schema:EventReservation;
+    sh:property [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path schema:dateModified;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "title";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name
+], [
+  sh:name "provider";
+  sh:maxCount 1;
+  sh:path schema:provider;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "booking";
+  sh:maxCount 1;
+  sh:path schema:reservationFor;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "reservationNumber";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:reservationNumber
+], [
+  sh:name "status";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:reservationStatus
+], [
+  sh:name "underName";
+  sh:maxCount 1;
+  sh:path schema:underName;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "source";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "trust";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/fedcon#emailMarkupTrust>;
+  sh:in ("verified" "unverified")
+].
+<https://jeswr.org/ns/trips/shapes#FlightShape> a sh:NodeShape;
+    sh:targetClass schema:Flight;
+    sh:property [
+  sh:name "to";
+  sh:maxCount 1;
+  sh:path schema:arrivalAirport;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "end";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:arrivalTime
+], [
+  sh:name "from";
+  sh:maxCount 1;
+  sh:path schema:departureAirport;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "start";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:departureTime
+], [
+  sh:name "number";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:flightNumber
+].
+<https://jeswr.org/ns/trips/shapes#FlightReservationShape> a sh:NodeShape;
+    sh:targetClass schema:FlightReservation;
+    sh:property [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path schema:dateModified;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "title";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name
+], [
+  sh:name "provider";
+  sh:maxCount 1;
+  sh:path schema:provider;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "booking";
+  sh:maxCount 1;
+  sh:path schema:reservationFor;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "reservationNumber";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:reservationNumber
+], [
+  sh:name "status";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:reservationStatus
+], [
+  sh:name "underName";
+  sh:maxCount 1;
+  sh:path schema:underName;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "source";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "trust";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/fedcon#emailMarkupTrust>;
+  sh:in ("verified" "unverified")
+].
+<https://jeswr.org/ns/trips/shapes#FoodEstablishmentShape> a sh:NodeShape;
+    sh:targetClass schema:FoodEstablishment;
+    sh:property [
+  sh:name "address";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:address
+], [
+  sh:name "title";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name
+].
+<https://jeswr.org/ns/trips/shapes#FoodEstablishmentReservationShape> a sh:NodeShape;
+    sh:targetClass schema:FoodEstablishmentReservation;
+    sh:property [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path schema:dateModified;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "end";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:endTime
+], [
+  sh:name "title";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name
+], [
+  sh:name "provider";
+  sh:maxCount 1;
+  sh:path schema:provider;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "booking";
+  sh:maxCount 1;
+  sh:path schema:reservationFor;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "reservationNumber";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:reservationNumber
+], [
+  sh:name "status";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:reservationStatus
+], [
+  sh:name "start";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:startTime
+], [
+  sh:name "underName";
+  sh:maxCount 1;
+  sh:path schema:underName;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "source";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "trust";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/fedcon#emailMarkupTrust>;
+  sh:in ("verified" "unverified")
+].
+<https://jeswr.org/ns/trips/shapes#LodgingBusinessShape> a sh:NodeShape;
+    sh:targetClass schema:LodgingBusiness;
+    sh:property [
+  sh:name "address";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:address
+], [
+  sh:name "title";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name
+].
+<https://jeswr.org/ns/trips/shapes#LodgingReservationShape> a sh:NodeShape;
+    sh:targetClass schema:LodgingReservation;
+    sh:property [
+  sh:name "start";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:checkinTime
+], [
+  sh:name "end";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:checkoutTime
+], [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path schema:dateModified;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "title";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name
+], [
+  sh:name "provider";
+  sh:maxCount 1;
+  sh:path schema:provider;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "booking";
+  sh:maxCount 1;
+  sh:path schema:reservationFor;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "reservationNumber";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:reservationNumber
+], [
+  sh:name "status";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:reservationStatus
+], [
+  sh:name "underName";
+  sh:maxCount 1;
+  sh:path schema:underName;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "source";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "trust";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/fedcon#emailMarkupTrust>;
+  sh:in ("verified" "unverified")
+].
+<https://jeswr.org/ns/trips/shapes#OrganizationShape> a sh:NodeShape;
+    sh:targetClass schema:Organization;
+    sh:property [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name
+].
+<https://jeswr.org/ns/trips/shapes#PersonShape> a sh:NodeShape;
+    sh:targetClass schema:Person;
+    sh:property [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name
+].
+<https://jeswr.org/ns/trips/shapes#PlaceShape> a sh:NodeShape;
+    sh:targetClass schema:Place;
+    sh:property [
+  sh:name "address";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:address
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name
+].
+<https://jeswr.org/ns/trips/shapes#RentalCarReservationShape> a sh:NodeShape;
+    sh:targetClass schema:RentalCarReservation;
+    sh:property [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path schema:dateModified;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "to";
+  sh:maxCount 1;
+  sh:path schema:dropoffLocation;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "end";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:dropoffTime
+], [
+  sh:name "title";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name
+], [
+  sh:name "from";
+  sh:maxCount 1;
+  sh:path schema:pickupLocation;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "start";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:pickupTime
+], [
+  sh:name "provider";
+  sh:maxCount 1;
+  sh:path schema:provider;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "booking";
+  sh:maxCount 1;
+  sh:path schema:reservationFor;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "reservationNumber";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:reservationNumber
+], [
+  sh:name "status";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:reservationStatus
+], [
+  sh:name "underName";
+  sh:maxCount 1;
+  sh:path schema:underName;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "source";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "trust";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/fedcon#emailMarkupTrust>;
+  sh:in ("verified" "unverified")
+].
+<https://jeswr.org/ns/trips/shapes#TrainReservationShape> a sh:NodeShape;
+    sh:targetClass schema:TrainReservation;
+    sh:property [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path schema:dateModified;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "title";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name
+], [
+  sh:name "provider";
+  sh:maxCount 1;
+  sh:path schema:provider;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "booking";
+  sh:maxCount 1;
+  sh:path schema:reservationFor;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "reservationNumber";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:reservationNumber
+], [
+  sh:name "status";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:reservationStatus
+], [
+  sh:name "underName";
+  sh:maxCount 1;
+  sh:path schema:underName;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "source";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "trust";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/fedcon#emailMarkupTrust>;
+  sh:in ("verified" "unverified")
+].
+<https://jeswr.org/ns/trips/shapes#TrainTripShape> a sh:NodeShape;
+    sh:targetClass schema:TrainTrip;
+    sh:property [
+  sh:name "to";
+  sh:maxCount 1;
+  sh:path schema:arrivalStation;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "end";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:arrivalTime
+], [
+  sh:name "from";
+  sh:maxCount 1;
+  sh:path schema:departureStation;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "start";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:departureTime
+], [
+  sh:name "number";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:trainNumber
+].
+<https://jeswr.org/ns/trips/shapes#TripShape> a sh:NodeShape;
+    sh:targetClass schema:Trip;
+    sh:property [
+  sh:name "created";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/created>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "notes";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:description
+], [
+  sh:name "endDate";
+  sh:datatype xsd:date;
+  sh:maxCount 1;
+  sh:path schema:endDate;
+  sh:minCount 1
+], [
+  sh:name "cover";
+  sh:maxCount 1;
+  sh:path schema:image;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name;
+  sh:minCount 1;
+  sh:pattern "\\S"
+], [
+  sh:name "startDate";
+  sh:datatype xsd:date;
+  sh:maxCount 1;
+  sh:path schema:startDate;
+  sh:minCount 1
+], [
+  sh:name "reservations";
+  sh:path schema:subjectOf;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "destination";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:touristDestination
+], [
+  sh:name "archived";
+  sh:datatype xsd:boolean;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/trips#archived>
+].

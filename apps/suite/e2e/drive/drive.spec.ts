@@ -46,7 +46,7 @@ function row(page: Page, name: string) {
 async function root(page: Page) {
   await page.goto("/drive");
   await expect(
-    page.getByRole("heading", { level: 2, name: "My Drive", exact: true }),
+    page.getByRole("heading", { level: 1, name: "My Drive", exact: true }),
   ).toBeVisible();
   await expect(page.locator("tbody .drv-name")).toHaveText(rootNames);
 }
@@ -135,7 +135,7 @@ test("My Drive lists folders first, opens Work by keyboard, sorts and switches t
   await row(page, "Report.pdf").focus();
   await page.keyboard.press("Alt+ArrowUp");
   await expect(
-    page.getByRole("heading", { level: 2, name: "My Drive", exact: true }),
+    page.getByRole("heading", { level: 1, name: "My Drive", exact: true }),
   ).toBeVisible();
   await expect(row(page, "notes.md")).toBeVisible();
 });

@@ -2,6 +2,7 @@
 "use client";
 import { Button, Checkbox, Progress } from "@jeswr/suite-ui";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { warnBeforeLeaving } from "../lib/leave-warning";
 import { useAccounts } from "../session/accounts-provider";
 import { exportApps, exportRootFolders } from "./export-apps";
 import { createTakeoutJob, exportFilename, type TakeoutState } from "./export-job";
@@ -106,12 +107,7 @@ function AccountExportSettings() {
   );
   useEffect(() => {
     if (state.phase !== "exporting" && !state.download) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    return warnBeforeLeaving();
   }, [state.phase, state.download]);
   const fileCount = useMemo(
     () =>

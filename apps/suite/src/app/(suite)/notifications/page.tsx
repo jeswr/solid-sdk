@@ -10,7 +10,7 @@ export default function Page() {
   const t = useT();
   const [open, setOpen] = useState(false);
   return (
-    <SuiteShell app="home" pageTitle={t("notifications.title")}>
+    <SuiteShell app="home" heading="content" sidebar={null} pageTitle={t("notifications.title")}>
       <div className={styles.page}>
         <NotificationsTray page onOpenSync={() => setOpen(true)} />
         <ShellSyncSheet open={open} onOpenChange={setOpen} />

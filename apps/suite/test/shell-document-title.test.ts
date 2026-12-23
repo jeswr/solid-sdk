@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Opus 5.5
 import { afterEach, expect, it } from "vitest";
-import { setDocumentTitle } from "../src/shell/lib/document-title";
+import { pageDocumentTitle, setDocumentTitle } from "../src/shell/lib/document-title";
 
 // MutationObserver callbacks run as microtasks.
 const observed = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -61,4 +61,17 @@ it("does not rewrite a committed title that already matches", async () => {
   expect(document.title).toBe("Inbox · Tasks · Solid Suite");
   // Only the removal and the insertion: no reapplied text.
   expect(writes).toBe(2);
+});
+
+it("lets a page's own title win over the shell's on the same path only", () => {
+  history.replaceState(null, "", "/tasks/today");
+  setDocumentTitle("Today · Tasks · Solid Suite");
+  setDocumentTitle("Tasks · Solid Suite", document, "shell");
+  expect(document.title).toBe("Today · Tasks · Solid Suite");
+  expect(pageDocumentTitle()).toBe("Today · Tasks · Solid Suite");
+  history.replaceState(null, "", "/drive/my");
+  expect(pageDocumentTitle()).toBeUndefined();
+  setDocumentTitle("My Drive · Drive · Solid Suite", document, "shell");
+  expect(document.title).toBe("My Drive · Drive · Solid Suite");
+  expect(pageDocumentTitle()).toBeUndefined();
 });

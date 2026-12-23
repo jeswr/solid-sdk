@@ -25,10 +25,10 @@ import { LayoutGrid, List, Plus, RefreshCw, Star } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SuiteFrame } from "@/components/interim-shell/suite-frame";
 import { TemplateLauncher } from "@/components/templates/template-picker";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { AppFrame } from "@/shell/app-frame";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { copyDocument } from "../editor/copy";
 import { type LocalDraft, listLocalDrafts } from "../editor/drafts";
@@ -186,10 +186,10 @@ export function DocumentList({ session }: { session: PodSession }) {
     </ActionsMenu>
   );
   return (
-    <SuiteFrame
+    <AppFrame
       app="docs"
+      flush
       sidebar={<DocsSidebar filter={filter} />}
-      context={<h1 className="docs-list-title">Documents</h1>}
       search={{ placeholder: "Search documents", action: "/docs", scopeLabel: "Docs" }}
       actions={
         <IconButton
@@ -205,14 +205,13 @@ export function DocumentList({ session }: { session: PodSession }) {
       <div className="docs-list" ref={listRef}>
         <div className="docs-list-heading">
           <div>
-            <p className="docs-eyebrow">YOUR WORKSPACE</p>
-            <h2>
+            <h1 className="docs-list-title">
               {filter === "starred"
                 ? "Starred documents"
                 : filter === "recent"
                   ? "Recent documents"
                   : "All documents"}
-            </h2>
+            </h1>
           </div>
           <div className="docs-list-create">
             {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would add form semantics to a toggle pair */}
@@ -416,6 +415,6 @@ export function DocumentList({ session }: { session: PodSession }) {
           }}
         />
       </div>
-    </SuiteFrame>
+    </AppFrame>
   );
 }

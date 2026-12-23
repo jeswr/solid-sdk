@@ -1,0 +1,412 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix places: <https://jeswr.org/ns/places#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/places> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/places/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Places"@en ;
+    dcterms:description "The places a person goes to, their visits and the journeys between them, kept private."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Places. Version 0.1.0. https://jeswr.org/ns/places" ;
+    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-23"^^xsd:date ;
+    vann:preferredNamespacePrefix "places" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/places#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+<https://jeswr.org/ns/core#Activity> a owl:Class ;
+    rdfs:label "activity"@en .
+
+<https://jeswr.org/ns/core#Place> a owl:Class ;
+    rdfs:label "core place"@en .
+
+places:Journey a owl:Class ;
+    rdfs:label "journey"@en ;
+    skos:definition "An activity in which a person travels from one place to another."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/core#Activity> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:endTime ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:startTime ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:distance ;
+            owl:allValuesFrom places:Metres ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:source ;
+            owl:allValuesFrom places:RecordSource ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:source ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty places:activityType ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty places:endLatitude ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty places:endLongitude ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty places:startLatitude ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty places:startLongitude ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:distance ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:endTime ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:startTime ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "places#1" .
+
+places:Visit a owl:Class ;
+    rdfs:label "visit"@en ;
+    skos:definition "An activity in which a person stays at one place for a while."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/core#Activity> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:endTime ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:startTime ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:source ;
+            owl:allValuesFrom places:RecordSource ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:location ;
+            owl:allValuesFrom schema:Place ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:source ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:endTime ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:location ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:startTime ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "places#1" .
+
+schema:Place a owl:Class ;
+    rdfs:label "place"@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/core#Place> ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:address ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:identifier ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:latitude ;
+            owl:allValuesFrom places:Latitude ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:longitude ;
+            owl:allValuesFrom places:Longitude ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom places:NonEmptyText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:category ;
+            owl:allValuesFrom places:PlaceCategory ] ,
+        [ a owl:Restriction ;
+            owl:onProperty places:saved ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:category ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:latitude ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:longitude ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:address ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:identifier ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+#################################################################
+### Object properties
+#################################################################
+
+schema:location a owl:ObjectProperty ;
+    rdfs:label "location"@en .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+dcterms:created a owl:DatatypeProperty ;
+    rdfs:label "date created"@en .
+
+dcterms:modified a owl:DatatypeProperty ;
+    rdfs:label "date modified"@en .
+
+dcterms:source a owl:DatatypeProperty ;
+    rdfs:label "source"@en .
+
+places:activityType a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "activity type"@en ;
+    skos:definition "How the person travelled."@en ;
+    rdfs:domain places:Journey ;
+    rdfs:range places:TravelMode ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "places#1" .
+
+places:confidence a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "confidence"@en ;
+    skos:definition "How likely it is that the visit was recorded at the right place."@en ;
+    rdfs:domain places:Visit ;
+    rdfs:range places:Likelihood ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "places#1" .
+
+places:endLatitude a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "end latitude"@en ;
+    skos:definition "The latitude of the point where the journey finished."@en ;
+    rdfs:domain places:Journey ;
+    rdfs:range places:Latitude ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "places#1" .
+
+places:endLongitude a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "end longitude"@en ;
+    skos:definition "The longitude of the point where the journey finished."@en ;
+    rdfs:domain places:Journey ;
+    rdfs:range places:Longitude ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "places#1" .
+
+places:saved a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "saved"@en ;
+    skos:definition "Whether the person has marked this place as saved."@en ;
+    rdfs:domain schema:Place ;
+    rdfs:range xsd:boolean ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "places#1" .
+
+places:startLatitude a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "start latitude"@en ;
+    skos:definition "The latitude of the point where the journey began."@en ;
+    rdfs:domain places:Journey ;
+    rdfs:range places:Latitude ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "places#1" .
+
+places:startLongitude a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "start longitude"@en ;
+    skos:definition "The longitude of the point where the journey began."@en ;
+    rdfs:domain places:Journey ;
+    rdfs:range places:Longitude ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "places#1" .
+
+schema:address a owl:DatatypeProperty ;
+    rdfs:label "address"@en .
+
+schema:category a owl:DatatypeProperty ;
+    rdfs:label "category"@en .
+
+schema:description a owl:DatatypeProperty ;
+    rdfs:label "description"@en .
+
+schema:distance a owl:DatatypeProperty ;
+    rdfs:label "distance"@en .
+
+schema:endTime a owl:DatatypeProperty ;
+    rdfs:label "end time"@en .
+
+schema:identifier a owl:DatatypeProperty ;
+    rdfs:label "identifier"@en .
+
+schema:latitude a owl:DatatypeProperty ;
+    rdfs:label "latitude"@en .
+
+schema:longitude a owl:DatatypeProperty ;
+    rdfs:label "longitude"@en .
+
+schema:name a owl:DatatypeProperty ;
+    rdfs:label "name"@en .
+
+schema:startTime a owl:DatatypeProperty ;
+    rdfs:label "start time"@en .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+places:Latitude a rdfs:Datatype ;
+    rdfs:label "latitude value"@en ;
+    skos:definition "Degrees north of the equator, from -90 to 90."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:double ;
+            owl:withRestrictions ( [ xsd:minInclusive "-90"^^xsd:double ] [ xsd:maxInclusive "90"^^xsd:double ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "places#1" .
+
+places:Likelihood a rdfs:Datatype ;
+    rdfs:label "likelihood"@en ;
+    skos:definition "How likely something is, from 0 to 1."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:decimal ;
+            owl:withRestrictions ( [ xsd:minInclusive "0"^^xsd:decimal ] [ xsd:maxInclusive "1"^^xsd:decimal ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "places#1" .
+
+places:Longitude a rdfs:Datatype ;
+    rdfs:label "longitude value"@en ;
+    skos:definition "Degrees east of Greenwich, from -180 to 180."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:double ;
+            owl:withRestrictions (
+                    [ xsd:minInclusive "-180"^^xsd:double ]
+                    [ xsd:maxInclusive "180"^^xsd:double ]
+                ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "places#1" .
+
+places:Metres a rdfs:Datatype ;
+    rdfs:label "distance in metres"@en ;
+    skos:definition "A distance in metres, never negative."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:double ;
+            owl:withRestrictions ( [ xsd:minInclusive "0"^^xsd:double ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "places#1" .
+
+places:NonEmptyText a rdfs:Datatype ;
+    rdfs:label "non-empty text"@en ;
+    skos:definition "Text with at least one character."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:string ;
+            owl:withRestrictions ( [ xsd:minLength "1"^^xsd:nonNegativeInteger ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "places#1" .
+
+places:PlaceCategory a rdfs:Datatype ;
+    rdfs:label "place category"@en ;
+    skos:definition "A kind of place a person goes to."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "home" "work" "food" "shop" "travel" "outdoors" "culture" "health" "other" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "places#1" .
+
+places:RecordSource a rdfs:Datatype ;
+    rdfs:label "record source"@en ;
+    skos:definition "Where a record of a visit or journey came from."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "google-timeline" "manual" "photo" "check-in" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "places#1" .
+
+places:TravelMode a rdfs:Datatype ;
+    rdfs:label "travel mode"@en ;
+    skos:definition "A way of getting from one place to another."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf (
+                    "walking"
+                    "cycling"
+                    "running"
+                    "driving"
+                    "train"
+                    "bus"
+                    "flight"
+                    "ferry"
+                    "other"
+                ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "places#1" .

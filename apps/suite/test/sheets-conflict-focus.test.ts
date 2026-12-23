@@ -14,7 +14,7 @@ import type {
 import { pendingSaves } from "../src/apps/sheets/lib/pending-saves";
 import { createWorkbookService } from "../src/apps/sheets/lib/workbook";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
-import { harness, snapshot } from "./sheets-workbook-helpers";
+import { harness, snapshot, WEBID } from "./sheets-workbook-helpers";
 
 const mocks = vi.hoisted(() => ({
   service: null as WorkbookService | null,
@@ -196,7 +196,7 @@ it("acknowledges saved workbook revisions for both renames and engine edits", as
   });
   const engine = await mocks.mount.mock.results[0]?.value;
   expect(mocks.mount.mock.calls[0]?.[1].workbookRevision).toBe(book.version.snapshotEtag);
-  const entry = pendingSaves.get(book.container);
+  const entry = pendingSaves.get(book.container, WEBID);
   await act(async () => {
     entry?.rename("Renamed before editing");
     await entry?.flush();
@@ -386,7 +386,7 @@ it("remounts local edits after Load their version is forbidden, then keeps those
   const engine = await mocks.mount.mock.results[0]?.value;
   const local = snapshot("Local\nunsaved edits", true);
   engine.load(local);
-  const entry = pendingSaves.get(book.container);
+  const entry = pendingSaves.get(book.container, WEBID);
   if (!entry) throw new Error("Missing pending writer");
   await service.save(book.container, snapshot("Remote\nedits"), book.version);
   await act(async () => {
@@ -450,7 +450,7 @@ it.each([
   window.dispatchEvent(closing);
   expect(closing.defaultPrevented).toBe(forbidden);
   if (forbidden) {
-    expect(pendingSaves.get(book.container)).toBe(entry);
+    expect(pendingSaves.get(book.container, WEBID)).toBe(entry);
     setHook(() => undefined);
     await click(button(editor.host, "Retry"));
     await act(async () => {
@@ -458,10 +458,10 @@ it.each([
     });
   } else {
     expect(editor.host.querySelector("button")).toBeNull();
-    expect(pendingSaves.get(book.container)).toBeUndefined();
+    expect(pendingSaves.get(book.container, WEBID)).toBeUndefined();
   }
   await editor.unmount();
-  pendingSaves.drop(book.container);
+  pendingSaves.drop(book.container, WEBID);
 });
 
 it.each([
@@ -488,7 +488,7 @@ it.each([
   if (!remove) throw new Error("Missing delete menu item");
   await click(remove);
   await click(button(document, "Delete"));
-  await vi.waitFor(() => expect(pendingSaves.get(book.container)).toBeUndefined());
+  await vi.waitFor(() => expect(pendingSaves.get(book.container, WEBID)).toBeUndefined());
   await expect(service.open(book.container)).rejects.toMatchObject({
     name: "WorkbookNotFoundError",
   });
@@ -593,7 +593,7 @@ it("shows View only, disables engine editing and skips autosave for a reader", a
     vi.mocked(engine.onChange).mock.calls[0]?.[0]();
     window.dispatchEvent(new Event("pagehide"));
     window.dispatchEvent(new Event("online"));
-    await pendingSaves.get(book.container)?.flush();
+    await pendingSaves.get(book.container, WEBID)?.flush();
   });
   expect(save).not.toHaveBeenCalled();
   await key(button(editor.host, "File"), "ArrowDown");
@@ -617,18 +617,18 @@ it("switches the mounted editor to View only after a forbidden save", async () =
   setHook((call) => (call.method === "PUT" ? new Response(null, { status: 403 }) : undefined));
   await act(async () => {
     vi.mocked(engine.onChange).mock.calls[0]?.[0]();
-    await pendingSaves.get(book.container)?.flush();
+    await pendingSaves.get(book.container, WEBID)?.flush();
   });
   expect(editor.host.textContent).toContain("View only");
   expect(engine.setReadOnly).toHaveBeenLastCalledWith(true);
   await act(async () => {
     vi.mocked(engine.onChange).mock.calls[0]?.[0]();
     window.dispatchEvent(new Event("online"));
-    await pendingSaves.get(book.container)?.retry();
+    await pendingSaves.get(book.container, WEBID)?.retry();
   });
   expect(save).toHaveBeenCalledOnce();
   await editor.unmount();
-  pendingSaves.drop(book.container);
+  pendingSaves.drop(book.container, WEBID);
 });
 
 it("opens File version history, previews independently and restores through the conflict reload path", async () => {
