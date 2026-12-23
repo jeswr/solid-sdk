@@ -278,7 +278,6 @@ export interface AccountsContextValue {
   updateAccountDisplay?(id: string, display: AccountDisplay): void;
 }
 
-/** The first backend that keeps a native unlock preference, as Settings' control. */
 /** An account's own transport. Whatever its apps save, the pod's `settings/` folder stays private. */
 function fetchOf(
   backend: SessionBackend,
@@ -288,6 +287,8 @@ function fetchOf(
   const send = options ? backend.fetchFor(account, options) : backend.fetchFor(account);
   return account.kind === "demo" ? send : privateSettingsFetch(account, send, backend);
 }
+
+/** The first backend that keeps a native unlock preference, as Settings' control. */
 function nativeUnlockOf(backends: readonly SessionBackend[]): NativeUnlockControl | undefined {
   const backend = backends.find((each) => each.nativeUnlock && each.setNativeUnlock);
   return (

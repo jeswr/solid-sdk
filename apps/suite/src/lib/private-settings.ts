@@ -11,6 +11,8 @@ interface State {
   folder?: Promise<Audience | "existing" | Response> | undefined;
   /** For each private document, whether it may be written. */
   documents: Map<string, Promise<boolean>>;
+  /** One wrapper per transport: callers compare an account's transport to see if it changed. */
+  wrapped: WeakMap<typeof globalThis.fetch, typeof globalThis.fetch>;
 }
 /** Per signed-in session (whatever object stands for it), then per account. */
 const sessions = new WeakMap<object, Map<string, State>>();
@@ -42,9 +44,11 @@ export function privateSettingsFetch(
   }
   let state = accounts.get(key) as State;
   if (!state) {
-    state = { documents: new Map() };
+    state = { documents: new Map(), wrapped: new WeakMap() };
     accounts.set(key, state);
   }
+  const known = state.wrapped.get(send);
+  if (known) return known;
 
   async function establish(): Promise<Audience | "existing" | Response> {
     const head = await send(settings, { method: "HEAD" });
@@ -91,7 +95,7 @@ export function privateSettingsFetch(
     return audience.state !== "wider";
   }
 
-  return async (input, init) => {
+  const wrapped: typeof globalThis.fetch = async (input, init) => {
     const request = input instanceof Request ? input : undefined;
     const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
     if (method !== "PUT" && method !== "POST" && method !== "PATCH") return send(input, init);
@@ -126,4 +130,6 @@ export function privateSettingsFetch(
     }
     return send(input, init);
   };
+  state.wrapped.set(send, wrapped);
+  return wrapped;
 }

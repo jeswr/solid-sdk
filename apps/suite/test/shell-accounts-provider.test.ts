@@ -186,7 +186,10 @@ it.each([
   const second = backend(two);
   const podFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
   const bindFetch = vi.spyOn(first, "fetchFor");
-  bindFetch.mockReturnValueOnce(fetch).mockReturnValue(podFetch);
+  const ownFetch = vi.fn<typeof fetch>(async () => new Response(null));
+  bindFetch.mockReturnValueOnce(ownFetch).mockReturnValue(podFetch);
+  const otherFetch = vi.fn<typeof fetch>(async () => new Response(null));
+  vi.spyOn(second, "fetchFor").mockReturnValue(otherFetch);
   await mount(h(AccountsProvider, { backends: [first, second], children: h(Probe) }));
   const order: string[] = [];
   let finish = () => {};
@@ -203,7 +206,9 @@ it.each([
     order.push("revoke:one");
   });
   let pending = Promise.resolve();
-  expect(accounts.fetchFor?.(one)).toBe(fetch);
+  // Each account's own transport is used, inside the guard that keeps `settings/` private.
+  await accounts.fetchFor?.(one)(one.storageUrl);
+  expect(ownFetch).toHaveBeenCalledExactlyOnceWith(one.storageUrl, undefined);
   try {
     await act(() => {
       pending = accounts[action]();
@@ -233,7 +238,12 @@ it.each([
     expect(bindFetch).toHaveBeenLastCalledWith(one);
     if (action === "signOutAll")
       expect(() => accounts.fetchFor?.(two)).toThrow("Sign in to continue");
-    else expect(accounts.fetchFor?.(two)).toBe(fetch);
+    else {
+      await accounts.fetchFor?.(two)(two.storageUrl);
+      expect(otherFetch).toHaveBeenCalledExactlyOnceWith(two.storageUrl, undefined);
+      // The same transport each time, so that nothing keyed on it runs again.
+      expect(accounts.fetchFor?.(two)).toBe(accounts.fetchFor?.(two));
+    }
     await expect(accounts.signIn({ issuer: "https://id.example" })).rejects.toThrow("in progress");
     await act(async () => {
       finish();
