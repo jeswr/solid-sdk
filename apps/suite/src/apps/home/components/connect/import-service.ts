@@ -3,14 +3,16 @@
 import {
   createFetchPodWriter,
   createSessionPrivateDestinationChecks,
+  type ExportMatch,
   type ImportFile,
   type ImportReport,
   type NormalisedDoc,
+  openArchiveMember,
   type PodWriter,
   PrivateDestinationError,
   type TokenSet,
 } from "@jeswr/pod-connectors";
-import { Store } from "n3";
+import { MAX_APPLE_HEALTH_BYTES } from "@jeswr/pod-connectors/adapters/apple-health";
 import type { PodSession } from "../../../../lib/session/pod-session";
 import type {
   ConnectionAction,
@@ -48,9 +50,14 @@ export interface SavedImportHooks<Auth> {
 
 /** What a run reports. Runs that write through another app's importer supply `added`. */
 export type SavedImportReport = Pick<ImportReport, "cursor" | "skipped"> &
-  (Pick<ImportReport, "written" | "state"> | { readonly added: number });
+  (
+    | (Pick<ImportReport, "written" | "state"> & { readonly added?: number })
+    | { readonly added: number }
+  );
 export const addedCount = (report: SavedImportReport): number =>
-  "added" in report ? report.added : (report.state?.counts.items ?? report.written.length);
+  "written" in report
+    ? (report.added ?? report.state?.counts.items ?? report.written.length)
+    : report.added;
 
 /** Read the current checkpoint only after acquiring the reservation, and persist
  * every outcome before releasing it. update must read durable state, not React state.
@@ -168,42 +175,77 @@ export function fileWithSignal(file: File, signal: AbortSignal): ImportFile {
   };
 }
 
+export interface OpenedFile {
+  /** The file's own name, without its folders. */
+  readonly name: string;
+  readonly file: ImportFile;
+}
+/** What to read: the chosen file, or each recognised file inside a chosen ZIP. */
+export async function openMatched(
+  file: File,
+  match: ExportMatch,
+  signal: AbortSignal,
+): Promise<OpenedFile[]> {
+  const source = fileWithSignal(file, signal);
+  const members = match.members ?? (match.member === undefined ? [] : [match.member]);
+  if (!members.length) return [{ name: file.name, file: source }];
+  return Promise.all(
+    members.map(async (member) => {
+      const opened = await openArchiveMember(
+        source,
+        member,
+        ...(match.adapterId === "apple-health" ? [MAX_APPLE_HEALTH_BYTES] : []),
+      );
+      return { name: opened.name, file: opened };
+    }),
+  );
+}
+
 /** The same package writer is used by the UI and demo-pod integration tests.
  * Cancellation stops new writes. A dispatched private write still gets confirmed. */
 export function createImportWriter(
   session: Pick<PodSession, "webId" | "storageUrl" | "fetch">,
   adapterId: string,
   signal: AbortSignal,
-  onWrite: (url: string, doc: NormalisedDoc) => void = () => {},
-  demoResourceUrls: readonly string[] = [],
+  onWrite: (url: string, doc: NormalisedDoc, etag?: string) => void = () => {},
 ): PodWriter {
-  const demos = new Set(demoResourceUrls);
   const profile = new URL(session.webId);
   profile.hash = "";
-  const writer = createFetchPodWriter({
-    adapterId,
-    webId: session.webId,
-    profileDocumentUrl: profile.href,
-    podRoot: session.storageUrl,
-    fetch: session.fetch,
-    ...createSessionPrivateDestinationChecks({
-      ...session,
+  return {
+    ...createFetchPodWriter({
+      adapterId,
+      webId: session.webId,
+      profileDocumentUrl: profile.href,
+      podRoot: session.storageUrl,
+      fetch: session.fetch,
+      ...createSessionPrivateDestinationChecks({
+        ...session,
+        signal,
+      }),
       signal,
     }),
-    signal,
-  });
-  return {
-    ...writer,
-    async read(slug) {
-      const stored = await writer.read(slug);
-      // Keep the ETag for replacement, but never merge demo subjects into live data.
-      return stored && demos.has(writer.resolve(slug))
-        ? { ...stored, dataset: new Store() }
-        : stored;
-    },
-    onWriteAccepted(url, doc) {
-      demos.delete(url);
-      onWrite(url, doc);
-    },
+    onWriteAccepted: onWrite,
   };
+}
+
+/** Whether a stored file is exactly the sample that this browser wrote. */
+export const untouchedSample =
+  ({ demoVersions = {} }: Pick<ConnectorConnection, "demoVersions">) =>
+  (url: string, etag: string | null): boolean =>
+    etag !== null && Object.hasOwn(demoVersions, url) && demoVersions[url] === etag;
+
+/**
+ * Many pods give a file's version only when it is read. Ask straight after a sample run, and only
+ * for the files that run wrote: an older one may have been edited since.
+ */
+export async function readVersions(
+  writer: Pick<PodWriter, "read">,
+  written: ReadonlyMap<string, string>,
+): Promise<Record<string, string>> {
+  const versions: Record<string, string> = {};
+  for (const [url, slug] of written) {
+    const etag = (await writer.read(slug))?.etag;
+    if (etag) versions[url] = etag;
+  }
+  return versions;
 }

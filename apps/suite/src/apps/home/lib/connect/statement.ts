@@ -5,7 +5,15 @@
  * the plain statement Money reads, and splits a file that covers several accounts.
  */
 import { IntegrationSyncError } from "@jeswr/pod-connectors";
-import { type BankCsvFormat, parseBankCsv } from "@jeswr/pod-connectors/adapters/bank-statements";
+import type { BankCsvFormat } from "@jeswr/pod-connectors/adapters/bank-statements";
+import { isKnownBankCsv, parseBankCsv } from "@jeswr/pod-connectors/bank-statements/csv";
+import {
+  type PlainCsvAnswers,
+  PlainCsvError,
+  type PlainCsvProblem,
+  type PlainCsvQuestions,
+  readPlainCsv,
+} from "@jeswr/pod-connectors/bank-statements/plain-csv";
 import { minorUnits, parseMoney } from "@/apps/money/lib/budget/money";
 import { type AccountSummary, createAccount, listAccounts } from "@/apps/money/lib/data/accounts";
 import { loadCategories } from "@/apps/money/lib/data/categories";
@@ -15,10 +23,12 @@ import {
   importStatus,
   previewImport,
   recoveryPreview,
+  statementId,
 } from "@/apps/money/lib/data/import";
 import { importRules, loadRules } from "@/apps/money/lib/data/rules";
 import { importOfx } from "@/apps/money/lib/import";
 import { ReportsError } from "@/apps/money/lib/reports";
+import { alreadyStored } from "./statement-matching";
 
 const ID = "bank-statements";
 /** Money's own limit for a statement. */
@@ -28,6 +38,15 @@ export const STATEMENT_CURRENCIES = ["GBP", "EUR", "USD", "CHF", "CAD", "AUD", "
 
 const refuse = (message: string, cause?: unknown) =>
   new IntegrationSyncError(ID, message, { cause });
+
+/** Rows shown before anything is saved. */
+const SAMPLE_ROWS = 5;
+export interface StatementRow {
+  readonly date: string;
+  readonly description: string;
+  /** Signed: money out is negative. */
+  readonly amount: string;
+}
 
 /** One account's transactions in a chosen file. */
 export interface StatementPart {
@@ -41,19 +60,33 @@ export interface StatementPart {
   readonly to: string;
   readonly format: "csv" | "ofx";
   readonly text: string;
+  readonly sample: readonly StatementRow[];
+  /** By row: the bank's own id. */
+  readonly references?: readonly (string | undefined)[];
+  /** By row: the day an earlier version of Connect saved, where it was another one. */
+  readonly earlierDays?: readonly (string | undefined)[];
 }
+export type StatementAnswers = PlainCsvAnswers;
 export interface Statement {
   readonly parts: readonly StatementPart[];
   /** Rows left out: pending ones, and ones without a date or an amount. */
   readonly skipped: number;
+  /** Set for a bank whose layout is not known: what the file leaves open, for the person to say. */
+  readonly questions?: PlainCsvQuestions;
+  /** A question has no answer yet, so there are no parts. */
+  readonly unanswered?: boolean;
 }
 
 const field = (value: string) => `"${value.replace(/\s+/g, " ").trim().replaceAll('"', '""')}"`;
 /** Banks pad pence ("3.2000"); Money refuses more places than the currency has. */
 const plainAmount = (value: string) => value.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
 
+interface Row extends StatementRow {
+  readonly reference?: string | undefined;
+  readonly earlierDay?: string | undefined;
+}
 function part(
-  rows: readonly { date: string; line?: string }[],
+  rows: readonly Row[],
   rest: Pick<StatementPart, "key" | "suggestedName" | "format" | "text"> & {
     currency?: string | undefined;
   },
@@ -66,6 +99,15 @@ function part(
     rows: rows.length,
     from: days[0] as string,
     to: days.at(-1) as string,
+    sample: rows
+      .slice(0, SAMPLE_ROWS)
+      .map(({ date, description, amount }) => ({ date, description, amount })),
+    ...(rows.some(({ reference }) => reference) && {
+      references: rows.map(({ reference }) => reference),
+    }),
+    ...(rows.some(({ earlierDay }) => earlierDay) && {
+      earlierDays: rows.map(({ earlierDay }) => earlierDay),
+    }),
   };
 }
 
@@ -73,12 +115,18 @@ function part(
 export async function readStatement(
   file: { readonly size: number; text(): Promise<string> },
   csvFormat?: BankCsvFormat,
+  answers?: StatementAnswers,
 ): Promise<Statement> {
   if (file.size > MAX_STATEMENT_BYTES)
     throw refuse("This statement is larger than 10 MB. Download a shorter date range.");
   const text = await file.text();
-  const result = /<OFX[>\s]/i.test(text) ? readOfx(text) : readCsv(text, csvFormat);
-  if (!result.parts.length) throw refuse("There are no transactions in this file.");
+  const result = /<OFX[>\s]/i.test(text) ? readOfx(text) : readCsv(text, csvFormat, answers);
+  if (!result.parts.length && !result.unanswered)
+    throw refuse(
+      result.skipped
+        ? "None of the transactions in this file could be read. Choose your bank and try again, or download it again as CSV."
+        : "There are no transactions in this file.",
+    );
   return result;
 }
 
@@ -102,19 +150,81 @@ function readOfx(text: string): Statement {
     );
   return {
     parts: [
-      part(rows, {
-        key: "ofx",
-        suggestedName: "Current account",
-        currency: rows[0]?.currency,
-        format: "ofx",
-        text,
-      }),
+      part(
+        rows.map(({ date, description, amount, externalId }) => ({
+          date,
+          description,
+          amount,
+          reference: externalId,
+        })),
+        {
+          key: "ofx",
+          suggestedName: "Current account",
+          currency: rows[0]?.currency,
+          format: "ofx",
+          text,
+        },
+      ),
     ],
     skipped: 0,
   };
 }
 
-function readCsv(text: string, csvFormat: BankCsvFormat | undefined): Statement {
+interface Group {
+  readonly name: string;
+  readonly currency: string | undefined;
+  readonly rows: Row[];
+}
+function readCsv(
+  text: string,
+  csvFormat: BankCsvFormat | undefined,
+  answers: StatementAnswers | undefined,
+): Statement {
+  const groups = new Map<string, Group>();
+  const add = (name: string, account: string, currency: string | undefined, row: Row) => {
+    const key = JSON.stringify([name, account, currency]);
+    const group = groups.get(key) ?? { name, currency, rows: [] };
+    group.rows.push(row);
+    groups.set(key, group);
+  };
+  const known = csvFormat !== undefined || isKnownBankCsv(text);
+  const read = known ? readKnown(text, csvFormat, add) : readOther(text, answers, add);
+  const count = [...groups.values()].reduce((sum, { rows }) => sum + rows.length, 0);
+  if (count + read.skipped >= MAX_ROWS)
+    throw refuse("This statement has too many transactions. Download a shorter date range.");
+  return {
+    ...read,
+    parts: [...groups].map(([key, { name, currency, rows }]) =>
+      part(rows, {
+        key,
+        suggestedName: accountName(name, currency, groups.size),
+        currency,
+        format: "csv",
+        text: statementText(rows),
+      }),
+    ),
+  };
+}
+type AddRow = (name: string, account: string, currency: string | undefined, row: Row) => void;
+
+/** Two accounts in one file need their currency in the name; one alone does not. */
+function accountName(name: string, currency: string | undefined, groups: number) {
+  const ending = ` ${currency}`;
+  if (!currency) return name;
+  if (groups > 1) return name.endsWith(ending) ? name : `${name}${ending}`;
+  return name.endsWith(ending) ? name.slice(0, -ending.length) : name;
+}
+const statementText = (rows: readonly Row[]) => {
+  const referenced = rows.some(({ reference }) => reference);
+  return `Date,Description,Amount${referenced ? ",Reference" : ""}\n${rows
+    .map(({ date, description, amount, reference }) =>
+      [date, field(description), amount, ...(referenced ? [field(reference ?? "")] : [])].join(","),
+    )
+    .join("\n")}\n`;
+};
+
+/** A bank whose columns are known. */
+function readKnown(text: string, csvFormat: BankCsvFormat | undefined, add: AddRow) {
   let transactions: ReturnType<typeof parseBankCsv>;
   let skipped = 0;
   try {
@@ -134,41 +244,49 @@ function readCsv(text: string, csvFormat: BankCsvFormat | undefined): Statement 
       cause,
     );
   }
-  if (transactions.length + skipped >= MAX_ROWS)
-    throw refuse("This statement has too many transactions. Download a shorter date range.");
-  const groups = new Map<
-    string,
-    { name: string; currency: string | undefined; rows: { date: string; line: string }[] }
-  >();
-  for (const row of transactions) {
-    const date = row.postingTime?.slice(0, 10) ?? row.date?.toISOString().slice(0, 10);
-    if (!date) {
-      skipped++;
-      continue;
-    }
-    const name = row.accountLabel ?? "Current account";
-    const key = JSON.stringify([name, row.currency]);
-    const group = groups.get(key) ?? { name, currency: row.currency, rows: [] };
-    group.rows.push({
+  for (const { day, postingTime, accountLabel, currency, ...row } of transactions) {
+    // Known layouts always give these three.
+    const date = day as string;
+    const earlierDay = (postingTime as string).slice(0, 10);
+    add(accountLabel as string, "", currency, {
       date,
-      line: [date, field(row.description), plainAmount(row.amount)].join(","),
+      description: row.description,
+      amount: plainAmount(row.amount),
+      reference: row.sourceId,
+      ...(earlierDay !== date && { earlierDay }),
     });
-    groups.set(key, group);
   }
+  return { skipped };
+}
+
+const PROBLEMS: Readonly<Record<PlainCsvProblem, string>> = {
+  "no-columns":
+    "We couldn't find the dates and amounts in this file. Choose your bank and try again, or download it again as CSV.",
+  "mixed-dates":
+    "Some dates in this file have the day first and others the month first, so we can't tell what they mean. Download it from your bank again.",
+  "mixed-amounts":
+    "Some amounts in this file use a comma for pence and others a point, so we can't tell what they mean. Download it from your bank again.",
+};
+
+/** Any other bank: one reading for the whole file, shown to the person before it is saved. */
+function readOther(text: string, answers: StatementAnswers | undefined, add: AddRow) {
+  let read: ReturnType<typeof readPlainCsv>;
+  try {
+    read = readPlainCsv(text, answers);
+  } catch (cause) {
+    /* v8 ignore next -- @preserve: the reader throws nothing else */
+    if (!(cause instanceof PlainCsvError)) throw cause;
+    throw refuse(PROBLEMS[cause.problem], cause);
+  }
+  for (const { account, currency, ...row } of read.rows ?? [])
+    add(account ? `Account ${account.slice(-4)}` : "Current account", account ?? "", currency, {
+      ...row,
+      amount: plainAmount(row.amount),
+    });
   return {
-    skipped,
-    parts: [...groups].map(([key, { name, currency, rows }]) =>
-      part(rows, {
-        key,
-        suggestedName:
-          groups.size === 1 && currency && name.endsWith(` ${currency}`)
-            ? name.slice(0, -currency.length - 1)
-            : name,
-        currency,
-        format: "csv",
-        text: `Date,Description,Amount\n${rows.map(({ line }) => line).join("\n")}\n`,
-      }),
-    ),
+    skipped: read.skipped,
+    questions: read.questions,
+    ...(!read.rows && { unanswered: true }),
   };
 }
 
@@ -183,6 +301,35 @@ export async function statementAccounts(
     label,
     currency,
   }));
+}
+
+/** The account that a statement was already added to, whole or in part. */
+export interface StatementHolder {
+  readonly account: string;
+  readonly currency: string;
+  readonly status: "pending" | "completed";
+}
+/** Money names a statement by its contents alone, and keeps the account in the import's record. */
+export async function statementHolder(
+  client: MoneyClient,
+  text: string,
+): Promise<StatementHolder | undefined> {
+  const status = await importStatus(client, text);
+  if (status === "new") return undefined;
+  const record = storeOf(client).resolve(`statements/${statementId(text)}.import.json`);
+  const response = await client.fetch(record, { redirect: "error" });
+  if (!response.ok) return undefined;
+  const { account, currency } = await response.json();
+  return { account, currency, status };
+}
+
+/**
+ * The same statement for another account. Two accounts can have identical statements, and one can
+ * be added to the wrong account first; Money would refuse the second as already added.
+ */
+function textFor({ format, text }: StatementPart, account: string, currency: string) {
+  const mark = statementId(`${account} ${currency}`).slice("statement-".length);
+  return format === "csv" ? text.replace(/^Date/, `Date (${mark})`) : `${text}\n<!-- ${mark} -->`;
 }
 
 export interface StatementTarget {
@@ -237,27 +384,64 @@ export async function importStatementParts(
   const rules = await filingRules(client);
   let added = 0;
   let already = 0;
+  // Several files can go into one new account, which then opens before the first of them.
+  const opens = new Map<string, string>();
+  for (const { part, account } of targets)
+    if (account.kind === "new") {
+      const known = opens.get(account.key);
+      if (!known || part.from < known) opens.set(account.key, part.from);
+    }
   for (const [index, { part, currency, account }] of targets.entries()) {
     signal.throwIfAborted();
     onProgress(index, targets.length);
-    const status = await importStatus(client, part.text);
-    if (status === "completed") {
-      already += part.rows;
-      continue;
-    }
-    const { text, format } = part;
-    const preview = (id: string) =>
-      previewImport(client, id, currency, text, format, CSV_OPTIONS, rules).catch((cause) => {
-        if (!(cause instanceof ReportsError)) throw cause;
-        throw refuse("Some amounts in this statement don't match the chosen currency.", cause);
-      });
     const id =
       account.kind === "existing"
         ? account.id
         : `${storeOf(client).resolve(`accounts/${account.key}.ttl`)}#account`;
-    const resuming = status === "pending";
+    let { text } = part;
+    const { format } = part;
+    let holder = await statementHolder(client, text);
+    if (holder?.status === "completed" && (holder.account !== id || holder.currency !== currency)) {
+      text = textFor(part, id, currency);
+      holder = await statementHolder(client, text);
+    }
+    if (holder?.status === "completed") {
+      already += part.rows;
+      continue;
+    }
+    const preview = async () => {
+      const rows = await previewImport(
+        client,
+        id,
+        currency,
+        text,
+        format,
+        CSV_OPTIONS,
+        rules,
+      ).catch((cause) => {
+        if (!(cause instanceof ReportsError)) throw cause;
+        throw refuse("Some amounts in this statement don't match the chosen currency.", cause);
+      });
+      const stored = await alreadyStored(
+        client,
+        id,
+        currency,
+        format,
+        rows.map(({ row, index }) => ({
+          row,
+          reference: part.references?.[index],
+          earlierDay: part.earlierDays?.[index],
+        })),
+      );
+      return rows.map((row, index) => ({
+        ...row,
+        duplicate: !!stored[index],
+        include: !stored[index],
+      }));
+    };
+    const resuming = holder?.status === "pending";
     // Read and check everything first, so a refusal never leaves an empty account behind.
-    let rows = await preview(id);
+    let rows = await preview();
     if (resuming)
       rows =
         (await recoveryPreview(client, id, currency, text, format).catch((cause) => {
@@ -273,7 +457,7 @@ export async function importStatementParts(
         type: "current",
         currency,
         openingBalance: account.openingBalance.trim() || "0",
-        date: part.from,
+        date: opens.get(account.key) as string,
       });
     signal.throwIfAborted();
     const { count } = await commitImport(

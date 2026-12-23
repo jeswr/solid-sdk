@@ -2,7 +2,10 @@
 // AUTHORED-BY Codex GPT-6
 // Public configuration belongs to this host, never to pod-connectors. Keep static
 // property reads: Next replaces NEXT_PUBLIC_* at build time in browser bundles.
+
+import type { IntegrationAdapter } from "@jeswr/pod-connectors";
 import { createRegistry } from "@jeswr/pod-connectors";
+import { createGithubAdapter } from "@jeswr/pod-connectors/adapters/github";
 import { catalogue } from "../../lib/connect/catalogue";
 
 function publicConfig(clientId: string | undefined, tokenProxyUrl?: string) {
@@ -49,3 +52,10 @@ export function spotifyAdapterFor(personalClientId: string) {
     return adapter;
   return { ...adapter, oauth: { ...adapter.oauth, clientId: personalClientId.toLowerCase() } };
 }
+
+/**
+ * A pasted GitHub key may cover only some projects, or another account. GitHub answers "not found"
+ * for a project the key cannot see, so such an import never takes that as deleted.
+ */
+export const withAccessKey = (adapter: IntegrationAdapter): IntegrationAdapter =>
+  adapter.metadata.id === "github" ? createGithubAdapter(undefined, { accessKey: true }) : adapter;

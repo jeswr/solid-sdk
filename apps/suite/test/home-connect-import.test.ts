@@ -21,6 +21,7 @@ import {
   runSavedImport,
   SignInExpiredError,
   tokenStillUsable,
+  untouchedSample,
 } from "../src/apps/home/components/connect/import-service";
 import { withRequiredScopes, withSelectedScopes } from "../src/apps/home/components/connect/scopes";
 import { isDemoImport } from "../src/apps/home/lib/connect";
@@ -609,17 +610,18 @@ describe("saved import transactions", () => {
               mode === "demo" ? source.adapter.metadata.scopes : ["user-read-recently-played"],
             ),
             mode,
-            ...(mode === "demo" ? { demoAgent: DEMO_CONNECTOR } : {}),
+            ...(mode === "demo"
+              ? { demoAgent: DEMO_CONNECTOR, refuseRealData: true }
+              : { isUntouchedSample: untouchedSample(connection) }),
             sourceAuth: { fetch: transport },
             ...(cursor ? { cursor } : {}),
             podWriter: createImportWriter(
               session,
               "spotify",
               new AbortController().signal,
-              (url, doc) => {
-                if (doc.slug !== "_provenance.ttl") update({ type: "written", url });
+              (url, doc, etag) => {
+                if (doc.slug !== "_provenance.ttl") update({ type: "written", url, etag });
               },
-              mode === "demo" ? [] : connection.demoResourceUrls,
             ),
           }),
       );

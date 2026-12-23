@@ -2,7 +2,11 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
-import { IntegrationError, IntegrationSyncError } from "@jeswr/pod-connectors";
+import {
+  IntegrationError,
+  IntegrationSyncError,
+  type ReplacementLoss,
+} from "@jeswr/pod-connectors";
 
 /** Refusals by Money and Bookmarks to save where other people could read, written for people. */
 const PRIVACY_REFUSALS: readonly string[] = ["PrivateContainerError", "BookmarkPrivacyError"];
@@ -40,6 +44,41 @@ export function listCopy(names: readonly string[]): string {
   return names.length < 2
     ? (names[0] ?? "")
     : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+const lossDay = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
+/** The question before stored items are replaced. It names what would go, and how much. */
+export function replacementCopy(loss: ReplacementLoss, service: string) {
+  const one = loss.items === 1;
+  const items = `${loss.items.toLocaleString("en-GB")} ${one ? "item" : "items"}`;
+  const rest = loss.items - loss.names.length;
+  const names = [
+    ...loss.names.map((name) => `“${name}”`),
+    ...(rest > 0 ? [`${rest.toLocaleString("en-GB")} more`] : []),
+  ];
+  const from = loss.from && lossDay.format(loss.from);
+  const to = loss.to && lossDay.format(loss.to);
+  return {
+    heading: `Keep what you already have from ${service}?`,
+    details: [
+      `Your pod has ${items} from ${service} that ${one ? "isn't" : "aren't"} in what you're adding now${
+        loss.names.length ? `: ${listCopy(names)}` : ""
+      }.`,
+      ...(from && to
+        ? [
+            from === to
+              ? `${one ? "It is" : "They are"} from ${from}.`
+              : `${one ? "It has" : "They have"} dates from ${from} to ${to}.`,
+          ]
+        : []),
+      "If you remove them, you can't get them back here.",
+    ],
+    remove: `Remove ${items}`,
+  };
 }
 export function addedCopy(count: number, domain: string): string {
   return `Added ${count} ${count === 1 ? "item" : "items"} to ${domain}`;

@@ -4,21 +4,25 @@ import { isKnownBankCsv, parseBankCsv } from "./csv.js";
 import { MONZO, REVOLUT, STARLING } from "./fixtures.js";
 import { isPlainCsv, type PlainCsvAnswers, PlainCsvError, readPlainCsv } from "./plain-csv.js";
 
-const read = (text: string, answers?: PlainCsvAnswers) => readPlainCsv(text, answers);
+const read = (text: string, answers?: PlainCsvAnswers) => {
+  const { rows, skipped } = readPlainCsv(text, answers);
+  if (!rows) throw new Error("There is a question");
+  return { rows, skipped };
+};
 const dates = (cells: readonly string[], answers?: PlainCsvAnswers) =>
-  read(
+  readPlainCsv(
     `Date,Description,Amount\n${cells.map((cell) => `"${cell}",Tea,-1.00`).join("\n")}`,
     answers,
   );
 const amounts = (cells: readonly string[], answers?: PlainCsvAnswers) =>
-  read(
+  readPlainCsv(
     `Date,Description,Amount\n${cells.map((cell) => `2026-01-02,Tea,"${cell}"`).join("\n")}`,
     answers,
   );
 const daysOf = (cells: readonly string[], answers?: PlainCsvAnswers) =>
-  dates(cells, answers).rows.map(({ date }) => date);
+  dates(cells, answers).rows?.map(({ date }) => date);
 const valuesOf = (cells: readonly string[], answers?: PlainCsvAnswers) =>
-  amounts(cells, answers).rows.map(({ amount }) => amount);
+  amounts(cells, answers).rows?.map(({ amount }) => amount);
 const problemOf = (run: () => unknown) => {
   try {
     run();
@@ -42,7 +46,7 @@ describe("dates in a bank CSV", () => {
   it("asks when every date fits both orders, showing what each would mean", () => {
     const cells = ["03/04/2026", "03/04/2026", "05/04/2026", "06/04/2026", "07/04/2026"];
     const open = dates(cells);
-    expect(open.rows).toEqual([]);
+    expect(open.rows).toBeUndefined();
     expect(open.questions).toEqual({
       dateOrder: [
         { raw: "03/04/2026", readings: { "day-first": "2026-04-03", "month-first": "2026-03-04" } },
@@ -50,6 +54,8 @@ describe("dates in a bank CSV", () => {
         { raw: "06/04/2026", readings: { "day-first": "2026-04-06", "month-first": "2026-06-04" } },
       ],
     });
+    // The question stays, so that the answer can be changed.
+    expect(dates(cells, { dateOrder: "month-first" }).questions).toEqual(open.questions);
     expect(daysOf(cells, { dateOrder: "month-first" })[0]).toBe("2026-03-04");
     expect(daysOf(cells, { dateOrder: "day-first" })[0]).toBe("2026-04-03");
   });
@@ -72,7 +78,7 @@ describe("dates in a bank CSV", () => {
       "1969-12-31",
       "soon",
     ]);
-    expect(read.rows.map(({ date }) => date)).toEqual(["2026-02-28"]);
+    expect(read.rows?.map(({ date }) => date)).toEqual(["2026-02-28"]);
     expect(read.skipped).toBe(5);
     expect(dates(["32/13/2026", "2026-01-02"]).skipped).toBe(1);
   });

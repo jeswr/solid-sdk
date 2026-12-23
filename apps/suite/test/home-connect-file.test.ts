@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   GOODREADS_CSV,
   NETFLIX_CSV,
+  REDDIT_SAVED_POSTS,
+  REDDIT_SUBSCRIBED,
+  STRAVA_CSV,
   TAKEOUT_VCF,
   zipOf,
 } from "../../../packages/pod-connectors/test/export-samples";
@@ -93,7 +96,8 @@ describe("dropping a file on Connect", () => {
     }) as typeof fetch;
     const { host } = await mount(h(ConnectCatalogue));
     await drop(host, file("goodreads_library_export.csv", NETFLIX_CSV));
-    await headingBecomes(host, /^This looks like .*Netflix/);
+    // A title and a date could be anybody's list, so this one is a question.
+    await headingBecomes(host, "Is this your Netflix viewing history?");
     expect(document.activeElement?.textContent).toBe(heading(host));
     expect(host.querySelector(".hm-connect-facts")?.textContent).toContain("Media");
     expect(writes).not.toHaveBeenCalled();
@@ -116,7 +120,9 @@ describe("dropping a file on Connect", () => {
     const options = [...host.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
     expect(options.length).toBe(2);
     expect(host.textContent).not.toContain("Add to my pod");
+    // Files of the first service come first, guess or not.
     await click(options[0] as Element);
+    expect(heading(host)).toMatch(/Goodreads|Netflix/);
     await click(button(host, "Add to my pod"));
     expect(push).toHaveBeenCalledTimes(1);
   });
@@ -186,6 +192,7 @@ describe("dropping a file on Connect", () => {
     const { host } = await mount(h(ConnectFlow, { service: "goodreads" }));
     await choose(host, file("export.csv", NETFLIX_CSV));
     await headingBecomes(host, /Netflix/);
+    expect(host.textContent).toContain("Add it only if it came from Netflix.");
     await click(button(host, "Add as Netflix"));
     expect(push).toHaveBeenCalledWith("/connect/netflix");
     expect(connection("goodreads")).toBeUndefined();
@@ -322,6 +329,51 @@ describe("GitHub with an access key", () => {
     ].join("\n");
     expect(kept).not.toContain(Token);
   });
+  it("keeps projects a later key cannot see, and refuses another account's key", async () => {
+    // GitHub says "not found" for both a deleted project and one the key may not see.
+    const repo = (id: number, name: string) => ({
+      id,
+      name,
+      full_name: `example/${name}`,
+      html_url: `https://github.com/example/${name}`,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-02T00:00:00Z",
+      pushed_at: "2026-01-02T00:00:00Z",
+      topics: [],
+    });
+    const answers = (login: string, repos: object[]) =>
+      (async (input) => {
+        const { pathname } = new URL(input instanceof Request ? input.url : String(input));
+        if (pathname === "/user")
+          return Response.json({ login, id: 1, html_url: `https://github.com/${login}` });
+        if (pathname === "/user/repos") return Response.json(repos);
+        return Response.json({ message: "Not Found" }, { status: 404 });
+      }) as typeof fetch;
+    const { host } = await mount(h(ConnectFlow, { service: "github" }));
+    const text = async () =>
+      (
+        await Promise.all(
+          (connection("github")?.resourceUrls ?? []).map(async (url) =>
+            (await session.fetch(url)).text(),
+          ),
+        )
+      ).join();
+    service.fetch = answers("example", [repo(5, "garden"), repo(6, "secret-shed")]);
+    await submit(host, Token);
+    await headingBecomes(host, /^Added/);
+    await click(button(host, "Sync again"));
+    service.fetch = answers("example", [repo(5, "garden")]);
+    await submit(host, Token);
+    await headingBecomes(host, /^Added/);
+    expect(await text()).toContain("secret-shed");
+    const before = await text();
+    await click(button(host, "Sync again"));
+    service.fetch = answers("somebody-else", [repo(9, "theirs")]);
+    await submit(host, Token);
+    await headingBecomes(host, "GitHub sync didn't finish");
+    expect(host.textContent).toContain("somebody-else");
+    expect(await text()).toBe(before);
+  });
   it("explains a key that GitHub refuses", async () => {
     service.fetch = (async () =>
       Response.json({ message: "Bad credentials" }, { status: 401 })) as typeof fetch;
@@ -342,29 +394,92 @@ describe("sample data", () => {
     await click(host.querySelector(".hm-connect-check input") as Element);
     expect(button(host, "Add sample data").disabled).toBe(false);
   });
-  it("goes again in one click, except what the person has changed since", async () => {
-    const { host } = await mount(h(ConnectFlow, { service: "discord" }));
-    await click(button(host, "Add sample data"));
-    await headingBecomes(host, /^Added/);
-    const record = connection("discord");
-    const urls = record ? demoResources(record) : [];
-    expect(urls.length).toBeGreaterThan(0);
-    const [changed] = urls as [string];
-    const current = await session.fetch(changed);
-    const edited = await session.fetch(changed, {
+  const put = async (url: string, change: (text: string) => string) => {
+    const current = await session.fetch(url);
+    const edited = await session.fetch(url, {
       method: "PUT",
       headers: { "content-type": "text/turtle", "if-match": current.headers.get("etag") ?? "" },
-      body: `${await current.text()}\n<${changed}#mine> a <https://schema.org/Note> .\n`,
+      body: change(await current.text()),
     });
     expect(edited.ok).toBe(true);
+  };
+  const removal = (host: HTMLElement, text: RegExp | string) =>
+    vi.waitFor(async () => {
+      await act(() => {});
+      expect(host.querySelector(".hm-connect-sample")?.textContent).toMatch(text);
+    });
+  async function withSample(service: string) {
+    const { host } = await mount(h(ConnectFlow, { service }));
+    await click(button(host, "Add sample data"));
+    await headingBecomes(host, /^Added/);
+    const record = connection(service);
+    const urls = record ? demoResources(record) : [];
+    expect(urls.length).toBeGreaterThan(0);
+    return { host, urls };
+  }
+  it("goes again in one click, except a file that holds something of the person's", async () => {
+    const { host, urls } = await withSample("discord");
+    const [changed] = urls as [string];
+    await put(changed, (text) => `${text}\n<${changed}#mine> a <https://schema.org/Note> .\n`);
     await click(button(host, "Sync again"));
     await click(button(host, "Remove sample data"));
-    await vi.waitFor(async () => {
-      await act(() => {});
-      expect(host.querySelector(".hm-connect-sample")?.textContent).toMatch(/kept, because/);
-    });
+    await removal(host, /kept, because/);
     expect((await session.fetch(changed)).status).toBe(200);
     for (const url of urls.slice(1)) expect((await session.fetch(url)).status).toBe(404);
+  });
+  it("asks before it removes a sample that the person has edited", async () => {
+    // An edit to an example used to vanish with it.
+    const { host, urls } = await withSample("strava");
+    const [edited] = urls as [string];
+    await put(edited, (text) => text.replace(/name "[^"]+"/, 'name "My own words"'));
+    expect(await (await session.fetch(edited)).text()).toContain("My own words");
+    await click(button(host, "Add another file"));
+    await click(button(host, "Remove sample data"));
+    await removal(host, /your own changes may be in there/);
+    expect((await session.fetch(edited)).status).toBe(200);
+    await click(button(host, "Keep it"));
+    await removal(host, "Kept 1 file.");
+    expect((await session.fetch(edited)).status).toBe(200);
+    await click(button(host, "Remove sample data"));
+    await removal(host, /your own changes may be in there/);
+    await click(button(host, "Remove with the changes"));
+    await removal(host, "Sample data removed.");
+    expect((await session.fetch(edited)).status).toBe(404);
+  });
+  it("is known by its version on a pod that gives one only when a file is read", async () => {
+    const real = session.fetch;
+    session.fetch = (async (input, init) => {
+      const response = await real(input, init);
+      if (init?.method !== "PUT") return response;
+      const headers = new Headers(response.headers);
+      headers.delete("etag");
+      return new Response(null, { status: response.status, headers });
+    }) as typeof fetch;
+    const { host, urls } = await withSample("discord");
+    expect(Object.keys(connection("discord")?.demoVersions ?? {}).sort()).toEqual([...urls].sort());
+    await click(button(host, "Sync again"));
+    await click(button(host, "Remove sample data"));
+    await removal(host, "Sample data removed.");
+    for (const url of urls) expect((await session.fetch(url)).status).toBe(404);
+  });
+  it("is not offered beside the person's own data, and never replaces it", async () => {
+    // Sample data used to replace a real import, and removing it then deleted the file.
+    const own = await mount(h(ConnectFlow, { service: "strava" }));
+    await choose(own.host, file("activities.csv", STRAVA_CSV));
+    await headingBecomes(own.host, /^Added/);
+    const urls = connection("strava")?.resourceUrls ?? [];
+    expect(urls.length).toBeGreaterThan(0);
+    const texts = () => Promise.all(urls.map(async (url) => (await session.fetch(url)).text()));
+    const before = await texts();
+    await click(button(own.host, "Add another file"));
+    expect(own.host.textContent).not.toContain("Add sample data");
+    // Another browser has no record of the import, so only the pod itself can tell.
+    localStorage.clear();
+    const { host } = await mount(h(ConnectFlow, { service: "strava" }));
+    await click(button(host, "Add sample data"));
+    await headingBecomes(host, "Sample data wasn't added");
+    expect(host.textContent).toContain("You already have your own data from this service");
+    expect(await texts()).toEqual(before);
   });
   it("says when it could not be removed, and can be tried again", async () => {
     const { host } = await mount(h(ConnectFlow, { service: "discord" }));
@@ -391,5 +506,258 @@ describe("sample data", () => {
         "Sample data removed.",
       );
     });
+  });
+});
+
+describe("a second file", () => {
+  const letterboxd = (...films: [string, string][]) =>
+    file(
+      "letterboxd.zip",
+      zipOf({
+        "watchlist.csv": `Date,Name,Year,Letterboxd URI\n${films
+          .map(([name, uri]) => `2026-01-02,${name},2020,https://boxd.it/${uri}`)
+          .join("\n")}\n`,
+      }),
+    );
+  const stored = async () => {
+    const urls = connection("letterboxd")?.resourceUrls ?? [];
+    return (await Promise.all(urls.map(async (url) => (await session.fetch(url)).text()))).join();
+  };
+  async function twice() {
+    const { host } = await mount(h(ConnectFlow, { service: "letterboxd" }));
+    await choose(host, letterboxd(["Paper Lanterns", "aaaa"], ["Harbour", "bbbb"]));
+    await headingBecomes(host, /^Added/);
+    await click(button(host, "Add another file"));
+    await choose(host, letterboxd(["Harbour", "bbbb"], ["Orchard", "cccc"]));
+    // The first file's films used to go without a word.
+    await headingBecomes(host, "Keep what you already have from Letterboxd?");
+    expect(document.activeElement?.textContent).toBe(heading(host));
+    expect(host.textContent).toContain(
+      "Your pod has 1 item from Letterboxd that isn't in what you're adding now: “Paper Lanterns”.",
+    );
+    expect(await stored()).toContain("Paper Lanterns");
+    return host;
+  }
+  it("is added beside what the first one brought", async () => {
+    const host = await twice();
+    await click(button(host, "Keep them"));
+    await headingBecomes(host, /^Added/);
+    const text = await stored();
+    for (const film of ["Paper Lanterns", "Harbour", "Orchard"]) expect(text).toContain(film);
+  });
+  it("replaces it only when the person says so", async () => {
+    const host = await twice();
+    await click(button(host, "Remove 1 item"));
+    await headingBecomes(host, /^Added/);
+    const text = await stored();
+    expect(text).not.toContain("Paper Lanterns");
+    expect(text).toContain("Orchard");
+  });
+  it("changes nothing when it is cancelled", async () => {
+    const host = await twice();
+    await click(button(host, "Cancel"));
+    await headingBecomes(host, "Last sync incomplete");
+    const text = await stored();
+    expect(text).toContain("Paper Lanterns");
+    expect(text).not.toContain("Orchard");
+  });
+});
+
+describe("a guess", () => {
+  it("is asked about on the service's own page too, before anything is written", async () => {
+    const writes = vi.fn();
+    const real = session.fetch;
+    session.fetch = (async (input, init) => {
+      if (init?.method && !["GET", "HEAD"].includes(init.method)) writes(String(input));
+      return real(input, init);
+    }) as typeof fetch;
+    const { host } = await mount(h(ConnectFlow, { service: "netflix" }));
+    await choose(host, file("library-loans.csv", NETFLIX_CSV));
+    await headingBecomes(host, "Is this your Netflix viewing history?");
+    expect(writes).not.toHaveBeenCalled();
+    await click(button(host, "Add to my pod"));
+    await headingBecomes(host, /^Added \d+ items to Media$/);
+  });
+  it.each([
+    ["links.csv", REDDIT_SAVED_POSTS, "Are these the posts you saved on Reddit?"],
+    ["list.csv", REDDIT_SUBSCRIBED, "Are these the Reddit communities you joined?"],
+  ])("about Reddit's %s names what else it could be", async (name, content, title) => {
+    const { host } = await mount(h(ConnectFlow, { service: "reddit" }));
+    await choose(host, file(name, content));
+    await headingBecomes(host, title);
+    expect(host.textContent).toContain("Reddit uses the same layout for");
+  });
+});
+
+describe("a ZIP with several files", () => {
+  it("adds every file of the service and names what it leaves out", async () => {
+    const second = "Title,Date\nA second profile,10/25/2026\n";
+    const { host } = await mount(h(ConnectFlow, { service: "netflix" }));
+    await choose(
+      host,
+      file(
+        "netflix.zip",
+        zipOf({
+          "NetflixViewingHistory.csv": NETFLIX_CSV,
+          "kids/NetflixViewingHistory.csv": second,
+          "cinema.csv": NETFLIX_CSV,
+        }),
+      ),
+    );
+    await headingBecomes(host, /^This looks like/);
+    const facts = host.querySelector(".hm-connect-facts")?.textContent;
+    expect(facts).toContain("NetflixViewingHistory.csv and NetflixViewingHistory.csv");
+    expect(facts).toContain("cinema.csv. We can't tell what this list is.");
+    await click(button(host, "Add to my pod"));
+    await headingBecomes(host, /^Added \d+ items to Media$/);
+    const text = await Promise.all(
+      (connection("netflix")?.resourceUrls ?? []).map(async (url) =>
+        (await session.fetch(url)).text(),
+      ),
+    );
+    expect(text.join()).toContain("A second profile");
+    expect(text.join()).toContain("Paper Lanterns");
+  });
+  it("says that it did not look at every file", async () => {
+    const files: Record<string, string> = { "NetflixViewingHistory.csv": NETFLIX_CSV };
+    for (let i = 0; i < 30; i++) files[`other/${i}.txt`] = "note";
+    const { host } = await mount(h(ConnectFlow, { service: "netflix" }));
+    await choose(host, file("all.zip", zipOf(files)));
+    await headingBecomes(host, /^This looks like/);
+    expect(host.textContent).toContain("We left out 7.");
+  });
+  it("adds the readable ones and names the one that is not", async () => {
+    const { host } = await mount(h(ConnectFlow, { service: "goodreads" }));
+    const broken = GOODREADS_CSV.split("\n")[0] ?? "";
+    await choose(host, file("books.zip", zipOf({ "a.csv": GOODREADS_CSV, "b.csv": broken })));
+    await headingBecomes(host, /^Added \d+ items? to Media$/);
+    expect(host.textContent).toContain("These files couldn't be added: b.csv.");
+  });
+  it("reads the statement inside, not the ZIP, and puts every month in one account", async () => {
+    const before = (await allTransactions(session)).length;
+    const month = (...rows: string[]) => `Date,Description,Amount,Currency\n${rows.join("\n")}\n`;
+    const { host } = await mount(h(ConnectFlow, { service: "bank-statements" }));
+    await choose(
+      host,
+      file(
+        "statements.zip",
+        zipOf({
+          "2026/january.csv": month("2026-01-13,Tea,-3.20,GBP"),
+          "2026/february.csv": month("2026-02-13,Pay,10,GBP", "2026-02-13,Pay,10,GBP"),
+          "2026/damaged.csv": "Date,Description,Amount\n",
+        }),
+      ),
+    );
+    await headingBecomes(host, "Your bank statements");
+    await vi.waitFor(async () => {
+      await act(() => {});
+      expect(host.textContent).toContain("3 transactions in 2 files");
+    });
+    expect(host.textContent).toContain("damaged.csv couldn't be read, so it isn't included here.");
+    const selects = [...host.querySelectorAll<HTMLSelectElement>('select[id$="-account"]')];
+    expect(selects.map((select) => select.selectedOptions[0]?.textContent)).toEqual([
+      "New account",
+      "Same as february.csv",
+    ]);
+    await click(button(host, "Add 3 transactions"));
+    await headingBecomes(host, "Added 3 items to Money");
+    const rows = await allTransactions(session);
+    expect(rows).toHaveLength(before + 3);
+    const accounts = new Set(
+      rows.filter(({ description }) => ["Tea", "Pay"].includes(description)).map((r) => r.account),
+    );
+    expect(accounts.size).toBe(1);
+  });
+});
+
+describe("a statement from a bank we don't know", () => {
+  const ready = (host: HTMLElement) =>
+    vi.waitFor(async () => {
+      await act(() => {});
+      expect(host.querySelector("form")).not.toBeNull();
+    });
+  const cells = (host: HTMLElement) =>
+    [...host.querySelectorAll(".hm-connect-rows tbody tr")].map((row) =>
+      [...row.children].map(({ textContent }) => textContent),
+    );
+  const settles = (host: HTMLElement, expected: string[][]) =>
+    vi.waitFor(async () => {
+      await act(() => {});
+      expect(cells(host)).toEqual(expected);
+    });
+  it("asks which way round the dates are, and shows what it read before saving", async () => {
+    const before = (await allTransactions(session)).length;
+    const { host } = await mount(h(ConnectFlow, { service: "bank-statements" }));
+    await choose(
+      host,
+      file(
+        "s.csv",
+        "Date,Description,Amount,Currency\n03/04/2026,Tea,3.20 DR,GBP\n05/04/2026,No,1,GBP\n",
+      ),
+    );
+    await ready(host);
+    await click(button(host, "Add transactions"));
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Choose which dates are right.");
+    expect(await allTransactions(session)).toHaveLength(before);
+    const [dayFirst, monthFirst] = host.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+    expect(dayFirst?.parentElement?.textContent).toBe(
+      "03/04/2026 is 3 April 2026 and 05/04/2026 is 5 April 2026",
+    );
+    await click(monthFirst as Element);
+    await settles(host, [
+      ["4 March 2026", "Tea", "−£3.20"],
+      ["4 May 2026", "No", "+£1.00"],
+    ]);
+    // The answer can be changed, and the signs turned round.
+    await click(host.querySelectorAll('input[type="radio"]')[0] as Element);
+    await settles(host, [
+      ["3 April 2026", "Tea", "−£3.20"],
+      ["5 April 2026", "No", "+£1.00"],
+    ]);
+    await click(host.querySelector("details .hm-connect-check input") as Element);
+    await settles(host, [
+      ["3 April 2026", "Tea", "+£3.20"],
+      ["5 April 2026", "No", "−£1.00"],
+    ]);
+    await click(button(host, "Add 2 transactions"));
+    await headingBecomes(host, "Added 2 items to Money");
+    const saved = (await allTransactions(session)).filter(
+      ({ description }) => description === "Tea",
+    );
+    expect(saved.map(({ postingTime, amount }) => [postingTime, amount])).toEqual([
+      ["2026-04-03", "3.2"],
+    ]);
+  });
+  it("asks what a point means, and counts the rows it leaves out", async () => {
+    const { host } = await mount(h(ConnectFlow, { service: "bank-statements" }));
+    await choose(host, file("s.csv", "Date,Amount\n2026-04-13,1.234\n2026-02-31,5\n"));
+    await ready(host);
+    const radios = [...host.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    expect(radios.map((radio) => radio.parentElement?.textContent)).toEqual([
+      "“1.234” is 1.234",
+      "“1.234” is 1,234.00",
+    ]);
+    await click(radios[1] as Element);
+    await settles(host, [["13 April 2026", "Transaction", "+1,234.00"]]);
+    expect(host.textContent).toContain("1 row without a readable date and amount");
+  });
+  it("says which account already has a statement, and adds it to another when told to", async () => {
+    const text = "Date,Description,Amount,Currency\n2026-04-13,Tea,-3.20,GBP\n";
+    const first = await mount(h(ConnectFlow, { service: "bank-statements" }));
+    await choose(first.host, file("s.csv", text));
+    await ready(first.host);
+    await set(first.host.querySelector('input[id$="-name"]'), "Joint");
+    await click(button(first.host, "Add 1 transaction"));
+    await headingBecomes(first.host, "Added 1 item to Money");
+    const { host } = await mount(h(ConnectFlow, { service: "bank-statements" }));
+    await choose(host, file("again.csv", text));
+    await ready(host);
+    const account = host.querySelector<HTMLSelectElement>('select[id$="-account"]');
+    expect(account?.selectedOptions[0]?.textContent).toBe("Joint (GBP)");
+    expect(host.textContent).toContain("This statement is already in Joint. Choose another");
+    await set(account, "new");
+    expect(host.textContent).toContain("It will be added here as well");
+    await click(button(host, "Add 1 transaction"));
+    await headingBecomes(host, "Added 1 item to Money");
   });
 });

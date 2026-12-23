@@ -6,22 +6,22 @@ import {
   createSourceAuth,
   type ExportMatch,
   fileAdapterById,
-  type ImportFile,
   type ImportProgress,
   type ImportReport,
   type IntegrationAdapter,
-  openArchiveMember,
   PrivateDestinationError,
+  type ReplacementChoice,
+  type ReplacementLoss,
   runFileImport,
   runImport,
   type SourceAuth,
   type TokenSet,
 } from "@jeswr/pod-connectors";
-import { MAX_APPLE_HEALTH_BYTES } from "@jeswr/pod-connectors/adapters/apple-health";
 import { useEffect, useRef, useState } from "react";
 import type { PodSession } from "../../../../lib/session/pod-session";
 import { type ConnectorEntry, DEMO_CONNECTOR } from "../../lib/connect/catalogue";
 import type { ConnectionMode, ConnectorConnection } from "../../lib/connect/connection-state";
+import { listCopy } from "../../lib/connect/copy";
 import type { SavedLinksResult } from "../../lib/connect/saved-links";
 import type { StatementTarget } from "../../lib/connect/statement";
 import type { DataCategory } from "../../lib/model/domains";
@@ -31,10 +31,13 @@ import {
   addedCount,
   createImportWriter,
   fetchWithSignal,
-  fileWithSignal,
+  type OpenedFile,
+  openMatched,
+  readVersions,
   runSavedImport,
   SignInExpiredError,
   tokenStillUsable,
+  untouchedSample,
 } from "./import-service";
 import { login, sourceFetch } from "./oauth-login";
 import { withSelectedScopes } from "./scopes";
@@ -83,25 +86,48 @@ const modeOf = (request: ImportRequest): ConnectionMode =>
       ? "file"
       : "live";
 
-/** The file an adapter reads: the chosen one, or the recognised file inside a chosen ZIP. */
-async function importedFile(file: File, match: ExportMatch, signal: AbortSignal) {
-  const source: ImportFile = fileWithSignal(file, signal);
-  return match.member
-    ? openArchiveMember(
-        source,
-        match.member,
-        ...(match.adapterId === "apple-health" ? [MAX_APPLE_HEALTH_BYTES] : []),
-      )
-    : source;
+interface AppReport {
+  readonly added: number;
+  readonly already: number;
+  readonly skipped: number;
 }
+type RunReport = (ImportReport & { readonly added?: number }) | AppReport;
 
-type RunReport =
-  | ImportReport
-  | {
-      readonly added: number;
-      readonly already: number;
-      readonly skipped: number;
-    };
+/**
+ * Add each file of one download in turn. One that cannot be read does not stop the others, and is
+ * named afterwards; nothing is added in silence and nothing is left out in silence.
+ */
+async function eachFile(
+  files: readonly OpenedFile[],
+  signal: AbortSignal,
+  run: (file: OpenedFile) => Promise<ImportReport>,
+): Promise<ImportReport & { readonly added?: number }> {
+  const reports: ImportReport[] = [];
+  const failures: { name: string; error: unknown }[] = [];
+  for (const file of files)
+    try {
+      reports.push(await run(file));
+    } catch (error) {
+      if (signal.aborted || error instanceof PrivateDestinationError) throw error;
+      failures.push({ name: file.name, error });
+    }
+  const last = reports.at(-1);
+  if (!last) throw failures[0]?.error;
+  if (files.length === 1) return last;
+  return {
+    ...last,
+    added: reports.reduce((sum, report) => sum + addedCount(report), 0),
+    written: reports.flatMap(({ written }) => written),
+    skipped: reports.reduce((sum, { skipped = 0 }) => sum + skipped, 0),
+    unsupported: reports.flatMap(({ unsupported = [] }) => unsupported),
+    warnings: [
+      ...new Set(reports.flatMap(({ warnings = [] }) => warnings)),
+      ...(failures.length
+        ? [`These files couldn't be added: ${listCopy(failures.map(({ name }) => name))}`]
+        : []),
+    ],
+  };
+}
 
 /** One service's imports: runs one at a time, records each, and says how it is going. */
 export function useImport(
@@ -121,6 +147,8 @@ export function useImport(
   // Signed in (or no sign-in needed) but another sync of this connector holds the reservation.
   const [waitingForLock, setWaitingForLock] = useState(false);
   const controller = useRef<AbortController | null>(null);
+  const [question, setQuestion] = useState<ReplacementLoss>();
+  const reply = useRef<((choice: ReplacementChoice) => void) | null>(null);
 
   useEffect(
     () => () => {
@@ -152,26 +180,40 @@ export function useImport(
     let started = false;
     let signedIn = false;
     let token: TokenSet | undefined;
+    // Google Takeout parts only ever add to each other, so there is nothing to ask.
+    let keeping = entry.id === "google-takeout";
+    /** Stored records are dropped only after the person has seen which ones and said so. */
+    const onReplace = async (loss: ReplacementLoss): Promise<ReplacementChoice> => {
+      if (keeping) return "keep";
+      signal.throwIfAborted();
+      try {
+        const choice = await new Promise<ReplacementChoice>((resolve, reject) => {
+          reply.current = resolve;
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          setQuestion(loss);
+        });
+        keeping = choice === "keep";
+        return choice;
+      } finally {
+        reply.current = null;
+        setQuestion(undefined);
+      }
+    };
+    const versionless = new Map<string, string>();
     const onProgress = (value: ImportProgress) => {
       signal.throwIfAborted();
       setProgress(value);
     };
-    const writerFor = (connection: ConnectorConnection) =>
-      createImportWriter(
-        session,
-        entry.id,
-        signal,
-        (url, doc) => {
-          if (doc.slug === "_provenance.ttl") return;
-          update(entry.id, { type: "written", url });
-          const domain = domainForWrittenDocument(doc);
-          if (domain) domainsByResource.set(url, domain);
-          else domainsByResource.delete(url);
-          // Progress counts successful documents until the runner supplies item counts.
-          setWritten((count) => count + 1);
-        },
-        mode === "demo" ? [] : connection.demoResourceUrls,
-      );
+    const podWriter = createImportWriter(session, entry.id, signal, (url, doc, etag) => {
+      if (doc.slug === "_provenance.ttl") return;
+      update(entry.id, { type: "written", url, etag });
+      if (mode === "demo" && !etag) versionless.set(url, doc.slug);
+      const domain = domainForWrittenDocument(doc);
+      if (domain) domainsByResource.set(url, domain);
+      else domainsByResource.delete(url);
+      // Progress counts successful documents until the runner supplies item counts.
+      setWritten((count) => count + 1);
+    });
     const run = async (
       cursor: string | undefined,
       connection: ConnectorConnection,
@@ -185,34 +227,46 @@ export function useImport(
         return { ...result, skipped: request.skipped };
       }
       if (request.kind === "file") {
-        const file = await importedFile(request.file, request.match, signal);
-        if (entry.id === "pocket") return addSavedLinks(session, file, signal, onProgress);
+        const files = await openMatched(request.file, request.match, signal);
+        if (entry.id === "pocket") return addSavedLinks(session, files, signal, onProgress);
         const adapter = fileAdapterById(entry.id);
         if (!adapter) throw new Error("This service has no file import.");
-        return runFileImport({
-          adapter,
-          file,
-          podWriter: writerFor(connection),
-          onProgress,
-          ...(cursor ? { cursor } : {}),
-          signal,
-        });
+        return eachFile(files, signal, ({ file }) =>
+          runFileImport({
+            adapter,
+            file,
+            podWriter,
+            onProgress,
+            onReplace,
+            isUntouchedSample: untouchedSample(connection),
+            ...(cursor ? { cursor } : {}),
+            signal,
+          }),
+        );
       }
-      return runImport({
+      const report = await runImport({
         adapter:
           request.kind === "live"
             ? withSelectedScopes(request.adapter, request.scopes)
             : request.adapter,
         mode: mode === "demo" ? "demo" : "live",
-        ...(mode === "demo" ? { demoAgent: DEMO_CONNECTOR } : {}),
+        ...(mode === "demo"
+          ? { demoAgent: DEMO_CONNECTOR, refuseRealData: true }
+          : { onReplace, isUntouchedSample: untouchedSample(connection) }),
         ...(sourceAuth ? { sourceAuth } : {}),
-        podWriter: writerFor(connection),
+        podWriter,
         // Demo replays complete fixtures; live resumes the successful checkpoint.
         ...(cursor ? { cursor } : {}),
         onProgress,
         // Cancel also ends waits between source requests (rate-limit backoff).
         signal,
       });
+      if (versionless.size)
+        update(entry.id, {
+          type: "sample-versions",
+          versions: await readVersions(podWriter, versionless),
+        });
+      return report;
     };
     const transport = fetchWithSignal(sourceFetch, signal);
     // Sign in before the run is recorded: abandoning sign-in is not a sync attempt.
@@ -314,6 +368,10 @@ export function useImport(
     }
   }
 
+  function answer(choice: ReplacementChoice) {
+    reply.current?.(choice);
+  }
+
   function reset() {
     setPhase("idle");
     setOutcome(undefined);
@@ -331,6 +389,8 @@ export function useImport(
     popupClosed,
     notice,
     waitingForLock,
+    question,
+    answer,
     start,
     reset,
     cancel: () => controller.current?.abort(),
@@ -340,7 +400,7 @@ export function useImport(
 /** Pocket links become bookmarks in Bookmarks, opened the way that app opens it. */
 async function addSavedLinks(
   session: PodSession,
-  file: ImportFile,
+  files: readonly OpenedFile[],
   signal: AbortSignal,
   onProgress: (value: ImportProgress) => void,
 ): Promise<SavedLinksResult> {
@@ -348,7 +408,10 @@ async function addSavedLinks(
     import("../../lib/connect/saved-links"),
     import("../../lib/connect/open-bookmarks"),
   ]);
-  return importSavedLinks(await openBookmarks(session, signal), file, signal, (done, total) =>
-    onProgress({ label: "Saving your links…", done, total }),
+  return importSavedLinks(
+    await openBookmarks(session, signal),
+    files.map(({ file }) => file),
+    signal,
+    (done, total) => onProgress({ label: "Saving your links…", done, total }),
   );
 }

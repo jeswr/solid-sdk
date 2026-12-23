@@ -98,7 +98,7 @@ describe("saved links", () => {
     const account = await session();
     const progress = vi.fn();
     const repository = await openBookmarks(account, never);
-    expect(await importSavedLinks(repository, pocket(CSV), never, progress)).toEqual({
+    expect(await importSavedLinks(repository, [pocket(CSV)], never, progress)).toEqual({
       added: 3,
       already: 0,
       skipped: 1,
@@ -123,7 +123,7 @@ describe("saved links", () => {
     expect(saved("https://example.org/moss")?.archived).toBe(true);
     expect(saved("https://example.org/plain")?.title).toBe("Plain");
     // The same export again adds nothing.
-    expect(await importSavedLinks(repository, pocket(CSV), never, progress)).toEqual({
+    expect(await importSavedLinks(repository, [pocket(CSV)], never, progress)).toEqual({
       added: 0,
       already: 3,
       skipped: 1,
@@ -143,7 +143,9 @@ describe("saved links", () => {
       }) as typeof fetch,
     } as unknown as PodSession;
     const repository = await openBookmarks(real, never);
-    await expect(importSavedLinks(repository, pocket(CSV), never, () => {})).rejects.toMatchObject({
+    await expect(
+      importSavedLinks(repository, [pocket(CSV)], never, () => {}),
+    ).rejects.toMatchObject({
       name: "BookmarkPrivacyError",
     });
     expect(writes).toEqual([]);
@@ -151,17 +153,50 @@ describe("saved links", () => {
   it("explains a file with none, and one with too many", async () => {
     const repository = { list: vi.fn(), create: vi.fn() };
     await expect(
-      importSavedLinks(repository, pocket("title,url\nBad,data:text/html\n"), never, () => {}),
+      importSavedLinks(repository, [pocket("title,url\nBad,data:text/html\n")], never, () => {}),
     ).rejects.toThrow("no saved links");
     await expect(
       importSavedLinks(
         repository,
-        pocket(`title,url\n${"a,https://example.org/a\n".repeat(MAX_ROWS + 1)}`),
+        [pocket(`title,url\n${"a,https://example.org/a\n".repeat(MAX_ROWS + 1)}`)],
         never,
         () => {},
       ),
     ).rejects.toThrow("too many links");
     expect(repository.list).not.toHaveBeenCalled();
+  });
+  it("are read from every list in one download", async () => {
+    const repository = await openBookmarks(await session(), never);
+    const second =
+      "title,url,time_added,tags,status\nFerns,https://example.org/ferns,,late,\nNew,https://example.org/new,,,\n";
+    expect(
+      await importSavedLinks(repository, [pocket(CSV), pocket(second)], never, () => {}),
+    ).toMatchObject({ added: 4, already: 0 });
+  });
+  it.each([
+    "rate-limited",
+    "network",
+    "server",
+    "forbidden",
+    "unknown",
+  ])("are not added a second time when some bookmarks could not be checked (%s)", async (reason) => {
+    const create = vi.fn();
+    const list = async () => ({ items: [], skipped: [{ url: "https://pod.example/b", reason }] });
+    const repository = { list, create } as unknown as Parameters<typeof importSavedLinks>[0];
+    await expect(importSavedLinks(repository, [pocket(CSV)], never, () => {})).rejects.toThrow(
+      "Wait a minute, then try again",
+    );
+    expect(create).not.toHaveBeenCalled();
+  });
+  it("are added beside a file that is not a bookmark", async () => {
+    const create = vi.fn();
+    const list = async () => ({
+      items: [],
+      skipped: [{ url: "https://pod.example/photo", reason: "not-rdf" as const }],
+    });
+    expect((await importSavedLinks({ list, create }, [pocket(CSV)], never, () => {})).added).toBe(
+      3,
+    );
   });
   it("use the remembered folder of a pod that names its own, as Bookmarks does", async () => {
     const create = vi.fn();

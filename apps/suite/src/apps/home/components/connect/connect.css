@@ -238,6 +238,7 @@ a.hm-connect-card-link:focus-visible::after {
   cursor: pointer;
 }
 .hm-connect-scopes input {
+  flex: none;
   width: 20px;
   height: 20px;
   accent-color: var(--primary);
@@ -258,6 +259,30 @@ a.hm-connect-card-link:focus-visible::after {
 .hm-connect-field p,
 .hm-connect-result > p {
   margin: 0;
+}
+.hm-connect-rows {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.hm-connect-rows caption {
+  margin-bottom: var(--space-1);
+  color: var(--foreground-muted);
+  text-align: start;
+}
+.hm-connect-rows :is(th, td) {
+  padding: var(--space-1) var(--space-3) var(--space-1) 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  text-align: start;
+  vertical-align: top;
+}
+.hm-connect-rows :is(th, td):last-child {
+  padding-inline-end: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
+  text-align: end;
+  white-space: nowrap;
 }
 .hm-connect-field {
   display: grid;
@@ -284,6 +309,7 @@ a.hm-connect-card-link:focus-visible::after {
   min-height: 44px;
 }
 .hm-connect-check input {
+  flex: none;
   width: 20px;
   height: 20px;
   accent-color: var(--primary);

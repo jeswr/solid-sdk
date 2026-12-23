@@ -4,6 +4,7 @@ import {
   type ExportDetection,
   type ExportMatch,
   exportGuideFor,
+  type Guess,
   type OtherApp,
   type UnknownReason,
 } from "@jeswr/pod-connectors";
@@ -44,6 +45,31 @@ const PROBLEMS: Readonly<Record<UnknownReason, string>> = {
 };
 /** Reasons where naming the service could still help. */
 const CAN_STILL_CHOOSE: readonly UnknownReason[] = ["archive-unrecognised", "unrecognised"];
+
+/** What fits only by its columns gets a question, not an answer. */
+const GUESSES: Readonly<Record<Guess, { heading: string; body: string }>> = {
+  "title-and-date": {
+    heading: "Is this your Netflix viewing history?",
+    body: "This is a list of titles and dates. Netflix's file looks like that, and so could a list from somewhere else. Add it only if it came from Netflix.",
+  },
+  "saved-links": {
+    heading: "Are these the posts you saved on Reddit?",
+    body: "This is a list of Reddit links. Reddit uses the same layout for posts you saved, hid and voted on. Add it only if it is what you saved.",
+  },
+  "community-list": {
+    heading: "Are these the Reddit communities you joined?",
+    body: "This is a list of community names. Reddit uses the same layout for ones you joined and ones you help run. Add it only if it is the ones you joined.",
+  },
+};
+const SHOWN_FILES = 5;
+const fileList = (names: readonly string[]) => {
+  const shown = names.slice(0, SHOWN_FILES).map((name) => name.slice(name.lastIndexOf("/") + 1));
+  const more = names.length - shown.length;
+  return listCopy(more ? [...shown, `${more} more`] : shown);
+};
+/** Whether a match says anything that a person has to see before it is added. */
+export const needsAnswer = ({ guess, unsure, unchecked }: ExportMatch) =>
+  !!guess || !!unsure?.length || !!unchecked;
 
 /** Where a service's data goes, for one sentence. */
 export function placesFor(id: string): string {
@@ -116,17 +142,20 @@ function Checked({
   const guide = entry && exportGuideFor(entry.id);
   const other = detection.kind === "elsewhere" ? ELSEWHERE[detection.app] : undefined;
   const chosenByHand = !!match && !matches.includes(match);
+  const guess = match?.guess && GUESSES[match.guess];
   const heading = other
     ? `This looks like ${other.what}`
-    : entry && guide && !chosenByHand
-      ? `This looks like ${guide.recognisedAs}`
-      : entry
-        ? `Add this as ${entry.name}`
-        : detection.kind === "choose"
-          ? "This file has more than one thing in it"
-          : detection.kind === "unknown" && !CAN_STILL_CHOOSE.includes(detection.reason)
-            ? "This file can't be added"
-            : "Where is this file from?";
+    : guess
+      ? guess.heading
+      : entry && guide && !chosenByHand
+        ? `This looks like ${guide.recognisedAs}`
+        : entry
+          ? `Add this as ${entry.name}`
+          : detection.kind === "choose"
+            ? "This file has more than one thing in it"
+            : detection.kind === "unknown" && !CAN_STILL_CHOOSE.includes(detection.reason)
+              ? "This file can't be added"
+              : "Where is this file from?";
   const canChoose =
     detection.kind !== "elsewhere" &&
     (detection.kind !== "unknown" || CAN_STILL_CHOOSE.includes(detection.reason));
@@ -162,10 +191,39 @@ function Checked({
           }
         />
       )}
+      {guess && <p>{guess.body}</p>}
       {entry && (
         <dl className="hm-connect-facts">
           <dt>What is added</dt>
           <dd>{entry.whatYouGet}</dd>
+          {match.members && (
+            <>
+              <dt>Files that are added</dt>
+              <dd>{fileList(match.members)}</dd>
+            </>
+          )}
+          {match.unsure && (
+            <>
+              <dt>Files that are left out</dt>
+              <dd>
+                {fileList(match.unsure)}. We can't tell what{" "}
+                {match.unsure.length === 1 ? "this list is" : "these lists are"}. If{" "}
+                {match.unsure.length === 1 ? "it came" : "they came"} from {entry.name} too, take{" "}
+                {match.unsure.length === 1 ? "it" : "them"} out of the ZIP and add{" "}
+                {match.unsure.length === 1 ? "it on its own" : "them one at a time"}.
+              </dd>
+            </>
+          )}
+          {match.unchecked && (
+            <>
+              <dt>Files we didn't look at</dt>
+              <dd>
+                This ZIP has too many files to check them all. We left out {match.unchecked}. If
+                something is missing afterwards, take that file out of the ZIP and add it on its
+                own.
+              </dd>
+            </>
+          )}
           <dt>Where you will find it</dt>
           <dd>{placesFor(entry.id)}</dd>
           {guide?.note && (

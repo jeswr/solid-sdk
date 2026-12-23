@@ -3,7 +3,12 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { type ExportMatch, fileAdapterById, PrivateDestinationError } from "@jeswr/pod-connectors";
+import {
+  type ExportMatch,
+  fileAdapterById,
+  PrivateDestinationError,
+  SampleRefusedError,
+} from "@jeswr/pod-connectors";
 import { EmptyState, ErrorState, Progress } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -12,7 +17,7 @@ import { AppHeading } from "@/shell/app-frame";
 import { useOnline } from "@/shell/lib/use-online";
 import { appLinkFor, resultLinks } from "../../lib/connect/app-links";
 import type { ConnectorEntry } from "../../lib/connect/catalogue";
-import { demoResources } from "../../lib/connect/connection-state";
+import { demoResources, isConnected } from "../../lib/connect/connection-state";
 import {
   addedCopy,
   connectorErrorCopy,
@@ -27,11 +32,12 @@ import {
 import { setPendingFile, takePendingFile } from "../../lib/connect/pending-file";
 import { useConnectors } from "../../state/connectors";
 import { useHomeSession } from "../home-app";
-import { entries, registry, spotifyAdapterFor } from "./config";
+import { entries, registry, spotifyAdapterFor, withAccessKey } from "./config";
 import { DropFile } from "./drop-file";
 import { GithubTokenPanel } from "./github-token";
 import { chooseFileHint, GuideSteps } from "./guide";
-import { placesFor, Recognised } from "./recognised";
+import { needsAnswer, placesFor, Recognised } from "./recognised";
+import { ReplaceQuestion } from "./replace-question";
 import { AddSampleData, RemoveSampleData } from "./sample-panel";
 import { requiredScopesFor, withRequiredScopes } from "./scopes";
 import { ConnectorLogo } from "./shared";
@@ -95,7 +101,13 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
   const page = useRef<HTMLDivElement>(null);
   const wasOnline = useRef(online);
   const panel =
-    phase !== "idle" ? phase : statement ? "statement" : check.state === "none" ? "" : check.state;
+    phase !== "idle"
+      ? `${phase}${run.question?.url ?? ""}`
+      : statement
+        ? "statement"
+        : check.state === "none"
+          ? ""
+          : check.state;
   const view = useRef(panel);
 
   useEffect(() => {
@@ -123,8 +135,8 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
     const checked = await look(files);
     if (checked?.state !== "checked" || checked.detection.kind !== "recognised") return;
     const { match } = checked.detection;
-    // This is the page for that service: there is nothing left to ask.
-    if (match.adapterId === entry.id) addFile(checked.file, match);
+    // This is the page for that service: there is nothing left to ask, unless we only guessed.
+    if (match.adapterId === entry.id && !needsAnswer(match)) addFile(checked.file, match);
   }
   // The page the file was dropped on already asked; carry on from there.
   const addFileRef = useRef(addFile);
@@ -147,6 +159,10 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
   // A popup can read as closed while still open (COOP), so this is a hint, not a verdict.
   const popupClosedCopy = "If you closed the sign-in window, choose Cancel.";
   const offlineCopy = "Connecting services needs a connection. Reconnect to connect services.";
+  const failedHeading =
+    failure instanceof SampleRefusedError
+      ? "Sample data wasn't added"
+      : `${entry.name} sync didn't finish`;
   const offlinePrivacyWarning =
     phase === "error" &&
     failure instanceof PrivateDestinationError &&
@@ -161,19 +177,21 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
         ? popupClosedCopy
         : `Waiting for ${entry.name}…`
       : phase === "running"
-        ? run.waitingForLock
-          ? `Waiting for another sync of ${entry.name} to finish`
-          : !progress && !written
-            ? "Starting…"
-            : total !== undefined && progress
-              ? stepCopy(progress.done, total)
-              : progressCopy(written, undefined, "collections")
+        ? run.question
+          ? ""
+          : run.waitingForLock
+            ? `Waiting for another sync of ${entry.name} to finish`
+            : !progress && !written
+              ? "Starting…"
+              : total !== undefined && progress
+                ? stepCopy(progress.done, total)
+                : progressCopy(written, undefined, "collections")
         : phase === "done" && outcome
           ? `${[outcomeHeading(entry, outcome), ...outcomeDetails(entry, outcome)].join(". ")}.`
           : phase === "cancelled"
             ? "Last sync incomplete. Items already added are kept."
             : phase === "error"
-              ? `${entry.name} sync didn't finish. ${connectorErrorCopy(failure, entry.name)}`
+              ? `${failedHeading}. ${connectorErrorCopy(failure, entry.name)}`
               : notice;
   const samples = connection ? demoResources(connection) : [];
   const idle = phase === "idle" && !statement;
@@ -226,7 +244,7 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
               ) : phase === "error" ? (
                 <div className="hm-connect-result">
                   <h2 ref={panelHeading} tabIndex={-1}>
-                    {entry.name} sync didn't finish
+                    {failedHeading}
                   </h2>
                   <ErrorState error="unknown">
                     <p>{connectorErrorCopy(failure, entry.name)}</p>
@@ -245,6 +263,14 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
                     Start again
                   </button>
                 </div>
+              ) : phase === "running" && run.question ? (
+                <ReplaceQuestion
+                  loss={run.question}
+                  service={entry.name}
+                  headingRef={panelHeading}
+                  onAnswer={run.answer}
+                  onCancel={run.cancel}
+                />
               ) : phase === "running" ? (
                 <div className="hm-connect-result">
                   <h2 ref={panelHeading} tabIndex={-1}>
@@ -298,7 +324,7 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
                 <StatementPanel
                   session={session}
                   file={statement.file}
-                  csvFormat={statement.match.csvFormat}
+                  match={statement.match}
                   disabled={!online}
                   headingRef={panelHeading}
                   onAdd={(targets, skipped) =>
@@ -337,7 +363,9 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
                     <GithubTokenPanel
                       headingRef={panelHeading}
                       disabled={!online}
-                      onToken={(token) => void run.start({ kind: "token", adapter, token })}
+                      onToken={(token) =>
+                        void run.start({ kind: "token", adapter: withAccessKey(adapter), token })
+                      }
                     />
                   )}
                 </Start>
@@ -357,7 +385,8 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
                       )}
                     </details>
                   )}
-                  {entry.hasSample && adapter && !samples.length && (
+                  {/* Invented examples never go beside, or over, what is the person's own. */}
+                  {entry.hasSample && adapter && !(connection && isConnected(connection)) && (
                     <AddSampleData
                       entry={entry}
                       demo={session.mode === "demo"}
@@ -370,7 +399,9 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
               <RemoveSampleData
                 session={session}
                 entry={entry}
-                urls={idle ? samples : []}
+                documents={
+                  idle ? samples.map((url) => ({ url, etag: connection?.demoVersions?.[url] })) : []
+                }
                 disabled={!online}
                 update={update}
               />

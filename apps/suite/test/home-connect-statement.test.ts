@@ -5,11 +5,14 @@ import {
   MAX_STATEMENT_BYTES,
   newAccountProblem,
   readStatement,
+  type StatementAnswers,
   type StatementPart,
   type StatementTarget,
   statementAccounts,
+  statementHolder,
 } from "../src/apps/home/lib/connect/statement";
-import { createAccount } from "../src/apps/money/lib/data/accounts";
+import { alreadyStored } from "../src/apps/home/lib/connect/statement-matching";
+import { createAccount, listAccounts } from "../src/apps/money/lib/data/accounts";
 import { saveCategories } from "../src/apps/money/lib/data/categories";
 import { commitImport, previewImport } from "../src/apps/money/lib/data/import";
 import { allTransactions } from "../src/apps/money/lib/data/ledger";
@@ -108,6 +111,10 @@ describe("reading a bank statement", () => {
     const part = only((await readStatement(file(HSBC), "hsbc-uk")).parts);
     expect(part).toMatchObject({ suggestedName: "HSBC UK", currency: "GBP", rows: 2 });
     expect(part.text).toContain('2026-07-01,"Synthetic shop, ""main"" branch",-1234.56');
+  });
+  it("says when a known bank has changed its columns", async () => {
+    const changed = REVOLUT.replace("Balance", "Closing balance");
+    await expect(readStatement(file(changed))).rejects.toThrow("couldn't be read");
   });
   it("asks for the currency of a plain file, and counts rows with no date", async () => {
     const { parts, skipped } = await readStatement(file(GENERIC));
@@ -321,18 +328,22 @@ describe("adding a statement to Money", () => {
   });
 
   it("adds the statement afresh when its unfinished record is gone by the time it is read", async () => {
-    const money = client();
     const part = only((await readStatement(file(MONZO))).parts);
-    let reads = 0;
-    const racing = {
-      ...money,
-      fetch: (async (input, init) =>
-        String(input).endsWith(".import.json") && !init?.method && reads++ === 0
-          ? Response.json({ status: "pending" })
-          : money.fetch(input, init)) as typeof fetch,
-    };
-    expect((await importStatementParts(racing, [newAccount(part)], never, () => {})).added).toBe(2);
-    expect(await allTransactions(money)).toHaveLength(2);
+    for (const unfinished of [1, 2]) {
+      const money = client();
+      let reads = 0;
+      const racing = {
+        ...money,
+        fetch: (async (input, init) =>
+          String(input).endsWith(".import.json") && !init?.method && reads++ < unfinished
+            ? Response.json({ status: "pending" })
+            : money.fetch(input, init)) as typeof fetch,
+      };
+      expect((await importStatementParts(racing, [newAccount(part)], never, () => {})).added).toBe(
+        2,
+      );
+      expect(await allTransactions(money)).toHaveLength(2);
+    }
   });
 
   it("stops between accounts when cancelled", async () => {
@@ -342,5 +353,278 @@ describe("adding a statement to Money", () => {
     await expect(
       importStatementParts(client(), [newAccount(part)], abort.signal, () => {}),
     ).rejects.toThrow("stop");
+  });
+});
+
+describe("a statement from a bank whose columns are not known", () => {
+  const rowsOf = async (text: string, answers?: StatementAnswers) =>
+    (await readStatement(file(text), undefined, answers)).parts.map(
+      ({ suggestedName, currency, sample }) => [
+        suggestedName,
+        currency,
+        ...sample.map(({ date, amount }) => `${date} ${amount}`),
+      ],
+    );
+  // Each of these was saved wrongly: as 3 April, -1250, 1.23, +12.50 and in the wrong currency.
+  it("is saved with the dates, amounts and currencies the bank meant", async () => {
+    expect(
+      await rowsOf("Date,Description,Amount\n03/04/2026,A,-1.00\n03/25/2026,B,-2.00\n"),
+    ).toEqual([["Current account", undefined, "2026-03-04 -1", "2026-03-25 -2"]]);
+    expect(
+      await rowsOf("Date;Description;Amount\n13/03/2026;A;-12,50\n14/03/2026;B;1.234,56\n"),
+    ).toEqual([["Current account", undefined, "2026-03-13 -12.5", "2026-03-14 1234.56"]]);
+    expect(await rowsOf("Date,Description,Amount\n04 Mar 2026,A,12.50 DR\n")).toEqual([
+      ["Current account", undefined, "2026-03-04 -12.5"],
+    ]);
+    expect(
+      await rowsOf(
+        "Date,Description,Amount,Currency\n2026-03-04,A,-1.00,EUR\n2026-03-05,B,-2.00,GBP\n",
+      ),
+    ).toEqual([
+      ["Current account EUR", "EUR", "2026-03-04 -1"],
+      ["Current account GBP", "GBP", "2026-03-05 -2"],
+    ]);
+    expect(
+      await rowsOf(
+        "Date,Description,Amount,Account Number\n2026-03-04,A,1,111122\n2026-03-05,B,2,333344\n",
+      ),
+    ).toEqual([
+      ["Account 1122", undefined, "2026-03-04 1"],
+      ["Account 3344", undefined, "2026-03-05 2"],
+    ]);
+  });
+  it("asks before anything is saved when the dates could be read two ways", async () => {
+    const text = "Date,Description,Amount\n03/04/2026,A,-1.00\n31/02/2026,B,-1.00\n";
+    const ambiguous = text.replace("31/02", "05/04");
+    const open = await readStatement(file(ambiguous));
+    expect(open).toMatchObject({ parts: [], unanswered: true });
+    expect(open.questions?.dateOrder?.[0]?.readings).toEqual({
+      "day-first": "2026-04-03",
+      "month-first": "2026-03-04",
+    });
+    expect(await rowsOf(ambiguous, { dateOrder: "month-first" })).toEqual([
+      ["Current account", undefined, "2026-03-04 -1", "2026-05-04 -1"],
+    ]);
+    // 31 February is not 3 March.
+    expect(await readStatement(file(text))).toMatchObject({ skipped: 1, parts: [{ rows: 1 }] });
+  });
+  it.each([
+    ["no dates", "Name,Colour\nA,red\n", "couldn't find the dates and amounts"],
+    ["two date orders", "Date,Amount\n13/01/2026,1\n01/13/2026,1\n", "the day first and others"],
+    ["two decimal marks", 'Date,Amount\n2026-01-01,1.50\n2026-01-01,"1,50"\n', "a comma for pence"],
+    ["nothing readable", "Date,Amount\nsoon,1\n", "None of the transactions"],
+  ])("refuses a file with %s", async (_name, text, message) => {
+    await expect(readStatement(file(text))).rejects.toThrow(message);
+  });
+});
+
+describe("transactions Money already has", () => {
+  const generic = (...rows: string[]) => `Date,Description,Amount\n${rows.join("\n")}\n`;
+  const ids = (...rows: string[]) => `Date,Description,Amount,Transaction ID\n${rows.join("\n")}\n`;
+  const ofxRows = (...rows: [string, string, string][]) =>
+    ofx(
+      `<STMTRS><CURDEF>GBP<BANKACCTFROM><BANKID>1<ACCTID>1<ACCTTYPE>CHECKING</BANKACCTFROM><BANKTRANLIST>${rows
+        .map(
+          ([date, id, name]) =>
+            `<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>${date}<TRNAMT>-2.50<FITID>${id}<NAME>${name}</STMTTRN>`,
+        )
+        .join("")}</BANKTRANLIST></STMTRS>`,
+    );
+  /** Add files to one account in turn, and say what each added and what was there. */
+  async function adding(
+    ...files: readonly (
+      | string
+      | { text: string; before: (m: ReturnType<typeof client>) => Promise<void> }
+    )[]
+  ) {
+    const money = client();
+    const counts: number[][] = [];
+    for (const one of files) {
+      const { text, before } = typeof one === "string" ? { text: one, before: undefined } : one;
+      await before?.(money);
+      const part = only((await readStatement(file(text))).parts);
+      const [existing] = await statementAccounts(money, TODAY);
+      const target: StatementTarget = existing
+        ? { part, currency: "GBP", account: { kind: "existing", id: existing.id } }
+        : newAccount(part, { currency: "GBP" });
+      const { added, already } = await importStatementParts(money, [target], never, () => {});
+      counts.push([added, already]);
+    }
+    return { money, counts };
+  }
+
+  it("never include another row of the same file", async () => {
+    // Two coffees at one price on one day are two payments.
+    const { money, counts } = await adding(
+      generic("2026-03-04,Coffee,-2.50", "2026-03-04,Coffee,-2.50"),
+      generic("2026-03-04,Coffee,-2.50", "2026-03-04,Coffee,-2.50", "2026-03-04,coffee ,-2.5"),
+    );
+    expect(counts).toEqual([
+      [2, 0],
+      [1, 2],
+    ]);
+    expect(await allTransactions(money)).toHaveLength(3);
+  });
+
+  it("are known by the bank's id where there is one", async () => {
+    const { counts } = await adding(
+      ids("2026-03-04,Coffee,-2.50,a"),
+      // Settled a day later under another name; a second coffee; and an id reused much later.
+      ids("2026-03-05,COFFEE LTD,-2.50,a", "2026-03-04,Coffee,-2.50,b"),
+      ids("2026-05-04,Coffee,-2.50,a", "2026-03-04,Coffee,-9.00,b"),
+      // An "id" that repeats in a file is not one, so looks decide.
+      ids("2026-03-04,Coffee,-2.50,x", "2026-05-04,Coffee,-2.50,x", "2026-03-06,Tea,-2.50,"),
+    );
+    expect(counts).toEqual([
+      [1, 0],
+      [1, 1],
+      [2, 0],
+      [1, 2],
+    ]);
+  });
+
+  it("are recognised across CSV and OFX, and when a bank numbers its rows afresh", async () => {
+    const { counts } = await adding(
+      ids("2026-03-04,Coffee,-2.50,a"),
+      ofxRows(["20260304", "1", "Coffee"], ["20260305", "2", "Coffee"]),
+      ofxRows(
+        ["20260304", "8", "Coffee"],
+        ["20260305", "9", "Coffee"],
+        ["20260305", "7", "Coffee"],
+      ),
+      ofxRows(["20260306", "7", "Coffee Ltd"]),
+    );
+    expect(counts).toEqual([
+      [1, 0],
+      [1, 1],
+      [1, 2],
+      [0, 1],
+    ]);
+  });
+
+  it("are recognised without the original statement, by what they look like", async () => {
+    const drop = (status: number, body: string) => ({
+      text: ids("2026-03-04,Coffee,-2.50,z"),
+      before: async (money: ReturnType<typeof client>) => {
+        const real = money.fetch;
+        money.fetch = (async (input, init) =>
+          /statement-[a-f0-9]+\.csv$/.test(String(input)) && !init?.method && status
+            ? new Response(status === 404 ? null : body, { status })
+            : real(input, init)) as typeof fetch;
+      },
+    });
+    const first = ids("2026-03-04,Coffee,-2.50,a");
+    expect((await adding(first, first, ids("2026-03-04,Coffee,-2.50,b"))).counts).toEqual([
+      [1, 0],
+      [0, 1],
+      [1, 0],
+    ]);
+    // An older statement, from before ids were kept.
+    expect(
+      (await adding(generic("2026-03-04,Coffee,-2.50"), ids("2026-03-04,Coffee,-2.50,b"))).counts,
+    ).toEqual([
+      [1, 0],
+      [0, 1],
+    ]);
+    // A copy that has been replaced with something unreadable.
+    const broken = drop(200, 'Date,Description,Amount,Reference\n"never closed');
+    const money = client();
+    const part = only((await readStatement(file(first))).parts);
+    await importStatementParts(money, [newAccount(part, { currency: "GBP" })], never, () => {});
+    const [existing] = await statementAccounts(money, TODAY);
+    const later = only((await readStatement(file(broken.text))).parts);
+    const target: StatementTarget = {
+      part: later,
+      currency: "GBP",
+      account: { kind: "existing", id: existing?.id as string },
+    };
+    const real = money.fetch;
+    const down = drop(500, "");
+    await down.before(money);
+    await expect(alreadyIn(money, target)).rejects.toThrow("500");
+    for (const other of [broken, drop(404, "")]) {
+      money.fetch = real;
+      await other.before(money);
+      expect(await alreadyIn(money, target)).toEqual([true]);
+    }
+  });
+  const alreadyIn = (money: ReturnType<typeof client>, { part, account }: StatementTarget) =>
+    alreadyStored(
+      money,
+      account.kind === "existing" ? account.id : "",
+      "GBP",
+      "csv",
+      part.sample.map((row, index) => ({ row, reference: part.references?.[index] })),
+    );
+
+  it("keep Revolut's own day, and know the day it was given before", async () => {
+    const late = (day: string) =>
+      `Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance
+CARD_PAYMENT,Current,${day} 00:05:00,${day} 00:10:00,Taxi,-9.00,0.00,GBP,COMPLETED,1.00
+`;
+    const part = only((await readStatement(file(late("2026-07-01")))).parts);
+    expect(part).toMatchObject({ from: "2026-07-01", to: "2026-07-01" });
+    const { counts } = await adding(generic("2026-06-30,Taxi,-9.00"), late("2026-07-01"));
+    expect(counts).toEqual([
+      [1, 0],
+      [0, 1],
+    ]);
+  });
+});
+
+describe("a statement that is already in another account", () => {
+  it.each([
+    ["CSV", GENERIC, 2],
+    ["OFX", OFX, 1],
+  ])("can still be added to the right one (%s)", async (_name, text, count) => {
+    const money = client();
+    const part = only((await readStatement(file(text))).parts);
+    expect(await statementHolder(money, part.text)).toBeUndefined();
+    const wrong = newAccount(part, { key: "wrong", currency: "GBP" });
+    const right = newAccount(part, { key: "right", currency: "GBP" });
+    expect(await importStatementParts(money, [wrong], never, () => {})).toEqual({
+      added: count,
+      already: 0,
+    });
+    const root = `${money.storageUrl}money/accounts`;
+    expect(await statementHolder(money, part.text)).toEqual({
+      account: `${root}/wrong.ttl#account`,
+      currency: "GBP",
+      status: "completed",
+    });
+    expect(await importStatementParts(money, [right], never, () => {})).toEqual({
+      added: count,
+      already: 0,
+    });
+    // Both have it now, and neither takes it twice.
+    for (const target of [wrong, right])
+      expect(await importStatementParts(money, [target], never, () => {})).toEqual({
+        added: 0,
+        already: count,
+      });
+    const rows = await allTransactions(money);
+    expect(rows.filter(({ account }) => account === `${root}/right.ttl#account`)).toHaveLength(
+      count,
+    );
+    expect(rows).toHaveLength(2 * count);
+  });
+});
+
+describe("several statements for one new account", () => {
+  it("open it once, before the earliest", async () => {
+    const money = client();
+    const month = async (text: string) =>
+      newAccount(only((await readStatement(file(`Date,Description,Amount\n${text}\n`))).parts), {
+        currency: "GBP",
+      });
+    const targets = [
+      await month("2026-02-10,B,-1"),
+      await month("2026-01-10,A,-2"),
+      await month("2026-03-10,C,-3"),
+    ];
+    expect((await importStatementParts(money, targets, never, () => {})).added).toBe(3);
+    const account = only(await listAccounts(money, TODAY));
+    expect(account.asOf.slice(0, 10)).toBe("2026-01-09");
+    expect(account.currentBalance).toBe("-6");
   });
 });

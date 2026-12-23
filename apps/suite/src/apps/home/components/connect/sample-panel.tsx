@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { removeSampleData, type SampleRemoval } from "@jeswr/pod-connectors";
+import { removeSampleData, type SampleDocument, type SampleRemoval } from "@jeswr/pod-connectors";
 import { useEffect, useId, useRef, useState } from "react";
 import type { PodSession } from "../../../../lib/session/pod-session";
 import type { ConnectorEntry } from "../../lib/connect/catalogue";
@@ -51,48 +51,56 @@ export function AddSampleData({
 }
 
 const files = (count: number) => (count === 1 ? "1 file" : `${count} files`);
-function removalCopy({ removed, kept }: SampleRemoval): string {
+function removalCopy({ removed, kept, changed }: SampleRemoval): string {
+  if (changed.length)
+    return `${files(changed.length)} of sample data ${changed.length === 1 ? "is" : "are"} not as we added ${
+      changed.length === 1 ? "it" : "them"
+    }, so your own changes may be in there. Remove ${changed.length === 1 ? "it" : "them"} too?`;
   if (!kept.length) return "Sample data removed.";
   const reason = `${files(kept.length)} ${kept.length === 1 ? "was" : "were"} kept, because ${
-    kept.length === 1 ? "it has" : "they have"
-  } been changed or hold something else.`;
+    kept.length === 1 ? "it holds" : "they hold"
+  } something else too.`;
   return removed.length ? `Sample data removed. ${reason}` : reason;
 }
 
 export function RemoveSampleData({
   session,
   entry,
-  urls,
+  documents,
   disabled,
   update,
 }: {
   session: PodSession;
   entry: ConnectorEntry;
   /** What this browser recorded as sample data; each file is checked again before it goes. */
-  urls: readonly string[];
+  documents: readonly SampleDocument[];
   disabled: boolean;
   update: ReturnType<typeof useConnectors>[1];
 }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  /** Sample files that somebody may have edited, in the version the question is about. */
+  const [changed, setChanged] = useState<readonly SampleDocument[]>([]);
   const status = useRef<HTMLParagraphElement>(null);
   const controller = useRef<AbortController | null>(null);
   const id = useId();
   useEffect(() => () => controller.current?.abort(), []);
-  async function remove() {
+  async function remove(chosen: readonly SampleDocument[]) {
     if (controller.current) return;
     const abort = new AbortController();
     controller.current = abort;
     const { signal } = abort;
     setBusy(true);
+    setChanged([]);
     setMessage("Removing sample data…");
     try {
       const result = await withConnectorLock(session.storageUrl, entry.id, signal, async () => {
         const writer = createImportWriter(session, entry.id, signal);
-        const removal = await removeSampleData(writer, urls, signal);
+        const removal = await removeSampleData(writer, chosen, signal);
         update(entry.id, { type: "sample-removed", urls: removal.removed });
         return removal;
       });
+      setChanged(result.changed);
       setMessage(removalCopy(result));
     } catch {
       if (signal.aborted) return;
@@ -107,23 +115,54 @@ export function RemoveSampleData({
     }
   }
   return (
-    <section className="hm-connect-sample" aria-labelledby={id} hidden={!urls.length && !message}>
+    <section
+      className="hm-connect-sample"
+      aria-labelledby={id}
+      hidden={!documents.length && !message}
+    >
       <h2 id={id}>Sample data</h2>
-      {urls.length > 0 && !busy && (
-        <p>Your pod has invented {entry.name} examples in it. None of it is yours.</p>
+      {documents.length > 0 && !busy && !changed.length && (
+        <p>Your pod has invented {entry.name} examples in it.</p>
       )}
       <p ref={status} tabIndex={-1} role="status">
         {message}
       </p>
-      {urls.length > 0 && (
-        <button
-          type="button"
-          className="hm-connect-button hm-connect-secondary"
-          disabled={disabled || busy}
-          onClick={() => void remove()}
-        >
-          Remove sample data
-        </button>
+      {documents.length > 0 && (
+        <div className="hm-connect-actions">
+          {changed.length > 0 ? (
+            <>
+              <button
+                type="button"
+                className="hm-connect-button"
+                disabled={disabled || busy}
+                onClick={() => {
+                  setChanged([]);
+                  setMessage(`Kept ${files(changed.length)}.`);
+                  status.current?.focus();
+                }}
+              >
+                Keep {changed.length === 1 ? "it" : "them"}
+              </button>
+              <button
+                type="button"
+                className="hm-connect-button hm-connect-secondary"
+                disabled={disabled || busy}
+                onClick={() => void remove(changed)}
+              >
+                Remove with the changes
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="hm-connect-button hm-connect-secondary"
+              disabled={disabled || busy}
+              onClick={() => void remove(documents)}
+            >
+              Remove sample data
+            </button>
+          )}
+        </div>
       )}
     </section>
   );

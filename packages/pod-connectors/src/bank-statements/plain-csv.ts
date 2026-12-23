@@ -6,7 +6,7 @@
  * The lenient reader in `generic-csv.ts` judges each cell alone, so one column could hold 3 April,
  * 13 March and 25 March for 03/04, 03/13 and 03/25. This one decides the date order and the
  * decimal mark once, from the whole column. When the column fits both readings it returns a
- * question with examples instead of rows; when it fits neither it refuses. A row it cannot read
+ * question with examples; when it fits neither it refuses. A row it cannot read
  * is counted, never repaired. The lenient reader keeps its values and ids for hosts of the
  * `bank-statements` file adapter.
  */
@@ -45,10 +45,11 @@ export interface PlainCsvQuestions {
   readonly decimal?: readonly PlainCsvSample<DecimalMark>[];
 }
 export interface PlainCsv {
-  /** Empty while a question is open. */
-  readonly rows: readonly PlainCsvRow[];
+  /** Undefined while a question has no answer. */
+  readonly rows: readonly PlainCsvRow[] | undefined;
   /** Rows with a date or an amount that cannot be read, or an impossible date. */
   readonly skipped: number;
+  /** What the file cannot settle itself, answered or not. */
   readonly questions: PlainCsvQuestions;
 }
 export type PlainCsvProblem = "no-columns" | "mixed-dates" | "mixed-amounts";
@@ -88,7 +89,7 @@ const NAMES = {
     /^(?:type|transaction type)$/,
   ],
   currency: [/^(?:currency|ccy|currency code|wahrung|devise|divisa|moneda|valuta|munt)$/],
-  reference: [/^(?:transaction id|transaction reference|unique id|fitid)$/],
+  reference: [/^(?:transaction id|unique id|fitid)$/],
   account: [
     /^(?:account number|account no\.?|account id|iban|account|kontonummer|numero de compte|rekening)$/,
   ],
@@ -304,19 +305,13 @@ const INDICATORS: Readonly<Record<string, "out" | "in">> = {
 };
 const MAX_SAMPLES = 3;
 
-/** One reading for a whole column, or examples for the person to settle it. */
-function settle<Reading extends string>(
+/** What a whole column proves. Undefined when it fits both readings, or there is nothing to tell. */
+function proven<Reading extends string>(
   evidence: ReadonlySet<Reading>,
-  answer: Reading | undefined,
   problem: PlainCsvProblem,
-  otherwise: Reading,
-  samples: readonly PlainCsvSample<Reading>[],
-): Reading | readonly PlainCsvSample<Reading>[] {
+): Reading | undefined {
   if (evidence.size > 1) throw new PlainCsvError(problem);
-  const [proven] = evidence;
-  if (proven) return proven;
-  if (!samples.length) return otherwise;
-  return answer ?? samples;
+  return [...evidence][0];
 }
 
 /** Read the file, or say what the person has to settle first. */
@@ -351,9 +346,7 @@ export function readPlainCsv(text: string, answers: PlainCsvAnswers = {}): Plain
         readings: { "day-first": dayFirst, "month-first": monthFirst },
       });
   }
-  const order = settle(orders, answers.dateOrder, "mixed-dates", "day-first", [
-    ...dateSamples.values(),
-  ]);
+  const dateProof = proven(orders, "mixed-dates");
 
   const money = rows.map((cells) => ({
     amount: amountCell(at(cells, "amount")),
@@ -378,16 +371,15 @@ export function readPlainCsv(text: string, answers: PlainCsvAnswers = {}): Plain
       else if (evidence && evidence !== "either") marks.add(evidence);
     }
   }
-  const mark = settle(marks, answers.decimal, "mixed-amounts", ".", [...amountSamples.values()]);
-  if (typeof order !== "string" || typeof mark !== "string")
-    return {
-      rows: [],
-      skipped: 0,
-      questions: {
-        ...(typeof order !== "string" && { dateOrder: order }),
-        ...(typeof mark !== "string" && { decimal: mark }),
-      },
-    };
+  const markProof = proven(marks, "mixed-amounts");
+  const questions: PlainCsvQuestions = {
+    ...(!dateProof && dateSamples.size && { dateOrder: [...dateSamples.values()] }),
+    ...(!markProof && amountSamples.size && { decimal: [...amountSamples.values()] }),
+  };
+  // Without a question every reading gives the same rows.
+  const order = dateProof ?? answers.dateOrder ?? (questions.dateOrder ? undefined : "day-first");
+  const mark = markProof ?? answers.decimal ?? (questions.decimal ? undefined : ".");
+  if (!order || !mark) return { rows: undefined, skipped: 0, questions };
 
   // A card statement marks only what was paid back ("100.00 CR"); the rest is spending.
   const onlyCredits =
@@ -441,5 +433,5 @@ export function readPlainCsv(text: string, answers: PlainCsvAnswers = {}): Plain
       ...(accounts.size > 1 && at(cells, "account") && { account: at(cells, "account") }),
     });
   }
-  return { rows: read, skipped: rows.length - read.length, questions: {} };
+  return { rows: read, skipped: rows.length - read.length, questions };
 }

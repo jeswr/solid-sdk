@@ -225,9 +225,12 @@ it("focuses the cancelled result heading and announces the incomplete sync", asy
   const adapter = registry.adapterById("strava");
   if (!adapter) throw new Error("Missing Strava adapter");
   const entered = deferred<void>();
+  let runs = 0;
   vi.spyOn(registry, "adapterById").mockReturnValue({
     ...adapter,
     async import(ctx) {
+      // Sample data is rehearsed first, without a word, to see that it would replace nothing.
+      if (!runs++) return {};
       ctx.progress({ label: "Fetching activities…", done: 1, total: 4 });
       entered.resolve();
       // Waits (like a rate-limit backoff) until the run's signal cancels it.
