@@ -1,0 +1,187 @@
+// AUTHORED-BY Claude Opus 5.6
+import type { validate as Validate } from "@jeswr/shacl-forms";
+import {
+  asked,
+  type FieldDescriptor,
+  type FormModel,
+  type FormValue,
+  type FormValues,
+  questionType,
+  scaleSteps,
+} from "./questions";
+
+/** What is typed or ticked in a form, before it is checked: one text, or the choices ticked. */
+export type Inputs = Record<string, string | string[]>;
+
+const NUMBERS = /#(integer|decimal|double|float|long|int|short|byte|.*Integer|unsigned.*)$/;
+/** The value the form stores for one typed text, or the text itself when it is not one. */
+function typed(field: FieldDescriptor, text: string): FormValue {
+  const datatype = field.datatype ?? "";
+  if (NUMBERS.test(datatype)) return Number(text);
+  if (datatype.endsWith("#boolean"))
+    return text === "true" ? true : text === "false" ? false : text;
+  if (datatype.endsWith("#date") || datatype.endsWith("#dateTime")) return new Date(text);
+  // People leave out the start of a web address.
+  if (field.kind === "iri" && !/^[a-z][a-z\d+.-]*:/i.test(text)) return `https://${text}`;
+  return text;
+}
+
+/** The answers to store. Questions left blank are left out. */
+export function toValues(form: FormModel, inputs: Inputs): FormValues {
+  const values: FormValues = {};
+  for (const field of form.fields) {
+    const given = Object.hasOwn(inputs, field.key) ? inputs[field.key] : undefined;
+    const texts = (Array.isArray(given) ? given : [given ?? ""])
+      .map((text) => text.trim())
+      .filter(Boolean);
+    const entries = texts.map((text) => typed(field, text));
+    if (entries.length)
+      values[field.key] =
+        field.maxCount === 1 && entries.length === 1 ? (entries[0] as FormValue) : entries;
+  }
+  return values;
+}
+
+function advice(field: FieldDescriptor): string {
+  const { minInclusive: low, maxInclusive: high } = field;
+  switch (field.kind) {
+    case "integer":
+    case "decimal": {
+      const number = field.kind === "integer" ? "a whole number" : "a number";
+      if (low !== undefined && high !== undefined) return `Enter ${number} from ${low} to ${high}.`;
+      if (low !== undefined) return `Enter ${number} of ${low} or more.`;
+      if (high !== undefined) return `Enter ${number} of ${high} or less.`;
+      return `Enter ${number}.`;
+    }
+    case "date":
+      return "Enter a date.";
+    case "dateTime":
+      return "Enter a date and time.";
+    case "iri":
+      return "Enter a web address, such as example.org.";
+    case "text":
+    case "multiline":
+      return field.minLength
+        ? `Write at least ${field.minLength} characters.`
+        : "This answer can't be used here. Try shorter, plain text.";
+    default:
+      return "Choose from the answers given.";
+  }
+}
+
+/** What to fix before sending, by question, in words for the person answering. */
+export function problems(
+  form: FormModel,
+  inputs: Inputs,
+  validate: typeof Validate,
+): Record<string, string> {
+  const values = toValues(form, inputs);
+  const found: Record<string, string> = {};
+  for (const issue of validate(form, values).issues) {
+    const field = form.fields.find((item) => item.key === issue.key);
+    if (issue.severity !== "violation" || !field || found[field.key]) continue;
+    found[field.key] =
+      field.message ??
+      (values[field.key] === undefined ? "Please answer this question." : advice(field));
+  }
+  return found;
+}
+
+/** One answer a form has received. Everything here except `sent` was written by whoever sent it. */
+export interface Answer {
+  /** Every stored copy of it; sending again after a lost reply can leave more than one. */
+  urls: string[];
+  /** When the storage received it, by the storage's own clock. */
+  sent: Date | undefined;
+  /** Who they say they are. The storage does not record who sent an answer, so nobody checked. */
+  sender: string | undefined;
+  values: FormValues;
+}
+
+const MAX_TEXT = 5_000;
+const MAX_VALUES = 50;
+const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "UTC" });
+const moment = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
+export const sentText = (sent: Date | undefined) => (sent ? moment.format(sent) : "Time not known");
+
+function oneText(field: FieldDescriptor, value: FormValue): string {
+  if (value instanceof Date) return (field.kind === "date" ? date : moment).format(value);
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "object") return "";
+  const text = String(value);
+  const label = field.options?.find((option) => option.value === text)?.label ?? text;
+  return label.length > MAX_TEXT ? `${label.slice(0, MAX_TEXT)}…` : label;
+}
+/** The texts of one question's answer; empty when it was skipped. */
+export function answerTexts(field: FieldDescriptor, values: FormValues): string[] {
+  const value = Object.hasOwn(values, field.key) ? values[field.key] : undefined;
+  if (value === undefined) return [];
+  return (Array.isArray(value) ? value : [value])
+    .slice(0, MAX_VALUES)
+    .map((item) => oneText(field, item));
+}
+
+export interface Bar {
+  label: string;
+  count: number;
+}
+export type Summary = { field: FieldDescriptor; answered: number } & (
+  | { kind: "bars"; bars: Bar[]; average?: number }
+  | { kind: "numbers"; average: number; low: number; high: number }
+  | { kind: "texts"; texts: { text: string; sent: Date | undefined }[] }
+);
+const LATEST = 5;
+
+/** What people said, question by question. `answers` are newest first. */
+export function summarise(form: FormModel, answers: readonly Answer[]): Summary[] {
+  return asked(form).map((field): Summary => {
+    const given = answers
+      .map((answer) => ({ sent: answer.sent, texts: answerTexts(field, answer.values), answer }))
+      .filter(({ texts }) => texts.length);
+    const base = { field, answered: given.length };
+    const numbers = given
+      .flatMap(({ answer }) => answer.values[field.key])
+      .filter((value): value is number => typeof value === "number");
+    const average = numbers.reduce((sum, value) => sum + value, 0) / numbers.length;
+    const labels =
+      field.kind === "boolean"
+        ? ["Yes", "No"]
+        : field.kind === "choice"
+          ? (field.options ?? []).map((option) => option.label ?? option.value)
+          : scaleSteps(field)?.map(String);
+    if (labels) {
+      const counts = new Map(labels.map((label) => [label, 0]));
+      let other = 0;
+      for (const { texts } of given)
+        for (const text of new Set(texts)) {
+          const count = counts.get(text);
+          if (count === undefined) other++;
+          else counts.set(text, count + 1);
+        }
+      const bars = [...counts].map(([label, count]) => ({ label, count }));
+      // Answers to a choice since removed or reworded still count.
+      if (other) bars.push({ label: "Something else", count: other });
+      return { ...base, kind: "bars", bars, ...(numbers.length ? { average } : {}) };
+    }
+    if (numbers.length)
+      return {
+        ...base,
+        kind: "numbers",
+        average,
+        low: numbers.reduce((a, b) => Math.min(a, b)),
+        high: numbers.reduce((a, b) => Math.max(a, b)),
+      };
+    return {
+      ...base,
+      kind: "texts",
+      texts: given.slice(0, LATEST).map(({ sent, texts }) => ({ sent, text: texts.join(", ") })),
+    };
+  });
+}
+
+export const shortNumber = (value: number) =>
+  value.toLocaleString("en-GB", { maximumFractionDigits: 1 });
+
+/** Whether this app can offer a control for every question. */
+export const answerable = (form: FormModel) =>
+  form.fields.length > 0 && form.fields.every((field) => questionType(field) !== undefined);

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 /** The fill-link contract. Network host/address checks belong to guarded-fetch. */
 export function formUrl(value: string, development = process.env.NODE_ENV === "development"): URL {
   if (
@@ -17,4 +18,42 @@ export function formUrl(value: string, development = process.env.NODE_ENV === "d
   )
     throw new Error("Use an HTTPS form address without a username or password.");
   return url;
+}
+
+/** The document that holds a form, without the fragment that names the form in it. */
+export function formDocument(shape: string): string {
+  const url = formUrl(shape);
+  url.hash = "";
+  return url.href;
+}
+
+/** A form kept somewhere that has no place for answers, such as a server that chooses names. */
+export class NoAnswersFolderError extends Error {
+  constructor() {
+    super("This form's address has no matching place for answers.");
+    this.name = "NoAnswersFolderError";
+  }
+}
+
+/**
+ * Where a form's answers go: `<name>-answers/`, next to `<name>.ttl`. The author's app makes this
+ * folder and a person answering works it out from the form's address alone, so nothing written
+ * inside a form (which may come from anyone) can send answers anywhere else. It is always in the
+ * form document's own folder, so always on the form owner's storage.
+ */
+export function answersFolder(shape: string): string {
+  const document = new URL(formDocument(shape));
+  const name = /\/([A-Za-z0-9][\w-]*)\.ttl$/.exec(document.pathname)?.[1];
+  if (!name || document.search) throw new NoAnswersFolderError();
+  return new URL(`${name}-answers/`, document).href;
+}
+
+/** The link an author gives to the people who should answer. */
+export function fillLink(origin: string, shape: string): string {
+  return `${origin}/forms/f?form=${encodeURIComponent(shape)}`;
+}
+
+/** The part of the address bar that names an open form: its file name, or its full address. */
+export function formParam(url: string, container: string): string {
+  return url.startsWith(container) ? url.slice(container.length) : url;
 }

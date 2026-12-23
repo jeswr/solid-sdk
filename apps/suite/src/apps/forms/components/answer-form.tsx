@@ -1,11 +1,14 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
-  EmptyState,
+  Checkbox,
   Input,
   Label,
+  RadioGroup,
+  RadioGroupItem,
   Select,
   SelectContent,
   SelectItem,
@@ -13,207 +16,305 @@ import {
   SelectValue,
   Textarea,
 } from "@jeswr/suite-ui";
-import { useId, useState } from "react";
-import type {
-  FieldDescriptor,
-  FormModel,
-  FormRuntime,
-  FormValues,
-  ValidationResult,
-} from "../lib/runtime";
+import { type ReactNode, useId, useRef, useState } from "react";
+import { answerable, type Inputs, problems, toValues } from "../lib/answers";
+import { validate } from "../lib/data/store";
+import {
+  asked,
+  type FieldDescriptor,
+  type FormModel,
+  type FormValues,
+  questionType,
+  scaleSteps,
+  sections,
+} from "../lib/questions";
 
-function AnswerControl({
+/** Past this many choices, a menu is easier to use than a list of buttons. */
+const MAX_RADIOS = 8;
+
+const optionsOf = (field: FieldDescriptor): { value: string; label: string }[] =>
+  field.kind === "boolean"
+    ? [
+        { value: "true", label: "Yes" },
+        { value: "false", label: "No" },
+      ]
+    : (scaleSteps(field)?.map((step) => ({ value: String(step), label: String(step) })) ??
+      (field.options ?? [])
+        .filter((option) => option.value.trim())
+        .map((option) => ({ value: option.value, label: option.label ?? option.value })));
+
+function Control({
   field,
   value,
   change,
   id,
-  invalid,
+  labelId,
   describedBy,
+  invalid,
   disabled,
-  preview,
 }: {
   field: FieldDescriptor;
-  value: FormValues[string] | undefined;
-  change: (value: FormValues[string]) => void;
+  value: string | string[] | undefined;
+  change: (value: string | string[]) => void;
   id: string;
+  labelId: string;
+  describedBy: string | undefined;
   invalid: boolean;
-  describedBy: string;
   disabled: boolean;
-  preview: boolean;
 }) {
-  const common = { id, disabled, "aria-invalid": invalid, "aria-describedby": describedBy };
-  if (
-    field.kind === "node" ||
-    (field.maxCount !== undefined && field.maxCount !== 1) ||
-    field.minCount > 1
-  )
-    return <p role="alert">This question needs a control that isn't available yet.</p>;
-  if (field.kind === "boolean" || field.kind === "choice") {
-    const options =
-      field.kind === "boolean"
-        ? [
-            { value: "true", label: "Yes" },
-            { value: "false", label: "No" },
-          ]
-        : (field.options ?? []).filter((option) => !preview || option.value.trim());
+  const type = questionType(field);
+  const text = typeof value === "string" ? value : "";
+  const required = field.minCount > 0;
+  if (!type) return <p role="alert">This question can't be answered here.</p>;
+  if (type === "choices") {
+    const ticked = Array.isArray(value) ? value : [];
     return (
-      <Select
-        disabled={disabled}
-        value={value === undefined ? "" : String(value)}
-        onValueChange={(next) => change(field.kind === "boolean" ? next === "true" : next)}
-      >
-        <SelectTrigger {...common}>
-          <SelectValue placeholder="Choose an answer" />
-        </SelectTrigger>
-        <SelectContent>
-          {options.map((option) => (
-            <SelectItem key={option.value} value={option.value}>
-              {option.label ?? option.value}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      // biome-ignore lint/a11y/useSemanticElements: the question's own text names this group
+      <div role="group" id={id} aria-labelledby={labelId} aria-describedby={describedBy}>
+        {optionsOf(field).map((option, index) => (
+          <Label key={option.value} className="fm-choice" htmlFor={`${id}-${index}`}>
+            <Checkbox
+              id={`${id}-${index}`}
+              disabled={disabled}
+              checked={ticked.includes(option.value)}
+              onCheckedChange={(checked) =>
+                change(
+                  checked === true
+                    ? [...ticked, option.value]
+                    : ticked.filter((item) => item !== option.value),
+                )
+              }
+            />
+            <span>{option.label}</span>
+          </Label>
+        ))}
+      </div>
     );
   }
-  const text =
-    value === undefined ? "" : value instanceof Date ? value.toISOString() : String(value);
-  if (field.kind === "multiline")
-    return <Textarea {...common} value={text} onChange={(event) => change(event.target.value)} />;
-  const type = {
-    decimal: "number",
-    integer: "number",
-    date: "date",
-    dateTime: "datetime-local",
-    iri: "url",
-    text: "text",
-  }[field.kind];
+  if (type === "choice" || type === "boolean" || type === "scale") {
+    const options = optionsOf(field);
+    const clear = !required && text && !disabled && (
+      <Button type="button" size="sm" variant="ghost" onClick={() => change("")}>
+        Clear answer
+      </Button>
+    );
+    if (options.length > MAX_RADIOS && type === "choice")
+      return (
+        <div className="fm-actions">
+          <Select disabled={disabled} value={text} onValueChange={change}>
+            <SelectTrigger
+              id={id}
+              aria-labelledby={labelId}
+              aria-describedby={describedBy}
+              aria-invalid={invalid}
+              aria-required={required}
+            >
+              <SelectValue placeholder="Choose" />
+            </SelectTrigger>
+            <SelectContent>
+              {options.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {clear}
+        </div>
+      );
+    return (
+      <>
+        <RadioGroup
+          id={id}
+          className={type === "scale" ? "fm-scale" : "fm-choices"}
+          aria-labelledby={labelId}
+          aria-describedby={describedBy}
+          aria-invalid={invalid}
+          aria-required={required}
+          disabled={disabled}
+          value={text}
+          onValueChange={change}
+        >
+          {options.map((option, index) => (
+            <Label key={option.value} className="fm-choice" htmlFor={`${id}-${index}`}>
+              <RadioGroupItem id={`${id}-${index}`} value={option.value} />
+              <span>{option.label}</span>
+            </Label>
+          ))}
+        </RadioGroup>
+        {clear && <div>{clear}</div>}
+      </>
+    );
+  }
+  const common = {
+    id,
+    disabled,
+    value: text,
+    "aria-describedby": describedBy,
+    "aria-invalid": invalid,
+    "aria-required": required,
+  };
+  if (type === "multiline")
+    return <Textarea {...common} rows={4} onChange={(event) => change(event.target.value)} />;
+  // Numbers stay text so that a mistyped one is explained rather than silently lost.
   return (
     <Input
       {...common}
-      type={type}
-      step={field.kind === "integer" ? "1" : "any"}
-      value={text}
-      onChange={(event) => {
-        const raw = event.target.value;
-        change(
-          (field.kind === "integer" || field.kind === "decimal") && raw !== "" ? Number(raw) : raw,
-        );
-      }}
+      type={type === "date" ? "date" : type === "dateTime" ? "datetime-local" : "text"}
+      {...(type === "integer" ? { inputMode: "numeric" as const } : {})}
+      {...(type === "decimal" ? { inputMode: "decimal" as const } : {})}
+      {...(type === "iri" ? { inputMode: "url" as const, placeholder: "example.org" } : {})}
+      onChange={(event) => change(event.target.value)}
     />
   );
 }
 
+/** A form as the people answering it see it. The caller keeps what they type. */
 export function AnswerForm({
   form,
-  validate,
-  onSubmit,
-  preview = false,
+  inputs,
+  change,
+  submit,
+  submitLabel,
   disabled = false,
+  heading: Heading = "h1",
+  children,
 }: {
   form: FormModel;
-  validate: FormRuntime["validate"];
-  onSubmit?: (values: FormValues) => void;
-  preview?: boolean;
+  inputs: Inputs;
+  change: (inputs: Inputs) => void;
+  submit: (values: FormValues) => void;
+  submitLabel: string;
   disabled?: boolean;
+  heading?: "h1" | "h2";
+  /** Shown between the questions and the button. */
+  children?: ReactNode;
 }) {
   const prefix = useId();
-  const [values, setValues] = useState<FormValues>({});
-  const [result, setResult] = useState<ValidationResult>();
-  const groups = [...form.groups].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  const unsupported = form.fields.some(
-    (field) =>
-      field.kind === "node" ||
-      (field.maxCount !== undefined && field.maxCount !== 1) ||
-      field.minCount > 1,
-  );
-  const renderFields = (group?: string) =>
-    form.fields
-      .filter((field) =>
-        group
-          ? field.group === group
-          : !field.group || !groups.some((item) => item.iri === field.group),
-      )
-      .map((field) => {
-        const id = `${prefix}-${field.key}`;
-        const issues = result?.issues.filter((issue) => issue.key === field.key) ?? [];
-        return (
-          <div className="fm-field" key={field.key}>
-            <Label htmlFor={id}>
-              {field.label ?? field.key}
-              {field.minCount > 0 && <span> (required)</span>}
-            </Label>
-            <AnswerControl
-              field={field}
-              disabled={disabled}
-              preview={preview}
-              value={values[field.key]}
-              id={id}
-              invalid={issues.some((issue) => issue.severity === "violation")}
-              describedBy={`${id}-help ${id}-issues`}
-              change={(value) => {
-                if (disabled) return;
-                setValues((current) => ({ ...current, [field.key]: value }));
-                setResult((current) => {
-                  if (!current) return current;
-                  const issues = current.issues.filter((issue) => issue.key !== field.key);
-                  return { valid: !issues.some((issue) => issue.severity === "violation"), issues };
-                });
-              }}
-            />
-            <p id={`${id}-help`} className="fm-muted">
-              {field.description}
-            </p>
-            <div id={`${id}-issues`} className="fm-validation">
-              {issues.map((issue) => (
-                <p key={issue.message}>{issue.message}</p>
-              ))}
-            </div>
-          </div>
-        );
-      });
+  const element = useRef<HTMLFormElement>(null);
+  const [found, setFound] = useState<Record<string, string>>({});
+  const idOf = (field: FieldDescriptor) => `${prefix}${field.key}`;
+  const count = Object.keys(found).length;
+  const required = form.fields.some((field) => field.minCount > 0);
+  const question = (field: FieldDescriptor) => {
+    const id = idOf(field);
+    const type = questionType(field);
+    const grouped =
+      type === "choices" || type === "choice" || type === "boolean" || type === "scale";
+    const problem = found[field.key];
+    const described = [field.description && `${id}-help`, problem && `${id}-problem`]
+      .filter(Boolean)
+      .join(" ");
+    const title = (
+      <>
+        {field.label ?? "Question"}
+        {field.minCount > 0 && (
+          <span className="fm-required">
+            {" "}
+            <span aria-hidden="true">*</span>
+            <span className="sr-only">(required)</span>
+          </span>
+        )}
+      </>
+    );
+    return (
+      <div className="fm-question" key={field.key} data-problem={problem ? "" : undefined}>
+        {grouped ? (
+          <p id={`${id}-label`} className="fm-question-title">
+            {title}
+          </p>
+        ) : (
+          <Label id={`${id}-label`} htmlFor={id} className="fm-question-title">
+            {title}
+          </Label>
+        )}
+        {field.description && (
+          <p id={`${id}-help`} className="fm-muted">
+            {field.description}
+          </p>
+        )}
+        <Control
+          field={field}
+          id={id}
+          labelId={`${id}-label`}
+          describedBy={described || undefined}
+          invalid={!!problem}
+          disabled={disabled}
+          value={Object.hasOwn(inputs, field.key) ? inputs[field.key] : undefined}
+          change={(value) => {
+            change({ ...inputs, [field.key]: value });
+            if (problem) {
+              const { [field.key]: _fixed, ...rest } = found;
+              setFound(rest);
+            }
+          }}
+        />
+        {problem && (
+          <p id={`${id}-problem`} className="fm-problem">
+            {problem}
+          </p>
+        )}
+      </div>
+    );
+  };
   return (
     <form
+      ref={element}
       noValidate
       className="fm-answer"
       onSubmit={(event) => {
         event.preventDefault();
-        if (disabled) return;
-        const submitted = { ...values };
-        // datetime-local omits seconds at minute precision; XSD dateTime needs them.
-        for (const field of form.fields) {
-          const value = submitted[field.key];
-          if (field.kind === "dateTime" && typeof value === "string" && value.length === 16)
-            submitted[field.key] = `${value}:00`;
-        }
-        const checked = validate(form, submitted);
-        setResult(checked);
-        if (checked.valid && !unsupported) onSubmit?.(submitted);
+        if (disabled || !answerable(form)) return;
+        const next = problems(form, inputs, validate);
+        setFound(next);
+        const first = asked(form).find((field) => next[field.key]);
+        if (!first) return submit(toValues(form, inputs));
+        const control = document.getElementById(idOf(first));
+        (control?.matches("input,textarea,button")
+          ? control
+          : control?.querySelector<HTMLElement>("button")
+        )?.focus();
       }}
     >
-      <h2>{form.label ?? "Untitled form"}</h2>
-      <p className="fm-muted">{form.description}</p>
-      {result && !result.valid && (
-        <p role="alert" className="fm-validation">
-          Review the highlighted answers before continuing.
+      <header className="fm-answer-head">
+        <Heading>{form.label ?? "Untitled form"}</Heading>
+        {form.description && <p className="fm-description">{form.description}</p>}
+        {required && (
+          <p className="fm-muted">
+            <span className="fm-required" aria-hidden="true">
+              *
+            </span>{" "}
+            means the question needs an answer.
+          </p>
+        )}
+      </header>
+      {sections(form).map(({ iri, label, fields }) =>
+        iri === undefined ? (
+          fields.map(question)
+        ) : fields.length ? (
+          <section key={iri} className="fm-section" aria-label={label ?? "Section"}>
+            {label && <h2>{label}</h2>}
+            {fields.map(question)}
+          </section>
+        ) : null,
+      )}
+      {!answerable(form) && (
+        <p role="alert" className="fm-notice">
+          {form.fields.length
+            ? "This form asks something that can't be answered on this page."
+            : "This form has no questions yet."}
         </p>
       )}
-      {!form.fields.length && (
-        <EmptyState
-          title="Your questions will appear here"
-          body="Add a question to start building your form."
-        />
-      )}
-      {renderFields()}
-      {groups.map((group) => (
-        <fieldset key={group.iri}>
-          <legend>{group.label ?? "Section"}</legend>
-          {renderFields(group.iri)}
-        </fieldset>
-      ))}
-      <Button type="submit" disabled={disabled || !form.fields.length || unsupported}>
-        {preview ? "Check preview answers" : "Save response to my pod"}
-      </Button>
-      {preview && <p className="fm-muted">Preview only · These answers won't be saved.</p>}
+      {children}
+      <p role="alert" className="fm-problem">
+        {count > 0 &&
+          (count === 1 ? "One answer needs another look." : `${count} answers need another look.`)}
+      </p>
+      <div>
+        <Button type="submit" disabled={disabled || !answerable(form)}>
+          {submitLabel}
+        </Button>
+      </div>
     </form>
   );
 }

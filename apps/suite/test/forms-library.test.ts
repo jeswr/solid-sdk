@@ -1,0 +1,1101 @@
+// AUTHORED-BY Claude Opus 5.6
+// @vitest-environment jsdom
+
+import dns from "node:dns/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { StorageError } from "@jeswr/storage-client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toValues } from "../src/apps/forms/lib/answers";
+import {
+  type Audience,
+  createFormAccess,
+  FormAccessError,
+} from "../src/apps/forms/lib/data/access";
+import { type FillError, isOwnForm, openForm, sendAnswer } from "../src/apps/forms/lib/data/fill";
+import { openForms } from "../src/apps/forms/lib/data/open-store";
+import {
+  createFormsStore,
+  discard,
+  FormChangedError,
+  MAX_ANSWER_BYTES,
+  MAX_ANSWERS,
+  readingModel,
+  type StoredForm,
+} from "../src/apps/forms/lib/data/store";
+import { answersFolder, formDocument } from "../src/apps/forms/lib/form-url";
+import { asked, type FormModel, type FormValues } from "../src/apps/forms/lib/questions";
+import { buildForm, templates } from "../src/apps/forms/lib/templates";
+import { DEMO_ROOT } from "../src/lib/demo-pod/constants";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
+import type { PodSession } from "../src/lib/session/pod-session";
+import { ALICE, BOB, createWacPod, HOST, ROOT } from "./forms-pod";
+
+/** The web address checks look names up in Node; the example hosts here have no address. */
+beforeEach(() => {
+  vi.spyOn(dns, "lookup").mockResolvedValue([{ address: "93.184.215.14", family: 4 }] as never);
+  syncBuiltinESMExports();
+});
+const anyone: Audience = { kind: "anyone" };
+const TTL = { "content-type": "text/turtle" };
+afterEach(() => vi.restoreAllMocks());
+
+async function setup() {
+  const wac = createWacPod();
+  await wac.ready;
+  const alice = wac.session();
+  const library = await openForms(alice);
+  const make = (label = "Tea") =>
+    library.store.create(
+      buildForm("https://x.example/new.ttl#form", { label }, [
+        ["text", "Name", { minCount: 1 }],
+        [
+          "choices",
+          "When?",
+          {
+            options: [
+              { value: "Morning", termType: "Literal" },
+              { value: "Evening", termType: "Literal" },
+            ],
+          },
+        ],
+        ["integer", "How many?", { minInclusive: 1, maxInclusive: 4 }],
+      ]),
+    );
+  /** Someone with no account: only what the web itself would let them do. */
+  const visitor = {
+    ...alice,
+    webId: "",
+    storageUrl: "https://none.example/",
+    fetch: async () => {
+      throw new Error("no account");
+    },
+  } as unknown as PodSession;
+  const bob = wac.session(BOB, "https://bob.example/");
+  return { ...wac, ...library, alice, bob, visitor, make };
+}
+const values = (form: FormModel, name = "Robin"): FormValues => {
+  const [who, when, many] = asked(form).map((field) => field.key) as [string, string, string];
+  return toValues(form, { [who]: name, [when]: ["Morning"], [many]: "2" });
+};
+const firstOf = (form: FormModel) => asked(form)[0]?.key as string;
+
+describe("keeping forms", () => {
+  it("keeps every template as written, in a folder only the owner can open", async () => {
+    const { store, as } = await setup();
+    for (const template of templates) {
+      const { model } = await store.create(template.build("https://x.example/new.ttl#form"));
+      const again = await store.read(formDocument(model.shape));
+      expect(again.model).toEqual(model);
+      expect(asked(model).length).toBeGreaterThan(0);
+      for (const who of [undefined, BOB])
+        expect((await as(who)(formDocument(model.shape))).status).toBe(who ? 403 : 401);
+    }
+    expect((await store.list()).forms).toHaveLength(templates.length);
+    expect((await as()(store.formsFolder)).status).toBe(401);
+  });
+  it("opens once for a session, and again after a failure", async () => {
+    const wac = createWacPod();
+    await wac.ready;
+    let broken = true;
+    const session = {
+      ...wac.session(),
+      fetch: (async (input, init) =>
+        broken ? new Response(null, { status: 503 }) : wac.as(ALICE)(input, init)) as typeof fetch,
+    } as PodSession;
+    await expect(openForms(session)).rejects.toThrow("Couldn't prepare the forms folder");
+    broken = false;
+    await vi.waitFor(async () => expect(await openForms(session)).toBe(await openForms(session)));
+  });
+  it("skips files that are not forms, but fails when the storage can't be read", async () => {
+    const { store, make, pod, alice } = await setup();
+    await make();
+    await pod.fetch(`${store.formsFolder}note.ttl`, {
+      method: "PUT",
+      headers: TTL,
+      body: "<#a> <#b> <#c> .",
+    });
+    await pod.fetch(`${store.formsFolder}broken.ttl`, {
+      method: "PUT",
+      headers: TTL,
+      body: "not turtle",
+    });
+    const { forms, skipped } = await store.list();
+    expect(forms).toHaveLength(1);
+    expect(forms[0]?.modified).toBeInstanceOf(Date);
+    expect(skipped.sort()).toEqual([
+      `${store.formsFolder}broken.ttl`,
+      `${store.formsFolder}note.ttl`,
+    ]);
+    const down = {
+      ...alice,
+      fetch: (async (input, init) =>
+        String(input).endsWith("note.ttl")
+          ? new Response(null, { status: 401 })
+          : alice.fetch(input, init)) as typeof fetch,
+    } as PodSession;
+    await expect((await openForms(down)).store.list()).rejects.toMatchObject({
+      code: "unauthenticated",
+    });
+  });
+  it("saves changes and reads them back", async () => {
+    const { store, make } = await setup();
+    const first = await make();
+    const saved = await store.save(first, { ...first.model, label: "Coffee" });
+    expect((await store.read(first.url)).model.label).toBe("Coffee");
+    expect(saved.etag).not.toBe(first.etag);
+    await store.save(saved, { ...saved.model, label: "Cake" }, true);
+    expect((await store.read(first.url)).model.label).toBe("Cake");
+  });
+  it("never saves over a change made somewhere else", async () => {
+    const { store, make, alice } = await setup();
+    const first = await make();
+    const other = (await openForms({ ...alice, fetch: (i, n) => alice.fetch(i, n) } as PodSession))
+      .store;
+    await other.save(first, { ...first.model, label: "Theirs" });
+    const clash = await store
+      .save(first, { ...first.model, label: "Mine" })
+      .catch((error) => error);
+    expect(clash).toBeInstanceOf(FormChangedError);
+    expect(clash.latest.model.label).toBe("Theirs");
+    expect((await store.read(first.url)).model.label).toBe("Theirs");
+    // The same change made in both places is not a clash.
+    expect((await store.save(first, { ...first.model, label: "Theirs" })).model.label).toBe(
+      "Theirs",
+    );
+  });
+  it("carries on after its own save, whose reply was lost", async () => {
+    const { alice, make } = await setup();
+    let lose = false;
+    const flaky = {
+      ...alice,
+      fetch: (async (input, init) => {
+        const response = await alice.fetch(input, init);
+        if (lose && init?.method === "PUT") {
+          lose = false;
+          throw new TypeError("connection lost");
+        }
+        return response;
+      }) as typeof fetch,
+    } as PodSession;
+    const first = await make();
+    const { store } = await openForms(flaky);
+    lose = true;
+    await expect(store.save(first, { ...first.model, label: "One" })).rejects.toMatchObject({
+      code: "network",
+    });
+    expect((await store.save(first, { ...first.model, label: "Two" })).model.label).toBe("Two");
+  });
+  it("refuses to save a form it has no version of, or that came back different", async () => {
+    const { store, make, alice } = await setup();
+    const first = await make();
+    await expect(store.save({ ...first, etag: null }, first.model)).rejects.toThrow("no version");
+    let swap: string | undefined;
+    const odd = {
+      ...alice,
+      fetch: (async (input, init) => {
+        const response = await alice.fetch(input, init);
+        return swap && (init?.method ?? "GET") === "GET" && String(input) === first.url
+          ? new Response((await response.text()).replaceAll(swap, "Swapped"), response)
+          : response;
+      }) as typeof fetch,
+    } as PodSession;
+    swap = "Other";
+    const { store: watched } = await openForms(odd);
+    await expect(watched.save(first, { ...first.model, label: "Other" })).rejects.toBeInstanceOf(
+      FormChangedError,
+    );
+    swap = "Tea";
+    const { url: _url, ...rest } = first;
+    const always = {
+      ...odd,
+      fetch: (async (input, init) => {
+        const response = await alice.fetch(input, init);
+        return (init?.method ?? "GET") === "GET" && String(input).endsWith(".ttl")
+          ? new Response((await response.text()).replaceAll("Tea", "Swapped"), response)
+          : response;
+      }) as typeof fetch,
+    } as PodSession;
+    await expect((await openForms(always)).store.create(rest.model)).rejects.toThrow(
+      "not saved as it was written",
+    );
+  });
+  it("checks whether a form was made when the reply was lost", async () => {
+    const { alice, make } = await setup();
+    const first = await make();
+    let status: number | undefined;
+    const flaky = {
+      ...alice,
+      fetch: (async (input, init) => {
+        const making =
+          init?.method === "POST" || (init?.method === "PUT" && String(input).endsWith(".ttl"));
+        if (making && status === 507) return new Response(null, { status });
+        const response = await alice.fetch(input, init);
+        return making && status ? new Response(null, { status }) : response;
+      }) as typeof fetch,
+    } as PodSession;
+    const { store } = await openForms(flaky);
+    status = 502;
+    expect((await store.create({ ...first.model, label: "Lost reply" })).model.label).toBe(
+      "Lost reply",
+    );
+    status = 507;
+    await expect(store.create(first.model)).rejects.toThrow();
+  });
+  it("saves a very large form while the page stays, as browsers refuse it on the way out", async () => {
+    const { store, make, requests } = await setup();
+    const first = await make();
+    requests.length = 0;
+    const small = await store.save(first, { ...first.model, label: "Small" }, true);
+    await store.save(small, { ...small.model, description: "x".repeat(70_000) }, true);
+    const puts = requests
+      .filter(({ method }) => method === "PUT")
+      .map(({ init }) => init.keepalive);
+    expect(puts).toEqual([true, false]);
+  });
+  it("deletes a form with its answers, and nothing else", async () => {
+    const { store, access, make, visitor, pod } = await setup();
+    const [gone, kept] = [await make("Gone"), await make("Kept")];
+    for (const form of [gone, kept]) {
+      await access.open(form.model.shape, anyone);
+      await sendAnswer(form.model, values(form.model), {
+        id: "one",
+        route: "visitor",
+        session: visitor,
+      });
+    }
+    await access.close(gone.model.shape);
+    await store.remove(gone);
+    expect(pod.has(gone.url)).toBe(false);
+    expect(pod.has(answersFolder(gone.model.shape))).toBe(false);
+    expect((await store.answers(kept.model)).answers).toHaveLength(1);
+    await store.remove(gone);
+    const odd: StoredForm = {
+      ...kept,
+      url: `${store.formsFolder}no.ttl`,
+      model: { ...kept.model, shape: `${ROOT}x` },
+    };
+    await store.remove(odd);
+    expect((await store.answers(kept.model)).answers).toHaveLength(1);
+  });
+});
+
+describe("opening a form for answers", () => {
+  it("lets anyone add an answer and nothing more", async () => {
+    const { store, access, make, as, visitor, bob } = await setup();
+    const [form, other] = [await make(), await make("Private")];
+    const { shape } = form.model;
+    expect(await access.read(shape)).toEqual({ status: "closed" });
+    expect(await access.open(shape, anyone)).toEqual({ status: "open", audience: anyone });
+    // Checking leaves nothing behind.
+    expect(await store.count(form.model)).toBe(0);
+    await sendAnswer(form.model, values(form.model), {
+      id: "one",
+      route: "visitor",
+      session: visitor,
+    });
+    await sendAnswer(form.model, values(form.model, "Bob"), {
+      id: "two",
+      route: "visitor",
+      session: bob,
+      sender: BOB,
+    });
+
+    const folder = answersFolder(shape);
+    const { answers, unreadable, more } = await store.answers(form.model);
+    expect({ unreadable, more }).toEqual({ unreadable: [], more: false });
+    expect(
+      answers.map(({ sender, values: given }) => [sender, given[firstOf(form.model)]]).sort(),
+    ).toEqual(
+      [
+        [BOB, ["Bob"]],
+        [undefined, ["Robin"]],
+      ].sort(),
+    );
+    const sent = answers[0]?.urls[0] as string;
+    for (const who of [undefined, BOB]) {
+      const status = async (url: string, method = "GET") =>
+        (
+          await as(who)(url, {
+            method,
+            headers: TTL,
+            ...(method === "PUT" || method === "POST" ? { body: "" } : {}),
+          })
+        ).status;
+      const refused = who ? 403 : 401;
+      expect(await status(formDocument(shape))).toBe(200);
+      for (const [url, method] of [
+        [folder, "GET"],
+        [folder, "HEAD"],
+        [folder, "DELETE"],
+        [sent, "GET"],
+        [sent, "HEAD"],
+        [sent, "PUT"],
+        [sent, "DELETE"],
+        [`${folder}chosen.ttl`, "PUT"],
+        [`${folder}.acl`, "GET"],
+        [formDocument(shape), "PUT"],
+        [formDocument(shape), "DELETE"],
+        [`${formDocument(shape)}.acl`, "GET"],
+        [store.formsFolder, "GET"],
+        [store.formsFolder, "POST"],
+        [other.url, "GET"],
+        [`${ROOT}forms/responses/`, "POST"],
+      ] as const)
+        expect(await status(url, method), `${who} ${method} ${url}`).toBe(refused);
+    }
+  });
+  it("opens to the people named, or to anyone signed in, and changes from one to the other", async () => {
+    const { access, make, as, visitor, bob, session } = await setup();
+    const { model } = await make();
+    const carol = session("https://carol.example/#me", "https://carol.example/");
+    const send = (who: PodSession, route: "visitor" | "account") =>
+      sendAnswer(model, values(model), { id: "a", route, session: who }).then(
+        () => "sent",
+        (error: FillError) => error.problem,
+      );
+    const named: Audience = { kind: "people", webIds: [BOB] };
+    expect(await access.open(model.shape, named)).toEqual({ status: "open", audience: named });
+    expect([
+      await send(bob, "account"),
+      await send(carol, "account"),
+      await send(visitor, "visitor"),
+    ]).toEqual(["sent", "not-allowed", "not-allowed"]);
+    expect((await as(BOB)(answersFolder(model.shape))).status).toBe(403);
+    await access.open(model.shape, { kind: "signed-in" });
+    expect([await send(carol, "account"), await send(visitor, "visitor")]).toEqual([
+      "sent",
+      "not-allowed",
+    ]);
+    // Narrowing takes away what the wider audience had.
+    await access.open(model.shape, anyone);
+    await access.open(model.shape, named);
+    expect([
+      await send(bob, "account"),
+      await send(carol, "account"),
+      await send(visitor, "visitor"),
+    ]).toEqual(["sent", "not-allowed", "not-allowed"]);
+    expect((await as()(formDocument(model.shape))).status).toBe(401);
+  });
+  it("closes again, for everyone, and keeps the answers", async () => {
+    const { store, access, make, as, bob, visitor } = await setup();
+    const { model } = await make();
+    await access.open(model.shape, anyone);
+    await sendAnswer(model, values(model), { id: "one", route: "visitor", session: visitor });
+    await access.close(model.shape);
+    expect(await access.read(model.shape)).toEqual({ status: "closed" });
+    await expect(
+      sendAnswer(model, values(model), { id: "x", route: "visitor", session: visitor }),
+    ).rejects.toMatchObject({
+      problem: "not-allowed",
+    });
+    await expect(
+      sendAnswer(model, values(model), { id: "x", route: "account", session: bob }),
+    ).rejects.toMatchObject({
+      problem: "not-allowed",
+    });
+    expect((await as()(formDocument(model.shape))).status).toBe(401);
+    expect((await store.answers(model)).answers).toHaveLength(1);
+    // A form that was never opened can be closed too.
+    const other = await make();
+    await access.close(other.model.shape);
+    expect(await store.count(other.model)).toBe(0);
+  });
+  it("leaves sharing it did not set up alone until the owner makes the form private", async () => {
+    const { access, make, pod, as, store } = await setup();
+    const { model } = await make();
+    const folder = answersFolder(model.shape);
+    await access.open(model.shape, anyone);
+    const rules = await (await pod.fetch(`${folder}.acl`)).text();
+    const write = async (url: string, body: string) =>
+      pod.fetch(`${url}.acl`, { method: "PUT", headers: TTL, body });
+    const custom = async () => {
+      expect(await access.read(model.shape)).toEqual({ status: "custom" });
+      await expect(access.open(model.shape, anyone)).rejects.toMatchObject({ problem: "custom" });
+    };
+    // Someone may read the folder; what is inside can be read; the two audiences differ.
+    const owner = `<#o> a acl:Authorization; acl:agent <${ALICE}>; acl:accessTo <${folder}>; acl:default <${folder}>; acl:mode acl:Read, acl:Write, acl:Control.`;
+    const prefix =
+      "@prefix acl: <http://www.w3.org/ns/auth/acl#>. @prefix foaf: <http://xmlns.com/foaf/0.1/>. ";
+    await write(
+      folder,
+      `${prefix}${owner}<#p> a acl:Authorization; acl:agentClass foaf:Agent; acl:accessTo <${folder}>; acl:mode acl:Read, acl:Append.`,
+    );
+    await custom();
+    await write(
+      folder,
+      `${prefix}${owner}<#p> a acl:Authorization; acl:agentClass foaf:Agent; acl:accessTo <${folder}>; acl:default <${folder}>; acl:mode acl:Append.`,
+    );
+    await custom();
+    await write(
+      folder,
+      `${prefix}${owner}<#p> a acl:Authorization; acl:agent <${BOB}>; acl:accessTo <${folder}>; acl:mode acl:Append.`,
+    );
+    await custom();
+    await write(folder, rules);
+    expect(await access.read(model.shape)).toMatchObject({ status: "open" });
+    // A mix of audiences that this app does not offer.
+    const both = (url: string, mode: string) =>
+      `${prefix}<#o> a acl:Authorization; acl:agent <${ALICE}>; acl:accessTo <${url}>; acl:default <${url}>; acl:mode acl:Read, acl:Write, acl:Control. <#p> a acl:Authorization; acl:agentClass acl:AuthenticatedAgent; acl:agent <${BOB}>; acl:accessTo <${url}>; acl:mode acl:${mode}.`;
+    await write(folder, both(folder, "Append"));
+    await write(
+      formDocument(model.shape),
+      both(formDocument(model.shape), "Read").replace(/acl:default <[^>]*>; /, ""),
+    );
+    await custom();
+    await access.close(model.shape);
+    expect(await access.read(model.shape)).toEqual({ status: "closed" });
+    expect((await as(BOB)(store.formsFolder)).status).toBe(403);
+    expect((await as(BOB)(folder, { method: "POST", headers: TTL, body: "" })).status).toBe(403);
+  });
+
+  /** A storage that answers some requests from visitors differently from the rules it was given. */
+  async function against(answer: (url: string, method: string) => Response | undefined) {
+    const ready = await setup();
+    const form = await ready.make();
+    const session = {
+      ...ready.alice,
+      fetch: (i: string, n?: RequestInit) => ready.alice.fetch(i, n),
+      publicFetch: (async (input, init) =>
+        answer(String(input), init?.method ?? "GET") ?? ready.as()(input, init)) as typeof fetch,
+    } as PodSession;
+    const { access } = await openForms(session);
+    return { ...ready, access, form, shape: form.model.shape };
+  }
+  it.each([
+    [
+      "shows the folder to visitors",
+      (url: string, method: string) => url.endsWith("-answers/") && method === "GET",
+    ],
+    [
+      "shows an answer to visitors",
+      (url: string, method: string) => url.includes("-answers/check-") && method === "GET",
+    ],
+  ])("closes the form again when the storage %s", async (_name, leaks) => {
+    const { access, shape, as, store, form } = await against((url, method) =>
+      leaks(url, method) ? new Response("leak") : undefined,
+    );
+    await expect(access.open(shape, anyone)).rejects.toMatchObject({ problem: "not-private" });
+    expect(await access.read(shape)).toEqual({ status: "closed" });
+    expect((await as()(formDocument(shape))).status).toBe(401);
+    expect(await store.count(form.model)).toBe(0);
+  });
+  it("closes the form again when visitors can't really use it", async () => {
+    for (const refuse of [
+      (url: string, method: string) => url.endsWith(".ttl") && method === "GET",
+      (_url: string, method: string) => method === "POST",
+    ]) {
+      const { access, shape } = await against((url, method) =>
+        refuse(url, method) ? new Response(null, { status: 403 }) : undefined,
+      );
+      await expect(access.open(shape, anyone)).rejects.toMatchObject({ problem: "not-private" });
+      expect(await access.read(shape)).toEqual({ status: "closed" });
+    }
+  });
+  it("says so when a form that must not stay open can't be closed", async () => {
+    const { alice, make, as } = await setup();
+    const { model } = await make();
+    let refuse = false;
+    const session = {
+      ...alice,
+      fetch: (async (input, init) =>
+        refuse && String(input).endsWith(".acl") && init?.method === "PUT"
+          ? new Response(null, { status: 500 })
+          : alice.fetch(input, init)) as typeof fetch,
+      publicFetch: (async (input, init) => {
+        // The check fails, and from then on nothing about access can be changed.
+        refuse = true;
+        return as()(input, { ...init, method: "OPTIONS" });
+      }) as typeof fetch,
+    } as PodSession;
+    const { access } = await openForms(session);
+    await expect(access.open(model.shape, anyone)).rejects.toMatchObject({ problem: "stuck-open" });
+    await expect(access.close(model.shape)).rejects.toMatchObject({ problem: "stuck-open" });
+    await expect(access.open(model.shape, anyone)).rejects.toMatchObject({ problem: "failed" });
+  });
+  it("says so when who can answer can't be read, or closing did not take", async () => {
+    const { alice, make } = await setup();
+    const { model } = await make();
+    let mode: "down" | "deaf" | undefined;
+    const open = await (async () => {
+      const session = {
+        ...alice,
+        fetch: (async (input, init) => {
+          if (mode === "down" && String(input).endsWith(".ttl")) throw new TypeError("offline");
+          return alice.fetch(input, init);
+        }) as typeof fetch,
+      } as PodSession;
+      return openForms(session);
+    })();
+    mode = "down";
+    await expect(open.access.read(model.shape)).rejects.toMatchObject({ problem: "unknown" });
+    await expect(open.access.close(model.shape)).rejects.toBeInstanceOf(FormAccessError);
+  });
+  it("refuses a storage whose access rules can't let people only add", async () => {
+    const { alice, make, pod } = await setup();
+    const { model } = await make();
+    const acp = "http://www.w3.org/ns/solid/acp#";
+    let changed = false;
+    const other = {
+      ...alice,
+      fetch: (async (input, init) => {
+        const url = String(input);
+        if (!changed || !url.endsWith(".acl")) return alice.fetch(input, init);
+        const about = url.slice(0, -4);
+        return new Response(
+          `<> a <${acp}AccessControlResource>; <${acp}resource> <${about}>; <${acp}accessControl> <#c>; <${acp}memberAccessControl> <#c>.
+           <#c> a <${acp}AccessControl>; <${acp}apply> <#p>.
+           <#p> a <${acp}Policy>; <${acp}allow> <http://www.w3.org/ns/auth/acl#Read>; <${acp}anyOf> <#m>.
+           <#m> a <${acp}Matcher>; <${acp}agent> <${ALICE}>.`,
+          { headers: { ...TTL, etag: '"1"' } },
+        );
+      }) as typeof fetch,
+    } as PodSession;
+    const { access } = await openForms(other);
+    changed = true;
+    await expect(access.read(model.shape)).rejects.toMatchObject({ problem: "unsupported" });
+    await expect(access.open(model.shape, anyone)).rejects.toMatchObject({
+      problem: "unsupported",
+    });
+    expect(pod.has(answersFolder(model.shape))).toBe(false);
+    const lws = createFormAccess({ protocol: "lws" } as never, alice);
+    await expect(lws.open(model.shape, anyone)).rejects.toMatchObject({ problem: "unsupported" });
+  });
+  it("tidies up its own check wherever a storage says it put it", async () => {
+    for (const location of ["https://evil.example/x.ttl", undefined]) {
+      const { alice, make, as, store } = await setup();
+      const form = await make();
+      const session = {
+        ...alice,
+        fetch: (i: string, n?: RequestInit) => alice.fetch(i, n),
+        publicFetch: (async (input, init) => {
+          const response = await as()(input, init);
+          if (init?.method !== "POST") return response;
+          return new Response(null, { status: 201, headers: location ? { location } : {} });
+        }) as typeof fetch,
+      } as PodSession;
+      const { access } = await openForms(session);
+      expect((await access.open(form.model.shape, anyone)).status).toBe("open");
+      expect(await store.count(form.model)).toBe(0);
+    }
+  });
+  it("reports a form as still open when closing it had no effect", async () => {
+    const { alice, make } = await setup();
+    const { model } = await make();
+    await (await openForms(alice)).access.open(model.shape, anyone);
+    const rules = `${formDocument(model.shape)}.acl`;
+    const open = await (await alice.fetch(rules)).text();
+    let reads = -1;
+    const session = {
+      ...alice,
+      fetch: (async (input, init) => {
+        // The storage agrees to the change and shows it once, then goes back to what it had.
+        const method = init?.method ?? "GET";
+        if (String(input) === rules && method !== "GET") reads = 0;
+        if (String(input) === rules && method === "GET" && reads >= 0 && ++reads > 1)
+          return new Response(open, { headers: { ...TTL, etag: '"old"' } });
+        return alice.fetch(input, init);
+      }) as typeof fetch,
+    } as PodSession;
+    const { access } = await openForms(session);
+    await expect(access.close(model.shape)).rejects.toMatchObject({ problem: "stuck-open" });
+  });
+  it("does not take a folder it can't reach for a missing one", async () => {
+    const storage = {
+      protocol: "solid",
+      head: async () => {
+        throw new StorageError("network", { method: "HEAD", url: ROOT });
+      },
+    };
+    const access = createFormAccess(storage as never, createWacPod().session());
+    await expect(access.close(`${ROOT}forms/a.ttl#form`)).rejects.toMatchObject({
+      problem: "stuck-open",
+    });
+  });
+  it("refuses too many or no people", async () => {
+    const { access, make } = await setup();
+    const { model } = await make();
+    for (const webIds of [[], Array.from({ length: 51 }, (_, i) => `https://p${i}.example/#me`)])
+      await expect(access.open(model.shape, { kind: "people", webIds })).rejects.toMatchObject({
+        problem: "failed",
+      });
+    expect(await access.read(model.shape)).toEqual({ status: "closed" });
+  });
+});
+
+describe("answering", () => {
+  it("sends only to the form's own folder, once, with no credentials", async () => {
+    const { access, make, requests, visitor, store } = await setup();
+    const { model } = await make();
+    await access.open(model.shape, anyone);
+    requests.length = 0;
+    const opened = await openForm(model.shape, visitor);
+    expect(opened).toMatchObject({ route: "visitor", model: { label: "Tea" } });
+    const options = { id: "same", route: opened.route, session: visitor } as const;
+    await sendAnswer(opened.model, values(opened.model), options);
+    // The reply was lost, so the person sent it again.
+    await sendAnswer(opened.model, values(opened.model), options);
+    expect(requests.map(({ who, method, url }) => [who, method, url])).toEqual([
+      [undefined, "GET", formDocument(model.shape)],
+      [undefined, "POST", answersFolder(model.shape)],
+      [undefined, "POST", answersFolder(model.shape)],
+    ]);
+    for (const { init } of requests) {
+      expect(init).toMatchObject({ credentials: "omit", redirect: "manual" });
+      expect(new Headers(init.headers).has("authorization")).toBe(false);
+    }
+    expect(String(requests[1]?.init.body)).not.toContain(BOB);
+    const { answers } = await store.answers(model);
+    expect(answers).toHaveLength(1);
+    expect(answers[0]?.urls).toHaveLength(2);
+    // Deleting it deletes both copies.
+    await store.deleteAnswers(answers[0]?.urls ?? [], model);
+    expect(await store.count(model)).toBe(0);
+  });
+  it("uses an account only once that was agreed, and without one only as a visitor", async () => {
+    const { access, make, bob, requests } = await setup();
+    const { model } = await make();
+    await access.open(model.shape, { kind: "people", webIds: [BOB] });
+    requests.length = 0;
+    await expect(openForm(model.shape, bob)).rejects.toMatchObject({
+      problem: "needs-account",
+      status: 401,
+    });
+    expect(requests.every(({ who }) => who === undefined)).toBe(true);
+    expect(await openForm(model.shape, bob, true)).toMatchObject({ route: "account" });
+    await access.close(model.shape);
+    await expect(openForm(model.shape, bob, true)).rejects.toMatchObject({
+      problem: "not-allowed",
+    });
+    await expect(openForm(model.shape, undefined, true)).rejects.toMatchObject({
+      problem: "needs-account",
+    });
+  });
+  it("reads the owner's own form from their own storage", async () => {
+    const { make, alice, bob } = await setup();
+    const { model } = await make();
+    expect(isOwnForm(alice, model.shape)).toBe(true);
+    expect(isOwnForm(bob, model.shape)).toBe(false);
+    expect(isOwnForm(undefined, model.shape)).toBe(false);
+    expect(await openForm(model.shape, alice)).toMatchObject({ route: "own" });
+  });
+  const Form = `${HOST}alice/forms/a.ttl#form`;
+  const over = (respond: (input: string, init: RequestInit) => Response | Promise<Response>) => {
+    const spy = vi.fn(respond);
+    vi.stubGlobal("fetch", ((input: string, init: RequestInit = {}) =>
+      spy(input, init)) as typeof fetch);
+    return spy;
+  };
+  it("treats a stranger's form as hostile", async () => {
+    const cases: [Response | Error, string][] = [
+      [new Response(null, { status: 404 }), "missing"],
+      [new Response(null, { status: 410 }), "missing"],
+      [new Response(null, { status: 403 }), "needs-account"],
+      [new Response(null, { status: 500 }), "unreachable"],
+      [new TypeError("offline"), "unreachable"],
+      [new Response("x".repeat(1024 * 1024 + 1), { headers: TTL }), "unreachable"],
+      [new Response("not turtle", { headers: TTL }), "unreadable"],
+      [
+        new Response("<#form> <http://purl.org/dc/terms/title> 'x' .", { headers: TTL }),
+        "unreadable",
+      ],
+      [new Response("<html>", { headers: { "content-type": "text/html" } }), "unreadable"],
+      // A JSON-LD form may not make the page fetch a context from anywhere.
+      [
+        new Response('{"@context":"https://evil.example/c","@id":"x"}', {
+          headers: { "content-type": "application/ld+json" },
+        }),
+        "unreadable",
+      ],
+    ];
+    for (const [reply, problem] of cases) {
+      const spy = over(() => {
+        if (reply instanceof Error) throw reply;
+        return reply;
+      });
+      await expect(openForm(Form, undefined), problem).rejects.toMatchObject({ problem });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy.mock.calls[0]?.[1]).toMatchObject({ credentials: "omit", redirect: "manual" });
+    }
+    vi.unstubAllGlobals();
+  });
+  it("never opens a form at a private network address", async () => {
+    const spy = over(() => new Response("", { headers: TTL }));
+    for (const host of ["10.0.0.1", "192.168.1.1", "169.254.169.254", "127.0.0.1", "[::1]"])
+      await expect(openForm(`https://${host}/a.ttl#form`, undefined)).rejects.toMatchObject({
+        problem: "unreachable",
+      });
+    expect(spy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+  it("says what became of the answers", async () => {
+    const { make, bob } = await setup();
+    const { model } = await make();
+    const send = (form = values(model)) =>
+      sendAnswer(model, form, { id: "a", route: "visitor", session: undefined }).then(
+        () => "sent",
+        (error: FillError) => error.problem ?? String(error),
+      );
+    for (const [status, problem] of [
+      [201, "sent"],
+      [401, "not-allowed"],
+      [403, "not-allowed"],
+      [404, "not-allowed"],
+      [413, "too-long"],
+      [409, "refused"],
+      [500, "uncertain"],
+    ] as const) {
+      over(() => new Response(null, { status }));
+      expect(await send(), String(status)).toBe(problem);
+    }
+    // A redirect is never followed, so answers can't be passed on to another place.
+    const away = () =>
+      new Response(null, { status: 307, headers: { location: "https://evil.example/" } });
+    const spy = over(away);
+    expect(await send()).toBe("uncertain");
+    await expect(openForm(Form, undefined)).rejects.toMatchObject({ problem: "unreachable" });
+    expect(spy).toHaveBeenCalledTimes(2);
+    const account = { ...bob, fetch: spy as unknown as typeof fetch };
+    await expect(
+      sendAnswer(model, values(model), { id: "a", route: "account", session: account }),
+    ).rejects.toMatchObject({ problem: "uncertain" });
+    expect(spy.mock.calls.every(([url]) => String(url).startsWith(HOST))).toBe(true);
+    spy.mockClear();
+    // Each answer is within what a question takes, but there are too many of them.
+    const long = buildForm(
+      model.shape,
+      { label: "Long" },
+      Array.from({ length: 30 }, () => ["multiline", "Why?"] as ["multiline", string]),
+    );
+    const essay = Object.fromEntries(long.fields.map(({ key }) => [key, "x".repeat(9_000)]));
+    await expect(
+      sendAnswer(long, essay, { id: "a", route: "visitor", session: undefined }),
+    ).rejects.toMatchObject({ problem: "too-long" });
+    expect(spy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+  it("keeps the person's own copy where only they can open it", async () => {
+    const { store, make, as, pod } = await setup();
+    const { model } = await make();
+    await store.keepCopy(model, values(model));
+    const folder = `${ROOT}forms/responses/`;
+    expect(pod.has(folder)).toBe(true);
+    expect((await as()(folder)).status).toBe(401);
+    // A copy is not an answer the author received.
+    expect((await store.answers(model)).answers).toEqual([]);
+    expect((await store.list()).forms).toHaveLength(1);
+  });
+});
+
+describe("reading answers from anyone", () => {
+  async function received(bodies: Record<string, string>, type = "text/turtle") {
+    const ready = await setup();
+    const { model } = await ready.make();
+    await ready.access.open(model.shape, anyone);
+    const folder = answersFolder(model.shape);
+    for (const [name, body] of Object.entries(bodies)) {
+      const text = body
+        .replaceAll("FORM", model.shape)
+        .replace(/FIELD(\d)/g, (_all, at) => asked(model)[Number(at)]?.path as string);
+      const response = await ready.as()(folder, {
+        method: "POST",
+        headers: { "content-type": type, slug: name },
+        body: text,
+      });
+      expect(response.status).toBe(201);
+    }
+    return { ...ready, model, folder };
+  }
+  const Dct = "http://purl.org/dc/terms/";
+  it("shows what can be read, counts what can't, and shows only this form's questions", async () => {
+    const { store, model, folder } = await received({
+      "good.ttl": `<#a> <${Dct}conformsTo> <FORM>; <FIELD0> "Robin"; <https://x.example/extra> "surprise" .`,
+      "partial.ttl": `<#a> <${Dct}conformsTo> <FORM> .`,
+      "reworded.ttl": `<#a> <${Dct}conformsTo> <FORM>; <FIELD0> "Ash"; <FIELD1> "Midnight"; <FIELD2> 99 .`,
+      "other-form.ttl": `<#a> <${Dct}conformsTo> <https://x.example/#form>; <FIELD0> "Robin" .`,
+      "two.ttl": `<#a> <${Dct}conformsTo> <FORM> . <#b> <${Dct}conformsTo> <FORM> .`,
+      "blank.ttl": `[] <${Dct}conformsTo> <FORM> .`,
+      "junk.ttl": "this is not an answer",
+      "wrong-type.ttl": `<#a> <${Dct}conformsTo> <FORM>; <FIELD2> "many" .`,
+      "huge.ttl": `<#a> <${Dct}conformsTo> <FORM>; <FIELD0> "${"x".repeat(MAX_ANSWER_BYTES)}" .`,
+    });
+    const { answers, unreadable } = await store.answers(model);
+    const names = answers.map(({ values: given }) => given[firstOf(model)]).sort();
+    expect(names).toEqual([["Ash"], ["Robin"], undefined, undefined]);
+    for (const { values: given } of answers)
+      for (const key of Object.keys(given))
+        expect(model.fields.some((field) => field.key === key)).toBe(true);
+    expect(unreadable).toHaveLength(5);
+    await store.deleteAnswers(unreadable, model);
+    expect(await store.count(model)).toBe(4);
+    await expect(store.deleteAnswers([formDocument(model.shape)], model)).rejects.toThrow(
+      "Not an answer",
+    );
+    expect(unreadable.every((url) => url.startsWith(folder))).toBe(true);
+  });
+  it("believes a name only when it is one web address", async () => {
+    const say = (creator: string) => `<#a> <${Dct}conformsTo> <FORM>; <${Dct}creator> ${creator} .`;
+    const { store, model } = await received({
+      "ok.ttl": say("<https://bob.example/#me>"),
+      "two.ttl": say("<https://bob.example/#me>, <https://ash.example/#me>"),
+      "script.ttl": say("<javascript:alert>"),
+      "login.ttl": say("<https://bank.example@evil.example/>"),
+      "long.ttl": say(`<https://bob.example/${"a".repeat(600)}>`),
+      "text.ttl": say('"Alice"'),
+    });
+    const { answers, unreadable } = await store.answers(model);
+    expect(unreadable).toEqual([]);
+    expect(answers.map(({ sender }) => sender).filter(Boolean)).toEqual([
+      "https://bob.example/#me",
+    ]);
+  });
+  it("does not let one answer hide another by using its name", async () => {
+    const as = (name: string) =>
+      `<https://x.example/#same> <${Dct}conformsTo> <FORM>; <FIELD0> "${name}" .`;
+    const { store, model } = await received({
+      "a.ttl": as("Robin"),
+      "b.ttl": as("Not Robin"),
+      "c.ttl": as("Robin"),
+    });
+    const { answers } = await store.answers(model);
+    expect(answers.map(({ urls }) => urls.length).sort()).toEqual([1, 2]);
+  });
+  it("shows the newest when there are very many, and ignores folders inside", async () => {
+    const { store, model, folder, pod } = await received({});
+    await pod.fetch(`${folder}inside/`, {
+      method: "PUT",
+      headers: { ...TTL, link: '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"' },
+      body: "",
+    });
+    expect(await store.count(model)).toBe(0);
+    for (let index = 0; index <= MAX_ANSWERS; index++)
+      await pod.fetch(`${folder}${index}.ttl`, {
+        method: "PUT",
+        headers: TTL,
+        body: `<#a> <${Dct}conformsTo> <${model.shape}>; <${asked(model)[0]?.path}> "${index}" .`,
+      });
+    const { answers, more } = await store.answers(model);
+    expect(answers).toHaveLength(MAX_ANSWERS);
+    expect(more).toBe(true);
+  }, 30_000);
+  it("reads each answer once, and survives one that breaks the storage or has just been deleted", async () => {
+    const { alice, model, folder, requests } = await received({
+      "a.ttl": `<#a> <${Dct}conformsTo> <FORM>; <FIELD0> "A" .`,
+      "b.ttl": `<#a> <${Dct}conformsTo> <FORM>; <FIELD0> "B" .`,
+      "c.ttl": `<#a> <${Dct}conformsTo> <FORM>; <FIELD0> "C" .`,
+    });
+    let status: Record<string, number> = {};
+    const { store } = await openForms({
+      ...alice,
+      fetch: (async (input, init) => {
+        const bad = status[String(input).slice(folder.length)];
+        return bad ? new Response(null, { status: bad }) : alice.fetch(input, init);
+      }) as typeof fetch,
+    } as PodSession);
+    status = { "a.ttl": 500, "b.ttl": 404 };
+    const first = await store.answers(model);
+    expect(first.answers).toHaveLength(1);
+    expect(first.unreadable).toEqual([`${folder}a.ttl`]);
+    status = {};
+    expect((await store.answers(model)).answers).toHaveLength(3);
+    requests.length = 0;
+    expect((await store.answers(model)).answers).toHaveLength(3);
+    expect(requests.filter(({ url }) => url.endsWith(".ttl"))).toEqual([]);
+    const again = (
+      await openForms({
+        ...alice,
+        fetch: (async (i, n) =>
+          String(i).endsWith("a.ttl")
+            ? new Response(null, { status: 401 })
+            : alice.fetch(i, n)) as typeof fetch,
+      } as PodSession)
+    ).store;
+    await expect(again.answers(model)).rejects.toMatchObject({ code: "unauthenticated" });
+  });
+  it("still counts answers to a question that was changed later", async () => {
+    const { store, model } = await received({
+      "a.ttl": `<#a> <${Dct}conformsTo> <FORM>; <FIELD0> "A"; <FIELD1> "Morning"; <FIELD2> 3 .`,
+    });
+    const [, when, many] = asked(model);
+    const changed = {
+      ...model,
+      fields: [
+        ...model.fields.filter((field) => field !== when && field !== many),
+        { ...many, minInclusive: 10, maxInclusive: 20 },
+        { ...when, options: [{ value: "Noon", termType: "Literal" as const }], maxCount: 1 },
+      ] as FormModel["fields"],
+    };
+    const { answers } = await store.answers(changed);
+    expect(answers[0]?.values).toMatchObject({
+      [when?.key as string]: ["Morning"],
+      [many?.key as string]: [3],
+    });
+  });
+});
+
+describe("the demo", () => {
+  const demo = (pod = createDemoPod({ root: DEMO_ROOT })) =>
+    ({
+      mode: "demo",
+      webId: `${DEMO_ROOT}profile/card#me`,
+      displayName: "Alice",
+      storageUrl: DEMO_ROOT,
+      fetch: (input, init) => pod.fetch(input, init),
+      subscribe: () => () => {},
+      reset: async () => {},
+    }) as PodSession;
+  it("starts with an open form and a closed one, each with answers", async () => {
+    const pod = createDemoPod({ root: DEMO_ROOT });
+    const { store, access } = await openForms(demo(pod));
+    const { forms } = await store.list();
+    const about = await Promise.all(
+      forms.map(async ({ model }) => [
+        model.label,
+        (await access.read(model.shape)).status,
+        (await store.answers(model)).answers.length,
+      ]),
+    );
+    expect(about.sort()).toEqual([
+      ["Can you help at the open day?", "open", 3],
+      ["Harbour Map design review", "closed", 2],
+    ]);
+    // What a visitor does to the demo is still there next time.
+    for (const form of forms) await store.remove(form);
+    expect((await (await openForms(demo(pod))).store.list()).forms).toEqual([]);
+  });
+  it("starts over when the page closed before the samples were ready", async () => {
+    const pod = createDemoPod({ root: DEMO_ROOT });
+    let left = 25;
+    const closing = {
+      ...demo(pod),
+      fetch: (async (input, init) => {
+        if (left-- <= 0) throw new TypeError("page closed");
+        return pod.fetch(input, init);
+      }) as typeof fetch,
+    } as PodSession;
+    await expect(openForms(closing)).rejects.toThrow();
+    expect(pod.has(`${DEMO_ROOT}forms/open-day-helpers.ttl`)).toBe(true);
+    const { store, access } = await openForms(demo(pod));
+    const { forms, skipped } = await store.list();
+    expect([forms.length, skipped]).toEqual([2, []]);
+    const helpers = forms.find(({ url }) => url.endsWith("open-day-helpers.ttl")) as StoredForm;
+    expect((await store.answers(helpers.model)).answers).toHaveLength(3);
+    expect((await access.read(helpers.model.shape)).status).toBe("open");
+  });
+  it("carries over forms made in an earlier demo", async () => {
+    const pod = createDemoPod({ root: DEMO_ROOT });
+    const mine = {
+      ...buildForm(`${DEMO_ROOT}forms/mine.ttl#form`, { label: "Mine" }, [["text", "Hello"]]),
+      editVersion: 3,
+    };
+    (mine.fields[0] as { maxLength?: number }).maxLength = 5;
+    const sample = { ...mine, shape: `${DEMO_ROOT}forms/feedback.ttl#form`, label: "Old sample" };
+    await pod.fetch(`${DEMO_ROOT}forms/`, {
+      method: "PUT",
+      headers: { ...TTL, link: '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"' },
+      body: "",
+    });
+    await pod.fetch(`${DEMO_ROOT}forms/demo.json`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        forms: [mine, sample, { ...mine, label: "Broken", fields: [{ kind: "text" }] }],
+      }),
+    });
+    const { store } = await openForms(demo(pod));
+    expect((await store.list()).forms.map(({ model }) => model.label)).toContain("Mine");
+    expect((await store.list()).forms).toHaveLength(3);
+    expect(pod.has(`${DEMO_ROOT}forms/demo.json`)).toBe(false);
+  });
+});
+
+describe("storages of other kinds", () => {
+  const url = `${ROOT}forms/9f3.ttl`;
+  /** Just enough of a storage: a map, in which each entry says only what the test gives it. */
+  async function plain(entries: object[] = [], options: object = {}) {
+    const files = new Map<string, string>();
+    const { parseRdf } = await import("@jeswr/fetch-rdf");
+    const storage = {
+      protocol: "lws",
+      create: async (_folder: string, body: string | null) => {
+        files.set(url, body ?? "");
+        return { url, etag: "1" };
+      },
+      write: async (at: string, body: string) => void files.set(at, body),
+      head: async () => ({ etag: null }),
+      delete: vi.fn(async () => {}),
+      readRdf: async (at: string) => ({
+        etag: "2",
+        dataset: await parseRdf(files.get(at) ?? "", "text/turtle", { baseIRI: at }),
+      }),
+      async *listAll() {
+        yield* entries;
+      },
+      ...options,
+    };
+    const store = createFormsStore({
+      storage: storage as never,
+      formsFolder: `${ROOT}forms/`,
+      copiesFolder: async () => "",
+    });
+    return { storage, store, files };
+  }
+  it("names a form after the address its storage chose", async () => {
+    const { store } = await plain();
+    const { model } = await store.create(
+      buildForm("https://x.example/a.ttl#form", { label: "Tea" }, [["text", "Name"]]),
+    );
+    expect(model).toMatchObject({ shape: `${url}#form`, label: "Tea" });
+  });
+  it("copes with listings that leave out times and sizes, and stops at a limit", async () => {
+    const { store, files } = await plain(
+      Array.from({ length: 5_001 }, (_, index) => ({
+        kind: "resource",
+        url: `${ROOT}forms/9f3-answers/${index}.ttl`,
+      })),
+    );
+    const { model } = await store.create(
+      buildForm("https://x.example/a.ttl#form", { label: "Tea" }, [["text", "Name"]]),
+    );
+    files.set(
+      `${ROOT}forms/9f3-answers/0.ttl`,
+      `<#a> <http://purl.org/dc/terms/conformsTo> <${model.shape}> .`,
+    );
+    expect(await store.count(model)).toBe(5_000);
+    const { answers, more } = await store.answers(model);
+    expect(answers).toMatchObject([{ sent: undefined }]);
+    expect(more).toBe(true);
+  });
+  it("fails when answers can't be listed, and deletes without a version when there is none", async () => {
+    const { store, storage } = await plain([], {
+      // biome-ignore lint/correctness/useYield: it fails before the first entry
+      async *listAll() {
+        throw new Error("no");
+      },
+    });
+    const { model } = await store.create(
+      buildForm("https://x.example/a.ttl#form", { label: "Tea" }, [["text", "Name"]]),
+    );
+    await expect(store.count(model)).rejects.toThrow("no");
+    await discard(storage as never, url);
+    expect(storage.delete).toHaveBeenCalledWith(url, { recursive: false });
+  });
+  it("reads choices that are addresses only as those addresses", () => {
+    const coded = buildForm(`${url}#form`, { label: "Tea" }, [
+      ["choice", "Which?", { options: [{ value: "https://x.example/a", termType: "NamedNode" }] }],
+    ]);
+    const { datatype: _datatype, ...field } = coded.fields[0] as FormModel["fields"][number];
+    expect(readingModel({ ...coded, fields: [field] }).fields[0]).toMatchObject({
+      kind: "choice",
+      minCount: 0,
+    });
+  });
+});
+
+it("passes on a delete that fails", async () => {
+  const failing = {
+    head: async () => {
+      throw new StorageError("forbidden", { method: "HEAD", url: ROOT });
+    },
+  };
+  await expect(discard(failing as never, ROOT)).rejects.toMatchObject({ code: "forbidden" });
+});

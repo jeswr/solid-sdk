@@ -1,28 +1,43 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
+import { type Answer, answerTexts } from "./answers";
+import { asked, type FormModel } from "./questions";
 
-import type { FormResponse } from "./data/store";
-import type { FormModel, FormValue } from "./runtime";
-
-export function answerText(value: FormValue | FormValue[] | undefined): string {
-  if (value === undefined) return "";
-  if (value instanceof Date) return value.toISOString();
-  if (Array.isArray(value)) return value.map(answerText).join("; ");
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
-}
-/** RFC 4180: always quote, double embedded quotes, and end records with CRLF. */
-export function responsesCsv(form: FormModel, responses: readonly FormResponse[]): string {
+/**
+ * RFC 4180: always quote, double embedded quotes, and end records with CRLF. Answers are written by
+ * anyone, so a cell that a spreadsheet would run as a formula starts with an apostrophe.
+ */
+export function answersCsv(form: FormModel, answers: readonly Answer[]): string {
+  const fields = asked(form);
   const cell = (value: string) => {
-    const safe = /^[\s]*[=+\-@|＝＋－＠]/.test(value) ? `'${value}` : value;
+    const safe = /^[\s\p{Cc}\p{Cf}]*[=+\-@|＝＋－＠]/u.test(value) ? `'${value}` : value;
     return `"${safe.replaceAll('"', '""')}"`;
   };
+  // A plain negative number is data, not a formula.
+  const answer = (text: string) => (/^-?\d+(\.\d+)?$/.test(text) ? `"${text}"` : cell(text));
   const rows = [
-    ["Response URL", ...form.fields.map((field) => field.label ?? field.key)],
-    ...responses.map((response) => [
-      response.subject,
-      ...form.fields.map((field) => answerText(response.values[field.key])),
+    [
+      "Sent",
+      "Says they are (not checked)",
+      ...fields.map((field) => field.label ?? "Question"),
+    ].map(cell),
+    ...answers.map(({ sent, sender, values }) => [
+      cell(sent?.toISOString() ?? ""),
+      cell(sender ?? ""),
+      ...fields.map((field) => answer(answerTexts(field, values).join("; "))),
     ]),
   ];
-  return `${rows.map((row) => row.map(cell).join(",")).join("\r\n")}\r\n`;
+  return `${rows.map((row) => row.join(",")).join("\r\n")}\r\n`;
+}
+
+/** A file name from the form's title. */
+export function csvName(form: FormModel): string {
+  const name = (form.label ?? "")
+    .normalize("NFKD")
+    .replace(/[^\w\s-]/g, "")
+    .trim()
+    .replace(/\s+/g, "-")
+    .slice(0, 60)
+    .toLowerCase();
+  return `${name || "form"}-answers.csv`;
 }
