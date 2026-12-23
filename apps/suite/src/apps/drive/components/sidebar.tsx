@@ -3,7 +3,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 "use client";
-/** Drive sidebar (04-drive §2.1): New menu, navigation, usage and demo reset. */
+/** Drive sidebar (04-drive §2.1): New menu, navigation, usage and the extension's pod. */
 
 import {
   Button,
@@ -24,7 +24,6 @@ import {
   HardDrive,
   Layers,
   Plus,
-  RotateCcw,
   Star,
   Trash2,
   Upload,
@@ -130,12 +129,15 @@ export function NewMenu({
 
 export function DriveSidebar({
   usage,
+  usagePartial = false,
   usageFailed,
   onRetryUsage,
   newMenuOpen,
   onNewMenuOpenChange,
 }: {
   usage: number | undefined;
+  /** Some folders were not counted, so there is more than `usage`. */
+  usagePartial?: boolean;
   usageFailed?: boolean;
   onRetryUsage?: () => void;
   newMenuOpen?: boolean;
@@ -305,21 +307,15 @@ export function DriveSidebar({
             // This counts My Drive alone, and no storage says how much room it has.
             <>
               <p>
+                {usagePartial ? "More than " : ""}
                 <strong>{formatFileSize(Math.max(0, Math.round(usage)))}</strong> in My Drive
               </p>
               <Link href="/settings/storage">See all your storage</Link>
             </>
           )}
         </div>
-        {session.mode === "demo" ? (
+        {session.mode === "demo" && (extension?.present || extensionError) ? (
           <div className="drv-demo">
-            <p>
-              You're using a demo pod stored in this browser as{" "}
-              <strong>{session.displayName}</strong>.
-            </p>
-            <Button variant="ghost" size="sm" onClick={() => void session.reset()}>
-              <RotateCcw aria-hidden="true" size={14} /> Reset demo
-            </Button>
             {extension?.present ? (
               <Button
                 variant="ghost"

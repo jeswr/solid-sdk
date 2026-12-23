@@ -44,6 +44,7 @@ vi.mock("../src/apps/drive/lib/sharing/adapter", async (original) => ({
   loadSharing: mocks.loadSharing,
 }));
 
+import { formatDay } from "@/lib/dates";
 import { DownloadDock } from "../src/apps/drive/components/download-dock";
 import { type BrowserItem, FileBrowser } from "../src/apps/drive/components/file-browser";
 import { ItemIcon } from "../src/apps/drive/components/item-icon";
@@ -305,7 +306,7 @@ describe("Custom Modified filter (DRV-04)", () => {
     const view = await mount(tree(dated));
     expect(order(view.host)).toEqual(["november.txt"]);
     expect(view.host.querySelector('.drv-chip[data-active="true"]')?.textContent).toBe(
-      "1 Nov 2026 – 30 Nov 2026",
+      `${formatDay("2026-11-01")} – ${formatDay("2026-11-30")}`,
     );
     expect(input(view.host, "Modified from").value).toBe("2026-11-01");
     expect(input(view.host, "Modified to").min).toBe("2026-11-01");

@@ -7,15 +7,16 @@ import { ChevronLeft } from "lucide-react";
 import Link from "next/link";
 import { type DragEvent, useState } from "react";
 import { encodeRef } from "@/lib/refs";
-import { mayChange } from "../lib/documents/documents";
 import { breadcrumbs } from "../lib/files/breadcrumbs";
 import { DRIVE_ITEMS_TYPE, takeDragItems } from "../state/drag-items";
 import { useDrive } from "../state/drive-context";
+import { useDriveRules } from "../state/rules";
 import { useDriveActions } from "../state/ui";
 
 export function Breadcrumbs({ folder }: { folder: string }) {
   const { driveRoot, client, session } = useDrive();
   const actions = useDriveActions();
+  const rules = useDriveRules();
   const [over, setOver] = useState<string>();
   if (!driveRoot) return null;
   let crumbs: { label: string; url: string }[];
@@ -35,7 +36,7 @@ export function Breadcrumbs({ folder }: { folder: string }) {
   const hrefOf = (url: string) => (url === driveRoot ? "/drive/my" : `/drive/f/${encodeRef(url)}`);
   const parent = crumbs[crumbs.length - 2];
   const dropProps = (url: string) => {
-    if (!mayChange(url, { storageUrl: session.storageUrl, driveRoot })) return {};
+    if (!rules.canAddTo(url)) return {};
     return {
       onDragOver: (event: DragEvent) => {
         if (![...event.dataTransfer.types].includes(DRIVE_ITEMS_TYPE)) return;

@@ -5,11 +5,10 @@ import {
   asDocument,
   documentApp,
   documentHref,
-  keeperOf,
   listDocuments,
-  mayChange,
   readDocumentText,
 } from "@/apps/drive/lib/documents/documents";
+import { keeperOf, mayChange } from "@/apps/drive/lib/documents/rules";
 import { hrefFor } from "@/apps/drive/lib/files/urls";
 import { surveyTree } from "@/apps/drive/lib/operations/operations";
 import { thumbnailLimit } from "@/apps/drive/lib/preview/thumbnail";
@@ -58,7 +57,8 @@ describe("documents from the other apps", () => {
 
   it("are listed with real titles for one request a folder and one a document", async () => {
     const { client, calls } = await story();
-    const items = await listDocuments(client);
+    const { items, failed } = await listDocuments(client);
+    expect(failed).toEqual([]);
     expect(calls.filter((call) => /\/(?:docs|slides|notes)\/$/.test(call))).toHaveLength(3);
     calls.length = 0;
     await loadTitles(client, items);

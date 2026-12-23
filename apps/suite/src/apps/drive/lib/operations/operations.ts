@@ -38,6 +38,7 @@ import {
 import { DriveDeletePendingError, rethrowPendingDeletion } from "../client/deletion";
 import { containerData, containsGraph, relocate, sameGraph } from "../client/rdf";
 import { DriveOperationInProgressError } from "../client/source-operations";
+import { mayChange } from "../documents/rules";
 import { guessContentType } from "../files";
 import { folderGuard } from "../offline/guards";
 import { isNetworkFailure } from "../offline/network";
@@ -991,7 +992,10 @@ function validateOriginal(client: DriveClient, driveRoot: string, entry: TrashEn
       original.href !== entry.original ||
       original.search ||
       original.hash ||
-      (!entry.original.startsWith(driveRoot) && !docsItem && !sheetsItem) ||
+      (!entry.original.startsWith(driveRoot) &&
+        !mayChange(entry.original, { storageUrl: client.storageUrl, driveRoot }) &&
+        !docsItem &&
+        !sheetsItem) ||
       entry.original === driveRoot ||
       entry.original.startsWith(trashFolderOf(driveRoot)) ||
       /%2f|%5c/i.test(original.pathname) ||
@@ -1848,13 +1852,16 @@ export interface TreeSurvey {
   /** Files and folders met, hidden names left out. */
   readonly files: number;
   readonly folders: number;
-  /** The walk stopped at its limit, so the counts and size are the least there is. */
+  /** Some folders were not read, so the counts and size are the least there is. */
   readonly partial: boolean;
   /** The files changed last, newest first. */
   readonly recent: readonly (DriveItem & { folder: string })[];
 }
 
-/** One walk of a tree for everything its front page shows: space used and the latest files. */
+/**
+ * One walk of a tree for everything its front page shows: space used and the latest files. A
+ * folder inside it that may not be read is left out; the tree's own top must be readable.
+ */
 export async function surveyTree(
   client: DriveClient,
   root: string,
@@ -1868,12 +1875,20 @@ export async function surveyTree(
   const frontier = [{ url: root, hidden: false }];
   let visited = 0;
   const missing = new Set<string>();
+  let refused = false;
   while (frontier.length > 0 && visited < maxContainers) {
     const batch = frontier.splice(0, Math.min(8, maxContainers - visited));
     visited += batch.length;
     const listings = await Promise.all(
       batch.map(({ url, hidden }) =>
-        aggregateListing(client, url, missing).then((items) => ({ url, hidden, items })),
+        aggregateListing(client, url, missing)
+          .catch((error: unknown) => {
+            if (url === root || !(error instanceof DriveError && error.kind === "forbidden"))
+              throw error;
+            refused = true;
+            return [];
+          })
+          .then((items) => ({ url, hidden, items })),
       ),
     );
     for (const { url, hidden: inHidden, items } of listings) {
@@ -1892,7 +1907,7 @@ export async function surveyTree(
       .sort((a, b) => b.modified.getTime() - a.modified.getTime())
       .slice(0, options.recent ?? 8);
   }
-  return { bytes, files, folders, partial: frontier.length > 0, recent };
+  return { bytes, files, folders, partial: refused || frontier.length > 0, recent };
 }
 
 /** Bytes used by files under `root` (hidden names included: trash counts). */

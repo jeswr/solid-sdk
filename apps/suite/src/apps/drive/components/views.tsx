@@ -30,11 +30,12 @@ import {
   parentOf,
 } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
-import { keeperOf, listDocuments } from "../lib/documents/documents";
+import { listDocuments } from "../lib/documents/documents";
+import { keeperOf } from "../lib/documents/rules";
 import { listTrash, recentFiles, searchByName, trashFolderOf } from "../lib/operations/operations";
 import type { TrashEntry } from "../lib/operations/trash-index";
 import { withInboxShares } from "../lib/sharing/inbox-rows";
-import { formatSize } from "../lib/view/view";
+import { formatLocalDay, formatSize } from "../lib/view/view";
 import { loadTitles, useTitledItems, withTitles } from "../state/documents";
 import { ForeignPreviewScope, useDrive, useFolder } from "../state/drive-context";
 import { useDriveListingFocus } from "../state/listing-focus";
@@ -165,6 +166,12 @@ export function FolderRefView() {
   );
 }
 
+const RECENT_SHOWN = 50;
+const latest = (items: readonly BrowserItem[]) =>
+  [...items]
+    .sort((a, b) => (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0))
+    .slice(0, RECENT_SHOWN);
+
 /** A cancellable tree scan; results are tied to the root, query and request generation. */
 function useTreeFiles(query?: string) {
   const { client, driveRoot, changes, updatePrefs } = useDrive();
@@ -174,9 +181,14 @@ function useTreeFiles(query?: string) {
     query: string | undefined;
     items?: BrowserItem[];
     error?: unknown;
+    /** Documents from other apps may still join the items. */
+    checking?: boolean;
+    /** Documents whose titles could not be compared with the search. */
+    unread?: number;
   }>();
   const [tick, setTick] = useState(0);
   const generation = useRef(0);
+  const found = useRef<{ client: DriveClient; items: BrowserItem[] }>(undefined);
   const active = useRef<AbortController | undefined>(undefined);
   const load = useCallback(() => {
     active.current?.abort();
@@ -219,45 +231,78 @@ function useTreeFiles(query?: string) {
         return items;
       },
     };
+    const isLive = () => !controller.signal.aborted && request === generation.current;
+    const needle = query?.trim().toLocaleLowerCase();
     // Documents from the other apps are part of what someone has been working on or looks for.
-    // They are read beside the walk of Drive, and never hold back or fail its own results.
-    const documents = async () => {
-      // An app that was never used has no folder, which is no reason to touch preferences.
-      const found = await listDocuments({
-        ...client,
-        list: (url, options) => client.list(url, { ...options, signal: controller.signal }),
-      });
-      await loadTitles(client, found, () => !controller.signal.aborted);
-      return withTitles(client, found);
-    };
-    const others = documents().catch(() => []);
-    const result = (
-      query === undefined
-        ? recentFiles(scoped, [driveRoot])
-        : searchByName(scoped, driveRoot, query)
-    ).then(async (items) => {
-      const own = new Set(items.map((item) => item.url));
-      const needle = query?.trim().toLocaleLowerCase();
-      const more = (await others).filter(
+    // They are read beside the walk of Drive, join its rows as they arrive and never hold them
+    // back. Until they have, the ones found last time stay.
+    let own: BrowserItem[] | undefined;
+    let documents = found.current?.client === client ? found.current.items : [];
+    let settled = needle === "";
+    let failure: unknown;
+    let unread = 0;
+    const show = () => {
+      if (!own || !isLive()) return;
+      const urls = new Set(own.map((item) => item.url));
+      const more = documents.filter(
         (item) =>
-          !own.has(item.url) &&
+          !urls.has(item.url) &&
           (needle === undefined
             ? item.modified !== undefined
             : needle !== "" && item.name.toLocaleLowerCase().includes(needle)),
       );
-      if (query !== undefined) return [...items, ...more];
-      return [...items, ...more]
-        .sort((a, b) => (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0))
-        .slice(0, 50);
-    });
-    result.then(
+      const items = needle === undefined ? latest([...own, ...more]) : [...own, ...more];
+      // Nothing yet is not the same as nothing found.
+      if (items.length === 0 && !settled) return;
+      setSnapshot({
+        client,
+        root: driveRoot,
+        query,
+        items,
+        checking: !settled,
+        unread,
+        ...(failure ? { error: failure } : {}),
+      });
+    };
+    const readDocuments = async () => {
+      // An app that was never used has no folder, which is no reason to touch preferences.
+      const { items, failed } = await listDocuments({
+        ...client,
+        list: (url, options) => client.list(url, { ...options, signal: controller.signal }),
+      });
+      if (!isLive()) return;
+      failure = failed[0]?.error;
+      const lost = new Set(failed.map(({ folder }) => folder));
+      const listed = [...items, ...documents.filter((item) => lost.has(item.folder ?? ""))];
+      const fill = () => {
+        documents = withTitles(client, listed);
+        found.current = { client, items: documents };
+        show();
+      };
+      fill();
+      // Recent has room for the newest; a search has to know every title.
+      const wanted = needle === undefined ? latest(listed) : listed;
+      unread = await loadTitles(client, wanted, isLive, fill);
+    };
+    if (needle !== "")
+      void readDocuments()
+        .catch((error: unknown) => {
+          failure = error;
+        })
+        .finally(() => {
+          settled = true;
+          show();
+        });
+    (query === undefined
+      ? recentFiles(scoped, [driveRoot])
+      : searchByName(scoped, driveRoot, query)
+    ).then(
       (items) => {
-        if (!controller.signal.aborted && request === generation.current)
-          setSnapshot({ client, root: driveRoot, query, items });
+        own = items;
+        show();
       },
       (error: unknown) => {
-        if (!controller.signal.aborted && request === generation.current)
-          setSnapshot({ client, root: driveRoot, query, error });
+        if (isLive()) setSnapshot({ client, root: driveRoot, query, error });
       },
     );
     return () => controller.abort();
@@ -270,7 +315,13 @@ function useTreeFiles(query?: string) {
     snapshot?.client === client && snapshot.root === driveRoot && snapshot.query === query
       ? snapshot
       : undefined;
-  return { items: current?.items, error: current?.error, load };
+  return {
+    items: current?.items,
+    error: current?.error,
+    checking: current?.checking === true,
+    unread: current?.unread ?? 0,
+    load,
+  };
 }
 
 /** Recent's Today / Yesterday / Earlier this week / Earlier headers (04-drive §2.3). */
@@ -295,7 +346,7 @@ export function RecentView() {
         icon: <Clock size={32} />,
       }}
       footer={
-        items && items.length >= 50 ? (
+        items && items.length >= RECENT_SHOWN ? (
           <p className="drv-footnote">Showing your 50 most recent items</p>
         ) : null
       }
@@ -494,7 +545,7 @@ export function SharedView() {
 
 export function SearchView() {
   const query = useSearchParams().get("q") ?? "";
-  const { items, error, load } = useTreeFiles(query);
+  const { items, error, checking, unread, load } = useTreeFiles(query);
   return (
     <FileBrowser
       title={query ? `Results for "${query}"` : "Search"}
@@ -510,6 +561,10 @@ export function SearchView() {
       footer={
         query ? (
           <p className="drv-footnote">
+            {items && checking ? <span role="status">Still checking your documents. </span> : null}
+            {!checking && unread > 0
+              ? `${unread === 1 ? "1 document's title" : `${unread} documents' titles`} couldn't be checked. `
+              : null}
             These are matches by name.{" "}
             <Link href={`/search?${new URLSearchParams({ q: query })}`}>
               Search inside files and other apps
@@ -842,12 +897,10 @@ export function TrashView() {
                         ) : null}
                       </div>
                     </td>
-                    <td className="drv-col-location">{originalLabel(entry.original, driveRoot)}</td>
-                    <td className="drv-col-modified">
-                      {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(
-                        entry.trashedAt,
-                      )}
+                    <td className="drv-col-location">
+                      {originalLabel(entry.original, driveRoot, session.storageUrl)}
                     </td>
+                    <td className="drv-col-modified">{formatLocalDay(entry.trashedAt)}</td>
                     <td className="drv-col-size">
                       {formatSize({
                         kind: entry.original.endsWith("/") ? "folder" : "file",
@@ -887,8 +940,13 @@ export function TrashView() {
   );
 }
 
-function originalLabel(original: string, driveRoot: string | undefined): string {
+function originalLabel(
+  original: string,
+  driveRoot: string | undefined,
+  storageUrl: string,
+): string {
   const parent = parentOf(original);
+  if (parent === storageUrl && parent !== driveRoot) return "All files";
   if (!parent || parent === driveRoot) return "My Drive";
   return nameOf(parent);
 }

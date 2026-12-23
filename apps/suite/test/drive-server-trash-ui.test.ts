@@ -135,7 +135,7 @@ it("trashes, lists, restores and deletes for ever through the storage's trash", 
   const item = await drive.client.stat(`${PUBLIC}placeholder`);
   await act(async () => actions.trash([item]));
   expect(trash.trash).toHaveBeenCalledWith(`${PUBLIC}placeholder`);
-  expect(toast).toHaveBeenCalledWith("Moved placeholder to trash", expect.anything());
+  expect(toast).toHaveBeenCalledWith("Deleted 'placeholder'", expect.anything());
   // Drive's own .trash/ index stays empty on this path.
   expect(await listTrash(drive.client, DRIVE)).toEqual([]);
 

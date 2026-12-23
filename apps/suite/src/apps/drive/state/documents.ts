@@ -7,7 +7,7 @@ import type { DriveClient, DriveItem } from "../lib/client/client";
 import {
   asDocument,
   type DocumentText,
-  MAX_TITLES,
+  isTooLargeToRead,
   readDocumentText,
 } from "../lib/documents/documents";
 import { useDrive } from "./drive-context";
@@ -22,20 +22,35 @@ const cacheFor = (client: DriveClient) => {
   return cache;
 };
 
+const newestFirst = (a: DriveItem, b: DriveItem) =>
+  (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0);
+const isTitled = (item: DriveItem) => Boolean(item.app) && !item.workbook;
+/** Titles read before a listing shows them; a longer listing fills in as the rest arrive. */
+const TITLE_BATCH = 200;
+
+/**
+ * Read the titles that are not known yet, the documents changed last first. `onProgress` hears
+ * of each batch. Returns how many documents still have only their file's name.
+ */
 export async function loadTitles(
   client: DriveClient,
   items: readonly DriveItem[],
   isLive: () => boolean = () => true,
-): Promise<void> {
+  onProgress?: () => void,
+): Promise<number> {
   const cache = cacheFor(client);
-  const missing = items
-    .filter((item) => item.app && !item.workbook && !cache.has(keyOf(item)))
-    .slice(0, MAX_TITLES);
-  await readTitles(missing, async (item) => {
-    if (!isLive() || cache.has(keyOf(item))) return;
-    // An unreadable document keeps its readable file name.
-    cache.set(keyOf(item), await readDocumentText(client, item).catch(() => ({})));
-  });
+  const documents = items.filter(isTitled);
+  const missing = documents.filter((item) => !cache.has(keyOf(item))).sort(newestFirst);
+  for (let start = 0; start < missing.length && isLive(); start += TITLE_BATCH) {
+    await readTitles(missing.slice(start, start + TITLE_BATCH), async (item) => {
+      if (!isLive() || cache.has(keyOf(item))) return;
+      // An unreadable document keeps its readable file name, and is asked for again next time.
+      const text = await readDocumentText(client, item).catch(() => undefined);
+      if (text) cache.set(keyOf(item), text);
+    });
+    if (isLive()) onProgress?.();
+  }
+  return documents.filter((item) => !cache.has(keyOf(item)) || isTooLargeToRead(item)).length;
 }
 
 /** Items with their documents' titles filled in, as far as they are known. */
@@ -54,7 +69,7 @@ export function withTitles<T extends DriveItem>(client: DriveClient, items: read
 
 /**
  * A listing in which documents from other suite apps carry their titles. Rows show at once
- * under readable file names and take their titles together, so the list settles once.
+ * under readable file names and take their titles together, a batch at a time.
  */
 export function useTitledItems<T extends DriveItem>(
   items: readonly T[] | undefined,
@@ -69,9 +84,8 @@ export function useTitledItems<T extends DriveItem>(
   useEffect(() => {
     if (!documents?.some((item) => item.app && !item.workbook)) return;
     let live = true;
-    void loadTitles(client, documents, () => live).then(() => {
-      if (live) setVersion((value) => value + 1);
-    });
+    const announce = () => setVersion((value) => value + 1);
+    void loadTitles(client, documents, () => live, announce);
     return () => {
       live = false;
     };

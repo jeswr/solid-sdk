@@ -18,7 +18,7 @@ async function trashNotes(page: Page) {
   await page.keyboard.press("Space");
   await page.keyboard.press("Delete");
   await expect(
-    page.locator("[data-sonner-toast]").filter({ hasText: "Moved notes.md to trash" }),
+    page.locator("[data-sonner-toast]").filter({ hasText: "Deleted 'notes.md'" }),
   ).toBeVisible();
 }
 

@@ -69,11 +69,11 @@ describe("Custom Modified range (04-drive §2.2)", () => {
   });
 
   it("names the range on the chip", () => {
-    expect(modifiedRangeLabel({ from: "2026-11-01", to: "2026-11-05" })).toBe(
+    expect(modifiedRangeLabel({ from: "2026-11-01", to: "2026-11-05" }, "en-GB")).toBe(
       "1 Nov 2026 – 5 Nov 2026",
     );
-    expect(modifiedRangeLabel({ from: "2026-11-01" })).toBe("From 1 Nov 2026");
-    expect(modifiedRangeLabel({ to: "2026-11-05" })).toBe("Until 5 Nov 2026");
+    expect(modifiedRangeLabel({ from: "2026-11-01" }, "en-GB")).toBe("From 1 Nov 2026");
+    expect(modifiedRangeLabel({ to: "2026-11-05" }, "en-GB")).toBe("Until 5 Nov 2026");
     expect(modifiedRangeLabel({ from: "2026-02-31" })).toBe("Custom");
     expect(modifiedRangeLabel({ from: "2026-11-01" }, "en-US")).toBe("From Nov 1, 2026");
   });

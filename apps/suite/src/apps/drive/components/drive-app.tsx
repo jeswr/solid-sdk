@@ -12,7 +12,7 @@
 
 import { Button, IconButton, toast } from "@jeswr/suite-ui";
 import { Info } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
 import { useCreateIntent } from "@/shell/create-intent";
@@ -74,6 +74,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
   const ui = useDriveUi();
   const [survey, setSurvey] = useState<TreeSurvey>();
   const [usageFailed, setUsageFailed] = useState(false);
+  const surveyed = useMemo(() => ({ survey, failed: usageFailed }), [survey, usageFailed]);
   const [usageAttempt, setUsageAttempt] = useState(0);
   const [newOpen, setNewOpen] = useState(false);
   const { setDetailsOpen, requestUpload, openDialog, currentFolder } = ui;
@@ -188,6 +189,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
       sidebar={
         <DriveSidebar
           usage={survey?.bytes}
+          usagePartial={survey?.partial === true}
           usageFailed={usageFailed}
           onRetryUsage={() => setUsageAttempt((attempt) => attempt + 1)}
           newMenuOpen={newOpen}
@@ -229,7 +231,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
           <OfflineItems scope={session} />
         </div>
       ) : (
-        <DriveSurvey value={survey}>{children}</DriveSurvey>
+        <DriveSurvey value={surveyed}>{children}</DriveSurvey>
       )}
       <div className="drv-fab-slot">
         <NewMenu fab />

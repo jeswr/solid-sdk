@@ -28,7 +28,8 @@ import { useDrive } from "../state/drive-context";
 import { type FolderContents, useFolderContents } from "../state/folder-contents";
 import { useItemOwner } from "../state/ownership";
 import { useLiveItems } from "../state/resource";
-import { useDriveUi } from "../state/ui";
+import { useDriveRules } from "../state/rules";
+import { useDriveActions, useDriveUi } from "../state/ui";
 import { ItemIcon } from "./item-icon";
 import { ProtectionBanner } from "./protection-banner";
 import { VersionHistory } from "./version-history";
@@ -100,7 +101,9 @@ export function DetailsPane({
   /** Pixels the fixed upload/download docks cover at the bottom of the viewport. */
   clearance?: number;
 }) {
-  const { detailsItems: selectedItems, openDialog } = useDriveUi();
+  const { detailsItems: selectedItems } = useDriveUi();
+  const { share } = useDriveActions();
+  const rules = useDriveRules();
   const detailsItems = useLiveItems(items ?? selectedItems);
   const accessId = useId();
   const factsId = useId();
@@ -190,11 +193,15 @@ export function DetailsPane({
             ) : null}
           </ul>
         ) : null}
-        <OnlineGate online={online}>
-          <Button variant="outline" size="sm" onClick={() => openDialog({ kind: "share", item })}>
-            Share
-          </Button>
-        </OnlineGate>
+        {rules.canShare(item) ? (
+          <OnlineGate online={online}>
+            <Button variant="outline" size="sm" onClick={() => share(item)}>
+              Share
+            </Button>
+          </OnlineGate>
+        ) : (
+          <p className="drv-access-line">{rules.whyNotShare(item)}</p>
+        )}
       </section>
       <section aria-labelledby={factsId}>
         <h3 id={factsId}>Details</h3>

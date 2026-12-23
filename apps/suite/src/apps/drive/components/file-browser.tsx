@@ -33,7 +33,6 @@ import {
   Skeleton,
   toast,
 } from "@jeswr/suite-ui";
-import { OFFLINE_REASON } from "@jeswr/suite-ui/sync";
 import {
   ArrowDown,
   ArrowDownUp,
@@ -45,7 +44,7 @@ import {
   Info,
   LayoutGrid,
   List,
-  MoreVertical,
+  MoreHorizontal,
   RefreshCw,
   Star,
   Upload,
@@ -69,7 +68,7 @@ import { AppHeading } from "@/shell/app-frame";
 import { type DocumentApp, type DriveItem, nameOf, parentOf } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import { isWorkbookLike } from "../lib/client/workbook";
-import { appHref, appName, documentNoun, mayChange } from "../lib/documents/documents";
+import { appHref, appName, documentNoun } from "../lib/documents/documents";
 import {
   createSelection,
   type SelectionState,
@@ -104,6 +103,7 @@ import { readDrop } from "../state/dropped-files";
 import { useDriveListingFocus } from "../state/listing-focus";
 import { PHONE, TOUCH, useMedia } from "../state/media";
 import { OwnerLabel } from "../state/ownership";
+import { useDriveRules } from "../state/rules";
 import { useSharerNames } from "../state/sharers";
 import { useSharedLabel } from "../state/sharing-summary";
 import { errorMessage, focusDriveListing, useDriveActions, useDriveUi } from "../state/ui";
@@ -310,8 +310,7 @@ export function FileBrowser(props: FileBrowserProps) {
   const phone = useMedia(PHONE);
   const touch = useMedia(TOUCH);
 
-  const canAdd = (url: string) =>
-    url === driveRoot || mayChange(url, { storageUrl: session.storageUrl, driveRoot });
+  const rules = useDriveRules();
   const { groupBy } = props;
   const appFilter = props.showAppFilter ? filters.app : undefined;
   const sections = useMemo<readonly BrowserSection[]>(() => {
@@ -389,7 +388,7 @@ export function FileBrowser(props: FileBrowserProps) {
         : next;
     });
   }, [items, refreshing, setDetailsItems]);
-  const folderToFill = folder && canAdd(folder) ? folder : undefined;
+  const folderToFill = folder && rules.canAddTo(folder) ? folder : undefined;
   const { preview, setPreview } = ui;
   useEffect(() => {
     if (!items || refreshing || !preview) return;
@@ -474,9 +473,6 @@ export function FileBrowser(props: FileBrowserProps) {
     else requestAnimationFrame(() => (find() ?? container.current)?.focus());
   }, [view]);
 
-  /** Drive changes its own folder and the person's, not what another app keeps in order. */
-  const changeable = (url: string) => mayChange(url, { storageUrl: session.storageUrl, driveRoot });
-  const writable = (targets: readonly DriveItem[]) => targets.every((item) => changeable(item.url));
   /** Folders are compact tiles above the files; a workbook is a document, so it has a card. */
   const isTile = (item: BrowserItem) =>
     !fixedOrder && !groupBy && item.kind === "folder" && !isWorkbookLike(item);
@@ -599,15 +595,10 @@ export function FileBrowser(props: FileBrowserProps) {
         return ui.setDetailsOpen((open) => !open);
       case (event.key === "F2" || (event.key === "n" && !mod)) &&
         targets.length === 1 &&
-        writable(targets) &&
-        !targets.some(isWorkbookLike):
+        rules.canMove(targets):
         event.preventDefault();
         return ui.openDialog({ kind: "rename", item: targets[0] as DriveItem });
-      case event.key === "m" &&
-        !mod &&
-        targets.length > 0 &&
-        writable(targets) &&
-        !targets.some(isWorkbookLike):
+      case event.key === "m" && !mod && targets.length > 0 && rules.canMove(targets):
         event.preventDefault();
         return ui.openDialog({ kind: "move", items: [...targets] });
       case event.key === "s" && !mod && targets.length > 0:
@@ -628,9 +619,7 @@ export function FileBrowser(props: FileBrowserProps) {
       }
       case event.key === "." && !mod && !event.altKey && targets.length === 1:
         event.preventDefault();
-        // 04-drive §6: Share needs a connection.
-        if (navigator.onLine === false) return void toast(OFFLINE_REASON);
-        return ui.openDialog({ kind: "share", item: targets[0] as DriveItem });
+        return actions.share(targets[0] as DriveItem);
       case (event.key === "Delete" || event.key === "Backspace") && selected.length > 0:
         event.preventDefault();
         return void actions.trash(selected);
@@ -679,7 +668,7 @@ export function FileBrowser(props: FileBrowserProps) {
 
   const onDragStart = (event: DragEvent, item: BrowserItem) => {
     const targets = targetsFor(item);
-    if (!writable(targets) || targets.some(isWorkbookLike)) {
+    if (!rules.canMove(targets)) {
       event.preventDefault();
       return;
     }
@@ -695,7 +684,7 @@ export function FileBrowser(props: FileBrowserProps) {
     );
 
   const folderDropProps = (item: BrowserItem) =>
-    item.kind === "folder" && !isWorkbookLike(item) && canAdd(item.url)
+    item.kind === "folder" && !isWorkbookLike(item) && rules.canAddTo(item.url)
       ? {
           onDragOver: (event: DragEvent) => {
             const types = [...event.dataTransfer.types];
@@ -1610,7 +1599,7 @@ function ItemShell({
           onClick={(event) => event.stopPropagation()}
           onDoubleClick={(event) => event.stopPropagation()}
         >
-          <MoreVertical aria-hidden="true" size={18} />
+          <MoreHorizontal aria-hidden="true" size={18} />
         </button>
       </DropdownMenuTrigger>
       <DropdownEntries entries={entries} />
@@ -1681,7 +1670,7 @@ function SelectionBar({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <IconButton label="More actions" variant="ghost">
-              <MoreVertical aria-hidden="true" size={18} />
+              <MoreHorizontal aria-hidden="true" size={18} />
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownEntries entries={entries} />

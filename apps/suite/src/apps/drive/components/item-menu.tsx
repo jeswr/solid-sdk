@@ -56,13 +56,13 @@ import { useOnline } from "@/shell/lib/use-online";
 import type { DriveItem } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import { isWorkbookLike } from "../lib/client/workbook";
-import { appName, mayChange } from "../lib/documents/documents";
 import { FOLDER_COLOURS, type FolderColour } from "../lib/model/prefs";
 import { useDrive } from "../state/drive-context";
 import { useOpenWithDocs } from "../state/open-with-docs";
 import { useOpenWithMusic } from "../state/open-with-music";
 import { useOpenWithSheets } from "../state/open-with-sheets";
 import { pinItem, unpin } from "../state/pins";
+import { useDriveRules } from "../state/rules";
 import { pinRoot, toggleShortcut, useSavedItems } from "../state/saved-items";
 import type { DriveActions } from "../state/ui";
 import { useDriveUi } from "../state/ui";
@@ -100,19 +100,20 @@ export function useItemMenu(
   siblings: readonly DriveItem[],
 ): MenuEntry[] {
   const ui = useDriveUi();
-  const { session, driveRoot } = useDrive();
+  const { session } = useDrive();
+  const rules = useDriveRules();
   const saved = useSavedItems(session);
   const openWithDocs = useOpenWithDocs(targets.length === 1 ? targets[0] : undefined);
   const openWithSheets = useOpenWithSheets(targets.length === 1 ? targets[0] : undefined);
   const openWithMusic = useOpenWithMusic(targets.length === 1 ? targets[0] : undefined);
   const hasWorkbook = targets.some(isWorkbookLike);
-  const writable = targets.every((item) =>
-    mayChange(item.url, { storageUrl: session.storageUrl, driveRoot }),
+  const movable = rules.canMove(targets);
+  const deletable = rules.canDelete(targets);
+  // Another app's files are moved, renamed and deleted in that app, and Drive's folder stays.
+  const kept = targets.some(
+    (item) => isOwnStorage(item.url, session.storageUrl) && !rules.canDelete([item]),
   );
-  // Another app's files are moved, renamed and deleted in that app.
-  const kept =
-    targets.some((item) => isOwnStorage(item.url, session.storageUrl) && !item.workbook) &&
-    !writable;
+  const personal = targets.every((item) => rules.canAddTo(item.url));
   const online = useOnline();
   const [first] = targets;
   if (!first) return [];
@@ -186,11 +187,11 @@ export function useItemMenu(
       icon: Share2,
       // 04-drive §6: Share is requiresOnline.
       ...(online
-        ? first.app && !first.workbook
-          ? { disabled: true, hint: `Share it from ${appName(first.app)}` }
-          : {}
+        ? rules.canShare(first)
+          ? {}
+          : { disabled: true, hint: rules.whyNotShare(first) }
         : { disabled: true, hint: OFFLINE_REASON }),
-      onSelect: () => ui.openDialog({ kind: "share", item: first }),
+      onSelect: () => actions.share(first),
     });
     entries.push({
       id: "copy-link",
@@ -219,7 +220,7 @@ export function useItemMenu(
     if (!hasWorkbook && !kept)
       entries.push({
         id: "rename",
-        disabled: !writable,
+        disabled: !movable,
         label: "Rename",
         icon: Pencil,
         shortcut: "F2",
@@ -238,7 +239,7 @@ export function useItemMenu(
   if (!hasWorkbook && !kept)
     entries.push({
       id: "move",
-      disabled: !writable,
+      disabled: !movable,
       label: "Move to…",
       icon: FolderInput,
       shortcut: "M",
@@ -247,7 +248,7 @@ export function useItemMenu(
   if (!hasWorkbook && !kept)
     entries.push({
       id: "copy-items",
-      disabled: !writable,
+      disabled: !movable,
       label: "Copy",
       icon: ClipboardCopy,
       shortcut: COPY_SHORTCUT,
@@ -256,7 +257,7 @@ export function useItemMenu(
   if (single && !hasWorkbook && !kept) {
     entries.push({
       id: "copy",
-      disabled: !writable,
+      disabled: !movable,
       label: "Make a copy",
       icon: Copy,
       onSelect: () => void actions.makeCopy(first),
@@ -274,7 +275,7 @@ export function useItemMenu(
     !hasWorkbook &&
     !first.protectionRequired &&
     !("announced" in first && first.announced) &&
-    (writable || (first.kind === "file" && "publicFetch" in session)) &&
+    (personal || (first.kind === "file" && "publicFetch" in session)) &&
     pinRoot(first.url, session.storageUrl)
   ) {
     const pinned = saved.pins.some((pin) => pin.url === first.url);
@@ -304,7 +305,7 @@ export function useItemMenu(
         }
       },
     });
-    if (writable)
+    if (personal)
       entries.push({
         id: "shortcut",
         label: saved.shortcuts.some((row) => row.item === first.url)
@@ -357,8 +358,8 @@ export function useItemMenu(
   if (!kept)
     entries.push({
       id: "trash",
-      disabled: !writable,
-      label: "Move to trash",
+      disabled: !deletable,
+      label: "Delete",
       icon: Trash2,
       shortcut: "Del",
       destructive: true,

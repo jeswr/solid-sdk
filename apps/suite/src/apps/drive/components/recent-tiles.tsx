@@ -16,12 +16,12 @@ const LEAST = 3;
 const SHOWN = 5;
 
 export function RecentTiles() {
-  const survey = useDriveSurvey();
+  const { survey, failed } = useDriveSurvey();
   const { driveRoot } = useDrive();
   const actions = useDriveActions();
   const ui = useDriveUi();
   const recent = survey?.recent.slice(0, SHOWN) ?? [];
-  if (survey && recent.length < LEAST) return null;
+  if (survey ? recent.length < LEAST : failed) return null;
   return (
     <section className="drv-quick" aria-label="Recently changed" aria-busy={!survey}>
       <ul>

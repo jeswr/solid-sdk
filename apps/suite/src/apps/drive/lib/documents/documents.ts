@@ -12,7 +12,12 @@ import { DataFactory } from "n3";
 import { mapConcurrent } from "@/lib/parallel";
 import { encodeRef } from "@/lib/refs";
 import { deckHref } from "../../../slides/lib/deck-link";
-import type { DocumentApp, DriveClient, DriveItem } from "../client/client";
+import {
+  type DocumentApp,
+  type DriveClient,
+  type DriveItem,
+  isMissingItem,
+} from "../client/client";
 import { isOwnStorage } from "../client/ownership";
 import { nameOf } from "../files/paths";
 
@@ -27,43 +32,9 @@ const DOCUMENT_FOLDERS: readonly (readonly [folder: string, app: DocumentApp])[]
   ["notes", "notes"],
 ];
 
-/** Top-level folders each app looks after. A name that is not here is the person's own. */
-const APP_FOLDERS: Readonly<Record<string, AppSlug>> = {
-  bookmarks: "bookmarks",
-  calendar: "calendar",
-  chat: "chat",
-  contacts: "contacts",
-  docs: "docs",
-  events: "events",
-  forms: "forms",
-  health: "health",
-  journal: "journal",
-  mail: "mail",
-  media: "media",
-  money: "money",
-  music: "music",
-  notes: "notes",
-  photos: "photos",
-  places: "places",
-  "pod-docs": "docs",
-  recipes: "recipes",
-  sheets: "sheets",
-  slides: "slides",
-  tasks: "tasks",
-  trips: "trips",
-  wallet: "wallet",
-  whiteboards: "whiteboard",
-};
-const SUITE_FOLDERS = new Set([
-  "agent",
-  "apps",
-  "inbox",
-  "integrations",
-  "private",
-  "profile",
-  "settings",
-  "templates",
-]);
+/** The addresses of those folders in a storage. */
+export const documentFolders = (storageUrl: string): string[] =>
+  DOCUMENT_FOLDERS.map(([folder]) => new URL(`${folder}/`, storageUrl).href);
 
 const NOUN: Record<DocumentApp, string> = {
   docs: "Document",
@@ -109,28 +80,6 @@ export function documentHref(app: DocumentApp, url: string): string {
     case "slides":
       return deckHref(url);
   }
-}
-
-/** Who looks after a folder or anything inside it: an app, the suite itself, or the person. */
-export function keeperOf(url: string, storageUrl: string): AppSlug | "suite" | undefined {
-  if (!isOwnStorage(url, storageUrl)) return undefined;
-  const segment = url.slice(new URL(storageUrl).href.length).split(/[/?#]/)[0] ?? "";
-  if (Object.hasOwn(APP_FOLDERS, segment)) return APP_FOLDERS[segment];
-  return SUITE_FOLDERS.has(segment) || segment.startsWith("contacts-") ? "suite" : undefined;
-}
-
-/**
- * Whether Drive may rename, move, delete or add to this. An app's own files are laid out for
- * that app, so changing them here could break it; the pod's top folder and Drive's own folder
- * stay where they are.
- */
-export function mayChange(
-  url: string,
-  { storageUrl, driveRoot }: { storageUrl: string; driveRoot?: string | undefined },
-): boolean {
-  if (!isOwnStorage(url, storageUrl)) return false;
-  if (driveRoot && driveRoot !== storageUrl && url.startsWith(driveRoot)) return true;
-  return url !== storageUrl && keeperOf(url, storageUrl) === undefined;
 }
 
 /** A readable stand-in for a file name until its title is known. */
@@ -204,29 +153,39 @@ export function documentText(dataset: DatasetCore, url: string): DocumentText {
 
 /** A larger document keeps its readable file name: a listing should not cost its whole text. */
 const MAX_READ = 512 * 1024;
-export const MAX_TITLES = 200;
+export const isTooLargeToRead = (item: Pick<DriveItem, "size">): boolean =>
+  (item.size ?? 0) > MAX_READ;
 
 export async function readDocumentText(
   client: DriveClient,
   item: DriveItem,
 ): Promise<DocumentText> {
-  if ((item.size ?? 0) > MAX_READ) return {};
+  if (isTooLargeToRead(item)) return {};
   const read = await client.readRdf(item.url);
   return read ? documentText(read.dataset, item.url) : {};
+}
+
+export interface DocumentList {
+  readonly items: AppDocument[];
+  /** Folders that are there but could not be read. */
+  readonly failed: readonly { readonly folder: string; readonly error: unknown }[];
 }
 
 /**
  * Every document made in Docs, Sheets, Slides and Notes, one request for each app's folder. An
  * app that has not been used has no folder; one that cannot be read leaves the others showing.
  */
-export async function listDocuments(client: DriveClient): Promise<AppDocument[]> {
-  const listings = await mapConcurrent(DOCUMENT_FOLDERS, async ([name]) => {
-    const folder = new URL(`${name}/`, client.storageUrl).href;
-    const items = await client.list(folder).catch(() => []);
+export async function listDocuments(client: DriveClient): Promise<DocumentList> {
+  const failed: { folder: string; error: unknown }[] = [];
+  const listings = await mapConcurrent(documentFolders(client.storageUrl), async (folder) => {
+    const items = await client.list(folder).catch((error: unknown) => {
+      if (!isMissingItem(error)) failed.push({ folder, error });
+      return [];
+    });
     return items.flatMap((item) => {
       const document = asDocument(item, client.storageUrl);
       return document.app ? [{ ...document, folder }] : [];
     });
   });
-  return listings.flat();
+  return { items: listings.flat(), failed };
 }

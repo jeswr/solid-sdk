@@ -312,7 +312,7 @@ test("trashes two items, confirms the count, restores one and deletes the other 
   await expect(row(page, "notes.md")).toHaveCount(0);
   // Wait for the index write, not just disappearance of the copied sources.
   await expect(
-    page.locator("[data-sonner-toast]").filter({ hasText: "Moved 2 items to trash" }),
+    page.locator("[data-sonner-toast]").filter({ hasText: "Deleted 2 items" }),
   ).toBeVisible();
   await navigate(page, "Trash");
   const trash = page.getByRole("table", { name: "Trash", exact: true });

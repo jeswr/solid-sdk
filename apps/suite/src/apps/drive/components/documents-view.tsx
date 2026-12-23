@@ -4,9 +4,15 @@
 import { Alert, AlertDescription, type AppSlug, Button } from "@jeswr/suite-ui";
 import { FileText, Lock } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { DriveClient } from "../lib/client/client";
-import { type AppDocument, appHref, appName, listDocuments } from "../lib/documents/documents";
+import {
+  type AppDocument,
+  appHref,
+  appName,
+  documentFolders,
+  listDocuments,
+} from "../lib/documents/documents";
 import { loadTitles, withTitles } from "../state/documents";
 import { useDrive } from "../state/drive-context";
 import { FileBrowser } from "./file-browser";
@@ -19,34 +25,50 @@ export function DocumentsView() {
   const { client, changes } = useDrive();
   const [found, setFound] = useState<{ client: DriveClient; items: AppDocument[] }>();
   const [error, setError] = useState<unknown>();
+  const kept = useRef<{ client: DriveClient; items: AppDocument[] }>(undefined);
   const [tick, setTick] = useState(0);
   const reload = useCallback(() => setTick((value) => value + 1), []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: tick asks for the list again
   useEffect(() => {
     let live = true;
-    setError(undefined);
-    listDocuments(client)
-      .then(async (items) => {
-        const show = () => {
-          if (live) setFound({ client, items: withTitles(client, items) });
-        };
-        const titles = loadTitles(client, items, () => live);
-        const slow = setTimeout(show, TITLE_WAIT);
-        await titles;
-        clearTimeout(slow);
-        show();
-      })
-      .catch((cause: unknown) => {
-        if (live) setError(cause);
-      });
+    const before = kept.current?.client === client ? kept.current.items : [];
+    if (before.length === 0) setError(undefined);
+    const read = async () => {
+      const { items, failed } = await listDocuments(client);
+      if (!live) return;
+      // What an unreadable folder held a moment ago is still the best answer for it.
+      const lost = new Set(failed.map(({ folder }) => folder));
+      const all = [...items, ...before.filter((item) => lost.has(item.folder))];
+      setError(failed[0]?.error);
+      if (failed.length > 0 && all.length === 0) return;
+      kept.current = { client, items: all };
+      const show = () => {
+        if (live) setFound({ client, items: withTitles(client, all) });
+      };
+      const slow = setTimeout(show, TITLE_WAIT);
+      await loadTitles(
+        client,
+        all,
+        () => live,
+        () => {
+          clearTimeout(slow);
+          show();
+        },
+      );
+      clearTimeout(slow);
+      show();
+    };
+    read().catch((cause: unknown) => {
+      if (live) setError(cause);
+    });
     return () => {
       live = false;
     };
   }, [client, tick]);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const stops = ["docs/", "sheets/", "slides/", "notes/"].map((folder) =>
-      changes.subscribeSubtree(new URL(folder, client.storageUrl).href, () => {
+    const stops = documentFolders(client.storageUrl).map((folder) =>
+      changes.subscribeSubtree(folder, () => {
         clearTimeout(timer);
         timer = setTimeout(reload, 300);
       }),

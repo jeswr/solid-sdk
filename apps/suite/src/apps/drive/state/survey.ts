@@ -4,7 +4,13 @@
 import { createContext, useContext } from "react";
 import type { TreeSurvey } from "../lib/operations/operations";
 
-export const DriveSurvey = createContext<TreeSurvey | undefined>(undefined);
+export interface DriveSurveyState {
+  /** Undefined until a walk has finished. */
+  readonly survey: TreeSurvey | undefined;
+  /** The last walk could not finish. */
+  readonly failed: boolean;
+}
 
-/** Undefined while the walk is still going, or when it failed. */
-export const useDriveSurvey = (): TreeSurvey | undefined => useContext(DriveSurvey);
+export const DriveSurvey = createContext<DriveSurveyState>({ survey: undefined, failed: false });
+
+export const useDriveSurvey = (): DriveSurveyState => useContext(DriveSurvey);
