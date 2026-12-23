@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { TaskComments } from "../../src/apps/tasks/components/detail/comments";
 import { TaskCommentStore } from "../../src/apps/tasks/lib/model/comments";
 import { memberName } from "../../src/apps/tasks/lib/views/member-name";
@@ -20,7 +20,6 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 import { toast } from "@jeswr/suite-ui";
 
 beforeEach(() => {
-  vi.unstubAllGlobals();
   vi.stubGlobal("HTMLTextAreaElement", window.HTMLTextAreaElement);
   vi.mocked(toast.error).mockClear();
 });
@@ -122,6 +121,8 @@ describe("task comment UI", () => {
 
   it("returns focus after sending even when a frame comes before the controls are enabled", async () => {
     // The Reply button and the box are disabled while saving; focusing them then was lost.
+    const frame = globalThis.requestAnimationFrame;
+    onTestFinished(() => void vi.stubGlobal("requestAnimationFrame", frame));
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
       callback(0);
       return 0;
