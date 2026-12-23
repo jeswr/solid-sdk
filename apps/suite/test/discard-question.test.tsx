@@ -23,6 +23,11 @@ it("stops asking once there is nothing left to lose", async () => {
   await show(true);
   await act(async () => close());
   expect(question()?.textContent).toContain("Discard this?");
+  // An Escape that reaches the form behind the question closes the question.
+  await act(async () => close());
+  expect(question()).toBeNull();
+  await act(async () => close());
+  expect(question()).not.toBeNull();
   await show(false);
   expect(question()).toBeNull();
   await show(true);

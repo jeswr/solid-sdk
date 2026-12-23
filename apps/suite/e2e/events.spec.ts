@@ -127,7 +127,7 @@ test.describe("organising and being invited", () => {
     await other.close();
 
     await form.getByRole("button", { name: "Save changes", exact: true }).click();
-    await expect(form.getByRole("alert")).toContainText("changed or deleted somewhere else");
+    await expect(form.getByRole("alert")).toContainText("changed or deleted after you opened it");
     await expect(form.getByLabel("Description (optional)", { exact: true })).toHaveValue(
       "Typed before the clash",
     );

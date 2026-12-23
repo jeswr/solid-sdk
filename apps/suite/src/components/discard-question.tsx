@@ -28,7 +28,8 @@ export function useDiscardQuestion(
     if (!unsaved) setAsking(false);
   }, [unsaved]);
   return {
-    close: () => (unsaved ? setAsking(true) : onClose()),
+    // The form can still get the Escape that is meant for a question that has only just opened.
+    close: () => (unsaved ? setAsking((asked) => !asked) : onClose()),
     question: (
       <AlertDialog open={asking} onOpenChange={setAsking}>
         <AlertDialogContent>

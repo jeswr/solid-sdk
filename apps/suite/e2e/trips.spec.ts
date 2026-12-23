@@ -188,7 +188,8 @@ test("closing a form asks before it throws work away, and not otherwise", async 
     await expect(question).toBeVisible();
     await question.getByRole("button", { name: "Keep editing", exact: true }).click();
     await expect(form.getByLabel(name, { exact: true })).toHaveValue("Something typed");
-    // Outside the form.
+    // Outside the form, once the question has faded: until then it still covers the page.
+    await expect(question).toBeHidden();
     await page.mouse.click(4, 4);
     await expect(question).toBeVisible();
     await expect(question.getByRole("button", { name: "Keep editing", exact: true })).toBeFocused();
