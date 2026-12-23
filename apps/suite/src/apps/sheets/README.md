@@ -65,8 +65,8 @@ Verification includes both `acl:default` and legacy `acl:defaultForNew` grants. 
 or mixed-policy RDF blocks sharing changes even when an own WAC-looking ACL already exists.
 Every policy read is checked regardless of filename, and changed ACL discovery endpoints block writes.
 
-Shared links open a direct child of another pod's `sheets/` folder on the signed-in
-storage's origin, where no segment of the owner pod's path is named `sheets`. On first open
+Shared links open a direct child of another pod's `sheets/` folder, on the signed-in
+storage's origin or at any other public HTTPS address (private and local addresses are refused), where no segment of the owner pod's path is named `sheets`. On first open
 Sheets asks the owner pod, with one anonymous, redirect-refusing HEAD, whether it is a storage
 root (`Link: <http://www.w3.org/ns/pim/space#Storage>; rel="type"`). A storage is accepted at
 any depth; a container with other types is refused. Without a typed answer (a private or
@@ -87,7 +87,7 @@ Any other failed account read (missing workbook, network error) also revokes it.
 If another feature already holds a grant covering the workbook, pod-auth returns that grant;
 the Solid session counts its holders (sst-3f71), so this revoke lets go of Sheets' handles only
 and the other feature's grant stays until it lets go too.
-Cross-origin links, credentials in URLs, ambiguous paths and redirects are refused with an
+Addresses that aren't public HTTPS on another origin, credentials in URLs, ambiguous paths and redirects are refused with an
 explanation.
 
 With the account, a person who may write gets the full editor. Every request stays inside the
@@ -128,7 +128,9 @@ themes, failing on serious or critical axe violations. Automated DOM audits do n
 canvas cell navigation. CSV export provides a text representation of the active sheet's values.
 
 The list sorts by last change or name and searches names from the top bar (`?q=`), without
-changing stored data. "Shared with me" opens the suite's shared page filtered to Sheets. First-run, empty search,
+changing stored data. "Shared with me" opens the suite's shared page filtered to Sheets.
+Below the person's own spreadsheets, "Opened from other people" lists those this account has
+opened on this device (`lib/opened-shared.ts`: addresses and names in local storage, at most 50). First-run, empty search,
 load-error and missing-workbook views use the suite's shared state components. Retry repeats
 the failed read; clearing search restores the list. Offline and view-only notices explain
 when a connection or Write access is needed. The Playwright flows live in `e2e/sheets/`,

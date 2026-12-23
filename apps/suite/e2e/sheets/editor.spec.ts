@@ -274,7 +274,10 @@ test("formats, freezes and totals the selection from the menus, and keeps them",
   await page.reload();
   await waitForEngine(page);
   expect(await first()).toEqual(["0.00%", 1]);
-  expect(await page.evaluate(() => window.__sheetsEngine?.exportCsv())).toMatch(/0\.75\r\n$/);
+  // The file keeps the formula; the total itself is worked out again just after opening.
+  await expect
+    .poll(() => page.evaluate(() => window.__sheetsEngine?.exportCsv()))
+    .toMatch(/0\.75\r\n$/);
 });
 
 test("every command in the menus does something", async ({ page }) => {

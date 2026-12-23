@@ -53,6 +53,7 @@ import {
 import { fileDelimiter, importTitle } from "../lib/csv/import";
 import { loadEngine } from "../lib/engine";
 import { nameButtons } from "../lib/engine/names";
+import { rememberWorkbook } from "../lib/opened-shared";
 import { pendingSaves } from "../lib/pending-saves";
 import { csvImportFailure } from "../lib/univer-spike/csv";
 import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
@@ -61,7 +62,7 @@ import { type CommentActions, WorkbookComments } from "./cell-comments";
 import type { ChartActions } from "./chart-workspace";
 import { ShareWorkbook } from "./share-workbook";
 import { DataMenus, type MenuEntry } from "./sheet-data-menus";
-import { workbookHref } from "./sheets-sidebar";
+import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
 import {
   SheetNotFound,
   SheetsAccessNotice,
@@ -463,6 +464,10 @@ export function SheetEditor({ container }: { container: string }) {
   useEffect(() => {
     if (loadedTitle) setDocumentTitle(`${loadedTitle} · Sheets · Solid Suite`);
   }, [loadedTitle]);
+  const account = service.webId;
+  useEffect(() => {
+    if (state.shared && account && loadedTitle) rememberWorkbook(account, container, loadedTitle);
+  }, [state.shared, account, container, loadedTitle]);
   const action = async (work: () => Promise<unknown>) => {
     setBusy(true);
     try {
@@ -664,27 +669,33 @@ export function SheetEditor({ container }: { container: string }) {
     }
   };
   if (state.error instanceof WorkbookNotFoundError && state.error.reason === "missing")
-    return <SheetNotFound />;
+    return (
+      <AppFrame app="sheets" sidebar={<SheetsSidebar />}>
+        <SheetNotFound />
+      </AppFrame>
+    );
   if (state.error)
     return (
-      <SheetsLoadError
-        onRetry={state.retryOpen}
-        offline={offline}
-        category={workbookLoadCategory(state.error, offline)}
-        message={
-          state.error instanceof WorkbookLinkError
-            ? state.error.message
-            : state.error instanceof WorkbookNotFoundError
-              ? "Couldn't open this spreadsheet because your account doesn't have access to it. Ask its owner to share it with you, then retry."
-              : "Couldn't open this spreadsheet. Check your connection and try again."
-        }
-      >
-        {state.error instanceof PrivateWorkbookError &&
-          state.error.reason === "private" &&
-          state.openWithAccount && (
-            <OpenWithAccount url={container} kind="spreadsheet" open={state.openWithAccount} />
-          )}
-      </SheetsLoadError>
+      <AppFrame app="sheets" sidebar={<SheetsSidebar />}>
+        <SheetsLoadError
+          onRetry={state.retryOpen}
+          offline={offline}
+          category={workbookLoadCategory(state.error, offline)}
+          message={
+            state.error instanceof WorkbookLinkError
+              ? state.error.message
+              : state.error instanceof WorkbookNotFoundError
+                ? "Couldn't open this spreadsheet because your account doesn't have access to it. Ask its owner to share it with you, then retry."
+                : "Couldn't open this spreadsheet. Check your connection and try again."
+          }
+        >
+          {state.error instanceof PrivateWorkbookError &&
+            state.error.reason === "private" &&
+            state.openWithAccount && (
+              <OpenWithAccount url={container} kind="spreadsheet" open={state.openWithAccount} />
+            )}
+        </SheetsLoadError>
+      </AppFrame>
     );
   const saveCopy = (name: string, leaving = false) =>
     action(async () => {

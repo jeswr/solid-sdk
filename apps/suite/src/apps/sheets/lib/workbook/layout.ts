@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
+import { isPublicHttpsUrl } from "@jeswr/suite-sdk/shared";
 import { WorkbookLinkError } from "../contract";
 import { workbookLayout } from "../model";
 
@@ -26,9 +27,11 @@ export function assertWorkbook(root: string, container: string): string {
 const SEGMENT = "[^/.;][^/;]*/";
 const PIM_STORAGE = "http://www.w3.org/ns/pim/space#Storage";
 
+const sameOrigin = (a: string, b: string) => new URL(a).origin === new URL(b).origin;
+
 /**
- * A shared workbook link has the shape <owner pod>/sheets/<workbook>/ on the reader's storage
- * origin, where no segment of the owner pod path is named `sheets`. Returns the canonical
+ * A shared workbook link has the shape <owner pod>/sheets/<workbook>/, on the reader's storage
+ * origin or at another public HTTPS address (never a private or local one), where no segment of the owner pod path is named `sheets`. Returns the canonical
  * workbook and the owner pod it implies, or throws WorkbookLinkError. Says nothing yet about
  * whether that owner pod really is a storage: see assertSharedWorkbook.
  */
@@ -38,8 +41,9 @@ export function sharedWorkbookParts(root: string, container: string) {
     const shape = new RegExp(`^/(?:(?!sheets/)${SEGMENT})*sheets/${SEGMENT}$`);
     if (url !== container || /[%?#]/.test(container) || !shape.test(new URL(url).pathname))
       throw new WorkbookLinkError();
+    if (!sameOrigin(root, url) && !isPublicHttpsUrl(url)) throw new WorkbookLinkError();
     return {
-      url: assertWithinPodScope(new URL("/", root).href, url),
+      url: assertWithinPodScope(new URL("/", url).href, url),
       owner: new URL("../../", url).href,
     };
   } catch {
@@ -53,14 +57,18 @@ export function sharedWorkbookParts(root: string, container: string) {
  * refuses it. Without an answer (the owner pod is private or advertises no types) the owner
  * pod must sit at the reader's pod depth, so a folder inside a pod (`/bob/private/sheets/a/`)
  * or a workbook's own derived `sheets/` folder (`/bob/sheets/a/sheets/b/`) is never taken
- * for a workbook.
+ * for a workbook. On another origin the reader's depth says nothing, so there the owner pod
+ * must be the whole site (`https://bob.pod.example/`) or one name on it (`/bob/`).
  */
 export function assertSharedWorkbook(root: string, container: string, storage?: boolean): string {
   const { url, owner } = sharedWorkbookParts(root, container);
   if (storage === true) return url;
-  const depth = (path: string) => path.split("/").length;
-  if (storage === false || depth(new URL(owner).pathname) !== depth(new URL("../", root).pathname))
-    throw new WorkbookLinkError();
+  if (storage === false) throw new WorkbookLinkError();
+  const depth = (address: string) => new URL(address).pathname.split("/").length - 2;
+  const likely = sameOrigin(root, url)
+    ? depth(owner) === depth(new URL("../", root).href)
+    : depth(owner) <= 1;
+  if (!likely) throw new WorkbookLinkError();
   return url;
 }
 

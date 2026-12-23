@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { expect } from "@playwright/test";
+import { encodeRef } from "../../src/lib/refs";
 import { accessible, test, waitForEngine } from "./fixtures";
 
 test("renames, filters, opens and deletes a spreadsheet from the list", async ({ page }, info) => {
@@ -48,4 +49,23 @@ test("renames, filters, opens and deletes a spreadsheet from the list", async ({
   await expect(page.getByRole("heading", { name: "No spreadsheets yet" })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "No spreadsheets yet" })).toBeVisible();
+});
+
+test("offers someone else's spreadsheet again after opening it, until it is removed", async ({
+  page,
+}, info) => {
+  const shared = `/sheets/s/${encodeRef("https://friends.demo.pod/sheets/trip-budget/")}`;
+  await page.goto(shared);
+  await waitForEngine(page, false);
+  await accessible(page, info, "shared-editor");
+  await page.goto("/sheets");
+  const opened = page.getByRole("region", { name: "Opened from other people" });
+  const link = opened.getByRole("link", { name: /^Trip budget/ });
+  await expect(link).toHaveAttribute("href", shared);
+  await accessible(page, info, "opened-from-others");
+  await opened.getByRole("button", { name: "Remove Trip budget from this list" }).click();
+  await expect(opened).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "All spreadsheets" })).toBeVisible();
+  await expect(opened).toHaveCount(0);
 });

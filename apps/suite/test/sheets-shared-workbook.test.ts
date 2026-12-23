@@ -98,9 +98,9 @@ describe("shared workbook credential boundary", () => {
     sessionFetch.mockClear();
     await expect(reader.openShared(book.container)).rejects.toMatchObject({ reason: "private" });
     expect(sessionFetch).not.toHaveBeenCalled();
-    await expect(
-      reader.grantShared?.("https://elsewhere.example/sheets/a/"),
-    ).rejects.toBeInstanceOf(WorkbookLinkError);
+    await expect(reader.grantShared?.("https://localhost/sheets/a/")).rejects.toBeInstanceOf(
+      WorkbookLinkError,
+    );
     expect(grantResource).toHaveBeenCalledOnce();
   });
   it.each([
@@ -124,8 +124,8 @@ describe("shared workbook credential boundary", () => {
       grantResource,
     });
     const url = new URL(path, RECIPIENT).href;
-    await expect(reader.openShared(url)).rejects.toThrow("workbook link");
-    await expect(reader.grantShared?.(url)).rejects.toThrow("workbook link");
+    await expect(reader.openShared(url)).rejects.toThrow("direct link");
+    await expect(reader.grantShared?.(url)).rejects.toThrow("direct link");
     // At most the owner pod's discovery HEAD (`/` for /sheets/book/); never a workbook read.
     expect(fetch.mock.calls.length).toBeLessThanOrEqual(1);
     expect(
@@ -250,9 +250,12 @@ describe("shared workbook credential boundary", () => {
   });
 
   it.each([
-    "https://other.example/alice/sheets/book/",
     "http://pod.example/alice/sheets/book/",
-    "https://pod.example:444/alice/sheets/book/",
+    "http://other.example/alice/sheets/book/",
+    "https://localhost/alice/sheets/book/",
+    "https://router.local/sheets/book/",
+    "https://192.168.0.1/sheets/book/",
+    "https://alice:secret@other.example/sheets/book/",
     "https://alice:secret@pod.example/alice/sheets/book/",
     "https://pod.example/alice/sheets/book/?query",
     "https://pod.example/alice/sheets/book/#fragment",
@@ -270,7 +273,7 @@ describe("shared workbook credential boundary", () => {
   ])("rejects an unsafe shared link before fetching: %s", async (url) => {
     const { reader, calls } = await setup();
     await expect(reader.openShared(url)).rejects.toBeInstanceOf(WorkbookLinkError);
-    await expect(reader.openShared(url)).rejects.toThrow("same origin as your pod");
+    await expect(reader.openShared(url)).rejects.toThrow("isn't a direct link");
     expect(calls).toEqual([]);
   });
 
@@ -285,7 +288,7 @@ describe("shared workbook credential boundary", () => {
         : undefined,
     );
     await expect(reader.openShared(book.container)).rejects.toBeInstanceOf(WorkbookLinkError);
-    await expect(reader.openShared(book.container)).rejects.toThrow("Open a direct workbook link");
+    await expect(reader.openShared(book.container)).rejects.toThrow("direct link");
     expect(
       calls.every((call) => call.url.startsWith(book.container) || discovery(call.url, call.init)),
     ).toBe(true);
@@ -362,6 +365,43 @@ describe("shared workbook owner discovery (sst-57a3)", () => {
     expect(() => service.versions?.(link)).not.toThrow();
     await service.openShared(link).catch(() => undefined);
     expect(r.publicFetch.mock.calls.filter(([, init]) => init?.method === "HEAD")).toHaveLength(1);
+  });
+
+  // People's pods usually each have a web address of their own, so this is the ordinary case.
+  // It used to be refused outright, which left sharing working only between pods on one site.
+  it.each([
+    ["https://bob.other.example/sheets/a/", true],
+    ["https://other.example/bob/sheets/a/", true],
+    ["https://other.example/bob/private/sheets/a/", false],
+  ])("opens a private workbook on another site after consent, for that folder alone: %s", async (link, accepted) => {
+    const { options } = await harness();
+    const publicFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 401 }));
+    const sessionFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 403 }));
+    const grantResource = vi.fn(async (_url: string) => ({ revoke: vi.fn() }));
+    const service = createWorkbookService({
+      ...options,
+      podRoot: "https://alice.pod.example/",
+      fetch: sessionFetch,
+      publicFetch,
+      grantResource,
+    });
+    if (!accepted) {
+      await expect(service.openShared(link)).rejects.toBeInstanceOf(WorkbookLinkError);
+      await expect(service.grantShared?.(link)).rejects.toBeInstanceOf(WorkbookLinkError);
+      expect(grantResource).not.toHaveBeenCalled();
+      return;
+    }
+    await expect(service.openShared(link)).rejects.toMatchObject({ reason: "private" });
+    expect(sessionFetch).not.toHaveBeenCalled();
+    expect(publicFetch.mock.calls.every(([, init]) => init?.credentials === "omit")).toBe(true);
+    await service.grantShared?.(link);
+    expect(grantResource.mock.calls).toEqual([[link]]);
+    await expect(service.openShared(link)).rejects.toMatchObject({ reason: "denied" });
+    expect(sessionFetch.mock.calls.length).toBeGreaterThan(0);
+    for (const [url, init] of sessionFetch.mock.calls) {
+      expect(String(url).startsWith(link)).toBe(true);
+      expect(init?.redirect).toBe("manual");
+    }
   });
 
   it("refuses a same-depth folder that answers with other types", async () => {

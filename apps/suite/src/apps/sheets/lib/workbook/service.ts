@@ -327,7 +327,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
         throw new PrivateWorkbookError(account ? "denied" : "private");
       if (error instanceof RedirectRefusedError)
         throw new WorkbookLinkError(
-          "This shared spreadsheet redirects to another address. Open a direct workbook link.",
+          "This shared spreadsheet redirects to another address. Ask its owner for a direct link.",
         );
       if (error instanceof BodyTooLargeError)
         throw new WorkbookLinkError("This shared spreadsheet is too large to open.");

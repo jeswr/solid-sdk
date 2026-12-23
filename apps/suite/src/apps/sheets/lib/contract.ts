@@ -115,7 +115,7 @@ export class WorkbookNotFoundError extends Error {
 /** Unsafe shared link or a shared resource that cannot be opened anonymously. */
 export class WorkbookLinkError extends Error {
   constructor(
-    message = "Open a direct workbook link in the owner's Sheets folder on the same origin as your pod.",
+    message = "This isn't a direct link to a spreadsheet. Ask its owner to copy the link from Share.",
   ) {
     super(message);
     this.name = "WorkbookLinkError";

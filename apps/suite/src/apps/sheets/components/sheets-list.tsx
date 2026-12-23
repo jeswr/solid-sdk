@@ -39,6 +39,7 @@ import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import type { WorkbookSummary } from "../lib/contract";
 import { pendingSaves } from "../lib/pending-saves";
 import { useWorkbookService } from "../state/service";
+import { OpenedFromOthers } from "./opened-shared";
 import { ShareWorkbook } from "./share-workbook";
 import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
 import { SheetsAccessNotice, SheetsEmpty, SheetsLoadError } from "./sheets-states";
@@ -294,6 +295,9 @@ function SpreadsheetList() {
               ))}
             </tbody>
           </table>
+        )}
+        {service.webId && (
+          <OpenedFromOthers account={service.webId} search={search} when={relativeTime} />
         )}
       </section>
       {dialog?.kind === "share" && (

@@ -337,6 +337,13 @@ test.describe("two people", () => {
       await again(page);
       expect(await sheetCsv(page)).toBe(before);
     });
+    await test.step("the other person finds it again from their own list", async () => {
+      await theirs.goto("/sheets");
+      const opened = theirs.getByRole("region", { name: "Opened from other people" });
+      await opened.getByRole("link", { name: /^Untitled spreadsheet/ }).click();
+      await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+      await expect(grid(theirs)).toHaveAttribute("data-editable", "false");
+    });
     await theirs.close();
     await page.close();
   });

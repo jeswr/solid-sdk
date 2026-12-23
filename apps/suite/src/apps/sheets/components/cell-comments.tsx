@@ -106,7 +106,12 @@ export function WorkbookComments({
       : (input, init) => {
           if (init?.method && !["GET", "HEAD"].includes(init.method))
             throw new Error("This shared spreadsheet is view only.");
-          return (("publicFetch" in session && session.publicFetch) || globalThis.fetch)(input, {
+          // The demo's other people live in this browser too.
+          const read =
+            session.mode === "demo"
+              ? session.fetch
+              : ("publicFetch" in session && session.publicFetch) || globalThis.fetch;
+          return read(input, {
             ...init,
             credentials: "omit",
           });

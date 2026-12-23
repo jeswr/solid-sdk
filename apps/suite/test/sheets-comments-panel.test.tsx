@@ -415,6 +415,20 @@ it("renders session-bound comments and uses the anonymous read transport for pub
   expect(publicFetch.mock.calls.every(([, init]) => init?.credentials === "omit")).toBe(true);
 });
 
+it("reads a demo friend's comments from this browser, never the network", async () => {
+  await seed();
+  const demoFetch = vi.fn(pod.fetch);
+  sessionState.current = {
+    status: "ready",
+    session: { mode: "demo", storageUrl: "https://pod.example/other/", webId, fetch: demoFetch },
+  };
+  render(<WorkbookComments container={container} engine={engine} />);
+  fireEvent.click(button("Comments (0 on this sheet)"));
+  await screen.findByText("Root");
+  expect(demoFetch).toHaveBeenCalled();
+  expect(demoFetch.mock.calls.every(([, init]) => init?.credentials === "omit")).toBe(true);
+});
+
 it("can reply with no grid selection, including rapid duplicate refreshes", async () => {
   await seed();
   await mount();

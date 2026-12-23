@@ -2,7 +2,7 @@
 // Two people, two pods, one workbook: the owner's pod, the edit log, the real spreadsheet engine
 // and the save queue run together. Only the browser's canvas is missing.
 import type { ICellData, IWorkbookData } from "@univerjs/core";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenedWorkbook, SheetEngine, Snapshot } from "../src/apps/sheets/lib/contract";
 
 const headless = await vi.hoisted(async () => {
@@ -101,8 +101,9 @@ import { createPendingSaves } from "../src/apps/sheets/lib/pending-saves";
 import { createWorkbookService } from "../src/apps/sheets/lib/workbook";
 import { harness, POD } from "./sheets-workbook-helpers";
 
-const BOB = "https://pod.example/bob/";
-const BOB_ID = `${BOB}profile/card#me`;
+const BOB_ID = "https://pod.example/bob/profile/card#me";
+/** Bob's storage: beside Alice's on one site, then at an address of its own. */
+let bobsPod: string;
 type Role = "editor" | "viewer" | "none";
 type Facade = ReturnType<NonNullable<typeof headless.current>["univerAPI"]["getActiveWorkbook"]>;
 
@@ -148,7 +149,7 @@ async function household() {
   });
   const grantResource = vi.fn(async (_url: string) => ({ revoke: vi.fn() }));
   const guest = createWorkbookService({
-    podRoot: BOB,
+    podRoot: bobsPod,
     webId: BOB_ID,
     fetch: asBob,
     publicFetch: async () => new Response(null, { status: 401 }),
@@ -254,7 +255,13 @@ async function both() {
   return { home, alice, bob };
 }
 
-describe("editing a spreadsheet in someone else's pod", () => {
+describe.each([
+  "https://pod.example/bob/",
+  "https://bob.example/",
+])("editing a spreadsheet in someone else's pod, from %s", (pod) => {
+  beforeEach(() => {
+    bobsPod = pod;
+  });
   it("lets an Editor change a cell, and the owner reads it back", async () => {
     const home = await household();
     await home.guest.grantShared?.(home.book.container);
