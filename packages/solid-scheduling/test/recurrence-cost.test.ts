@@ -93,11 +93,14 @@ describe("a series made to be slow", () => {
     expect(performance.now() - began).toBeLessThan(400);
   });
 
-  it("refuses, rather than counting on and on, when only counting can tell where it ends", () => {
+  it("refuses, rather than counting on and on, when the caller sets a limit", () => {
     const input = event("1900-01-01T09:00Z", { frequency: "DAILY", count: 100_000 }, London);
+    const [from, to] = day.map((value) => new Date(value)) as [Date, Date];
     const began = performance.now();
-    expect(() => starts(input, ...day)).toThrow(RangeError);
+    expect(() => expandEvent(input, from, to, "UTC", { maxDates: 25_000 })).toThrow(RangeError);
     expect(performance.now() - began).toBeLessThan(2000);
+    // Without a limit the answer is still exact: the count ran out in 2173.
+    expect(starts(input, ...day)).toEqual([]);
     // A lifetime of days is still worked out exactly.
     const long = event("1970-01-01T09:00Z", { frequency: "DAILY", count: 20_000 }, London);
     expect(starts(long, "2024-10-03", "2025-01-01")).toEqual(["2024-10-03T09:00:00.000Z"]);
@@ -143,7 +146,8 @@ describe("shortcuts give the same dates as working through the whole series", ()
         (rule.byMonthDay?.length &&
           !rule.byMonthDay.includes(day) &&
           !(last && rule.byMonthDay.includes(-1))) ||
-        (rule.byDay?.length && !rule.byDay.includes(EVERY_DAY[(date.getUTCDay() + 6) % 7])) ||
+        (rule.byDay?.length &&
+          !rule.byDay.includes(EVERY_DAY[(date.getUTCDay() + 6) % 7] as Weekday)) ||
         (fixed && frequency === "WEEKLY" && date.getUTCDay() !== first.getUTCDay()) ||
         (fixed &&
           (frequency === "MONTHLY" || frequency === "YEARLY") &&

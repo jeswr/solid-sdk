@@ -96,8 +96,6 @@ export function toRRule(rule: RecurrenceRule, start: CalendarDate, timeZone = "U
   });
 }
 const DAY = 86_400_000;
-/** Dates one call works through: a daily event for 68 years. More is refused, never cut short. */
-const MAX_DATES = 25_000;
 const LONGEST_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const WEEK = Object.keys(WEEKDAYS) as Weekday[];
 const given = <T>(values: readonly T[] | undefined): readonly T[] | undefined =>
@@ -166,14 +164,16 @@ function startNear(rule: RecurrenceRule, start: Date, after: Date): [RecurrenceR
 }
 
 /**
- * Half-open range; exceptions do not extend COUNT, and UNTIL is inclusive. Throws a RangeError
- * when the dates could only be found by working through tens of thousands of others.
+ * Half-open range; exceptions do not extend COUNT, and UNTIL is inclusive.
+ * `maxDates` bounds the dates worked through, for a caller that cannot wait: past it this throws
+ * a RangeError, never a partial answer. 25,000 is a daily event for 68 years.
  */
 export function expandEvent(
   event: CalendarEvent,
   from: Date,
   to: Date,
   timeZone = "UTC",
+  { maxDates = Infinity }: { maxDates?: number } = {},
 ): CalendarEvent[] {
   validateEvent(event);
   asDate(from);
@@ -231,7 +231,7 @@ export function expandEvent(
           until: asDate(new Date(Math.min(+rule.until + 86400000, +floatingTo + 86400000))),
         });
   bounded.between(after, new Date(+floatingTo + 86400000), true, (wall) => {
-    if (++visited > MAX_DATES) throw new RangeError("Recurrence is too long to expand");
+    if (++visited > maxDates) throw new RangeError("Recurrence is too long to expand");
     let date: Date;
     try {
       // DTSTART identifies an explicit instant, including the later overlap.
