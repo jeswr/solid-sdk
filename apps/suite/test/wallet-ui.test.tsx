@@ -297,6 +297,21 @@ it("asks only what a kind needs, and keeps what was typed when the kind changes"
   });
   expect(close).toHaveBeenCalledOnce();
 });
+// The form used to close whatever was open by the time the save finished.
+it("leaves what is open alone when Back takes the form away during a save", async () => {
+  let saved = (_: WalletRecord) => {};
+  vi.spyOn(state, "save").mockReturnValue(
+    new Promise((resolve) => {
+      saved = resolve;
+    }),
+  );
+  const close = vi.fn();
+  await act(async () => root.render(<ItemForm item={passport} close={close} />));
+  await press("Save changes");
+  await act(async () => root.render(<p>The card</p>));
+  await act(async () => saved(passport));
+  expect(close).not.toHaveBeenCalled();
+});
 it("keeps details a kind doesn't ask for when a card is edited", async () => {
   const save = vi.spyOn(state, "save").mockResolvedValue({ ...passport });
   const kept: WalletRecord = {

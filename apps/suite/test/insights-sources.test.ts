@@ -102,7 +102,11 @@ describe("source adapters", () => {
     const result = await moneySource.read(context);
     expect(result.map((s) => s.unit)).toEqual(["EUR", "GBP"]);
     expect(result[0]?.points).toEqual([{ at: "2026-11-02", value: 8 }]);
-    expect(result[1]?.points).toEqual([{ at: "2026-11-01", value: 12.5 }]);
+    // The later row shows that the records reach the 2nd, so that day had no spending.
+    expect(result[1]?.points).toEqual([
+      { at: "2026-11-01", value: 12.5 },
+      { at: "2026-11-02", value: 0 },
+    ]);
   });
   it("requests the overlapping months from Music and counts each playback identity once", async () => {
     mock.music.mockResolvedValue([

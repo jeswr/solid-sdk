@@ -134,7 +134,7 @@ export function Overview() {
                       </p>
                       <p className="ins-muted">
                         {delta === null
-                          ? "Nothing the week before"
+                          ? "No week before to compare with"
                           : `${changeText(s, delta)}${!total && days < 7 ? `, from ${days} ${days === 1 ? "day" : "days"}` : ""}`}
                       </p>
                       {spark.length > 6 && <Sparkline values={spark} label={`${s.label} lately`} />}

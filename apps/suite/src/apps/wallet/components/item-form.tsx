@@ -22,7 +22,7 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { Camera, ChevronLeft, FileText, Paperclip, X } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import {
   CARD_TYPES,
@@ -64,6 +64,14 @@ export function ItemForm({
     : step === "pick"
       ? "What would you like to add?"
       : `Add ${type?.label.toLowerCase()}`;
+  // The back button can take the form away while it saves. What is open then isn't ours to close.
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   /** Saves, then closes. A failure keeps everything typed on screen. */
   async function save(
     data: WalletItemData,
@@ -81,7 +89,7 @@ export function ItemForm({
           : "Couldn't save. What you typed is still here, so check your connection and try again.",
       );
     }
-    close();
+    if (shown.current) close();
   }
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && close()}>

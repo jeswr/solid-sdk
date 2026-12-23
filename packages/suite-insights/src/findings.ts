@@ -61,16 +61,23 @@ export function chanceBound(coefficient: number, n: number, comparisons: number)
   const z = Math.atanh(Math.min(1, Math.abs(coefficient))) * Math.sqrt(n - 3);
   return Math.min(1, comparisons * Math.exp((-z * z) / 2));
 }
-/** How closely each day follows the one before, from 0 up to 1; gaps in the calendar are skipped. */
-function carryOver(days: readonly string[], residuals: readonly number[]): number {
-  let next = 0;
+/**
+ * How closely each day follows the one before, from 0 up to 1. Readings some days apart are compared
+ * with their neighbours, and the likeness is spread over the days between: weight taken every other
+ * day changes no faster than weight taken daily.
+ */
+function carryOver(at: readonly number[], residuals: readonly number[]): number {
+  let shared = 0;
   let spread = 0;
   for (const [i, value] of residuals.entries()) {
-    spread += value * value;
-    if (i && days[i] === shiftDay(days[i - 1] as string, 1))
-      next += value * (residuals[i - 1] as number);
+    const before = residuals[i - 1];
+    if (before === undefined) continue;
+    shared += value * before;
+    spread += (value * value + before * before) / 2;
   }
-  return spread > 0 ? Math.max(0, next / spread) : 0;
+  if (shared <= 0) return 0;
+  const gap = ((at.at(-1) as number) - (at[0] as number)) / (at.length - 1);
+  return (shared / spread) ** (1 / gap);
 }
 /**
  * How many unrelated days would say as much about a link as these do (Bartlett). Two measures that
@@ -81,8 +88,12 @@ export function separateDays(
   x: readonly number[],
   y: readonly number[],
 ): number {
-  const shared = carryOver(days, x) * carryOver(days, y);
-  return (days.length * (1 - shared)) / (1 + shared);
+  const at = days.map((day) => Date.parse(day) / 86_400_000);
+  const both = carryOver(at, x) * carryOver(at, y);
+  let shared = 0;
+  for (const [i, a] of at.entries())
+    for (let j = 0; j < i; j++) shared += both ** (a - (at[j] as number));
+  return days.length ** 2 / (days.length + 2 * shared);
 }
 /**
  * Exploratory ranking: strongest lag per unordered pair, with at least 14 paired days. A pair is

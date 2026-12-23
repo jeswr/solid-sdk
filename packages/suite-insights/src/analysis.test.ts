@@ -314,7 +314,7 @@ describe("findings", () => {
       ),
     ).toBe(60);
     const alternate = days.map((_, i) => shiftDay("2026-01-01", i * 2));
-    expect(separateDays(alternate, slow, slow)).toBe(60);
+    expect(separateDays(alternate, slow, slow)).toBeLessThan(6);
   });
   it("rarely links unrelated measures, even ones that change slowly", () => {
     let state = 1;
@@ -338,6 +338,21 @@ describe("findings", () => {
         told += insights([walk("A", carried), walk("B", carried)], { timeZone: "UTC" }).length;
       expect(told).toBeLessThanOrEqual(8);
     }
+    // Weight taken every other day, or three days a week, changes no faster than weight taken daily.
+    const kept: ((i: number) => boolean)[] = [(i) => i % 2 === 0, (i) => [0, 2, 4].includes(i % 7)];
+    for (const carried of [0.9, 0.98])
+      for (const keep of kept) {
+        let told = 0;
+        for (let run = 0; run < 100; run++) {
+          const sparse = walk("A", carried);
+          const pair = [
+            { ...sparse, points: sparse.points.filter((_, i) => keep(i)) },
+            walk("B", carried),
+          ];
+          told += insights(pair, { timeZone: "UTC" }).length;
+        }
+        expect(told).toBeLessThanOrEqual(8);
+      }
   });
   it("bounds how often chance alone gives a coefficient this strong", () => {
     expect(chanceBound(0.99, 3, 1)).toBe(1);

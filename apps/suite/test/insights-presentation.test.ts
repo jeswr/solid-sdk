@@ -84,9 +84,41 @@ describe("whole days", () => {
       { at: shiftDay(today, -2), value: 4 },
     ];
     expect(wholeDays({ ...spending, points }, now, "UTC").points.map((p) => p.value)).toEqual([
+      12, 0, 7,
+    ]);
+    const tasks = daily("tasks.completed", [0, 0, 0, 0]);
+    expect(wholeDays({ ...tasks, points }, now, "UTC").points.map((p) => p.value)).toEqual([
       12, 0, 7, 0,
     ]);
+    const withToday = [...points, { at: today, value: 5 }];
+    expect(
+      wholeDays({ ...spending, points: withToday }, now, "UTC").points.map((p) => p.value),
+    ).toEqual([12, 0, 7, 0]);
     expect(wholeDays({ ...spending, points: [] }, now, "UTC").points).toEqual([]);
+  });
+  // Days after the last imported statement used to be told as "£0 spent".
+  it("says nothing about spending after the last record", () => {
+    const until = (ago: number) => {
+      const spent = daily(
+        "money.spending.GBP",
+        repeat(120, (i) => 40 + (i % 5)),
+        "GBP",
+      );
+      return wholeDays({ ...spent, points: spent.points.slice(0, 120 - ago) }, now, "UTC");
+    };
+    expect(lastSevenDays(until(14), now, "UTC").value).toBeNull();
+    expect(lastSevenDays(until(3), now, "UTC")).toMatchObject({ days: 4 });
+    expect(Math.abs(lastSevenDays(until(3), now, "UTC").delta as number)).toBeLessThan(10);
+    expect(lastSevenDays(until(114), now, "UTC").delta).toBeNull();
+    expect(notices(until(30), now, "UTC")).toEqual([]);
+  });
+  it("does not compare a full week with the first days on record", () => {
+    const spent = daily(
+      "money.spending.GBP",
+      repeat(9, () => 10),
+      "GBP",
+    );
+    expect(lastSevenDays(spent, now, "UTC")).toEqual({ value: 70, days: 7, delta: null });
   });
   it("says a month with more but smaller purchases cost more", () => {
     const spending = daily(

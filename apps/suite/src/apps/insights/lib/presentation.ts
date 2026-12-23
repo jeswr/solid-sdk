@@ -15,19 +15,21 @@ import { metric } from "./metrics";
 
 /**
  * One value for each whole day, so today's half-finished count is never compared with a full day.
- * What is counted (spending, plays) had none on a day without a record, once there is a first one.
+ * What is counted (spending, plays) had none on a day without a record, from the first one to
+ * the last. Later days are unknown, unless the record is kept as things happen.
  */
 export function wholeDays(series: Series, now: Date, timeZone: string): Series {
   const today = calendarDay(now, timeZone);
-  const recorded = dailySeries(series.points, timeZone, series.aggregation).filter(
-    (p) => p.day < today,
-  );
+  const all = dailySeries(series.points, timeZone, series.aggregation);
+  const recorded = all.filter((p) => p.day < today);
   const points = recorded.map((p) => ({ at: p.day, value: p.value as number }));
   const first = recorded[0]?.day;
-  if (!first || !metric(series).total) return { ...series, points };
+  const { total, current } = metric(series);
+  if (!first || !total) return { ...series, points };
   const values = new Map(points.map((p) => [p.at, p.value]));
   const filled: typeof points = [];
-  for (let day = first; day < today; day = shiftDay(day, 1))
+  const end = current ? today : (all.at(-1)?.day as string);
+  for (let day = first; day < today && day <= end; day = shiftDay(day, 1))
     filled.push({ at: day, value: values.get(day) ?? 0 });
   return { ...series, points: filled };
 }
@@ -51,13 +53,22 @@ function between(series: Series, timeZone: string, start: string, end: string): 
     .map((p) => p.value as number);
 }
 
-/** The last seven whole days beside the seven before, so both hold every weekday once. */
+/**
+ * The last seven whole days beside the seven before, so both hold every weekday once. A total whose
+ * records stop part-way is compared with the same days of the week before.
+ */
 export function lastSevenDays(series: Series, now: Date, timeZone: string) {
   const today = calendarDay(now, timeZone);
   const start = shiftDay(today, -7);
   const recent = between(series, timeZone, start, today);
-  const before = between(series, timeZone, shiftDay(today, -14), start);
   const { total } = metric(series);
+  const partial = total && recent.length > 0 && recent.length < 7;
+  const before = between(
+    series,
+    timeZone,
+    shiftDay(today, -14),
+    partial ? shiftDay(start, recent.length - 7) : start,
+  );
   const sum = (values: number[]) =>
     values.length ? (mean(values) as number) * (total ? values.length : 1) : null;
   const value = sum(recent);
@@ -65,7 +76,10 @@ export function lastSevenDays(series: Series, now: Date, timeZone: string) {
   return {
     value,
     days: recent.length,
-    delta: value === null || previous === null ? null : value - previous,
+    delta:
+      value === null || previous === null || (total && before.length < recent.length)
+        ? null
+        : value - previous,
   };
 }
 /** "Up 960 steps on the week before", or that nothing changed worth a number. */

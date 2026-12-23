@@ -13,6 +13,11 @@ export interface Metric {
    * total. For the rest, a day without a record is unknown.
    */
   total: boolean;
+  /**
+   * Counted as it happens, so a quiet day right up to yesterday had none. Without this the records
+   * may simply stop, as spending does at the last statement brought in.
+   */
+  current?: boolean;
   format(value: number): string;
   /** A difference, where that needs other words than the value itself. */
   amount?(value: number): string;
@@ -107,6 +112,7 @@ const METRICS: Record<string, Metric> = {
     most: "you finish most tasks",
     daily: " a day",
     total: true,
+    current: true,
     format: counted("task", "tasks"),
     axis: (value) => number(value, 1),
   },
@@ -116,6 +122,7 @@ const METRICS: Record<string, Metric> = {
     most: "your calendar is fullest",
     daily: " a day",
     total: true,
+    current: true,
     format: counted("event", "events"),
     axis: (value) => number(value, 1),
   },

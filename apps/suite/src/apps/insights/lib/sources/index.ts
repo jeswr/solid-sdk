@@ -73,20 +73,27 @@ export const moneySource: SourceAdapter = {
   async read({ session, now }) {
     // Civil postings are compared as midnight UTC by Money. Include both local
     // boundary days here; loadSources trims the padded result to local days.
-    const rows = (await readMoneyTransactions(session, bounds(now, 1))).filter(
-      (r) => !r.debitAccount && !r.creditAccount,
-    );
+    const all = await readMoneyTransactions(session, bounds(now, 1));
+    const rows = all.filter((r) => !r.debitAccount && !r.creditAccount);
     const currencies = [...new Set(rows.map((r) => r.currency))].sort();
-    return currencies.map((currency) => ({
-      id: `money.spending.${currency}`,
-      label: `Spending (${currency})`,
-      unit: currency,
-      aggregation: "sum",
+    return currencies.map((currency) => {
       // Keep currencies separate. Income and transfer legs are never counted as spending.
-      points: rows
+      const points = rows
         .filter((r) => r.currency === currency && Number(r.amount) < 0)
-        .map((r) => ({ at: r.postingTime, value: -Number(r.amount) })),
-    }));
+        .map((r) => ({ at: r.postingTime, value: -Number(r.amount) }));
+      // Yet they show how far the records go: up to there, a day without spending had none.
+      const last = all
+        .filter((r) => r.currency === currency)
+        .reduce((latest, r) => (r.postingTime > latest ? r.postingTime : latest), "");
+      if (points.length && points.every((p) => p.at < last)) points.push({ at: last, value: 0 });
+      return {
+        id: `money.spending.${currency}`,
+        label: `Spending (${currency})`,
+        unit: currency,
+        aggregation: "sum",
+        points,
+      };
+    });
   },
 };
 export const musicSource: SourceAdapter = {
