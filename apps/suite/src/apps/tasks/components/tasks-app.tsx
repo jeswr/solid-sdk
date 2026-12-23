@@ -360,6 +360,8 @@ function SessionGate({ children }: { children: ReactNode }) {
   );
 }
 export function TasksApp({ children }: { children: ReactNode }) {
+  // `/tasks` only redirects. Offline, the sidebar's failed prefetch of the target would stall it.
+  if (useRoutePathname() === "/tasks") return children;
   return (
     <AppSessionGuard>
       <PodSessionProvider>

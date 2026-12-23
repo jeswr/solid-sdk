@@ -1012,9 +1012,13 @@
   }
 }
 @media print {
-  @page {
+  /* Named: a plain @page would set every app's paper, as styles stay loaded between apps. */
+  @page suite-docs {
     size: A4;
     margin: 20mm;
+  }
+  body:has(.docs-editor-shell) {
+    page: suite-docs;
   }
   .docs-editor-shell .ish-frame {
     display: block;
@@ -1025,10 +1029,13 @@
   .docs-editor-shell .ish-topbar,
   .docs-editor-shell .ish-tabbar,
   .docs-editor-shell .ish-details,
-  [data-radix-popper-content-wrapper],
-  [data-slot="dialog-overlay"],
-  [data-slot="dialog-content"],
-  [data-sonner-toaster] {
+  body:has(.docs-editor-shell)
+    :is(
+      [data-radix-popper-content-wrapper],
+      [data-slot="dialog-overlay"],
+      [data-slot="dialog-content"],
+      [data-sonner-toaster]
+    ) {
     display: none;
   }
   .docs-editor-shell :is(.ish-main, .suite-main) {

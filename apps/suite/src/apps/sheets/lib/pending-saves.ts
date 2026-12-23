@@ -23,7 +23,8 @@ export function createPendingSaves() {
     }
   }
 
-  function createEntry(service: WorkbookService, initial: OpenedWorkbook) {
+  function createEntry(initialService: WorkbookService, initial: OpenedWorkbook) {
+    let service = initialService;
     let opened = initial;
     let title = initial.metadata.title;
     let storedTitle = title;
@@ -97,6 +98,12 @@ export function createPendingSaves() {
       });
     };
     return {
+      /** Reopened through a new session: the old one ends with the page that owned it. */
+      bind(next: WorkbookService) {
+        if (next === service) return;
+        service = next;
+        if (queue.status === "error" && !opened.readOnly) void queue.retry().then(releaseIdle);
+      },
       get workbook(): OpenedWorkbook {
         return { ...opened, snapshot: local, metadata: { ...opened.metadata, title } };
       },
@@ -207,7 +214,7 @@ export function createPendingSaves() {
       if (!entry) {
         entry = createEntry(service, opened);
         entries.set(opened.container, entry);
-      }
+      } else entry.bind(service);
       return entry;
     },
     /** Listeners remain installed while any detached edit needs saving. */

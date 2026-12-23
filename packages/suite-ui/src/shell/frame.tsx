@@ -48,6 +48,8 @@ export interface ShellFrameProps {
   children: ReactNode;
   /** Root layouts may supply the suite-wide skip link instead. */
   skipLink?: boolean;
+  /** False when the host names the document itself, so a page's own title is not replaced. */
+  ownsTitle?: boolean;
   /**
    * Single-character `[` / `]` pane shortcuts (WCAG 2.1.4). Hosts with a "turn off
    * single-key shortcuts" setting pass false; the toggle buttons stay. Default true.
@@ -76,6 +78,7 @@ export function ShellFrame({
   onPreferencesChange,
   children,
   skipLink = true,
+  ownsTitle = true,
   characterShortcuts = true,
   app,
   heading = "frame",
@@ -185,8 +188,9 @@ export function ShellFrame({
   }, [desktop, sidebarOpen, detailsOpen, narrowSheet, restoreFocus]);
 
   useEffect(() => {
+    if (!ownsTitle) return;
     document.title = shellDocumentTitle(pageTitle, topBar.appName);
-  }, [pageTitle, topBar.appName]);
+  }, [ownsTitle, pageTitle, topBar.appName]);
 
   useEffect(() => {
     if (!characterShortcuts) return;

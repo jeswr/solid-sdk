@@ -54,6 +54,26 @@ describe("pending workbook saves", () => {
     expect(registry.get(book.container)).toBeUndefined();
   });
 
+  it("saves through the session that reopened the workbook when the first one has ended", async () => {
+    const { h, book, registry, entry } = await setup();
+    const changed = snapshot("Typed\njust before leaving");
+    const detach = entry.subscribe(() => {});
+    const ended = vi.spyOn(h.service, "save").mockRejectedValue(new Error("Sign in to continue"));
+    entry.schedule(() => changed);
+    detach();
+    await entry.flush();
+    expect(entry.status).toBe("error");
+    const calls = ended.mock.calls.length;
+    ended.mockRestore();
+    const reopened = { ...h.service, save: vi.fn(h.service.save.bind(h.service)) };
+    expect(registry.acquire(reopened, book)).toBe(entry);
+    await vi.advanceTimersByTimeAsync(0);
+    await entry.flush();
+    expect(reopened.save).toHaveBeenCalledOnce();
+    expect(calls).toBe(1);
+    expect((await h.service.open(book.container)).snapshot).toEqual(changed);
+  });
+
   it("keeps the latest edit and version when an in-flight save finishes after detachment", async () => {
     const { h, book, registry, entry } = await setup();
     let finish = () => {};

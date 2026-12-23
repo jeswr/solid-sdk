@@ -5,6 +5,7 @@
 import { StorageError } from "@jeswr/storage-client";
 import { Button, toast } from "@jeswr/suite-ui";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import type { EndpointCapture } from "../lib/client/access";
 import { DriveError, type DriveItem } from "../lib/client/client";
 import { discoveryOptions, type ResourceAssertion } from "../lib/client/commit";
@@ -98,12 +99,7 @@ export function TextPreview({
   );
   useEffect(() => {
     if (!dirty && !saving) return;
-    const beforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", beforeUnload);
-    return () => window.removeEventListener("beforeunload", beforeUnload);
+    return warnBeforeLeaving();
   }, [dirty, saving]);
   useEffect(() => {
     live.current = true;

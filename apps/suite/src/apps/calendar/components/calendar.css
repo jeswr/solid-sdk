@@ -932,9 +932,13 @@
   display: none;
 }
 @media print {
-  @page {
+  /* Named: a plain @page would set every app's paper, as styles stay loaded between apps. */
+  @page suite-calendar {
     size: landscape;
     margin: 12mm;
+  }
+  body:has([data-app="calendar"]) {
+    page: suite-calendar;
   }
   .cal-toolbar,
   .cal-sync-status,

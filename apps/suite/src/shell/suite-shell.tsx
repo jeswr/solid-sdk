@@ -224,6 +224,7 @@ function Frame({
       <RailPreferencesProvider value={railBinding}>
         <ShellFrame
           skipLink={false}
+          ownsTitle={false}
           app={slug}
           heading={heading}
           flush={flush}
