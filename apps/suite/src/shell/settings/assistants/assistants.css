@@ -2,7 +2,7 @@
 .assistant-address {
   display: flex;
   flex-wrap: wrap;
-  align-items: start;
+  align-items: center;
   gap: var(--space-3);
 }
 .assistant-address input {
@@ -69,6 +69,9 @@
 .assistant-field label {
   display: block;
   margin-bottom: var(--space-2);
+}
+.assistant-command + p {
+  margin-top: var(--space-4);
 }
 .assistant-command {
   display: flex;

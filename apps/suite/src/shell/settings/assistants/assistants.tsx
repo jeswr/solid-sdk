@@ -172,15 +172,20 @@ export function ConnectAssistant({
                       <OutsideLink href={step.link.href}>{step.link.label}</OutsideLink>
                     </>
                   )}
-                  {step.values?.map(({ label, value }) => (
-                    <div key={value} className="assistant-command">
-                      <code>{value}</code>
-                      <CopyButton value={value} label={label} />
-                    </div>
-                  ))}
                 </li>
               ))}
             </ol>
+            {setup.terminal && (
+              <>
+                <p>Or run these in a terminal, then sign in the same way:</p>
+                {setup.terminal.map(({ label, value }) => (
+                  <div key={value} className="assistant-command">
+                    <code>{value}</code>
+                    <CopyButton value={value} label={label} />
+                  </div>
+                ))}
+              </>
+            )}
             <p>{setup.use}</p>
             <p className="assistant-note">
               Menus change. If a step doesn't match, see{" "}

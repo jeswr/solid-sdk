@@ -1,18 +1,19 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
-/** Something the person pastes; the page shows it beside the step with a Copy button. */
-export interface StepValue {
+/** Something the person pastes; the page shows it with a Copy button. */
+export interface PasteValue {
   label: string;
   value: string;
 }
 export interface SetupStep {
   text: string;
   link?: { label: string; href: string };
-  values?: readonly StepValue[];
 }
 export interface AssistantSetup {
   label: string;
   steps: readonly SetupStep[];
+  /** Commands that replace the steps up to signing in. */
+  terminal?: readonly PasteValue[];
   use: string;
   help: { label: string; href: string };
 }
@@ -87,16 +88,13 @@ export function assistantSetup(
         },
         { text: "Choose Authenticate." },
         SIGN_IN,
+      ],
+      terminal: [
         {
-          text: "In a terminal, run these two commands instead of the first three steps.",
-          values: [
-            {
-              label: "Copy the command that adds your pod",
-              value: `codex mcp add my-pod --url ${url}`,
-            },
-            { label: "Copy the command that signs in", value: "codex mcp login my-pod" },
-          ],
+          label: "Copy the command that adds your pod",
+          value: `codex mcp add my-pod --url ${url}`,
         },
+        { label: "Copy the command that signs in", value: "codex mcp login my-pod" },
       ],
       use: "The app, the terminal and your code editor share this setup on the same computer. Codex on the web can't use it.",
       help: { label: "Codex's help page", href: "https://learn.chatgpt.com/docs/extend/mcp" },
