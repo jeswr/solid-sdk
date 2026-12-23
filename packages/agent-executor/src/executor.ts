@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 // AUTHORED-BY Claude Opus 5.5 (sst-1ihp)
+// AUTHORED-BY Claude Opus 5.6
 import {
   DESTINATION_HEADING,
   HUMAN_TEXT_HEADING,
@@ -15,18 +16,22 @@ import {
   signedPayloadJson,
 } from "@jeswr/agent-channels/provider/send";
 import { AGENT, evaluateIntent, type Mandate, type Policy } from "@jeswr/agent-mandate";
-import type { ControlStatement } from "@jeswr/agent-model";
+import type { Account, ControlStatement } from "@jeswr/agent-model";
 import {
+  type AccountScope,
+  accountAccess,
   canonicalJson,
   derivedUrn,
   digestBytes,
   digestOf,
+  latestBindingControls,
   podRecordSchema,
 } from "@jeswr/agent-model";
 import { checkLimits, nextAccountingTransition, transmissionRecords } from "./accounting.js";
 import { bounded, MAX_TRANSMISSION_ATTEMPTS, providerResult } from "./transmission.js";
 import type {
   AccountingMandate,
+  AccountRef,
   Disposition,
   ExecutorOptions,
   OutboxEntry,
@@ -238,20 +243,38 @@ export function createExecutor(options: ExecutorOptions) {
     return undefined;
   }
 
+  const ownerSettings = (verified: readonly ControlStatement[]) =>
+    verified.filter((c) => c.kind === "SetBindingState" && c.attributedTo === o.ownerWebId);
+
+  /** The owner's record for the account. Fails when it can't be read or isn't an account. */
+  async function accountScope(account: AccountRef, binding: string): Promise<AccountScope> {
+    const record = await o.accountRecord?.({ id: account.id });
+    if (record !== undefined && record.type !== "account") throw new Error("Invalid account");
+    return { id: account.id, binding, record };
+  }
+
+  const sendScope = (entry: OutboxEntry) =>
+    accountScope(entry.account, entry.proposal.intent.binding).catch(() => undefined);
+
+  function sendAllowed(scope: AccountScope | undefined, settings: readonly ControlStatement[]) {
+    return scope !== undefined && accountAccess(scope, settings, o.clock.now().getTime()).send;
+  }
+
   async function controls(): Promise<{
     halted: boolean;
     statements: readonly ControlStatement[];
+    /** Every account setting the owner signed, lapsed ones included. */
+    settings: readonly ControlStatement[];
     nextTransition: number;
   }> {
+    const closed = { halted: true, statements: [], settings: [], nextTransition: -Infinity };
     try {
-      if (await o.controls.haltFileExists())
-        return { halted: true, statements: [], nextTransition: -Infinity };
+      if (await o.controls.haltFileExists()) return closed;
       const verified = await o.controls.listVerified(o.ownerWebId);
       // A local HALT can arrive while verified controls are being read.
-      if (await o.controls.haltFileExists())
-        return { halted: true, statements: [], nextTransition: -Infinity };
+      if (await o.controls.haltFileExists()) return closed;
       const now = o.clock.now().getTime();
-      if (!Number.isFinite(now)) return { halted: true, statements: [], nextTransition: -Infinity };
+      if (!Number.isFinite(now)) return closed;
       const unexpired = verified.filter(
         (c) => c.attributedTo === o.ownerWebId && Date.parse(c.expires) > now,
       );
@@ -263,6 +286,7 @@ export function createExecutor(options: ExecutorOptions) {
       return {
         halted: halts.length > 0 && Math.max(...halts) >= Math.max(-Infinity, ...resumes),
         statements,
+        settings: ownerSettings(verified),
         nextTransition: Math.min(
           ...unexpired
             .flatMap((c) => [Date.parse(c.createdAt), Date.parse(c.expires)])
@@ -270,7 +294,7 @@ export function createExecutor(options: ExecutorOptions) {
         ),
       };
     } catch {
-      return { halted: true, statements: [], nextTransition: -Infinity };
+      return closed;
     }
   }
   async function disposition(id: string, result: Disposition): Promise<Disposition> {
@@ -442,6 +466,8 @@ export function createExecutor(options: ExecutorOptions) {
       control.statements.some((c) => c.kind === "RevokeMandate" && c.target === mandate.id)
     )
       return disposition(id, { status: "refused", reason: "mandate-invalid" });
+    if (!sendAllowed(await sendScope(entry), control.settings))
+      return disposition(id, { status: "refused", reason: "account-send-off" });
     const intent = entry.proposal.intent;
     const decision = await evaluateIntent(
       mandate,
@@ -529,10 +555,14 @@ export function createExecutor(options: ExecutorOptions) {
     if (previous?.status === "sent") return duplicate(previous);
     const mandateId = mandate.id;
     async function authorityFailure(): Promise<Disposition | undefined> {
+      const scope = await sendScope(entry);
+      // Controls are read last: nothing may wait between this read and the checks on it.
       const latest = await controls();
       if (latest.halted) return { status: "refused", reason: "halted" };
       if (latest.statements.some((c) => c.kind === "RevokeMandate" && c.target === mandateId))
         return { status: "refused", reason: "mandate-invalid" };
+      if (!sendAllowed(scope, latest.settings))
+        return { status: "refused", reason: "account-send-off" };
       if (revision !== state.revision) return { status: "refused", reason: "authority-changed" };
       // Expiry may expose an older Halt; a future Halt or revocation may activate after the await.
       deadlines.controls = latest.nextTransition;
@@ -811,6 +841,21 @@ export function createExecutor(options: ExecutorOptions) {
       } catch {
         return "paused";
       }
+    },
+    /**
+     * What the owner lets the agent do with an account now. The daemon asks before it lists,
+     * triages or proposes. Rejects when the owner's settings can't be read: treat that as no.
+     */
+    async accountAccess(account: AccountRef, binding: string): Promise<Account["restrictions"]> {
+      const scope = await accountScope(account, binding);
+      const settings = ownerSettings(await o.controls.listVerified(o.ownerWebId));
+      return accountAccess(scope, settings, o.clock.now().getTime());
+    },
+    /** The newest account control read for each account, for the heartbeat's confirmation. */
+    async appliedControls(): Promise<string[]> {
+      return latestBindingControls(ownerSettings(await o.controls.listVerified(o.ownerWebId))).map(
+        ({ id }) => id,
+      );
     },
     /** Daemon notifications/polling MUST call this for every control or mandate change. */
     onControlOrMandateChange: onAuthorityChange,

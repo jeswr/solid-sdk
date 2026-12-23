@@ -1663,6 +1663,26 @@ describe("fresh signed account mutations", () => {
     if (race === "send") expect(queue.value.restrictions.send).toBe(false);
     if (race === "same-field") expect(queue.value.restrictions.read).toBe(false);
   });
+  it("orders a disconnect after a change from a device whose clock is ahead, and asks to check the clock before allowing more", async () => {
+    const { client, session, initial } = await setup();
+    const ahead = NOW.getTime() + 60_000;
+    const save = (patch: Parameters<typeof persistAccountPatch>[3], at: number) =>
+      persistAccountPatch(client, session, initial.id, patch, () => new Date(at));
+    await save({ bindingState: "connected" }, ahead);
+    expect(await save({ bindingState: "disabled" }, NOW.getTime())).toMatchObject({
+      bindingState: "disabled",
+    });
+    // Once the other clock's time has passed, the disconnect still comes last.
+    expect(
+      loadedRecords(await readAccountSettings(client, session, ahead + 1000))[0]?.bindingState,
+    ).toBe("disabled");
+    await expect(save({ bindingState: "connected" }, NOW.getTime())).rejects.toThrow(
+      /clock is ahead/,
+    );
+    expect(await save({ bindingState: "connected" }, ahead + 1000)).toMatchObject({
+      bindingState: "connected",
+    });
+  });
   it("uses a fresh wall clock when saving without an injected clock", async () => {
     const { client, session, initial } = await setup();
     const saved = await persistAccountPatch(client, session, initial.id, {

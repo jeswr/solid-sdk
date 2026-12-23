@@ -6,6 +6,7 @@
 import { applyResolvedTheme, readStoredTheme, resolveTheme } from '@jeswr/solid-elements';
 import { accessModeLabel, dataClassCopy } from '../shared/data-labels';
 import type { ActionResult, ConsentDecisionMessage, PendingConsentView } from '../shared/messages';
+import { plainText } from '../shared/plain-text';
 import { PIM_STORAGE_CLASS } from '../shared/storage-class';
 
 /** Whole-pod warning copy derived from the modes actually requested (write implies append). */
@@ -103,13 +104,12 @@ function renderClasses(view: PendingConsentView): Map<string, ClassSelection> {
     const chips = el('div', { class: 'chips' });
     for (const mode of c.modes)
       chips.append(el('span', { class: 'chip', text: accessModeLabel(mode) }));
-    const purpose = c.purpose ? `For: ${c.purpose} · ` : '';
     item.append(
       head,
       chips,
       el('p', {
         class: 'meta',
-        text: `${purpose}${scopeSummary(c.targets)} · Ends ${fmtExpiry(c.expiresAt)}`,
+        text: `${scopeSummary(c.targets)} · Ends ${fmtExpiry(c.expiresAt)}`,
       }),
     );
     if (c.truncated) item.appendChild(el('p', { text: 'Some data could not be checked' }));
@@ -169,14 +169,18 @@ function renderClasses(view: PendingConsentView): Map<string, ClassSelection> {
   return selections;
 }
 
+const accountName = (label: string): string => plainText(label, 60);
+
 function renderRequest(view: PendingConsentView): void {
   document.getElementById('origin')!.textContent = view.origin;
-  const purposes = [...new Set(view.classes.map((c) => c.purpose?.trim()).filter(Boolean))];
-  document.getElementById('purpose-headline')!.textContent = purposes.length
-    ? `To ${purposes.join('; ')}, `
-    : '';
-  document.getElementById('webid')!.textContent =
-    view.profiles.find((profile) => profile.id === view.profileId)?.label ?? 'Selected account';
+  const purposes = [...new Set(view.classes.map((c) => c.purpose).filter(Boolean))];
+  document.getElementById('purpose-text')!.textContent = purposes.join('; ');
+  document.getElementById('purpose')!.hidden = purposes.length === 0;
+  document.getElementById('webid')!.textContent = accountName(
+    view.profiles.find((profile) => profile.id === view.profileId)?.label ?? 'Selected account',
+  );
+  // The name comes from the account's own profile, so the address identifies the account.
+  document.getElementById('account-address')!.textContent = `(${view.webId})`;
   // The existing decision protocol cannot change an expiry. Show only the worker's
   // requested end date; never suggest a duration choice that would not be honoured.
   const expiries = [...new Set(view.classes.map((c) => c.expiresAt))];
@@ -282,6 +286,7 @@ async function main(): Promise<void> {
     selections.clear();
     container.replaceChildren();
     document.getElementById('webid')!.textContent = '';
+    document.getElementById('account-address')!.textContent = '';
     document.getElementById('empty-note')!.hidden = true;
     updateSelection();
     try {
@@ -300,7 +305,7 @@ async function main(): Promise<void> {
       selections = renderClasses(view);
       picker.replaceChildren(
         ...view.profiles.map((profile) => {
-          const option = el('option', { text: profile.label });
+          const option = el('option', { text: `${accountName(profile.label)} (${profile.webId})` });
           option.value = profile.id;
           return option;
         }),

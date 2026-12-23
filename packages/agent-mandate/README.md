@@ -117,7 +117,10 @@ and typed date-time literals). The record's `type` discriminator is implicit in 
 webIdKeyResolver, now })` checks the suite/purpose, authoritative P-256 assertion key,
 complete graph signature, exact owner attribution and expiry, and returns either
 `{ valid: true, statement }` or `{ valid: false, reason }`. Failures are `proof-type`,
-`key`, `signature`, `attribution`, `expired` or `malformed`. SetBindingState requires
+`key`, `signature`, `attribution`, `expired` or `malformed`.
+With `lapsedLimits: true`, a SetBindingState past its expiry still verifies when it limits an
+account, and only its limiting fields are returned; readers that enforce or show account settings
+must set it. SetBindingState requires
 target, binding, and either bindingState or restrictions. Restriction-only changes omit
 bindingState so a concurrent disconnect remains effective. Restrictions carry one or more optional typed booleans
 (read, triage, draft and send); only supplied fields change, and are forbidden for every other control kind. DispatchNow, RevokeMandate, Forget and Archive require a target.

@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 // AUTHORED-BY Claude Opus 5.5 (L2 S1)
+// AUTHORED-BY Claude Opus 5.6
 import { AuditHeadChangedError, type AuditRecord, verifyLedger } from "@jeswr/agent-audit";
 import { linkedGateHead } from "@jeswr/agent-audit/verify";
 import {
@@ -510,7 +511,18 @@ export function createDaemon(o: DaemonOptions): Daemon {
     }
     return result;
   }
+  /** The owner's current settings for the account. Unreadable settings allow nothing. */
+  async function allows(account: DaemonAccount, action: "read" | "triage" | "draft") {
+    try {
+      const access = await o.executor.accountAccess({ id: account.id }, account.binding.id);
+      return access[action] === true;
+    } catch {
+      o.log?.(scrubLog("Account settings unavailable; the account is not used"));
+      return false;
+    }
+  }
   async function accountPass(account: DaemonAccount, gate: SessionGate) {
+    if (!(await allows(account, "read"))) return;
     const cursor = await o.checkpoints.get(account.id);
     const batch = await account.binding.ingest.list({ id: account.id }, cursor, limits);
     if (
@@ -564,6 +576,8 @@ export function createDaemon(o: DaemonOptions): Daemon {
       await o.checkpoints.put(account.id, batch.next);
       return;
     }
+    // Reading was turned off meanwhile: keep the cursor, so nothing is lost if it is allowed again.
+    if (!(await allows(account, "read"))) return;
     const inbox = await o.workspace.inbox(account.binding.id, account.id);
     await importInbound({
       container: inbox,
@@ -603,6 +617,8 @@ export function createDaemon(o: DaemonOptions): Daemon {
         messageDigest: `sha-256:${message.rawSha256}`,
         ...task,
       });
+      if (!(await allows(account, "read"))) return;
+      if (!(await allows(account, "triage"))) continue;
       let extraction: Awaited<
         ReturnType<typeof o.gateway.reader.extract<z.infer<typeof triageSchema>>>
       >;
@@ -616,6 +632,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
       await calls(extraction.calls, task);
       const triage = triageSchema.parse(extraction.data);
       await o.workspace.triage(source, triage);
+      if (!(await allows(account, "draft"))) continue;
       let result = await o.proposalResults.get(key);
       if (result) {
         const cached = checkedProposalResult(result);
@@ -770,7 +787,9 @@ export function createDaemon(o: DaemonOptions): Daemon {
           o.log?.(scrubLog(`Memory approvals: ${failed.length} record(s) failed or quarantined`));
       }
       if (now() >= heartbeat) {
-        await o.workspace.heartbeat(new Date(now()), await o.executor.status());
+        // Naming the account settings it has read lets the owner's app say they were received.
+        const applied = await o.executor.appliedControls().catch(() => []);
+        await o.workspace.heartbeat(new Date(now()), await o.executor.status(), applied);
         heartbeat = now() + HEARTBEAT_MS;
         const gate = recordingGate;
         if (gate) {

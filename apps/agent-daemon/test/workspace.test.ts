@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import { digestOf, recordFromTurtle } from "@jeswr/agent-model";
+import { digestOf, recordFromTurtle, recordToTurtle } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { buildOwnerOnlyAclTurtle } from "@jeswr/agentic-legacy-bridge";
 import { parseRdf } from "@jeswr/fetch-rdf";
@@ -371,4 +371,34 @@ it.each([
   ).rejects.toThrow(error);
   expect(pod.resources.get(privateTypeIndex)?.body).toBe("");
   expect(pod.resources.has(`${privateTypeIndex}.acl`)).toBe(false);
+});
+
+it("reads an account record only from accounts/, and writes the settings a heartbeat confirms", async () => {
+  const pod = createMemoryPod(root);
+  const workspace = new PodWorkspace({ ...pod, root, ownerWebId, privateTypeIndex });
+  await workspace.initialize();
+  const url = `${root}agent/accounts/work.ttl`;
+  expect(await workspace.account(url)).toBeUndefined();
+  const record = { ...exampleRecords.account, id: url };
+  await pod.io(url, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle", "if-none-match": "*" },
+    body: await recordToTurtle(record),
+  });
+  expect(await workspace.account(url)).toEqual(record);
+  for (const wrong of [`${root}agent/control/work.ttl`, `${root}agent/accounts/a/b.ttl`])
+    await expect(workspace.account(wrong)).rejects.toThrow("Invalid account URL");
+  const control = `${root}agent/control/1.trig`;
+  await workspace.heartbeat(new Date("2026-11-01T12:00:00Z"), "running", [control]);
+  const store = new Store(
+    await parseRdf(
+      pod.resources.get(`${root}agent/control/heartbeat.ttl`)?.body ?? "",
+      "text/turtle",
+    ),
+  );
+  expect(
+    store
+      .getObjects(null, "https://jeswr.org/ns/agent#appliedControl", null)
+      .map(({ value }) => value),
+  ).toEqual([control]);
 });
