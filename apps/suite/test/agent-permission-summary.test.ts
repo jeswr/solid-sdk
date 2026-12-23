@@ -220,10 +220,7 @@ describe("permissions in plain words", () => {
       "an unknown kind of value",
       rule("permission", "Remember", [{ ...on("costExceeds", "gt", 0), datatype: "urn:unknown" }]),
     ],
-    [
-      "a duty",
-      rule("permission", "Remember", [], { duties: [{ action: "inform" }] }),
-    ],
+    ["a duty", rule("permission", "Remember", [], { duties: [{ action: "inform" }] })],
     ["a negative cost", rule("permission", "Remember", [on("costExceeds", "gt", -1)])],
   ])("never hides a rule that depends on %s", async (_name, held) => {
     for (const [mode, m] of [

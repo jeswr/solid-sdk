@@ -291,7 +291,7 @@ describe("message parts", () => {
 
 describe("who a message is from", () => {
   const account = { ...exampleRecords.account, label: "Work Gmail", channelHandleHash: "h:own" };
-  const from = (value: unknown, hash = "h:else") =>
+  const from = (value: string | null, hash = "h:else") =>
     messageSender(
       { channelHandleHash: hash, structuredPart: [null, [], { "@type": "x" }, { from: value }] },
       [account],
@@ -307,7 +307,7 @@ describe("who a message is from", () => {
     expect(from("x".repeat(500)).name).toHaveLength(200);
   });
   it("says so when there is nothing to go on", () => {
-    expect(from(undefined)).toEqual({ name: "Unknown sender", own: false });
+    expect(from(null)).toEqual({ name: "Unknown sender", own: false });
     expect(from("  ")).toEqual({ name: "Unknown sender", own: false });
   });
   it("only calls a message the person's own when the recorded address matches", () => {
@@ -317,9 +317,9 @@ describe("who a message is from", () => {
     });
     expect(from("Work Gmail <x@example.test>").own).toBe(false);
     const { label: _label, ...unnamed } = account;
-    expect(
-      messageSender({ channelHandleHash: "h:own", structuredPart: [] }, [unnamed]).name,
-    ).toBe("Your own account");
+    expect(messageSender({ channelHandleHash: "h:own", structuredPart: [] }, [unnamed]).name).toBe(
+      "Your own account",
+    );
   });
 });
 it("reads several accounts as one list, newest first", async () => {

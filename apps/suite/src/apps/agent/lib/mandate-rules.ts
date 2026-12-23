@@ -248,7 +248,7 @@ export function editorValues(m: Mandate, now = new Date()): EditorValues | undef
       held.prohibitions,
     ]
       .map((set) =>
-        ((set ?? []) as Partial<Rule>[])
+        ((set ?? []) as Partial<Mandate["prohibitions"][number]>[])
           .map(({ type: _type, constraints = [], ...rule }) =>
             JSON.stringify([
               rest(rule),

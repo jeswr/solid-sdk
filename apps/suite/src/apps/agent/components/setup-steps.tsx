@@ -3,10 +3,10 @@
 import type { SetupStep } from "../lib/setup-steps";
 import { Command } from "./command";
 
-export function SetupSteps({ steps }: { steps: readonly SetupStep[] }) {
+export function SetupSteps({ steps, address }: { steps: readonly SetupStep[]; address?: string }) {
   return (
     <ol className="agent-steps">
-      {steps.map(({ title, body, command, link }) => (
+      {steps.map(({ title, body, command, link, needsAddress }) => (
         <li key={title}>
           <strong>{title}</strong>
           <p>{body}</p>
@@ -16,6 +16,12 @@ export function SetupSteps({ steps }: { steps: readonly SetupStep[] }) {
             </a>
           )}
           {command && <Command command={command} label={`Copy ${command}`} />}
+          {needsAddress && address && (
+            <>
+              <p>Your account address is:</p>
+              <Command command={address} label="Copy your account address" />
+            </>
+          )}
         </li>
       ))}
     </ol>

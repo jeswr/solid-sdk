@@ -16,6 +16,8 @@ export interface SetupStep {
   body: string;
   command?: string;
   link?: { href: string; label: string };
+  /** The step asks for the person's account address, so show it there to copy. */
+  needsAddress?: boolean;
 }
 /** From nothing to a running agent. */
 export const SETUP_STEPS: readonly SetupStep[] = [
@@ -25,9 +27,10 @@ export const SETUP_STEPS: readonly SetupStep[] = [
     link: { href: AGENT_GUIDE, label: "Open the install guide" },
   },
   {
-    title: "Set it up",
-    body: "Run this and answer its questions. It asks for your account address, signs in to your pod, and asks which AI to use. You can leave the AI out for now.",
+    title: "Answer a few questions",
+    body: "Run this. It asks for your account address, signs in to your storage, and asks which AI to use. You can leave the AI out for now.",
     command: AGENT_COMMANDS.setup,
+    needsAddress: true,
   },
   {
     title: "Start it",

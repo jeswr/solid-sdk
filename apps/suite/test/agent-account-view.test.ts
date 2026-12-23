@@ -2,11 +2,7 @@
 import type { Account } from "@jeswr/agent-model";
 import { describe, expect, it } from "vitest";
 import { accountView } from "../src/apps/agent/lib/account-view";
-import {
-  AGENT_COMMANDS,
-  RESTART_STEPS,
-  SETUP_STEPS,
-} from "../src/apps/agent/lib/setup-steps";
+import { AGENT_COMMANDS, RESTART_STEPS, SETUP_STEPS } from "../src/apps/agent/lib/setup-steps";
 
 const NOW = Date.parse("2026-11-01T12:00:00Z");
 const ago = (minutes: number) => ({

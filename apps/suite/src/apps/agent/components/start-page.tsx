@@ -7,7 +7,6 @@ import { type ReactNode, useEffect, useState } from "react";
 import { saveTabState, tabState } from "../lib/device-state";
 import { useAgentInvalidate, useAgentWorkspace } from "../lib/hooks";
 import { SETUP_STEPS } from "../lib/setup-steps";
-import { Command } from "./command";
 import { SetupSteps } from "./setup-steps";
 import { useDaemonStatus } from "./status-pill";
 
@@ -80,13 +79,11 @@ export function StartPage({ onSkip }: { onSkip(): void }) {
         ))}
       </div>
       <section className="agent-card" aria-labelledby="agent-start-setup">
-        <h2 id="agent-start-setup">Set it up</h2>
-        <p className="agent-muted">It takes about ten minutes, at the computer it will run on.</p>
-        <SetupSteps steps={SETUP_STEPS} />
         <div>
-          <p>When it asks for your account address, give it this one:</p>
-          <Command command={session.webId} label="Copy your account address" />
+          <h2 id="agent-start-setup">Set it up</h2>
+          <p className="agent-muted">Do this at the computer it will run on.</p>
         </div>
+        <SetupSteps steps={SETUP_STEPS} address={session.webId} />
         <p role="status" className="agent-waiting">
           <span aria-hidden="true" />
           Waiting for your agent. This page moves on by itself when it starts.

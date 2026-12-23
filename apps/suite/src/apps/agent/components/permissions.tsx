@@ -41,14 +41,14 @@ export { MandateDescription } from "./permission-summary";
 const STARTERS = [
   {
     id: "tests",
-    title: "Try it on my own accounts",
-    body: "It can write between your own accounts, and asks you each time.",
+    title: "Try it out",
+    body: "It asks you before every message and booking. It can't spend money or sign anything.",
     Icon: FlaskConical,
   },
   {
     id: "reply",
-    title: "Reply to people I've emailed",
-    body: "It writes to people it has emailed for you before. You approve each one.",
+    title: "Help with my replies",
+    body: "It writes replies from your email accounts, to anyone. You approve each one.",
     Icon: Reply,
   },
   {

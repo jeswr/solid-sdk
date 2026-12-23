@@ -48,7 +48,7 @@ export function SettingsScreen() {
             localStop={status.state === "stopped" && status.ownerHalted !== true}
           />
           {status.state === "offline" && <StartHelp />}
-          {status.state !== "stopped" && (
+          {status.state === "running" && (
             <p className="agent-muted">
               Stopping takes effect straight away, even if your agent is busy.
             </p>

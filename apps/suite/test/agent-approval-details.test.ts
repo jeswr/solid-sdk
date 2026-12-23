@@ -189,7 +189,7 @@ describe("verified permission explanations", () => {
       ],
       [
         { ...m, withApproval: { id: "urn:ask" } },
-        "Your permissions don't mention this, so your agent asks",
+        "Your permissions don't let your agent do this by itself",
       ],
     ];
     for (const [policy, reason] of cases)
@@ -233,7 +233,7 @@ describe("earlier requests", () => {
     ]));
   it("only says nothing happened when everything could be read, and nothing was tried", () => {
     expect(outcomes([lapsed], [], [], false)).toEqual([]);
-    expect(outcomes([lapsed], [{ ...attempt, status: "sending" }])).toEqual([]);
+    expect(outcomes([lapsed], [{ ...attempt, status: "attempting" }])).toEqual([]);
   });
   it("says what was sent, even after the request lapsed or was declined", () => {
     expect(outcomes([lapsed], [{ ...attempt, status: "sent" }], [denial])).toEqual([

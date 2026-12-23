@@ -234,7 +234,7 @@ const REASONS = {
   indeterminate: "Your permissions don't clearly cover this",
   autonomous: "Your agent still asked you about this one",
   "owner-approval": "You asked to approve this kind of thing first",
-  "no-matching-rule": "Your permissions don't mention this, so your agent asks",
+  "no-matching-rule": "Your permissions don't let your agent do this by itself",
 };
 
 /** Explain the verified policy, never a rule label supplied by the proposal's author. */

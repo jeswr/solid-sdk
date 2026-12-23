@@ -586,7 +586,8 @@ export function ActivityScreen({ seq }: { seq?: string }) {
   const query = useAgentQuery(client.paths.audit, async (c) =>
     readAudit(c, {
       limit,
-      ...(seq && /^[1-9]\d{0,5}$/.test(seq) ? { before: Number(seq) + 1 } : {}),
+      // With what followed soon after: a confirmation always comes after the thing it confirms.
+      ...(seq && /^[1-9]\d{0,5}$/.test(seq) ? { before: Number(seq) + 51 } : {}),
     }),
   );
   // Watch the actual container as well as local range changes.

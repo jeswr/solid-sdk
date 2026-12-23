@@ -52,7 +52,7 @@ const STATUS_WORDS: Record<AgentStatus["state"], string> = {
   running: "Running",
   paused: "Paused",
   stopped: "Stopped",
-  offline: "Not running",
+  offline: "Offline",
   unknown: "Checking…",
 };
 /** What the state means for the person, for the places with room to say it. */
@@ -81,7 +81,9 @@ export function StatusPill({ status }: { status: AgentStatus }) {
   const now = useAgentClock();
   const word = status.controlLimit ? "Status unknown" : STATUS_WORDS[status.state];
   const seen =
-    status.lastSeen && status.state !== "unknown" ? formatRelativeTime(status.lastSeen, now) : "";
+    status.lastSeen && status.state === "offline"
+      ? `seen ${formatRelativeTime(status.lastSeen, now)}`
+      : "";
   return (
     <div className="agent-status">
       <AgentControl

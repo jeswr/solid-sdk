@@ -222,7 +222,6 @@ function AvailableAccount({ account }: { account: Account }) {
         </Link>
         <span className="agent-muted">
           {[
-            account.organisation,
             label.includes(providerName(account.provider)) ? "" : providerName(account.provider),
             accountView(account, undefined).state,
           ]
@@ -310,6 +309,15 @@ function AccountCard({
   const view = accountView({ bindingState: current.bindingState }, descriptor, now);
   const conflicts = account.inventory?.identityConflicts.length ?? 0;
   const connected = view.group === "connected";
+  const connectAgain = (
+    <Button
+      ref={connectButton}
+      variant={view.tone === "good" ? "outline" : "default"}
+      onClick={() => setConnect(true)}
+    >
+      {connected || current.bindingState === "disabled" ? "Connect again" : "Connect"}
+    </Button>
+  );
   return (
     <article className="agent-card" data-agent-account>
       <div className="agent-account-head">
@@ -319,26 +327,21 @@ function AccountCard({
           <p className="agent-account-state" data-tone={view.tone}>
             {view.state}
           </p>
-          {(account.organisation || !label.includes(providerName(account.provider))) && (
+          {(detail || !label.includes(providerName(account.provider))) && (
             <p className="agent-muted">
-              {[account.organisation, providerName(account.provider)].filter(Boolean).join(" · ")}
+              {[providerName(account.provider), detail && account.organisation]
+                .filter(Boolean)
+                .join(" · ")}
             </p>
           )}
         </div>
-        {(view.tone === "bad" || !connected || detail) && (
-          <Button
-            ref={connectButton}
-            variant={view.tone === "good" ? "outline" : "default"}
-            onClick={() => setConnect(true)}
-          >
-            {connected || current.bindingState === "disabled" ? "Connect again" : "Connect"}
-          </Button>
-        )}
+        {view.tone !== "bad" && (!connected || detail) && connectAgain}
       </div>
       {view.next && (
-        <p className="agent-notice" data-tone={view.tone}>
-          {view.next}
-        </p>
+        <div className="agent-notice" data-tone={view.tone}>
+          <p>{view.next}</p>
+          {view.tone === "bad" && connectAgain}
+        </div>
       )}
       {conflicts > 0 && (
         <div className="agent-notice" data-tone="warn">
@@ -355,37 +358,39 @@ function AccountCard({
           </details>
         </div>
       )}
-      <fieldset className="agent-switches">
-        <legend>What your agent may do here</legend>
-        {SWITCHES.map(({ name, title, help }) => {
-          const blocked = name === "send" && !sendAllowed;
-          return (
-            <div key={name}>
-              <div>
-                <label htmlFor={`${labels}-${name}`}>{title}</label>
-                <p className="agent-muted" id={`${labels}-${name}-help`}>
-                  {name === "send" && !sendExplained ? (
-                    <>
-                      Your permissions don't let your agent send from here yet.{" "}
-                      <Link href="/agent/permissions">Change permissions</Link>
-                    </>
-                  ) : (
-                    help
-                  )}
-                </p>
+      {(detail || view.tone !== "bad") && (
+        <fieldset className="agent-switches">
+          <legend>What your agent may do here</legend>
+          {SWITCHES.map(({ name, title, help }) => {
+            const blocked = name === "send" && !sendAllowed;
+            return (
+              <div key={name}>
+                <div>
+                  <label htmlFor={`${labels}-${name}`}>{title}</label>
+                  <p className="agent-muted" id={`${labels}-${name}-help`}>
+                    {name === "send" && !sendExplained ? (
+                      <>
+                        Your permissions don't let your agent send from here yet.{" "}
+                        <Link href="/agent/permissions">Change permissions</Link>
+                      </>
+                    ) : (
+                      help
+                    )}
+                  </p>
+                </div>
+                <Switch
+                  id={`${labels}-${name}`}
+                  aria-label={`${title} for ${label}`}
+                  aria-describedby={`${labels}-${name}-help`}
+                  checked={current.restrictions[name]}
+                  disabled={blocked}
+                  onCheckedChange={(value) => change({ restrictions: { [name]: value } })}
+                />
               </div>
-              <Switch
-                id={`${labels}-${name}`}
-                aria-label={`${title} for ${label}`}
-                aria-describedby={`${labels}-${name}-help`}
-                checked={current.restrictions[name]}
-                disabled={blocked}
-                onCheckedChange={(value) => change({ restrictions: { [name]: value } })}
-              />
-            </div>
-          );
-        })}
-      </fieldset>
+            );
+          })}
+        </fieldset>
+      )}
       <div role="status" aria-live="polite" className="agent-muted agent-save-state">
         {queue.busy ? "Saving…" : save}
       </div>
@@ -593,7 +598,12 @@ export function AccountsScreen({ id }: { id?: string }) {
         }}
       >
         {(rows) => {
-          const connected = rows.filter((row) => accountView(row, undefined).group === "connected");
+          // The ones that work come first; a broken one says what to do about it.
+          const connected = rows
+            .filter((row) => accountView(row, undefined).group === "connected")
+            .sort(
+              (a, b) => Number(a.bindingState === "error") - Number(b.bindingState === "error"),
+            );
           const available = rows.filter((row) => !connected.includes(row));
           return (
             <>
