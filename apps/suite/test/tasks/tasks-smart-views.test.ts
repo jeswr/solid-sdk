@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import "./en-gb-reader";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { NS, node, serialize } from "../../src/apps/tasks/lib/model/rdf";
@@ -237,7 +238,7 @@ describe("Today", () => {
     const { host } = await mount(h("main", null, h(TodayView)));
     expect(host.querySelectorAll("h1")).toHaveLength(1);
     expect(document.title).toBe("Today · Tasks · Solid Suite");
-    expect(host.textContent).toContain("Monday, 2 November");
+    expect(host.textContent).toContain("Monday 2 November");
     expect(host.querySelector(".tsk-heading-line .tsk-count")?.textContent).toBe("4 tasks");
     expect(region(host, "Overdue").querySelector("[data-destructive]")?.textContent).toBe(
       "2 tasks",

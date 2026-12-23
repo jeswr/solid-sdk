@@ -4,6 +4,7 @@ import { Button, Popover, PopoverAnchor, PopoverContent } from "@jeswr/suite-ui"
 import { RecurrenceEditor } from "@jeswr/suite-ui/date-time";
 import { useState } from "react";
 import { fromEditorRule, recurrenceAnchor, toEditorRule } from "../lib/detail/recurrence-map";
+import { inputLocale } from "../lib/format/locale";
 import { localDayKey } from "../lib/views/days";
 import type { TaskView } from "../lib/views/types";
 import { useTasks } from "../state/tasks-context";
@@ -50,7 +51,7 @@ export function RowProperties({
         {panel === "repeat" && stored && (
           <RecurrenceEditor
             label="Repeat"
-            locale="en-GB"
+            locale={inputLocale()}
             value={toEditorRule(stored.task.recurrence)}
             startDate={task.allDay ?? localDayKey(task.due ?? new Date())}
             onChange={(rule) => {

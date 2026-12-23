@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+import { readerLocale } from "../format/locale";
 import {
   aliases,
   clearSchedulingNode,
@@ -289,12 +290,12 @@ export function humanise(rule: RecurrenceRule, due: Date, timeZone?: string): st
     text += ` on the ${day}${suffix}`;
   }
   if (rule.frequency === "YEARLY")
-    text += ` on ${due.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone })}`;
+    text += ` on ${due.toLocaleDateString(readerLocale(), { day: "numeric", month: "short", timeZone })}`;
   if (rule.count !== undefined) text += ` (${rule.count} times)`;
   if (rule.until !== undefined) {
     // An xsd:date is a calendar date; avoid parsing it as UTC and shifting it locally.
     const end = typeof rule.until === "string" ? new Date(`${rule.until}T00:00:00`) : rule.until;
-    text += ` until ${end.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`;
+    text += ` until ${end.toLocaleDateString(readerLocale(), { day: "numeric", month: "short", year: "numeric" })}`;
   }
   return text;
 }

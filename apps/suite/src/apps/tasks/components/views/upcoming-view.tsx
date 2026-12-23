@@ -6,6 +6,7 @@ import { Button, IconButton } from "@jeswr/suite-ui";
 import { CalendarRange, ChevronLeft, ChevronRight } from "lucide-react";
 import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
+import { readerLocale } from "../../lib/format/locale";
 import { filterDateRange, presetRange, rangeDays } from "../../lib/views/date-ranges";
 import { dateFromDayKey, localDayKey, shortDayLabel } from "../../lib/views/days";
 import { compareDue, taskDayKey } from "../../lib/views/today";
@@ -28,8 +29,8 @@ import { ViewGroup } from "./view-group";
  * label-content-name-mismatch).
  */
 function dayCellName(date: Date, dayOfMonth: number, count: number): string {
-  const weekday = date.toLocaleDateString("en-GB", { weekday: "short" });
-  const month = date.toLocaleDateString("en-GB", { month: "long" });
+  const weekday = date.toLocaleDateString(readerLocale(), { weekday: "short" });
+  const month = date.toLocaleDateString(readerLocale(), { month: "long" });
   return `${weekday} ${dayOfMonth}, ${count} ${count === 1 ? "task" : "tasks"}, ${month}`;
 }
 /** A week-strip cell is also a drop target: dropping a row reschedules it to that day. */
@@ -142,7 +143,7 @@ export function UpcomingView() {
                   className="tsk-day-cell"
                   data-day-key={day.dayKey}
                   today={day.isToday}
-                  weekday={day.date.toLocaleDateString("en-GB", { weekday: "short" })}
+                  weekday={day.date.toLocaleDateString(readerLocale(), { weekday: "short" })}
                   count={day.count}
                   aria-current={day.isToday ? "date" : undefined}
                   aria-pressed={selected === day.dayKey}

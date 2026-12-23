@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+import "./en-gb-reader";
 import { describe, expect, it } from "vitest";
 import {
   cancelMessage,

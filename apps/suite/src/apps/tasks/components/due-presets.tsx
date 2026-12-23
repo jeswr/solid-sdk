@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Ban, CalendarDays, CalendarRange, Sofa, Sun } from "lucide-react";
+import { readerLocale } from "../lib/format/locale";
 import { addDays, localDayKey } from "../lib/views/days";
 
 /** Today, tomorrow, the weekend and next Monday, each showing the day it means. */
@@ -42,7 +43,11 @@ export function DuePresets({
           <Icon size={16} aria-hidden="true" />
           <span>{label}</span>
           <span className="tsk-preset-day" aria-hidden="true">
-            {date.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}
+            {date.toLocaleDateString(readerLocale(), {
+              weekday: "short",
+              day: "numeric",
+              month: "short",
+            })}
           </span>
         </button>
       ))}

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import "./en-gb-reader";
 import { describe, expect, it } from "vitest";
 import { Store } from "../../src/apps/tasks/lib/model/rdf";
 import { createTask, taskDetails } from "../../src/apps/tasks/lib/model/task";

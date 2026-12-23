@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // 06-tasks §1 "Search tasks", §3 "No tasks match '{q}'" + Clear, §8 `f`; plus the archived
 // projects list with Restore (§5.2) and the productivity view.
+import "./en-gb-reader";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";

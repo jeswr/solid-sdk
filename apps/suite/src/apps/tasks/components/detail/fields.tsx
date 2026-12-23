@@ -27,6 +27,7 @@ import {
 import { Bell, CalendarDays, Flag, Folder, Plus, Repeat2, Tag, User, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { fromEditorRule, recurrenceAnchor, toEditorRule } from "../../lib/detail/recurrence-map";
+import { formatTime, inputLocale, readerLocale } from "../../lib/format/locale";
 import { isIssuesProject } from "../../lib/issues/model";
 import { humanise } from "../../lib/model/recurrence";
 import type { Reminder } from "../../lib/model/reminders";
@@ -65,7 +66,7 @@ function CommitDateField({
     const input = form.querySelector("input");
     if (!dirty.current || !input) return;
     // A focused draft may span midnight; resolve its raw phrase against the commit clock too.
-    const parsed = parseDateTime(input.value, "en-GB", new Date());
+    const parsed = parseDateTime(input.value, inputLocale(), new Date());
     input.setCustomValidity(parsed.status === "invalid" ? parsed.message : "");
     if (parsed.status === "invalid" || !form.checkValidity()) return;
     const next = parsed.status === "valid" ? parsed.value : null;
@@ -93,7 +94,7 @@ function CommitDateField({
     >
       <DateTimeField
         label={label}
-        locale="en-GB"
+        locale={inputLocale()}
         value={draft}
         referenceDate={referenceDate}
         onChange={(value) => {
@@ -320,7 +321,7 @@ export function TaskProperties({
   };
   const reminderName = (reminder: Reminder) =>
     reminder.time
-      ? new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" }).format(
+      ? new Intl.DateTimeFormat(readerLocale(), { dateStyle: "medium", timeStyle: "short" }).format(
           reminder.time,
         )
       : ({ PT0S: "At due time", "-PT1H": "1 hour before", "-P1D": "1 day before" }[
@@ -366,11 +367,7 @@ export function TaskProperties({
             />
             <label htmlFor={allDayId}>All day</label>
             {/* The field above has no room for a long date and its time. */}
-            {!view.allDay && (
-              <span className="tsk-detail-time">
-                {view.due.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
-              </span>
-            )}
+            {!view.allDay && <span className="tsk-detail-time">{formatTime(view.due)}</span>}
             <Popover>
               <PopoverTrigger asChild>
                 <Button size="sm" variant="ghost" disabled={!view.due}>
@@ -380,7 +377,7 @@ export function TaskProperties({
               </PopoverTrigger>
               <PopoverContent className="tsk-detail-popover" align="end">
                 <RecurrenceEditor
-                  locale="en-GB"
+                  locale={inputLocale()}
                   value={toEditorRule(rule)}
                   startDate={localDate(anchor)}
                   onChange={(value) => {

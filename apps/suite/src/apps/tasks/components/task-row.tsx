@@ -40,6 +40,7 @@ import {
 import { encodeRef } from "@/lib/refs";
 import type { DropContainer } from "../lib/dnd/types";
 import { formatDue, isOverdue } from "../lib/format/due";
+import { formatTime } from "../lib/format/locale";
 import { attachmentCount } from "../lib/views/attachments";
 import { addDays, localDayKey } from "../lib/views/days";
 import { labelColour } from "../lib/views/label-colours";
@@ -429,10 +430,7 @@ export function TaskRow({
             )}
             {task.state === "closed" && task.completedAt && (
               <time dateTime={task.completedAt.toISOString()} title="Completed at">
-                {task.completedAt.toLocaleTimeString("en-GB", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
+                {formatTime(task.completedAt)}
               </time>
             )}
             {task.hasReminders && (

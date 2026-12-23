@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import "./en-gb-reader";
 import { RRule } from "rrule";
 import { describe, expect, it } from "vitest";
 import { fromEditorRule, toEditorRule } from "../../src/apps/tasks/lib/detail/recurrence-map";

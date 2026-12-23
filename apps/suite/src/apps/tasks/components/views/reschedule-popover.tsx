@@ -12,6 +12,7 @@ import {
 import { DatePickerPopover, type DateTimeValue } from "@jeswr/suite-ui/date-time";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { type ComposeDue, parseQuickAdd } from "../../lib/compose/quick-add";
+import { inputLocale } from "../../lib/format/locale";
 import type { RecurrenceRule } from "../../lib/model/recurrence";
 import { localDayKey } from "../../lib/views/days";
 import { useNow } from "../../state/clock";
@@ -27,6 +28,7 @@ export function parseTypedDue(text: string, now: Date): TypedDue | undefined {
     const { due, recurrence, title } = parseQuickAdd(text, {
       now,
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      locale: inputLocale(),
       projects: [],
       labels: [],
     });
@@ -142,7 +144,7 @@ export function ReschedulePopover({
         />
         <DatePickerPopover
           label="Pick date"
-          locale="en-GB"
+          locale={inputLocale()}
           today={now}
           value={picked}
           onChange={setPicked}

@@ -192,7 +192,7 @@ test("scenario 2: overdue count, Reschedule all, and all-day-first Today orderin
     return color;
   });
   await expect(overdue.locator(".tsk-count")).toHaveCSS("color", destructive);
-  await expect(page.locator(".tsk-date-subtitle")).toHaveText("Monday, 2 November");
+  await expect(page.locator(".tsk-date-subtitle")).toHaveText("Monday 2 November");
   await accessible(page);
   const rescheduleAll = page.getByRole("button", { name: "Reschedule all", exact: true });
   await rescheduleAll.focus();
