@@ -273,19 +273,26 @@ whether its author had seen the first one, so it never overwrites it in silence.
 
 A send without an answer (a dropped connection, a deadline, a tab closed mid-send) may have been
 applied. If sending it again is refused with 412, the outbox reads the resource: identical bytes
-mean that the change arrived, and the item is removed instead of becoming a conflict. A repeated
+of the same media type mean that the change arrived, and the item is removed instead of becoming a
+conflict. A repeated
 delete of a missing resource, and a repeated create of a folder that now exists, also count as
 done. A server that rewrites RDF still yields a conflict. Guarded items are left to their delegate.
-A create whose error carries `committedUrl` did commit and is never sent again.
+A create whose error carries `committedUrl` did commit and is never sent again. An unguarded create
+whose name the server picks (LWS, or no name) cannot be checked, so after any unclear result
+(everything except 429) it becomes `failed` with a reason and is sent again only by `retry`. Do not
+queue a write with `ifMatch: '*'` that a newer save can overtake: its repeat overwrites that save.
 
 `createOutbox({ webId, automaticRetry: true })` treats 408, 429 and 5xx as temporary, except 501
 and 507 (storage full), which time does not mend. The item stays waiting, the pass stops, and a
 timer sends again after `Retry-After` (at most 15 minutes) or a backoff from 5 seconds to 5
-minutes. All tabs wait for that time; `retry()` does not. The timer also covers network failures
+minutes. The waiting item's `error` holds the reason of its last refusal or passed deadline. After a
+day and at least ten such sends the item becomes `failed` with that reason; a lost connection never
+counts, so being offline fails nothing. All tabs wait for the retry time; `retry()` does not. The timer also covers network failures
 and changes queued while online, stops at `close()`, when the last `replay`'s signal aborts and
 while the browser is offline, and uses the client of the last `withOutbox` or `replay`. Items
-that failed least go first, so one refused resource does not hold up the rest, but never ahead of an
-earlier change to the same resource or to a folder above or below it. An opted-in online
+that were refused least go first, so one refused resource does not hold up the rest, but never ahead
+of an earlier change to the same resource or to a folder above or below it. A lost connection keeps
+the order as it was. An opted-in online
 write joins the queue while an earlier change to its resource waits. Without this option such a
 refusal marks the item failed until `retry`, for applications that schedule their own passes.
 
@@ -400,7 +407,9 @@ conflict resolutions. Its `GuardedDelivery` snapshot contains `op`, `url`, optio
 `Uint8Array | null` body. `purpose` is `replay`, `resolve-mine`, or `resolve-both`. Resolution
 supplies the actual overwrite or copy request, with the fresh validator or create-only name.
 Delegates receive the underlying StorageClient and an AbortSignal; use that client rather than
-the queue decorator to avoid recursive delivery. Body, options and assertions are defensive copies.
+the queue decorator to avoid recursive delivery. The signal aborts at the deadline and on `close()`,
+and ends every request of that client. Pass it to any other request the delegate makes: the queue
+moves on at the deadline, and a request left running could write a change that was since discarded. Body, options and assertions are defensive copies.
 Delegate network, precondition and other replay errors follow the usual queue classification.
 Failed resolution retains the conflict, as it does for unguarded requests.
 `keepalive` survives guarded write/writeRdf/create/delete online attempts, queuing and conflict

@@ -42,8 +42,10 @@ function storage() {
     read: vi.spyOn(client, 'read'),
   };
 }
-const holds = (body: string) =>
-  ({ bytes: async () => text(body) }) as Awaited<ReturnType<StorageClient['read']>>;
+const holds = (body: string, type: string | null = contentType) =>
+  ({ bytes: async () => text(body), contentType: type }) as Awaited<
+    ReturnType<StorageClient['read']>
+  >;
 const save = (outbox: Outbox, body: string, target = url) =>
   outbox.enqueue({ op: 'write', url: target, body, contentType, ifMatch: '"old"' });
 const bodies = (write: { mock: { calls: unknown[][] } }) =>
@@ -213,6 +215,183 @@ describe('a request that never answers', () => {
   });
 });
 
+const mayExist =
+  'The storage did not confirm this new item, so it may already be there. Check before you retry.';
+const unnamedCreate = {
+  op: 'create' as const,
+  url: root,
+  container: root,
+  body: 'new',
+  contentType,
+};
+
+describe('a create whose name the server picks', () => {
+  it.each([
+    ['no connection', () => Promise.reject(failure('network'))],
+    ['a gateway timeout', () => Promise.reject(refusal(504))],
+    ['no answer in time', hang],
+  ])('is not sent again by itself after %s', async (_, answer) => {
+    const outbox = box({ sendTimeout: () => 50 });
+    const { client, create, write } = storage();
+    create.mockImplementation(answer);
+    await outbox.enqueue(unnamedCreate);
+    await save(outbox, 'other');
+    const replay = outbox.replay(client);
+    await settle();
+    await pass(50);
+    await replay;
+    await pass(3_600_000);
+    await outbox.replay(client);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(bodies(write)).toEqual(['other']);
+    expect(outbox.pending()).toMatchObject([{ status: 'failed', error: mayExist }]);
+  });
+
+  it('is sent again after 429, which says that nothing was made', async () => {
+    const outbox = box();
+    const { client, create } = storage();
+    create.mockRejectedValueOnce(refusal(429));
+    await outbox.enqueue(unnamedCreate);
+    await outbox.replay(client);
+    expect(statuses(outbox)).toEqual(['waiting']);
+    await pass(5_000);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(outbox.pending()).toEqual([]);
+  });
+
+  it('is kept for the person when a direct online create gets no answer', async () => {
+    const outbox = box();
+    const { client, create } = storage();
+    Object.defineProperty(client, 'protocol', { value: 'lws' });
+    create.mockRejectedValueOnce(failure('network'));
+    const result = await withOutbox(client, outbox).create(root, 'new', {
+      contentType,
+      name: 'hint',
+      offline: 'queue',
+    });
+    expect(result).toMatchObject({ queued: true });
+    await pass(3_600_000);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(outbox.pending()).toMatchObject([{ status: 'failed', error: mayExist, size: 3 }]);
+  });
+});
+
+describe('a storage that keeps refusing', () => {
+  const day = 24 * 60 * 60_000;
+
+  it('shows the reason while waiting, and fails the change after a day', async () => {
+    const outbox = box();
+    const { client, write } = storage();
+    write.mockRejectedValue(refusal(500, { message: 'The server broke' }));
+    await save(outbox, 'refused');
+    await outbox.replay(client);
+    expect(outbox.pending()).toMatchObject([{ status: 'waiting', error: 'The server broke' }]);
+    for (let hour = 0; hour < 23; hour++) await pass(3_600_000);
+    expect(statuses(outbox)).toEqual(['waiting']);
+    for (let hour = 0; hour < 2; hour++) await pass(3_600_000);
+    expect(outbox.pending()).toMatchObject([{ status: 'failed', error: 'The server broke' }]);
+    const sent = write.mock.calls.length;
+    await pass(3_600_000);
+    expect(write).toHaveBeenCalledTimes(sent);
+
+    // A retry starts the count again.
+    await outbox.retry();
+    expect(statuses(outbox)).toEqual(['waiting']);
+    write.mockResolvedValue(done);
+    await pass(5 * 60_000);
+    expect(outbox.pending()).toEqual([]);
+  });
+
+  it('does not give up after two refusals that happen to be days apart', async () => {
+    let time = 10 * day;
+    const outbox = box({ now: () => time });
+    const { client, write } = storage();
+    write.mockRejectedValue(refusal(503));
+    await save(outbox, 'refused');
+    await outbox.replay(client);
+    time += 3 * day;
+    await outbox.replay(client);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(statuses(outbox)).toEqual(['waiting']);
+  });
+
+  it('never gives up because of the connection alone', async () => {
+    const outbox = box();
+    const { client, write } = storage();
+    write.mockRejectedValue(failure('network'));
+    await save(outbox, 'offline');
+    await outbox.replay(client);
+    for (let hour = 0; hour < 50; hour++) await pass(3_600_000);
+    expect(write.mock.calls.length).toBeGreaterThan(40);
+    expect(outbox.pending()).toMatchObject([{ status: 'waiting' }]);
+    expect(outbox.pending()[0]).not.toHaveProperty('error');
+  });
+
+  it('drops the last refusal once the change is a conflict', async () => {
+    const outbox = box();
+    const { client, write } = storage();
+    await save(outbox, 'mine');
+    write.mockRejectedValueOnce(refusal(503)).mockRejectedValueOnce(refusal(412));
+    await outbox.replay(client);
+    await pass(5_000);
+    expect(outbox.pending()).toMatchObject([{ status: 'conflict' }]);
+    expect(outbox.pending()[0]).not.toHaveProperty('error');
+  });
+});
+
+describe("a delegate's storage", () => {
+  it('ends with the deadline, so nothing is written after the change is discarded', async () => {
+    const outbox = box({ sendTimeout: () => 50 });
+    const { client, head } = storage();
+    const written = vi.spyOn(client, 'write').mockImplementation(async (_url, _body, opts) => {
+      opts.signal?.throwIfAborted();
+      return done;
+    });
+    let answer = () => {};
+    head.mockImplementationOnce(
+      () => new Promise((resolve) => (answer = () => resolve(holds('')))),
+    );
+    let finished: Promise<unknown> | undefined;
+    outbox.registerDelegate('app.test', (delivery, { storage: bound }) => {
+      const run = async () => {
+        await bound.head(delivery.url);
+        return bound.write(delivery.url, 'late', { contentType, ifMatch: '"old"' });
+      };
+      finished = run();
+      return finished as Promise<typeof done>;
+    });
+    const item = await outbox.enqueue({ op: 'write', url, guard: { tag: 'app.test' } });
+    const replay = outbox.replay(client);
+    await settle();
+    await pass(50);
+    await replay;
+    await outbox.discard(item.id);
+    answer();
+    await expect(finished).rejects.toThrow('did not answer in time');
+    expect(written.mock.calls[0]?.[2].signal?.aborted).toBe(true);
+  });
+
+  it("keeps the caller's own signal, and the members that take none", async () => {
+    const outbox = box();
+    const { client, head } = storage();
+    head.mockResolvedValue(holds(''));
+    const own = new AbortController();
+    outbox.registerDelegate('app.test', async (_delivery, { storage: bound }) => {
+      expect(bound.root).toBe(root);
+      expect(bound.isWithinStorage(url)).toBe(true);
+      await bound.head(url, { revalidate: true, signal: own.signal });
+    });
+    await outbox.enqueue({ op: 'write', url, guard: { tag: 'app.test' } });
+    await outbox.replay(client);
+    expect(outbox.pending()).toEqual([]);
+    const options = head.mock.calls[0]?.[1];
+    expect(options?.revalidate).toBe(true);
+    expect(options?.signal?.aborted).toBe(false);
+    own.abort();
+    expect(options?.signal?.aborted).toBe(true);
+  });
+});
+
 describe('order and single delivery', () => {
   it('sends each change once when two tabs send at the same time', async () => {
     const first = box();
@@ -231,6 +410,25 @@ describe('order and single delivery', () => {
     expect(bodies(write)).toEqual(['one', 'two']);
     expect(first.pending()).toEqual([]);
     expect(second.pending()).toEqual([]);
+  });
+
+  it('sends an earlier change first again after a lost connection', async () => {
+    const outbox = box();
+    const { client, create, remove } = storage();
+    const order: string[] = [];
+    create.mockImplementationOnce(() => Promise.reject(failure('network')));
+    create.mockImplementation(async () => {
+      order.push('create copy');
+      return done;
+    });
+    remove.mockImplementation(async () => {
+      order.push('delete original');
+    });
+    await outbox.enqueue({ ...unnamedCreate, createOptions: { contentType, name: 'copy.txt' } });
+    await outbox.enqueue({ op: 'delete', url, ifMatch: '"old"' });
+    await outbox.replay(client);
+    await pass(5_000);
+    expect(order).toEqual(['create copy', 'delete original']);
   });
 
   it('holds a sending lock per queue across tabs, which enqueue never asks for', async () => {
@@ -434,20 +632,66 @@ describe('a tab closed while sending', () => {
     expect(folder.pending()).toEqual([]);
   });
 
-  it('keeps the conflict of a create the server names, and of an empty write that differs', async () => {
-    const unnamed = await interrupted({
+  it('keeps the conflict of a create the server names that is refused', async () => {
+    const outbox = box();
+    const { client, create } = storage();
+    await outbox.enqueue(unnamedCreate);
+    create.mockRejectedValueOnce(refusal(412));
+    await outbox.replay(client);
+    expect(statuses(outbox)).toEqual(['conflict']);
+  });
+
+  it('never sends an interrupted create again whose name the server picks', async () => {
+    const outbox = await interrupted(unnamedCreate);
+    await save(outbox, 'other');
+    const { client, create, write } = storage();
+    await outbox.replay(client);
+    await pass(3_600_000);
+    expect(create).not.toHaveBeenCalled();
+    expect(bodies(write)).toEqual(['other']);
+    expect(outbox.pending()).toMatchObject([{ status: 'failed', error: mayExist }]);
+    // The person may send it, and only once.
+    await outbox.retry();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(outbox.pending()).toEqual([]);
+  });
+
+  it.each([
+    ['the same bytes under another type', contentType, 'text/html', 'conflict'],
+    ['the same bytes under no type', contentType, null, 'conflict'],
+    [
+      'a type that differs only in case and parameters',
+      contentType,
+      'Text/Plain; charset=UTF-8',
+      '',
+    ],
+    ['another RDF syntax name', 'text/turtle', 'text/n3', ''],
+    ['no RDF type for an RDF change', 'text/turtle', contentType, 'conflict'],
+  ])('compares the type of what the storage holds: %s', async (_, wanted, stored, left) => {
+    const outbox = await interrupted({ ...writeOf('typed'), contentType: wanted });
+    const { client, write, read } = storage();
+    write.mockRejectedValueOnce(refusal(412));
+    read.mockResolvedValueOnce(holds('typed', stored));
+    await outbox.replay(client);
+    expect(statuses(outbox).join()).toBe(left);
+  });
+
+  it('compares bytes alone for a create that named no type', async () => {
+    const outbox = await interrupted({
       op: 'create',
       url: root,
       container: root,
       body: 'new',
-      contentType,
+      createOptions: { name: 'a.bin' },
     });
-    const first = storage();
-    first.create.mockRejectedValueOnce(refusal(412));
-    await unnamed.replay(first.client);
-    expect(statuses(unnamed)).toEqual(['conflict']);
-    await unnamed.purge();
+    const { client, create, read } = storage();
+    create.mockRejectedValueOnce(refusal(412));
+    read.mockResolvedValueOnce(holds('new', 'application/octet-stream'));
+    await outbox.replay(client);
+    expect(outbox.pending()).toEqual([]);
+  });
 
+  it('keeps the conflict of an empty write that differs', async () => {
     const empty = await interrupted({ op: 'write', url, contentType, ifMatch: '"old"' });
     const second = storage();
     second.write.mockRejectedValueOnce(refusal(412));

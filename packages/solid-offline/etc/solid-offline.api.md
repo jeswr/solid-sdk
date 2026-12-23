@@ -1148,6 +1148,7 @@ interface OutboxItem {
     label?: string;
     createdAt: number;
     status: 'waiting' | 'replaying' | 'failed' | 'conflict';
+    /** Why the item failed, or why the last send of an item that still waits did not succeed. */
     error?: string;
     readonly guard?: {
         readonly tag: string;

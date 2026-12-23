@@ -249,11 +249,16 @@ separate IndexedDB queue; `localBody(conflictId)` (or item ID) asynchronously re
 - Only sending and conflict resolution take the queue lock. Never make `enqueue` or `discard` wait
   for it: a hung request would then keep a person's change from being stored.
 - An unanswered send is ambiguous. Its repeat may meet its own effect as a 412, so the outbox
-  compares the stored bytes before recording a conflict, for unguarded items only; delegates
-  check their own outcome. Two queued changes keep their own validators: do not chain ETags.
+  compares the stored bytes and media type before recording a conflict, for unguarded items only;
+  delegates check their own outcome. Never resend an unguarded create whose name the server picks
+  after an unclear result: it is failed until `retry(id)`. Two queued changes keep their own validators: do not chain ETags.
 - Pass `automaticRetry: true` when the application does not schedule its own passes: 408, 429 and
-  5xx (except 501/507) then stay waiting and a timer resends after Retry-After or a backoff. Without it they
-  are failed until `retry(id)`.
+  5xx (except 501/507) then stay waiting and a timer resends after Retry-After or a backoff. Show a waiting
+  item's `error`; after a day of refusals it is failed. Without the option they are failed at once,
+  until `retry(id)`.
+- A delegate's `ctx.storage` ends with `ctx.signal`. Pass `ctx.signal` to every other request the
+  delegate makes: the queue moves on at the deadline, and a request that survives it could still
+  write a change that was discarded or sent again.
 - `enqueue` accepts `initialStatus: 'waiting' | 'failed'` (default waiting; other values throw
   `TypeError` before storing). A failed intent is skipped by replay until `retry(id)`.
   `discard(id)` takes an item ID (a conflict ID matches nothing) and deletes the intent in any

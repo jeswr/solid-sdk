@@ -38,6 +38,7 @@ export interface OutboxItem {
   label?: string;
   createdAt: number;
   status: 'waiting' | 'replaying' | 'failed' | 'conflict';
+  /** Why the item failed, or why the last send of an item that still waits did not succeed. */
   error?: string;
   readonly guard?: { readonly tag: string };
   readonly blocked?: 'no-delegate' | 'guard-required';
@@ -175,8 +176,10 @@ interface StoredItem {
   guard?: { tag: string; assertions?: string };
   request?: RequestDescription;
   createMode?: 'solid' | 'container';
-  /** Sends that ended without a verdict; the least-tried items go first in the next pass. */
+  /** Sends the storage did not accept for now; the least-tried items go first in the next pass. */
   attempts?: number;
+  /** Epoch ms of the first of those sends. */
+  failingSince?: number;
   /** Epoch ms before which no automatic pass sends (Retry-After or backoff). */
   retryAt?: number;
   /** An earlier send may have reached the server although no answer was seen. */
@@ -227,6 +230,11 @@ const RETRY_BASE_MS = 5_000;
 const RETRY_MAX_MS = 5 * 60_000;
 /** The longest a server's Retry-After is honoured. */
 const RETRY_AFTER_MAX_MS = 15 * 60_000;
+/** An item the storage keeps refusing is failed after this long, and at least this many sends. */
+const GIVE_UP_MS = 24 * 60 * 60_000;
+const GIVE_UP_ATTEMPTS = 10;
+const mayExist =
+  'The storage did not confirm this new item, so it may already be there. Check before you retry.';
 /** A send may take a minute, plus the time its body needs at about 32 KB/s. */
 const defaultSendTimeout = (size: number) => 60_000 + size / 32;
 
@@ -252,6 +260,8 @@ function temporaryRefusal(error: unknown): boolean {
       (status >= 500 && status <= 599 && status !== 501 && status !== 507))
   );
 }
+/** 429 is the one temporary refusal which says that the request was not carried out. */
+const notCarriedOut = (error: unknown) => statusOf(error) === 429;
 function retryAfter(error: unknown): number {
   const ms = (error as { retryAfterMs?: unknown }).retryAfterMs;
   return typeof ms === 'number' && ms > 0 ? Math.min(ms, RETRY_AFTER_MAX_MS) : 0;
@@ -303,6 +313,49 @@ function related(a: OutboxItem, b: OutboxItem): boolean {
     (folder(a) && b.url.startsWith(a.url)) ||
     (folder(b) && a.url.startsWith(b.url))
   );
+}
+
+/**
+ * A create whose name the server picks. Nothing can tell whether an unconfirmed one was carried
+ * out, and sending it again could make a second copy. Delegates check their own outcome.
+ */
+const serverNamed = ({ item, guard }: Pick<StoredItem, 'item' | 'guard'>) =>
+  !guard && item.op === 'create' && item.url === item.container;
+
+const mediaType = (type: string) => type.split(';', 1)[0]?.trim().toLowerCase();
+/** Whether stored content has the type a change asked for; RDF may be served in another syntax. */
+function sameType(wanted: string, stored: string | null | undefined): boolean {
+  if (!stored) return false;
+  return isRdf(wanted) ? isRdf(stored) : mediaType(wanted) === mediaType(stored);
+}
+
+/** Where each storage method takes its options, and so its signal. */
+const optionsAt = new Map<PropertyKey, number>([
+  ...['list', 'listAll', 'head', 'read', 'readRdf', 'metadata', 'parentOf', 'delete'].map(
+    (method): [string, number] => [method, 1],
+  ),
+  ...['write', 'writeRdf', 'create', 'patch', 'move', 'setMetadata'].map(
+    (method): [string, number] => [method, 2],
+  ),
+]);
+/** The same storage, whose every request ends with `signal`, whatever the caller passes. */
+function boundStorage(storage: StorageClient, signal: AbortSignal): StorageClient {
+  return new Proxy(storage, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      if (typeof value !== 'function') return value;
+      const at = optionsAt.get(property);
+      if (at === undefined) return value.bind(target);
+      return (...args: unknown[]) => {
+        const options = args[at] as { signal?: AbortSignal } | undefined;
+        args[at] = {
+          ...options,
+          signal: options?.signal ? AbortSignal.any([signal, options.signal]) : signal,
+        };
+        return value.apply(target, args);
+      };
+    },
+  });
 }
 
 class MissingDelegateError extends Error {}
@@ -776,7 +829,7 @@ async function deliverGuarded(
   activeSignal.throwIfAborted();
   return delegate(
     structuredClone({ ...delivery, url: request.url, assertions: guard.assertions }),
-    { storage, signal: activeSignal },
+    { storage: boundStorage(storage, activeSignal), signal: activeSignal },
   );
 }
 
@@ -1230,7 +1283,8 @@ export function createOutbox(options: {
   /**
    * A send whose answer was never seen may have been applied, and then its own validator refuses
    * it the second time. True when the storage already holds what this record asked for, so that
-   * is not reported as a conflict. Only identical bytes count; anything else stays a conflict.
+   * is not reported as a conflict. Only identical bytes of the same type count; anything else
+   * stays a conflict. (A create the server names is never sent again after such a send.)
    */
   async function applied(
     record: StoredItem,
@@ -1238,7 +1292,6 @@ export function createOutbox(options: {
     signal: AbortSignal,
   ): Promise<boolean> {
     const request = storedRequest(record, storage);
-    if (request.op === 'create' && request.url === request.container) return false;
     try {
       if (request.op === 'delete') {
         await storage.head(request.url, { revalidate: true, signal });
@@ -1246,8 +1299,9 @@ export function createOutbox(options: {
       }
       // The folder exists, which is all that creating it asked for.
       if (request.kind === 'container') return true;
-      const { body } = storedOptions(record);
+      const { body, createOptions } = storedOptions(record);
       const wanted = body ?? new Uint8Array();
+      const type = record.item.contentType ?? createOptions?.contentType;
       const result = await storage.read(request.url, {
         maxBytes: wanted.byteLength + 1,
         revalidate: true,
@@ -1255,7 +1309,9 @@ export function createOutbox(options: {
       });
       const stored = await result.bytes();
       return (
-        stored.byteLength === wanted.byteLength && stored.every((byte, at) => byte === wanted[at])
+        (type === undefined || sameType(type, result.contentType)) &&
+        stored.byteLength === wanted.byteLength &&
+        stored.every((byte, at) => byte === wanted[at])
       );
     } catch (error) {
       if (unansweredFailure(error) || temporaryRefusal(error)) throw error;
@@ -1301,11 +1357,30 @@ export function createOutbox(options: {
     );
   }
 
-  /** Leave a record waiting after a send that settled nothing, and arrange the next pass. */
+  function fail(record: StoredItem, reason: string): void {
+    record.item.status = 'failed';
+    record.item.error = reason;
+  }
+
+  /**
+   * Leave a record waiting after a send that settled nothing, and arrange the next pass. A lost
+   * connection says nothing about the change itself, so it neither counts against the record nor
+   * lets a later change go first. Anything else is kept to be shown, and in the end given up on.
+   */
   async function postpone(record: StoredItem, error: unknown): Promise<void> {
     record.item.status = 'waiting';
-    record.uncertain = true;
-    record.attempts = attemptsOf(record) + 1;
+    if (!notCarriedOut(error)) record.uncertain = true;
+    if (serverNamed(record) && record.uncertain) fail(record, mayExist);
+    else if (!networkFailure(error)) {
+      const time = now();
+      const since = count(record.failingSince) ? Number(record.failingSince) : time;
+      // A first refusal in the future means that the clock was set back since.
+      record.failingSince = Math.min(since, time);
+      record.attempts = attemptsOf(record) + 1;
+      record.item.error = errorMessage(error);
+      if (record.attempts >= GIVE_UP_ATTEMPTS && time - record.failingSince >= GIVE_UP_MS)
+        fail(record, record.item.error);
+    }
     stops++;
     const delay = Math.max(backoff(stops), temporaryRefusal(error) ? retryAfter(error) : 0);
     // A dropped connection may be back at once, so only the server's own answer holds a replay.
@@ -1353,6 +1428,11 @@ export function createOutbox(options: {
       }
       // Only this lock's holder sends, so a record already marked was interrupted mid-send.
       if (record.item.status === 'replaying') record.uncertain = true;
+      if (record.uncertain && serverNamed(record)) {
+        fail(record, mayExist);
+        await save(record);
+        continue;
+      }
       record.item.status = 'replaying';
       await save(record);
       if (!records.some((current) => current.item.id === record.item.id)) continue;
@@ -1400,6 +1480,7 @@ export function createOutbox(options: {
         }
         if (preconditionFailed(error)) {
           record.item.status = 'conflict';
+          delete record.item.error;
           record.conflict = {
             id: crypto.randomUUID(),
             itemId: record.item.id,
@@ -1411,8 +1492,7 @@ export function createOutbox(options: {
           };
           blocked.add(record.item.url);
         } else {
-          record.item.status = 'failed';
-          record.item.error = errorMessage(error);
+          fail(record, errorMessage(error));
         }
         await save(record);
         continue;
@@ -1519,6 +1599,9 @@ export function createOutbox(options: {
           status: operation.initialStatus ?? 'waiting',
           ...(guard ? { guard: { tag: guard.tag } } : {}),
         };
+        // This one may already have been made, so the person decides whether to send it again.
+        if (uncertain && serverNamed({ item, guard: persistedGuard }))
+          fail({ item, body }, mayExist);
         await save({
           item,
           body,
@@ -1591,6 +1674,10 @@ export function createOutbox(options: {
           if (!pickFields(record.item, itemFields)) continue;
           record.item.status = 'waiting';
           delete record.item.error;
+          delete record.attempts;
+          delete record.failingSince;
+          // The person has decided to send it again, although it may exist already.
+          if (serverNamed(record)) delete record.uncertain;
           await save(record);
         }
       });

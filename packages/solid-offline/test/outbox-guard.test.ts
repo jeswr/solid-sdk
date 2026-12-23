@@ -207,7 +207,7 @@ describe('guarded delivery', () => {
         assertions: { policies: ['"captured"'] },
         purpose: 'replay',
       });
-      expect(ctx.storage).toBe(client.client);
+      expect(ctx.storage.root).toBe(client.client.root);
       expect(ctx.signal.aborted).toBe(false);
       delivery.body?.fill(2);
       (delivery.assertions as { policies: string[] }).policies.push('delegate mutation');
@@ -1351,7 +1351,10 @@ describe('guarded conflicts', () => {
         purpose: 'resolve-mine',
         keepalive: true,
       }),
-      expect.objectContaining({ storage: client.client, signal: expect.any(AbortSignal) }),
+      {
+        storage: expect.objectContaining({ root: client.client.root }),
+        signal: expect.any(AbortSignal),
+      },
     );
     expect(client.head).toHaveBeenCalledWith(url, {
       revalidate: true,
