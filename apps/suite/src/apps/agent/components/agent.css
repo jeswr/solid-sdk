@@ -610,6 +610,27 @@
   font-weight: 500;
 }
 
+/* Memory */
+.agent-app .agent-remember > label {
+  font-weight: 500;
+}
+.agent-app .agent-remember-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.agent-app .agent-remember-row > input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.agent-app .agent-memory-fact {
+  font-size: var(--text-lg);
+  line-height: 1.4;
+}
+.agent-app .agent-source {
+  overflow-wrap: anywhere;
+}
+
 /* Permissions */
 .agent-app .agent-starters {
   display: grid;

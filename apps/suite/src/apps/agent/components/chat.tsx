@@ -36,7 +36,8 @@ import {
 } from "../lib/conversation";
 import { deviceState, readMarkerKey, saveDeviceState } from "../lib/device-state";
 import { formatWhen } from "../lib/format";
-import { type Query, useAgentClock, useAgentQuery, useAgentWorkspace } from "../lib/hooks";
+import { useAgentClock, useAgentQuery, useAgentWorkspace, useSteady } from "../lib/hooks";
+import { type KeptMemory, memoryRequests, readMemories, readMemoryRequests } from "../lib/memory";
 import { guardSlug } from "../lib/paths";
 import { proposalCardState } from "../lib/proposal-state";
 import {
@@ -54,6 +55,7 @@ import { useApprovalDevice } from "./approval-key-setup-sheet";
 import { Composer } from "./chat-composer";
 import { ConversationList } from "./chat-list";
 import { type PendingTurn, Thread, type ThreadRequests } from "./chat-thread";
+import { useMemoryDecisions } from "./memories";
 import { SetupSteps } from "./setup-steps";
 import { useDaemonStatus } from "./status-pill";
 import "./chat.css";
@@ -66,15 +68,6 @@ const STARTERS = [
 ];
 /** Set when a first message opens its conversation, so typing can go on in the new screen. */
 let keepTyping = false;
-
-/** Keep what is on screen while a query for the same thing is read again. */
-function useSteady<T>(query: Query<T>, key: string): Query<T> {
-  const last = useRef<{ key: string; data: T }>(undefined);
-  if (query.status === "ready") last.current = { key, data: query.data };
-  return query.status !== "ready" && last.current?.key === key
-    ? { status: "ready", data: last.current.data, reload: query.reload }
-    : query;
-}
 
 function Offline({ lastSeen, address }: { lastSeen: string | undefined; address: string }) {
   const [open, setOpen] = useState(false);
@@ -147,6 +140,10 @@ function Chat({ id }: { id?: string | undefined }) {
     client.paths.outbox,
   );
   const accounts = useAgentQuery(client.paths.accounts, readAccounts, 300);
+  const staged = useSteady(
+    useAgentQuery(client.paths.memoryPending, (c) => readMemoryRequests(c, session.webId), 300),
+    client.paths.memoryPending,
+  );
 
   // A link can start a message, but only the owner sends it.
   const question = params.get("q");
@@ -177,6 +174,20 @@ function Chat({ id }: { id?: string | undefined }) {
   }, [loaded, id, client, saved]);
   const unreadable = loaded ? loaded.filter((row) => !isLoaded(row)).length : 0;
   const latest = turns.at(-1);
+  // Every memory is checked when it is read, so read them only for a conversation that made one.
+  const remembers = turns.some((turn) => turn.role === "owner" && /\bremember\b/i.test(turn.text));
+  const memoryKey = remembers ? client.paths.memory : `${client.paths.memory}#none`;
+  const kept = useSteady(
+    useAgentQuery(
+      memoryKey,
+      (c) =>
+        remembers
+          ? readMemories(c, session.webId, createAgentVerifier(session))
+          : Promise.resolve(collection<KeptMemory>([])),
+      300,
+    ),
+    memoryKey,
+  );
 
   // What has been read on this device.
   useEffect(() => {
@@ -287,7 +298,38 @@ function Chat({ id }: { id?: string | undefined }) {
       }),
     [device, session, client, approvals.reload],
   );
-  const requests = useMemo((): ThreadRequests => {
+  const remember = useMemoryDecisions(
+    staged.status === "ready" && approvals.status === "ready"
+      ? memoryRequests(
+          loadedRecords(staged.data),
+          loadedRecords(approvals.data),
+          now,
+          approvals.data.complete,
+        )
+      : [],
+  );
+  const remembered = kept.status === "ready" ? loadedRecords(kept.data) : [];
+  /** Read again on every render: a decision changes it, and there are never many. */
+  const memories: ThreadRequests["memories"] = (turn) => [
+    ...remembered
+      .filter(({ memory }) => memory?.source === turn)
+      .map((stored) => ({ stored, state: "remembered" as const, decide: () => {} })),
+    ...remember.requests
+      .filter(
+        ({ memory, terms }) =>
+          memory?.source === turn &&
+          !remembered.some((stored) => stored.terms.target === terms.target),
+      )
+      .map((stored) => ({
+        stored,
+        state: stored.state,
+        decide: (decision: "approve" | "deny") => remember.decide(stored, decision),
+      })),
+  ];
+  useEffect(() => {
+    if (remember.failed) toast.error("Your decision wasn't saved. Try again.");
+  }, [remember.failed]);
+  const requests = useMemo((): Omit<ThreadRequests, "memories"> => {
     const ready =
       proposals.status === "ready" && approvals.status === "ready" && outbox.status === "ready";
     const all = ready ? loadedRecords(proposals.data) : [];
@@ -416,7 +458,7 @@ function Chat({ id }: { id?: string | undefined }) {
             key={threadKey}
             turns={turns}
             pending={pending}
-            requests={requests}
+            requests={{ ...requests, memories, busy: deciding || remember.busy }}
             storage={session.storageUrl}
             now={now}
             waiting={waiting && status.state === "running"}

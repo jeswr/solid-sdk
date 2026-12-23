@@ -4,6 +4,7 @@
  * the agent can do, and anything else is a question for the owner's own pod. Everything it says
  * comes from the pod, its inbox or the owner's words, and it says so when it can't help.
  */
+import { checkRememberFact, MAX_REMEMBER_FACT_LENGTH } from "@jeswr/agent-memory/contract";
 import type { ActionProposal } from "@jeswr/agent-model";
 import {
   type DemoPerson,
@@ -36,13 +37,14 @@ export interface DemoKnowledge {
   readonly memories: readonly string[];
   /** Requests still waiting for the owner, newest first. */
   readonly waiting: readonly ActionProposal[];
+  /** How many things it has asked to remember and has no answer about. */
+  readonly memoriesWaiting: number;
   /** The waiting request that a "Change:" message is about. */
   readonly changing?: ActionProposal | undefined;
 }
-/** Something the agent would do, if the owner approves it. */
+/** A message the agent would send, if the owner approves it. */
 export interface DemoDraft {
-  readonly action: "SendMessage" | "Remember";
-  readonly to?: DemoPerson;
+  readonly to: DemoPerson;
   readonly summary: string;
   readonly preview: string;
   readonly replaces?: string;
@@ -50,6 +52,8 @@ export interface DemoDraft {
 export interface DemoReply {
   readonly text: string;
   readonly draft?: DemoDraft;
+  /** The owner's words that the agent would keep, if they approve it. */
+  readonly remember?: string;
 }
 
 export const DEMO_HELP =
@@ -57,7 +61,6 @@ export const DEMO_HELP =
 const CANNOT =
   "I can't do that in this demo. I can plan your days, answer questions about your pod, write messages for you to approve and remember things.";
 const NOT_FOUND = "I couldn't find anything about that in your pod, so I won't guess.";
-const MEMORY_LIMIT = 500;
 
 const sentence = (text: string) => {
   const trimmed = text.trim().replace(/\s+/g, " ");
@@ -68,10 +71,6 @@ const bullets = (lines: readonly string[]) => lines.map((line) => `• ${line}`)
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"][count] ?? count} ${count === 1 ? one : many}`;
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-
-/** The stored fact behind a "Remember:" request. */
-export const rememberedFact = (proposal: Pick<ActionProposal, "renderedPreview">) =>
-  proposal.renderedPreview.replace(/^Remember:\s*/, "");
 
 const COMMON = new Set(
   "about after again also always been before call can could does from have into just know like make more much need never often only over please prefer remember should some tell than that them then there they this those very want what when where which will with would your".split(
@@ -105,22 +104,19 @@ function signature(memories: readonly string[]): string {
   return "Alice";
 }
 
-function remember(fact: string): DemoReply {
-  const text = fact.trim();
-  if (!text) return { text: "Tell me what to remember, for example: /remember I prefer trains." };
-  if (text.length > MEMORY_LIMIT)
+function remember(said: string): DemoReply {
+  const fact = said.trim();
+  const refusal = checkRememberFact(fact);
+  if (refusal === "too-long")
     return {
-      text: `That is too long to remember. Keep it to ${MEMORY_LIMIT} characters or fewer.`,
+      text: `That is too long to remember. Keep it to ${MAX_REMEMBER_FACT_LENGTH} characters or fewer.`,
     };
-  const stated = sentence(text);
-  return {
-    text: "I will remember that once you approve it.",
-    draft: {
-      action: "Remember",
-      summary: `Remember: ${stated}`,
-      preview: `Remember: ${stated}`,
-    },
-  };
+  if (refusal === "control")
+    return {
+      text: "I can't remember that: it has characters that can't be seen. Type it again instead of pasting it.",
+    };
+  if (refusal) return { text: "Tell me what to remember, for example: /remember I prefer trains." };
+  return { text: "I will remember that once you approve it.", remember: fact };
 }
 
 /** "she's bringing" becomes "you're bringing" when it is asked of the person themselves. */
@@ -247,7 +243,6 @@ async function draftMessage(
         : `Here is a reply to ${name}, who ${received?.gist}.`
     } ${earlier ? "It replaces the draft that was waiting. " : ""}I will send it if you approve it.${keptInMind(context)}`,
     draft: {
-      action: "SendMessage",
       to: person,
       summary: replying ? `Reply to ${name}: ${received.subject}` : `${subject} to ${name}`,
       preview: emailPreview(person, subject, letter(person, words, signature(k.memories))),
@@ -278,18 +273,6 @@ function change(instruction: string, proposal: ActionProposal | undefined): Demo
     return {
       text: "Tell me what to change, for example: “Change: say I will be ten minutes late” or “Change: make it shorter”.",
     };
-  if (proposal.intent.action.endsWith("Remember")) {
-    const fact = sentence(wish.replace(/^(?:remember|to|that|it to|to say)\b[\s:]*/i, ""));
-    return {
-      text: "I have changed it. I will remember this version once you approve it.",
-      draft: {
-        action: "Remember",
-        summary: `Remember: ${fact}`,
-        preview: `Remember: ${fact}`,
-        replaces: proposal.id,
-      },
-    };
-  }
   const to = personByHash(proposal.intent.recipientHash);
   if (!to) return { text: "I can't change that request. Decline it and ask me for a new draft." };
   const email = splitEmail(proposal.renderedPreview);
@@ -335,7 +318,6 @@ function change(instruction: string, proposal: ActionProposal | undefined): Demo
   return {
     text: `${did} This version replaces the earlier draft, and I will send it if you approve it.`,
     draft: {
-      action: "SendMessage",
       to,
       summary: String(proposal.intent.parameters.summary),
       preview: emailPreview(to, subject, [greeting, ...body, signed].join("\n\n")),
@@ -372,10 +354,9 @@ async function attention(k: DemoKnowledge): Promise<DemoReply> {
     )
     .sort((a, b) => (a.due as string).localeCompare(b.due as string));
   const answers = inbox.filter((entry) => entry.reply);
+  const requests = k.waiting.length + k.memoriesWaiting;
   const lines = [
-    ...(k.waiting.length
-      ? [`${capital(plural(k.waiting.length, "request"))} waiting for you in Approvals.`]
-      : []),
+    ...(requests ? [`${capital(plural(requests, "request"))} waiting for you in Approvals.`] : []),
     ...due
       .slice(0, 5)
       .map((item) =>

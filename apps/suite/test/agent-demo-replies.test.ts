@@ -52,6 +52,7 @@ const knowledge = (rest: Partial<DemoKnowledge> = {}): DemoKnowledge => ({
   inbox: async () => inbox,
   memories: [],
   waiting: [],
+  memoriesWaiting: 0,
   ...rest,
 });
 const say = async (text: string, rest?: Partial<DemoKnowledge>) => {
@@ -161,7 +162,6 @@ describe("drafts", () => {
     expect(text).toContain("Here is a reply to Dana, who asks if you can come");
     expect(text).toContain("I will send it if you approve it.");
     expect(draft).toMatchObject({
-      action: "SendMessage",
       to: dana,
       summary: "Reply to Dana: Helpers' meeting before the open day",
     });
@@ -272,15 +272,6 @@ describe("changes to a draft", () => {
       "can't change that request",
     );
   });
-  it("changes what will be remembered", async () => {
-    const changing = request("Remember: I like tea.", { action: `${AGENT}Remember` });
-    expect((await say("Change: that I like green tea", { changing })).draft).toEqual({
-      action: "Remember",
-      summary: "Remember: I like green tea.",
-      preview: "Remember: I like green tea.",
-      replaces: changing.id,
-    });
-  });
 });
 
 describe("memories", () => {
@@ -288,14 +279,13 @@ describe("memories", () => {
     for (const message of ["/remember I prefer trains", "Please remember that I prefer trains"])
       expect(await say(message)).toEqual({
         text: "I will remember that once you approve it.",
-        draft: {
-          action: "Remember",
-          summary: "Remember: I prefer trains.",
-          preview: "Remember: I prefer trains.",
-        },
+        remember: "I prefer trains",
       });
     expect((await say("/remember")).text).toContain("Tell me what to remember");
-    expect((await say(`/remember ${"a".repeat(501)}`)).text).toContain("too long");
+    expect((await say(`/remember ${"a".repeat(301)}`)).text).toContain("300 characters");
+    const hidden = await say("/remember I like\u202e tea");
+    expect(hidden.text).toContain("characters that can't be seen");
+    expect(hidden.remember).toBeUndefined();
   });
   it("lists what it keeps", async () => {
     expect((await say("What do you remember?")).text).toContain("Nothing yet.");

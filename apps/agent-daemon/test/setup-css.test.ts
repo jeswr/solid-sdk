@@ -1,6 +1,7 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Claude Opus 5.6
-import { issueApproval, issueControlStatement } from "@jeswr/agent-mandate";
+import { issueControlStatement } from "@jeswr/agent-mandate";
+import { defaultMandate } from "@jeswr/agent-mandate/issue";
 import { type ConversationTurn, fromRdf, recordToTurtle } from "@jeswr/agent-model";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
@@ -8,7 +9,6 @@ import { forClientCredentials } from "@jeswr/pod-auth/node";
 import { type KeyPair, publishVerificationMethod } from "@jeswr/solid-vc";
 import { createPodClient, type StorageClient } from "@jeswr/storage-client";
 import { createAt } from "@jeswr/storage-client/helpers";
-import { createHash } from "crypto";
 import { mkdtemp, readdir, readFile, rm, stat } from "fs/promises";
 import { createServer } from "http";
 import { DataFactory, Store } from "n3";
@@ -20,6 +20,7 @@ import { runAwp } from "../src/awp.js";
 import { createAccountToken } from "../src/css-account.js";
 import type { Prompter } from "../src/prompter.js";
 import { EMAIL, freePort, PASSWORD, registerPod, startServer } from "./css-accounts.js";
+import { openSuite, type SuiteMemory } from "./suite-app.js";
 
 /** Without any sign-in. */
 const loopback = createNodeGuardedFetch({ allowLoopback: true, maxRedirects: 0 });
@@ -54,6 +55,18 @@ const model = createServer(async (request, response) => {
   let output: unknown[];
   if (body.instructions.includes("connection check"))
     output = outputs.length ? [] : [call("reply", { text: "Ready" })];
+  else if (JSON.stringify(body.input).includes("When do I like my appointments?"))
+    output = !outputs.length
+      ? [call("memory_recall", { query: "appointments" })]
+      : outputs.length === 1
+        ? [
+            call("reply", {
+              text: outputs[0].output.includes("I prefer morning appointments")
+                ? "You prefer morning appointments."
+                : "I don't remember.",
+            }),
+          ]
+        : [];
   else if (!outputs.length) output = [call("pod_search", { query: "dentist" })];
   else if (outputs.length === 1)
     output = [
@@ -296,64 +309,81 @@ it("goes from nothing to an agent that answers, remembers, stops and resumes", a
     // /remember writes nothing until the owner signs for the exact words.
     await ownerSays(conversation, 4, "/remember I prefer morning appointments");
     expect((await reply(`${conversation}5.ttl`)).text).toContain("until you approve it");
-    const pendingFolder = `${pod}agent/memory/pending/`;
-    const pending = (await owner.list(pendingFolder)).items[0]?.url as string;
-    const target = `${pod}agent/memory/${pending.slice(pendingFolder.length)}`;
-    const trig = await (await owner.read(pending, { accept: "application/trig" })).text();
-    expect(trig).toContain("I prefer morning appointments");
+    // The owner's app shows the exact words and where they were said, signs, and deletes. This
+    // is the suite's own code, so the two sides can't come to disagree about what is signed.
+    const app = await openSuite({ fetch: ownerAuth.fetch, webId, storageUrl: pod, key });
+    const [request, ...others] = await app.waiting();
+    if (!request) throw new Error("The app shows no request");
+    expect(others).toEqual([]);
+    expect(request.memory).toMatchObject({
+      fact: "I prefer morning appointments",
+      source: `${conversation}4.ttl`,
+    });
+    const { target } = request.terms;
     expect((await ownerAuth.fetch(target)).status).toBe(404);
-    const terms = JSON.stringify([
-      "remember",
-      webId,
-      `${pod}agent/descriptors/agent.ttl#agent`,
-      pending,
-      target,
-      trig,
-    ]);
-    const approval = `${pod}agent/approvals/${crypto.randomUUID()}.trig`;
-    await createAt(
-      owner,
-      approval,
-      await issueApproval(
-        {
-          id: approval,
-          approves: pending,
-          termsDigest: `sha-256:${createHash("sha256").update(terms).digest("hex")}`,
-          expires: new Date(Date.now() + 86_400_000).toISOString(),
-          decision: "approve",
-        },
-        key,
-        new Date(),
-      ),
-      { contentType: "application/trig" },
-    );
-    await vi.waitFor(async () => expect((await ownerAuth.fetch(target)).status).toBe(200), {
+    await app.decide(request, "approve");
+    await vi.waitFor(async () => expect(await app.waiting()).toEqual([]), {
       timeout: 60_000,
       interval: 500,
     });
+    const [kept] = await app.kept();
+    expect(kept).toMatchObject({ id: target, approved: true });
+
+    // Kept, but not used until the owner's permissions allow it, and not after it is forgotten.
+    const asks = async (name: string) => {
+      const talk = `${pod}agent/conversations/${name}/`;
+      await ownerSays(talk, 0, "When do I like my appointments?");
+      return (await reply(`${talk}1.ttl`)).text;
+    };
+    expect(await asks("before-permission")).toBe("I don't remember.");
+    await app.permit(({ id, subject }) =>
+      defaultMandate({
+        id,
+        ownerWebId: webId,
+        agentWebId: subject,
+        recipientHashes: [`sha256:${"a".repeat(64)}`],
+        now: new Date(),
+      }),
+    );
+    expect(await asks("with-permission")).toBe("You prefer morning appointments.");
+    await app.forget(kept as SuiteMemory);
+    expect(await app.kept()).toEqual([]);
+    for (const url of [target, request.id, `${target}.approval.json`])
+      expect((await ownerAuth.fetch(url)).status).toBe(404);
+    expect(await asks("after-forgetting")).toBe("I don't remember.");
+
+    // A refusal keeps the next one out of the pod altogether.
+    await ownerSays(conversation, 6, "/remember I like tea");
+    await reply(`${conversation}7.ttl`);
+    const [tea] = await app.waiting();
+    await app.decide(tea as SuiteMemory, "deny");
 
     // Stopped in the app: turns wait. Resumed: they are answered.
     await sign("Halt");
-    await ownerSays(conversation, 6, "Are you there?");
+    await ownerSays(conversation, 8, "Are you there?");
     await new Promise((resolve) => setTimeout(resolve, 10_000));
-    expect(await turnAt(`${conversation}7.ttl`)).toBeUndefined();
+    expect(await turnAt(`${conversation}9.ttl`)).toBeUndefined();
     await sign("Resume");
-    await reply(`${conversation}7.ttl`);
+    await reply(`${conversation}9.ttl`);
 
     // Stopped on this computer: the same, and only a fresh signed resume undoes it.
     expect(await awp(["halt"])).toBe(0);
-    await ownerSays(conversation, 8, "And now?");
+    await ownerSays(conversation, 10, "And now?");
     await new Promise((resolve) => setTimeout(resolve, 6_000));
-    expect(await turnAt(`${conversation}9.ttl`)).toBeUndefined();
+    expect(await turnAt(`${conversation}11.ttl`)).toBeUndefined();
     expect(await awp(["resume"])).toBe(1);
     expect(printed.at(-1)).toContain("Press Resume in the Agent app first");
     await sign("Resume");
     expect(await awp(["resume"])).toBe(0);
 
+    // Several settlements later, neither the forgotten nor the refused memory is back.
+    expect(await app.kept()).toEqual([]);
+    expect(await app.waiting()).toEqual([]);
+
     // A key the provider refuses is said in the conversation, not left silent.
     provider.refuse = true;
-    await ownerSays(conversation, 10, "Hello?");
-    expect((await reply(`${conversation}11.ttl`)).text).toContain("refused the key");
+    await ownerSays(conversation, 12, "Hello?");
+    expect((await reply(`${conversation}13.ttl`)).text).toContain("refused the key");
     provider.refuse = false;
 
     expect(await awp(["status"])).toBe(0);

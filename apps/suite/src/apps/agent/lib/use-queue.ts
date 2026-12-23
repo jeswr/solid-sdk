@@ -1,15 +1,22 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useCallback, useMemo } from "react";
 import type { Row, Unreadable } from "./client";
-import { collection } from "./collections";
-import { type Query, useAgentQuery, useAgentTick, useAgentWorkspace } from "./hooks";
+import { collection, metadataOf } from "./collections";
+import { type Query, useAgentQuery, useAgentTick, useAgentWorkspace, useSteady } from "./hooks";
+import { type MemoryRequest, memoryRequests, readMemoryRequests } from "./memory";
 import { type PendingApproval, pendingApprovals } from "./queue";
 import { loadedRecords, readApprovals, readOutbox, readProposals } from "./readers";
 import { createAgentVerifier } from "./verify";
 
-export function useApprovalQueue(): Query<Row<PendingApproval>[]> {
+export interface ApprovalWork {
+  queue: Query<Row<PendingApproval>[]>;
+  memories: Query<Row<MemoryRequest>[]>;
+}
+/** Everything the agent has asked the owner, from one read of the owner's decisions. */
+export function useApprovalWork(): ApprovalWork {
   const { client, session } = useAgentWorkspace();
   // A stable tick: Date.now() per render would rebuild the queue and re-run its consumers'
   // effects on every render.
@@ -22,6 +29,11 @@ export function useApprovalQueue(): Query<Row<PendingApproval>[]> {
     300,
   );
   const outbox = useAgentQuery(client.paths.outbox, readOutbox, 300);
+  // A decision removes one of these, and the rest stay on screen while they are read again.
+  const staged = useSteady(
+    useAgentQuery(client.paths.memoryPending, (c) => readMemoryRequests(c, session.webId), 300),
+    client.paths.memoryPending,
+  );
   const reloadProposals = proposals.reload;
   const reloadApprovals = approvals.reload;
   const reloadOutbox = outbox.reload;
@@ -31,7 +43,7 @@ export function useApprovalQueue(): Query<Row<PendingApproval>[]> {
     reloadOutbox();
   }, [reloadProposals, reloadApprovals, reloadOutbox]);
   // Memoised so consumers can key effects on the result without re-running every render.
-  return useMemo((): Query<Row<PendingApproval>[]> => {
+  const queue = useMemo((): Query<Row<PendingApproval>[]> => {
     if (proposals.status !== "ready") return { ...proposals, reload };
     if (approvals.status !== "ready") return { ...approvals, reload };
     if (outbox.status !== "ready") return { ...outbox, reload };
@@ -68,4 +80,31 @@ export function useApprovalQueue(): Query<Row<PendingApproval>[]> {
       ),
     };
   }, [proposals, approvals, outbox, reload, now]);
+  const reloadStaged = staged.reload;
+  const reloadMemories = useCallback(() => {
+    reloadStaged();
+    reloadApprovals();
+  }, [reloadStaged, reloadApprovals]);
+  const memories = useMemo((): Query<Row<MemoryRequest>[]> => {
+    if (staged.status !== "ready") return { ...staged, reload: reloadMemories };
+    if (approvals.status !== "ready") return { ...approvals, reload: reloadMemories };
+    const { complete } = approvals.data;
+    const decisions = loadedRecords(approvals.data);
+    return {
+      status: "ready",
+      reload: reloadMemories,
+      data: collection(
+        staged.data.map((row) =>
+          "record" in row
+            ? {
+                ...row,
+                record: memoryRequests([row.record], decisions, now, complete)[0] as MemoryRequest,
+              }
+            : row,
+        ),
+        metadataOf(staged.data),
+      ),
+    };
+  }, [staged, approvals, reloadMemories, now]);
+  return { queue, memories };
 }

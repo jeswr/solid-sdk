@@ -45,15 +45,22 @@ import {
   PendingRevocation,
   proposalBadge,
 } from "../lib/mandates";
+import type { MemoryRequest } from "../lib/memory";
 import { resourceSlug } from "../lib/paths";
 import { canBulkApprove, conservativeReason, type PendingApproval } from "../lib/queue";
 import { loadedRecords, readAccounts } from "../lib/readers";
 import { createAgentSigner } from "../lib/sign";
-import { useApprovalQueue } from "../lib/use-queue";
+import { type ApprovalWork, useApprovalWork } from "../lib/use-queue";
 import { AgentControl } from "./agent-control";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
 import { EarlierRequests } from "./earlier-requests";
-import { DetailScreen, QueryRows, Screen } from "./states";
+import {
+  MemoryPermission,
+  MemoryRequestCard,
+  MemoryRequestDetail,
+  useMemoryDecisions,
+} from "./memories";
+import { CollectionNotice, DetailScreen, QueryRows, Screen } from "./states";
 import { OfflineBanner, useDaemonStatus } from "./status-pill";
 import { useAgentClock } from "./use-agent-clock";
 
@@ -62,9 +69,8 @@ import { useAgentClock } from "./use-agent-clock";
  * row's badge and "allow similar" option evaluated against the verified current mandate.
  * Re-evaluated on the clock and at every policy boundary, so "Allowed" never outlives it.
  */
-function useQueue(): Query<Row<PendingApproval>[]> {
+function useQueue(base: ApprovalWork["queue"]): ApprovalWork["queue"] {
   const { session } = useAgentWorkspace();
-  const base = useApprovalQueue();
   const mandate = useAgentQuery(session.storageUrl, (c) => loadVerifiedMandate(c, session));
   const policy = mandate.status === "ready" ? mandate.data : undefined;
   const boundaries = useMemo(() => mandateBoundaries(policy), [policy]);
@@ -547,7 +553,11 @@ function RequestCard({
   );
 }
 export function ApprovalsScreen({ id }: { id?: string }) {
-  const query = useQueue();
+  const work = useApprovalWork();
+  const query = useQueue(work.queue);
+  const remember = useMemoryDecisions(
+    work.memories.status === "ready" ? loadedRecords(work.memories.data) : [],
+  );
   const status = useDaemonStatus();
   const { client, session } = useAgentWorkspace();
   const device = useApprovalDevice();
@@ -714,7 +724,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
     ["sent", "done"],
   ]
     .flatMap(([state, label]) => {
-      const count = rows.filter((row) => row.state === state).length;
+      const count = [...rows, ...remember.requests].filter((row) => row.state === state).length;
       return count ? [`${count} ${count === 1 ? "request" : "requests"} ${label}.`] : [];
     })
     .join(" ");
@@ -730,6 +740,40 @@ export function ApprovalsScreen({ id }: { id?: string }) {
     (row) => row.reason === "Never" && (row.state === "pending" || here.has(rowKey(row))),
   );
   const underWay = rows.filter((row) => row.state === "approved" && !here.has(rowKey(row)));
+  const toRemember = remember.requests.filter(
+    (request) => request.state === "pending" || remember.here.has(request.id),
+  );
+  const remembering = remember.requests.filter(
+    (request) => request.state === "approved" && !remember.here.has(request.id),
+  );
+  const reloadAll = () => {
+    query.reload();
+    work.memories.reload();
+  };
+  const all: Query<Row<PendingApproval | MemoryRequest>[]> =
+    query.status !== "ready"
+      ? query
+      : work.memories.status === "loading"
+        ? { status: "loading", reload: reloadAll }
+        : {
+            status: "ready",
+            reload: reloadAll,
+            data: collection<PendingApproval | MemoryRequest>(
+              [
+                ...query.data,
+                ...(work.memories.status === "ready"
+                  ? work.memories.data.filter((row) => "error" in row)
+                  : []),
+                ...remember.requests.map((record) => ({
+                  url: record.id,
+                  etag: record.etag,
+                  verified: "unchecked" as const,
+                  record,
+                })),
+              ],
+              metadataOf(query.data),
+            ),
+          };
   const open = waiting.filter((row) => row.state === "pending");
   // Several at once only ever means the same action for the same person.
   const several = open.some((row) =>
@@ -767,6 +811,23 @@ export function ApprovalsScreen({ id }: { id?: string }) {
       }
     />
   );
+  // Requests to act and requests to remember are one list, newest first.
+  const cards = [
+    ...waiting.map((row) => ({ at: row.proposal.createdAt, node: card(row) })),
+    ...toRemember.map((request) => ({
+      at: request.at ?? "",
+      node: (
+        <MemoryRequestCard
+          key={request.id}
+          request={request}
+          busy={remember.busy}
+          decide={remember.decide}
+          onOpen={() => saveTabState("agent.approvals.returnFocus", request.id)}
+          onStep={stepThroughRequests}
+        />
+      ),
+    })),
+  ].sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
   const notices = (
     <>
       <OfflineBanner status={status} />
@@ -779,7 +840,15 @@ export function ApprovalsScreen({ id }: { id?: string }) {
           {[selectionNotice, decisionNotice].filter(Boolean).join(" ")}
         </p>
       )}
-      {error && (
+      {work.memories.status === "error" && (
+        <div role="alert" className="agent-notice" data-tone="bad">
+          <p>Couldn't check what your agent wants to remember.</p>
+          <Button variant="outline" onClick={work.memories.reload}>
+            Try again
+          </Button>
+        </div>
+      )}
+      {(error || remember.failed) && (
         <p role="alert" className="agent-notice" data-tone="bad">
           Couldn't save your decision. Try again.
         </p>
@@ -817,9 +886,21 @@ export function ApprovalsScreen({ id }: { id?: string }) {
         className="agent-approval-detail"
       >
         {notices}
-        <QueryRows query={query} empty="This request isn't waiting for you any more">
+        <QueryRows query={all} empty="This request isn't waiting for you any more">
           {() => {
             const row = rows.find((row) => resourceSlug(row.proposal.id) === id);
+            const request = remember.requests.find((request) => request.slug === id);
+            if (!row && request)
+              return (
+                <>
+                  <MemoryPermission memories={[request]} />
+                  <MemoryRequestDetail
+                    request={request}
+                    busy={remember.busy}
+                    decide={remember.decide}
+                  />
+                </>
+              );
             return row ? (
               <ApprovalDetail
                 key={`${row.proposal.id}:${row.proposal.intent.termsDigest}`}
@@ -853,7 +934,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
     >
       {notices}
       <QueryRows
-        query={query}
+        query={all}
         empty={{
           title: "Nothing waiting for you",
           body: "When your agent needs your say-so, the request appears here with exactly what it would do.",
@@ -865,7 +946,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
               <div className="agent-select-bar">
                 <p>
                   {chosen.length === 0
-                    ? "Choose requests that do the same thing for the same person."
+                    ? `Choose requests that do the same thing for the same person.${toRemember.length ? " Things to remember are approved one at a time." : ""}`
                     : canBulkApprove(chosen)
                       ? `${chosen.length} selected`
                       : "These differ in what they do or who they are for. Approve them one at a time."}
@@ -881,12 +962,14 @@ export function ApprovalsScreen({ id }: { id?: string }) {
                 </Button>
               </div>
             )}
-            {waiting.length > 0 && (
+            {work.memories.status === "ready" && <CollectionNotice rows={work.memories.data} />}
+            <MemoryPermission memories={toRemember} />
+            {cards.length > 0 && (
               <ul className="agent-requests" aria-label="Approval requests">
-                {waiting.map(card)}
+                {cards.map(({ node }) => node)}
               </ul>
             )}
-            {!waiting.length && query.status === "ready" && query.data.length > 0 && (
+            {!cards.length && all.status === "ready" && all.data.length > 0 && (
               <p className="agent-caught-up">
                 <CircleCheck size={18} aria-hidden="true" /> You're all caught up. Nothing is
                 waiting for you.
@@ -906,7 +989,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
                 </ul>
               </section>
             )}
-            {underWay.length > 0 && (
+            {underWay.length + remembering.length > 0 && (
               <section className="agent-section" aria-labelledby="agent-under-way">
                 <h2 id="agent-under-way">Approved and on the way</h2>
                 <ul className="agent-requests" aria-label="Approved requests">
@@ -921,6 +1004,16 @@ export function ApprovalsScreen({ id }: { id?: string }) {
                         Details
                       </Link>
                     </li>
+                  ))}
+                  {remembering.map((request) => (
+                    <MemoryRequestCard
+                      key={request.id}
+                      request={request}
+                      busy={remember.busy}
+                      decide={remember.decide}
+                      onOpen={() => saveTabState("agent.approvals.returnFocus", request.id)}
+                      onStep={stepThroughRequests}
+                    />
                   ))}
                 </ul>
               </section>

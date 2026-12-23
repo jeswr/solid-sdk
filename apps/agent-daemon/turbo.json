@@ -8,7 +8,9 @@
     // test task's dependsOn (typecheck) is inherited. Pass-through, not hashed:
     // GITHUB_ACTIONS lets the test assert in CI that the workspace's Playwright was
     // launched, and PLAYWRIGHT_BROWSERS_PATH finds browsers installed outside ~/.cache.
+    // test/suite-app.ts runs the owner's app from its source, so a change there runs these again.
     "test": {
+      "inputs": ["$TURBO_DEFAULT$", "../suite/src/apps/agent/lib/**"],
       "env": ["D1_REQUIRE_BROWSER"],
       "passThroughEnv": ["GITHUB_ACTIONS", "PLAYWRIGHT_BROWSERS_PATH"]
     }

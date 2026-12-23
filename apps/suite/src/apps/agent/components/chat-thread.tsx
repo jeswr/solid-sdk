@@ -7,10 +7,12 @@ import Link from "next/link";
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { proposalSentence } from "../lib/approval-details";
 import { formatDay, formatTime, formatWhen } from "../lib/format";
+import type { StoredMemory } from "../lib/memory";
 import { resourceSlug } from "../lib/paths";
 import type { ProposalCardState } from "../lib/proposal-state";
 import { ProposalCard } from "./chat-proposal";
 import { MessageText } from "./chat-text";
+import { type InlineMemoryState, MemoryInlineCard } from "./memories";
 
 /** A message on its way to the pod. */
 export interface PendingTurn {
@@ -24,6 +26,12 @@ export interface ThreadRequests {
   find(id: string): { proposal: ActionProposal; state: ProposalCardState } | undefined;
   replaced(id: string): boolean;
   loaded: boolean;
+  /** What the owner asked the agent to remember in this message. */
+  memories(turn: string): {
+    stored: StoredMemory;
+    state: InlineMemoryState;
+    decide(decision: "approve" | "deny"): void;
+  }[];
   accounts: Account[];
   busy: boolean;
   decide(proposal: ActionProposal, decision: "approve" | "deny"): void;
@@ -130,7 +138,7 @@ export function Thread({
       >
         <div ref={content} className="agent-chat-content" role="log" aria-label="Conversation">
           <ol className="agent-turns">
-            {turns.map((turn) => (
+            {turns.map((turn, index) => (
               <Fragment key={turn.id}>
                 {separator(turn.createdAt)}
                 <li data-role={turn.role}>
@@ -144,6 +152,20 @@ export function Thread({
                       <Reference key={ref} id={ref} card={first} turn={turn} requests={requests} />
                     );
                   })}
+                  {/* The card stands under the answer to the message that asked for it. */}
+                  {turn.role === "agent" &&
+                    index > 0 &&
+                    requests
+                      .memories((turns[index - 1] as ConversationTurn).id)
+                      .map(({ stored, state, decide }) => (
+                        <MemoryInlineCard
+                          key={stored.terms.target}
+                          stored={stored}
+                          state={state}
+                          busy={requests.busy}
+                          decide={decide}
+                        />
+                      ))}
                   <time dateTime={turn.createdAt} title={formatWhen(turn.createdAt, now)}>
                     {formatTime(turn.createdAt)}
                   </time>

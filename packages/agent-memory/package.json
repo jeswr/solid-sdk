@@ -19,6 +19,10 @@
     "./testing": {
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
+    },
+    "./contract": {
+      "types": "./dist/contract.d.ts",
+      "default": "./dist/contract.js"
     }
   },
   "files": [
@@ -34,8 +38,10 @@
   },
   "dependencies": {
     "@jeswr/agent-mandate": "workspace:*",
+    "@jeswr/agent-model": "workspace:*",
     "@jeswr/pkg-memory": "workspace:*",
     "@jeswr/rdf-engine": "workspace:*",
+    "@jeswr/solid-vc": "workspace:*",
     "@jeswr/storage-client": "workspace:*",
     "n3": "^2.0.3",
     "yaml": "^2.9.1"

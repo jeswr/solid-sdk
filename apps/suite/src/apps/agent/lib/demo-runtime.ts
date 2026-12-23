@@ -11,6 +11,12 @@
  */
 import { evaluateIntent } from "@jeswr/agent-mandate/verify";
 import {
+  approvalEvidenceUrl,
+  decodeMemory,
+  prepareOwnerMemory,
+  writeMemoryEvidence,
+} from "@jeswr/agent-memory/contract";
+import {
   type ActionProposal,
   type ConversationTurn,
   digestOf,
@@ -25,18 +31,18 @@ import { readArchive } from "./archive";
 import { type AgentClient, ConflictError } from "./client";
 import { nextTurnNumber } from "./conversation";
 import { appendLedger, ledgerFor, syncLedgerHead } from "./demo-ledger";
-import { demoAccountHash } from "./demo-mandate";
 import { COURIER, type DemoPerson, demoMessages, firstName, personByHash } from "./demo-people";
-import {
-  type DemoDraft,
-  type DemoKnowledge,
-  type InboxEntry,
-  rememberedFact,
-  replyTo,
-} from "./demo-replies";
+import { type DemoDraft, type DemoKnowledge, type InboxEntry, replyTo } from "./demo-replies";
 import type { PodItem } from "./demo-sources";
 import { archivedMessages } from "./inbox";
-import { loadVerifiedMandate, proposalIntent } from "./mandates";
+import { loadVerifiedMandate, proposalIntent, readAgentIdentity } from "./mandates";
+import {
+  type MemoryRequest,
+  memoryRequests,
+  memoryUse,
+  readMemories,
+  readMemoryRequests,
+} from "./memory";
 import { AGENT, resourceSlug } from "./paths";
 import { proposalCardState } from "./proposal-state";
 import {
@@ -64,7 +70,6 @@ export interface DemoRuntimeOptions {
   readonly now?: () => Date;
 }
 const DAY = 86_400_000;
-const REMEMBER = `${AGENT}Remember`;
 const SEND = `${AGENT}SendMessage`;
 const DEMO_NOTE = "This is a demo, so nothing left your browser.";
 
@@ -183,15 +188,22 @@ export function createDemoRuntime({
 
   /** Requests, decisions and what was done about them, read together. */
   async function requests() {
-    const [proposals, approvals, outbox] = await Promise.all([
+    const [proposals, approvals, outbox, memories] = await Promise.all([
       readProposals(client),
       readApprovals(client, verifier),
       readOutbox(client),
+      readMemoryRequests(client, session.webId),
     ]);
     return {
       proposals: loadedRecords(proposals),
       approvals: loadedRecords(approvals),
       outbox: loadedRecords(outbox),
+      memories: memoryRequests(
+        loadedRecords(memories),
+        loadedRecords(approvals),
+        now().getTime(),
+        approvals.complete,
+      ),
       // An unreadable or missing decision must never be mistaken for its absence.
       complete:
         approvals.complete &&
@@ -206,15 +218,41 @@ export function createDemoRuntime({
         proposalCardState(proposal, approvals, outbox, now().getTime()),
       ),
     );
-  const memoriesIn = ({ proposals, outbox }: Requests) =>
-    proposals
-      .filter(
-        (proposal) =>
-          proposal.intent.action === REMEMBER &&
-          outbox.some((sent) => sent.proposal === proposal.id && sent.status === "sent"),
-      )
+  /** What it may use of what it remembers: approved by the owner and within the permissions. */
+  async function remembered(): Promise<string[]> {
+    const [mandate, memories] = await Promise.all([
+      loadVerifiedMandate(client, session, now()),
+      readMemories(client, session.webId, verifier),
+    ]);
+    return loadedRecords(memories)
+      .filter((memory) => memory.approved && memoryUse(mandate, [memory]) === "allowed")
       .toReversed()
-      .map(rememberedFact);
+      .flatMap(({ memory }) => (memory ? [memory.fact] : []));
+  }
+  const exists = async (container: string, url: string) =>
+    (await client.list(container)).some((member) => member.url === url);
+  /** Put the owner's words where they wait for an answer, named after the message they are in. */
+  async function stage(turn: ConversationTurn, fact: string): Promise<void> {
+    const agentId = await readAgentIdentity(client);
+    if (!agentId) throw new Error("The demo agent has no identity");
+    const memory = await prepareOwnerMemory({
+      ownerWebId: session.webId,
+      agentId,
+      container: paths.memory,
+      source: turn.id,
+      fact,
+      batchId: digestOf(turn.id),
+      // From the message, so a second attempt at the same answer writes the same request.
+      now: new Date(turn.createdAt),
+    });
+    // Answered before the reply was written: the owner's decision stands.
+    if (await exists(paths.memory, memory.target)) return;
+    try {
+      await client.create(memory.pending, memory.trig, "application/trig");
+    } catch (error) {
+      if (!(error instanceof ConflictError)) throw error;
+    }
+  }
 
   /** The request for a draft, named after the message that asked for it. */
   function propose(turn: ConversationTurn, draft: DemoDraft): ActionProposal {
@@ -222,8 +260,8 @@ export function createDemoRuntime({
       ...exampleRecords["action-proposal"].intent,
       conversation: turn.conversation,
       binding: "gmail",
-      action: draft.action === "Remember" ? REMEMBER : SEND,
-      recipientHash: draft.to?.hash ?? demoAccountHash("gmail"),
+      action: SEND,
+      recipientHash: draft.to.hash,
       parameters: {
         summary: draft.summary,
         previewDigest: digestOf(draft.preview),
@@ -273,14 +311,16 @@ export function createDemoRuntime({
       items: () => sources.items(session),
       answer: sources.answer,
       inbox,
-      memories: memoriesIn(state),
+      memories: await remembered(),
       waiting,
+      memoriesWaiting: state.memories.filter(({ state }) => state === "pending").length,
       changing:
         waiting.find((proposal) => turn.refersToProposal.includes(proposal.id)) ??
         waiting.find((proposal) => proposal.intent.conversation === conversation),
     });
     let text = reply.text;
     const ids: string[] = [];
+    if (reply.remember) await stage(turn, reply.remember);
     if (reply.draft) {
       const proposal = propose(turn, reply.draft);
       const { decision } = await verdict(proposal);
@@ -305,46 +345,48 @@ export function createDemoRuntime({
     if (await halted()) return;
     if (!(await writeTurn(conversation, turn, text, ids))) await answer(conversation);
   }
-  function refusal(to: DemoPerson | undefined): string {
-    if (!to) return "Your permissions don't let me do that. You can change them in Permissions.";
+  function refusal(to: DemoPerson): string {
     const name = to === COURIER ? "the Merewick Courier" : to.name;
     return `I can't write to ${name}: your permissions only cover the people you chose. You can change them in Permissions.`;
   }
 
-  /** Say in the conversation what became of a request, once, and never over an open question. */
-  async function announce(proposal: ActionProposal, since: string, text: string): Promise<void> {
-    const { conversation } = proposal.intent;
+  /** Say something in a conversation, once, and never over an open question. */
+  async function say(
+    conversation: string,
+    text: string,
+    refersTo: string[],
+    said: (turn: ConversationTurn) => boolean,
+  ): Promise<boolean> {
     const slug = resourceSlug(conversation);
-    settled.add(proposal.id);
-    if (!slug || conversation !== `${paths.conversations}${slug}/`) return;
+    if (!slug || conversation !== `${paths.conversations}${slug}/`) return true;
     for (;;) {
       await answer(conversation);
       const turns = loadedRecords(await readTurns(client, slug));
       const last = turns[0];
-      if (!last) return;
-      if (
-        turns.some(
-          (turn) =>
-            turn.role === "agent" &&
-            turn.refersToProposal.includes(proposal.id) &&
-            Date.parse(turn.createdAt) >= Date.parse(since),
-        )
-      )
-        return;
-      if (!isOwners(last) && (await writeTurn(conversation, last, text, [proposal.id]))) return;
-      if (await halted()) {
-        settled.delete(proposal.id);
-        return;
-      }
+      if (!last) return true;
+      if (turns.some((turn) => turn.role === "agent" && said(turn))) return true;
+      if (!isOwners(last) && (await writeTurn(conversation, last, text, refersTo))) return true;
+      if (await halted()) return false;
     }
+  }
+  /** What became of a request. */
+  async function announce(proposal: ActionProposal, since: string, text: string): Promise<void> {
+    settled.add(proposal.id);
+    const done = await say(
+      proposal.intent.conversation,
+      text,
+      [proposal.id],
+      (turn) =>
+        turn.refersToProposal.includes(proposal.id) &&
+        Date.parse(turn.createdAt) >= Date.parse(since),
+    );
+    if (!done) settled.delete(proposal.id);
   }
   const outcomeText = (proposal: ActionProposal, sent: boolean, reason?: string): string => {
     if (!sent)
       return reason === "changed"
         ? "I didn't do that: the request no longer matches what you approved. Ask me for a new draft."
         : "I didn't do that: your permissions don't allow it.";
-    if (proposal.intent.action === REMEMBER)
-      return `Remembered: ${rememberedFact(proposal)} I will use it from now on.`;
     if (proposal.intent.action !== SEND) return `Done. ${DEMO_NOTE}`;
     const to = personByHash(proposal.intent.recipientHash);
     return `Sent${to ? ` to ${firstName(to.name)}` : ""}. ${DEMO_NOTE}`;
@@ -385,9 +427,7 @@ export function createDemoRuntime({
     await announce(
       proposal,
       approval.createdAt,
-      proposal.intent.action === REMEMBER
-        ? "Okay, I won't remember that."
-        : "Okay, I won't send it. Tell me if you want a different version.",
+      "Okay, I won't send it. Tell me if you want a different version.",
     );
   }
   /** Whether the words the owner approved are still the words that would be sent. */
@@ -443,6 +483,46 @@ export function createDemoRuntime({
     await conclude(proposal, sent, reason);
   }
 
+  /**
+   * Finish what the owner decided about a memory, in the order the real agent uses: the memory,
+   * then the approval that lets it be recalled, and only then the request goes. Interrupted
+   * anywhere, the next pass does the rest.
+   */
+  async function settle(request: MemoryRequest, approvals: Requests["approvals"]): Promise<void> {
+    const { memory, terms, etag, id } = request;
+    if (request.state === "pending" || !etag || (await halted())) return;
+    if (request.state === "approved" && memory) {
+      const approval = approvals.find(
+        (entry) =>
+          entry.approves === id &&
+          entry.termsDigest === request.termsDigest &&
+          entry.verification === "verified",
+      ) as DisplayApproval;
+      const document = decodeMemory((await client.stored(approval.id, "application/trig")).bytes);
+      const steps = [
+        [terms.target, terms.trig, "application/trig"],
+        [
+          approvalEvidenceUrl(terms.target),
+          writeMemoryEvidence({ id: approval.id, document }),
+          "application/json",
+        ],
+      ] as const;
+      for (const [url, body, type] of steps)
+        try {
+          await client.create(url, body, type);
+        } catch (error) {
+          // Written by an earlier, interrupted pass.
+          if (!(error instanceof ConflictError)) throw error;
+        }
+      const text = `Remembered: “${memory.fact}”. I will use it from now on.`;
+      const conversation = memory.source.slice(0, memory.source.lastIndexOf("/") + 1);
+      const said = (turn: ConversationTurn) =>
+        turn.text === text && Date.parse(turn.createdAt) >= Date.parse(approval.createdAt);
+      if (!(await say(conversation, text, [], said))) return;
+    }
+    await client.remove(id, etag);
+  }
+
   return {
     /** Do whatever is waiting to be done. Safe to repeat at any time. */
     async pass(): Promise<void> {
@@ -452,6 +532,7 @@ export function createDemoRuntime({
       if (!state.complete) return;
       await syncLedgerHead(client);
       for (const proposal of state.proposals) await execute(proposal, state);
+      for (const request of state.memories) await settle(request, state.approvals);
     },
   };
 }

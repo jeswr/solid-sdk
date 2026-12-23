@@ -11,6 +11,15 @@ import { appendLedger, ledgerFor, syncLedgerHead } from "../src/apps/agent/lib/d
 import { demoAccountHash } from "../src/apps/agent/lib/demo-mandate";
 import { personNamed } from "../src/apps/agent/lib/demo-people";
 import { createDemoRuntime, type DemoSources } from "../src/apps/agent/lib/demo-runtime";
+import {
+  decideMemory,
+  forgetMemory,
+  type KeptMemory,
+  readMemories,
+  readMemoryRequests,
+  type SignMemory,
+  type StoredMemory,
+} from "../src/apps/agent/lib/memory";
 import { AGENT } from "../src/apps/agent/lib/paths";
 import {
   loadedRecords,
@@ -20,6 +29,7 @@ import {
   readTurns,
 } from "../src/apps/agent/lib/readers";
 import { demoApprovalKey } from "../src/apps/agent/lib/seed";
+import { createAgentVerifier } from "../src/apps/agent/lib/verify";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -134,7 +144,17 @@ async function fixture(sources: DemoSources = NOTHING) {
       "application/trig",
     );
   };
+  const sign: SignMemory = async (claims) => issueApproval(claims, await demoApprovalKey(), now());
+  const asked = async (words: string) =>
+    loadedRecords(await readMemoryRequests(client, DEMO_WEBID)).find(({ memory }) =>
+      memory?.fact.includes(words),
+    ) as StoredMemory;
+  const kept = async () =>
+    loadedRecords(await readMemories(client, DEMO_WEBID, createAgentVerifier(session)));
   return {
+    sign,
+    asked,
+    kept,
     pod,
     io,
     session,
@@ -199,18 +219,99 @@ it("drafts, revises, sends once approved and says so, with an intact activity lo
   expect(await chained(f)).toHaveLength(15);
 });
 
-it("remembers what was approved and uses it in later answers", async () => {
+it("remembers what was approved, uses it in later answers, and forgets it", async () => {
   const f = await fixture();
-  await f.say("/remember I like the big room for a meeting");
-  await f.decide(await f.newest(), "approve");
+  const turn = await f.say("/remember I like the big room for a meeting");
+  const request = await f.asked("big room");
+  expect(request.memory).toMatchObject({
+    fact: "I like the big room for a meeting",
+    source: turn.id,
+  });
+  expect(Date.parse(request.at as string)).toBe(Date.parse(turn.createdAt));
+  await decideMemory(f.client, request, "approve", f.sign, f.now());
   await f.runtime.pass();
   expect((await f.talk()).at(-1)).toBe(
-    "agent: Remembered: I like the big room for a meeting. I will use it from now on.",
+    "agent: Remembered: “I like the big room for a meeting”. I will use it from now on.",
   );
+  expect(await f.asked("big room")).toBeUndefined();
+  const kept = (await f.kept()).find(({ terms }) => terms.target === request.terms.target);
+  expect(kept?.approved).toBe(true);
   await f.say("Reply to Dana");
   expect((await f.talk()).at(-1)).toContain(
     "You also told me: “I like the big room for a meeting”",
   );
+  await forgetMemory(f.client, kept as KeptMemory);
+  await f.runtime.pass();
+  await f.say("What do you remember?");
+  expect((await f.talk()).at(-1)).not.toContain("big room");
+  expect(await f.kept()).toHaveLength(1);
+});
+
+it("finishes keeping a memory that another tab began, and says so once", async () => {
+  const f = await fixture();
+  await f.say("/remember I like tea");
+  const request = await f.asked("tea");
+  await decideMemory(f.client, request, "approve", f.sign, f.now());
+  const remove = vi.spyOn(f.client, "remove").mockRejectedValueOnce(new Error("closed"));
+  await expect(f.runtime.pass()).rejects.toThrow("closed");
+  expect(remove).toHaveBeenCalledOnce();
+  await f.runtime.pass();
+  expect(await f.asked("tea")).toBeUndefined();
+  expect((await f.talk()).filter((line) => line.includes("Remembered"))).toHaveLength(1);
+});
+
+it("keeps nothing while stopped, when a write fails, or without an identity", async () => {
+  const f = await fixture();
+  await f.say("/remember I like tea");
+  const request = await f.asked("tea");
+  await decideMemory(f.client, request, "approve", f.sign, f.now());
+  const create = f.client.create;
+  const spy = vi.spyOn(f.client, "create").mockImplementation(async (url, body, type) => {
+    if (url === request.terms.target) throw new Error("full");
+    return create(url, body, type);
+  });
+  await expect(f.runtime.pass()).rejects.toThrow("full");
+  // A stop that lands after the memory is written holds back the message, and the rest.
+  spy.mockImplementation(async (url, body, type) => {
+    const etag = await create(url, body, type);
+    if (url === request.terms.target) {
+      await appendOwnerTurn({ ...f.client, create }, f.id, DEMO_WEBID, "Hello", f.now);
+      await f.stop("Halt");
+    }
+    return etag;
+  });
+  await f.runtime.pass();
+  spy.mockRestore();
+  expect((await f.talk()).at(-1)).toBe("owner: Hello");
+  expect(await f.asked("tea")).toBeDefined();
+  await f.stop("Resume");
+  await f.runtime.pass();
+  expect(await f.asked("tea")).toBeUndefined();
+  await f.pod.fetch(f.client.paths.agentIntroduction, { method: "DELETE" });
+  await appendOwnerTurn(f.client, f.id, DEMO_WEBID, "/remember I like cake", f.now);
+  await expect(f.runtime.pass()).rejects.toThrow("no identity");
+});
+
+it("asks once when an answer to a memory was interrupted, even after it was decided", async () => {
+  const f = await fixture();
+  const create = f.client.create;
+  const interrupted = async () => {
+    const spy = vi.spyOn(f.client, "create").mockImplementation(async (url, body, type) => {
+      if (url.startsWith(f.client.paths.conversations)) throw new Error("closed");
+      return create(url, body, type);
+    });
+    await expect(f.runtime.pass()).rejects.toThrow("closed");
+    spy.mockRestore();
+  };
+  await appendOwnerTurn(f.client, f.id, DEMO_WEBID, "/remember I like tea", f.now);
+  await interrupted();
+  await interrupted();
+  const request = await f.asked("tea");
+  await f.client.create(request.terms.target, request.terms.trig, "application/trig");
+  await f.client.remove(request.id, request.etag as string);
+  await f.runtime.pass();
+  expect(await f.asked("tea")).toBeUndefined();
+  expect((await f.talk()).at(-1)).toBe("agent: I will remember that once you approve it.");
 });
 
 it("honours a refusal, and records that it saw it", async () => {
@@ -231,10 +332,13 @@ it("honours a refusal, and records that it saw it", async () => {
   await fresh.pass();
   expect(await chained(f)).toHaveLength(14);
   await f.say("/remember I like tea");
-  const memory = (await f.proposals()).find((p) => p.renderedPreview.includes("like tea"));
-  await f.decide(memory as ActionProposal, "deny");
+  // A refused memory is deleted with the refusal. One that is left behind goes on the next pass.
+  const remove = vi.spyOn(f.client, "remove").mockRejectedValueOnce(new Error("offline"));
+  await decideMemory(f.client, await f.asked("tea"), "deny", f.sign, f.now());
+  expect(remove).toHaveBeenCalledOnce();
   await f.runtime.pass();
-  expect((await f.talk()).at(-1)).toBe("agent: Okay, I won't remember that.");
+  expect(await f.asked("tea")).toBeUndefined();
+  expect(await f.kept()).toHaveLength(1);
 });
 
 it("sends nothing on an approval of other terms, an unknown key or an expired request", async () => {
@@ -317,8 +421,11 @@ it("does nothing without readable permissions", async () => {
     method: "DELETE",
     headers: { "if-match": etag as string },
   });
+  // It may still ask to remember something, but uses nothing that it remembers.
   await f.say("/remember I like tea");
-  expect((await f.talk()).at(-1)).toContain("Your permissions don't let me do that.");
+  expect((await f.talk()).at(-1)).toContain("once you approve it");
+  await f.say("What do you remember?");
+  expect((await f.talk()).at(-1)).toContain("Nothing yet.");
   await f.say("Reply to Dana");
   expect((await f.talk()).at(-1)).toContain("I can't write to Dana Finch");
 });
@@ -462,7 +569,7 @@ it("loses a race for the send quietly, and passes other failures on", async () =
   await expect(f.runtime.pass()).rejects.toThrow("offline");
   spy.mockRestore();
   spy = fail(f.client.paths.proposals, new Error("full"));
-  await appendOwnerTurn({ ...f.client, create }, f.id, DEMO_WEBID, "/remember I like tea", f.now);
+  await appendOwnerTurn({ ...f.client, create }, f.id, DEMO_WEBID, "Tell Bob I am late", f.now);
   await expect(f.runtime.pass()).rejects.toThrow("full");
 });
 
@@ -601,11 +708,11 @@ it("acts without asking only where the permissions say so, and only on intact wo
   const f = await fixture();
   policy.decision = "permit";
   const seeded = await f.proposals();
-  const tampered = seeded.find((row) => row.id.includes("remember-preference")) as ActionProposal;
+  const tampered = seeded.find((row) => row.id.includes("send-reply")) as ActionProposal;
   const { etag } = await f.client.read(tampered.id, "action-proposal");
   await f.client.replace(
     tampered.id,
-    await recordToTurtle({ ...tampered, renderedPreview: "Remember: something else." }),
+    await recordToTurtle({ ...tampered, renderedPreview: "Something else." }),
     etag as string,
   );
   await f.say("Reply to Dana");

@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import { fromRdf, type PodRecord, type RecordType, recordFromTurtle } from "@jeswr/agent-model";
 import { parseRdf } from "@jeswr/fetch-rdf";
@@ -10,7 +10,7 @@ import { Store } from "n3";
 import { containerExists } from "../../../lib/existing-container";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { agentPaths } from "./paths";
-import { readRdfDocument, STATUS_LIST_TYPES } from "./rdf";
+import { readRdfDocument, readStoredBytes, STATUS_LIST_TYPES } from "./rdf";
 import type { Verification } from "./verify";
 
 export interface Loaded<T> {
@@ -80,6 +80,15 @@ export function createAgentClient(options: {
     workspace,
     paths: agentPaths(workspace),
     graph,
+    /** The stored bytes, untouched, for a signature that covers them. */
+    async stored(url: string, contentType: string) {
+      const response = await scoped(check(url), {
+        headers: { accept: contentType },
+        cache: "no-store",
+      });
+      if (!response.ok) throw new AgentReadError(response.status);
+      return readStoredBytes(response, contentType);
+    },
     /** A status list as stored (TriG, Turtle or JSON-LD), negotiated as the status resolver does. */
     statusDocument: (url: string) => document(url, STATUS_LIST_ACCEPT, STATUS_LIST_TYPES),
     async list(container: string) {
@@ -126,6 +135,17 @@ export function createAgentClient(options: {
     replace: (url: string, body: string, etag: string, contentType = "text/turtle") => {
       if (!etag.trim()) throw new Error("A validator is required to replace a record");
       return write(url, body, contentType, { "if-match": etag });
+    },
+    /** Delete exactly the version that was read. One that is already gone counts as deleted. */
+    async remove(url: string, etag: string) {
+      if (!etag.trim()) throw new Error("A validator is required to delete a record");
+      const response = await scoped(check(url), {
+        method: "DELETE",
+        headers: { "if-match": etag },
+      });
+      if (response.status === 412) throw new ConflictError();
+      if (!response.ok && response.status !== 404 && response.status !== 410)
+        throw new Error(`Couldn't delete the record (${response.status})`);
     },
   };
 }

@@ -252,3 +252,12 @@ export function useAgentQuery<T>(
   }, [client, session, local, key, reload, attempt, debounceMs]);
   return state.key === key && state.client === client ? state.query : { status: "loading", reload };
 }
+
+/** Keep what is on screen while a query for the same thing is read again. */
+export function useSteady<T>(query: Query<T>, key: string): Query<T> {
+  const last = useRef<{ key: string; data: T }>(undefined);
+  if (query.status === "ready") last.current = { key, data: query.data };
+  return query.status !== "ready" && last.current?.key === key
+    ? { status: "ready", data: last.current.data, reload: query.reload }
+    : query;
+}

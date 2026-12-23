@@ -1,6 +1,19 @@
 // AUTHORED-BY Claude Opus 5.5
-import type { AgentMemory, RememberClaim, RememberProposal } from "@jeswr/agent-memory";
+// AUTHORED-BY Claude Opus 5.6
+import type { AgentMemory, RememberProposal } from "@jeswr/agent-memory";
+import {
+  checkRememberFact,
+  MAX_REMEMBER_FACT_LENGTH,
+  rememberClaim,
+} from "@jeswr/agent-memory/contract";
 import { isIri } from "@jeswr/agent-reference";
+
+export {
+  checkRememberFact,
+  MAX_REMEMBER_FACT_LENGTH,
+  type RememberFactRefusal,
+  rememberClaim,
+} from "@jeswr/agent-memory/contract";
 
 /**
  * One owner conversation turn as the host read it from the pod. `author` must be the
@@ -40,48 +53,6 @@ export interface RememberCommand {
 
 const COMMAND = /^\/remember(?=\s|$)/;
 const FACT = /^\/remember\s+(.+)$/s;
-/** `@jeswr/pkg-memory` caps an origin quote, which is the whole fact, at 300 code points. */
-export const MAX_REMEMBER_FACT_LENGTH = 300;
-// Control characters other than tab and line breaks, and bidirectional overrides/isolates.
-function refused(fact: string): boolean {
-  for (const char of fact) {
-    const code = char.codePointAt(0) as number;
-    if (code === 0x09 || code === 0x0a || code === 0x0d) continue;
-    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return true;
-    if ((code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)) return true;
-  }
-  return false;
-}
-// At least one character that is not whitespace, a separator, a control or a format character.
-const VISIBLE = /[^\p{White_Space}\p{Z}\p{Cc}\p{Cf}]/u;
-
-/** Why a `/remember` fact is refused before anything is staged. */
-export type RememberFactRefusal = "empty" | "control" | "too-long";
-
-/**
- * Check the trimmed text after `/remember`: `undefined` when it may be staged, otherwise why
- * not (nothing visible, control or bidirectional-override characters, over
- * MAX_REMEMBER_FACT_LENGTH code points). Every owner `/remember` path uses this check.
- */
-export function checkRememberFact(fact: string): RememberFactRefusal | undefined {
-  if (!VISIBLE.test(fact)) return "empty";
-  if (refused(fact)) return "control";
-  if ([...fact].length > MAX_REMEMBER_FACT_LENGTH) return "too-long";
-  return undefined;
-}
-
-/**
- * The claim an owner's `/remember <fact>` turn at `source` stages: a self-reported
- * preference with property id `note`. Call only with a fact `checkRememberFact` accepted.
- */
-export function rememberClaim(source: string, fact: string): RememberClaim {
-  return {
-    fact: { template: "preference", value: { propertyID: "note", value: fact } },
-    categories: ["pd:Preference"],
-    origin: { kind: "owner-conversation", source, quote: fact },
-  };
-}
-
 /**
  * A remember proposal was written to `memory/pending/` but the host's approval queue
  * rejected it. `pending` names the staged resource, which no queue record points at: the

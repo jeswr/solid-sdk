@@ -2554,6 +2554,9 @@ importers:
       '@jeswr/agent-mandate':
         specifier: workspace:*
         version: link:../../packages/agent-mandate
+      '@jeswr/agent-memory':
+        specifier: workspace:*
+        version: link:../../packages/agent-memory
       '@jeswr/agent-model':
         specifier: workspace:*
         version: link:../../packages/agent-model
@@ -3168,12 +3171,18 @@ importers:
       '@jeswr/agent-mandate':
         specifier: workspace:*
         version: link:../agent-mandate
+      '@jeswr/agent-model':
+        specifier: workspace:*
+        version: link:../agent-model
       '@jeswr/pkg-memory':
         specifier: workspace:*
         version: link:../pkg-memory
       '@jeswr/rdf-engine':
         specifier: workspace:*
         version: link:../rdf-engine
+      '@jeswr/solid-vc':
+        specifier: workspace:*
+        version: link:../solid-vc
       '@jeswr/storage-client':
         specifier: workspace:*
         version: link:../storage-client

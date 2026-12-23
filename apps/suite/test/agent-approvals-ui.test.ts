@@ -126,18 +126,6 @@ it("renders the agent-prepared plain email preview, styles only the footer and c
   expect(view.host.textContent).toContain("Couldn't copy it. Select the text");
 });
 
-it("shows the canonical remember kind with a brain icon", async () => {
-  const f = await fixture();
-  const view = await mount(f.tree(h(ApprovalsScreen, { id: "remember-preference" })));
-  await until(() => Boolean(prepared(view.host)));
-  expect(view.host.querySelector(".lucide-brain")).not.toBeNull();
-  expect(view.host.querySelector("h2")?.textContent).toBe(
-    "Remember that you prefer afternoon meetings",
-  );
-  // The heading is this app's wording, so what would be saved is always shown as written.
-  expect(prepared(view.host)?.textContent).toBe("Remember: I prefer afternoon meetings.");
-});
-
 it("shows approved waiting immediately, then rolls back if the signed approval cannot be saved", async () => {
   const f = await fixture();
   const saving = deferred<void>();

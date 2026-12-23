@@ -16,7 +16,7 @@ import { AGENT, metadataNode, PROV, RDF } from "../src/apps/agent/lib/paths";
 import type { PendingApproval } from "../src/apps/agent/lib/queue";
 import { loadedRecords } from "../src/apps/agent/lib/readers";
 import { demoApprovalKey } from "../src/apps/agent/lib/seed";
-import { useApprovalQueue } from "../src/apps/agent/lib/use-queue";
+import { useApprovalWork } from "../src/apps/agent/lib/use-queue";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -215,7 +215,7 @@ it.each([
   );
   let query: Query<Row<PendingApproval>[]> | undefined;
   function Probe() {
-    query = useApprovalQueue();
+    query = useApprovalWork().queue;
     return null;
   }
   const view = await mount(f.tree(h(Probe)));
@@ -617,7 +617,7 @@ it("recomputes proposal and approval expiry and the sidebar waiting count withou
   });
   let rows: PendingApproval[] = [];
   function Probe() {
-    const query = useApprovalQueue();
+    const query = useApprovalWork().queue;
     rows = query.status === "ready" ? loadedRecords(query.data) : [];
     return h("div", null, h(AgentSidebar), h(ChatScreen, { id: "welcome" }));
   }
@@ -785,7 +785,7 @@ it.each([
   let complete = true;
   function Probe() {
     const status = useDaemonStatus();
-    const queue = useApprovalQueue();
+    const queue = useApprovalWork().queue;
     if (queue.status === "ready") {
       rows = loadedRecords(queue.data);
       complete = isComplete(queue.data);

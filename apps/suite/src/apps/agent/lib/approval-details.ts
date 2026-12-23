@@ -148,6 +148,14 @@ function toSecondPerson(text: string): string {
     match === "i" ? match : (words[match.toLowerCase()] as string),
   );
 }
+/** What remembering a fact means, said back to the owner. Words that don't read so are quoted. */
+export function rememberSentence(text: string): ProposalSentence {
+  const fact = text.trim().replace(/\.$/, "");
+  const personal = /^(?:I|My|I'm)\b/.test(fact) && !/["“\n]/.test(fact) && fact.length <= 120;
+  return personal
+    ? { title: `Remember that ${toSecondPerson(fact)}`, detail: "" }
+    : { title: "Remember something about you", detail: shorten(fact) };
+}
 export interface ProposalSentence {
   /** What will happen, as an instruction: "Send an email to Dana Finch". */
   title: string;
@@ -188,15 +196,10 @@ export function proposalSentence(
         detail: join(shorten(preview.subject ?? summary ?? ""), `From ${sender}`, cost),
       };
     case "remember": {
-      const fact = proposal.renderedPreview
-        .replace(/^Remember:\s*/i, "")
-        .trim()
-        .replace(/\.$/, "");
-      const personal = /^(?:I|My|I'm)\b/.test(fact) && !/["“\n]/.test(fact) && fact.length <= 120;
-      return {
-        title: personal ? `Remember that ${toSecondPerson(fact)}` : "Remember something about you",
-        detail: join(personal ? "Saved to your agent's memory" : shorten(fact), cost),
-      };
+      const { title, detail } = rememberSentence(
+        proposal.renderedPreview.replace(/^Remember:\s*/i, ""),
+      );
+      return { title, detail: join(detail || "Saved to your agent's memory", cost) };
     }
     case "book":
       return {

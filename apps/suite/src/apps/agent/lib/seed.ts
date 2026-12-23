@@ -3,6 +3,12 @@
 // AUTHORED-BY Claude Opus 5.6
 import { issueApproval } from "@jeswr/agent-mandate/approval";
 import { issueControlStatement } from "@jeswr/agent-mandate/control";
+import {
+  approvalEvidenceUrl,
+  memoryApprovalExpiry,
+  prepareOwnerMemory,
+  writeMemoryEvidence,
+} from "@jeswr/agent-memory/contract";
 import { digestOf, type PodRecord, recordToTurtle } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { serialize } from "@jeswr/rdf-serialize";
@@ -173,7 +179,7 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
       ],
     });
   const bob = personNamed("Bob") as DemoPerson;
-  const Preference = "I prefer afternoon meetings.";
+  const Preference = "I prefer afternoon meetings";
   const conversations = [
     {
       slug: "welcome",
@@ -200,7 +206,6 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
         [
           "agent",
           "I will remember that once you approve it. Then I can use it when I plan your days.",
-          "remember-preference",
         ],
       ],
     },
@@ -235,7 +240,7 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
       validUntil: number;
       summary: string;
       preview: string;
-      recipient?: DemoPerson;
+      recipient: DemoPerson;
       prohibited?: boolean;
       state?: "proposed" | "sent";
     },
@@ -244,11 +249,11 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
       ...exampleRecords["action-proposal"].intent,
       conversation: id(`conversations/${options.conversation}/`),
       binding: "gmail",
-      action: `${AGENT}${options.recipient ? "SendMessage" : "Remember"}`,
-      recipientHash: options.recipient?.hash ?? demoAccountHash("gmail"),
+      action: `${AGENT}SendMessage`,
+      recipientHash: options.recipient.hash,
       parameters: {
         summary: options.summary,
-        approvalRule: "Ask before sending to another person or saving a preference",
+        approvalRule: "Ask before sending to another person",
         prohibited: options.prohibited === true,
         // Signed with the terms, so an approval covers exactly the words the owner read.
         previewDigest: digestOf(options.preview),
@@ -278,13 +283,6 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
       `Re: ${dana.subject}`,
       letter(dana.from, dana.reply as string),
     ),
-  });
-  proposal("remember-preference", {
-    conversation: "preferences",
-    createdAt: -24 * MINUTE,
-    validUntil: DAY,
-    summary: "Remember that you prefer afternoon meetings",
-    preview: `Remember: ${Preference}`,
   });
   proposal("prohibited-send", {
     conversation: "welcome",
@@ -403,6 +401,43 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
     contentType: "application/trig",
     modified: now,
   });
+  // One thing it has asked to remember, and one that Alice told it before.
+  const remember = (fact: string, source: string, minutesAgo: number) =>
+    prepareOwnerMemory({
+      ownerWebId: OWNER,
+      agentId: id("card#agent"),
+      container: id("memory/"),
+      source,
+      fact,
+      batchId: `demo-${minutesAgo}`,
+      now: new Date(now - minutesAgo * MINUTE),
+    });
+  const asked = await remember(Preference, id("conversations/preferences/0.ttl"), 25);
+  const told = 3 * 24 * 60 + 47;
+  const known = await remember("I travel by train where I can", id("memory/"), told);
+  const evidence = approvalEvidenceUrl(known.target);
+  const memoryFile = (url: string, body: string, contentType: string) =>
+    files.push({ path: url.slice(ROOT.length), body, contentType, modified: now });
+  memoryFile(asked.pending, asked.trig, "application/trig");
+  memoryFile(known.target, known.trig, "application/trig");
+  memoryFile(
+    evidence,
+    writeMemoryEvidence({
+      id: evidence,
+      document: await issueApproval(
+        {
+          id: evidence,
+          approves: known.pending,
+          termsDigest: known.termsDigest,
+          decision: "approve",
+          expires: memoryApprovalExpiry(new Date(now)),
+        },
+        await demoApprovalKey(),
+        new Date(at(-told * MINUTE)),
+      ),
+    }),
+    "application/json",
+  );
   // Signed like the owner's own, so that Activity can check it.
   const resumed = -DAY - HOUR;
   files.push({
