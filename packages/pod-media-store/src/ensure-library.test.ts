@@ -141,6 +141,26 @@ describe.each(["solid", "lws"] as const)("ensureLibrary (%s)", (protocol) => {
     expect(must(await h.store.ensureLibrary())).toMatchObject({ url: one.url, created: false });
   });
 
+  it("asks what a new library would inherit, then asks about the library itself before a put", async () => {
+    const asked: unknown[] = [];
+    // A root anyone may list, which passes on only the owner's access.
+    const h = await harness(protocol, {
+      exposure: async (url, _signal, question) => {
+        asked.push([url, question?.forNewMember ?? false]);
+        return url === ROOT && !question?.forNewMember ? "exposed" : "private";
+      },
+    });
+    expect(must(await h.store.checkExposure())).toBe("private");
+    const status = must(await h.store.ensureLibrary());
+    expect(status).toMatchObject({ created: true, exposure: "private" });
+    must(await h.store.put(putInput()));
+    expect(asked.slice(0, 3)).toEqual([
+      [ROOT, true],
+      [ROOT, true],
+      [status.url, false],
+    ]);
+  });
+
   it("creates nothing when the storage root is exposed, and says so", async () => {
     const log: string[] = [];
     const asked: string[] = [];

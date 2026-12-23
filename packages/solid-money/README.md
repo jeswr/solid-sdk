@@ -67,8 +67,34 @@ including unknown and unprofiled literals; named graphs are rejected for Turtle 
 
 ## Generator gaps and profile scope
 
-`codegen/money.shapes.ttl` documents every omission and narrowing from
-`solid-federation-vocab/sectors/finance/finance.shacl.ttl`. This package preserves the app's
+The model is a release of the Personal money ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/` and
+pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
+class and property comes from the Solid Finance vocabulary,
+the `pod-money` terms, schema.org, SKOS or PROV, and the ontology says only
+which of them this package's files need, and in what form. Rules the sector grades SHOULD or MAY are
+marked `severity` in `codegen/concord.json`.
+
+Compared with `solid-federation-vocab/sectors/finance/finance.shacl.ttl`:
+
+- An account has exactly one `skos:prefLabel`. Its holder (required by the sector), provider and
+  identifier are left out, as Suite data has none.
+- A transaction, transfer, payment or card payment has exactly one `pm:account`. The amount and posting
+  time are checked by the package instead (see below). The counterparty is optional, one link, with no
+  class required because the app never writes one. Payer and payee are left out.
+- An amount uses `schema:currency`; `fin:amount` is left out and `schema:value` is read and written by
+  the package as an exact decimal string.
+- A balance has `pm:ofAccount` where the sector has `core:about`. Its amount and `pm:asOf` are checked
+  by the package.
+- A category is the app's category tree (`skos:prefLabel`, `skos:broader`). The allocated amount,
+  `dcterms:title` and `categoryConcept` are left out.
+- Debit and credit links are advice on a transfer in the sector, with a class check. Here they are
+  optional, without the class check, and allowed on the other three types too.
+- Every field holds one value. Descriptions, categories and provenance are added.
+- Statuses, instruments, holdings, budgets, ledgers and private equity are outside this package.
+
+This package preserves the app's
 wire format; it does not claim full sector conformance or invent absent account holders,
 payers, allocations, instruments or ledger records.
 

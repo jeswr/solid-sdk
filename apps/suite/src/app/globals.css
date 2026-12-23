@@ -244,6 +244,14 @@ ul {
 :where(button:not([data-slot])) {
   border: 1px solid var(--border-strong);
 }
+/* A heading that opens its card reads as a title, not as a control. */
+:where(h1, h2, h3, h4) > :where(button:not([data-slot], [aria-expanded])) {
+  border: 0;
+  background: transparent;
+  padding-inline: 0;
+  min-height: 24px;
+  text-align: start;
+}
 .density-grid-card {
   height: var(--row-h-grid-card);
   margin-top: var(--space-4);

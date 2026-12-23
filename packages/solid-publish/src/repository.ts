@@ -93,13 +93,6 @@ function validator(etag: string | null): string {
     throw new PublicationError("Your pod did not return a safe version. Reload before saving.");
   return etag;
 }
-function writtenVersion(result: WriteResult): string {
-  if (result.etagSource !== "response")
-    throw new PublicationError(
-      "The save could not confirm its own version. Reload before editing again.",
-    );
-  return validator(result.etag);
-}
 const READ_CONCURRENCY = 12;
 /** Bounded, in-order map. After a failure nothing new starts and the earliest failure is thrown. */
 async function mapBounded<T, U>(items: readonly T[], work: (item: T) => Promise<U>): Promise<U[]> {
@@ -182,6 +175,20 @@ export function publishRepository(
         "Your pod could not confirm the site's permissions. Nothing more was published.",
         { cause: result.failed[0]?.error },
       );
+  }
+  /**
+   * The version a write produced. Some servers, Community Solid Server among them, send no ETag
+   * with a write, and one asked for afterwards may already name another writer's text. So read the
+   * document back: a version is this write's own only while it still holds exactly these bytes.
+   */
+  async function writtenVersion(url: string, body: string, result: WriteResult): Promise<string> {
+    if (result.etagSource === "response") return validator(result.etag);
+    const current = await storage.read(url, { accept: "text/turtle" });
+    if ((await current.text()) !== body)
+      throw new PublicationError(
+        "The save could not confirm its own version. Reload before editing again.",
+      );
+    return validator(current.etag);
   }
   async function assertOwnerOnly(url: string) {
     const result = await checkOwnerOnly({ storage, url, ownerWebId: owner });
@@ -276,7 +283,7 @@ export function publishRepository(
       ifMatch: validator(empty.etag),
       contentType: "text/turtle",
     });
-    return { url: made.url, etag: writtenVersion(result) };
+    return { url: made.url, etag: await writtenVersion(made.url, body, result) };
   }
   // The Type Index owns RDF bootstrap. Its new private files are sealed before content;
   // edits verify index/preferences privacy while preserving the public profile's audience.
@@ -451,11 +458,12 @@ export function publishRepository(
   async function writeSite(site: StoredSite, data: SiteData): Promise<StoredSite> {
     siteKey(site);
     const valid = validateSite(data);
-    const saved = await storage.write(site.url, await serializeSite(site.url, valid), {
+    const body = await serializeSite(site.url, valid);
+    const saved = await storage.write(site.url, body, {
       ifMatch: site.etag,
       contentType: "text/turtle",
     });
-    return { url: site.url, etag: writtenVersion(saved), data: valid };
+    return { url: site.url, etag: await writtenVersion(site.url, body, saved), data: valid };
   }
   function saveSite(site: StoredSite, data: SiteData): Promise<StoredSite> {
     return writeSite(site, { ...data, publicUrl: site.data.publicUrl });
@@ -509,11 +517,12 @@ export function publishRepository(
   ): Promise<StoredPage> {
     const valid = validatePage(data);
     await checkSlug(site, valid, page.url);
-    const saved = await storage.write(page.url, await serializePage(page.url, valid), {
+    const body = await serializePage(page.url, valid);
+    const saved = await storage.write(page.url, body, {
       ifMatch: page.etag,
       contentType: "text/turtle",
     });
-    return { url: page.url, etag: writtenVersion(saved), data: valid };
+    return { url: page.url, etag: await writtenVersion(page.url, body, saved), data: valid };
   }
   async function exists(url: string): Promise<boolean> {
     try {
@@ -756,7 +765,10 @@ export async function openPublishRepository(
   if (options?.protocol === "solid") {
     const storage = createSolidBackend({ fetch, root });
     try {
-      await readGrants(root, { fetch, root, model: "wac", kind: "folder" });
+      // Only shows that the pod's WAC rules can be read. Read the root as a resource, not a folder:
+      // a pod root usually grants the public its own listing but not its contents (the Community
+      // Solid Server default), which a folder role cannot describe.
+      await readGrants(root, { fetch, root, model: "wac" });
     } catch (cause) {
       if (isRoleError(cause) && cause.code === "unsupported")
         throw new UnsupportedPublishAccessError();

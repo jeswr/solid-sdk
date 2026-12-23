@@ -9,6 +9,7 @@ import {
   podScopedUrl,
 } from "@jeswr/guarded-fetch";
 import { Container } from "@solid/object";
+import { containerExists } from "@/lib/existing-container";
 import { createConcurrentMapper } from "@/lib/parallel";
 import { type ContainerOwner, privateContainerCheck } from "@/lib/private-container";
 import { createNameComparator, type LibraryAlbum, type LibraryTrack } from "../library";
@@ -94,7 +95,7 @@ export async function provision(
       },
       body: "",
     });
-    if (!response.ok && response.status !== 412)
+    if (!response.ok && !containerExists(response))
       throw new MusicWriteError(response.status, response.headers.get("etag"));
     await requirePrivate(new URL(path, root).href, response.ok);
   }

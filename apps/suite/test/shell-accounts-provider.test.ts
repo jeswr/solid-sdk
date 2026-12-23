@@ -502,6 +502,74 @@ it("removes an account whose backend cannot renew a lost session, instead of ask
   }
 });
 
+it("finishes a sign-out that the page closed on, instead of signing the person back in", async () => {
+  // The account left the screen at once, but its stored grant outlived the page.
+  const slow = { ...backend(one), signOut: vi.fn(() => new Promise<void>(() => {})) };
+  const first = await mount(h(AccountsProvider, { backends: [slow], children: h(Probe) }));
+  await act(async () => {
+    void accounts.signOut("one");
+  });
+  expect(accounts.accounts.map(({ id }) => id)).not.toContain("one");
+  await first.unmount();
+
+  // What the closed page had not cleared yet, beside another account that stays signed in.
+  localStorage.setItem(
+    "suite.accounts.v1",
+    JSON.stringify({ activeId: "one", accounts: [one, two] }),
+  );
+  localStorage.setItem(`events:reply:${one.webId}:party`, "{}");
+  let stored = true;
+  const signOut = vi.fn(async () => {
+    stored = false;
+  });
+  const next: SessionBackend = {
+    ...backend(one),
+    restore: async () => (stored ? one : null),
+    signOut,
+  };
+  const second = await mount(
+    h(AccountsProvider, { backends: [next, backend(two)], children: h(Probe) }),
+  );
+  expect(signOut).toHaveBeenCalledOnce();
+  expect(accounts.accounts.map(({ id }) => id)).toEqual(["two"]);
+  expect(accounts.isSignedInAccount?.("two")).toBe(true);
+  expect(localStorage.getItem(`events:reply:${one.webId}:party`)).toBeNull();
+  expect(accounts.isSignedInAccount?.("one")).toBe(false);
+  await second.unmount();
+
+  // Once finished it is over: a later sign-in is kept across a reload.
+  const third = await mount(h(AccountsProvider, { backends: [backend(one)], children: h(Probe) }));
+  expect(accounts.isSignedInAccount?.("one")).toBe(true);
+  await third.unmount();
+});
+
+it("keeps an account signed out while its sign-out keeps failing, until it signs in again", async () => {
+  const failing = {
+    ...backend(one),
+    discard: vi.fn(),
+    signOut: vi.fn(async () => {
+      throw new Error("Storage is busy");
+    }),
+  };
+  const first = await mount(h(AccountsProvider, { backends: [failing], children: h(Probe) }));
+  await act(async () => {
+    await accounts.signOut("one").catch(() => {});
+  });
+  await first.unmount();
+  const second = await mount(h(AccountsProvider, { backends: [failing], children: h(Probe) }));
+  expect(failing.signOut).toHaveBeenCalledTimes(2);
+  expect(failing.discard).toHaveBeenCalledWith(one);
+  expect(accounts.isSignedInAccount?.("one")).toBe(false);
+  await act(async () => {
+    await accounts.signIn({ webId: one.webId });
+  });
+  await second.unmount();
+  const third = await mount(h(AccountsProvider, { backends: [failing], children: h(Probe) }));
+  expect(failing.signOut).toHaveBeenCalledTimes(2);
+  expect(accounts.isSignedInAccount?.("one")).toBe(true);
+  await third.unmount();
+});
+
 it("drops device-wide legacy preferences when the only account signs out", async () => {
   localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: one.id, accounts: [one] }));
   // Written by an older build and never migrated (Docs and Mail were not opened).

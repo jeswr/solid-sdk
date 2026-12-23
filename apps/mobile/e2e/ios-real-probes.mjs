@@ -78,6 +78,8 @@ async function observeSuite(config, page, sourcesRefused, checkPolicy, chunks) {
     }
     throw new Error("timeout");
   };
+  const greeted = () =>
+    /^Good (morning|afternoon|evening), Mobile$/.test(query(".hm-header h1")?.textContent);
   const navigate = (next) => {
     save();
     location.assign(`${origin + next}/`);
@@ -139,26 +141,18 @@ async function observeSuite(config, page, sourcesRefused, checkPolicy, chunks) {
       return publish();
     }
     if (page === "empty") {
-      await wait(() => path() === "/drive/my" && query("[data-drive-listing]"));
+      await wait(() => path() === "/home" && greeted());
       state.pending = (await pending()).length;
-      state.drive = !query('[aria-label="Shared items"]');
+      state.home = !query('[aria-label="Shared items"]');
       return publish();
     }
-    if (path() === "/" || path() === "/drive/my") {
-      await wait(
-        () =>
-          path() === "/drive/my" &&
-          [...document.querySelectorAll("h1")].some(
-            (h) => h.textContent.trim() === "Sign in to open your Drive",
-          ),
-      );
-      state.entry = path();
-      return navigate("/signin");
-    }
+    // With no account the app opens sign-in by itself.
+    if (path() === "/") await wait(() => path() === "/signin");
     if (path() === "/signin") {
       const input = await wait(() =>
         query('form[aria-label="Sign in with your WebID"] input:not(:disabled)'),
       );
+      state.entry ??= path();
       state.form = true;
       // The same live TLS service must be unreachable under the offline rule and reachable online.
       state.reachable = await fetch(config.clientId, {
@@ -179,11 +173,7 @@ async function observeSuite(config, page, sourcesRefused, checkPolicy, chunks) {
       (await wait(() => button("Continue", input.form))).click();
     }
     if (path() === "/signin" || path() === "/home") {
-      await wait(
-        () =>
-          path() === "/home" &&
-          /^Good (morning|afternoon|evening), Mobile$/.test(query(".hm-header h1")?.textContent),
-      );
+      await wait(() => path() === "/home" && greeted());
       state.signedIn = true;
       return navigate(config.textPath);
     }

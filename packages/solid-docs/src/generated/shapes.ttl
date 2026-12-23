@@ -9,236 +9,236 @@
 @prefix shapes: <https://jeswr.org/ns/pod-docs#shapes/>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 
-shapes:0464bc4f50740cba4edcfb4d6e086238c42505ff70a2896bcc310166e0d58216-Document-currentRevision sh:maxCount 1;
-    sh:name "currentRevision";
-    sh:nodeKind sh:IRI;
-    sh:path _:path_cbafe6c108bda884c5be3e5143951bdd782b7df6d09681852c98bb6ea5bc4590.
-shapes:08dbd5444cf8114c1d6791a637ef779dee11528c66279edf85d8955f021bf7e0-n13 rdf:first <http://schema.org/mentions>;
-    rdf:rest rdf:nil.
-shapes:08e9dcc181366ae4d503e4d21c9e0d4a57d3f3c8bf123c4fee206e31709bb14d-TextQuoteSelectorShape a sh:NodeShape;
-    sh:property shapes:3573c5791dfafc87a9bae484c68090b7c44b678a4d07702b336c254e899e93ea-TextQuoteSelector-prefix, shapes:67571c963e9e58b3cc6972833a145220533b81864ff9ec7dbd2db3586d228b38-TextQuoteSelector-exact, shapes:cade3ca3e2bd312b45beb10abbca99fcc3c7dedfd054487cdad38974f76bed06-TextQuoteSelector-suffix;
-    sh:targetClass oa:TextQuoteSelector.
-shapes:08ee7d1ee9a2bbf087fcdeaabd7b1419a9262e6079798d8e876eda7c280688a3-Annotation-hasSelector sh:maxCount 1;
-    sh:name "selector";
-    sh:nodeKind sh:IRI;
-    sh:path oa:hasSelector.
-shapes:147705157857326b12b4704f46d667a83cdf82208f7a270939583d43c55badf5-EntityShape a sh:NodeShape;
-    sh:property shapes:200ab46e4b190eaf7aae99ed743ee57230f326a11968166599827d27e3c6b7de-Entity-creator, shapes:45506579eb5df6d12f9a969a9223e783e38574ef6808bef01ebdb7967e878e50-Entity-format, shapes:9072ed6f449ee906baca85262e5e4a5b2d1bcb1b668816708ab123602b2ee601-Entity-wasRevisionOf, shapes:981ca79b9e1cc1f7161481e8f28e41fa7e6d80080f27604fce791d4c06f93090-Entity-body, shapes:abbc7d0b674664c89a417e34a5a7f5b827afbc9a9d030784efd4b3223b3f72bc-Entity-snapshot, shapes:b97e7b504816ac56134798e2bdf178d1be1e5a1900f595714715dece8fd8274f-Entity-generatedAtTime, shapes:d0abc8a5307dde4a118d5a68476cb0166d076db021e03c211661b8cfc213f16b-Entity-wasAttributedTo, shapes:da451d74f956ccea500c40095fbdaa78941201c0eb89b669c20218e4d73031e2-Entity-versionKind, shapes:e012d510fefbe30c503ea95201c3fe93f0164ad349262ca11dde9966f9721bea-Entity-created, shapes:fd660a661c8959c247fa476d6cd61a2503f66c08c17b8f828d9604e5bea39d0b-Entity-label;
-    sh:targetClass prov:Entity.
-shapes:152ad9d1c517b6f81eada57eed8cb8f0ce68b117736676154ce9b32923cab411-n18 rdf:first pd:updateLog;
-    rdf:rest shapes:b274b0593ac1087121563e10b5da02eff08432deb07b30c239100974cee888bc-n15.
-shapes:1b77df59a37997248db9e6f3f0de518df55178c597d718ee7f8181bdd6209455-Document-updateLog sh:maxCount 1;
-    sh:name "updateLog";
-    sh:nodeKind sh:IRI;
-    sh:path _:path_cdd93eda978fdd4626e1bbf3ad94304050838d3d32ccba84e68ba6e79ed889a8.
-shapes:1e092966e7a544adc6bff882707975b08e0530875745b16afc1f34dcd268c5af-n1 rdf:first oa:replying;
-    rdf:rest rdf:nil.
-shapes:200ab46e4b190eaf7aae99ed743ee57230f326a11968166599827d27e3c6b7de-Entity-creator sh:maxCount 1;
-    sh:name "creator";
-    sh:nodeKind sh:IRI;
-    sh:path dct:creator.
-shapes:227d6ef9e2887415017c351c0277e8a66a0283f62adaf5abbbfe7598972d3455-AnnotationShape a sh:NodeShape;
-    sh:property shapes:08ee7d1ee9a2bbf087fcdeaabd7b1419a9262e6079798d8e876eda7c280688a3-Annotation-hasSelector, shapes:27d717ae871c3bb9533c2e159b9b8988f619bf01744360a5180538a83f6abef8-Annotation-hasSource, shapes:392ae81fb41b9f68ea55633b262e3b6bfd65bf921d85065b6a30da4988b6a06a-Annotation-resolved, shapes:415f30310e5237a5e08bd303100a4798eb77b538bad25a2392d174a2d4b22326-Annotation-modified, shapes:620241c583fb3e014f2f5d94b8b083b9614aa21d12de341a12e7042589a821a9-Annotation-resolvedBy, shapes:7b049cd971c316554b322f9f1f4e34e75c59633f711222ef4aff1eb93342dc95-Annotation-anchorEnd, shapes:7da8e6be3ca05be31394efda141bc933ed40b737b6927e6505cc5db92167887e-Annotation-anchorStart, shapes:80dc586764a80882fd99382fa161997ef5bdadba8b754ce547ebd2e5c9b03608-Annotation-resolvedAt, shapes:8fd9dd33814db45377508a9f9e678ba449d1f348623d06453398b88c96e1aa6d-Annotation-motivatedBy, shapes:9630e6944e8937b8eb9b511bd7bbd1affa06a0df4209a37dd3d720e55e37ccd5-Annotation-created, shapes:a1770656600fc90de9dcc1674a6afb07d8d4b345ba1c25ece6dc2e1f128cf267-Annotation-wasInvalidatedBy, shapes:c7ecbc16bb9034745328e9a6e253d8ba6d21a1540204e93c02bc121a3d4edc60-Annotation-creator, shapes:c806ad6c8ecdf0ae0b9be69eaa56144400093620e6dbd6148fe5ec29ce1fcf02-Annotation-bodyValue, shapes:ce4a372c3b9e829a97015c350e297a4a21806e49e2e2aeeccffafe7d6df00651-Annotation-invalidatedAtTime, shapes:d3ea952032cf4d847e6d59f17d8bc089feb5ffe03e2f3bb17a31934b74aba15b-Annotation-hasTarget, shapes:da00fcddb20b07aa863ce9bd420fd6cfaffae0704e9bd3e825c90de0d1c36afb-Annotation-mentions;
-    sh:targetClass oa:Annotation.
-shapes:24fe110a5e6e2d733df10580564c5f113542bb447f56ed5f2a99cf159352382b-n16 rdf:first pd:assets;
-    rdf:rest shapes:b223ae76333aa9244484932e671c0e28d2148adb954436546164be5881b5ec04-n3.
-shapes:27d717ae871c3bb9533c2e159b9b8988f619bf01744360a5180538a83f6abef8-Annotation-hasSource sh:maxCount 1;
-    sh:name "source";
-    sh:nodeKind sh:IRI;
-    sh:path oa:hasSource.
-shapes:29013e1dcfaa378adea6fb61986397f4119b47fd25dfe5fdd73df6659069ea3b-n19 rdf:first schema:mentions;
-    rdf:rest shapes:08dbd5444cf8114c1d6791a637ef779dee11528c66279edf85d8955f021bf7e0-n13.
-shapes:3573c5791dfafc87a9bae484c68090b7c44b678a4d07702b336c254e899e93ea-TextQuoteSelector-prefix sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "prefix";
-    sh:path oa:prefix.
-shapes:35dfb9a0b20ecf7ce6812cccd00094326af39a53450f84876fb468c8b8a080b5-n6 rdf:first pd:currentRevision;
-    rdf:rest shapes:4c352db86389c11379752542fb5b19bf89a6531210d7230804990c44184abfc3-n7.
-shapes:392ae81fb41b9f68ea55633b262e3b6bfd65bf921d85065b6a30da4988b6a06a-Annotation-resolved sh:datatype xsd:boolean;
-    sh:maxCount 1;
-    sh:name "resolved";
-    sh:path pd:resolved.
-shapes:3a188a3c14b45070931d6d16361f8b3e2e69f65b6e777d83eb2980e38c2fb0a2-n12 rdf:first "automatic";
-    rdf:rest rdf:nil.
-shapes:415f30310e5237a5e08bd303100a4798eb77b538bad25a2392d174a2d4b22326-Annotation-modified sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "modified";
-    sh:path dct:modified.
-shapes:442d281a9b2966d98fe37b48ce30d8b7ec7b0330993de8620fe406db3180f23b-n0 rdf:first "named";
-    rdf:rest shapes:3a188a3c14b45070931d6d16361f8b3e2e69f65b6e777d83eb2980e38c2fb0a2-n12.
-shapes:45506579eb5df6d12f9a969a9223e783e38574ef6808bef01ebdb7967e878e50-Entity-format sh:datatype xsd:string;
+shapes:0ae9fc04b93271cad68edf00e81ed9995748ec6f7843917842c51a9105bd215b-Entity-format sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "format";
     sh:path pd:format.
-shapes:4c352db86389c11379752542fb5b19bf89a6531210d7230804990c44184abfc3-n7 rdf:first <https://w3id.org/jeswr/pod-docs#currentRevision>;
+shapes:0da3765cbb0e7517461c7d6171739526e1e8552c36a0ae04eb33847d7f7d743c-n1 rdf:first <https://w3id.org/jeswr/pod-docs#updateLog>;
     rdf:rest rdf:nil.
-shapes:540a5780222a3af30ca2cf10415875ee2e9f40af44c982c6780ea23a5c0eaa8a-Document-created sh:datatype xsd:dateTime;
+shapes:1054c777cb4c3859fbaabc99b729d68984992d7f3c2daddfebb1192436e1543e-Document-created sh:datatype xsd:dateTime;
     sh:maxCount 1;
     sh:name "created";
     sh:path dct:created.
-shapes:620241c583fb3e014f2f5d94b8b083b9614aa21d12de341a12e7042589a821a9-Annotation-resolvedBy sh:maxCount 1;
-    sh:name "resolvedBy";
+shapes:135a57ada23d8433d009cfe514606684190de5f9455ca5bd89ce7a6e954db3fe-Document-comments sh:maxCount 1;
+    sh:name "comments";
     sh:nodeKind sh:IRI;
-    sh:path pd:resolvedBy.
-shapes:67571c963e9e58b3cc6972833a145220533b81864ff9ec7dbd2db3586d228b38-TextQuoteSelector-exact sh:datatype xsd:string;
+    sh:path _:path_a3a3dbf4a144dd8ae1a938b6fd7e2e580fabfbeefb17bda993fc5b62545e1514.
+shapes:136eb91a62d3ec6d03640e87c6223d0e951a95c127feee513f9d009785d21f5c-Document-modified sh:datatype xsd:dateTime;
     sh:maxCount 1;
-    sh:minCount 1;
-    sh:minLength 1;
-    sh:name "exact";
-    sh:path oa:exact.
-shapes:721033098c376b9cf8e2bcc0d0fd2c601ca4cb57ade1e1e9a5241ad2b3aad339-Document-wasDerivedFrom sh:maxCount 1;
+    sh:name "modified";
+    sh:path dct:modified.
+shapes:15ac663b4cbe749557236a7852ced8cbe80d3fe27d4f348f447c4d6f208a536b-Entity-versionKind sh:datatype xsd:string;
+    sh:in shapes:9e150146d2593cbb5ebf27aba4403fb1eae404c380e06f2c9ea9d90f4e02f09f-n18;
+    sh:maxCount 1;
+    sh:name "kind";
+    sh:path pd:versionKind.
+shapes:1679d845c31be481ecdb4ca4a50ced6a08e00b9271b511aa84838ec56cdaca17-Document-wasDerivedFrom sh:maxCount 1;
     sh:name "wasDerivedFrom";
     sh:nodeKind sh:IRI;
     sh:path prov:wasDerivedFrom.
-shapes:7b049cd971c316554b322f9f1f4e34e75c59633f711222ef4aff1eb93342dc95-Annotation-anchorEnd sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:minLength 1;
-    sh:name "end";
-    sh:path pd:anchorEnd.
-shapes:7da8e6be3ca05be31394efda141bc933ed40b737b6927e6505cc5db92167887e-Annotation-anchorStart sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:minLength 1;
-    sh:name "start";
-    sh:path pd:anchorStart.
-shapes:80dc586764a80882fd99382fa161997ef5bdadba8b754ce547ebd2e5c9b03608-Annotation-resolvedAt sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "resolvedAt";
-    sh:path pd:resolvedAt.
-shapes:812ec15c0cca5eef1673321172886a35503ff046bb502b4b9d60ddd007b79ce8-Document-creator sh:maxCount 1;
-    sh:name "creator";
+shapes:19e5300bcee8f8c6a7baa93cc130b958ee8b65946f74084b779fc30db21cd124-Document-assets sh:maxCount 1;
+    sh:name "assets";
     sh:nodeKind sh:IRI;
-    sh:path dct:creator.
-shapes:8644de840ddb5764c76f5a44f6ec2cd5479b3bc83a472df5db82881b9405e847-Document-format sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "format";
-    sh:path pd:format.
-shapes:8adae51a7dcf52b8d6b0d968ac376b9abc29e431e42a7e38b288ebc4092b151c-Document-wordCount sh:datatype xsd:integer;
-    sh:maxCount 1;
-    sh:minInclusive 0;
-    sh:name "wordCount";
-    sh:path _:path_69bf52d25aca5545d3f8388b8b6ba4c536e1c0b10e4c0cbf53c79cc2191ac875.
-shapes:8fd9dd33814db45377508a9f9e678ba449d1f348623d06453398b88c96e1aa6d-Annotation-motivatedBy sh:in shapes:bbb8d12591242d78f92a3433d76587193baf380c9f9b5ccaf437bc46fe49a371-n20;
+    sh:path _:path_60d687e032148048c97bb25d49944bb56da2251540d4ebc576dbb62985dada8f.
+shapes:1a3e8d1d89f79e0ea307e77cfff227fa340251cf205d59bbc0641e036061f1ff-Annotation-resolvedBy sh:maxCount 1;
+    sh:name "resolvedBy";
+    sh:nodeKind sh:IRI;
+    sh:path pd:resolvedBy.
+shapes:1a9d67807995a08e42792ba543b68d1077bd918389d5e421890a755f661b88d7-Annotation-motivatedBy sh:in shapes:58e9107b53a2d84486da3cd0368eccc52216aff9943e2cc311364984e60eae3a-n17;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "motivation";
     sh:nodeKind sh:IRI;
     sh:path oa:motivatedBy.
-shapes:9072ed6f449ee906baca85262e5e4a5b2d1bcb1b668816708ab123602b2ee601-Entity-wasRevisionOf sh:maxCount 1;
-    sh:name "wasRevisionOf";
+shapes:1cf704f175a52ec5531e02e28c90868bfb3ca86d991e8bb79ca1088f3e3419d3-n13 rdf:first pd:comments;
+    rdf:rest shapes:46ead485e9a62470967daa85d22941258f0725290295afcabc9d0ac716c611b3-n14.
+shapes:1f407e7cae198278d834f29cc4e29f17ebe1bf8a73badbbf0f270f30a878d5d5-Entity-creator sh:maxCount 1;
+    sh:name "creator";
     sh:nodeKind sh:IRI;
-    sh:path prov:wasRevisionOf.
-shapes:9630e6944e8937b8eb9b511bd7bbd1affa06a0df4209a37dd3d720e55e37ccd5-Annotation-created sh:datatype xsd:dateTime;
+    sh:path dct:creator.
+shapes:1f9af70127f3fb06a1b4ecf768b268be152ac728ab60f5da4614679838251c8e-n9 rdf:first pd:assets;
+    rdf:rest shapes:83049e97022121b0213c7ade3b678d605339111d9862c2ddc786b596b9d8f9b8-n0.
+shapes:1fe6df1c460cbc74b27b5f9cdde6cdc6470ed61549d4c2adea2f7ce49f67ca49-Annotation-mentions sh:name "mentions";
+    sh:nodeKind sh:IRI;
+    sh:path _:path_fb8b21bb3d130d6071338e20e5058b44d2b0058bb9a3309bcee9705e812b8e58;
+    sh:pattern "^https?://".
+shapes:22586e35f15b5c58849d9a5bcda3f769949cc5010504be598b60e5415d62b27d-Annotation-hasTarget sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "target";
+    sh:nodeKind sh:IRI;
+    sh:path oa:hasTarget.
+shapes:2f3e4e6e493b59b2ab7ff3051130300e5126295341fa032b22733de8ecebf77d-Entity-snapshot sh:maxCount 1;
+    sh:name "snapshot";
+    sh:nodeKind sh:IRI;
+    sh:path pd:snapshot.
+shapes:305062c18b515d9c5d4a403a42f845b88da21e6be6e27c59d85be1d1edcb438c-Annotation-created sh:datatype xsd:dateTime;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "created";
     sh:path dct:created.
-shapes:981ca79b9e1cc1f7161481e8f28e41fa7e6d80080f27604fce791d4c06f93090-Entity-body sh:datatype xsd:string;
+shapes:3cd45e5e26168e4adc35b22539d93913e9792eb5a1cb2c599bf4660ed9984f1f-TextQuoteSelector-exact sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:minLength 1;
+    sh:name "exact";
+    sh:path oa:exact.
+shapes:46c6ac92d7e2fbc330fee4e343966e4a0e6d967d8996efbb27cf819080bd79b2-TextQuoteSelector-prefix sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "prefix";
+    sh:path oa:prefix.
+shapes:46d6bad8df9d671f6a463515e3c3aa3d37336b039325b0164084dc097f29e8d7-Annotation-resolvedAt sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "resolvedAt";
+    sh:path pd:resolvedAt.
+shapes:46ead485e9a62470967daa85d22941258f0725290295afcabc9d0ac716c611b3-n14 rdf:first <https://w3id.org/jeswr/pod-docs#comments>;
+    rdf:rest rdf:nil.
+shapes:4ccd4e68d149dfbc00cb1f5f97d6c0ca8a8fc4e8041245228f64ce580f0ffcc2-n2 rdf:first oa:replying;
+    rdf:rest rdf:nil.
+shapes:57777ebd9219126f1a4b666b6e50712245f21e0f19ee205f3f68e05cd3abc399-Document-title sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "title";
+    sh:path dct:title.
+shapes:58e9107b53a2d84486da3cd0368eccc52216aff9943e2cc311364984e60eae3a-n17 rdf:first oa:commenting;
+    rdf:rest shapes:4ccd4e68d149dfbc00cb1f5f97d6c0ca8a8fc4e8041245228f64ce580f0ffcc2-n2.
+shapes:5d010ff7ab4de295d87254d439bbb3e56dbb475fa7489dad25925322d539cf4b-n8 rdf:first schema:wordCount;
+    rdf:rest shapes:bbb4ba587d511e6f14f1e902d373118aa724c85d2991e2b2c4b18409875c3322-n16.
+shapes:603d0028a1c6b9e3faa974b6d662d7af35719b4a7191a1996ddb0ae09beee638-n6 rdf:first pd:currentRevision;
+    rdf:rest shapes:80c76bfc75c7aeab7a355fa8ccba57da57f129eeb39d957c13cd2adb64b49efa-n4.
+shapes:6683a67647afbb2bdcbf9aeadca5bc4c6abc2c92bd3fadebfe95e1286fb6a73b-Document-wordCount sh:datatype xsd:integer;
+    sh:maxCount 1;
+    sh:minInclusive 0;
+    sh:name "wordCount";
+    sh:path _:path_e7d5499bc843c76800188f7c72bf6451393c4c03833372a0f8b2780545259dab.
+shapes:6ec55684a08f3eacc3b963110ff460f5771af9150fcd465871907e40edfeefe6-Entity-body sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "body";
     sh:path pd:body.
-shapes:a1770656600fc90de9dcc1674a6afb07d8d4b345ba1c25ece6dc2e1f128cf267-Annotation-wasInvalidatedBy sh:maxCount 1;
+shapes:7713980ec3fbd92920e86369aa544f3640a077484e51734ca9b70ca4e2c00be0-Annotation-wasInvalidatedBy sh:maxCount 1;
     sh:name "invalidatedBy";
     sh:nodeKind sh:IRI;
     sh:path prov:wasInvalidatedBy.
-shapes:abbc7d0b674664c89a417e34a5a7f5b827afbc9a9d030784efd4b3223b3f72bc-Entity-snapshot sh:maxCount 1;
-    sh:name "snapshot";
-    sh:nodeKind sh:IRI;
-    sh:path pd:snapshot.
-shapes:acae9bf31057c18f7b6cdc6cf0179aefe82a4bfd4c95b7698a602b13a8103454-Document-assets sh:maxCount 1;
-    sh:name "assets";
-    sh:nodeKind sh:IRI;
-    sh:path _:path_7b32a4557e90d321d68f3e9bdf6e44da0be3b980a78adb67639d48f14273ce56.
-shapes:adab47e2605be749bc12aa5af724b837f0868a2496fbed1c5f9c1b3d6cc9e7f0-n14 rdf:first schema:wordCount;
-    rdf:rest shapes:bcfa02b9dff019c118af1b9809deb505a4244c0afac54276be66709043b902e2-n4.
-shapes:b223ae76333aa9244484932e671c0e28d2148adb954436546164be5881b5ec04-n3 rdf:first <https://w3id.org/jeswr/pod-docs#assets>;
-    rdf:rest rdf:nil.
-shapes:b274b0593ac1087121563e10b5da02eff08432deb07b30c239100974cee888bc-n15 rdf:first <https://w3id.org/jeswr/pod-docs#updateLog>;
-    rdf:rest rdf:nil.
-shapes:b2fa73eefb64cb4381aac1d60939d644e38eab3c760d38ac66e11c98ee6a664a-Document-comments sh:maxCount 1;
-    sh:name "comments";
-    sh:nodeKind sh:IRI;
-    sh:path _:path_13f2476bda2fd6d144a4aecf097e0c4bfc8ed16d9664fe45a7ad69e8fe7feae2.
-shapes:b97e7b504816ac56134798e2bdf178d1be1e5a1900f595714715dece8fd8274f-Entity-generatedAtTime sh:datatype xsd:dateTime;
+shapes:772d4e4f6f4201ca4fc961093be12016df9388258d419b116333812e8c8d0714-Document-identifier sh:datatype xsd:string;
     sh:maxCount 1;
-    sh:name "generatedAt";
-    sh:path prov:generatedAtTime.
-shapes:bbb8d12591242d78f92a3433d76587193baf380c9f9b5ccaf437bc46fe49a371-n20 rdf:first oa:commenting;
-    rdf:rest shapes:1e092966e7a544adc6bff882707975b08e0530875745b16afc1f34dcd268c5af-n1.
-shapes:bcfa02b9dff019c118af1b9809deb505a4244c0afac54276be66709043b902e2-n4 rdf:first <http://schema.org/wordCount>;
+    sh:name "instanceId";
+    sh:path dct:identifier.
+shapes:7f258d9439abfaec8cdf076be87c6744ef974b28b342e1f6246231d660a95178-n5 rdf:first pd:updateLog;
+    rdf:rest shapes:0da3765cbb0e7517461c7d6171739526e1e8552c36a0ae04eb33847d7f7d743c-n1.
+shapes:80c76bfc75c7aeab7a355fa8ccba57da57f129eeb39d957c13cd2adb64b49efa-n4 rdf:first <https://w3id.org/jeswr/pod-docs#currentRevision>;
     rdf:rest rdf:nil.
-shapes:be7094ab9afc455ab751b4ebdd00a9b5c89a019e6cb86df7b4fc1d1f45eedc62-Document-body sh:datatype xsd:string;
+shapes:83049e97022121b0213c7ade3b678d605339111d9862c2ddc786b596b9d8f9b8-n0 rdf:first <https://w3id.org/jeswr/pod-docs#assets>;
+    rdf:rest rdf:nil.
+shapes:831dcd7bcddb71dd662d765df65bf25f0a96f3fe64ea5a672329b7e6f6adbe9e-Document-body sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "body";
     sh:path pd:body.
-shapes:c7ecbc16bb9034745328e9a6e253d8ba6d21a1540204e93c02bc121a3d4edc60-Annotation-creator sh:maxCount 1;
+shapes:833f764eb62fd72923912c29b10dc96530adbf9601d43d3edf8ee2a3e92f1047-Annotation-anchorEnd sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:minLength 1;
+    sh:name "end";
+    sh:path pd:anchorEnd.
+shapes:88dbc80ea2752d832d92d5231d8a5949b0de7421cdbe1ed58511a60d325b0312-Entity-wasAttributedTo sh:maxCount 1;
+    sh:name "attributedTo";
+    sh:nodeKind sh:IRI;
+    sh:path prov:wasAttributedTo.
+shapes:9016fa69794b612854cceb8b9df941b7ebe0667c1d9482caade7c11e4867a19b-Annotation-hasSelector sh:maxCount 1;
+    sh:name "selector";
+    sh:nodeKind sh:IRI;
+    sh:path oa:hasSelector.
+shapes:96f562985796156efa61fd3bfdc98417ab6ff17cd0b8c9da9c1f9e5898c286e4-Entity-generatedAtTime sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "generatedAt";
+    sh:path prov:generatedAtTime.
+shapes:98159e78da7b8c6d067a6c0dafc64fa43556a19279964b47ee30ac812f6ca553-Annotation-resolved sh:datatype xsd:boolean;
+    sh:maxCount 1;
+    sh:name "resolved";
+    sh:path pd:resolved.
+shapes:9c59f0d37a18d0d0c9e9af2f7a79c1ba41a3c7f1a3e7956c8ecfcca49b3d0483-n3 rdf:first "automatic";
+    rdf:rest rdf:nil.
+shapes:9e150146d2593cbb5ebf27aba4403fb1eae404c380e06f2c9ea9d90f4e02f09f-n18 rdf:first "named";
+    rdf:rest shapes:9c59f0d37a18d0d0c9e9af2f7a79c1ba41a3c7f1a3e7956c8ecfcca49b3d0483-n3.
+shapes:9fe681ba1825cb1378f6b6b80320fb260ca1e296850fdb23e3a592c9ffb8e0fc-Annotation-anchorStart sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:minLength 1;
+    sh:name "start";
+    sh:path pd:anchorStart.
+shapes:a1ed3800c01d655d993fc519166e6865b2ccf33096ce6a1beb067fa9c4d04afd-Document-updateLog sh:maxCount 1;
+    sh:name "updateLog";
+    sh:nodeKind sh:IRI;
+    sh:path _:path_3c3c332f2d6066733c4983f9ac56cd03bb7aaf29bdb27a769a1b0363c2d6d29a.
+shapes:a20b0cd90689ccb61754a6c4cac030bb6c21306d7d183c1a4450a2c02d45d6c6-Document-currentRevision sh:maxCount 1;
+    sh:name "currentRevision";
+    sh:nodeKind sh:IRI;
+    sh:path _:path_612b0215bf3148fa3c05c2d7d83f0a51fe30bd30c969d631e6cdb316762656c8.
+shapes:a9292a135802c67c0db73bd5a800c9c3d97ff2e9833cfdab6d0bf9610e6bd7af-Document-creator sh:maxCount 1;
+    sh:name "creator";
+    sh:nodeKind sh:IRI;
+    sh:path dct:creator.
+shapes:ae2fe56c9826aed39e80c7229c9d9bbf32867f9d1f943bcceab07d8760869a34-TextQuoteSelector-suffix sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "suffix";
+    sh:path oa:suffix.
+shapes:b26d3d478c148bf69ec18f6c3675a8372128c9426965825e26f589e4b54df774-Entity-created sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "created";
+    sh:path dct:created.
+shapes:b6da0bef49b9dd3f56938af3892b6aed8ab2ffd491266dedc44800ae81f81e40-Annotation-hasSource sh:maxCount 1;
+    sh:name "source";
+    sh:nodeKind sh:IRI;
+    sh:path oa:hasSource.
+shapes:bbb4ba587d511e6f14f1e902d373118aa724c85d2991e2b2c4b18409875c3322-n16 rdf:first <http://schema.org/wordCount>;
+    rdf:rest rdf:nil.
+shapes:c14f81acd81a81bdff4da5864af68481a26c3b24df5b05f076c572c01cd60577-Annotation-invalidatedAtTime sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "invalidatedAt";
+    sh:path prov:invalidatedAtTime.
+shapes:d395c3fb2a86377c0c0fb759208585426d033fb9197e8df927d51631a1a2c666-Annotation-creator sh:maxCount 1;
     sh:minCount 1;
     sh:name "creator";
     sh:nodeKind sh:IRI;
     sh:path dct:creator.
-shapes:c806ad6c8ecdf0ae0b9be69eaa56144400093620e6dbd6148fe5ec29ce1fcf02-Annotation-bodyValue sh:datatype xsd:string;
+shapes:d7ba68164662fbcb1f4f6b8c438cf4a5c59563f6c26d9b74757c28ef02183a0d-Document-format sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "format";
+    sh:path pd:format.
+shapes:d948484ebad65c4c7d0e70a7bf6d37e9e64afc825ebc91b8608d96216651c98f-n12 rdf:first schema:mentions;
+    rdf:rest shapes:ea8b0d1b6aaea7d2eda8cd5119dc81a5c297656ae5c81e178338d81da1163ff1-n19.
+shapes:dc41309eb4bea3714f34fe8ca1f1e1bacff342447ba2c49b36a83dcb0149f849-Annotation-modified sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "modified";
+    sh:path dct:modified.
+shapes:e5e7e8f6da0bbff48ca564b5696ab4be7b5ba5d0052f5cd1fae8daee715b5758-Entity-wasRevisionOf sh:maxCount 1;
+    sh:name "wasRevisionOf";
+    sh:nodeKind sh:IRI;
+    sh:path prov:wasRevisionOf.
+shapes:ea8b0d1b6aaea7d2eda8cd5119dc81a5c297656ae5c81e178338d81da1163ff1-n19 rdf:first <http://schema.org/mentions>;
+    rdf:rest rdf:nil.
+shapes:f822e80e8cc18ad2ac5dc81f6459f9d821222da52dfed3c6dd51bd00750d10d7-Annotation-bodyValue sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "text";
     sh:path oa:bodyValue;
     sh:pattern "\\S".
-shapes:cade3ca3e2bd312b45beb10abbca99fcc3c7dedfd054487cdad38974f76bed06-TextQuoteSelector-suffix sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "suffix";
-    sh:path oa:suffix.
-shapes:cb154206e8fe71ad715a864c27affbdc7a0694119a69b890b690c659c4fca412-DocumentShape a sh:NodeShape;
-    sh:property shapes:0464bc4f50740cba4edcfb4d6e086238c42505ff70a2896bcc310166e0d58216-Document-currentRevision, shapes:1b77df59a37997248db9e6f3f0de518df55178c597d718ee7f8181bdd6209455-Document-updateLog, shapes:540a5780222a3af30ca2cf10415875ee2e9f40af44c982c6780ea23a5c0eaa8a-Document-created, shapes:721033098c376b9cf8e2bcc0d0fd2c601ca4cb57ade1e1e9a5241ad2b3aad339-Document-wasDerivedFrom, shapes:812ec15c0cca5eef1673321172886a35503ff046bb502b4b9d60ddd007b79ce8-Document-creator, shapes:8644de840ddb5764c76f5a44f6ec2cd5479b3bc83a472df5db82881b9405e847-Document-format, shapes:8adae51a7dcf52b8d6b0d968ac376b9abc29e431e42a7e38b288ebc4092b151c-Document-wordCount, shapes:acae9bf31057c18f7b6cdc6cf0179aefe82a4bfd4c95b7698a602b13a8103454-Document-assets, shapes:b2fa73eefb64cb4381aac1d60939d644e38eab3c760d38ac66e11c98ee6a664a-Document-comments, shapes:be7094ab9afc455ab751b4ebdd00a9b5c89a019e6cb86df7b4fc1d1f45eedc62-Document-body, shapes:df931451479a764bf40f5f3174c708f3cbb90e6159a107ed62f6c6000c36ba45-Document-title, shapes:e0afa9b234f1fe17199248e94278b223b6c556bd80489d3f12af1dea97ff8ec5-Document-identifier, shapes:f1c608c2e5033379ac5d3ce4f24cd3e20c6c5df73fccf38953213b00071d44c2-Document-modified;
-    sh:targetClass pd:Document, <https://w3id.org/jeswr/pod-docs#Document>.
-shapes:ce4a372c3b9e829a97015c350e297a4a21806e49e2e2aeeccffafe7d6df00651-Annotation-invalidatedAtTime sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "invalidatedAt";
-    sh:path prov:invalidatedAtTime.
-shapes:d0abc8a5307dde4a118d5a68476cb0166d076db021e03c211661b8cfc213f16b-Entity-wasAttributedTo sh:maxCount 1;
-    sh:name "attributedTo";
-    sh:nodeKind sh:IRI;
-    sh:path prov:wasAttributedTo.
-shapes:d3ea952032cf4d847e6d59f17d8bc089feb5ffe03e2f3bb17a31934b74aba15b-Annotation-hasTarget sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "target";
-    sh:nodeKind sh:IRI;
-    sh:path oa:hasTarget.
-shapes:da00fcddb20b07aa863ce9bd420fd6cfaffae0704e9bd3e825c90de0d1c36afb-Annotation-mentions sh:name "mentions";
-    sh:nodeKind sh:IRI;
-    sh:path _:path_c103803c0312941e16ca859b5d7968347e26a822d8cbd7106be330c6fe3d9b04;
-    sh:pattern "^https?://".
-shapes:da451d74f956ccea500c40095fbdaa78941201c0eb89b669c20218e4d73031e2-Entity-versionKind sh:datatype xsd:string;
-    sh:in shapes:442d281a9b2966d98fe37b48ce30d8b7ec7b0330993de8620fe406db3180f23b-n0;
-    sh:maxCount 1;
-    sh:name "kind";
-    sh:path pd:versionKind.
-shapes:df7ed2fbb93c3c6af7ef8cc4e27580831962b1ead61a40f9b0debe837a2b527e-n11 rdf:first pd:comments;
-    rdf:rest shapes:f203c12bad45f48004b3344604c5f0105ff0309176bfbb5d97b825fcd8a0bec4-n8.
-shapes:df931451479a764bf40f5f3174c708f3cbb90e6159a107ed62f6c6000c36ba45-Document-title sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "title";
-    sh:path dct:title.
-shapes:e012d510fefbe30c503ea95201c3fe93f0164ad349262ca11dde9966f9721bea-Entity-created sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "created";
-    sh:path dct:created.
-shapes:e0afa9b234f1fe17199248e94278b223b6c556bd80489d3f12af1dea97ff8ec5-Document-identifier sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:name "instanceId";
-    sh:path dct:identifier.
-shapes:f1c608c2e5033379ac5d3ce4f24cd3e20c6c5df73fccf38953213b00071d44c2-Document-modified sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:name "modified";
-    sh:path dct:modified.
-shapes:f203c12bad45f48004b3344604c5f0105ff0309176bfbb5d97b825fcd8a0bec4-n8 rdf:first <https://w3id.org/jeswr/pod-docs#comments>;
-    rdf:rest rdf:nil.
-shapes:fd660a661c8959c247fa476d6cd61a2503f66c08c17b8f828d9604e5bea39d0b-Entity-label sh:datatype xsd:string;
+shapes:f9f17d2e3af1308361407ddef9b6366c6164986d8aba3e8a2f7f0d8b586d3e5c-Entity-label sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "label";
     sh:path rdfs:label.
-_:path_13f2476bda2fd6d144a4aecf097e0c4bfc8ed16d9664fe45a7ad69e8fe7feae2 sh:alternativePath shapes:df7ed2fbb93c3c6af7ef8cc4e27580831962b1ead61a40f9b0debe837a2b527e-n11.
-_:path_69bf52d25aca5545d3f8388b8b6ba4c536e1c0b10e4c0cbf53c79cc2191ac875 sh:alternativePath shapes:adab47e2605be749bc12aa5af724b837f0868a2496fbed1c5f9c1b3d6cc9e7f0-n14.
-_:path_7b32a4557e90d321d68f3e9bdf6e44da0be3b980a78adb67639d48f14273ce56 sh:alternativePath shapes:24fe110a5e6e2d733df10580564c5f113542bb447f56ed5f2a99cf159352382b-n16.
-_:path_c103803c0312941e16ca859b5d7968347e26a822d8cbd7106be330c6fe3d9b04 sh:alternativePath shapes:29013e1dcfaa378adea6fb61986397f4119b47fd25dfe5fdd73df6659069ea3b-n19.
-_:path_cbafe6c108bda884c5be3e5143951bdd782b7df6d09681852c98bb6ea5bc4590 sh:alternativePath shapes:35dfb9a0b20ecf7ce6812cccd00094326af39a53450f84876fb468c8b8a080b5-n6.
-_:path_cdd93eda978fdd4626e1bbf3ad94304050838d3d32ccba84e68ba6e79ed889a8 sh:alternativePath shapes:152ad9d1c517b6f81eada57eed8cb8f0ce68b117736676154ce9b32923cab411-n18.
+<https://jeswr.org/ns/pod-docs/shapes#AnnotationShape> a sh:NodeShape;
+    sh:property shapes:1a3e8d1d89f79e0ea307e77cfff227fa340251cf205d59bbc0641e036061f1ff-Annotation-resolvedBy, shapes:1a9d67807995a08e42792ba543b68d1077bd918389d5e421890a755f661b88d7-Annotation-motivatedBy, shapes:1fe6df1c460cbc74b27b5f9cdde6cdc6470ed61549d4c2adea2f7ce49f67ca49-Annotation-mentions, shapes:22586e35f15b5c58849d9a5bcda3f769949cc5010504be598b60e5415d62b27d-Annotation-hasTarget, shapes:305062c18b515d9c5d4a403a42f845b88da21e6be6e27c59d85be1d1edcb438c-Annotation-created, shapes:46d6bad8df9d671f6a463515e3c3aa3d37336b039325b0164084dc097f29e8d7-Annotation-resolvedAt, shapes:7713980ec3fbd92920e86369aa544f3640a077484e51734ca9b70ca4e2c00be0-Annotation-wasInvalidatedBy, shapes:833f764eb62fd72923912c29b10dc96530adbf9601d43d3edf8ee2a3e92f1047-Annotation-anchorEnd, shapes:9016fa69794b612854cceb8b9df941b7ebe0667c1d9482caade7c11e4867a19b-Annotation-hasSelector, shapes:98159e78da7b8c6d067a6c0dafc64fa43556a19279964b47ee30ac812f6ca553-Annotation-resolved, shapes:9fe681ba1825cb1378f6b6b80320fb260ca1e296850fdb23e3a592c9ffb8e0fc-Annotation-anchorStart, shapes:b6da0bef49b9dd3f56938af3892b6aed8ab2ffd491266dedc44800ae81f81e40-Annotation-hasSource, shapes:c14f81acd81a81bdff4da5864af68481a26c3b24df5b05f076c572c01cd60577-Annotation-invalidatedAtTime, shapes:d395c3fb2a86377c0c0fb759208585426d033fb9197e8df927d51631a1a2c666-Annotation-creator, shapes:dc41309eb4bea3714f34fe8ca1f1e1bacff342447ba2c49b36a83dcb0149f849-Annotation-modified, shapes:f822e80e8cc18ad2ac5dc81f6459f9d821222da52dfed3c6dd51bd00750d10d7-Annotation-bodyValue;
+    sh:targetClass oa:Annotation.
+<https://jeswr.org/ns/pod-docs/shapes#DocumentShape> a sh:NodeShape;
+    sh:property shapes:1054c777cb4c3859fbaabc99b729d68984992d7f3c2daddfebb1192436e1543e-Document-created, shapes:135a57ada23d8433d009cfe514606684190de5f9455ca5bd89ce7a6e954db3fe-Document-comments, shapes:136eb91a62d3ec6d03640e87c6223d0e951a95c127feee513f9d009785d21f5c-Document-modified, shapes:1679d845c31be481ecdb4ca4a50ced6a08e00b9271b511aa84838ec56cdaca17-Document-wasDerivedFrom, shapes:19e5300bcee8f8c6a7baa93cc130b958ee8b65946f74084b779fc30db21cd124-Document-assets, shapes:57777ebd9219126f1a4b666b6e50712245f21e0f19ee205f3f68e05cd3abc399-Document-title, shapes:6683a67647afbb2bdcbf9aeadca5bc4c6abc2c92bd3fadebfe95e1286fb6a73b-Document-wordCount, shapes:772d4e4f6f4201ca4fc961093be12016df9388258d419b116333812e8c8d0714-Document-identifier, shapes:831dcd7bcddb71dd662d765df65bf25f0a96f3fe64ea5a672329b7e6f6adbe9e-Document-body, shapes:a1ed3800c01d655d993fc519166e6865b2ccf33096ce6a1beb067fa9c4d04afd-Document-updateLog, shapes:a20b0cd90689ccb61754a6c4cac030bb6c21306d7d183c1a4450a2c02d45d6c6-Document-currentRevision, shapes:a9292a135802c67c0db73bd5a800c9c3d97ff2e9833cfdab6d0bf9610e6bd7af-Document-creator, shapes:d7ba68164662fbcb1f4f6b8c438cf4a5c59563f6c26d9b74757c28ef02183a0d-Document-format;
+    sh:targetClass pd:Document, <https://w3id.org/jeswr/pod-docs#Document>.
+<https://jeswr.org/ns/pod-docs/shapes#EntityShape> a sh:NodeShape;
+    sh:property shapes:0ae9fc04b93271cad68edf00e81ed9995748ec6f7843917842c51a9105bd215b-Entity-format, shapes:15ac663b4cbe749557236a7852ced8cbe80d3fe27d4f348f447c4d6f208a536b-Entity-versionKind, shapes:1f407e7cae198278d834f29cc4e29f17ebe1bf8a73badbbf0f270f30a878d5d5-Entity-creator, shapes:2f3e4e6e493b59b2ab7ff3051130300e5126295341fa032b22733de8ecebf77d-Entity-snapshot, shapes:6ec55684a08f3eacc3b963110ff460f5771af9150fcd465871907e40edfeefe6-Entity-body, shapes:88dbc80ea2752d832d92d5231d8a5949b0de7421cdbe1ed58511a60d325b0312-Entity-wasAttributedTo, shapes:96f562985796156efa61fd3bfdc98417ab6ff17cd0b8c9da9c1f9e5898c286e4-Entity-generatedAtTime, shapes:b26d3d478c148bf69ec18f6c3675a8372128c9426965825e26f589e4b54df774-Entity-created, shapes:e5e7e8f6da0bbff48ca564b5696ab4be7b5ba5d0052f5cd1fae8daee715b5758-Entity-wasRevisionOf, shapes:f9f17d2e3af1308361407ddef9b6366c6164986d8aba3e8a2f7f0d8b586d3e5c-Entity-label;
+    sh:targetClass prov:Entity.
+<https://jeswr.org/ns/pod-docs/shapes#TextQuoteSelectorShape> a sh:NodeShape;
+    sh:property shapes:3cd45e5e26168e4adc35b22539d93913e9792eb5a1cb2c599bf4660ed9984f1f-TextQuoteSelector-exact, shapes:46c6ac92d7e2fbc330fee4e343966e4a0e6d967d8996efbb27cf819080bd79b2-TextQuoteSelector-prefix, shapes:ae2fe56c9826aed39e80c7229c9d9bbf32867f9d1f943bcceab07d8760869a34-TextQuoteSelector-suffix;
+    sh:targetClass oa:TextQuoteSelector.
+_:path_3c3c332f2d6066733c4983f9ac56cd03bb7aaf29bdb27a769a1b0363c2d6d29a sh:alternativePath shapes:7f258d9439abfaec8cdf076be87c6744ef974b28b342e1f6246231d660a95178-n5.
+_:path_60d687e032148048c97bb25d49944bb56da2251540d4ebc576dbb62985dada8f sh:alternativePath shapes:1f9af70127f3fb06a1b4ecf768b268be152ac728ab60f5da4614679838251c8e-n9.
+_:path_612b0215bf3148fa3c05c2d7d83f0a51fe30bd30c969d631e6cdb316762656c8 sh:alternativePath shapes:603d0028a1c6b9e3faa974b6d662d7af35719b4a7191a1996ddb0ae09beee638-n6.
+_:path_a3a3dbf4a144dd8ae1a938b6fd7e2e580fabfbeefb17bda993fc5b62545e1514 sh:alternativePath shapes:1cf704f175a52ec5531e02e28c90868bfb3ca86d991e8bb79ca1088f3e3419d3-n13.
+_:path_e7d5499bc843c76800188f7c72bf6451393c4c03833372a0f8b2780545259dab sh:alternativePath shapes:5d010ff7ab4de295d87254d439bbb3e56dbb475fa7489dad25925322d539cf4b-n8.
+_:path_fb8b21bb3d130d6071338e20e5058b44d2b0058bb9a3309bcee9705e812b8e58 sh:alternativePath shapes:d948484ebad65c4c7d0e70a7bf6d37e9e64afc825ebc91b8608d96216651c98f-n12.

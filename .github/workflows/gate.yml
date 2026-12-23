@@ -319,6 +319,10 @@ jobs:
           if [[ "$CONFIG" == playwright.css.config.ts ]]; then
             # CSS owns its Next dev server and issuer. Never retain login traces.
             args+=(--trace=off)
+          elif [[ "$CONFIG" == playwright.live.config.ts ]]; then
+            # The config starts the build beside a Solid server. Never retain login traces.
+            pnpm run build:live
+            args+=(--trace=off)
           else
             # A cold production build alone can consume the config's five-minute
             # webServer startup budget. Build once, with the config's fixture env.
@@ -432,3 +436,5 @@ jobs:
             || { echo "::warning::playwright --with-deps failed; installing Chromium without system deps"; pnpm exec playwright install chromium; }
       - name: Exercise native export routing under the final CSP
         run: pnpm --filter @jeswr/app-suite test:native-browser
+      - name: Use the bundled app on a phone (system bars, back button, keyboard, demo)
+        run: pnpm --filter @jeswr/app-suite test:phone

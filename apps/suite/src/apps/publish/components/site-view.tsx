@@ -294,7 +294,7 @@ export function SiteView({
         </p>
       )}
       <div className="pub-list-header">
-        <h3>Pages & posts</h3>
+        <h2>Pages & posts</h2>
         <fieldset className="pub-filters" aria-label="Filter pages">
           {(["all", "published", "draft"] as const).map((value) => (
             <Button

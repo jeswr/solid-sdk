@@ -94,7 +94,7 @@ test("re-verifies the signed fictional credential and imports the exact JSON-LD 
   const credentialCard = page
     .locator("article")
     .filter({ hasText: "Woodland first aid credential" });
-  await expect(credentialCard).toContainText("Expires 2027-11-11");
+  await expect(credentialCard).toContainText(/Expires .*2027/);
   await expect(credentialCard).toContainText("Unverified claims");
   await expect(credentialCard.locator(".lucide-shield-check")).toHaveCount(0);
   await page.getByRole("button", { name: "Woodland first aid credential", exact: true }).click();

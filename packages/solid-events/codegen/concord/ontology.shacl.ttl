@@ -1,0 +1,208 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix ev: <https://jeswr.org/ns/events#> .
+@prefix evsh: <https://jeswr.org/ns/events/shapes#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/events/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Event invitations"@en ;
+    dcterms:source <https://jeswr.org/ns/events/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+evsh:EventShape a sh:NodeShape ;
+    sh:codeIdentifier "Event" ;
+    sh:name "Event"@en ;
+    sh:property [ sh:codeIdentifier "address" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:address ] ,
+        [ sh:codeIdentifier "created" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:created ] ,
+        [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:description ] ,
+        [ sh:codeIdentifier "endDate" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:endDate ] ,
+        [ sh:codeIdentifier "eventStatus" ;
+            sh:in ( schema:EventCancelled schema:EventPostponed schema:EventScheduled ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path schema:eventStatus ] ,
+        [ sh:codeIdentifier "guestListVisible" ;
+            sh:datatype xsd:boolean ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path ev:guestListVisible ] ,
+        [ sh:codeIdentifier "image" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:image ] ,
+        [ sh:codeIdentifier "location" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:location ] ,
+        [ sh:codeIdentifier "maximumAttendeeCapacity" ;
+            sh:maxCount 1 ;
+            sh:maxInclusive 1000000 ;
+            sh:minInclusive 0 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path schema:maximumAttendeeCapacity ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ,
+        [ sh:codeIdentifier "modified" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:modified ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path schema:name ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "organizer" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:organizer ] ,
+        [ sh:codeIdentifier "publication" ;
+            sh:datatype xsd:string ;
+            sh:in ( "draft" "published" ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path ev:publication ] ,
+        [ sh:codeIdentifier "rsvpDeadline" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path ev:rsvpDeadline ] ,
+        [ sh:codeIdentifier "startDate" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:startDate ] ,
+        [ sh:codeIdentifier "url" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:url ] ,
+        [ sh:codeIdentifier "visibility" ;
+            sh:datatype xsd:string ;
+            sh:in ( "invitees" "link" ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path ev:visibility ] ;
+    sh:targetClass schema:Event .
+
+evsh:InviteActionShape a sh:NodeShape ;
+    sh:codeIdentifier "InviteAction" ;
+    sh:name "Invitation"@en ;
+    sh:property [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "object_" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:object ] ,
+        [ sh:codeIdentifier "recipient" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:recipient ] ,
+        [ sh:codeIdentifier "startTime" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:startTime ] ;
+    sh:targetClass schema:InviteAction .
+
+evsh:RsvpActionShape a sh:NodeShape ;
+    sh:codeIdentifier "RsvpAction" ;
+    sh:name "Reply"@en ;
+    sh:property [ sh:codeIdentifier "additionalNumberOfGuests" ;
+            sh:maxCount 1 ;
+            sh:maxInclusive 20 ;
+            sh:minCount 1 ;
+            sh:minInclusive 0 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path schema:additionalNumberOfGuests ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ,
+        [ sh:codeIdentifier "agent" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:agent ] ,
+        [ sh:codeIdentifier "comment" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:comment ] ,
+        [ sh:codeIdentifier "guestKey" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path ev:guestKey ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "object_" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:object ] ,
+        [ sh:codeIdentifier "rsvpResponse" ;
+            sh:in ( schema:RsvpResponseMaybe schema:RsvpResponseNo schema:RsvpResponseYes ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path schema:rsvpResponse ] ,
+        [ sh:codeIdentifier "startTime" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:startTime ] ;
+    sh:targetClass schema:RsvpAction .

@@ -10,17 +10,9 @@ import { loadGuard, loadShell } from "./app-frame-loaders";
 import { AppSearch } from "./search/app-search";
 import { useOptionalAccounts } from "./session/accounts-context";
 
-// The native export keeps its sign-in placeholder (mobile auth integration pending), so its
-// apps stay on the interim frame instead of the shell's web sign-in redirect.
-const nativeTarget = process.env.NEXT_PUBLIC_SUITE_TARGET === "native";
-function useShellAccounts() {
-  const accounts = useOptionalAccounts();
-  return nativeTarget ? null : accounts;
-}
-
 /** Whether this app uses the authenticated web shell rather than the preview frame. */
 export function useAppShell() {
-  return !!useShellAccounts();
+  return !!useOptionalAccounts();
 }
 
 type AppFrameProps = Omit<SuiteFrameProps, "app"> & {
@@ -41,9 +33,9 @@ const Guard = lazy(async () => ({
   default: (await loadGuard()).SessionGuard,
 }));
 
-/** Preserve standalone/native previews while real app routes share shell authentication. */
+/** Preserve standalone previews while real app routes share shell authentication. */
 export function AppSessionGuard({ children }: { children: React.ReactNode }) {
-  const accounts = useShellAccounts();
+  const accounts = useOptionalAccounts();
   return accounts && (accounts.status === "loading" || accounts.status === "signed-out") ? (
     <Suspense>
       <Guard>{children}</Guard>
@@ -90,7 +82,7 @@ export function AppFrame({
   ...props
 }: AppFrameProps) {
   const t = useT();
-  const accounts = useShellAccounts();
+  const accounts = useOptionalAccounts();
   const flush = flushProp || editor;
   const title = pageTitle ?? t(`apps.${props.app}`);
   if (!accounts) return <SuiteFrame {...props} context={props.context ?? title} />;

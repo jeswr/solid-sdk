@@ -52,6 +52,10 @@ export function createWalletState(
         publish({ phase: "error", items: [], busy: [], error });
     }
   }
+  /** A change made before the first list arrived cancelled that read, so read again after it. */
+  function settled() {
+    if (snapshot.phase === "loading") void refresh();
+  }
   async function save(
     data: WalletItemData,
     existing?: WalletRecord,
@@ -78,6 +82,7 @@ export function createWalletState(
         items: snapshot.items.map((item) => (item.url === url ? saved : item)),
         busy: snapshot.busy.filter((id) => id !== url),
       });
+      settled();
       return saved;
     } catch (error) {
       publish({
@@ -88,6 +93,7 @@ export function createWalletState(
         ],
         busy: snapshot.busy.filter((id) => id !== url),
       });
+      settled();
       onFailure(error);
       throw error;
     }

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AUTHORED-BY Claude Opus 5.6: long-press the launcher icon. The first entry sits nearest the icon.
+     Each opens a deep link that DeepLink accepts. They go through ShortcutActivity because Android
+     starts a static shortcut with FLAG_ACTIVITY_CLEAR_TASK, which would destroy a running
+     MainActivity and any unsaved work in it. The iOS list is UIApplicationShortcutItems. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="document"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_document"
+        android:shortcutShortLabel="@string/shortcut_document"
+        android:shortcutLongLabel="@string/shortcut_document_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="org.jeswr.suite"
+            android:targetClass="org.jeswr.suite.ShortcutActivity"
+            android:data="org.jeswr.suite.link://open/docs/new" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="task"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_task"
+        android:shortcutShortLabel="@string/shortcut_task"
+        android:shortcutLongLabel="@string/shortcut_task_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="org.jeswr.suite"
+            android:targetClass="org.jeswr.suite.ShortcutActivity"
+            android:data="org.jeswr.suite.link://open/tasks/inbox?create=task" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="search"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_search"
+        android:shortcutShortLabel="@string/shortcut_search"
+        android:shortcutLongLabel="@string/shortcut_search_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="org.jeswr.suite"
+            android:targetClass="org.jeswr.suite.ShortcutActivity"
+            android:data="org.jeswr.suite.link://open/search" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="calendar"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_calendar"
+        android:shortcutShortLabel="@string/shortcut_calendar"
+        android:shortcutLongLabel="@string/shortcut_calendar_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="org.jeswr.suite"
+            android:targetClass="org.jeswr.suite.ShortcutActivity"
+            android:data="org.jeswr.suite.link://open/calendar" />
+    </shortcut>
+</shortcuts>

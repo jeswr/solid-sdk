@@ -1,0 +1,40 @@
+{
+  "olderTypes": {
+    "https://jeswr.org/ns/drawing#Scene": ["https://w3id.org/jeswr/drawing#Scene"]
+  },
+  "fields": {
+    "https://jeswr.org/ns/drawing#Scene": {
+      "https://jeswr.org/ns/drawing#sceneDocument": {
+        "name": "sceneDocument",
+        "also": ["https://w3id.org/jeswr/drawing#sceneDocument"]
+      },
+      "http://purl.org/dc/terms/title": "title",
+      "http://purl.org/dc/terms/created": "created",
+      "http://purl.org/dc/terms/modified": "modified",
+      "https://jeswr.org/ns/drawing#schemaVersion": {
+        "name": "schemaVersion",
+        "severity": "warning",
+        "also": ["https://w3id.org/jeswr/drawing#schemaVersion"]
+      },
+      "https://jeswr.org/ns/drawing#viewBackgroundColor": {
+        "name": "viewBackgroundColor",
+        "also": ["https://w3id.org/jeswr/drawing#viewBackgroundColor"]
+      },
+      "https://jeswr.org/ns/drawing#thumbnail": {
+        "name": "thumbnail",
+        "severity": "info",
+        "also": ["https://w3id.org/jeswr/drawing#thumbnail"]
+      },
+      "http://schema.org/about": "about",
+      "http://www.w3.org/ns/prov#wasGeneratedBy": "wasGeneratedBy"
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/profiles/drawing",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "11359a2e5578ab2397d3116c8319602b75ac7148b69101174620b33223525f7b",
+      "ontology.shacl.ttl": "e442c6fbc65731cff1fb03c8a31fc68b06f3e14890d7dcc3fe33200ac07a410d"
+    }
+  }
+}

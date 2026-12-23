@@ -32,7 +32,7 @@ export function ImportView({
     <section aria-label="Import location history">
       <div className="pl-import-card">
         <FileUp size={32} aria-hidden="true" />
-        <h3>Your history, on your terms</h3>
+        <h2>Your history, on your terms</h2>
         <p>
           Choose Timeline.json from your on-device export, or a monthly JSON file from Google
           Takeout’s Semantic Location History.
@@ -86,7 +86,7 @@ export function ImportView({
       )}
       {preview && (
         <div className="pl-preview">
-          <h3>Preview · {filename}</h3>
+          <h2>Preview · {filename}</h2>
           <div className="pl-stats">
             <article>
               <p>Places</p>

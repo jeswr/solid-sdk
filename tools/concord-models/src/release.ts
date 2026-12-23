@@ -52,6 +52,13 @@ function identify(turtle: string): Pick<Pin, "ontology" | "version"> {
   return { ontology: ontology.value, version: version.value };
 }
 
+function classesOf(turtle: string): Set<string> {
+  const store = new Store(new Parser().parse(turtle));
+  const type = DataFactory.namedNode(RDF_TYPE);
+  const classes = store.getSubjects(type, DataFactory.namedNode(`${OWL}Class`), null);
+  return new Set(classes.filter((c) => c.termType === "NamedNode").map((c) => c.value));
+}
+
 /** Concord's shapes name the version they are derived from, so files of two releases can't be mixed. */
 function assertTogether(ontology: string, shapes: string): void {
   const versionIri = new Store(new Parser().parse(ontology)).getObjects(
@@ -90,6 +97,7 @@ export function shapesFor(dir: string): string {
     fields,
     `# Made by @jeswr/concord-models from ${release.ontology} ${release.version} and concord.json. Do not edit.\n`,
     olderTypes,
+    classesOf(texts[0] ?? ""),
   );
 }
 
@@ -128,7 +136,7 @@ export async function pull(dir: string, source: Source): Promise<Pin> {
     throw new Error(`${pin.ontology} ${pin.version} is already pinned with different files`);
   assertTogether(ontology, shapes);
   // Before anything is written, so a release the bindings don't fit leaves the package as it was.
-  toCodegenShapes(shapes, before.fields ?? {}, "", before.olderTypes);
+  toCodegenShapes(shapes, before.fields ?? {}, "", before.olderTypes, classesOf(ontology));
   mkdirSync(release, { recursive: true });
   writeFileSync(join(release, FILES[0]), ontology);
   writeFileSync(join(release, FILES[1]), shapes);

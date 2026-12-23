@@ -1,0 +1,94 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/tasks 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/profiles/tasks/shapes#TaskShape> a sh:NodeShape;
+    sh:targetClass <http://www.w3.org/2005/01/wf/flow#Task>;
+    sh:property [
+  sh:name "created";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/created>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "creator";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <http://purl.org/dc/terms/creator>;
+  sh:pattern "^https?://"
+], [
+  sh:name "descriptionDct";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/description>;
+  sh:datatype xsd:string
+], [
+  sh:name "parent";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <http://purl.org/dc/terms/isPartOf>
+], [
+  sh:name "duplicateOf";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <http://purl.org/dc/terms/isReplacedBy>
+], [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "relatesTo";
+  sh:nodeKind sh:IRI;
+  sh:path <http://purl.org/dc/terms/relation>
+], [
+  sh:name "blockedBy";
+  sh:nodeKind sh:IRI;
+  sh:path <http://purl.org/dc/terms/requires>
+], [
+  sh:name "title";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/title>;
+  sh:datatype xsd:string;
+  sh:minCount 1
+], [
+  sh:name "rank";
+  sh:maxCount 1;
+  sh:path schema:position;
+  sh:datatype xsd:double
+], [
+  sh:name "priority";
+  sh:maxCount 1;
+  sh:path schema:priority;
+  sh:datatype xsd:string
+], [
+  sh:name "assignee";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <http://www.w3.org/2005/01/wf/flow#assignee>;
+  sh:pattern "^https?://"
+], [
+  sh:name "dueDate";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2005/01/wf/flow#dateDue>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "description";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2005/01/wf/flow#description>;
+  sh:datatype xsd:string
+], [
+  sh:name "project";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <http://www.w3.org/2005/01/wf/flow#tracker>
+], [
+  sh:name "endedAt";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#endedAtTime>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "clonedFrom";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>
+].

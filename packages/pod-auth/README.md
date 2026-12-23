@@ -132,6 +132,21 @@ the limit has been read, so it is never held in memory whole; only bodies that a
 body is replayed as it is, without buffering or limit, so pass uploads as a `File` rather than
 raising the limit. Node agents keep the default.
 
+### Credentials on the first attempt
+
+By default every request goes out unauthenticated and is repeated with credentials after a 401. A
+publicly readable resource never answers 401, so its owner is answered as a visitor. Community Solid
+Server makes every pod root publicly readable, and its `WAC-Allow` then tells the owner they cannot
+write. `createPodAuth({ ..., preemptive: true })` (and the account manager, which passes it on) sends
+the credentials straight away to the account's own Solid-OIDC storage, which also saves a round trip
+per request. The set of URLs that can receive credentials does not change: resource grants, extra
+origins and other hosts still wait for their challenge. The storage's protocol is not known before its
+first challenge, so a storage that turns out to use UMA or LWS sees the DPoP-bound Solid-OIDC token on
+that first request, then answers with the challenge its own provider handles. Pre-emptive attempts use cached
+credentials and refresh grants only. When there is no usable session, when the storage answers 401, or
+when it redirects a GET or HEAD, the request runs again unauthenticated and follows the usual rules, so
+public resources still never prompt. The `challenge` event is not emitted for an attempt that succeeds.
+
 ### Background reads that must never sign in
 
 `auth.nonInteractiveFetch` is `auth.fetch` for code the user did not just ask to run, such as a
@@ -228,18 +243,23 @@ learns `/alice/`, never `/`; the same holds behind a path prefix (`-b https://ho
 `/solid/alice/`). Everything else past a passed container learns nothing (`no-storage-declared`):
 any claimed container (typed or 401; e.g. `/solid/` when the WebID document sits in a private pod
 root `/solid/alice/card`), any typed origin root, any typed container answering 401/403, and any
-typed container when the profile advertises no description. The trade-off: on a CSS configuration
-that claims each pod root itself (pod-location storage descriptions, such as `file.json`), a profile
-in a `/profile/` sub-container learns nothing, because its claimed pod root is indistinguishable from
-a claimed server storage above a private pod root. Those users add `pim:storage` to their profile,
-or the app configures `boundary.roots`.
+typed container when the profile advertises no description. The exception is
+a CSS configuration that claims each pod root itself (pod-location storage descriptions, such as
+`file.json`): its new pods keep the WebID document at `<pod>/profile/card`, in `/profile/` (private
+by default), and a claimed root in exactly that position is learned (`storage-description`, typed or 401) when it is the
+only claimed container holding the document and its description is served from inside it. The passed
+container is then the pod's profile folder. A WebID document made by hand at `/profile/card` directly under
+a shared server storage at a path prefix (`/solid/profile/card` under a claimed `/solid/`) would be misread
+this way, and credentials could then go to that whole storage on the same origin; CSS does not make such
+WebIDs. Any other document path under a claimed root still learns nothing: those users add
+`pim:storage` to their profile, or the app configures `boundary.roots`.
 
 Nothing is learned if the profile lists any `pim:storage` (even only ineligible ones), or if
 `boundary.automatic` is `false`. It never reaches another origin, a sibling or a descendant of the
 document's container, and every candidate holds the WebID document. The server that serves the
 WebID document could already add `pim:storage` to it, but the claimed root comes from server
 configuration, which can nest storages (CSS `default.json` does): hence the nearest-storage,
-stop-at-unreadable and no-claim-past-a-passed-container rules. `Identity.storageDiscovery` reports where the automatic roots came from:
+stop-at-unreadable and no-claim-past-a-passed-container rules, the last with the one exception above. `Identity.storageDiscovery` reports where the automatic roots came from:
 `{ source: "profile" }`, `{ source: "storage-description" | "storage-type", root }`, or
 `{ source: "none", reason }` with `reason` one of `"no-storage-declared"`, `"profile-redirected"`,
 `"storage-unconfirmed"`, `"discovery-failed"` (transient; the next login or restore tries again) or

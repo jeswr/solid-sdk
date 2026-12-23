@@ -6,6 +6,7 @@ import { Button, EmptyState } from "@jeswr/suite-ui";
 import { ArrowDownToLine, ArrowUpRight, Plus, Wallet } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { formatDay } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
 import { overview } from "../lib/data/overview";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
@@ -35,7 +36,7 @@ export function AccountsScreen({ overviewPage = false }: { overviewPage?: boolea
               Import statement
             </Link>
           </Button>
-          <Button onClick={() => setAdd(true)}>
+          <Button className="suite-in-sidebar" onClick={() => setAdd(true)}>
             <Plus size={16} aria-hidden="true" />
             Add account
           </Button>
@@ -63,7 +64,7 @@ export function AccountsScreen({ overviewPage = false }: { overviewPage?: boolea
                   <h2>{incomplete.balances ? <WithheldBalance /> : <Amount {...total} />}</h2>
                   <p>
                     {money.accounts.filter((a) => a.currency === total.currency).length} accounts ·
-                    as of {money.today}
+                    as of {formatDay(money.today)}
                   </p>
                 </section>
               ))}

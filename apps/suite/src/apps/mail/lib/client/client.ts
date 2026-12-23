@@ -542,7 +542,7 @@ export class MailClient {
         .map((f) => documentOf(f.iri))
         .filter(
           (url) =>
-            !url.endsWith("system:inbox.ttl") ||
+            !/system(?::|%3A)inbox\.ttl$/i.test(url) ||
             folders.some((f) => f.key === "inbox" && f.total > 0),
         ),
     );

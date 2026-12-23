@@ -56,7 +56,7 @@ describe("shared mail primitives", () => {
       ["Archive", "archive"],
       ["Starred", "starred"],
     ] as const) {
-      expect(folderSlug("a", title)).toBe(`mail/a/folders/system:${key}.ttl`);
+      expect(folderSlug("a", title)).toBe(`mail/a/folders/system%3A${key}.ttl`);
     }
     expect(folderSlug("a", "inbox")).toBe("mail/a/folders/inbox.ttl");
     expect(folderSlug("a", "system:inbox")).toBe("mail/a/folders/system~3Ainbox.ttl");
@@ -91,8 +91,8 @@ describe("shared mail primitives", () => {
     expect(documentSlug("messages", ".")).toBe("messages/..ttl");
     expect(documentSlug("threads", "..")).toBe("threads/...ttl");
     expect(documentSlug("folders", "Inbox")).toBe("folders/Inbox.ttl");
-    expect(systemFolderSlug("")).toBe("folders/system:.ttl");
-    expect(systemFolderSlug("Inbox")).toBe("folders/system:Inbox.ttl");
+    expect(systemFolderSlug("")).toBe("folders/system%3A.ttl");
+    expect(systemFolderSlug("Inbox")).toBe("folders/system%3AInbox.ttl");
     expect(attachmentPath("", "", -1)).toBe("mail/attachments//--1");
     expect(attachmentSlug("a", "", 0)).toBe("mail/attachments/a/-0");
   });

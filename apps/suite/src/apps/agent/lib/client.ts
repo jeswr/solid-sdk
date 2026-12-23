@@ -1,11 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+
 import { fromRdf, type PodRecord, type RecordType, recordFromTurtle } from "@jeswr/agent-model";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { parseContainerMembers } from "@jeswr/ldp-container";
 import { STATUS_LIST_ACCEPT } from "@jeswr/solid-vc";
 import { Store } from "n3";
+import { containerExists } from "../../../lib/existing-container";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { agentPaths } from "./paths";
 import { readRdfDocument, STATUS_LIST_TYPES } from "./rdf";
@@ -69,7 +71,8 @@ export function createAgentClient(options: {
       headers: { "content-type": contentType, ...condition },
       body,
     });
-    if (response.status === 412) throw new ConflictError();
+    if (response.status === 412 || (url.endsWith("/") && containerExists(response)))
+      throw new ConflictError();
     if (!response.ok) throw new Error(`Couldn't save the record (${response.status})`);
     return response.headers.get("etag");
   };

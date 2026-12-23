@@ -200,7 +200,7 @@ export function InvitationDetail({
       <div className="ev-detail-grid">
         <div className="ev-details-main">
           <section className="ev-panel ev-event-info">
-            <h3>The details</h3>
+            <h2>The details</h2>
             <p>
               <CalendarDays size={18} aria-hidden="true" />
               <time dateTime={event.startDate.toISOString()}>{eventDate(event.startDate)}</time>
@@ -243,7 +243,7 @@ export function InvitationDetail({
           </section>
           {organiser && (
             <section className="ev-panel">
-              <h3>Your invitation</h3>
+              <h2>Your invitation</h2>
               <div className="ev-actions">
                 <Button variant="outline" onClick={onEdit}>
                   Edit details
@@ -315,7 +315,7 @@ export function InvitationDetail({
           {canRead ? (
             <section className="ev-panel" aria-labelledby="ev-guests-title">
               <div className="ev-section-heading">
-                <h3 id="ev-guests-title">Good company</h3>
+                <h2 id="ev-guests-title">Good company</h2>
                 <Badge variant="secondary">
                   Guest list {guestListAvailable(event) ? "visible" : "private"}
                 </Badge>
@@ -405,7 +405,7 @@ export function InvitationDetail({
                       )}
                       {summary.unverified.length > 0 && (
                         <section aria-labelledby="ev-unverified-title">
-                          <h4 id="ev-unverified-title">Unverified replies</h4>
+                          <h3 id="ev-unverified-title">Unverified replies</h3>
                           <p className="ev-muted">
                             These replies claim a name or WebID. They cannot replace a verified
                             reply. Revisions are grouped by the claimed WebID or guest receipt,
@@ -427,7 +427,7 @@ export function InvitationDetail({
             </section>
           ) : (
             <section className="ev-panel">
-              <h3>A private guest list</h3>
+              <h2>A private guest list</h2>
               <p className="ev-muted">
                 The organiser can see replies. Guests can't read each other's responses.
               </p>

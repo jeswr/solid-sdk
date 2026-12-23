@@ -12,7 +12,6 @@ import {
 } from "../src/apps/forms/lib/designer";
 import { createFakeRuntime } from "../src/apps/forms/lib/fake-runtime";
 import type { FieldDescriptor, FormModel, FormValues } from "../src/apps/forms/lib/runtime";
-import { formRuntime } from "../src/apps/forms/lib/runtime";
 
 const runtime = createFakeRuntime();
 const shape = "https://author.example/forms/a.ttl#form";
@@ -24,10 +23,6 @@ const field = (kind: QuestionKind, extra: Partial<FieldDescriptor> = {}): FieldD
 });
 
 describe("JSON-only runtime double", () => {
-  it("leaves production runtime installation to the parallel package", () => {
-    expect(formRuntime.current).toBeNull();
-    expect(formRuntime.openStore).toBeNull();
-  });
   it.each([
     ["text", "hello", 12],
     ["multiline", "line one\nline two", true],

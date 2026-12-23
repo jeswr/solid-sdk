@@ -1,0 +1,186 @@
+@prefix dc: <http://purl.org/dc/elements/1.1/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix medialog: <https://jeswr.org/ns/media-log#> .
+@prefix medialogsh: <https://jeswr.org/ns/media-log/shapes#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sdo: <http://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/media-log/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Media log"@en ;
+    dcterms:source <https://jeswr.org/ns/media-log/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+medialogsh:CreativeWorkShape a sh:NodeShape ;
+    sh:codeIdentifier "CreativeWork" ;
+    sh:name "Creative work"@en ;
+    sh:property [ sh:codeIdentifier "additionalType" ;
+            sh:in ( sdo:Book sdo:Movie sdo:TVEpisode sdo:TVSeries sdo:VideoGame ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path sdo:additionalType ] ,
+        [ sh:codeIdentifier "creator" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path dc:creator ] ,
+        [ sh:codeIdentifier "image" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:image ] ,
+        [ sh:codeIdentifier "issued" ;
+            sh:maxCount 1 ;
+            sh:maxInclusive 9999 ;
+            sh:minInclusive 1000 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path dcterms:issued ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ,
+        [ sh:codeIdentifier "title" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:minLength 1 ;
+            sh:path dcterms:title ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/media#CreativeWork> .
+
+medialogsh:LogEntryShape a sh:NodeShape ;
+    sh:codeIdentifier "LogEntry" ;
+    sh:name "Log entry"@en ;
+    sh:property [ sh:class sdo:Review ;
+            sh:codeIdentifier "review" ;
+            sh:maxCount 1 ;
+            sh:path sdo:review ] ,
+        [ sh:class <https://jeswr.org/ns/sectors/media#CreativeWork> ;
+            sh:codeIdentifier "about" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <https://jeswr.org/ns/core#about> ] ,
+        [ sh:codeIdentifier "endDate" ;
+            sh:datatype xsd:date ;
+            sh:maxCount 1 ;
+            sh:path sdo:endDate ] ,
+        [ sh:codeIdentifier "progress" ;
+            sh:maxCount 1 ;
+            sh:minInclusive 0 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path medialog:progress ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ,
+        [ sh:codeIdentifier "progressUnit" ;
+            sh:datatype xsd:string ;
+            sh:in ( "page" "episode" ) ;
+            sh:maxCount 1 ;
+            sh:path medialog:progressUnit ] ,
+        [ sh:codeIdentifier "repeatCount" ;
+            sh:maxCount 1 ;
+            sh:minInclusive 0 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path medialog:repeatCount ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ,
+        [ sh:codeIdentifier "sourceLabel" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path medialog:sourceLabel ] ,
+        [ sh:codeIdentifier "startDate" ;
+            sh:datatype xsd:date ;
+            sh:maxCount 1 ;
+            sh:path sdo:startDate ] ,
+        [ sh:codeIdentifier "status" ;
+            sh:datatype xsd:string ;
+            sh:in ( "want" "in-progress" "finished" "abandoned" ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path medialog:status ] ,
+        [ sh:codeIdentifier "wasDerivedFrom" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasDerivedFrom ] ;
+    sh:targetClass medialog:LogEntry .
+
+medialogsh:RatingShape a sh:NodeShape ;
+    sh:codeIdentifier "Rating" ;
+    sh:name "Rating"@en ;
+    sh:property [ sh:codeIdentifier "ratingValue" ;
+            sh:datatype xsd:decimal ;
+            sh:in (
+                    0.5
+                    "1"^^xsd:decimal
+                    1.5
+                    "2"^^xsd:decimal
+                    2.5
+                    "3"^^xsd:decimal
+                    3.5
+                    "4"^^xsd:decimal
+                    4.5
+                    "5"^^xsd:decimal
+                ) ;
+            sh:maxCount 1 ;
+            sh:path sdo:ratingValue ] ;
+    sh:targetClass sdo:Rating .
+
+medialogsh:ReviewShape a sh:NodeShape ;
+    sh:codeIdentifier "Review" ;
+    sh:name "Personal review"@en ;
+    sh:property [ sh:class sdo:Rating ;
+            sh:codeIdentifier "reviewRating" ;
+            sh:maxCount 1 ;
+            sh:path sdo:reviewRating ] ,
+        [ sh:codeIdentifier "reviewBody" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:reviewBody ] ;
+    sh:targetClass sdo:Review .
