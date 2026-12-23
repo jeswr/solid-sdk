@@ -15,7 +15,7 @@
     owl:versionIRI <https://jeswr.org/ns/profiles/money/0.1.0> ;
     owl:versionInfo "0.1.0" ;
     dcterms:title "Personal money"@en ;
-    dcterms:description "Accounts, balances, transactions and spending categories a person keeps in their Solid pod. The terms are those of the Solid Finance vocabulary, schema.org and SKOS; this says which of them a file needs, and in what form. The package that uses it also checks amounts and dates."@en ;
+    dcterms:description "Accounts, balances, transactions and spending categories a person keeps in their Solid pod. The terms come from the Solid Finance vocabulary, pod-money, schema.org, SKOS and PROV. This says which of them a file that follows this profile has, and in what form. It sets no rules for other uses of those terms. The package that uses it also checks amounts and dates."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:bibliographicCitation "Personal money. Version 0.1.0. https://jeswr.org/ns/profiles/money" ;
     dcterms:issued "2026-12-23"^^xsd:date ;

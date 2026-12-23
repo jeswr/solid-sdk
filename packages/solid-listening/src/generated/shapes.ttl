@@ -153,11 +153,13 @@ shapes:6a020c61194c1960fa71071235e9b6ae447cf15279ce32d7cf282310fb9566ad-Playback
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "playedWork";
+    sh:nodeKind sh:IRI;
     sh:path media:playedWork.
 shapes:6b6e4b118e056645ffbc515931aed1c520b4537f075bc4e843b03cbd5eb1a536-PlaybackEvent-atTime sh:class time:Instant;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "atTime";
+    sh:nodeKind sh:IRI;
     sh:path core:atTime.
 shapes:7ae42cd77fb21f0ae8033cef215f0b7b7ebf7dd210669d22788ba8c43658bea7-Artist-image sh:maxCount 1;
     sh:name "image";
@@ -167,6 +169,7 @@ shapes:7ae42cd77fb21f0ae8033cef215f0b7b7ebf7dd210669d22788ba8c43658bea7-Artist-i
 shapes:7bb1fe5029835d5c631c89975af000bc4a8e0c0b3bc8b5a55343a6414cbbcfc3-Track-performedByArtist sh:class media:Artist;
     sh:maxCount 1;
     sh:name "performedByArtist";
+    sh:nodeKind sh:IRI;
     sh:path media:performedByArtist;
     sh:severity sh:Info.
 shapes:8383df8cd69ffc6300e776a2697d8549da12b5a7ddb2d174e19bcbe1052e4ab4-Track-byArtist sh:maxCount 1;
@@ -270,6 +273,7 @@ shapes:d765648c7935145e6f8d6d17ad260c8a8ef6125c1e0da6ba16618db7062cf58f-Track-is
 shapes:de0a4851f14ab838a45426f079b0a6550420bd4e7979f795c67a154edcde6d1b-PlaybackEvent-onAccount sh:class media:MediaAccount;
     sh:maxCount 1;
     sh:name "onAccount";
+    sh:nodeKind sh:IRI;
     sh:path media:onAccount;
     sh:severity sh:Warning.
 shapes:e29f8c92515e75b161319ad9e5ebcf9a1aaea1fcebe08df5b3e8bc9b7cc6a666-Artist-byArtist sh:maxCount 1;
@@ -280,6 +284,7 @@ shapes:e29f8c92515e75b161319ad9e5ebcf9a1aaea1fcebe08df5b3e8bc9b7cc6a666-Artist-b
 shapes:e4c3ede29763194cbd5d0b2af1eaa432e30e605ebc6434a45631416555369ab5-Track-inAlbum sh:class media:Album;
     sh:maxCount 1;
     sh:name "inAlbum";
+    sh:nodeKind sh:IRI;
     sh:path media:inAlbum;
     sh:severity sh:Info.
 shapes:eb48ab4631f30f8e45ef10a682bb370f51a6d33c4ffd417fe01deac1d1aa34f6-PlaybackEvent-msPlayed sh:datatype xsd:integer;
@@ -291,6 +296,7 @@ shapes:eb48ab4631f30f8e45ef10a682bb370f51a6d33c4ffd417fe01deac1d1aa34f6-Playback
 shapes:eb7100d5287732d7574e86cb70d21c2011a4c517bacf119e667c4fbed9b5b0cd-PlaybackEvent-hadParticipant sh:class core:Agent;
     sh:minCount 1;
     sh:name "hadParticipant";
+    sh:nodeKind sh:IRI;
     sh:path core:hadParticipant;
     sh:severity sh:Warning.
 shapes:ec5979600757166fbbafbaf105a0e064ce101759ea9d66dd46dfa37ea7134c35-Track-title sh:datatype xsd:string;

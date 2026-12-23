@@ -10,7 +10,7 @@
   },
   "inputs": {
     "ontology.ttl": "5fd315633eef757197f341e4c95eba9a09adc29aaf66f85714389cf67a1a3736",
-    "shapes.shacl.ttl": "f54dc763aa982beb118baba09628e93a992c956cd296c946634c29288b440052",
+    "shapes.shacl.ttl": "5c6508e10ba3b8eff74b76d786f8e348a0bc75cb5917e085b42cc34dc96eeca0",
     "codegen.config.json": "4ddff7b41604e4c37947085f14b7656c93865889b005ab1d4dd85ae4ad905375"
   },
   "outputs": {

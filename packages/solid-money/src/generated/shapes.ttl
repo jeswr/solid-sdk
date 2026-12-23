@@ -90,6 +90,7 @@ shapes:7f628abe55ab407411b49de77e72d20297f27e29789c5671f099ee9445c06074-Payment-
     sh:severity sh:Info.
 shapes:7f89719ef0f842aca6dfca5085b85f60305d12fb75d7bcdec5d946266a8e2b86-BudgetCategory-broader sh:maxCount 1;
     sh:name "parent";
+    sh:nodeKind sh:IRI;
     sh:path skos:broader;
     sh:severity sh:Info.
 shapes:83f770bdec7613c7daa1b7fff0e683a17c591fa3be51e452cb63a43ac9084bd5-Transfer-category sh:maxCount 1;

@@ -87,8 +87,11 @@ Compared with `solid-federation-vocab/sectors/finance/finance.shacl.ttl`:
   the package as an exact decimal string.
 - A balance has `pm:ofAccount` where the sector has `core:about`. Its amount and `pm:asOf` are checked
   by the package.
-- A category is the app's category tree (`skos:prefLabel`, `skos:broader`), with no allocated amount.
-- Every field holds one value. Descriptions, categories, provenance and debit and credit links are added.
+- A category is the app's category tree (`skos:prefLabel`, `skos:broader`). The allocated amount,
+  `dcterms:title` and `categoryConcept` are left out.
+- Debit and credit links are advice on a transfer in the sector, with a class check. Here they are
+  optional, without the class check, and allowed on the other three types too.
+- Every field holds one value. Descriptions, categories and provenance are added.
 - Statuses, instruments, holdings, budgets, ledgers and private equity are outside this package.
 
 This package preserves the app's

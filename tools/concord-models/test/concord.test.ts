@@ -83,6 +83,12 @@ describe("shapes", () => {
     );
   });
 
+  it("reads a link to a class as an IRI, and refuses a property that could hold anything", () => {
+    expect(convert("sh:class x:B")).toContain("sh:nodeKind sh:IRI");
+    expect(convert("sh:class x:B ; sh:nodeKind sh:IRI").match(/nodeKind/g)).toHaveLength(1);
+    expect(() => convert("sh:maxCount 1")).toThrow(/neither what datatype/);
+  });
+
   it("doesn't check the class of something kept in its own file, when told so", () => {
     const fields = { [`${X}A`]: { [`${X}p`]: { name: "p", separate: true as const } } };
     expect(convert("sh:class x:B")).toContain("sh:class <https://example.org/x#B>");

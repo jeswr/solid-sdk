@@ -150,6 +150,7 @@ shapes:e582a5b43d96a2ee7830ccfde206589efc92af32bce1c70468a9ccf7d84f2f05-Task-sta
 shapes:e78a24b04b1a2738389d19762aafe8e4ae1aa45bc584ec8cdf7690ff8a32e23c-Task-recurrence sh:class sched:RecurrenceRule;
     sh:maxCount 1;
     sh:name "recurrence";
+    sh:nodeKind sh:IRI;
     sh:path sched:recurrence;
     sh:severity sh:Info.
 shapes:e9c39e6551ad7c02efa65382d69484de159a0e646168be6894c1fb08343a180c-Task-inCalendar sh:maxCount 1;

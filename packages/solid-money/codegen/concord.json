@@ -129,8 +129,8 @@
     "ontology": "https://jeswr.org/ns/profiles/money",
     "version": "0.1.0",
     "sha256": {
-      "ontology.ttl": "34e4c8d55cbbac3d00412ff23b2da6560f6df0d9ce3e01429dd89aa0fe0cb88b",
-      "ontology.shacl.ttl": "7010629c1235419c41d5d028cd094ad6ae099abf8392f21e6b234cbc92178c21"
+      "ontology.ttl": "3ef33aad6f862d973f2c0323869121bf006b29ad37458b7b85b9d02daea6c759",
+      "ontology.shacl.ttl": "24a43c08a4b06d8100f05e65cc269e78321ca3a1bd39385e95af4c35a805350c"
     }
   }
 }

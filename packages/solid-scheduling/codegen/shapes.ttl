@@ -155,6 +155,7 @@
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/scheduling#recurrence>;
   sh:class <https://w3id.org/jeswr/sectors/scheduling#RecurrenceRule>;
+  sh:nodeKind sh:IRI;
   sh:severity sh:Info
 ], [
   sh:name "startTime";

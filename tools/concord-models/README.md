@@ -43,7 +43,8 @@ What changes between Concord's shapes and the generator's:
 - A list of a datatype and the types derived from it becomes that datatype. Values an app writes use
   it, but data written elsewhere with a derived type (such as `xsd:dateTimeStamp` for
   `xsd:dateTime`) is not read.
-- "An IRI or a blank node" becomes an IRI, and so does a code from a code list.
+- "An IRI or a blank node" becomes an IRI, and so do a code from a code list and a link to a class,
+  for which Concord writes only the class.
 - A whole number with bounds, which Concord writes as a decimal with a pattern, becomes
   `xsd:integer`. A value written elsewhere as `"4.0"^^xsd:decimal` is not read.
 - The whole-value pattern for "has a visible character" becomes `\S`.

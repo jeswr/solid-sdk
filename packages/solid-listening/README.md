@@ -195,9 +195,11 @@ pnpm exec turbo run lint build typecheck test --filter=@jeswr/solid-listening
 
 `src/generated/` is committed; `dist/` is built fresh and never committed here. The
 drift test (`test/codegen.test.ts`) regenerates into a temporary directory and fails on
-any byte difference, and the workspace `check:codegen` guard requires it. Edit the
-`codegen/` inputs, never the generated files; for a deliberate input change pass
-`--update-lock` to the codegen command and review the lock diff.
+any byte difference, and the workspace `check:codegen` guard requires it. Never
+edit the generated files. To change the model, change it in Concord and run
+`pnpm run concord pull <release>`, or edit the `fields` in `codegen/concord.json` and run
+`pnpm run concord sync`; then pass `--update-lock` to the codegen command and review the
+lock diff.
 
 The model is a release of the Music library and listening ontology made in
 [Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/` and
@@ -257,6 +259,8 @@ the library under the jeswr.org addresses. Compared with the sector's shapes:
   `completionFraction` and `loved`, which the app does not write on a play, and has one
   `core:hadParticipant`.
 - Links are not limited to `http(s)`: the app checks that itself and keeps addresses exactly as given.
+  Titles and other text are kept exactly too (`sanitizeText: false`).
+- `loved` is on a library track; the sector's shapes put it on a play only.
 - Playlist entries (blank `schema:ListItem` nodes) are not described: generated wrappers address named
   subjects only.
 

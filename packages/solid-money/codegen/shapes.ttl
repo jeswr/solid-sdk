@@ -17,6 +17,7 @@
     sh:property [
   sh:name "parent";
   sh:maxCount 1;
+  sh:nodeKind sh:IRI;
   sh:path <http://www.w3.org/2004/02/skos/core#broader>;
   sh:severity sh:Info
 ], [

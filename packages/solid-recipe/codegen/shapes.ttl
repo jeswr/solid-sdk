@@ -69,8 +69,8 @@
   sh:name "nutrition";
   sh:maxCount 1;
   sh:path schema:nutrition;
-  sh:node <https://jeswr.org/ns/recipe/shapes#NutritionInformationShape>;
-  sh:nodeKind sh:IRI
+  sh:nodeKind sh:IRI;
+  sh:node <https://jeswr.org/ns/recipe/shapes#NutritionInformationShape>
 ], [
   sh:name "prepTime";
   sh:maxCount 1;
@@ -103,8 +103,8 @@
   sh:name "personalReview";
   sh:maxCount 1;
   sh:path schema:review;
-  sh:node <https://jeswr.org/ns/recipe/shapes#ReviewShape>;
-  sh:nodeKind sh:IRI
+  sh:nodeKind sh:IRI;
+  sh:node <https://jeswr.org/ns/recipe/shapes#ReviewShape>
 ], [
   sh:name "totalTime";
   sh:maxCount 1;
@@ -136,8 +136,8 @@
   sh:name "personalRating";
   sh:maxCount 1;
   sh:path schema:reviewRating;
-  sh:node <https://jeswr.org/ns/recipe/shapes#RatingShape>;
-  sh:nodeKind sh:IRI
+  sh:nodeKind sh:IRI;
+  sh:node <https://jeswr.org/ns/recipe/shapes#RatingShape>
 ].
 <https://jeswr.org/ns/recipe/shapes#MealPlanShape> a sh:NodeShape;
     sh:targetClass <https://jeswr.org/ns/recipe#MealPlan>;

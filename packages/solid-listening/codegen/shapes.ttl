@@ -305,12 +305,14 @@
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/core#atTime>;
   sh:minCount 1;
-  sh:class <http://www.w3.org/2006/time#Instant>
+  sh:class <http://www.w3.org/2006/time#Instant>;
+  sh:nodeKind sh:IRI
 ], [
   sh:name "hadParticipant";
   sh:path <https://w3id.org/jeswr/core#hadParticipant>;
   sh:minCount 1;
   sh:class <https://w3id.org/jeswr/core#Agent>;
+  sh:nodeKind sh:IRI;
   sh:severity sh:Warning
 ], [
   sh:name "completionFraction";
@@ -338,13 +340,15 @@
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/media#onAccount>;
   sh:class <https://w3id.org/jeswr/sectors/media#MediaAccount>;
+  sh:nodeKind sh:IRI;
   sh:severity sh:Warning
 ], [
   sh:name "playedWork";
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/media#playedWork>;
   sh:minCount 1;
-  sh:class <https://w3id.org/jeswr/sectors/media#Track>
+  sh:class <https://w3id.org/jeswr/sectors/media#Track>;
+  sh:nodeKind sh:IRI
 ].
 <https://jeswr.org/ns/profiles/music/shapes#TrackShape2> a sh:NodeShape;
     sh:targetClass <https://w3id.org/jeswr/sectors/media#Track>;
@@ -368,6 +372,7 @@
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/media#inAlbum>;
   sh:class <https://w3id.org/jeswr/sectors/media#Album>;
+  sh:nodeKind sh:IRI;
   sh:severity sh:Info
 ], [
   sh:name "isrc";
@@ -380,5 +385,6 @@
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/media#performedByArtist>;
   sh:class <https://w3id.org/jeswr/sectors/media#Artist>;
+  sh:nodeKind sh:IRI;
   sh:severity sh:Info
 ].

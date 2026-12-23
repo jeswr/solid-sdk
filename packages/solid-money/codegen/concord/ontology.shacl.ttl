@@ -35,6 +35,7 @@ moneysh:BudgetCategoryShape a sh:NodeShape ;
     sh:name "Budget category"@en ;
     sh:property [ sh:codeIdentifier "broader" ;
             sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
             sh:path skos:broader ] ,
         [ sh:codeIdentifier "prefLabel" ;
             sh:datatype xsd:string ;

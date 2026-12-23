@@ -232,10 +232,12 @@ export function toCodegenShapes(
     }
     if (out.filter((q) => q.predicate.value === `${SH}datatype`).length > 1)
       throw new Error(`${where} asks for a datatype twice`);
-    if (field.separate) {
-      if (!one(shape, "class")) throw new Error(`${where} is bound as separate but has no class`);
-      if (!one(shape, "nodeKind")) say("nodeKind", namedNode(`${SH}IRI`));
-    }
+    if (field.separate && !one(shape, "class"))
+      throw new Error(`${where} is bound as separate but has no class`);
+    // Concord gives a link to a class no node kind, as the class says enough there.
+    if (one(shape, "class") && !one(shape, "nodeKind")) say("nodeKind", namedNode(`${SH}IRI`));
+    if (!["nodeKind", "datatype", "or", "class", "in"].some((rule) => one(shape, rule)))
+      throw new Error(`${where} says neither what datatype its values have nor that they are links`);
     if (field.alsoValues && !one(shape, "in"))
       throw new Error(`${where} has older values but no list`);
     if (field.nested) {
@@ -243,7 +245,6 @@ export function toCodegenShapes(
       const [inner] = target ? store.getSubjects(namedNode(`${SH}targetClass`), target, null) : [];
       if (!inner) throw new Error(`${where} is bound as nested but its class has no shape`);
       say("node", inner as Quad_Object);
-      if (!one(shape, "nodeKind")) say("nodeKind", namedNode(`${SH}IRI`));
     }
     if (field.severity) {
       if (one(shape, "severity")) throw new Error(`${where} already has a severity`);

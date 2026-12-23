@@ -168,9 +168,9 @@ The model is a release of the Calendar and tasks ontology made in
 pinned in `codegen/concord.json` through
 [`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
 class and property comes from the Solid Scheduling
-vocabulary, schema.org or Dublin Core, and the ontology says only
-which of them this package's files need, and in what form. Rules the sector grades SHOULD or MAY are
-marked `severity` in `codegen/concord.json`.
+vocabulary, schema.org or Dublin Core, except `jsched:timeZone`, which the Suite adds and the
+sector does not declare. The ontology says only which of them this package's files need, and in
+what form. Rules the sector grades SHOULD or MAY are marked `severity` in `codegen/concord.json`.
 
 Tasks, recurrence rules and calendars follow this package's published `scheduling.shacl.ttl`, except:
 
@@ -302,7 +302,9 @@ From the workspace root:
 pnpm exec turbo run lint build typecheck test --filter=@jeswr/solid-scheduling
 ```
 
-After editing anything in `codegen/`, regenerate and accept the input change:
+To change the model, change it in Concord and run `pnpm run concord pull <release>`, or edit
+the `fields` in `codegen/concord.json` and run `pnpm run concord sync`. Then regenerate and
+accept the input change:
 
 ```bash
 pnpm --filter @jeswr/solid-scheduling run codegen --update-lock

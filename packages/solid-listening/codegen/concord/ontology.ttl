@@ -16,7 +16,7 @@
     owl:versionIRI <https://jeswr.org/ns/profiles/music/0.1.0> ;
     owl:versionInfo "0.1.0" ;
     dcterms:title "Music library and listening"@en ;
-    dcterms:description "What the Suite Music app keeps in a person’s Solid pod: tracks, artists, albums, playlists and plays, and the listening history they import. The terms are those of the Solid Media & Activity vocabulary and schema.org; this says which of them a file needs, and in what form."@en ;
+    dcterms:description "What the Suite Music app keeps in a person’s Solid pod: tracks, artists, albums, playlists and plays, and the listening history they import. The terms come from the Solid Media & Activity vocabulary and its core, schema.org, FOAF, Dublin Core and OWL-Time. This says which of them a file that follows this profile has, and in what form. It sets no rules for other uses of those terms."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:bibliographicCitation "Music library and listening. Version 0.1.0. https://jeswr.org/ns/profiles/music" ;
     dcterms:issued "2026-12-23"^^xsd:date ;
