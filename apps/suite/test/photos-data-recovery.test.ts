@@ -5,7 +5,7 @@ import { DataFactory, Store } from "n3";
 import { describe, expect, it } from "vitest";
 import { browserEncoder, LocationStripError } from "../src/apps/photos/lib/browser/encoder";
 import { createAlbum, createAlbumWriter } from "../src/apps/photos/lib/data/albums";
-import { createKeywordWriter, listLibrary } from "../src/apps/photos/lib/data/library";
+import { createPhotoWriter, listLibrary } from "../src/apps/photos/lib/data/library";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
 import {
   emptyTrash,
@@ -345,9 +345,9 @@ describe("Photos recovery regressions", () => {
   it("propagates this client's successful keyword revisions while rejecting external edits", async () => {
     const s = setup();
     const original = await photo(s);
-    const write = createKeywordWriter(s.io);
-    const first = await write(original, ["garden"]);
-    const second = await write(original, ["garden", "rose", "rose"]);
+    const write = createPhotoWriter(s.io);
+    const first = await write(original, { keywords: ["garden"] });
+    const second = await write(original, { keywords: ["garden", "rose", "rose"] });
     expect(second.etag).not.toBe(first.etag);
     expect((await s.io.loadPhoto(original.url)).photo?.keywords).toEqual(["garden", "rose"]);
     const external = await s.io.savePhoto(
@@ -355,17 +355,17 @@ describe("Photos recovery regressions", () => {
       { ...second, name: "Elsewhere" },
       { etag: second.etag as string },
     );
-    await expect(write(original, ["stale"])).rejects.toMatchObject({ status: 412 });
+    await expect(write(original, { keywords: ["stale"] })).rejects.toMatchObject({ status: 412 });
     expect((await s.io.loadPhoto(original.url)).photo?.name).toBe("Elsewhere");
-    await write({ ...second, name: "Elsewhere", etag: external.etag }, ["retry"]);
+    await write({ ...second, name: "Elsewhere", etag: external.etag }, { keywords: ["retry"] });
   });
   it("reads back missing keyword PUT validators only for an unchanged saved document", async () => {
     const s = setup();
     const original = await photo(s);
     s.noEtag.add(`PUT ${original.url}`);
-    const write = createKeywordWriter(s.io);
-    await write(original, ["one"]);
-    await write(original, ["one", "two"]);
+    const write = createPhotoWriter(s.io);
+    await write(original, { keywords: ["one"] });
+    await write(original, { keywords: ["one", "two"] });
     expect((await s.io.loadPhoto(original.url)).photo?.keywords).toEqual(["one", "two"]);
     for (const missing of [false, true]) {
       const current = (await listLibrary(s.io)).items[0];
@@ -382,7 +382,9 @@ describe("Photos recovery regressions", () => {
             { etag: (await s.io.read(url)).etag as string },
           );
       });
-      await expect(createKeywordWriter(s.io)(current, ["conflict"])).rejects.toMatchObject({
+      await expect(
+        createPhotoWriter(s.io)(current, { keywords: ["conflict"] }),
+      ).rejects.toMatchObject({
         status: 412,
       });
     }
@@ -394,7 +396,7 @@ describe("Photos recovery regressions", () => {
     s.afterPut(async (url) => {
       if (url === original.url) s.noEtag.add(`GET ${original.url}`);
     });
-    await expect(createKeywordWriter(s.io)(original, ["one"])).rejects.toThrow("ETag");
+    await expect(createPhotoWriter(s.io)(original, { keywords: ["one"] })).rejects.toThrow("ETag");
   });
   it("reuses a trash operation after a failed tombstone and failed cleanup, leaving one restorable record", async () => {
     const s = setup();

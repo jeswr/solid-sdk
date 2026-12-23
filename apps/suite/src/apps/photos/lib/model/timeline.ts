@@ -1,11 +1,10 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 import type { Photo } from "@jeswr/solid-photos";
-import { isoDate } from "@jeswr/solid-photos";
+import { dayOf, takenAt } from "../library/dates.js";
 
-/** UTC keys are deterministic across clients and do not move stored resources. */
+/** The day on the calendar where the photo was taken; the photo's stored date never changes. */
 export function dayKey(photo: Photo): string {
-  const date = photo.exif.dateTimeOriginal ?? photo.created;
-  return date ? isoDate(date).slice(0, 10) : "undated";
+  return dayOf(photo);
 }
 export function monthKey(photo: Photo): string {
   return dayKey(photo).slice(0, 7);
@@ -17,15 +16,14 @@ export function groupPhotos<T extends Photo>(
 ): Map<string, T[]> {
   const groups = new Map<string, T[]>();
   const keyOf = by === "day" ? dayKey : monthKey;
-  const sorted = [...photos].sort((a, b) => {
-    const dateA = a.exif.dateTimeOriginal ?? a.created ?? "";
-    const dateB = b.exif.dateTimeOriginal ?? b.created ?? "";
-    return (
-      (dateB ? isoDate(dateB) : "").localeCompare(dateA ? isoDate(dateA) : "") ||
-      a.contentUrl.localeCompare(b.contentUrl)
+  const sorted = photos
+    .map((photo) => ({ photo, taken: takenAt(photo) ?? "" }))
+    .sort(
+      (a, b) =>
+        (a.taken < b.taken ? 1 : a.taken > b.taken ? -1 : 0) ||
+        a.photo.contentUrl.localeCompare(b.photo.contentUrl),
     );
-  });
-  for (const photo of sorted) {
+  for (const { photo } of sorted) {
     const key = keyOf(photo);
     const group = groups.get(key) ?? [];
     group.push(photo);

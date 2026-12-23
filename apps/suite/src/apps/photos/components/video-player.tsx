@@ -2,13 +2,21 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { ErrorState, formatBytes, LoadingSkeleton } from "@jeswr/suite-ui";
+import { Button, ErrorState, formatBytes } from "@jeswr/suite-ui";
 import { useEffect, useRef, useState } from "react";
 import type { LibraryPhoto } from "../lib/data/library";
-import { usePhotoUrl, VIDEO_PLAYBACK_LIMIT } from "./photo-image";
+import { usePhotoUrl, useVideoUrl, VIDEO_PLAYBACK_LIMIT } from "./photo-image";
 
-export function VideoPlayer({ photo }: { photo: LibraryPhoto }) {
-  const media = usePhotoUrl(photo.contentUrl, "video");
+export function VideoPlayer({
+  photo,
+  autoPlay = false,
+  onEnded,
+}: {
+  photo: LibraryPhoto;
+  autoPlay?: boolean;
+  onEnded?: () => void;
+}) {
+  const media = useVideoUrl(photo.contentUrl);
   const poster = usePhotoUrl(photo.thumbnailUrl);
   const video = useRef<HTMLVideoElement>(null);
   const [failed, setFailed] = useState<"decode" | "unreachable">();
@@ -33,13 +41,13 @@ export function VideoPlayer({ photo }: { photo: LibraryPhoto }) {
       <figure className="pho-video-stage" aria-label="Video viewer">
         {failed === "decode" ? (
           <div role="alert">
-            <p>This video format can't be played in this browser</p>
+            <p>This browser can't play this video.</p>
             <a href={media.url} download={photo.name}>
               Download video
             </a>
             {metadataTimedOut && (
-              <button
-                type="button"
+              <Button
+                variant="outline"
                 onClick={() => {
                   setFailed(undefined);
                   setMetadataTimedOut(false);
@@ -47,7 +55,7 @@ export function VideoPlayer({ photo }: { photo: LibraryPhoto }) {
                 }}
               >
                 Retry
-              </button>
+              </Button>
             )}
           </div>
         ) : media.tooLarge ? (
@@ -55,10 +63,11 @@ export function VideoPlayer({ photo }: { photo: LibraryPhoto }) {
             <p>
               This video is over {formatBytes(VIDEO_PLAYBACK_LIMIT)}. Photos loads the whole file
               before it plays, which may slow down or stop this tab.
+              {media.size !== undefined && ` Its size is ${formatBytes(media.size)}.`}
             </p>
-            <button type="button" onClick={media.loadAnyway}>
+            <Button variant="outline" onClick={media.loadAnyway}>
               Load it anyway
-            </button>
+            </Button>
           </div>
         ) : media.error || failed ? (
           <ErrorState
@@ -80,6 +89,8 @@ export function VideoPlayer({ photo }: { photo: LibraryPhoto }) {
             aria-label={photo.name}
             controls
             playsInline
+            autoPlay={autoPlay}
+            onEnded={onEnded}
             preload="metadata"
             onLoadedMetadata={() => setLoaded(true)}
             onError={(event) => {
@@ -88,16 +99,17 @@ export function VideoPlayer({ photo }: { photo: LibraryPhoto }) {
             }}
           />
         ) : (
-          <LoadingSkeleton preset="detail" label="Loading original video…" />
+          <>
+            {poster.url && (
+              // biome-ignore lint/performance/noImgElement: a private picture is an object URL in this browser
+              <img src={poster.url} alt="" draggable={false} />
+            )}
+            <span className="pho-slide-wait" role="status">
+              Loading {photo.name}…
+            </span>
+          </>
         )}
       </figure>
-      <p className="pho-file-size">
-        {media.size !== undefined
-          ? formatBytes(media.size)
-          : media.tooLarge
-            ? `Over ${formatBytes(VIDEO_PLAYBACK_LIMIT)}`
-            : "Original video"}
-      </p>
     </div>
   );
 }

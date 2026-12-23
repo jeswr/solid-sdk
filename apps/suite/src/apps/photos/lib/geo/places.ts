@@ -1,0 +1,132 @@
+// AUTHORED-BY Claude Opus 5.6
+import { haversineDistance } from "./coordinates";
+
+/** A place name, and how far from its point a photo may be to carry it. */
+export interface NamedPoint {
+  readonly name: string;
+  readonly lat: number;
+  readonly long: number;
+}
+export interface PhotoPlace {
+  /** Stable in the address of a place's page. */
+  readonly key: string;
+  readonly name: string;
+  /** The country, or that the place is one of the person's own. */
+  readonly detail?: string;
+}
+/** Cities by country code, as `name|lat|long` joined with `;`. */
+export type CityData = Readonly<Record<string, string>>;
+
+/** English names where the data has the local one. */
+const ENGLISH: Readonly<Record<string, string>> = {
+  "BE:Gent": "Ghent",
+  "BE:Brugge": "Bruges",
+  "BE:Antwerpen": "Antwerp",
+  "BE:Bruxelles": "Brussels",
+  "DE:Köln": "Cologne",
+  "DE:München": "Munich",
+  "DE:Nürnberg": "Nuremberg",
+  "DE:Hannover": "Hanover",
+  "CH:Genève": "Geneva",
+  "CH:Zürich": "Zurich",
+  "NL:Den Haag": "The Hague",
+  "PT:Lisboa": "Lisbon",
+  "ES:Sevilla": "Seville",
+  "IT:Roma": "Rome",
+  "IT:Milano": "Milan",
+  "IT:Napoli": "Naples",
+  "IT:Torino": "Turin",
+  "IT:Firenze": "Florence",
+  "IT:Venezia": "Venice",
+  "IT:Genova": "Genoa",
+  "SE:Göteborg": "Gothenburg",
+  "PL:Kraków": "Krakow",
+  "PL:Warszawa": "Warsaw",
+  "RO:Bucureşti": "Bucharest",
+};
+const IN_CITY = 12_000;
+const NEAR_CITY = 45_000;
+const AT_PLACE = 1_500;
+
+interface City extends NamedPoint {
+  readonly key: string;
+  readonly country: string;
+}
+/** Looks up the nearest city by one-degree squares, so naming thousands of photos is quick. */
+export function cityFinder(data: CityData) {
+  const squares = new Map<string, City[]>();
+  for (const [country, cities] of Object.entries(data))
+    for (const record of cities.split(";")) {
+      const [local = "", lat, long] = record.split("|");
+      const city = {
+        key: `${country}:${local}`,
+        country,
+        name: ENGLISH[`${country}:${local}`] ?? local,
+        lat: Number(lat),
+        long: Number(long),
+      };
+      const square = `${Math.floor(city.lat)},${Math.floor(city.long)}`;
+      const found = squares.get(square);
+      if (found) found.push(city);
+      else squares.set(square, [city]);
+    }
+  return (lat: number, long: number): { city: City; metres: number } | undefined => {
+    let best: { city: City; metres: number } | undefined;
+    // Squares get narrow towards the poles; three to each side covers inhabited latitudes.
+    for (let y = -1; y <= 1; y++)
+      for (let x = -3; x <= 3; x++) {
+        const column = ((((Math.floor(long) + x + 180) % 360) + 360) % 360) - 180;
+        for (const city of squares.get(`${Math.floor(lat) + y},${column}`) ?? []) {
+          const metres = distance(city, { lat, long });
+          if (metres <= NEAR_CITY && (!best || metres < best.metres)) best = { city, metres };
+        }
+      }
+    return best;
+  };
+}
+function distance(a: { lat: number; long: number }, b: { lat: number; long: number }) {
+  return haversineDistance(
+    { latitude: a.lat, longitude: a.long },
+    { latitude: b.lat, longitude: b.long },
+  );
+}
+/** Names where a photo was taken: the person's own places first, then the nearest city. */
+export function placeNamer(
+  cities: CityData,
+  own: readonly NamedPoint[],
+  countryName: (code: string) => string | undefined = () => undefined,
+) {
+  const nearest = cityFinder(cities);
+  const known = new Map<string, PhotoPlace>();
+  return (lat: number, long: number): PhotoPlace => {
+    // About a hundred metres: close enough to share an answer.
+    const spot = `${lat.toFixed(3)},${long.toFixed(3)}`;
+    const cached = known.get(spot);
+    if (cached) return cached;
+    const place = name(lat, long);
+    known.set(spot, place);
+    return place;
+  };
+  function name(lat: number, long: number): PhotoPlace {
+    const found = nearest(lat, long);
+    if (found) {
+      const detail = countryName(found.city.country);
+      const near = found.metres > IN_CITY;
+      return {
+        key: `${near ? "near:" : ""}${found.city.key}`,
+        name: near ? `Near ${found.city.name}` : found.city.name,
+        ...(detail ? { detail } : {}),
+      };
+    }
+    let mine: { point: NamedPoint; metres: number } | undefined;
+    for (const point of own) {
+      const metres = distance(point, { lat, long });
+      if (metres <= AT_PLACE && (!mine || metres < mine.metres)) mine = { point, metres };
+    }
+    if (mine)
+      return { key: `own:${mine.point.name}`, name: mine.point.name, detail: "From Places" };
+    // Without a name, photos within a kilometre or so still belong together.
+    const label = `${Math.abs(lat).toFixed(2)}° ${lat < 0 ? "S" : "N"}, ${Math.abs(long).toFixed(2)}° ${long < 0 ? "W" : "E"}`;
+    return { key: `at:${lat.toFixed(2)},${long.toFixed(2)}`, name: label };
+  }
+}

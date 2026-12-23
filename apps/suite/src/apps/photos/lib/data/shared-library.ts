@@ -1,0 +1,93 @@
+// AUTHORED-BY Claude Opus 5.6
+import { RedirectRefusedError, refuseRedirects } from "@jeswr/guarded-fetch";
+import { documentUrl } from "@jeswr/solid-photos";
+import type { PodSession } from "@/lib/session/pod-session";
+import { photoStorage } from "../model";
+import type { LibraryPhoto } from "./library";
+import { collect, statusOf } from "./shared";
+import { photosFolder } from "./shared-link";
+
+/** Why a shared album or photo can't be shown. */
+export class SharedLinkError extends Error {
+  constructor(readonly reason: "private" | "denied" | "missing" | "unreachable") {
+    super(reason);
+    this.name = "SharedLinkError";
+  }
+}
+export interface SharedPhotos {
+  readonly title: string;
+  readonly description?: string;
+  readonly photos: LibraryPhoto[];
+  /** Photos in the album that this reader can't open. */
+  readonly hidden: number;
+  /** Reads pictures from the owner's Photos folder, and from nowhere else. */
+  readonly source: { readonly fetch: typeof fetch; readonly storageUrl: string };
+}
+/** Reads without the person's sign-in, so another server can't tell who opened a link. */
+export const anonymousFetch: typeof fetch = (input, init) =>
+  fetch(input, { ...init, credentials: "omit", redirect: "error" });
+
+/** A link can be read at once in the demo and on the person's own server. */
+export function opensAtOnce(url: string, session: Pick<PodSession, "mode" | "storageUrl">) {
+  return session.mode === "demo" || new URL(url).origin === new URL(session.storageUrl).origin;
+}
+export async function readSharedPhotos(
+  url: string,
+  kind: "albums" | "items",
+  transport: typeof fetch,
+  signedIn: boolean,
+): Promise<SharedPhotos> {
+  const folder = photosFolder(url, kind);
+  if (!folder) throw new SharedLinkError("missing");
+  const http = refuseRedirects(transport);
+  // Nothing is ever written through a shared link: every destination check refuses.
+  const io = photoStorage(http, new URL("../", folder).href, {
+    verifyDestination: async () => false,
+  });
+  const source = { fetch: http, storageUrl: folder };
+  const load = async (item: string): Promise<LibraryPhoto[]> => {
+    const { photo, etag } = await io.loadPhoto(item);
+    // A shared photo's files are its own; an address elsewhere is never followed.
+    if (!photo?.contentUrl.startsWith(folder)) return [];
+    const { thumbnailUrl, ...rest } = photo;
+    return [
+      {
+        ...rest,
+        ...(thumbnailUrl?.startsWith(folder) ? { thumbnailUrl } : {}),
+        url: item,
+        ref: `${item}#it`,
+        etag,
+        readOnly: true,
+      },
+    ];
+  };
+  try {
+    if (kind === "items") {
+      const photos = await load(documentUrl(url));
+      if (!photos[0]) throw new SharedLinkError("missing");
+      return { title: photos[0].name, photos, hidden: 0, source };
+    }
+    const { album } = await io.loadAlbum(url);
+    if (!album) throw new SharedLinkError("missing");
+    const items = `${folder}items/`;
+    const listed = album.members.filter(
+      (ref) => ref.startsWith(items) && photosFolder(ref, "items") === folder,
+    );
+    const { items: photos } = await collect(listed.map(documentUrl), load);
+    return {
+      title: album.name,
+      ...(album.description ? { description: album.description } : {}),
+      photos,
+      hidden: album.members.length - photos.length,
+      source,
+    };
+  } catch (error) {
+    if (error instanceof SharedLinkError) throw error;
+    const status = statusOf(error);
+    if (status === 401 || status === 403)
+      throw new SharedLinkError(signedIn ? "denied" : "private");
+    if (status === 404 || status === 410 || error instanceof RedirectRefusedError)
+      throw new SharedLinkError("missing");
+    throw new SharedLinkError("unreachable");
+  }
+}

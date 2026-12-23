@@ -171,8 +171,8 @@ it("persists two keyword changes queued before the first save settles", async ()
   let first!: Promise<boolean>;
   let second!: Promise<boolean>;
   await act(async () => {
-    first = s.state.keywords(original, ["garden"]);
-    second = s.state.keywords(original, ["garden", "roses"]);
+    first = s.state.editPhoto(original, { keywords: ["garden"] });
+    second = s.state.editPhoto(original, { keywords: ["garden", "roses"] });
     await started.promise;
   });
   expect(s.state.photos[0]?.keywords).toEqual(["garden", "roses"]);
@@ -237,8 +237,8 @@ it("keeps recovery copies when emptying trash and can still retry from the live 
 it("retains album-specific document failures and clears them after Retry", async () => {
   const s = await setup();
   await act(async () => {
-    expect(await s.state.newAlbum("Garden")).toBe(true);
-    expect(await s.state.newAlbum("Trip")).toBe(true);
+    expect(await s.state.newAlbum("Garden")).toMatch(/^https:.*\.ttl$/);
+    expect(await s.state.newAlbum("Trip")).toMatch(/^https:.*\.ttl$/);
   });
   const broken = `${s.io.root}albums/garden.ttl`;
   s.intercept(async (url) => (url === broken ? new Response(null, { status: 500 }) : undefined));
@@ -255,7 +255,7 @@ it("creates an album populated with the selection when PUT supplies no ETag", as
   const refs = s.state.photos.map((photo) => photo.ref);
   s.omitEtags.add(`${s.io.root}albums/selected.ttl`);
   await act(async () => {
-    expect(await s.state.newAlbum("Selected", refs)).toBe(true);
+    expect(await s.state.newAlbum("Selected", refs)).toMatch(/^https:.*\.ttl$/);
   });
   expect(s.state.albums).toHaveLength(1);
   expect(s.state.albums[0]?.members).toEqual(refs);

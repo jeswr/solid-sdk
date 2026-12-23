@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { toast, type UploadItem } from "@jeswr/suite-ui";
 import {
@@ -15,6 +16,7 @@ import {
 import type { PodSession } from "@/lib/session/pod-session";
 import { groupDirectory } from "../../../shell/groups/client";
 import { browserEncoder, LocationStripError } from "../lib/browser/encoder";
+import { mediaCache } from "../lib/browser/media-cache";
 import { shareAddedPhotos } from "../lib/data/album-groups";
 import {
   changeMembers,
@@ -24,7 +26,15 @@ import {
   type StoredAlbum,
 } from "../lib/data/albums";
 import { preferenceStore, setFavourites } from "../lib/data/favourites";
-import { createKeywordWriter, type LibraryPhoto, listLibrary } from "../lib/data/library";
+import { extendGroups, removeGroup } from "../lib/data/group-access";
+import {
+  changePhoto,
+  createPhotoWriter,
+  type LibraryPhoto,
+  listLibrary,
+  type PhotoChanges,
+} from "../lib/data/library";
+import { type AccessChange, changeAccess, photoFiles } from "../lib/data/photo-access";
 import {
   destinationConfirmer,
   destinationGuard,
@@ -50,7 +60,8 @@ import {
   trashPhoto,
 } from "../lib/data/trash";
 import { type UploadResult, uploadFiles } from "../lib/data/upload";
-import { type CaptureMetadata, PrivateDestinationError } from "../lib/model";
+import { quarterTurn } from "../lib/library/turn";
+import { type CaptureMetadata, PrivateDestinationError, thumbnailPlan } from "../lib/model";
 import { VideoLocationError } from "../lib/model/mp4";
 
 interface Snapshot {
@@ -72,6 +83,22 @@ const empty: Snapshot = {
 };
 const Context = createContext<ReturnType<typeof usePhotosState> | null>(null);
 
+function accessFailed(sharing: boolean, retry: () => Promise<void>) {
+  toast.error(
+    sharing
+      ? "Some photos couldn't be shared. People with access may not see all of them yet."
+      : "Some photos are still open to people you removed.",
+    {
+      duration: Number.POSITIVE_INFINITY,
+      action: {
+        label: "Try again",
+        onClick: () => {
+          void retry();
+        },
+      },
+    },
+  );
+}
 function usePhotosState(session: PodSession) {
   // One upload per file: reuse a recent positive owner-only result instead of re-walking all
   // three containers for every file (Photos N12).
@@ -95,13 +122,15 @@ function usePhotosState(session: PodSession) {
     () => preferenceStore(session.fetch, session.storageUrl, verifyDestination, verifyNewDocument),
     [session, verifyDestination, verifyNewDocument],
   );
-  const writeKeywords = useMemo(() => createKeywordWriter(io), [io]);
+  const writePhoto = useMemo(() => createPhotoWriter(io), [io]);
   const writeAlbum = useMemo(() => createAlbumWriter(io), [io]);
   const trashOperations = useRef(new Map<string, string>());
   const [snapshot, setSnapshot] = useState<Snapshot>(empty);
   const [status, setStatus] = useState<"loading" | "ready" | "empty" | "error">("loading");
   const [saving, setSaving] = useState(false);
   const [announcement, announce] = useState("");
+  /** Photo files still being given the access that their album or photo already has. */
+  const [accessProgress, setAccessProgress] = useState<{ done: number; total: number }>();
   const baseline = useRef(empty);
   const pending = useRef<{ id: number; patch: Patch }[]>([]);
   /** Takeout imports in progress; they refresh the library once, at their end. */
@@ -180,6 +209,7 @@ function usePhotosState(session: PodSession) {
       ++generation.current;
       clearTimeout(timer);
       unsubscribe();
+      mediaCache(session).clear();
     };
   }, [session, io, refresh]);
   const run = useCallback(
@@ -218,6 +248,101 @@ function usePhotosState(session: PodSession) {
     },
     [redraw, refresh],
   );
+  const accessQueue = useRef<Promise<unknown>>(Promise.resolve());
+  /** Runs one long change of access at a time and shows how far it is. */
+  const trackAccess = useCallback(
+    <T,>(total: number, work: (progress: (done: number) => void) => Promise<T>): Promise<T> => {
+      const next = accessQueue.current.then(async () => {
+        const show = (value?: { done: number; total: number }) => {
+          if (alive.current) setAccessProgress(value);
+        };
+        show({ done: 0, total });
+        try {
+          return await work((done) => show({ done, total }));
+        } finally {
+          show();
+        }
+      });
+      accessQueue.current = next.catch(() => {});
+      return next;
+    },
+    [],
+  );
+  /**
+   * Repeats a change of access on the files of some photos, after the album or photo itself was
+   * changed. It runs on when the dialog closes; what fails is offered again.
+   */
+  const changePhotoAccess = useCallback(
+    async (files: readonly string[], changes: readonly AccessChange[]) => {
+      if (!files.length || !changes.length) return;
+      const failed = await trackAccess(files.length, async (progress) => {
+        const { VerifiedWacSharingAdapter } = await import(
+          "../../../shell/share/verified-wac-adapter"
+        );
+        return changeAccess(files, changes, () => new VerifiedWacSharingAdapter(session), progress);
+      }).catch(() => [...files]);
+      if (failed.length && alive.current)
+        accessFailed(
+          changes.some(({ view }) => view),
+          () => changePhotoAccess(failed, changes),
+        );
+    },
+    [session, trackAccess],
+  );
+  /** The same for a group that was added to, or removed from, an album or photo. */
+  const changeGroupAccess = useCallback(
+    async (target: string, files: readonly string[], removed: ReadonlyMap<string, Set<string>>) => {
+      const added = await trackAccess(files.length, (progress) =>
+        extendGroups(session, io.root, target, files, progress),
+      ).then(
+        () => true,
+        () => false,
+      );
+      if (!added && alive.current)
+        accessFailed(true, () => changeGroupAccess(target, files, new Map()));
+      for (const [group, keep] of removed) {
+        const open = files.filter((file) => !keep.has(file));
+        const failed = await trackAccess(open.length, (progress) =>
+          removeGroup(session, group, open, progress),
+        );
+        if (failed.length && alive.current)
+          accessFailed(false, () => changeGroupAccess(target, failed, new Map([[group, keep]])));
+      }
+    },
+    [session, io, trackAccess],
+  );
+  useEffect(() => {
+    if (!accessProgress) return;
+    // Leaving now would share or unshare only some of the photos.
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [accessProgress]);
+  /** The people who can already open an album can also open the photos added to it. */
+  const shareWithAlbumPeople = useCallback(
+    async (album: string, refs: readonly string[]) => {
+      const [{ WacSharingAdapter }, { existingAccess }] = await Promise.all([
+        import("../../../shell/share/wac-adapter"),
+        import("../lib/data/photo-access"),
+      ]);
+      let changes: AccessChange[];
+      try {
+        const access = await new WacSharingAdapter(session).load(
+          album,
+          new AbortController().signal,
+        );
+        changes = existingAccess(access);
+      } catch {
+        return; // An album without its own access rules is not shared.
+      }
+      const added = new Set(refs);
+      const files = baseline.current.photos
+        .filter(({ ref }) => added.has(ref))
+        .flatMap((photo) => photoFiles(io.root, photo.url, photo));
+      await changePhotoAccess(files, changes);
+    },
+    [session, io, changePhotoAccess],
+  );
   /** Groups the album is shared with get Viewer access to the photos added to it. */
   const shareWithAlbumGroups = useCallback(
     async (album: string, refs: string[]) => {
@@ -252,7 +377,10 @@ function usePhotosState(session: PodSession) {
           added = changed.members.filter((member) => !fresh.members.includes(member));
           return changed;
         });
-        if (added.length) await shareWithAlbumGroups(url, added);
+        if (added.length) {
+          await shareWithAlbumGroups(url, added);
+          void shareWithAlbumPeople(url, added);
+        }
         announce(message);
         return (state) => ({
           ...state,
@@ -260,27 +388,28 @@ function usePhotosState(session: PodSession) {
         });
       });
     },
-    [writeAlbum, run, shareWithAlbumGroups],
+    [writeAlbum, run, shareWithAlbumGroups, shareWithAlbumPeople],
   );
+  /** Resolves with the new album's address, or undefined when it wasn't saved. */
   const newAlbum = useCallback(
-    (name: string, refs: string[] = []) => {
+    async (name: string, refs: string[] = []): Promise<string | undefined> => {
       const temporary: StoredAlbum = {
         name,
         url: `${io.root}albums/pending-${crypto.randomUUID()}.ttl`,
         etag: null,
         members: refs,
       };
-      return run(
+      let url: string | undefined;
+      const ok = await run(
         (s) => ({ ...s, albums: [...s.albums, temporary] }),
         async () => {
           const created = await createAlbum(io, name, new Date().toISOString(), refs);
-          const patch: Patch = (s) => ({
-            ...s,
-            albums: [...s.albums, { ...created, members: refs }],
-          });
-          return patch;
+          url = created.url;
+          announce(`${name} created`);
+          return (s) => ({ ...s, albums: [...s.albums, { ...created, members: refs }] });
         },
       );
+      return ok ? url : undefined;
     },
     [io, run],
   );
@@ -446,23 +575,57 @@ function usePhotosState(session: PodSession) {
       ),
     [io, run, restore],
   );
-  const keywords = useCallback(
-    (photo: LibraryPhoto, value: string[]) => {
+  /** Save a caption, keywords or details; the photo's own file never changes. */
+  const editPhoto = useCallback(
+    (photo: LibraryPhoto, changes: PhotoChanges, after?: () => Promise<void>) => {
       const patch: Patch = (s) => ({
         ...s,
         photos: s.photos.map((item) =>
-          item.ref === photo.ref ? { ...item, keywords: value } : item,
+          item.ref === photo.ref ? changePhoto(item, changes) : item,
         ),
       });
       return run(patch, async () => {
-        const saved = await writeKeywords(photo, value);
+        const saved = await writePhoto(photo, changes);
+        await after?.();
         return (s) => ({
           ...s,
           photos: s.photos.map((item) => (item.ref === saved.ref ? saved : item)),
         });
       });
     },
-    [writeKeywords, run],
+    [writePhoto, run],
+  );
+  /**
+   * Turn a photo a quarter to the right. Only how it is shown is saved, with a new thumbnail:
+   * the original file keeps every byte, so turning it back loses nothing.
+   */
+  const rotate = useCallback(
+    async (photo: LibraryPhoto) => {
+      const orientation = quarterTurn(photo.exif.orientation ?? 1);
+      const { pixelWidth, pixelHeight } = photo.exif;
+      return editPhoto(photo, { exif: { ...photo.exif, orientation } }, async () => {
+        const { thumbnailUrl } = photo;
+        if (!thumbnailUrl || !pixelWidth || !pixelHeight) return;
+        try {
+          const image = mediaCache(session).use(photo.contentUrl);
+          try {
+            const { src } = await image.ready;
+            const original = await (await fetch(src)).blob();
+            const thumbnail = await browserEncoder.thumbnail(
+              original,
+              thumbnailPlan(pixelWidth, pixelHeight, orientation),
+            );
+            await io.replaceThumbnail(thumbnailUrl, thumbnail);
+          } finally {
+            image.release();
+          }
+        } catch {
+          toast.warning("The photo was turned, but its small preview wasn't updated.");
+        }
+        mediaCache(session).forget(thumbnailUrl);
+      });
+    },
+    [editPhoto, io, session],
   );
   /** Resolves with the saved photo's document URL, or undefined when it didn't save. */
   const startUpload = useCallback(
@@ -629,7 +792,7 @@ function usePhotosState(session: PodSession) {
               (current) => changeMembers(current, refs, true),
               `Added photos to ${title}`,
             ),
-          createAlbum: (title, refs) => newAlbum(title, refs),
+          createAlbum: async (title, refs) => Boolean(await newAlbum(title, refs)),
           ...progress,
         });
       } finally {
@@ -678,7 +841,11 @@ function usePhotosState(session: PodSession) {
     restore,
     resume,
     purge,
-    keywords,
+    editPhoto,
+    rotate,
+    changePhotoAccess,
+    changeGroupAccess,
+    accessProgress,
     uploads,
     upload,
     importTakeout,

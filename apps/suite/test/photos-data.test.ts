@@ -13,12 +13,8 @@ import {
   saveAlbum,
 } from "../src/apps/photos/lib/data/albums";
 import { preferenceStore, setFavourites } from "../src/apps/photos/lib/data/favourites";
-import {
-  dayGroups,
-  listLibrary,
-  saveKeywords,
-  searchPhotos,
-} from "../src/apps/photos/lib/data/library";
+import { dayGroups, listLibrary, savePhotoChanges } from "../src/apps/photos/lib/data/library";
+import { searchPhotos } from "../src/apps/photos/lib/data/search";
 import { children, collect, requireEtag, statusOf } from "../src/apps/photos/lib/data/shared";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
 import {
@@ -133,28 +129,32 @@ describe("Photos library and shared reads", () => {
     expect(library.items).toHaveLength(4);
     const imported = library.items.find((item) => item.ref === `${url}#it`);
     if (!imported) throw new Error("Missing connector photo");
-    await expect(saveKeywords(io, imported, ["keep others"])).rejects.toThrow("read-only");
+    await expect(savePhotoChanges(io, imported, { keywords: ["keep others"] })).rejects.toThrow(
+      "read-only",
+    );
     expect(library.failures).toHaveLength(1);
     expect(library.groups.map((group) => group.key)).toEqual(["2026-10-29", "undated"]);
-    expect(library.groups[0]?.monthLabel).toBe("October 2026");
-    expect(library.groups[1]?.monthLabel).toBe("Undated");
     const album = { ...(await createAlbum(io, "Ghent trip", NOW)), members: [`${url}#it`] };
     expect(searchPhotos(library.items, [album], "October water")).toHaveLength(1);
     expect(searchPhotos(library.items, [album], "2026-10")).toHaveLength(2);
     expect(searchPhotos(library.items, [album], "Ghent trip")).toHaveLength(1);
     expect(searchPhotos(library.items, [], "undated")).toHaveLength(2);
-    expect(searchPhotos(library.items, [], "")).toHaveLength(4);
+    expect(searchPhotos(library.items, [], "")).toEqual([]);
     expect(searchPhotos(library.items, [], "missing")).toEqual([]);
     const own = library.items.find((item) => item.name === "one.png");
     expect(own).toBeDefined();
     if (!own) throw new Error("Missing own photo");
-    await saveKeywords(io, own, ["new", "new"]);
+    await savePhotoChanges(io, own, { keywords: ["new", "new"] });
     expect((await io.loadPhoto(own.url)).photo?.keywords).toEqual(["new"]);
-    await expect(saveKeywords(io, own, ["stale"])).rejects.toMatchObject({ status: 412 });
-    await expect(saveKeywords(io, { ...own, ref: `${url}#other` }, [])).rejects.toThrow(
-      "read-only",
+    await expect(savePhotoChanges(io, own, { keywords: ["stale"] })).rejects.toMatchObject({
+      status: 412,
+    });
+    await expect(
+      savePhotoChanges(io, { ...own, ref: `${url}#other` }, { keywords: [] }),
+    ).rejects.toThrow("read-only");
+    await expect(savePhotoChanges(io, { ...own, etag: null }, { keywords: [] })).rejects.toThrow(
+      "ETag",
     );
-    await expect(saveKeywords(io, { ...own, etag: null }, [])).rejects.toThrow("ETag");
     failures.set(`GET ${io.root}items/`, 403);
     await expect(listLibrary(io)).rejects.toMatchObject({ status: 403 });
   });

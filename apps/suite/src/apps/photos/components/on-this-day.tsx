@@ -1,0 +1,46 @@
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+import Link from "next/link";
+import { useMemo } from "react";
+import { photoOpened } from "../lib/browser/last-viewed";
+import type { LibraryPhoto } from "../lib/data/library";
+import { onThisDay } from "../lib/library/dates";
+import { photoHref } from "./photo-grid";
+import { PhotoImage } from "./photo-image";
+
+/** Photos taken on today's date in earlier years. */
+export function OnThisDay({ photos }: { photos: readonly LibraryPhoto[] }) {
+  const memories = useMemo(() => onThisDay(photos), [photos]);
+  if (!memories.length) return null;
+  return (
+    <section className="pho-memories" aria-labelledby="pho-memories">
+      <h2 id="pho-memories">On this day</h2>
+      <ul>
+        {memories.slice(0, 8).map(({ years, photos: items }) => {
+          const cover = items[0] as LibraryPhoto;
+          const when = years === 1 ? "1 year ago" : `${years} years ago`;
+          return (
+            <li key={years}>
+              <Link
+                href={photoHref(cover.ref, "/photos")}
+                aria-label={`${when}: ${cover.name}${items.length > 1 ? ` and ${items.length - 1} more` : ""}`}
+                onClick={() => photoOpened("/photos", cover.ref, 0)}
+              >
+                <PhotoImage
+                  url={
+                    cover.thumbnailUrl ?? (cover.kind === "video" ? undefined : cover.contentUrl)
+                  }
+                  name=""
+                />
+                <span aria-hidden="true">
+                  <strong>{when}</strong>
+                  {items.length > 1 ? `${items.length} photos` : cover.name}
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
