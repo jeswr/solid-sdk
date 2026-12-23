@@ -20,6 +20,7 @@ export interface OutboxItem {
   where: string;
   queuedAt: Date;
   state: "pending" | "failed";
+  /** Why it failed or, while it is still pending, why the last try did not work. */
   error?: string;
   /**
    * The app that queued it replays it itself (not the shell outbox): the sheet's Retry all does

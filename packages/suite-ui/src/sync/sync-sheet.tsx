@@ -104,6 +104,11 @@ export function SyncSheet({
                     <time dateTime={item.queuedAt.toISOString()} className="suite-sync-note">
                       {relativeTime(item.queuedAt, now, locale)}
                     </time>
+                    {item.state === "pending" && item.error && (
+                      <span className="suite-sync-note">
+                        The last try didn't work and will be repeated: {item.error}
+                      </span>
+                    )}
                     {item.state === "failed" && (
                       <>
                         <p role="alert" className="suite-sync-error">
