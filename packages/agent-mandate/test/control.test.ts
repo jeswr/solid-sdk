@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { fromRdf } from "@jeswr/agent-model";
 import { AGENT, agent, DCT, PROV, XSD } from "@jeswr/agent-model/vocab";
 import { parseRdf } from "@jeswr/fetch-rdf";
@@ -323,6 +324,27 @@ it("rejects expiry at the boundary and invalid verification clocks", async () =>
       valid: false,
       reason: "expired",
     });
+});
+it("returns the limiting part of an expired account setting only when asked", async () => {
+  const lapsed = { ...options(), now: () => new Date("2099-01-01"), lapsedLimits: true };
+  const doc = await issueControlStatement(statement, key, NOW);
+  const { restrictions: _restrictions, ...limits } = statement;
+  expect(await verifyControlStatement(doc, lapsed)).toEqual({ valid: true, statement: limits });
+  // Before expiry nothing is removed, and an unreadable clock still refuses.
+  expect(await verifyControlStatement(doc, { ...lapsed, now: clock })).toEqual({
+    valid: true,
+    statement,
+  });
+  expect(await verifyControlStatement(doc, { ...lapsed, now: () => new Date("invalid") })).toEqual({
+    valid: false,
+    reason: "expired",
+  });
+  // Nothing else outlives its expiry: a permitting setting, or another kind.
+  const { bindingState: _state, ...permits } = statement;
+  for (const claims of [permits, { ...limits, kind: "Resume" as const }])
+    expect(
+      await verifyControlStatement(await issueControlStatement(claims, key, NOW), lapsed),
+    ).toEqual({ valid: false, reason: "expired" });
 });
 it.each(INVALID_INSTANTS)("rejects signed invalid/lossy expiry %s", async (expires) => {
   const doc = await signedChange((s) => {
