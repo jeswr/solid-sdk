@@ -569,6 +569,11 @@ async function trustedRun(tlsDir) {
       const info = JSON.parse(await readFile(join(root, "apps/suite/www/build-info.json"), "utf8"));
       assert.equal(info.target, "native");
       assert.equal(info.clientIdUrl, CLIENT_ID);
+      // For a later browser run over the same export; the copy here is deleted below.
+      if (process.env.REAL_SUITE_EXPORT_COPY)
+        await cp(join(root, "apps/suite/www"), process.env.REAL_SUITE_EXPORT_COPY, {
+          recursive: true,
+        });
       await execute("pnpm", ["--filter", "@jeswr/app-mobile", "sync:android"], {
         cwd: root,
         env,

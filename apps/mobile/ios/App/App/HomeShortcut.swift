@@ -67,8 +67,13 @@ final class SuiteWebView: WKWebView {
     var startURL: URL?
 
     override func load(_ request: URLRequest) -> WKNavigation? {
-        guard let url = startURL else { return super.load(request) }
+        super.load(redirected(request))
+    }
+
+    /// The chosen page in place of the first request, and every later request as it is.
+    func redirected(_ request: URLRequest) -> URLRequest {
+        guard let url = startURL else { return request }
         startURL = nil
-        return super.load(URLRequest(url: url))
+        return URLRequest(url: url)
     }
 }

@@ -47,11 +47,15 @@ final class HomeShortcutTests: XCTestCase {
 
     func testTheFirstLoadGoesToTheChosenPageAndLaterLoadsAreUnchanged() throws {
         let view = SuiteWebView(frame: .zero, configuration: WKWebViewConfiguration())
-        view.startURL = URL(string: "about:blank#chosen")
-        _ = view.load(URLRequest(url: try XCTUnwrap(URL(string: "about:blank#start"))))
+        let chosen = try XCTUnwrap(URL(string: "https://suite.example/tasks/"))
+        let start = URLRequest(url: try XCTUnwrap(remote))
+        view.startURL = chosen
+        XCTAssertEqual(view.redirected(start).url, chosen)
         XCTAssertNil(view.startURL)
-        XCTAssertEqual(view.url?.fragment, "chosen")
-        _ = view.load(URLRequest(url: try XCTUnwrap(URL(string: "about:blank#later"))))
-        XCTAssertEqual(view.url?.fragment, "later")
+        XCTAssertEqual(view.redirected(start), start)
+        // The web view's own loads go through it.
+        view.startURL = URL(string: "about:blank")
+        _ = view.load(URLRequest(url: try XCTUnwrap(URL(string: "about:blank"))))
+        XCTAssertNil(view.startURL)
     }
 }
