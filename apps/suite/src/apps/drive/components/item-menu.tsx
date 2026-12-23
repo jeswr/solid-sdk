@@ -41,6 +41,7 @@ import {
   Link,
   Link2,
   type LucideIcon,
+  Music,
   Palette,
   Pencil,
   RotateCcw,
@@ -58,6 +59,7 @@ import { appName, mayChange } from "../lib/documents/documents";
 import { FOLDER_COLOURS, type FolderColour } from "../lib/model/prefs";
 import { useDrive } from "../state/drive-context";
 import { useOpenWithDocs } from "../state/open-with-docs";
+import { useOpenWithMusic } from "../state/open-with-music";
 import { useOpenWithSheets } from "../state/open-with-sheets";
 import { pinItem, unpin } from "../state/pins";
 import { pinRoot, toggleShortcut, useSavedItems } from "../state/saved-items";
@@ -98,6 +100,7 @@ export function useItemMenu(
   const saved = useSavedItems(session);
   const openWithDocs = useOpenWithDocs(targets.length === 1 ? targets[0] : undefined);
   const openWithSheets = useOpenWithSheets(targets.length === 1 ? targets[0] : undefined);
+  const openWithMusic = useOpenWithMusic(targets.length === 1 ? targets[0] : undefined);
   const hasWorkbook = targets.some(isWorkbookLike);
   const writable = targets.every((item) =>
     mayChange(item.url, { storageUrl: session.storageUrl, driveRoot }),
@@ -120,7 +123,7 @@ export function useItemMenu(
       shortcut: "Enter",
       onSelect: () => actions.open(first, siblings, ui.setPreview),
     });
-    if (openWithDocs || openWithSheets) {
+    if (openWithDocs || openWithSheets || openWithMusic) {
       const disabledReason =
         openWithDocs?.kind === "convert" ? openWithDocs.disabledReason : undefined;
       entries.push({
@@ -154,6 +157,18 @@ export function useItemMenu(
                     ? { hint: openWithSheets.disabledReason }
                     : {}),
                   onSelect: () => void openWithSheets.run(),
+                },
+              ]
+            : []),
+          ...(openWithMusic
+            ? [
+                {
+                  id: "open-with-music",
+                  label: "Music",
+                  icon: Music,
+                  disabled: openWithMusic.pending || !online,
+                  ...(online ? {} : { hint: OFFLINE_REASON }),
+                  onSelect: () => void openWithMusic.run(),
                 },
               ]
             : []),

@@ -30,6 +30,31 @@ export interface PreviewText {
   discovery?: EndpointCapture | undefined;
 }
 
+/** Formatted Markdown; the plain text shows until the formatter has loaded, or if it fails. */
+function Markdown({ text }: { text: string }) {
+  const [formatted, setFormatted] = useState<{ text: string; html: string }>();
+  useEffect(() => {
+    let live = true;
+    import("../lib/preview/markdown").then(
+      ({ markdownHtml }) => live && setFormatted({ text, html: markdownHtml(text) }),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [text]);
+  return formatted?.text === text ? (
+    <article
+      className="drv-preview-text drv-markdown"
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: markdownHtml keeps an allowlist of tags, without scripts, styles or pictures
+      // biome-ignore lint/style/useNamingConvention: React's name
+      dangerouslySetInnerHTML={{ __html: formatted.html }}
+    />
+  ) : (
+    <pre className="drv-preview-text">{text}</pre>
+  );
+}
+
 /** Retain the opened version and local edits across background preview refreshes. */
 export function TextPreview({
   item,
@@ -301,7 +326,11 @@ export function TextPreview({
               Edit
             </Button>
           ) : null}
-          <pre className="drv-preview-text">{current.text}</pre>
+          {current.contentType === "text/markdown" ? (
+            <Markdown text={current.text} />
+          ) : (
+            <pre className="drv-preview-text">{current.text}</pre>
+          )}
           {current.truncated ? <p className="drv-preview-note">Showing the first 1 MB.</p> : null}
         </>
       )}
