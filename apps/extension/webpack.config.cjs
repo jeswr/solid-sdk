@@ -28,6 +28,8 @@ module.exports = {
   },
   resolve: {
     extensions: ['.ts', '.js'],
+    // The Suite's calendar modules name their TypeScript siblings with a .js extension.
+    extensionAlias: { '.js': ['.js', '.ts'] },
   },
   module: {
     rules: [
