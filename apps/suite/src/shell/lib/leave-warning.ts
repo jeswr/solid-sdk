@@ -11,55 +11,70 @@ interface HistoryEntry {
 interface HistoryEntries extends EventTarget {
   readonly currentEntry: HistoryEntry | null;
 }
-/** How long to expect the event of a move that this guard makes itself. */
-const RESTORE_MS = 1_000;
+/** How long to wait for the event of a move made here: one that finds no entry raises none. */
+const EXPECT_MS = 1_000;
 
+const historyEntries = () => (window as { navigation?: HistoryEntries }).navigation;
 const pageOf = (entry: HistoryEntry) => entry.url?.split("#")[0];
+
+/** The entry that the last move left, noted while something could be lost. */
+let left: HistoryEntry | undefined;
+const moved = (event: Event) => {
+  left = (event as Event & { from?: HistoryEntry }).from;
+};
+/** Holds for one `popstate`, and never past a time by which it would have come. */
+function expectMove() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const clear = () => {
+    const expected = timer !== undefined;
+    clearTimeout(timer);
+    timer = undefined;
+    return expected;
+  };
+  return {
+    start() {
+      clear();
+      timer = setTimeout(clear, EXPECT_MS);
+    },
+    /** Whether the move was expected; the next one is not. */
+    take: clear,
+  };
+}
+/** The return after "stay". */
+const restoring = expectMove();
+/** A Back that the person has already agreed to. */
+const agreed = expectMove();
+
+function back(event: Event) {
+  const from = left;
+  left = undefined;
+  if (restoring.take()) {
+    event.stopImmediatePropagation();
+    return;
+  }
+  if (agreed.take() || !leavingNeedsWarning()) return;
+  const to = historyEntries()?.currentEntry;
+  // A link to a heading is the same page: nothing is lost.
+  if (from && to && pageOf(from) === pageOf(to)) return;
+  if (window.confirm(LEAVE_QUESTION)) return;
+  event.stopImmediatePropagation();
+  restoring.start();
+  // Without the Navigation API the direction is unknown; it is nearly always Back.
+  window.history.go(from && to ? from.index - to.index : 1);
+}
 
 /**
  * Browser Back and Forward inside the suite raise `popstate`, not `beforeunload`, and only after
  * the address has changed. Ask then. To stay, return to the entry that was left and keep the
- * event from the router, so the page, and what was typed in it, never unmounts. Listening in the
- * capture phase puts this before the router's own listener, whichever was added first.
+ * event from the router, so the page, and what was typed in it, never unmounts.
+ *
+ * Chrome runs the `popstate` listeners of `window` in the order they were added, capture or not,
+ * so this only works when it is called before the router adds its own: `instrumentation-client.ts`
+ * does. The listener stays for the life of the page; calling again changes nothing.
  */
-function askOnBack(): () => void {
-  const entries = (window as { navigation?: HistoryEntries }).navigation;
-  let left: HistoryEntry | undefined;
-  let restoring: ReturnType<typeof setTimeout> | undefined;
-  const moved = (event: Event) => {
-    left = (event as Event & { from?: HistoryEntry }).from;
-  };
-  const back = (event: Event) => {
-    const from = left;
-    left = undefined;
-    if (restoring !== undefined) {
-      clearTimeout(restoring);
-      restoring = undefined;
-      event.stopImmediatePropagation();
-      return;
-    }
-    if (!leavingNeedsWarning()) return;
-    const to = entries?.currentEntry;
-    // A link to a heading is the same page: nothing is lost.
-    if (from && to && pageOf(from) === pageOf(to)) return;
-    if (window.confirm(LEAVE_QUESTION)) return;
-    event.stopImmediatePropagation();
-    // If the return finds no entry to go to, it raises no event: never swallow a later Back.
-    restoring = setTimeout(() => {
-      restoring = undefined;
-    }, RESTORE_MS);
-    // Without the Navigation API the direction is unknown; it is nearly always Back.
-    window.history.go(from && to ? from.index - to.index : 1);
-  };
-  entries?.addEventListener("currententrychange", moved);
+export function watchHistory(): void {
   window.addEventListener("popstate", back, true);
-  return () => {
-    clearTimeout(restoring);
-    entries?.removeEventListener("currententrychange", moved);
-    window.removeEventListener("popstate", back, true);
-  };
 }
-let stopAsking: (() => void) | undefined;
 
 /**
  * Ask before the page closes, before Back or Forward leaves it, and make the shell's links ask
@@ -71,15 +86,16 @@ export function warnBeforeLeaving(unsaved: () => boolean = () => true): () => vo
     event.preventDefault();
     event.returnValue = "";
   };
+  watchHistory();
+  if (!holders.size) historyEntries()?.addEventListener("currententrychange", moved);
   holders.set(warn, unsaved);
   window.addEventListener("beforeunload", warn);
-  stopAsking ??= askOnBack();
   return () => {
     holders.delete(warn);
     window.removeEventListener("beforeunload", warn);
     if (holders.size) return;
-    stopAsking?.();
-    stopAsking = undefined;
+    historyEntries()?.removeEventListener("currententrychange", moved);
+    left = undefined;
   };
 }
 
@@ -100,6 +116,15 @@ export function leaveBy(go: () => void, load: () => void): void {
   if (!leavingNeedsWarning()) go();
   else if (ask) ask(go);
   else load();
+}
+
+/** Back, for the phone's own button. An answer to the app's question is not asked for again. */
+export function leaveByBack(): void {
+  const go = () => window.history.back();
+  leaveBy(() => {
+    agreed.start();
+    go();
+  }, go);
 }
 
 /** For moves that load no page, such as an account switch: true when nothing would be lost. */

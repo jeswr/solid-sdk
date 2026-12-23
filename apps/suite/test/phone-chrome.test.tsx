@@ -165,6 +165,11 @@ it("asks before going back would lose unsaved work", async () => {
   await act(() => fixture.back?.({ canGoBack: true }));
   await press("Leave");
   expect(back).toHaveBeenCalledOnce();
+  // The history then reports the move, which the browser's own question must let through.
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal("confirm", confirm);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  expect(confirm).not.toHaveBeenCalled();
   release();
   await view.unmount();
 });

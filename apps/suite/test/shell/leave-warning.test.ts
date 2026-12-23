@@ -2,7 +2,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  answerLeaving,
   LEAVE_QUESTION,
+  leaveByBack,
   leavingNeedsWarning,
   mayLeave,
   warnBeforeLeaving,
@@ -143,4 +145,58 @@ it("closing the page asks only while something is unsaved", () => {
   expect(close()).toBe(false);
   unsaved = true;
   expect(close()).toBe(true);
+});
+
+it("asks before the router moves in a browser that ignores the capture phase, as Chrome does", async () => {
+  await move(-1);
+  window.removeEventListener("popstate", router);
+  router.mockClear();
+  const add = window.addEventListener.bind(window);
+  const spy = vi
+    .spyOn(window, "addEventListener")
+    .mockImplementation(((...[type, listener]: Parameters<typeof window.addEventListener>) =>
+      add(type, listener)) as typeof window.addEventListener);
+  vi.resetModules();
+  // The browser runs this before any other code of the app, and so before the router starts.
+  await import("../../src/instrumentation-client");
+  window.addEventListener("popstate", router);
+  const page = await import("../../src/shell/lib/leave-warning");
+  const release = page.warnBeforeLeaving();
+  confirm.mockReturnValue(false);
+  await move(-1);
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(LEAVE_QUESTION);
+  expect(router).not.toHaveBeenCalled();
+  expect(location.pathname).toBe("/form");
+  release();
+  await move(-1);
+  expect(router).toHaveBeenCalledOnce();
+  spy.mockRestore();
+});
+
+it("the phone's Back asks once: its own question stands for the browser's", async () => {
+  let answer: (() => void) | undefined;
+  const stop = answerLeaving((go) => {
+    answer = go;
+  });
+  guard();
+  leaveByBack();
+  expect(answer).toBeTypeOf("function");
+  expect(location.pathname).toBe("/next");
+  answer?.();
+  await vi.waitFor(() => expect(location.pathname).toBe("/form"));
+  await vi.waitFor(() => expect(router).toHaveBeenCalledOnce());
+  expect(confirm).not.toHaveBeenCalled();
+  // The answer was for that one move.
+  confirm.mockReturnValue(true);
+  await move(-1);
+  expect(confirm).toHaveBeenCalledOnce();
+  stop();
+});
+
+it("without the phone's question, its Back still asks through the browser", async () => {
+  guard();
+  confirm.mockReturnValue(true);
+  leaveByBack();
+  await vi.waitFor(() => expect(router).toHaveBeenCalledOnce());
+  expect(confirm).toHaveBeenCalledOnce();
 });
