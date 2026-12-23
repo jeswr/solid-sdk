@@ -29,11 +29,15 @@ Supported formats:
 - On-device `semanticSegments`: `visit.topCandidate.placeLocation.latLng` degree strings, top candidate place IDs/names/probabilities, activity endpoints, distance and activity types. HOME/WORK semantic candidates supply friendly names and categories; other unnamed modern places get a coordinate label. `timelinePath` point/latLng strings (including `geo:`) supply endpoints and summed distances only on an explicit activity when its endpoints/distance are absent. Path-only segments are raw traces and are ignored, preventing overlapping phantom journeys; they are counted in `traces`, not in `skipped`.
 - Older `timelineObjects[].placeVisit` and `.activitySegment`: E7 latitude/longitude and start/end timestamps or millisecond timestamps. Old visit confidence percentages are normalised to 0–1.
 
+- An iPhone export: the same segments as a bare array, with `geo:` strings and `placeID`.
+
+`parsePlacesFile(text)` accepts all of these and, by content rather than file name, three saved-place formats: a GeoJSON FeatureCollection (including Takeout's `Saved Places.json`), KML point placemarks, and GPX waypoints and timed tracks. Saved places come back with `saved: true` and category `other`; a GPX track becomes one journey from its first to its last timed point. The XML reader makes one forward pass, refuses a document type declaration and resolves no declared or external entities. The same byte, record and point limits apply.
+
 Duplicate keys use Google place ID, otherwise coordinates rounded to five decimal places plus a case-folded name. Visits use place key and normalised start/end instants; journeys use normalised instants, endpoints and mode. Ordering does not affect identity. Duplicate records are dropped within a file. Coordinates and times are validated; invalid rows increment `skipped`. Unrecognised documents, invalid JSON and exceeded budgets reject. Nonnegative finite supplied distances take precedence; path distance or haversine is the fallback. This is export interpretation, not evidence that an inferred visit actually happened.
 
 Hard budgets: 32 MiB UTF-8 input, 50,000 top-level records and 200,000 processed path points. Maps/Sets keep deduplication linear in input size. Names and external IDs over 256 UTF-16 code units are skipped rather than truncated, preventing identity collisions. Other text metadata is trimmed/capped; coordinate strings and date strings have small caps. No raw source file is persisted. Imports do not make any request to Google.
 
-`haversine`, `coordinates`, `localDay`, `dayBounds`, `periodBounds`, `timelineForDay`, `groupByDay`, `placeVisitIndex`, `periodStats` and `mapLinks` are pure helpers. Day grouping keys use the browser’s local calendar dates (Intl); daily views also include overlapping overnight records. Periods are half-open local calendar ranges, including daylight-saving days of 23 or 25 hours; storage instants and month shard names remain UTC. Journey distance is apportioned by elapsed time at period boundaries, which is an estimate rather than reconstruction of a track. No reverse geocoding is performed.
+`haversine`, `coordinates`, `localDay`, `historyDays`, `dayBounds`, `periodBounds`, `timelineForDay`, `groupByDay`, `placeVisitIndex`, `periodStats`, `periodPlaces` and `mapLinks` are pure helpers. Day grouping keys use the browser’s local calendar dates ; daily views also include overlapping overnight records. Periods are half-open local calendar ranges, including daylight-saving days of 23 or 25 hours; storage instants and month shard names remain UTC. Journey distance is apportioned by elapsed time at period boundaries, which is an estimate rather than reconstruction of a track. No reverse geocoding is performed.
 
 ## Private repository
 
@@ -69,7 +73,11 @@ Places serialises records against server-assigned URLs. On WAC a renamed file ne
 
 Import keys are hashed with Web Crypto SHA-256 before becoming file names. Writes use create-only exact names; existing typed records are kept, preserving manual names, notes, saved status and categories across re-imports. Imports are serial, yield every twenty records, report progress and accept cancellation. A cancelled/failed import can leave a partial batch; retrying the same input skips committed records. Place edits apply a generated field delta to the existing dataset, preserving unmodelled triples and unedited RDF terms. They require one observed strong or weak ETag (kept verbatim in If-Match), reject concurrent edits and reconcile follow-up validators against their matching body.
 
-No map tiles or remote location lookup is part of this package. `mapLinks` only constructs URLs. The app asks for explicit per-place consent before embedding OpenStreetMap, and explains that OpenStreetMap receives the coordinates.
+### Adding and deleting by hand
+
+`addPlace(data)` and `addVisit(placeUrl, data)` create a record under a new random name through the same checks as an import, and return it as stored. `savePlace` and `saveVisit` apply a field delta; a field given as `undefined` is cleared. `removeVisit`, `removeJourney` and `removePlace(place, visits)` re-read the record, require it to be owner-only and unchanged, and delete with `If-Match`. `removePlace` deletes the given visits first, so an interruption never leaves a visit to a missing place. Importing the same export again brings deleted records back.
+
+No map tiles or remote location lookup is part of this package. `mapLinks` only constructs URLs. The app draws its own map and loads OpenStreetMap images only after the person allows it, explaining what OpenStreetMap receives.
 
 ## Generation and validation
 
@@ -80,10 +88,10 @@ Generator gap encountered: `sh:maxLength` is rejected by closed admission. The p
 ## Deferred work for the lead's tracker
 
 - Direct Takeout ZIP import; extract JSON before importing in this first cut.
-- GPX/FIT/TCX via the connectors thread in `@jeswr/pod-connectors`.
+- FIT/TCX via the connectors thread in `@jeswr/pod-connectors`.
 - Photo-location ingestion from Photos.
 - Reverse geocoding, city and country totals.
 - Live location recording.
-- Track maps and multi-place maps.
+- Track maps (only a journey's endpoints are stored).
 - LWS private-storage verification and private-index bootstrap through public profiles.
 - Lazy history loading and a durable, account-scoped offline write queue.

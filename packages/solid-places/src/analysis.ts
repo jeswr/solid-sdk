@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import type { PlacesSnapshot } from "./model.js";
 export type Period = { start: Date; end: Date };
 export function periodBounds(value: string): Period {
@@ -44,15 +45,27 @@ export function timelineForDay(snapshot: PlacesSnapshot, day: string) {
 }
 /** ISO calendar day in the browser's local zone; storage remains UTC. */
 export function localDay(at: Date): string {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    calendar: "iso8601",
-    numberingSystem: "latn",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(at);
-  const part = (type: string) => parts.find((item) => item.type === type)!.value;
-  return `${part("year").padStart(4, "0")}-${part("month")}-${part("day")}`;
+  const pad = (value: number, length: number) => String(value).padStart(length, "0");
+  return `${pad(at.getFullYear(), 4)}-${pad(at.getMonth() + 1, 2)}-${pad(at.getDate(), 2)}`;
+}
+/** Longest span, in days, whose every day counts as having history. */
+const MAX_MARKED_DAYS = 31;
+/** Local days with a visit or journey, sorted. A very long record marks its first and last day. */
+export function historyDays(snapshot: PlacesSnapshot): string[] {
+  const days = new Set<string>();
+  for (const { data } of [...snapshot.visits, ...snapshot.journeys]) {
+    // A record that ends at midnight does not reach into the next day.
+    const end = new Date(Math.max(+data.startTime, +data.endTime - 1));
+    const last = localDay(end);
+    const at = new Date(data.startTime);
+    at.setHours(12, 0, 0, 0);
+    for (let count = 0; count < MAX_MARKED_DAYS && localDay(at) <= last; count++) {
+      days.add(localDay(at));
+      at.setDate(at.getDate() + 1);
+    }
+    days.add(last);
+  }
+  return [...days].sort();
 }
 /** Local day keys, sorted, without expanding untrusted multi-year spans into days. */
 export function groupByDay(snapshot: PlacesSnapshot) {
@@ -105,6 +118,22 @@ export function periodStats(snapshot: PlacesSnapshot, period: Period) {
       (distanceByMode[data.activityType] ?? 0) + data.distance * fraction;
   }
   return { placesVisited: seen.size, visits: visitCount, distanceByMode };
+}
+/** Visits and time at each place in a period, longest first. Time is cut at its boundaries. */
+export function periodPlaces(snapshot: PlacesSnapshot, period: Period) {
+  const totals = new Map<string, { place: string; visits: number; milliseconds: number }>();
+  for (const { data } of snapshot.visits) {
+    if (!overlaps(data.startTime, data.endTime, period)) continue;
+    const total = totals.get(data.place) ?? { place: data.place, visits: 0, milliseconds: 0 };
+    total.visits++;
+    total.milliseconds +=
+      Math.min(+data.endTime, +period.end) - Math.max(+data.startTime, +period.start);
+    totals.set(data.place, total);
+  }
+  return [...totals.values()].sort(
+    (a, b) =>
+      b.milliseconds - a.milliseconds || b.visits - a.visits || a.place.localeCompare(b.place),
+  );
 }
 export function mapLinks(latitude: number, longitude: number) {
   if (

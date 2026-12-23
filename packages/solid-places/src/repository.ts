@@ -20,6 +20,8 @@ import {
   type StorageClient,
   StorageError,
 } from "@jeswr/storage-client";
+import type { DatasetCore } from "@rdfjs/types";
+import type { Store } from "n3";
 import placesModel from "./generated/model.js";
 import {
   entities,
@@ -49,6 +51,18 @@ export async function importId(key: string): Promise<string> {
 }
 type RecordKind = "Place" | "Visit" | "Journey";
 type AnyRecord = PlaceData | VisitData | JourneyData;
+interface RecordData {
+  Place: PlaceData;
+  Visit: VisitData;
+  Journey: JourneyData;
+}
+type Patch<T, K extends keyof T> = { [Key in K]?: T[Key] | undefined };
+/** What a person can change about a place. `undefined` clears an optional field. */
+export type PlacePatch = Patch<
+  PlaceData,
+  "name" | "category" | "notes" | "saved" | "address" | "latitude" | "longitude"
+>;
+export type VisitPatch = Patch<VisitData, "startTime" | "endTime" | "notes" | "confidence">;
 const DERIVED_NAME = /^[0-9a-f]{64}\.ttl$/;
 const time = (value: Date) => value.getTime();
 /** Whether a stored record is the same imported item as `next`, by the fields its timeline import
@@ -111,16 +125,18 @@ function withBody(value: Read, body: ReadableStream<Uint8Array>): Read {
 function replay({ value, chunks }: ReadProof): Read {
   return withBody(value, new Blob(chunks).stream());
 }
-/** Generated legacy read aliases per canonical Place predicate. Edits clear them. */
-const PLACE_ALIASES = new Map(
-  // The generated Place entity is flat; its manifest entry carries the field aliases.
+/** Generated legacy read aliases per canonical predicate. Edits clear them. */
+const ALIASES = new Map(
+  // The generated entities are flat; their manifest entries carry the field aliases.
   (
-    placesModel.manifest.entities.find((entity) => entity.name === "Place") as {
+    placesModel.manifest.entities as unknown as {
       fields: { predicate: string; aliasPredicates?: string[] }[];
-    }
-  ).fields.flatMap((field) =>
-    field.aliasPredicates ? [[field.predicate, field.aliasPredicates] as const] : [],
-  ),
+    }[]
+  )
+    .flatMap(({ fields }) => fields)
+    .flatMap((field) =>
+      field.aliasPredicates ? [[field.predicate, field.aliasPredicates] as const] : [],
+    ),
 );
 function missing(error: unknown) {
   return error instanceof StorageError && error.code === "not-found";
@@ -776,44 +792,63 @@ export function createPlacesRepository(
       await checkpoint();
     }
   }
-  async function savePlace(
-    record: RecordValue<PlaceData>,
-    patch: Partial<Pick<PlaceData, "name" | "category" | "notes" | "saved">>,
-  ) {
+  /** Refuse a record that is not one of this kind's own files. */
+  function requireOwn(kind: RecordKind, url: string) {
+    const target = new URL(url);
+    const folder =
+      kind === "Place" ? collection : kind === "Visit" ? folders.visits : folders.journeys;
+    const path = target.href.startsWith(folder) ? target.href.slice(folder.length) : "";
+    if (
+      target.href !== url ||
+      target.search ||
+      target.hash ||
+      // Places sit directly in their folder; visits and journeys in a year and a month.
+      !(kind === "Place" ? /^[^/]+$/ : /^(?:[^/]+\/){0,2}[^/]+$/).test(path)
+    )
+      throw new Error(`${kind} is outside this collection`);
+  }
+  /** The record as stored now, if it is still private and the version the caller saw. */
+  async function requireCurrent<K extends RecordKind>(kind: K, record: RecordValue<RecordData[K]>) {
     ready();
     dropOpened();
-    const target = new URL(record.url);
-    if (
-      target.href !== record.url ||
-      new URL(".", target).href !== collection ||
-      target.search ||
-      target.hash
-    )
-      throw new Error("Place is outside this collection");
+    requireOwn(kind, record.url);
     // A save must observe the current inherited ACL even while a load or import is running.
     const current = await resource(record.url, requireOwnerOnly);
     if (current.etag !== record.etag)
-      throw new Error("This place changed elsewhere. Reload before editing.");
-    const baseline = entities.Place.parse(record.url, current.dataset);
-    if (!baseline) throw new Error("Cannot read the place to edit");
-    const data = { ...baseline, ...patch, modified: new Date() };
+      throw new Error(`This ${kind.toLowerCase()} changed elsewhere. Reload before editing.`);
+    return current;
+  }
+  async function saveRecord<K extends "Place" | "Visit">(
+    kind: K,
+    record: RecordValue<RecordData[K]>,
+    patch: Partial<RecordData[K]>,
+  ): Promise<RecordValue<RecordData[K]>> {
+    const entity = entities[kind] as unknown as {
+      build(url: string, data: RecordData[K]): Store;
+      parse(url: string, dataset: DatasetCore): RecordData[K] | undefined;
+      storeToTurtle(store: Store): Promise<string>;
+    };
+    const current = await requireCurrent(kind, record);
+    const label = kind.toLowerCase();
+    const baseline = entity.parse(record.url, current.dataset);
+    if (!baseline) throw new Error(`Cannot read the ${label} to edit`);
+    const data = { ...baseline, ...patch };
     // Generate the field delta, then apply it to the original graph. Other apps'
     // subjects, annotations and unedited lexical values stay byte-for-byte terms.
-    const before = entities.Place.build(record.url, baseline);
-    const after = entities.Place.build(record.url, data);
-    function project(graph: typeof after) {
-      const parsed = entities.Place.parse(record.url, graph);
-      if (!parsed) throw new TypeError("Invalid place");
+    const before = entity.build(record.url, baseline);
+    const after = entity.build(record.url, data);
+    function project(graph: Store) {
+      const parsed = entity.parse(record.url, graph);
+      if (!parsed) throw new TypeError(`Invalid ${label}`);
+      if ("endTime" in parsed && parsed.endTime < parsed.startTime)
+        throw new TypeError("End must follow start");
       return parsed;
     }
     project(after);
     const changed = [...before, ...after].filter((quad) => before.has(quad) !== after.has(quad));
     // An edited field replaces its canonical value and any generated legacy alias value.
     for (const quad of changed) {
-      for (const predicate of [
-        quad.predicate.value,
-        ...(PLACE_ALIASES.get(quad.predicate.value) ?? []),
-      ])
+      for (const predicate of [quad.predicate.value, ...(ALIASES.get(quad.predicate.value) ?? [])])
         for (const original of current.dataset.getQuads(quad.subject.value, predicate, null, null))
           current.dataset.delete(original);
     }
@@ -830,18 +865,96 @@ export function createPlacesRepository(
     const projected = project(current.dataset);
     const result = await storage.write(
       record.url,
-      boundedRecord(await entities.Place.storeToTurtle(current.dataset)),
+      boundedRecord(await entity.storeToTurtle(current.dataset)),
       { ifMatch: version(record.etag), contentType: "text/turtle" },
     );
     if (result.etagSource !== "response") {
       const fresh = await resource(result.url, requireOwnerOnly);
-      const reconciled = entities.Place.parse(result.url, fresh.dataset);
-      if (!reconciled) throw new Error("Cannot read the saved place");
+      const reconciled = entity.parse(result.url, fresh.dataset);
+      if (!reconciled) throw new Error(`Cannot read the saved ${label}`);
       return { url: result.url, etag: fresh.etag, data: reconciled };
     }
     return { url: result.url, etag: result.etag, data: projected };
   }
-  return { base, initialize, load, importTimeline, savePlace };
+  const savePlace = (record: RecordValue<PlaceData>, patch: PlacePatch) =>
+    saveRecord("Place", record, { ...patch, modified: new Date() } as Partial<PlaceData>);
+  /** Correct when a visit happened, or its notes. It keeps the file it was first saved in. */
+  const saveVisit = (record: RecordValue<VisitData>, patch: VisitPatch) =>
+    saveRecord("Visit", record, patch as Partial<VisitData>);
+  /** Create one record under a new name, then read back what the server stored. */
+  async function addRecord<K extends "Place" | "Visit">(
+    kind: K,
+    parent: () => Promise<string>,
+    data: RecordData[K],
+  ): Promise<RecordValue<RecordData[K]>> {
+    const url = await createRecord(await parent(), `added:${crypto.randomUUID()}`, kind, data);
+    const stored = await resource(url, requireOwnerOnly);
+    const parsed = entities[kind].parse(url, stored.dataset) as RecordData[K] | undefined;
+    if (!parsed) throw new Error(`Cannot read the saved ${kind.toLowerCase()}`);
+    return { url, etag: stored.etag, data: parsed };
+  }
+  function beginAdding() {
+    ready();
+    dropOpened();
+    forgetProofs();
+    renamedCache = new Map();
+  }
+  async function addPlace(data: Omit<PlaceData, "created" | "modified">) {
+    beginAdding();
+    const now = new Date();
+    return addRecord("Place", async () => collection, { ...data, created: now, modified: now });
+  }
+  async function addVisit(placeUrl: string, data: Omit<VisitData, "place">) {
+    beginAdding();
+    requireOwn("Place", placeUrl);
+    const place = await resource(placeUrl, requireOwnerOnly);
+    if (!entities.Place.parse(placeUrl, place.dataset))
+      throw new Error("Visit refers to a missing place");
+    return addRecord("Visit", () => destination("visits", data.startTime), {
+      ...data,
+      place: entities.Place.subject(placeUrl),
+    });
+  }
+  /** Delete one record, only while it is the version the caller saw. */
+  async function remove<K extends RecordKind>(kind: K, record: RecordValue<RecordData[K]>) {
+    await requireCurrent(kind, record);
+    await storage.delete(record.url, { ifMatch: version(record.etag) });
+  }
+  const removeVisit = (record: RecordValue<VisitData>) => remove("Visit", record);
+  const removeJourney = (record: RecordValue<JourneyData>) => remove("Journey", record);
+  /**
+   * Delete a place and the visits to it. The visits go first, so an interruption leaves a place
+   * with fewer visits, never a visit to a place that is gone. `removed` reports each deletion.
+   */
+  async function removePlace(
+    record: RecordValue<PlaceData>,
+    visits: readonly RecordValue<VisitData>[],
+    removed: (url: string) => void = () => {},
+  ) {
+    const subject = entities.Place.subject(record.url);
+    if (visits.some((visit) => visit.data.place !== subject))
+      throw new Error("A visit belongs to another place");
+    await requireCurrent("Place", record);
+    for (const visit of visits) {
+      await remove("Visit", visit);
+      removed(visit.url);
+    }
+    await remove("Place", record);
+    removed(record.url);
+  }
+  return {
+    base,
+    initialize,
+    load,
+    importTimeline,
+    savePlace,
+    saveVisit,
+    addPlace,
+    addVisit,
+    removePlace,
+    removeVisit,
+    removeJourney,
+  };
 }
 export type PlacesRepository = ReturnType<typeof createPlacesRepository>;
 

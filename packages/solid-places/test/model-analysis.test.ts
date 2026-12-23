@@ -3,8 +3,10 @@ import { expect, it } from "vitest";
 import {
   dayBounds,
   groupByDay,
+  historyDays,
   mapLinks,
   periodBounds,
+  periodPlaces,
   periodStats,
   placeVisitIndex,
   timelineForDay,
@@ -219,4 +221,52 @@ it("reads supported legacy schema.org aliases through the generated model and wr
     "http://schema.org/",
   );
   expect(await entities.Visit.parseDocument(url, oldVisit)).toBeUndefined();
+});
+
+// AUTHORED-BY Claude Opus 5.6
+it("lists every local day with history, without expanding very long records", () => {
+  const span = (startTime: string, endTime: string) => ({
+    url: startTime,
+    etag: null,
+    data: { ...visit, startTime: new Date(startTime), endTime: new Date(endTime) },
+  });
+  expect(
+    historyDays({
+      ...snapshot,
+      visits: [
+        span("2026-05-01T22:00:00", "2026-05-03T00:00:00"),
+        span("2026-05-10T09:00:00", "2026-05-10T09:00:00"),
+      ],
+      journeys: [],
+    }),
+  ).toEqual(["2026-05-01", "2026-05-02", "2026-05-10"]);
+  const long = historyDays({
+    ...snapshot,
+    visits: [span("2020-01-01T00:00:00", "2026-05-01T12:00:00")],
+    journeys: [],
+  });
+  expect(long).toHaveLength(32);
+  expect(long.at(-1)).toBe("2026-05-01");
+});
+it("totals visits and time per place, cut at the period's edges", () => {
+  const at = (id: string, startTime: string, endTime: string) => ({
+    url: `${id}${startTime}`,
+    etag: null,
+    data: { ...visit, place: id, startTime: new Date(startTime), endTime: new Date(endTime) },
+  });
+  const hour = 3_600_000;
+  const visits = [
+    at("long", "2026-04-30T22:00:00", "2026-05-01T03:00:00"),
+    at("often", "2026-05-02T09:00:00", "2026-05-02T10:00:00"),
+    at("often", "2026-05-03T09:00:00", "2026-05-03T10:00:00"),
+    at("b", "2026-05-04T09:00:00", "2026-05-04T11:00:00"),
+    at("a", "2026-05-05T09:00:00", "2026-05-05T11:00:00"),
+    at("later", "2026-06-05T09:00:00", "2026-06-05T11:00:00"),
+  ];
+  expect(periodPlaces({ places: [], visits, journeys: [] }, periodBounds("2026-05"))).toEqual([
+    { place: "long", visits: 1, milliseconds: 3 * hour },
+    { place: "often", visits: 2, milliseconds: 2 * hour },
+    { place: "a", visits: 1, milliseconds: 2 * hour },
+    { place: "b", visits: 1, milliseconds: 2 * hour },
+  ]);
 });

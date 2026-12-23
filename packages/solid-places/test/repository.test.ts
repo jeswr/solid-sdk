@@ -1867,3 +1867,140 @@ describe("sameImportedRecord (sst-5o1d)", () => {
       ).toBe(false);
   });
 });
+
+// AUTHORED-BY Claude Opus 5.6
+describe("adding, correcting and deleting by hand", () => {
+  const cafe: Omit<PlaceData, "created" | "modified"> = {
+    name: "Café",
+    latitude: 51.05,
+    longitude: 3.72,
+    category: "food",
+    saved: true,
+  };
+  const visit = {
+    source: "manual" as const,
+    startTime: new Date("2026-12-01T10:00:00Z"),
+    endTime: new Date("2026-12-01T11:00:00Z"),
+    confidence: 0.4,
+  };
+  async function shareFile(f: Awaited<ReturnType<typeof fixture>>, url: string) {
+    await f.transport(`${url}.acl`, {
+      method: "PUT",
+      headers: { "if-none-match": "*" },
+      body: await writeWac(ownerPolicy("https://stranger.example/me", true), url, `${url}.acl`),
+    });
+  }
+  it("adds a place and a visit, corrects them, and deletes them together", async () => {
+    const f = await fixture();
+    await expect(f.repo.addPlace(cafe)).rejects.toThrow("Open private");
+    await f.repo.initialize();
+    const place = await f.repo.addPlace(cafe);
+    expect(place).toEqual((await f.repo.load()).places[0]);
+    expect(place.data).toMatchObject({ ...cafe, created: expect.any(Date) });
+    // The same place added again is a second place: only imports are merged.
+    const twin = await f.repo.addPlace(cafe);
+    expect(twin.url).not.toBe(place.url);
+
+    const logged = await f.repo.addVisit(place.url, visit);
+    expect(logged.url).toContain("/visits/2026/12/");
+    expect(logged.data).toEqual({ ...visit, place: entities.Place.subject(place.url) });
+    const corrected = await f.repo.saveVisit(logged, {
+      endTime: new Date("2026-12-01T12:00:00Z"),
+      notes: "Lunch",
+      confidence: undefined,
+    });
+    expect(corrected.data).toEqual({
+      place: logged.data.place,
+      source: "manual",
+      startTime: visit.startTime,
+      endTime: new Date("2026-12-01T12:00:00Z"),
+      notes: "Lunch",
+    });
+    await expect(
+      f.repo.saveVisit(corrected, { endTime: new Date("2026-12-01T09:00:00Z") }),
+    ).rejects.toThrow("End must follow start");
+
+    const moved = await f.repo.savePlace(place, {
+      address: "Ghent",
+      latitude: 51.06,
+      notes: undefined,
+    });
+    expect(moved.data).toMatchObject({ address: "Ghent", latitude: 51.06, longitude: 3.72 });
+    expect((await f.repo.savePlace(moved, { address: undefined })).data).not.toHaveProperty(
+      "address",
+    );
+
+    const now = await f.repo.load();
+    const target = now.places.find((item) => item.url === place.url)!;
+    await expect(
+      f.repo.removePlace(now.places.find((item) => item.url === twin.url)!, now.visits),
+    ).rejects.toThrow("another place");
+    const removed: string[] = [];
+    await f.repo.removePlace(target, now.visits, (url) => removed.push(url));
+    expect(removed).toEqual([logged.url, place.url]);
+    expect(await f.repo.load()).toMatchObject({ places: [{ url: twin.url }], visits: [] });
+    await f.repo.removePlace(twin, []);
+    expect((await f.repo.load()).places).toEqual([]);
+  });
+  it("deletes a journey and a visit only as the version that was seen", async () => {
+    const f = await fixture();
+    await f.repo.initialize();
+    await f.repo.importTimeline(input);
+    const { journeys, visits } = await f.repo.load();
+    await expect(f.repo.removeJourney({ ...journeys[0]!, etag: '"old"' })).rejects.toThrow(
+      "changed elsewhere",
+    );
+    await f.repo.removeJourney(journeys[0]!);
+    expect(f.storage.delete).toHaveBeenLastCalledWith(journeys[0]!.url, {
+      ifMatch: journeys[0]!.etag,
+    });
+    await f.repo.removeVisit(visits[0]!);
+    expect(await f.repo.load()).toMatchObject({ journeys: [], visits: [] });
+  });
+  it("refuses records outside their own folder", async () => {
+    const f = await fixture();
+    await f.repo.initialize();
+    await f.repo.importTimeline(input);
+    const { places, visits, journeys } = await f.repo.load();
+    const outside = "outside this collection";
+    await expect(f.repo.removeVisit({ ...visits[0]!, url: places[0]!.url })).rejects.toThrow(
+      outside,
+    );
+    await expect(f.repo.removeJourney({ ...journeys[0]!, url: visits[0]!.url })).rejects.toThrow(
+      outside,
+    );
+    await expect(
+      f.repo.removeVisit({ ...visits[0]!, url: `${root}places/visits/a/b/c/d.ttl` }),
+    ).rejects.toThrow(outside);
+    await expect(f.repo.addVisit(`${root}profile/card`, visit)).rejects.toThrow(outside);
+    await expect(f.repo.addVisit(places[0]!.url, visit)).resolves.toBeDefined();
+  });
+  it("refuses to change or use a record that has been shared", async () => {
+    const f = await fixture();
+    await f.repo.initialize();
+    const place = await f.repo.addPlace(cafe);
+    const logged = await f.repo.addVisit(place.url, visit);
+    await shareFile(f, logged.url);
+    await expect(f.repo.removePlace(place, [logged])).rejects.toThrow(PlacesPrivacyError);
+    await expect(f.repo.saveVisit(logged, { notes: "Hello" })).rejects.toThrow(PlacesPrivacyError);
+    // The place stays while one of its visits could not be deleted.
+    expect((await f.repo.load()).places).toHaveLength(1);
+    await shareFile(f, place.url);
+    await expect(f.repo.addVisit(place.url, visit)).rejects.toThrow(PlacesPrivacyError);
+  });
+  it("reports a place or new record it cannot read back", async () => {
+    const f = await fixture();
+    await f.repo.initialize();
+    await f.memory.create(`${root}places/places/`, "", {
+      name: "empty.ttl",
+      contentType: "text/turtle",
+    });
+    await expect(f.repo.addVisit(`${root}places/places/empty.ttl`, visit)).rejects.toThrow(
+      "missing place",
+    );
+    vi.mocked(f.storage.create).mockImplementationOnce((parent, _body, options) =>
+      f.memory.create(parent, "", options),
+    );
+    await expect(f.repo.addPlace(cafe)).rejects.toThrow("Cannot read the saved place");
+  });
+});
