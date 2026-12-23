@@ -228,11 +228,15 @@ describe("doses another app repeated or wrote loosely", () => {
     document.add(quad(namedNode(iri), schema("scheduledTime"), dateTime("2026-11-10T08:00Z")));
     expect(doses(document)).toMatchObject([{ scheduledAt, at }]);
   });
-  it("reads the other doses when one has an unusable address", () => {
+  it.each([
+    "urn:uuid:0b6f2c1e-6f0b-4b0e-9a55-0d2f3f1f7a10",
+    "https://p:99999/#x",
+  ])("reads and forgets a dose another app stored as %s", (other) => {
     const document = written();
-    const broken = namedNode("https://p:99999/#x");
     for (const { predicate, object } of [...document.match(namedNode(iri))])
-      document.add(quad(broken, predicate, object));
+      document.add(quad(namedNode(other), predicate, object));
+    expect(doses(document).map((found) => found.iri)).toEqual([iri, other].sort());
+    expect(dropDose(document, other)).toBe(true);
     expect(doses(document).map((found) => found.iri)).toEqual([iri]);
   });
   it("replaces such a dose instead of adding a second one for the same time", () => {

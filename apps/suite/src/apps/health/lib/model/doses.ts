@@ -14,6 +14,7 @@ import { DatasetWrapper, SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/w
 import { DataFactory } from "n3";
 import { validDate } from "./metrics.js";
 import type { HealthDocument } from "./model.js";
+import { HealthProp } from "./vocab.js";
 
 export type DoseOutcome = "taken" | "skipped";
 export interface DoseRecord {
@@ -36,55 +37,50 @@ class DoseDocument extends DatasetWrapper {
     return this.instancesOf(HEALTH.Dose, TermWrapper);
   }
 }
-type Field =
-  | "statement"
-  | "patient"
-  | "medication"
-  | "status"
-  | "scheduledTime"
-  | "startTime"
-  | "created";
-/** Sets every field this app writes, so nothing of an earlier outcome stays behind. */
-const setFields = (dose: HealthDose, fields: { [K in Field]: HealthDose[K] | undefined }) =>
-  Object.assign(dose, fields);
 /** Writes the dose, replacing an earlier outcome recorded under the same address. */
 export function putDose(document: HealthDocument, input: DoseInput): void {
   for (const iri of [input.iri, input.statement, input.patient, input.medication])
     if (iri !== undefined && safeHttpIri(iri) !== iri) throw new TypeError("Invalid dose IRI");
   validDate(input.at);
   if (input.scheduledAt) validDate(input.scheduledAt);
-  setFields(new HealthDose(input.iri, document, DataFactory).mark(), {
-    statement: input.statement,
-    patient: input.patient,
-    medication: input.medication,
-    status: DOSE_STATUS[input.outcome],
-    scheduledTime: input.scheduledAt ?? undefined,
-    startTime: input.outcome === "taken" ? input.at : undefined,
-    created: input.at,
-  });
+  clearFields(new TermWrapper(input.iri, document, DataFactory));
+  const dose = new HealthDose(input.iri, document, DataFactory).mark();
+  dose.statement = input.statement;
+  dose.patient = input.patient;
+  if (input.medication) dose.medication = input.medication;
+  dose.status = DOSE_STATUS[input.outcome];
+  if (input.scheduledAt) dose.scheduledTime = input.scheduledAt;
+  if (input.outcome === "taken") dose.startTime = input.at;
+  dose.created = input.at;
 }
+const FIELDS = [
+  `${NS.DCT}references`,
+  HealthProp.patient,
+  HealthProp.medication,
+  `${NS.SCHEMA}actionStatus`,
+  `${NS.SCHEMA}scheduledTime`,
+  `${NS.SCHEMA}startTime`,
+  `${NS.DCT}created`,
+];
+const objects = (act: TermWrapper, predicate: string): Set<Term> =>
+  SetFrom.subjectPredicate(act, predicate, TermAs.term, TermFrom.itself);
+const clearFields = (act: TermWrapper) => {
+  for (const predicate of FIELDS) objects(act, predicate).clear();
+};
 /** Forgets a dose. Statements about it that this app doesn't write are left alone. */
 export function dropDose(document: HealthDocument, iri: string): boolean {
-  const dose = new HealthDose(iri, document, DataFactory);
-  if (!dose.types.delete(HEALTH.Dose)) return false;
-  setFields(dose, {
-    statement: undefined,
-    patient: undefined,
-    medication: undefined,
-    status: undefined,
-    scheduledTime: undefined,
-    startTime: undefined,
-    created: undefined,
-  });
+  // Not through the model, which refuses the odd addresses another app may have used.
+  const act = new TermWrapper(iri, document, DataFactory);
+  if (!objects(act, `${NS.RDF}type`).delete(DataFactory.namedNode(HEALTH.Dose))) return false;
+  clearFields(act);
   return true;
 }
-const objects = (act: TermWrapper, predicate: string): Term[] => [
-  ...SetFrom.subjectPredicate(act, predicate, TermAs.term, TermFrom.itself),
-];
 const links = (act: TermWrapper, predicate: string): string[] =>
-  objects(act, predicate).flatMap((term) => (term.termType === "NamedNode" ? [term.value] : []));
+  [...objects(act, predicate)].flatMap((term) =>
+    term.termType === "NamedNode" ? [term.value] : [],
+  );
 function firstTime(act: TermWrapper, predicate: string): Date | undefined {
-  return objects(act, predicate)
+  return [...objects(act, predicate)]
     .filter((term) => term.termType === "Literal")
     .map((term) => new Date(term.value))
     .find((date) => !Number.isNaN(date.getTime()));
@@ -97,7 +93,7 @@ function firstTime(act: TermWrapper, predicate: string): Date | undefined {
 export function doses(document: HealthDocument): DoseRecord[] {
   const result: DoseRecord[] = [];
   for (const act of new DoseDocument(document, DataFactory).acts) {
-    if ((act as Term).termType !== "NamedNode" || !safeHttpIri(act.value)) continue;
+    if ((act as Term).termType !== "NamedNode") continue;
     const status = links(act, `${NS.SCHEMA}actionStatus`);
     const outcome = status.includes(DOSE_STATUS.taken)
       ? "taken"
