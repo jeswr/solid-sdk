@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { lastAccessChange, OWNER_ONLY_TRUST_MS } from "./access-changes";
 import { createAccountIdSet } from "./account-id-set";
 import { containerExists } from "./existing-container";
 import type { Audience, Readers } from "./folder-access";
@@ -35,13 +36,35 @@ const WHO: Record<Readers, string> = {
 
 /** How long a refusal stands before the next save asks the pod again. */
 const REFUSED_MS = 5_000;
+/** The longest a save waits to learn who can read its folder. */
+const ESTABLISH_MS = 45_000;
+
+/** `work`, or a rejection once it takes too long, so that no save waits for ever. */
+async function bounded<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<never>((_resolve, reject) => {
+    // What fetch throws when a pod cannot be reached, which is how the apps handle it.
+    timer = setTimeout(() => reject(new TypeError("Your pod didn't answer in time")), ESTABLISH_MS);
+  });
+  return await Promise.race([work, bound]).finally(() => clearTimeout(timer));
+}
+/** `work`, unless the request it is for is cancelled first. */
+function unlessAborted<T>(work: Promise<T>, signal: AbortSignal | null | undefined): Promise<T> {
+  if (!signal) return work;
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
 
 /** `fresh`: this client created the folder and it holds nothing yet. */
 type Access = Audience & { fresh?: boolean };
 interface State {
-  access?: { value: Access; at: number } | undefined;
+  access?: { value: Access; at: number; seen: number } | undefined;
   /** The check being made, shared by everything that waits for it. */
-  checking?: Promise<Access | Response | undefined> | undefined;
+  checking?: { answer: Promise<Access | Response | undefined>; seen: number } | undefined;
   /** The answer to the request that created the folder, for the app's own request to create it. */
   created?: Response | undefined;
   /** The app has looked at the folder while loading, whether or not it was there. */
@@ -66,8 +89,9 @@ const CREATION_UNSUPPORTED = new Set([400, 405, 415, 501]);
 
 /**
  * One app's folder for one session. The folder is created owner-only before anything is written
- * into it, and one that already exists is checked once per session: reading a shared folder's
- * access never changes it.
+ * into it, and one that already exists is checked before the first save: reading a shared folder's
+ * access never changes it. The answer stands for `OWNER_ONLY_TRUST_MS`, or until this app changes
+ * who can read the folder or deletes it. A check that failed is made again before the next save.
  */
 export function appFolder(owner: ContainerOwner, app: FolderApp, at?: string) {
   const { path, name, strict = false, exposes = "and what you save there" } = FOLDERS[app];
@@ -84,13 +108,16 @@ export function appFolder(owner: ContainerOwner, app: FolderApp, at?: string) {
   }
 
   const refuses = (value: Access) =>
-    value.state === "wider" ? strict || value.fresh === true : value.fresh === true && strict;
+    value.state === "wider" || (value.state === "unknown" && value.failed)
+      ? strict || value.fresh === true
+      : value.fresh === true && strict;
 
   function known(): Access | undefined {
     if (!state.access) return undefined;
-    const { value, at } = state.access;
+    const { value, at, seen } = state.access;
+    if (seen !== lastAccessChange(url)) return undefined;
     const settled = value.state === "private" || !(refuses(value) || value.fresh);
-    return settled || Date.now() - at < REFUSED_MS ? value : undefined;
+    return Date.now() - at < (settled ? OWNER_ONLY_TRUST_MS : REFUSED_MS) ? value : undefined;
   }
 
   /** Resolves to who can read the folder, the pod's error answer, or undefined if it is absent. */
@@ -120,29 +147,42 @@ export function appFolder(owner: ContainerOwner, app: FolderApp, at?: string) {
       else if (!containerExists(response)) return response;
     } else if (!head.ok && head.status !== 405 && head.status !== 501) return head;
     const checks = await access().catch(() => undefined);
-    if (!checks) return { state: "unknown", fresh: created };
-    return created || (await checks.awaitsSeal(owner, url))
-      ? { ...(await checks.sealCreated(owner, url)), fresh: true }
-      : checks.readAudience(owner, url);
+    if (!checks) return { state: "unknown", failed: true, fresh: created };
+    const sealed = created
+      ? await checks.sealCreated(owner, url)
+      : await checks.resumeSeal(owner, url);
+    return sealed ? { ...sealed, fresh: true } : checks.readAudience(owner, url);
   }
 
   async function check(send: typeof globalThis.fetch, create: boolean) {
     const value = known();
     if (value) return value;
     if (state.checking) {
-      const shared = await state.checking.catch(() => undefined);
-      // Nothing to share: a check that failed, or a look that found no folder to write into.
-      if (shared || !create) return shared;
+      const { answer, seen } = state.checking;
+      const shared = await answer.catch(() => undefined);
+      // Nothing to share: a check that failed, a look that found no folder to write into, or an
+      // answer from before the access was changed.
+      if ((shared && seen === lastAccessChange(url)) || !create) return shared;
       return check(send, create);
     }
-    const checking = establish(send, create);
+    const at = Date.now();
+    const before = lastAccessChange(url);
+    const checking = { answer: bounded(establish(send, create)), seen: before };
     state.checking = checking;
     try {
-      const result = await checking;
-      if (result && !(result instanceof Response)) state.access = { value: result, at: Date.now() };
+      const result = await checking.answer;
+      if (result && !(result instanceof Response)) {
+        // Sealing a folder changes its access, and reads it back afterwards.
+        if (result.fresh) checking.seen = lastAccessChange(url);
+        if (result.state === "private") delete state.told;
+        state.access =
+          result.state === "unknown" && result.failed
+            ? undefined
+            : { value: result, at, seen: checking.seen };
+      }
       return result;
     } finally {
-      state.checking = undefined;
+      if (state.checking === checking) state.checking = undefined;
     }
   }
 
@@ -163,7 +203,8 @@ export function appFolder(owner: ContainerOwner, app: FolderApp, at?: string) {
       // Browser storage is blocked: the question is asked once per session.
     }
     const refused = refuses(value);
-    if (!refused && (state.told === question || kept?.load().has(question))) return;
+    const failed = value.state === "unknown" && value.failed;
+    if (!refused && (state.told === question || (!failed && kept?.load().has(question)))) return;
     state.told = question;
     const keep = (label: string) => ({ label, onClick: () => kept?.save(new Set([question])) });
     // A refused save already says what happened.
@@ -178,7 +219,12 @@ export function appFolder(owner: ContainerOwner, app: FolderApp, at?: string) {
     if (value.state === "unknown") {
       toast.warning(
         `We couldn't check who can read your ${name} folder. What you save is kept there.`,
-        { id, duration: Number.POSITIVE_INFINITY, cancel: keep("OK") },
+        {
+          id,
+          duration: Number.POSITIVE_INFINITY,
+          // The next check may tell, so there is no answer to remember.
+          cancel: failed ? { label: "OK", onClick: () => {} } : keep("OK"),
+        },
       );
       return;
     }
@@ -197,10 +243,14 @@ export function appFolder(owner: ContainerOwner, app: FolderApp, at?: string) {
   }
 
   async function makePrivate(): Promise<void> {
+    const at = Date.now();
     const value = await access()
       .then((checks) => checks.makePrivate(owner, url))
-      .catch((): Audience => ({ state: "unknown" }));
-    state.access = { value, at: Date.now() };
+      .catch((): Audience => ({ state: "unknown", failed: true }));
+    state.access =
+      value.state === "unknown" && value.failed
+        ? undefined
+        : { value, at, seen: lastAccessChange(url) };
     clearTimeout(state.raising);
     const { toast } = await notices();
     if (value.state === "private")
@@ -241,7 +291,9 @@ export function appFolder(owner: ContainerOwner, app: FolderApp, at?: string) {
         name,
         value.state === "wider"
           ? `${WHO[value.readers]} your ${name} folder, so nothing was saved. Make it private, then try again.`
-          : undefined,
+          : value.failed
+            ? `Couldn't check who can read your ${name} folder, so nothing was saved. Try again.`
+            : undefined,
       );
     },
     /** The answer that created the folder, once. */
@@ -276,6 +328,7 @@ export function appFolderFetch(
     if (method === "GET" || method === "HEAD" || method === "OPTIONS") return send(input, init);
     const { origin, pathname } = new URL(request?.url ?? String(input));
     const url = origin + pathname;
+    const signal = init?.signal ?? request?.signal;
     // Access documents hold no content, and are how a folder is made private.
     if (!url.startsWith(folder.url) || /\.(?:acl|acr)$/.test(pathname)) return send(input, init);
     if (method === "DELETE") {
@@ -285,12 +338,12 @@ export function appFolderFetch(
     }
     if (url === folder.url) {
       // The app's own request to create its folder. A refusal waits for the first content.
-      const failed = await folder.prepare(send).catch((error: unknown) => {
+      const failed = await unlessAborted(folder.prepare(send), signal).catch((error: unknown) => {
         if (error instanceof PrivateContainerError) return undefined;
         throw error;
       });
       return failed ?? folder.takeCreated() ?? send(input, init);
     }
-    return (await folder.prepare(send)) ?? send(input, init);
+    return (await unlessAborted(folder.prepare(send), signal)) ?? send(input, init);
   };
 }

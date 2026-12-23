@@ -22,11 +22,15 @@ import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
 import { clearReminderTray, retireReminderSurfaces } from "@/apps/tasks/state/reminder-surfaces";
 import { ownerOf, revokeDrafts } from "@/feedback/draft";
 import { privateSettingsFetch } from "@/lib/private-settings";
-import { type CopiesResult, discardCopies, settleCopies } from "@/lib/session/device-databases";
+import {
+  type CopiesResult,
+  discardCopies,
+  settleCopies,
+  type UnsavedCopies,
+} from "@/lib/session/device-databases";
 import {
   allowDeviceWrites,
   discardUnsavedKeys,
-  endDeviceWrites,
   purgeDeviceKeys,
 } from "@/lib/session/device-storage";
 import { purgeNativePodCache } from "@/lib/session/native-pod-cache";
@@ -113,6 +117,7 @@ const sameChat = (a: ChatAccount, b: ChatAccount) =>
 function noticeQueuedNotes(
   { owners, chat }: Waiting,
   copies: CopiesResult,
+  onDevice: () => readonly ChatAccount[],
   onDismiss: (id: string | number) => void,
 ): string | number | undefined {
   const kept = {
@@ -144,19 +149,32 @@ function noticeQueuedNotes(
       action: {
         label: "Discard",
         onClick: () => {
-          for (const { webId } of owners) {
+          // Someone who signed in again meanwhile has this work open: it is no longer waiting.
+          const signedIn = onDevice();
+          const back = ({ webId }: ChatAccount) => signedIn.some((item) => item.webId === webId);
+          const left = owners.filter((account) => !back(account));
+          const unsent = chat.filter(
+            ({ account }) => !signedIn.some((item) => sameChat(item, account)),
+          );
+          if (left.length + unsent.length < owners.length + chat.length)
+            toast(
+              left.length + unsent.length
+                ? "Changes of an account that signed in again were kept."
+                : "You signed in again, so nothing was discarded.",
+            );
+          for (const { webId } of left) {
             discardQueuedCapturesFor(webId);
             discardQueuedContactChangesFor(webId);
             discardUnsavedKeys(webId);
           }
-          if (copies.documents + copies.spreadsheets + copies.queued)
-            void discardCopies(owners)
+          if (left.length && copies.documents + copies.spreadsheets + copies.queued)
+            void discardCopies(left)
               .catch(() => false)
               .then((gone) => {
                 if (!gone) toast(copiesLeft);
               });
-          for (const { account, includeLocal } of chat)
-            void discardUnsentChat(account, undefined, includeLocal);
+          for (const { account, includeLocal } of unsent)
+            void discardUnsentChat(account, undefined, includeLocal && !back(account));
         },
       },
       onDismiss: () => onDismiss(id),
@@ -371,6 +389,8 @@ export function AccountsProvider({
   const currentStatus = useRef(status);
   const sessions = useRef(new Map<string, SessionBackend>());
   const retiring = useRef(new Set<string>());
+  /** Sign-outs in progress, by account: asking again joins the one that runs. */
+  const leavingNow = useRef(new Map<string, Promise<void>>());
   const generation = useRef(0);
   const switching = useRef(0);
   const signInAttempt = useRef(0);
@@ -392,6 +412,11 @@ export function AccountsProvider({
    * counted first (IndexedDB); an account that signed in again meanwhile is left out.
    * `settled` counts their documents once sign-out has dealt with the copies.
    */
+  /** Everyone signed in on this device: this tab's accounts and those other tabs added. */
+  const onDevice = useCallback(
+    () => mergeAccounts(current.current, storedAccounts() ?? emptyAccounts).accounts,
+    [],
+  );
   const noticeNotes = useCallback(
     async (
       departed: readonly ChatAccount[],
@@ -406,7 +431,7 @@ export function AccountsProvider({
           count: await countUnsentChat(account, undefined, false),
         })),
       );
-      const listed = current.current.accounts;
+      const listed = onDevice();
       // The WebID-wide drafts count once, and only when no listed account still uses them.
       const localCounted = new Set(listed.map((item) => item.webId));
       const counted = queued.map(({ account, count }) => {
@@ -421,13 +446,32 @@ export function AccountsProvider({
           ({ account, count }) => count > 0 && !listed.some((item) => sameChat(item, account)),
         ),
       };
-      const id = noticeQueuedNotes(waiting, copies, (closed) =>
+      const id = noticeQueuedNotes(waiting, copies, onDevice, (closed) =>
         notesNotices.current.delete(closed),
       );
       if (id !== undefined) notesNotices.current.set(id, waiting);
     },
-    [],
+    [onDevice],
   );
+  // When an account signs in again, here or in another tab, its waiting notes will be sent: its
+  // sign-out notice must no longer offer to discard them (review D6). Other accounts' waiting
+  // notes keep a notice.
+  const retireNotices = useCallback(() => {
+    if (!notesNotices.current.size) return;
+    const signedIn = onDevice();
+    for (const [id, { owners, chat }] of [...notesNotices.current]) {
+      const back =
+        owners.some(({ webId }) => signedIn.some((item) => item.webId === webId)) ||
+        chat.some(({ account }) => signedIn.some((item) => sameChat(item, account)));
+      if (!back) continue;
+      notesNotices.current.delete(id);
+      toast.dismiss(id);
+      void noticeNotes(
+        owners.filter(({ webId }) => !signedIn.some((item) => item.webId === webId)),
+        chat.map(({ account }) => account),
+      ).catch(reportNoticeFailure);
+    }
+  }, [noticeNotes, onDevice]);
   const getActiveAccount = useCallback(() => {
     const { activeId, accounts } = current.current;
     return accounts.find((account) => account.id === activeId);
@@ -455,11 +499,6 @@ export function AccountsProvider({
     // its session ends, whether or not Tasks is open (review F6).
     retireReminderSurfaces();
   }, []);
-  /** Everyone signed in on this device: this tab's accounts and those other tabs added. */
-  const onDevice = useCallback(
-    () => mergeAccounts(current.current, storedAccounts() ?? emptyAccounts).accounts,
-    [],
-  );
   const persist = useCallback((value: AccountsState, removed: readonly string[] = []) => {
     try {
       localStorage.setItem(
@@ -516,6 +555,7 @@ export function AccountsProvider({
    */
   const settleDocuments = useCallback(
     (accounts: readonly SuiteAccount[], everyone = false): Promise<CopiesResult> => {
+      let unsaved: UnsavedCopies = { documents: 0, spreadsheets: 0, queued: 0 };
       const work = async () => {
         await Promise.all(accounts.map(({ webId }) => closeOpenCopies(webId)));
         const back = ({ webId }: ChatAccount) => onDevice().some((item) => item.webId === webId);
@@ -523,6 +563,9 @@ export function AccountsProvider({
         const result = await settleCopies(owners, {
           remove: true,
           wanted: () => owners.some(back),
+          counted: (found) => {
+            unsaved = found;
+          },
         });
         if (
           everyone &&
@@ -535,12 +578,10 @@ export function AccountsProvider({
           if (!onDevice().some(({ id }) => id === account.id)) purgeDeviceKeys(account, onDevice());
         return result;
       };
-      return within(work(), COPIES_BOUND_MS, {
-        documents: 0,
-        spreadsheets: 0,
-        queued: 0,
-        failed: true,
-      });
+      // Deleting can take longer than sign-out waits; what is unsaved is known before it.
+      return within<CopiesResult | undefined>(work(), COPIES_BOUND_MS, undefined).then(
+        (result) => result ?? { ...unsaved, failed: true },
+      );
     },
     [onDevice],
   );
@@ -553,7 +594,6 @@ export function AccountsProvider({
       const gone = endedElsewhere(wanted.accounts);
       let value = wanted;
       for (const account of gone) {
-        endDeviceWrites(account);
         sessions.current.delete(account.id);
         value = accountsReducer(value, { type: "remove", id: account.id });
       }
@@ -709,7 +749,6 @@ export function AccountsProvider({
       );
       const forgottenChat: SuiteAccount[] = [];
       for (const account of forgotten) {
-        endDeviceWrites(account);
         // Unsent Chat text is kept, and counted in the notice, unless an account on the same
         // WebID and storage still sends it (review M2, L1).
         if (
@@ -777,10 +816,14 @@ export function AccountsProvider({
       }
     };
     const onStorage = ({ key }: StorageEvent) => {
-      if (key === ACCOUNTS_KEY) follow();
+      if (key !== ACCOUNTS_KEY) return;
+      follow();
+      retireNotices();
     };
     const onPageShow = ({ persisted: slept }: PageTransitionEvent) => {
-      if (slept) follow();
+      if (!slept) return;
+      follow();
+      retireNotices();
     };
     window.addEventListener("storage", onStorage);
     window.addEventListener("pageshow", onPageShow);
@@ -799,25 +842,12 @@ export function AccountsProvider({
     noticeNotes,
     persist,
     publish,
+    retireNotices,
     settleDocuments,
   ]);
 
-  // When an account signs in again, its waiting notes will be sent: its sign-out notice must no
-  // longer offer to discard them (review D6). Other accounts' waiting notes keep a notice.
-  useEffect(() => {
-    for (const [id, { owners, chat }] of [...notesNotices.current]) {
-      const back =
-        owners.some(({ webId }) => state.accounts.some((item) => item.webId === webId)) ||
-        chat.some(({ account }) => state.accounts.some((item) => sameChat(item, account)));
-      if (!back) continue;
-      notesNotices.current.delete(id);
-      toast.dismiss(id);
-      void noticeNotes(
-        owners.filter(({ webId }) => !state.accounts.some((item) => item.webId === webId)),
-        chat.map(({ account }) => account),
-      ).catch(reportNoticeFailure);
-    }
-  }, [state.accounts, noticeNotes]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the accounts change.
+  useEffect(retireNotices, [state.accounts, retireNotices]);
 
   const signInWith = async (
     kind: SuiteAccount["kind"],
@@ -865,16 +895,37 @@ export function AccountsProvider({
   };
   const signIn = (hint: SignInHint, options?: SignInOptions) => signInWith("solid", hint, options);
   const signInDemo = () => signInWith("demo", { webId: demoAccount.webId });
-  const signOut = async (id = current.current.activeId ?? "") => {
+  /**
+   * Close the documents these accounts have open while their sessions still save, so that no
+   * more than needed is left unsaved on the device. Resolves within `closeOpenCopies`'s bound.
+   */
+  const closeDocuments = async (accounts: readonly SuiteAccount[]) => {
+    await Promise.all(onePerWebId(accounts).map(({ webId }) => closeOpenCopies(webId)));
+    // A sign-in that started meanwhile gives way, as one from before does.
     ++generation.current;
-    const account = current.current.accounts.find((item) => item.id === id);
+  };
+  const signOut = (id = current.current.activeId ?? ""): Promise<void> => {
+    const running = leavingNow.current.get(id);
+    if (running) return running;
+    const run = endAccount(id).finally(() => leavingNow.current.delete(id));
+    leavingNow.current.set(id, run);
+    return run;
+  };
+  const endAccount = async (id: string) => {
+    ++generation.current;
+    const listedAccount = () => current.current.accounts.find((item) => item.id === id);
+    const leaving = listedAccount();
+    if (leaving && hasOpenCopies(leaving.webId)) {
+      // Remembered first: a page closed meanwhile signs out at its next start.
+      if (leaving.kind === "solid") markSignOut(leaving, true);
+      await closeDocuments([leaving]);
+    }
+    const account = listedAccount();
     if (!account) return;
     const liveBackend = sessions.current.get(id);
     const backend = liveBackend ?? backends.find((item) => item.kind === account.kind);
     retiring.current.add(id);
     restoring.current?.ended.add(id);
-    // Work that finishes late must not write this account's drafts back.
-    endDeviceWrites(account);
     // Only a Solid sign-in is stored here; the extension keeps and ends its own connection.
     if (account.kind === "solid") markSignOut(account, true);
     const failures: unknown[] = [];
@@ -925,6 +976,8 @@ export function AccountsProvider({
   const signOutAll = async () => {
     ++generation.current;
     if (restoring.current) restoring.current.all = true;
+    if (current.current.accounts.some(({ webId }) => hasOpenCopies(webId)))
+      await closeDocuments(current.current.accounts);
     for (const { id } of current.current.accounts) retiring.current.add(id);
     const previous = (await everyAccount()).map((account) => {
       const liveBackend = sessions.current.get(account.id);
@@ -936,7 +989,6 @@ export function AccountsProvider({
     });
     for (const { account } of previous) {
       retiring.current.add(account.id);
-      endDeviceWrites(account);
       if (account.kind === "solid") markSignOut(account, true);
     }
     const cleanups = previous

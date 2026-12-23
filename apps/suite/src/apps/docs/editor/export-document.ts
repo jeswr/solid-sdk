@@ -8,7 +8,7 @@ import { type ExportImage, toDocx } from "../lib/convert/docx-export";
 import { exportMarkdown } from "../lib/convert/markdown";
 import { htmlDocument } from "../lib/convert/schema";
 import { normaliseImageDestination } from "../lib/editor/destination";
-import { documentScopedFetch } from "./document-fetch";
+import { documentScopedFetch, type ImageConsent, imageConsent } from "./document-fetch";
 import { baseExtensions } from "./extensions";
 import { imagePng } from "./image-blob";
 import { loadDocumentContent } from "./persistence";
@@ -34,13 +34,27 @@ export async function readExportImage(
     height: png.height,
   };
 }
+/**
+ * Resolves to what to tell the person. A Word file holds its images, so images on other sites
+ * are requested only if `images`, the choice made in the open document, allows them.
+ */
 export async function downloadDocument(
   json: JSONContent,
   title: string,
   format: DownloadFormat,
   session: PodSession,
   resource?: string,
+  images: ImageConsent = imageConsent(session, () => resource),
 ) {
+  const leftOut = new Set<string>();
+  const readImage = (src: string) => {
+    const url = normaliseImageDestination(src);
+    if (url && !images.allowed(url)) {
+      leftOut.add(url);
+      throw new Error("Image not loaded");
+    }
+    return readExportImage(session, src, resource);
+  };
   const name = `${title || "Untitled document"}.${format}`;
   const blob =
     format === "md"
@@ -49,7 +63,7 @@ export async function downloadDocument(
         ? new Blob([htmlDocument(generateHTML(json, baseExtensions(globalThis.fetch)), title)], {
             type: "text/html;charset=utf-8",
           })
-        : await Packer.toBlob(await toDocx(json, (src) => readExportImage(session, src, resource)));
+        : await Packer.toBlob(await toDocx(json, readImage));
   const url = downloadBlobUrl(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -58,7 +72,11 @@ export async function downloadDocument(
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return name;
+  const count = leftOut.size;
+  if (!count) return `Downloaded ${name}`;
+  return count === 1
+    ? `Downloaded ${name} without 1 image from another site. To include it, load it in the document, then download it again.`
+    : `Downloaded ${name} without ${count} images from other sites. To include them, load them in the document, then download it again.`;
 }
 
 /** Use the editor's incarnation validation before reading cached or pending content. */

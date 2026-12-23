@@ -17,6 +17,10 @@ export interface KeptChanges {
   chat?: number;
   /** Notes, or edits to notes, typed and not saved. */
   noteDrafts?: number;
+  /** Whiteboards, Slides presentations and Publish pages with edits only this device has. */
+  boards?: number;
+  presentations?: number;
+  pages?: number;
   /** Calendar changes not sent. */
   calendar?: number;
   /** Deletions confirmed in Home and not carried out. */
@@ -69,6 +73,17 @@ export function keptChangesPhrase(kept: KeptChanges) {
       ? [noteChanges === 1 ? "changes to 1 note" : `changes to ${noteChanges} notes`]
       : []),
     ...counted(kept.noteDrafts, "unsaved note", "unsaved notes"),
+    ...counted(kept.boards, "whiteboard with unsaved changes", "whiteboards with unsaved changes"),
+    ...counted(
+      kept.presentations,
+      "presentation with unsaved changes",
+      "presentations with unsaved changes",
+    ),
+    ...counted(
+      kept.pages,
+      "Publish page with unsaved changes",
+      "Publish pages with unsaved changes",
+    ),
     ...counted(kept.contacts, "change to your contacts", "changes to your contacts"),
     ...counted(kept.calendar, "change to your calendar", "changes to your calendar"),
     ...counted(

@@ -1891,7 +1891,7 @@ describe("what sign-out leaves on the device", () => {
 
   it("removes drafts that end with the session, and counts and can discard the rest", async () => {
     const removed = [
-      `whiteboard.drafts.v1:${encodeURIComponent(one.webId)}:${encodeURIComponent("https://example.org/one/wb/")}`,
+      `publish:outdated:1:${JSON.stringify([one.webId, `solid:${one.storageUrl}`])}`,
       "suite.notification-digest.v1.one",
       "suite.recentSearches.v1.one",
       `suite.notes.labels.${one.webId}`,
@@ -1919,6 +1919,98 @@ describe("what sign-out leaves on the device", () => {
     for (const key of Object.keys(kept)) expect(localStorage.getItem(key), key).toBeNull();
   });
 
+  const appDrafts = {
+    [`whiteboard.drafts.v1:${encodeURIComponent(one.webId)}:${encodeURIComponent(one.storageUrl)}`]:
+      JSON.stringify({ boards: [{ id: "a" }, { id: "b" }] }),
+    [`solid-slides:drafts:solid:${one.webId}:${one.storageUrl}`]: JSON.stringify({
+      version: 2,
+      windows: { w: { at: 1, value: JSON.stringify({ drafts: [{ url: "x" }] }) } },
+    }),
+    [`publish:editor:1:${JSON.stringify([one.webId, `solid:${one.storageUrl}`, "p"])}`]:
+      JSON.stringify({ draft: { title: "Post" } }),
+  };
+  it.each([
+    "signOut",
+    "signOutAll",
+  ] as const)("%s keeps unsaved boards, presentations and pages, says so and can discard them", async (how) => {
+    for (const [key, value] of Object.entries(appDrafts)) localStorage.setItem(key, value);
+    await render();
+    await act(() => accounts[how]());
+    for (const key of Object.keys(appDrafts)) expect(localStorage.getItem(key), key).not.toBeNull();
+    await vi.waitFor(() => expect(notice()).toBeDefined());
+    expect(notice()?.[0]).toBe(
+      "2 whiteboards with unsaved changes, 1 presentation with unsaved changes and 1 Publish page with unsaved changes are still waiting on this device. They will be there when you sign in again.",
+    );
+    await act(async () => notice()?.[1].action.onClick());
+    for (const key of Object.keys(appDrafts)) expect(localStorage.getItem(key), key).toBeNull();
+  });
+
+  it("withdraws Discard once the account signs in again in another tab", async () => {
+    await mirror(book, true);
+    await render();
+    notices.toast.mockReturnValue("notice");
+    await act(() => accounts.signOut("one"));
+    await vi.waitFor(() => expect(notice()).toBeDefined());
+    const discard = notice()?.[1].action.onClick;
+    notices.toast.mockReset();
+    const queue = `suite:calendar:outbox:${one.webId}`;
+    localStorage.setItem(queue, JSON.stringify({ writes: [{}] }));
+    // Pressed before this tab hears of the sign-in.
+    localStorage.setItem(
+      "suite.accounts.v1",
+      JSON.stringify({ activeId: "one", accounts: [one, two] }),
+    );
+    await act(async () => discard());
+    expect(localStorage.getItem(queue)).not.toBeNull();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(await databases()).toContain(book);
+    expect(notices.toast).toHaveBeenCalledWith("You signed in again, so nothing was discarded.");
+    notices.dismiss.mockClear();
+    await otherTabStores({ activeId: "one", accounts: [one, two] });
+    expect(notices.dismiss).toHaveBeenCalledExactlyOnceWith("notice");
+  });
+
+  it("closes open documents while the session can still save them", async () => {
+    for (const how of ["signOut", "signOutAll"] as const) {
+      const solid = backend(one);
+      await mount(h(AccountsProvider, { backends: [solid, backend(two)], children: h(Probe) }));
+      const seen: unknown[] = [];
+      const stop = registerOpenCopy(one.webId, async () => {
+        seen.push(typeof accounts.fetchFor?.(one), vi.mocked(solid.signOut).mock.calls.length);
+      });
+      await act(async () => {
+        // Asking twice signs out once.
+        await Promise.all([accounts[how](), how === "signOut" ? accounts.signOut() : undefined]);
+      });
+      stop();
+      expect(seen.slice(0, 2)).toEqual(["function", 0]);
+      expect(solid.signOut).toHaveBeenCalledOnce();
+      await otherTabStores({ activeId: "one", accounts: [one, two] });
+    }
+  });
+
+  it("says how much is unsaved when a copy takes too long to delete", async () => {
+    await mirror(root, false);
+    await mirror(book, true);
+    await render();
+    const remove = indexedDB.deleteDatabase.bind(indexedDB);
+    const stuck = vi
+      .spyOn(indexedDB, "deleteDatabase")
+      .mockImplementation((name) => (name === root ? ({} as IDBOpenDBRequest) : remove(name)));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const done = act(() => accounts.signOut("one"));
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(10_000);
+      await done;
+    } finally {
+      vi.useRealTimers();
+      stuck.mockRestore();
+    }
+    await vi.waitFor(() => expect(notice()).toBeDefined());
+    expect(notice()?.[0]).toMatch(/^1 spreadsheet with edits/);
+  });
+
   it("after a sign-out in another tab, reports edits in a document open only here", async () => {
     await mirror(root, true);
     await render();
@@ -1938,7 +2030,7 @@ describe("what sign-out leaves on the device", () => {
   });
 
   it("cleans up the same way after an account whose session ended elsewhere", async () => {
-    const drafts = `publish:editor:1:${JSON.stringify([two.webId, `extension:${two.storageUrl}`, "p"])}`;
+    const drafts = `publish:outdated:1:${JSON.stringify([two.webId, `extension:${two.storageUrl}`])}`;
     localStorage.setItem(drafts, "{}");
     localStorage.setItem("suite.recentSearches.v1.two", "[]");
     await mirror(theirs, false);

@@ -20,18 +20,13 @@ import {
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
+import { registerOpenCopy } from "@/lib/session/open-copies";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { seedSamples } from "../demo/sample";
-import {
-  activateDraftOwner,
-  draftOwners,
-  purgeDraftOwner,
-  readDrafts,
-  writeDrafts,
-} from "../lib/drafts";
+import { activateDraftOwner, readDrafts, writeDrafts } from "../lib/drafts";
 import {
   type Board,
   disconnectedBoards,
@@ -91,6 +86,14 @@ function Boards({ session }: { session: PodSession }) {
       if (writers.current.get(id)?.token === token) writers.current.delete(id);
     };
   }, []);
+  // Signing out saves what it can while the session still lets it.
+  useEffect(
+    () =>
+      registerOpenCopy(session.webId, () =>
+        Promise.all([...writers.current.values()].map(({ writer }) => writer.flush())),
+      ),
+    [session.webId],
+  );
   const deleting = useRef(new Set<string>());
   // A new board changes id when the pod saves it. The open editor starts again under the new id,
   // and takes its undo history, selection and half-typed text from here.
@@ -502,17 +505,10 @@ function Boards({ session }: { session: PodSession }) {
 }
 export function WhiteboardApp() {
   const accounts = useOptionalAccounts();
-  const knownOwners = useRef<Set<string> | null>(null);
   // This observer sits outside AppSessionGuard, which hides its children on sign-out.
   useLayoutEffect(() => {
     try {
       if (!accounts || accounts.status === "loading") return;
-      const signedIn = new Set(accounts.accounts.map((account) => account.webId));
-      // On first run, also purge accounts that signed out while Whiteboard was closed.
-      for (const owner of knownOwners.current ?? draftOwners(localStorage)) {
-        if (!signedIn.has(owner)) purgeDraftOwner(localStorage, owner);
-      }
-      knownOwners.current = signedIn;
       if (accounts.status === "signed-out") activateDraftOwner(localStorage, null);
       else if (accounts.active) activateDraftOwner(localStorage, accounts.active.webId);
     } catch {}

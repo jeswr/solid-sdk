@@ -212,6 +212,29 @@ describe("an app's first save in a pod whose new folders are public", () => {
   });
 });
 
+it("keeps sharing the person added to a new folder whose access couldn't be set at first", async () => {
+  const pod = await publicPod();
+  let refuse = true;
+  pod.intercept(async (url, init) =>
+    refuse && url === `${ROOT}notes/.policy` && init?.method === "PUT"
+      ? new Response(null, { status: 500 })
+      : undefined,
+  );
+  await expect(notes(pod.session).create({ title: "One" })).rejects.toThrow(PrivateContainerError);
+  await vi.waitFor(() => expect(warning).toHaveBeenCalledOnce());
+  refuse = false;
+  pod.policies.set(
+    `${ROOT}notes/.policy`,
+    await aclBody(`${ROOT}notes/`, "https://friend.test/#a"),
+  );
+  const session = { ...pod.session, fetch: asServer(pod) };
+  await notes(session).create({ title: "Two" });
+  expect(pod.policies.get(`${ROOT}notes/.policy`)).toContain("https://friend.test/#a");
+  await vi.waitFor(() =>
+    expect(warning.mock.calls.at(-1)?.[0]).toMatch(/^Other people can read your Notes folder, and/),
+  );
+});
+
 describe("a folder that others can already read", () => {
   it("Mail saves nothing, says why, and imports once the folder is made private", async () => {
     const pod = await publicPod();
@@ -286,6 +309,73 @@ describe("a folder that others can already read", () => {
   });
 });
 
+/** Save one file through the app's transport. */
+const put1 = (session: PodSession, app: FolderApp) => (name: string, signal?: AbortSignal) =>
+  appFolderFetch(session, app)(`${ROOT}${app}/${name}`, {
+    method: "PUT",
+    headers: { "content-type": "text/plain" },
+    body: "x",
+    ...(signal ? { signal } : {}),
+  });
+
+describe("a check that fails", () => {
+  it.each([
+    "mail",
+    "contacts",
+  ] as const)("stops %s from saving, and is made again before the next save", async (app) => {
+    const pod = await publicPod();
+    await pod.folder(`${app}/`);
+    let failing = true;
+    pod.intercept(async (url) =>
+      failing && url === `${ROOT}${app}/.policy` ? new Response(null, { status: 503 }) : undefined,
+    );
+    await expect(put1(pod.session, app)("1")).rejects.toThrow(
+      /^Couldn't check who can read your \w+ folder, so nothing was saved\. Try again\.$/,
+    );
+    failing = false;
+    await expect(put1(pod.session, app)("2")).rejects.toThrow(/Anyone on the web can read/);
+    expect((await pod.saved()).urls).toEqual([]);
+    await vi.waitFor(() => expect(warning).toHaveBeenCalledOnce());
+  });
+  it("is made again before Notes saves again, and its answer is not kept", async () => {
+    const pod = await publicPod();
+    await pod.folder("notes/");
+    let failing = true;
+    pod.intercept(async (url) =>
+      failing && url === `${ROOT}notes/.policy` ? new Response(null, { status: 503 }) : undefined,
+    );
+    const put = put1(pod.session, "notes");
+    expect((await put("1")).status).toBe(201);
+    expect(warning.mock.calls[0]?.[0]).toMatch(/couldn't check who can read your Notes folder/);
+    press(warning.mock.calls[0]?.[1]?.cancel);
+    expect(Object.values(localStorage).join()).not.toContain("notes/");
+    failing = false;
+    await put("2");
+    expect(warning.mock.calls[1]?.[0]).toMatch(/^Anyone on the web can read your Notes folder/);
+  });
+  it("ends when the save is cancelled, or after a time", async () => {
+    const pod = await publicPod();
+    await pod.folder("notes/", false);
+    pod.intercept((url) =>
+      url === `${ROOT}notes/` ? new Promise(() => {}) : Promise.resolve(undefined),
+    );
+    const cancel = new AbortController();
+    const save = put1(pod.session, "notes")("1", cancel.signal);
+    cancel.abort();
+    await expect(save).rejects.toMatchObject({ name: "AbortError" });
+    vi.useFakeTimers();
+    try {
+      // Another session, which does not share the check above.
+      const session = { ...pod.session, fetch: asServer(pod) };
+      const failure = expect(put1(session, "notes")("2")).rejects.toThrow(TypeError);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await failure;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("a folder that only its owner can read", () => {
   it("is checked once per session, without a word", async () => {
     const pod = await publicPod();
@@ -303,6 +393,79 @@ describe("a folder that only its owner can read", () => {
     await appFolder(pod.session, "notes").inspect();
     expect(checks()).toBe(once);
     expect(warning).not.toHaveBeenCalled();
+  });
+  it("is checked again once it is opened up, five minutes on or after this app changed its access", async () => {
+    for (const app of ["mail", "notes"] as const) {
+      const pod = await publicPod();
+      await pod.folder(`${app}/`, false);
+      const put = put1(pod.session, app);
+      expect((await put("1")).status).toBe(201);
+      const now = vi.spyOn(Date, "now");
+      try {
+        // Another app shared it: found out at the next save after the answer ran out.
+        pod.policies.set(`${ROOT}${app}/.policy`, await aclBody(`${ROOT}${app}/`, true));
+        const start = Date.now();
+        now.mockImplementation(() => start + 5 * 60_000);
+        if (app === "mail") await expect(put("2")).rejects.toThrow(/Anyone on the web can read/);
+        else expect((await put("2")).status).toBe(201);
+      } finally {
+        now.mockRestore();
+      }
+      await vi.waitFor(() => expect(warning).toHaveBeenCalled());
+      warning.mockClear();
+    }
+    // The person shared it here, through Drive's transport: found out at once.
+    const pod = await publicPod();
+    await pod.folder("mail/", false);
+    const put = put1(pod.session, "mail");
+    await put("1");
+    await pod.session.fetch(`${ROOT}mail/.policy`, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: await aclBody(`${ROOT}mail/`, true),
+    });
+    await expect(put("2")).rejects.toThrow(/Anyone on the web can read/);
+    await vi.waitFor(() => expect(warning).toHaveBeenCalled());
+  });
+  it("is not checked again because something inside it, or beside it, changed its access", async () => {
+    const pod = await publicPod();
+    await pod.folder("notes/", false);
+    await pod.folder("notes/a/", false);
+    await pod.folder("docs/", false);
+    const put = put1(pod.session, "notes");
+    await put("1");
+    for (const path of ["notes/a/", "docs/"])
+      await pod.session.fetch(`${ROOT}${path}.policy`, {
+        method: "PUT",
+        headers: { "content-type": "text/turtle" },
+        body: await aclBody(ROOT + path),
+      });
+    const checks = () => pod.calls.filter(({ url }) => url === `${ROOT}notes/.policy`).length;
+    const before = checks();
+    await put("2");
+    expect(checks()).toBe(before);
+  });
+  it.each([
+    "mail/",
+    "settings/",
+  ])("%s is made private again after it was deleted elsewhere in the Suite", async (path) => {
+    const pod = await publicPod();
+    const save = () =>
+      path === "mail/"
+        ? put1(pod.session, "mail")("a")
+        : pod.session.fetch(`${ROOT}settings/prefs.ttl`, {
+            method: "PUT",
+            headers: { "content-type": "text/turtle", "if-none-match": "*" },
+            body: "",
+          });
+    await save();
+    for (const url of [...(await pod.saved()).urls, ROOT + path])
+      await pod.session.fetch(url, { method: "DELETE" });
+    pod.policies.delete(`${ROOT}${path}.policy`);
+    expect((await save()).status).toBe(201);
+    const { urls, open } = await pod.saved();
+    expect(urls).toHaveLength(1);
+    expect(open).toEqual([]);
   });
   it("is not created by looking at it", async () => {
     const pod = await publicPod();

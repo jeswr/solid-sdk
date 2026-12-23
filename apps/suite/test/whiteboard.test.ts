@@ -17,13 +17,7 @@ import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sampleScenes, seedSamples } from "../src/apps/whiteboard/demo/sample";
-import {
-  activateDraftOwner,
-  draftOwners,
-  purgeDraftOwner,
-  readDrafts,
-  writeDrafts,
-} from "../src/apps/whiteboard/lib/drafts";
+import { readDrafts, writeDrafts } from "../src/apps/whiteboard/lib/drafts";
 import { downloadBoard, pngSize, scenePng } from "../src/apps/whiteboard/lib/export";
 import {
   type Board,
@@ -829,7 +823,7 @@ describe("review regressions", () => {
     // A token outside the palette (a stale or tampered control value) paints with Ink.
     expect(paletteColour("--not-a-palette-token")).toBe(paletteColour("--foreground"));
   });
-  it("preserves other signed-in drafts and fences late writes", async () => {
+  it("keeps every account's drafts on switch and sign-out, and fences late writes", async () => {
     const { activateDraftOwner } = await import("../src/apps/whiteboard/lib/drafts");
     const map = new Map<string, string>();
     const storage = {
@@ -858,8 +852,12 @@ describe("review regressions", () => {
     activateDraftOwner(storage, null);
     expect(writeDrafts(storage, "bob", root, [b])).toBe("fenced");
     expect(readDrafts(storage, "alice", root)).toEqual([b]);
+    // Unsaved boards outlive the session; the sign-out notice offers to discard them.
+    expect(readDrafts(storage, "bob", root)).toEqual([b]);
+    // A save that finishes after its account left clears the draft it saved.
     activateDraftOwner(storage, null);
-    expect([...map.values()].join()).not.toContain("Private");
+    expect(writeDrafts(storage, "bob", root, [])).toBe(true);
+    expect(readDrafts(storage, "bob", root)).toEqual([]);
   });
 });
 
@@ -1037,40 +1035,6 @@ it.each([
   expect(html).not.toContain(background);
 });
 
-it("collects all of a signed-out owner's draft keys before removing any", async () => {
-  const { activateDraftOwner, purgeDraftOwner } = await import("../src/apps/whiteboard/lib/drafts");
-  const map = new Map<string, string>();
-  let removing = false;
-  const storage = {
-    get length() {
-      return map.size;
-    },
-    key(i: number) {
-      expect(removing).toBe(false);
-      return [...map.keys()][i] ?? null;
-    },
-    getItem: (k: string) => map.get(k) ?? null,
-    setItem(k: string, v: string) {
-      map.set(k, v);
-    },
-    removeItem(k: string) {
-      removing = true;
-      map.delete(k);
-    },
-  };
-  const { repository } = await fixture();
-  const b = await repository.create("Retained");
-  activateDraftOwner(storage, "alice");
-  writeDrafts(storage, "alice", root, [b]);
-  writeDrafts(storage, "alice", `${root}other/`, [b]);
-  activateDraftOwner(storage, "bob");
-  writeDrafts(storage, "bob", root, [b]);
-  purgeDraftOwner(storage, "alice");
-  expect(readDrafts(storage, "alice", root)).toEqual([]);
-  expect(readDrafts(storage, "alice", `${root}other/`)).toEqual([]);
-  expect(readDrafts(storage, "bob", root)).toEqual([b]);
-});
-
 it("uses no-store at the authenticated fetch seam, including ETag certification reads", async () => {
   const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) });
   const fetch = vi.fn(pod.fetch);
@@ -1238,26 +1202,6 @@ describe("whiteboard edge cases", () => {
       height: expected.height,
     });
     expect(editText(legacy, "missing", "x")).toBe(legacy);
-  });
-
-  it("fences a purged owner even when draft storage cannot enumerate its keys", async () => {
-    const map = new Map<string, string>();
-    const storage = {
-      getItem: (k: string) => map.get(k) ?? null,
-      setItem: (k: string, v: string) => {
-        map.set(k, v);
-      },
-      removeItem: (k: string) => {
-        map.delete(k);
-      },
-    };
-    const { repository } = await fixture();
-    const b = await repository.create("Unlisted", scene());
-    activateDraftOwner(storage, "alice");
-    expect(writeDrafts(storage, "alice", root, [b])).toBe(true);
-    expect(draftOwners(storage)).toEqual([]);
-    purgeDraftOwner(storage, "alice");
-    expect(writeDrafts(storage, "alice", root, [b])).toBe("fenced");
   });
 
   it("rejects stale renames and deletes of legacy drafts without touching the pod", async () => {

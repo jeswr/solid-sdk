@@ -74,7 +74,18 @@ export const DEVICE_DATABASES: readonly DatabaseEntry[] = [
 
 /** Databases named after an account that stay, and what for. */
 export const KEPT_DATABASES: Readonly<Record<string, string>> = {
-  "suite-notifications-": "which app notifications were read or dismissed",
+  "suite-notifications-":
+    "the account's notifications made on this device, with their text, and which were read",
+};
+
+/** Databases with one fixed name for every account on the device: sign-out keeps them. */
+export const SHARED_DATABASES: Readonly<Record<string, string>> = {
+  "solid-drive-protection":
+    "addresses of files whose access or deletion Drive still has to finish, with the access rules",
+  "solid-suite-agent-keys": "keys that cannot be read out, which sign requests to an agent",
+  "solid-suite-demo": "the demo pod's files",
+  "suite.notes.reminders": "which note reminders were shown, so they show once",
+  tasks: "Tasks' saved lists, which sign-out clears for the account, and reminders already shown",
 };
 
 export interface UnsavedCopies {
@@ -230,12 +241,15 @@ export async function settleCopies(
     remove,
     queues = true,
     wanted = () => false,
+    counted,
     factory = browserFactory(),
   }: {
     remove: boolean;
     /** Whether an empty offline queue goes too: not while its account is signed in. */
     queues?: boolean;
     wanted?: () => boolean;
+    /** Called with what is unsaved, which is known before any deletion has finished. */
+    counted?: (unsaved: UnsavedCopies) => void;
     factory?: Factory | undefined;
   },
 ): Promise<CopiesResult> {
@@ -263,6 +277,7 @@ export async function settleCopies(
   }
   // A draft and the document it became are one piece of work.
   const unsaved = { document: new Set<string>(), spreadsheet: new Set<string>() };
+  const saved: { entry: DatabaseEntry; names: string[] }[] = [];
   await Promise.all(
     [...groups.values()].map(async ({ entry, of, names }) => {
       if (entry.holds === "queue") {
@@ -277,7 +292,16 @@ export async function settleCopies(
           return;
         }
       }
-      if (!remove || wanted() || (entry.holds === "queue" && !queues)) return;
+      saved.push({ entry, names });
+    }),
+  );
+  result.documents = unsaved.document.size;
+  result.spreadsheets = unsaved.spreadsheet.size;
+  counted?.({ ...result });
+  if (!remove) return result;
+  await Promise.all(
+    saved.map(async ({ entry, names }) => {
+      if (wanted() || (entry.holds === "queue" && !queues)) return;
       const deleted = await Promise.all(
         names.map((name) =>
           entry.holds === "queue" ? deleteEmptyQueue(factory, name) : deleteDatabase(name, factory),
@@ -286,8 +310,6 @@ export async function settleCopies(
       if (deleted.includes(false)) result.failed = true;
     }),
   );
-  result.documents = unsaved.document.size;
-  result.spreadsheets = unsaved.spreadsheet.size;
   return result;
 }
 
