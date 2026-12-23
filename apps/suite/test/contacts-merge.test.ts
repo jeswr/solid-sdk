@@ -350,6 +350,85 @@ const indexed = async (controller: ContactsController) =>
     (entry) => entry.id,
   );
 
+// AUTHORED-BY Claude Opus 5.6
+describe("undoing a merge", () => {
+  it("puts every contact, label and unknown detail back as it was", async () => {
+    const { controller, pod, storage, errors } = await harness();
+    const state = async () => ({
+      people: await Promise.all(
+        [ALICE, COPY, CAROL].map(
+          async (url) => [...(await controller.model.loadContact(url)).dataset].length,
+        ),
+      ),
+      data: controller.getSnapshot().data.people.map((person) => person.data),
+      friends: (await members(controller, FRIENDS)).sort(),
+      work: (await members(controller, WORK)).sort(),
+      index: (await indexed(controller)).sort(),
+    });
+    const original = await state();
+    const token = await controller.merge(`${ALICE}#this`, [`${COPY}#this`], {
+      name: "Alice Smith",
+    });
+    if (!token) throw new Error("No undo");
+    expect(pod.files.has(COPY)).toBe(false);
+    // Shown before it is saved.
+    const first = new Promise<ReturnType<typeof controller.getSnapshot>>((resolve) => {
+      const stop = controller.subscribe(() => {
+        stop();
+        resolve(controller.getSnapshot());
+      });
+    });
+    const undo = controller.undoMerge(token);
+    const { data: shown, saving } = await first;
+    expect(saving).toBe(true);
+    expect(shown.people.map((person) => person.url).sort()).toEqual([ALICE, COPY, CAROL].sort());
+    expect(shown.people.find((person) => person.url === ALICE)?.data.name).toBe(
+      original.data[0]?.name,
+    );
+    await undo;
+    const after = await state();
+    expect({ ...after, data: after.data.length }).toEqual({
+      ...original,
+      data: original.data.length,
+    });
+    expect(controller.getSnapshot().data.people.find((p) => p.url === ALICE)?.data).toEqual(
+      original.data[0],
+    );
+    expect(pod.files.get(ALICE)?.body).toContain("Preserve me");
+    expect(storage.length).toBe(0);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "edited",
+    "deleted",
+  ])("is refused, writing nothing, once the merged contact was %s", async (change) => {
+    const { controller, pod, errors } = await harness();
+    const token = await controller.merge(`${ALICE}#this`, [`${COPY}#this`], {});
+    if (!token) throw new Error("No undo");
+    if (change === "edited") await controller.update(`${ALICE}#this`, { note: "Later" });
+    else pod.files.delete(ALICE);
+    const writes = pod.writes.length;
+    // A deleted one is still listed in the index, so only the write itself is checked.
+    await expect(controller.undoMerge(token)).rejects.toThrow();
+    expect(pod.writes).toHaveLength(writes);
+    expect(pod.files.has(COPY)).toBe(false);
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining("the merge can't be undone"));
+  });
+});
+
+it("fills a birthday and photo the kept contact lacks, and never replaces its own", () => {
+  const copy = { name: "B", birthday: "1990-04-21", photo: "https://a.example/p.jpg" };
+  expect(mergeContactData({ name: "A" }, [{ name: "C" }, copy], {})).toMatchObject({
+    name: "A",
+    birthday: "1990-04-21",
+    photo: "https://a.example/p.jpg",
+  });
+  expect(mergeContactData({ name: "A", birthday: "1980-01-01" }, [copy], {}).birthday).toBe(
+    "1980-01-01",
+  );
+});
+
 describe("journaled contact merge", () => {
   it("writes the merged primary, unions labels and contact points, then deletes the copy", async () => {
     const { controller, pod, storage, errors } = await harness();
@@ -805,7 +884,10 @@ describe("review follow-ups", () => {
   it("resumes an identical unfinished merge instead of planning it again", async () => {
     const { controller, pod, storage } = await pendingIntent();
     const start = pod.requests.length;
-    await controller.merge(`${ALICE}#this`, [`${COPY}#this`], { name: "Alice Smith" });
+    // What the contacts were before it is no longer known, so it offers no undo.
+    expect(
+      await controller.merge(`${ALICE}#this`, [`${COPY}#this`], { name: "Alice Smith" }),
+    ).toBeUndefined();
     const requests = pod.requests.slice(start);
     const firstWrite = requests.findIndex((request) => request.method === "PUT");
     expect(requests.slice(0, firstWrite).map((request) => request.url)).toEqual([ALICE]);

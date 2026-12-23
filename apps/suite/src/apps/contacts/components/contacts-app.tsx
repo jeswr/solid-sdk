@@ -1,188 +1,22 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, Toaster, toast } from "@jeswr/suite-ui";
-import { Download, History, Merge, Plus, Star, Tag, Trash2, Users, X } from "lucide-react";
-import Link from "next/link";
+import { X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { PodSessionProvider } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
-import {
-  ContactsProvider,
-  useAddressBook,
-  useContactMutations,
-  useDuplicates,
-  useGroups,
-  useStarred,
-} from "../state/contacts-context";
-import { encodeContactRef } from "../state/data";
-import { frequentContacts } from "../state/usage";
-import { UsageProvider, useUsage } from "../state/use-usage";
+import { ContactsProvider, useAddressBook, useContactMutations } from "../state/contacts-context";
+import { decodeContactRef, encodeContactRef } from "../state/data";
+import { UsageProvider } from "../state/use-usage";
 import { ContactDetail } from "./contact-detail";
-import { ContactExport } from "./contact-export";
 import { ContactsList } from "./contacts-list";
+import { ContactsSidebar } from "./contacts-sidebar";
 
 const ignoreFailure = () => {}; // The controller reports and reconciles write errors.
-function Sidebar() {
-  const { book, data } = useAddressBook();
-  const groups = useGroups();
-  const mutations = useContactMutations();
-  const { stars } = useStarred();
-  const { usage } = useUsage();
-  const duplicates = useDuplicates().groups.length;
-  const pathname = usePathname().replace(/\/+$/, "");
-  const [menu, setMenu] = useState<string>();
-  const [editing, setEditing] = useState<string>();
-  const [name, setName] = useState("");
-  const link = (href: string, label: string, icon: ReactNode, count?: number) => (
-    <Link
-      className="con-nav-link"
-      href={href}
-      aria-current={pathname === href ? "page" : undefined}
-    >
-      {icon}
-      <span>{label}</span>
-      {count !== undefined && <span className="con-count">{count}</span>}
-    </Link>
-  );
-  return (
-    <div className="con-sidebar">
-      <Button variant="outline" asChild>
-        <Link href="/contacts/new">
-          <Plus size={18} aria-hidden="true" />
-          New contact
-        </Link>
-      </Button>
-      <nav aria-label="Contact views">
-        {link(
-          "/contacts",
-          "All contacts",
-          <Users size={18} aria-hidden="true" />,
-          data.people.length,
-        )}
-        {link(
-          "/contacts/starred",
-          "Starred",
-          <Star size={18} aria-hidden="true" />,
-          data.people.filter((p) => stars.has(`${p.url}#this`)).length,
-        )}
-        {link(
-          "/contacts/frequent",
-          "Frequently contacted",
-          <History size={18} aria-hidden="true" />,
-          frequentContacts(
-            data.people.map((p) => ({ id: `${p.url}#this` })),
-            usage,
-          ).length,
-        )}
-        {link(
-          "/contacts/duplicates",
-          "Merge duplicates",
-          <Merge size={18} aria-hidden="true" />,
-          duplicates || undefined,
-        )}
-        {link(
-          "/contacts/trash",
-          "Trash",
-          <Trash2 size={18} aria-hidden="true" />,
-          data.trash.length,
-        )}
-      </nav>
-      <h2>Labels</h2>
-      <nav aria-label="Labels">
-        {groups.map((group) => {
-          const id = `${group.url}#this`;
-          return (
-            <div className="con-label-row" key={id}>
-              {link(
-                `/contacts/label/${book ? encodeContactRef(book.url, id) : ""}`,
-                group.data.name,
-                <Tag size={16} aria-hidden="true" />,
-                data.people.filter((p) => group.data.members?.includes(`${p.url}#this`)).length,
-              )}
-              <button
-                type="button"
-                className="con-icon"
-                aria-label={`Manage ${group.data.name}`}
-                aria-expanded={menu === id}
-                onClick={() => setMenu(menu === id ? undefined : id)}
-              >
-                ···
-              </button>
-              {menu === id && (
-                <div className="con-label-menu">
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      setEditing(id);
-                      setName(group.data.name);
-                      setMenu(undefined);
-                    }}
-                  >
-                    Rename label
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      setMenu(undefined);
-                      void mutations.deleteLabel(id).catch(ignoreFailure);
-                    }}
-                  >
-                    Delete label
-                  </Button>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </nav>
-      {editing !== undefined ? (
-        <form
-          className="con-label-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!name.trim()) return;
-            void (
-              editing === "new"
-                ? mutations.createLabel(name.trim())
-                : mutations.renameLabel(editing, name.trim())
-            ).catch(ignoreFailure);
-            setEditing(undefined);
-          }}
-        >
-          <label htmlFor="con-label-name">Label name</label>
-          <input
-            id="con-label-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            maxLength={80}
-            required
-          />
-          <Button type="submit">Save label</Button>
-          <Button type="button" variant="ghost" onClick={() => setEditing(undefined)}>
-            Cancel
-          </Button>
-        </form>
-      ) : (
-        <Button
-          variant="ghost"
-          disabled={!book}
-          onClick={() => {
-            setName("");
-            setEditing("new");
-          }}
-        >
-          <Plus size={16} aria-hidden="true" />
-          Create label
-        </Button>
-      )}
-      {link("/contacts/import", "Import", <Download size={18} aria-hidden="true" />)}
-      <ContactExport contacts={data.people.map((person) => person.data)} all />
-    </div>
-  );
-}
 function MigrationBanner() {
   const { data, book } = useAddressBook();
   const mutations = useContactMutations();
@@ -191,9 +25,14 @@ function MigrationBanner() {
   if (dismissed || !data.flat.length) return null;
   return (
     <section className="con-migration" aria-label="Pod Manager contacts">
-      <p>{data.flat.length} contacts from Pod Manager aren't in your address book yet</p>
+      <p>
+        {data.flat.length === 1
+          ? "1 contact is still in Pod Manager"
+          : `${data.flat.length} contacts are still in Pod Manager`}
+      </p>
       <Button
         variant="outline"
+        size="sm"
         disabled={!book || moving}
         onClick={() => {
           setMoving(true);
@@ -202,8 +41,10 @@ function MigrationBanner() {
             .then(({ moved, failed }) => {
               toast(
                 failed
-                  ? `${moved} contacts moved. ${failed} could not be moved; their originals are safe. Retry the remaining contacts.`
-                  : `${moved} contacts moved into your address book.`,
+                  ? `${moved} moved. ${failed} could not be moved; their originals are safe. Try those again.`
+                  : moved === 1
+                    ? "1 contact moved into your address book."
+                    : `${moved} contacts moved into your address book.`,
               );
             })
             .finally(() => setMoving(false));
@@ -333,13 +174,19 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
   });
+  let openId: string | undefined;
+  try {
+    if (ref && state.book) openId = `${decodeContactRef(state.book.url, ref)}#this`;
+  } catch {
+    /* An invalid link opens the not-found card, and marks no row. */
+  }
   const detail = ref ? <ContactDetail contactRef={ref} onClose={close} /> : undefined;
   const basePath = ref || formRoute ? (returnPath.current.split("?")[0] as string) : pathname;
   return (
     <AppFrame
       app="contacts"
       flush
-      sidebar={<Sidebar />}
+      sidebar={<ContactsSidebar />}
       search={{
         placeholder: "Search Contacts",
         action: basePath,
@@ -425,6 +272,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
               )}
               <ContactsList
                 path={basePath}
+                openId={openId}
                 onOpen={(contact) => {
                   if (!state.book) return;
                   openedId.current = contact.id;

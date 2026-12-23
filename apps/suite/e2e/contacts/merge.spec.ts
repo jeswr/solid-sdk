@@ -1,19 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import { expect, type Page } from "@playwright/test";
-import { accessible, contactRow as row, test } from "./helpers";
+import { accessible, openSidebar, contactRow as row, searchContacts, test } from "./helpers";
 
 const group = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 
 async function openDuplicates(page: Page) {
   await page.goto("/contacts");
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("40 contacts");
-  const narrow = (page.viewportSize()?.width ?? 1280) < 1024;
-  if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
-  const host = narrow
-    ? page.getByRole("dialog", { name: "Navigation", exact: true })
-    : page.getByRole("navigation", { name: "Contacts navigation", exact: true });
+  const host = await openSidebar(page);
   await host.getByRole("link", { name: "Merge duplicates 3", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Merge duplicates", exact: true })).toBeVisible();
   await expect(page.locator(".con-dup-count")).toHaveText("3 groups");
@@ -49,8 +46,9 @@ test("merges two contacts with chosen fields, unioning labels and emails, and su
     "theodore.sage@example.org",
     "+1 202 555 0132",
     "+1 202 555 0127",
+    "Family",
+    "Book club",
   ]);
-  await expect(summary).toContainText(/Labels(Book club, Family|Family, Book club)/);
   await accessible(page);
 
   await sage.getByRole("button", { name: "Merge contacts", exact: true }).click();
@@ -79,23 +77,25 @@ test("merges two contacts with chosen fields, unioning labels and emails, and su
   ]);
   await page.goto("/contacts");
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("39 contacts");
-  const search = page.getByRole("searchbox", { name: "Search Contacts", exact: true });
-  await search.fill("Sage");
-  await search.press("Enter");
+  await searchContacts(page, "Sage");
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText(
     "1 contact matching “Sage”",
   );
   await row(page, "Theodore Sage").press("Enter");
   const detail = page.getByRole("region", { name: "Contact details", exact: true });
   await expect(detail.getByRole("heading", { name: "Theodore Sage", exact: true })).toBeVisible();
-  await expect(detail.getByRole("link", { name: /^Email Theodore Sage/ })).toHaveText([
+  await expect(detail.getByRole("link", { name: /^Email Theodore Sage: / })).toHaveText([
     "theo.sage@example.org",
     "theodore.sage@example.org",
   ]);
-  await expect(detail.getByRole("link", { name: /^Call Theodore Sage/ })).toHaveCount(2);
+  await expect(detail.getByRole("link", { name: /^Call Theodore Sage: / })).toHaveCount(2);
   await expect(detail.getByText("Fictional Observatory", { exact: true })).toBeVisible();
-  await expect(detail.getByRole("button", { name: "Remove Book club", exact: true })).toBeVisible();
-  await expect(detail.getByRole("button", { name: "Remove Family", exact: true })).toBeVisible();
+  await expect(
+    detail.getByRole("button", { name: "Remove label Book club", exact: true }),
+  ).toBeVisible();
+  await expect(
+    detail.getByRole("button", { name: "Remove label Family", exact: true }),
+  ).toBeVisible();
   await accessible(page);
 });
 

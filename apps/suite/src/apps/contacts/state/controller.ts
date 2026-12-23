@@ -2,16 +2,27 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { isomorphic } from "rdf-isomorphic";
 import type { AddressBookData, ContactData, ContactGroupData } from "../lib/model";
 // The model barrel also exports the server-side DAV importer. Keep the browser graph
 // on its client-safe modules so bundlers never pull in Node's HTTP implementation.
 import { ContactsModel } from "../lib/model/book";
 import { validateContact } from "../lib/model/data";
 import { discoverContacts } from "../lib/model/discovery";
-import { absentOr, ensureDeleted, openDocument, saveDocument } from "../lib/model/intent";
+import {
+  absentOr,
+  ensureDeleted,
+  ensureReplaced,
+  membership,
+  openDocument,
+  personLink,
+  type SavedDocument,
+  saveDocument,
+} from "../lib/model/intent";
 import {
   ContactsWriteError,
   PartialWriteError,
@@ -68,6 +79,21 @@ export interface QueuedDeleteToken {
   trash?: undefined;
 }
 export type ContactDeleteToken = DeleteToken | QueuedDeleteToken;
+/** What undoing a merge needs: the kept contact before and after, and the contacts it took in. */
+export interface MergeToken {
+  before: SavedDocument;
+  after: SavedDocument;
+  /** Labels the kept contact gained. */
+  labels: string[];
+  duplicates: MergeDuplicate[];
+}
+/** The merged contact was edited or deleted since, so undoing the merge would lose that change. */
+export class MergeChangedError extends Error {
+  constructor(name: string) {
+    super(`“${name}” changed after the merge, so the merge can't be undone.`);
+    this.name = "MergeChangedError";
+  }
+}
 
 export interface ContactsData {
   book: Snapshot<AddressBookData> | null;
@@ -286,6 +312,7 @@ export function writeMessage(error: unknown): string {
   if (
     error instanceof IntentConflictError ||
     error instanceof PendingMergeError ||
+    error instanceof MergeChangedError ||
     error instanceof OfflineChangeConflict
   )
     return error.message;
@@ -328,6 +355,8 @@ export class ContactsController {
   private journals = new Map<string, IntentJournal>();
   private current: ContactsState = { status: "loading", data: this.baseline, saving: false };
   private offline = false;
+  /** A bulk delete is being written: its caller announces it once, not once per contact. */
+  private batching = false;
   /** False while the shell knows the device is offline: changes are refused before any write. */
   private online = true;
   constructor(
@@ -343,7 +372,9 @@ export class ContactsController {
     this.model = new ContactsModel(this.watch(cache ? cache.wrap(fetch) : fetch), storage);
     this.indexUrl = new URL("settings/privateTypeIndex.ttl", storage).href;
     this.bookUrl = this.model.bookUrl;
-    this.runner = new IntentRunner(this.model, webId, onDeleted);
+    this.runner = new IntentRunner(this.model, webId, (token) => {
+      if (!this.batching) onDeleted(token);
+    });
   }
   /** Requests that could not reach the pod at all (fetch's own `TypeError`). */
   private networkFailures = 0;
@@ -1118,26 +1149,28 @@ export class ContactsController {
    * takes it out of the queue.
    */
   delete(id: string): Promise<ContactDeleteToken> {
-    if (this.queues()) {
-      let token: QueuedDeleteToken = { queued: "", url: "" };
-      return this.enqueue((outbox) => {
-        const url = id.replace(/#this$/, "");
-        const visible = this.current.data.people.find((p) => p.url === url);
-        if (!visible || `${url}#this` !== id) throw new Error("Contact no longer exists.");
-        const queued = outbox.queueDelete(url, visible.data);
-        token = { queued: queued.id, url };
-        return queued.kept;
-      }).then(() => {
+    if (this.queues())
+      return this.queueDeletion(id).then((token) => {
         this.onDeleted(token);
         return token;
       });
-    }
     let token: DeleteToken;
     return this.mutate(
       this.deletion(id, (done) => {
         token = done;
       }),
     ).then(() => token);
+  }
+  private queueDeletion(id: string): Promise<QueuedDeleteToken> {
+    let token: QueuedDeleteToken = { queued: "", url: "" };
+    return this.enqueue((outbox) => {
+      const url = id.replace(/#this$/, "");
+      const visible = this.current.data.people.find((p) => p.url === url);
+      if (!visible || `${url}#this` !== id) throw new Error("Contact no longer exists.");
+      const queued = outbox.queueDelete(url, visible.data);
+      token = { queued: queued.id, url };
+      return queued.kept;
+    }).then(() => token);
   }
   /**
    * The delete of `id`. A replayed one (`snapshot`: the contact as the user saw it) is skipped
@@ -1213,6 +1246,61 @@ export class ContactsController {
       },
     };
   }
+  /** Several changes shown at once and written one after another, with one reload at the end. */
+  private together(mutations: readonly Mutation[]): Mutation {
+    return {
+      apply: (data) => mutations.reduce((next, mutation) => mutation.apply(next), data),
+      write: async (data) => {
+        // Try every one, so one conflict doesn't strand the rest; report the first failure.
+        let failure: unknown;
+        for (const mutation of mutations)
+          await mutation.write(data).catch((error: unknown) => {
+            failure ??= error;
+          });
+        if (failure !== undefined) throw failure;
+      },
+    };
+  }
+  /**
+   * Move several contacts to the trash as one change. `onDeleted` is not called: the tokens of
+   * the contacts that were moved (all of them, unless a write failed) are returned for one Undo.
+   */
+  async deleteMany(ids: readonly string[]): Promise<ContactDeleteToken[]> {
+    if (this.queues()) {
+      const tokens: ContactDeleteToken[] = [];
+      for (const id of new Set(ids)) tokens.push(await this.queueDeletion(id));
+      return tokens;
+    }
+    const tokens: DeleteToken[] = [];
+    const batch = this.together(
+      [...new Set(ids)].map((id) => this.deletion(id, (token) => tokens.push(token))),
+    );
+    try {
+      await this.mutate({
+        apply: batch.apply,
+        write: async (data) => {
+          this.batching = true;
+          try {
+            await batch.write(data);
+          } finally {
+            this.batching = false;
+          }
+        },
+      });
+    } catch (error) {
+      if (!tokens.length) throw error;
+    }
+    return tokens;
+  }
+  /** Undo a bulk delete: contacts already in the trash come back together. */
+  async undoMany(tokens: readonly ContactDeleteToken[]): Promise<void> {
+    const trashed: string[] = [];
+    for (const token of tokens)
+      if (token.trash) trashed.push(token.trash);
+      else await this.undo(token);
+    if (trashed.length)
+      await this.mutate(this.together(trashed.map((url) => this.untrashing(url))));
+  }
   /** The lock on one queued change, shared by this account's tabs. */
   private entryLock(id: string) {
     return `${(this.outbox as ContactsOutbox).key}\u0000${id}`;
@@ -1283,7 +1371,10 @@ export class ContactsController {
    * remove the trash document (`If-Match`). An occupied original document is a conflict.
    */
   restoreTrash(url: string) {
-    return this.mutate({
+    return this.mutate(this.untrashing(url));
+  }
+  private untrashing(url: string): Mutation {
+    return {
       apply: (data) => {
         const item = data.trash.find((entry) => entry.url === url);
         if (!item) return data;
@@ -1329,7 +1420,7 @@ export class ContactsController {
           },
         );
       },
-    });
+    };
   }
   /** Delete trash documents for ever (`If-Match`); one already gone counts as deleted. */
   purge(urls: readonly string[]) {
@@ -1355,8 +1446,11 @@ export class ContactsController {
 
   /** Preserve the document identity and memberships; If-None-Match protects an occupied URL. */
   restore(person: Snapshot<ContactData>, labels: readonly string[]) {
+    return this.mutate(this.restoration(person, labels));
+  }
+  private restoration(person: Snapshot<ContactData>, labels: readonly string[]): Mutation {
     const id = `${person.url}#this`;
-    return this.mutate({
+    return {
       apply: (data) => ({
         ...data,
         people: [...data.people, person],
@@ -1380,18 +1474,24 @@ export class ContactsController {
           },
         );
       },
-    });
+    };
   }
   /**
    * Merge duplicates into the primary as one journaled intent: the merged primary is written
    * first (from its reviewed revision), then label memberships, then each duplicate is removed.
-   * Contact points and labels are unioned from fresh RDF when the queued write starts.
+   * Contact points and labels are unioned from fresh RDF when the queued write starts. Resolves
+   * with what `undoMerge` needs, unless this finished a merge an earlier session began.
    */
-  merge(primary: string, duplicates: readonly string[], selection: MergeSelection) {
+  merge(
+    primary: string,
+    duplicates: readonly string[],
+    selection: MergeSelection,
+  ): Promise<MergeToken | undefined> {
     const others = [...new Set(duplicates)].filter((other) => other !== primary);
     const documents = [primary, ...others].map((id) => id.replace(/#this$/, ""));
     const wanted = JSON.stringify([...others].sort());
     let journaled: Intent | undefined;
+    let before: SavedDocument | undefined;
     return this.mutate({
       apply: (data) => applyMerge(data, primary, others, selection),
       write: async (data) => {
@@ -1423,6 +1523,7 @@ export class ContactsController {
             const labelsOf = (id: string) =>
               groups.filter((group) => group.data.members?.includes(id)).map((group) => group.url);
             const own = labelsOf(primary);
+            before = await saveDocument(person);
             return newIntent("merge", book.url, person.url, {
               person: await saveDocument({ ...person, dataset: mergedDocument(person, merged) }),
               labels: [...new Set(others.flatMap(labelsOf))].filter((url) => !own.includes(url)),
@@ -1443,19 +1544,110 @@ export class ContactsController {
           },
         );
       },
-    }).catch((error: unknown) => {
-      const intent = journaled;
-      let outcome: MergeOutcome = "unknown";
-      if (!intent) outcome = "unchanged";
-      else if (
-        this.journal(intent.bookUrl)
-          .list()
-          .some((entry) => entry.id === intent.id)
-      )
-        outcome = "pending";
-      else if (error instanceof IntentConflictError) outcome = "conflict";
-      throw new MergeFailure(outcome, error);
+    }).then(
+      () => {
+        const intent = journaled as Intent;
+        return (
+          before && {
+            before,
+            after: intent.person as SavedDocument,
+            labels: intent.labels,
+            duplicates: intent.duplicates as MergeDuplicate[],
+          }
+        );
+      },
+      (error: unknown) => {
+        const intent = journaled;
+        let outcome: MergeOutcome = "unknown";
+        if (!intent) outcome = "unchanged";
+        else if (
+          this.journal(intent.bookUrl)
+            .list()
+            .some((entry) => entry.id === intent.id)
+        )
+          outcome = "pending";
+        else if (error instanceof IntentConflictError) outcome = "conflict";
+        throw new MergeFailure(outcome, error);
+      },
+    );
+  }
+  /**
+   * Undo a merge: put the merged-in contacts back at their own documents with their labels, then
+   * the kept contact as it was. Refused, before anything is written, when the kept contact has
+   * changed since. An interruption leaves the restored contacts and the merged one, never fewer.
+   */
+  async undoMerge(token: MergeToken): Promise<void> {
+    const kept = await openDocument(token.before);
+    const id = `${kept.url}#this`;
+    const restorations = await Promise.all(
+      token.duplicates.map(async ({ person, labels }) =>
+        this.restoration(
+          await openDocument(person),
+          labels.map((label) => `${label}#this`),
+        ),
+      ),
+    );
+    await this.mutate({
+      apply: (data) => {
+        const next = restorations.reduce((all, item) => item.apply(all), data);
+        return {
+          ...next,
+          people: next.people.map((p) => (p.url === kept.url ? { ...p, data: kept.data } : p)),
+          groups: next.groups.map((g) =>
+            token.labels.includes(g.url)
+              ? { ...g, data: { ...g.data, members: withMember(g.data.members, id, false) } }
+              : g,
+          ),
+        };
+      },
+      write: async (data) => {
+        const book = this.book(data);
+        const merged = await openDocument(token.after);
+        const current = await absentOr(() => this.model.loadContact(kept.url));
+        if (!current || !isomorphic([...current.dataset], [...merged.dataset]))
+          throw new MergeChangedError(merged.data.name);
+        for (const item of restorations) await item.write(data);
+        await ensureReplaced(this.model, { ...token.before, etag: current.etag });
+        await personLink(this.model, book.url, kept, true);
+        for (const label of token.labels) await membership(this.model, book.url, label, id, false);
+      },
     });
+  }
+  /**
+   * Add (or remove) a label on several contacts in one write. Resolves with the contacts it
+   * changed, so the same call can be undone.
+   */
+  async setLabels(ids: readonly string[], label: string, add: boolean): Promise<string[]> {
+    const membersOf = (group: Snapshot<ContactGroupData>) => group.data.members ?? [];
+    const members = membersOf(this.group(this.current.data, label));
+    const changed = [...new Set(ids)].filter((id) => members.includes(id) !== add);
+    if (!changed.length) return changed;
+    if (this.queues()) {
+      for (const id of changed) await this.setLabel(id, label, add);
+      return changed;
+    }
+    const change = (group: Snapshot<ContactGroupData>) => ({
+      ...group,
+      data: {
+        ...group.data,
+        members: changed.reduce((all: string[], id) => withMember(all, id, add), membersOf(group)),
+      },
+    });
+    await this.mutate({
+      apply: (data) => ({
+        ...data,
+        groups: data.groups.map((g) => (`${g.url}#this` === label ? change(g) : g)),
+      }),
+      write: async (data) => {
+        const group = this.group(data, label);
+        // One deleted meanwhile is left out rather than failing the others.
+        const present = change(group).data.members.filter(
+          (id) => !changed.includes(id) || data.people.some((p) => `${p.url}#this` === id),
+        );
+        await this.model.setGroupMembers(group, present);
+      },
+    });
+    return changed;
   }
   setLabel(id: string, label: string, add: boolean) {
     if (this.queues())
@@ -1493,7 +1685,8 @@ export class ContactsController {
       },
     };
   }
-  createLabel(name: string) {
+  /** Resolves with the new label's identifier. */
+  createLabel(name: string): Promise<string> {
     const group = {
       url: new URL(`groups/${crypto.randomUUID()}.ttl`, this.bookUrl).href,
       etag: null,
@@ -1505,7 +1698,7 @@ export class ContactsController {
       write: async (data) => {
         await this.model.createGroup(this.book(data), group.data, group.url);
       },
-    });
+    }).then(() => `${group.url}#this`);
   }
   renameLabel(id: string, name: string) {
     return this.mutate({

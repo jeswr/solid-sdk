@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Avatar,
@@ -12,11 +13,12 @@ import {
   EmptyState,
   LoadingSkeleton,
   renderAsync,
+  useSelection,
 } from "@jeswr/suite-ui";
-import { Search, Star, Users } from "lucide-react";
+import { Plus, Search, Star, Users } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   CONTACT_HUES,
   contactAvatar,
@@ -30,6 +32,15 @@ import { decodeContactRef, encodeContactRef, filterContacts } from "../state/dat
 import { frequentContacts } from "../state/usage";
 import { useUsage } from "../state/use-usage";
 import { ContactLoadError } from "./contact-load-error";
+import { SelectionBar } from "./contacts-selection";
+import { LetterJump } from "./letter-jump";
+import { UpcomingBirthdays } from "./upcoming-birthdays";
+
+const ROW_HEIGHT = 64;
+/** Room for the column headings and the border around the rows. */
+const TABLE_CHROME = 48;
+/** The letter picker appears once a list is longer than this. */
+const LONG_LIST = 25;
 
 export function ContactAvatar({
   contact,
@@ -90,9 +101,12 @@ function Highlight({ text, ranges }: { text: string; ranges: readonly HighlightR
 }
 export function ContactsList({
   path,
+  openId,
   onOpen,
 }: {
   path: string;
+  /** The contact shown beside the list, marked in it. */
+  openId?: string | undefined;
   onOpen(contact: ListContact): void;
 }) {
   const state = useContacts();
@@ -107,6 +121,21 @@ export function ContactsList({
   const remainingParams = clearedParams.toString();
   const clearSearchHref = path + (remainingParams ? `?${remainingParams}` : "");
   const [stickyLetter, setStickyLetter] = useState("");
+  const selection = useSelection();
+  /** Phones show the boxes, and select on tap, only after Select. */
+  const [selecting, setSelecting] = useState(false);
+  const table = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const jump = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(jump.current), []);
+  // Another view starts with nothing selected.
+  const clear = useRef(selection.clear);
+  clear.current = selection.clear;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The view is the trigger.
+  useEffect(() => {
+    clear.current();
+    setSelecting(false);
+  }, [path]);
   let groupUrl: string | undefined;
   try {
     if (state.book && path.startsWith("/contacts/label/"))
@@ -155,6 +184,11 @@ export function ContactsList({
       section.contacts.map((contact) => [contact.id, section.label] as const),
     ),
   );
+  // Only what the list shows is acted on: a search can hide contacts chosen before it.
+  const selectedIds = new Set(
+    items.filter((contact) => selection.selectedKeys.has(contact.id)).map((contact) => contact.id),
+  );
+  const chosen = state.data.people.filter((person) => selectedIds.has(`${person.url}#this`));
   const sectionStarts = new Set(sections.map((section) => section.contacts[0]?.id));
   const byId = new Map(hits.map((hit) => [hit.contact.id, hit]));
   const high = (contact: ListContact, field: HighlightRange["field"], text: string) => (
@@ -259,7 +293,29 @@ export function ContactsList({
       ),
     },
   ];
-  const height = useMemo(() => 620, []);
+  const jumpTo = (letter: string) => {
+    const target = sections.find((section) => section.label === letter)?.contacts[0];
+    const viewport = table.current?.querySelector<HTMLElement>(".suite-table-viewport");
+    if (!target || !viewport) return;
+    viewport.scrollTop = items.indexOf(target) * ROW_HEIGHT;
+    setStickyLetter(letter);
+    // The row is virtual: it exists a frame or two after the scroll.
+    let attempts = 0;
+    const focus = () => {
+      const row = [...viewport.querySelectorAll<HTMLElement>("[data-contact-id]")]
+        .find((element) => element.dataset.contactId === target.id)
+        ?.closest<HTMLElement>("[data-collection-item]");
+      if (row) row.focus({ preventScroll: true });
+      else if (++attempts < 30) jump.current = requestAnimationFrame(focus);
+    };
+    cancelAnimationFrame(jump.current);
+    jump.current = requestAnimationFrame(focus);
+  };
+  const leaveSelection = () => {
+    selection.clear();
+    setSelecting(false);
+    heading.current?.focus();
+  };
   if (state.status === "ready" && state.book && missingLabel)
     return (
       <section className="con-list" aria-labelledby="con-missing-label">
@@ -282,13 +338,52 @@ export function ContactsList({
   return (
     <section className="con-list" aria-labelledby="con-list-title">
       <div className="con-list-heading">
-        <h1 id="con-list-title">{title}</h1>
-        <span role="status" aria-live="polite">
+        <h1 id="con-list-title" ref={heading} tabIndex={-1}>
+          {title}
+        </h1>
+        <span role="status" aria-live="polite" className={query ? undefined : "con-count-only"}>
           {/* Only a loaded book has a count: "0 contacts" beside a load error would be false. */}
           {state.status === "ready" &&
             `${items.length} ${items.length === 1 ? "contact" : "contacts"}${query ? ` matching “${query}”` : ""}`}
         </span>
+        {state.book && state.status === "ready" && (
+          <div className="con-list-tools">
+            {!frequent && items.length > LONG_LIST && sections.length > 3 && (
+              <LetterJump letters={sections.map((section) => section.label)} onJump={jumpTo} />
+            )}
+            {items.length > 0 && !selecting && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="con-only-narrow"
+                onClick={() => setSelecting(true)}
+              >
+                Select
+              </Button>
+            )}
+            {(items.length > 0 || query) && (
+              <Button size="sm" className="con-only-drawer" asChild>
+                <Link href="/contacts/new">
+                  <Plus size={16} aria-hidden="true" />
+                  New<span className="sr-only"> contact</span>
+                </Link>
+              </Button>
+            )}
+          </div>
+        )}
       </div>
+      {(chosen.length > 0 || selecting) && (
+        <SelectionBar
+          people={chosen}
+          groups={state.data.groups}
+          total={items.length}
+          onSelectAll={() => selection.selectAll(items.map((contact) => contact.id))}
+          onClear={leaveSelection}
+        />
+      )}
+      {path === "/contacts" && !query && !imported && !selecting && !chosen.length && (
+        <UpcomingBirthdays />
+      )}
       {state.data.incomplete && (
         <p>
           Some discovery results may be incomplete. Your address book is loaded from its full people
@@ -322,22 +417,28 @@ export function ContactsList({
             title={
               frequent && !query
                 ? "No frequent contacts yet"
-                : query || group || missingLabel || imported || path === "/contacts/starred"
-                  ? "No matches"
-                  : "No contacts yet"
+                : path === "/contacts/starred" && !query
+                  ? "No starred contacts yet"
+                  : group && !query
+                    ? "No contacts with this label"
+                    : query || group || missingLabel || imported || path === "/contacts/starred"
+                      ? "No matches"
+                      : "No contacts yet"
             }
             body={
               invalidQuery
                 ? "Try a shorter search without special characters."
-                : query || group || missingLabel
+                : query || missingLabel
                   ? "Try another search or label."
-                  : path === "/contacts/starred"
-                    ? "Star a contact to find them here."
-                    : frequent
-                      ? "People you email, call or visit from their card appear here."
-                      : imported
-                        ? "These imported contacts aren't here any more."
-                        : "Keep contact details together in your pod. Add a contact or import a vCard file."
+                  : group
+                    ? "Open a contact and choose Add label, or select several in All contacts."
+                    : path === "/contacts/starred"
+                      ? "Star a contact to find them here."
+                      : frequent
+                        ? "When you email, message or call someone from their contact, they appear here, most often first. The count stays in this browser."
+                        : imported
+                          ? "These imported contacts aren't here any more."
+                          : "Keep contact details together in your pod. Add a contact or import a vCard file."
             }
             icon={query ? <Search aria-hidden="true" /> : <Users aria-hidden="true" />}
             primaryAction={
@@ -363,14 +464,18 @@ export function ContactsList({
           // biome-ignore lint/a11y/useKeyWithClickEvents: DataTable handles Enter on its focused row.
           <div
             className="con-table"
+            ref={table}
+            data-selecting={selecting || undefined}
             onScrollCapture={(event) => {
               const viewport = event.target as HTMLElement;
-              const index = Math.floor(viewport.scrollTop / 64);
+              const index = Math.floor(viewport.scrollTop / ROW_HEIGHT);
               setStickyLetter(letters.get(items[index]?.id ?? "") ?? "");
             }}
             onClick={(event) => {
               const target = event.target as HTMLElement;
               if (target.closest("button, input, a")) return;
+              // Ctrl, Cmd and Shift clicks select, as in a file list.
+              if (selecting || event.ctrlKey || event.metaKey || event.shiftKey) return;
               const row = target.closest("tr");
               const id = row?.querySelector<HTMLElement>("[data-contact-id]")?.dataset.contactId;
               const contact = items.find((c) => c.id === id);
@@ -390,7 +495,19 @@ export function ContactsList({
               getLabel={(c) => c.displayName ?? "Unnamed contact"}
               label="Contacts"
               onOpen={onOpen}
-              height={height}
+              selection={selection}
+              getRowProps={(contact) => ({
+                "data-open": contact.id === openId || undefined,
+                onClick: (event) => {
+                  if (selecting) {
+                    event.preventDefault();
+                    selection.toggle(contact.id);
+                  } else if (!event.ctrlKey && !event.metaKey && !event.shiftKey)
+                    // A plain click opens the contact, and leaves what is selected alone.
+                    event.preventDefault();
+                },
+              })}
+              height={Math.min(items.length * ROW_HEIGHT + TABLE_CHROME, 1200)}
             />
           </div>
         ),

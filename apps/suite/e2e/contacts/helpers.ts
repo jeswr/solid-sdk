@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Page } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
@@ -28,18 +29,42 @@ export async function openContacts(
   await expect(contactCount(page)).toHaveText(count === 1 ? "1 contact" : `${count} contacts`);
 }
 
-export async function navigateContacts(page: Page, name: RegExp) {
-  const narrow = (page.viewportSize()?.width ?? 1280) < 1024;
-  if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
-  const navigation = narrow
-    ? page.getByRole("dialog", { name: "Navigation", exact: true })
-    : page.getByRole("navigation", { name: "Contacts navigation", exact: true });
-  await navigation.getByRole("link", { name }).click();
-  if (narrow) await expect(navigation).toBeHidden();
+const isNarrow = (page: Page) => (page.viewportSize()?.width ?? 1280) < 1024;
+/** The sidebar, opened first where it is a drawer. */
+export async function openSidebar(page: Page) {
+  if (!isNarrow(page))
+    return page.getByRole("navigation", { name: "Contacts navigation", exact: true });
+  await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+  return page.getByRole("dialog", { name: "Contacts navigation", exact: true });
 }
 
+export async function navigateContacts(page: Page, name: RegExp) {
+  const navigation = await openSidebar(page);
+  await navigation.getByRole("link", { name }).click();
+  if (isNarrow(page)) await expect(navigation).toBeHidden();
+}
+
+/** Chooses an item from the contact card's own menu. */
+export async function cardAction(page: Page, name: "Export (.vcf)" | "Delete") {
+  await page
+    .getByRole("region", { name: "Contact details", exact: true })
+    .getByRole("button", { name: /^More for / })
+    .click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+}
+
+const searchInput = (page: Page) =>
+  page.getByRole("searchbox", { name: "Search Contacts", exact: true });
+/** The search box shows nothing. Phones have no box until it is opened. */
+export async function expectNoSearch(page: Page) {
+  if ((page.viewportSize()?.width ?? 1280) >= 768) await expect(searchInput(page)).toHaveValue("");
+  await expect(page).not.toHaveURL(/[?&]q=/);
+}
 export async function searchContacts(page: Page, query: string) {
-  const input = page.getByRole("searchbox", { name: "Search Contacts", exact: true });
+  // Phones have a button that opens the search.
+  if ((page.viewportSize()?.width ?? 1280) < 768)
+    await page.getByRole("button", { name: "Search Contacts", exact: true }).click();
+  const input = searchInput(page);
   await input.fill(query);
   await input.press("Enter");
 }

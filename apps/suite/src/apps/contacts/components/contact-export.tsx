@@ -1,39 +1,26 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, toast } from "@jeswr/suite-ui";
-import { Upload } from "lucide-react";
+import { toast } from "@jeswr/suite-ui";
 import { exportContacts } from "../lib/import-export";
 import type { ContactData } from "../lib/model";
-export function ContactExport({
-  contacts,
-  all = false,
-}: {
-  contacts: readonly ContactData[];
-  all?: boolean;
-}) {
-  return (
-    <Button
-      variant="ghost"
-      disabled={!contacts.length}
-      onClick={() => {
-        try {
-          const url = URL.createObjectURL(
-            new Blob([exportContacts(contacts)], { type: "text/vcard;charset=utf-8" }),
-          );
-          const link = document.createElement("a");
-          link.href = url;
-          link.download = all ? "contacts.vcf" : "contact.vcf";
-          document.body.append(link);
-          link.click();
-          link.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-        } catch {
-          toast.error("Could not export these contacts. Please try again.");
-        }
-      }}
-    >
-      <Upload size={16} aria-hidden="true" />
-      {all ? "Export all (.vcf)" : "Export (.vcf)"}
-    </Button>
-  );
+
+/** Save these contacts as one vCard file. Returns whether the download started. */
+export function downloadContacts(contacts: readonly ContactData[]): boolean {
+  try {
+    const url = URL.createObjectURL(
+      new Blob([exportContacts(contacts)], { type: "text/vcard;charset=utf-8" }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = contacts.length === 1 ? "contact.vcf" : "contacts.vcf";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  } catch {
+    toast.error("Could not export these contacts. Please try again.");
+    return false;
+  }
 }
