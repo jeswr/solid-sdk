@@ -1,0 +1,37 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/type-index 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/profiles/type-index/shapes#TypeIndexShape> a sh:NodeShape;
+    sh:targetClass <http://www.w3.org/ns/solid/terms#TypeIndex>.
+<https://jeswr.org/ns/profiles/type-index/shapes#TypeRegistrationShape> a sh:NodeShape;
+    sh:targetClass <http://www.w3.org/ns/solid/terms#TypeRegistration>;
+    sh:property [
+  sh:name "forClass";
+  sh:nodeKind sh:IRI;
+  sh:path <http://www.w3.org/ns/solid/terms#forClass>
+], [
+  sh:name "instance";
+  sh:nodeKind sh:IRI;
+  sh:path <http://www.w3.org/ns/solid/terms#instance>
+], [
+  sh:name "instanceContainer";
+  sh:nodeKind sh:IRI;
+  sh:path <http://www.w3.org/ns/solid/terms#instanceContainer>
+].
+<https://jeswr.org/ns/profiles/type-index/shapes#AgentShape> a sh:NodeShape;
+    sh:targetClass <http://xmlns.com/foaf/0.1/Agent>;
+    sh:property [
+  sh:name "preferencesFile";
+  sh:nodeKind sh:IRI;
+  sh:path <http://www.w3.org/ns/pim/space#preferencesFile>
+], [
+  sh:name "privateTypeIndex";
+  sh:nodeKind sh:IRI;
+  sh:path <http://www.w3.org/ns/solid/terms#privateTypeIndex>
+], [
+  sh:name "publicTypeIndex";
+  sh:nodeKind sh:IRI;
+  sh:path <http://www.w3.org/ns/solid/terms#publicTypeIndex>
+].

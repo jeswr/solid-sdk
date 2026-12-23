@@ -1,0 +1,46 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix typeindexsh: <https://jeswr.org/ns/profiles/type-index/shapes#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/type-index/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Type indexes"@en ;
+    dcterms:source <https://jeswr.org/ns/profiles/type-index/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+typeindexsh:AgentShape a sh:NodeShape ;
+    sh:codeIdentifier "Agent" ;
+    sh:name "Agent"@en ;
+    sh:property [ sh:codeIdentifier "preferencesFile" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/ns/pim/space#preferencesFile> ] ,
+        [ sh:codeIdentifier "privateTypeIndex" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/ns/solid/terms#privateTypeIndex> ] ,
+        [ sh:codeIdentifier "publicTypeIndex" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/ns/solid/terms#publicTypeIndex> ] ;
+    sh:targetClass foaf:Agent .
+
+typeindexsh:TypeRegistrationShape a sh:NodeShape ;
+    sh:codeIdentifier "TypeRegistration" ;
+    sh:name "Type registration"@en ;
+    sh:property [ sh:codeIdentifier "forClass" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/ns/solid/terms#forClass> ] ,
+        [ sh:codeIdentifier "instance" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/ns/solid/terms#instance> ] ,
+        [ sh:codeIdentifier "instanceContainer" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/ns/solid/terms#instanceContainer> ] ;
+    sh:targetClass <http://www.w3.org/ns/solid/terms#TypeRegistration> .

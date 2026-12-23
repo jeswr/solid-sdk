@@ -6,9 +6,10 @@ description: Use when reading or writing Solid Docs document, revision, comment 
 
 # Solid Docs generated model
 
-The ontology, SHACL profile and config in `codegen/` generate `src/generated/` through
-`@jeswr/federation-codegen`, interpreted by `@jeswr/model-runtime`. Never edit generated
-files. Read those packages' skills before changing generation inputs. Run
+The Concord release pinned in `codegen/concord.json` and the config in `codegen/` generate
+`src/generated/` through `@jeswr/federation-codegen`, interpreted by `@jeswr/model-runtime`.
+Change the model in Concord and pull the release with `pnpm run concord pull <release>`; never edit
+`codegen/concord/` or `codegen/shapes.ttl`. Never edit generated files. Read those packages' skills before changing generation inputs. Run
 `pnpm --filter @jeswr/solid-docs run codegen --update-lock` after changing inputs, and
 retain the byte-for-byte drift test. Biome excludes `!!src/generated`.
 

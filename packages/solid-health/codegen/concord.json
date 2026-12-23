@@ -1,0 +1,51 @@
+{
+  "fields": {
+    "https://jeswr.org/ns/sectors/health#Observation": {
+      "https://jeswr.org/ns/sectors/health#hasCode": {
+        "name": "code",
+        "nested": "typed"
+      },
+      "https://jeswr.org/ns/sectors/health#patient": {
+        "name": "patient",
+        "nested": "typed"
+      },
+      "https://jeswr.org/ns/sectors/health#effectiveTime": {
+        "name": "time",
+        "nested": "typed",
+        "kind": "http://www.w3.org/2006/time#Instant"
+      },
+      "https://jeswr.org/ns/sectors/health#value": "measuredValue",
+      "https://jeswr.org/ns/sectors/health#hasUnit": "unit",
+      "https://jeswr.org/ns/sectors/health#unitCode": "unitCode",
+      "https://schema.org/name": "name",
+      "https://schema.org/description": "description",
+      "http://purl.org/dc/terms/source": "source"
+    },
+    "https://jeswr.org/ns/sectors/health#CodeableConcept": {
+      "https://jeswr.org/ns/core#value": "codeValue",
+      "http://www.w3.org/2000/01/rdf-schema#label": "display",
+      "https://jeswr.org/ns/core#inScheme": "scheme"
+    },
+    "http://www.w3.org/2006/time#Instant": {
+      "http://www.w3.org/2006/time#inXSDDateTimeStamp": "dateTime"
+    },
+    "https://jeswr.org/ns/sectors/health#HeartRateObservation": {
+      "https://jeswr.org/ns/sectors/health#hasUnit": "unit"
+    },
+    "https://jeswr.org/ns/sectors/health#StepCountObservation": {
+      "https://jeswr.org/ns/sectors/health#hasUnit": "unit"
+    },
+    "https://jeswr.org/ns/sectors/health#SleepObservation": {
+      "https://jeswr.org/ns/sectors/health#hasUnit": "unit"
+    },
+    "https://jeswr.org/ns/core#Person": {}
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/profiles/health",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "4ad9b312e31e4f3db05815ee75fbbd6290d221b173814cf4b4bd1f56730dc105",
+      "ontology.shacl.ttl": "fde546c5ae97347bd593a6b1617e63a0dc35d5e0968113ae9e0f4f8e2b64d959"
+    }
+  }
+}

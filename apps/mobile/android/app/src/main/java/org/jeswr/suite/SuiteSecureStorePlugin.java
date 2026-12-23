@@ -167,6 +167,7 @@ public class SuiteSecureStorePlugin extends Plugin {
 
     @PluginMethod public void cancel(PluginCall call) { operations.cancel(); call.resolve(new JSObject()); }
     void admitRead(String callbackId, Object key) { operations.admitRead(callbackId, key); }
+    void mainFrameDocument() { operations.document(); }
     void mainFrameNavigation() { operations.navigation(); }
     @Override protected void handleOnResume() { operations.foreground(true); }
     @Override protected void handleOnPause() { operations.foreground(false); }

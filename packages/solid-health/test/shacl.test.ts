@@ -14,7 +14,7 @@ import { buildObservation, HEALTH, loincCode, UNITS } from "../src/index.js";
 
 const packageDir = fileURLToPath(new URL("..", import.meta.url));
 const SH = "http://www.w3.org/ns/shacl#";
-const HSH = "https://jeswr.org/ns/sectors/health/import-shapes#";
+const HSH = "https://jeswr.org/ns/profiles/health/shapes#";
 const health = "https://jeswr.org/ns/sectors/health#";
 const read = (path: string) => readFileSync(new URL(path, new URL("..", import.meta.url)), "utf8");
 const parse = (turtle: string) => new Parser().parse(turtle);
@@ -24,11 +24,23 @@ const canonical = (quads: Quad[]) =>
     .sort();
 
 const subtypes = [
-  { type: HEALTH.Steps, shape: "StepsShape", unit: UNITS.count, code: "55423-8", unitCode: "1" },
-  { type: HEALTH.Sleep, shape: "SleepShape", unit: UNITS.seconds, code: "93832-4", unitCode: "s" },
+  {
+    type: HEALTH.Steps,
+    shape: "StepCountObservationShape",
+    unit: UNITS.count,
+    code: "55423-8",
+    unitCode: "1",
+  },
+  {
+    type: HEALTH.Sleep,
+    shape: "SleepObservationShape",
+    unit: UNITS.seconds,
+    code: "93832-4",
+    unitCode: "s",
+  },
   {
     type: HEALTH.HeartRate,
-    shape: "HeartRateShape",
+    shape: "HeartRateObservationShape",
     unit: UNITS.pulse,
     code: "8867-4",
     unitCode: "/min",

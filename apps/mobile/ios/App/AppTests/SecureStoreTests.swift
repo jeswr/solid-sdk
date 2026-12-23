@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import Capacitor
 import Foundation
 import CryptoKit
@@ -129,15 +130,17 @@ final class SecureStoreNavigationObserverTests: XCTestCase {
         XCTAssertEqual(webView.url, second)
         XCTAssertFalse(cancellation.isCurrent(ticket), "URL-only observation misses reloads")
 
-        // Same-document URL changes do not start loading, but also invalidate outstanding reads.
+        // sst-5rq8: a page that moves within itself is the same document and keeps its own reads.
+        // Cancelling them made a signed-in person look signed out.
         ticket = cancellation.ticket(key: "a")
         webView.evaluateJavaScript("history.pushState(null, '', '#next'); 0;") { _, error in
             XCTAssertNil(error)
         }
         let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            !cancellation.isCurrent(ticket)
+            webView.url?.fragment == "next"
         }, object: nil)
         wait(for: [changed], timeout: 10)
+        XCTAssertTrue(cancellation.isCurrent(ticket), "In-page moves must not cancel the page's reads")
 
         XCTAssertNotNil(observer)
         observer = nil
@@ -206,7 +209,7 @@ private final class SecureStoreNavigationFixture {
             cancellation.documentChanged()
             queue.async { store.cancelInvalidated() }
         }
-        let navigation = SecureStoreNavigationGuard(inner: handler, committed: changed)
+        let navigation = SecureStoreNavigationGuard(inner: handler, replaced: changed)
         webView.navigationDelegate = navigation
         self.queue = queue
         self.cancellation = cancellation
@@ -340,6 +343,16 @@ final class SecureStoreNavigationGuardTests: XCTestCase {
         XCTAssertGreaterThan(fixture.handler.policyCalls, 0)
         XCTAssertEqual(fixture.handler.finishes, 1)
         let delegate: WKNavigationDelegate = fixture.navigation
+        // A page still loading when it is replaced changes no isLoading: this callback cancels.
+        let ticket = fixture.cancellation.ticket(key: "a")
+        var starts = 0
+        fixture.handler.started = {
+            XCTAssertFalse(fixture.cancellation.isCurrent(ticket), "Cancel before Capacitor sees the start")
+            starts += 1
+        }
+        delegate.webView?(fixture.webView, didStartProvisionalNavigation: nil)
+        XCTAssertEqual(starts, 1)
+        fixture.handler.started = nil
         // Capacitor's real termination handler reloads the page; this must reach it through
         // Objective-C optional-selector forwarding just like WebKit's policy/finish callbacks.
         begin(fixture, scheme: scheme) { delegate.webViewWebContentProcessDidTerminate?(fixture.webView) }
