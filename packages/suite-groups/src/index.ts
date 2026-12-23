@@ -130,6 +130,8 @@ export const NOTICE_LIMIT = 2000;
 export const SETTINGS_MAX_BYTES = 4 * 1024 * 1024;
 /** Resources recorded as following collections; access past this is given but not recorded. */
 export const FOLLOWED_LIMIT = 10_000;
+/** Resources `retract` works on at once: each takes several requests in turn. */
+const RETRACT_CONCURRENCY = 4;
 /** Unverified documents read for the owner's preview, per folder. */
 export const PREVIEW_LIMIT = 500;
 export const SETTINGS_UNSAFE = "Group settings must be owner-only before they can be used";
@@ -1048,32 +1050,41 @@ export class GroupDirectory {
       }));
       const readers = new Map<string, Promise<string[]>>();
       const settled = new Set<string>();
-      for (const entry of recorded) {
-        const id = entry.group;
-        if (typeof id !== "string" || entry.collection !== source) continue;
-        if (group !== undefined && id !== group) continue;
-        for (const url of entry.urls.filter(resource)) {
-          try {
-            let elsewhere = false;
-            for (const other of recorded) {
-              const { collection } = other;
-              if (typeof collection !== "string" || collection === source || other.group !== id)
-                continue;
-              if (!other.urls.includes(url) || !holds(collection, url)) continue;
-              const read =
-                readers.get(collection) ??
-                this.exists(collection).then((there) => (there ? this.holders(collection) : []));
-              readers.set(collection, read);
-              elsewhere ||= (await read).includes(id);
-            }
-            if (elsewhere) result.kept.push({ group: id, url });
-            else if (await this.takeBack(id, url)) result.removed.push({ group: id, url });
-            settled.add(JSON.stringify([entry.key, url]));
-          } catch {
-            result.failed.push({ group: id, url });
+      const due = recorded.flatMap(({ key, group: id, collection, urls }) =>
+        typeof id === "string" && collection === source && (group === undefined || id === group)
+          ? urls.filter(resource).map((url) => ({ key, id, url }))
+          : [],
+      );
+      // Two groups on one resource share an access document, so a resource is one job.
+      const byUrl = new Map<string, typeof due>();
+      for (const entry of due) byUrl.set(entry.url, [...(byUrl.get(entry.url) ?? []), entry]);
+      const jobs = [...byUrl.values()];
+      const work = async () => {
+        for (let job = jobs.shift(); job; job = jobs.shift())
+          for (const { key, id, url } of job) await settle(key, id, url);
+      };
+      const settle = async (key: string, id: string, url: string) => {
+        try {
+          let elsewhere = false;
+          for (const other of recorded) {
+            const { collection } = other;
+            if (typeof collection !== "string" || collection === source || other.group !== id)
+              continue;
+            if (!other.urls.includes(url) || !holds(collection, url)) continue;
+            const read =
+              readers.get(collection) ??
+              this.exists(collection).then((there) => (there ? this.holders(collection) : []));
+            readers.set(collection, read);
+            elsewhere ||= (await read).includes(id);
           }
+          if (elsewhere) result.kept.push({ group: id, url });
+          else if (await this.takeBack(id, url)) result.removed.push({ group: id, url });
+          settled.add(JSON.stringify([key, url]));
+        } catch {
+          result.failed.push({ group: id, url });
         }
-      }
+      };
+      await Promise.all(Array.from({ length: RETRACT_CONCURRENCY }, work));
       if (settled.size)
         await this.updateSettings((data) =>
           unfollow(data, (key, url) => settled.has(JSON.stringify([key, url]))),
