@@ -293,7 +293,12 @@
   position: relative;
   border-radius: inherit;
 }
-.fm-shown button {
+.fm-page .fm-shown button {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
   text-align: start;
   overflow-wrap: anywhere;
   cursor: pointer;
