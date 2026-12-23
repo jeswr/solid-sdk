@@ -11,8 +11,8 @@ import { podScopedUrlOrUndefined } from "../auth.js";
 import { parseBoundedRdf } from "../bounded-rdf.js";
 import { mediaType, RDF_MEDIA_TYPES } from "../content.js";
 import { MemoryNode, status } from "../memory-context.js";
-import { PodOutput, podOutputError, registeredContextUrls } from "../output.js";
-import { requireContextReadAccess } from "../personal-data.js";
+import { PodOutput, podOutputError, withheldPlaces } from "../output.js";
+import { requireRegisteredReadAccess, type WithheldPlaces } from "../personal-data.js";
 import { POD_READ_TIMEOUT_MS, withPodDataAccess, withPodFetchLimits } from "../pod-operation.js";
 import { type PodPort, podSearchLimits } from "../pod-port.js";
 import { SearchBudget, searchLimit } from "../search-budget.js";
@@ -62,7 +62,7 @@ export class AppReader {
     private readonly pod: PodPort,
     private readonly budget: SearchBudget,
     private readonly expired: Promise<never>,
-    private readonly contexts: readonly string[],
+    private readonly withheld: WithheldPlaces,
   ) {
     this.output = new PodOutput(pod);
   }
@@ -72,7 +72,7 @@ export class AppReader {
     const target = this.output.candidate(url);
     if (!target) return undefined;
     try {
-      requireContextReadAccess(target, this.contexts);
+      requireRegisteredReadAccess(target, this.withheld);
       return target;
     } catch {
       return undefined;
@@ -311,8 +311,8 @@ export async function withAppReader<T>(
     return await withPodFetchLimits(
       (fetcher) => budget.wrap(fetcher),
       async () => {
-        const contexts = await Promise.race([registeredContextUrls(pod, source), expired]);
-        return operation(new AppReader(pod, budget, expired, contexts));
+        const places = await Promise.race([withheldPlaces(pod, source), expired]);
+        return operation(new AppReader(pod, budget, expired, places));
       },
     );
   } catch (error) {
