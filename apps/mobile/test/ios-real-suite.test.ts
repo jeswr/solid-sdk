@@ -548,6 +548,8 @@ test("native test hooks are confined to the opt-in Debug simulator build", async
   expect(controller).toContain("viewer.currentPreviewItem?.previewItemURL");
   const scene = await read("App/SceneDelegate.swift");
   expect(scene.split(guard)[1]?.split("#else")[0]).toContain("RealSuiteController.install");
-  expect(scene.split("#else")[1]).toContain("window?.rootViewController = MainViewController()");
+  const production = scene.split("#else")[1]?.split("#endif")[0];
+  expect(production).toContain("let controller = MainViewController()");
+  expect(production).toContain("window?.rootViewController = controller");
   expect(await read("App.xcodeproj/project.pbxproj")).not.toContain("SUITE_REAL_E2E");
 });

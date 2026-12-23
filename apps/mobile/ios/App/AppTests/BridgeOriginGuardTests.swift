@@ -23,6 +23,16 @@ final class BridgeOriginGuardTests: XCTestCase {
         XCTAssertFalse(BridgeOriginGuard.allows(isMainFrame: false, origin: nil, allowed: allowed))
     }
 
+    // AUTHORED-BY Claude Opus 5.6
+    func testOnlyTheSuitesOwnPageMayAskForTheCameraOrMicrophone() throws {
+        let allowed = try XCTUnwrap(SuiteOrigin(url: URL(string: "https://suite.example")))
+        let other = SuiteOrigin(url: URL(string: "https://evil.example"))
+        XCTAssertEqual(UIDelegateOriginGuard.capture(isMainFrame: true, origin: allowed, allowed: allowed), .prompt)
+        XCTAssertEqual(UIDelegateOriginGuard.capture(isMainFrame: false, origin: allowed, allowed: allowed), .deny)
+        XCTAssertEqual(UIDelegateOriginGuard.capture(isMainFrame: true, origin: other, allowed: allowed), .deny)
+        XCTAssertEqual(UIDelegateOriginGuard.capture(isMainFrame: true, origin: nil, allowed: allowed), .deny)
+    }
+
     func testShareAcceptsOnlyHTTPSURLsAndCommittedFiles() throws {
         let staged = try XCTUnwrap(URL(string: "file:///tmp/share-out/x/a.txt"))
         let committed: (URL) -> URL? = { $0 == staged ? staged : nil }
