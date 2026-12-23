@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { RdfFetchError } from "@jeswr/fetch-rdf";
+import { mapConcurrent } from "@/lib/parallel";
 import {
   type createHealthStore,
   METRICS,
@@ -93,8 +95,12 @@ export async function readShard(store: HealthStore, path: string) {
 /** Read each monthly document once, sharing it across all dashboard cards. */
 export async function loadMeasurements(store: HealthStore, range: Range): Promise<Measurement[]> {
   const entries: Measurement[] = [];
-  for (const key of monthKeys(range)) {
-    const shard = await readShard(store, `observations/${key}.ttl`);
+  const shards = await mapConcurrent(
+    monthKeys(range),
+    (key) => readShard(store, `observations/${key}.ttl`),
+    12,
+  );
+  for (const shard of shards) {
     if (shard)
       for (const kind of Object.keys(METRICS) as MetricKind[])
         entries.push(...measurements(shard.document, kind, range));

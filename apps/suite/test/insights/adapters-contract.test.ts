@@ -276,7 +276,9 @@ describe("Insights source boundaries", () => {
         RdfFetchError,
       );
       expect(globalFetch).not.toHaveBeenCalled();
-      expect(fetch).toHaveBeenCalledTimes(2);
+      // Only the monthly documents are requested, never the context that one of them names.
+      for (const [input] of fetch.mock.calls)
+        expect(String(input)).toMatch(/^https:\/\/[^/]+\/(?:.*\/)?observations\/\d{4}-\d{2}\.ttl$/);
     } finally {
       globalFetch.mockRestore();
     }

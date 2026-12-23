@@ -357,7 +357,7 @@ describe("Shared column (DRV-04)", () => {
     [...host.querySelectorAll("td.drv-col-shared")].map((cell) => cell.textContent);
 
   it("reads each row's sharing with bounded concurrency and shows the summary", async () => {
-    const rows = Array.from({ length: 7 }, (_, n) => file(`f${n}.txt`));
+    const rows = Array.from({ length: 11 }, (_, n) => file(`f${n}.txt`));
     const waiting: (() => void)[] = [];
     let running = 0;
     let peak = 0;
@@ -373,21 +373,21 @@ describe("Shared column (DRV-04)", () => {
     });
     const view = await mount(tree(rows, { columns: ["shared"] }));
     expect(view.host.querySelector("thead")?.textContent).toContain("Shared");
-    expect(mocks.loadSharing).toHaveBeenCalledTimes(4);
+    expect(mocks.loadSharing).toHaveBeenCalledTimes(8);
     expect(view.host.querySelector("td.drv-col-shared")?.getAttribute("aria-busy")).toBe("true");
     while (waiting.length > 0 || running > 0)
       await act(async () => {
         waiting.shift()?.();
       });
-    expect(peak).toBe(4);
-    expect(mocks.loadSharing).toHaveBeenCalledTimes(7);
-    expect(cells(view.host)).toEqual(["Link", "1 person", "Unknown", "—", "—", "—", "—"]);
+    expect(peak).toBe(8);
+    expect(mocks.loadSharing).toHaveBeenCalledTimes(11);
+    expect(cells(view.host)).toEqual(["Link", "1 person", "Unknown", ...Array(8).fill("—")]);
     expect(view.host.querySelector("td.drv-col-shared")?.getAttribute("aria-busy")).toBe("false");
     // Shown again within a minute: answered from the cache, with no new request.
     await view.unmount();
     const again = await mount(tree(rows, { columns: ["shared"] }));
-    expect(cells(again.host)).toEqual(["Link", "1 person", "Unknown", "—", "—", "—", "—"]);
-    expect(mocks.loadSharing).toHaveBeenCalledTimes(7);
+    expect(cells(again.host)).toEqual(["Link", "1 person", "Unknown", ...Array(8).fill("—")]);
+    expect(mocks.loadSharing).toHaveBeenCalledTimes(11);
   });
 
   it("waits until a row is on screen, and never asks about another storage's item", async () => {

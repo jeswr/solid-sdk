@@ -57,15 +57,17 @@ tokenizer-only paths tested, including entities, malformed nesting, bounds and u
 the Solid-only factory has been removed. Do not import storage-client's backend subpaths.
 `list()` returns `{ items, skipped: [{ url, reason }] }` (`BookmarkListing`); individual
 child failures must not hide healthy siblings, except `unauthenticated`, which fails the
-whole listing for the session-expiry path. On the first `rate-limited` child, stop reading
-and return the bookmarks already read; the `skipped` entry with reason `rate-limited`
+whole listing for the session-expiry path. Children are read eight at a time. On the first `rate-limited` child, start no more reads
+and return the bookmarks listed before it; the `skipped` entry with reason `rate-limited`
 marks this collection incomplete, including unvisited children. Container failures still propagate.
 Both `create` and `update` canonicalise target URLs with the importer's `httpIriOrUndefined`
 guard (so `http://example.org` becomes `http://example.org/`) before pod I/O, returning canonical
 hrefs without mutating input objects. Reject everything that guard rejects, including relative,
 non-HTTP(S) and obfuscated schemes.
 `repository.registration` is a live `BookmarkRegistrationStatus` (`pending`, `registered`,
-`failed`). Registration failure is non-fatal, logs only a fixed message/error code, and
+`failed`). On Solid
+`list()` starts registration without waiting; `registrationSettled` follows it. Registration
+failure is non-fatal, logs only a fixed message/error code, and
 retries at most once on a later initialise per repository lifetime. Initialisers share
 in-flight attempts. Failed creates re-read and conditionally delete only empty orphans
 with safe validators. Child reads use a streaming 1 MiB limit and 10-second deadline.

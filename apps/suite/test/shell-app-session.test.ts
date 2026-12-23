@@ -70,7 +70,8 @@ it("allows descendant reads during Strict Mode effect replay and fences real unm
   );
   expect(reads).toHaveLength(2);
   expect((await Promise.all(reads)).every((response) => response.ok)).toBe(true);
-  expect(value.fetch).toHaveBeenCalledTimes(2);
+  // Both reads are answered, by the one request they share.
+  expect(value.fetch).toHaveBeenCalledTimes(1);
   await mounted.unmount();
 });
 
@@ -85,7 +86,9 @@ it("uses the authenticated account and bounded fetch, with credential-free publi
     storageUrl: alice.storageUrl,
   });
   expect(await (await pod.fetch(`${alice.storageUrl}private`)).text()).toBe("private pod data");
-  expect(value.fetch).toHaveBeenCalledWith(`${alice.storageUrl}private`, undefined);
+  expect(value.fetch).toHaveBeenCalledExactlyOnceWith(`${alice.storageUrl}private`, {
+    signal: expect.any(AbortSignal),
+  });
   const transport = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("public"));
   if (pod.mode !== "solid") throw new Error("Expected Solid");
   await pod.publicFetch(alice.webId, { credentials: "include" });

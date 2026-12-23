@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
 import { describe, expect, it } from "vitest";
 import { ensureSample, sampleGpx } from "../src/apps/health/demo/sample";
@@ -541,6 +542,21 @@ describe("clinical records and reminders", () => {
         iri,
       ),
     ).rejects.toMatchObject({ status: 412 });
+  });
+  it("describes a record named after another document from that document", async () => {
+    const { store, pod } = fixture();
+    await saveRecord(store, OWNER, "conditions", "real", DRAFT, { create: true }, NOW);
+    const [real] = await loadRecords(store, "conditions");
+    const pointer = await pod.fetch(`${ROOT}health/conditions/pointer.ttl`, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: `<real.ttl#it> a <${NS.HEALTH}Condition>.`,
+    });
+    expect(pointer.ok).toBe(true);
+    const records = await loadRecords(store, "conditions");
+    expect(records).toHaveLength(2);
+    for (const record of records)
+      expect(record).toMatchObject({ iri: real?.iri, etag: real?.etag, name: DRAFT.name });
   });
   it("round trips editable records and schedules using strong preconditions", async () => {
     const { store } = fixture();

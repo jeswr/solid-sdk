@@ -50,8 +50,12 @@ the strict verifier refuses, so such a repair fails closed ("Couldn't verify pri
 access") until pod-access cleans it up. Differing folder/member scopes are refused with a
 message directing the user to review both scopes in Drive.
 
-Listing verifies the folder once and loads at most six entries concurrently. Per-entry
-HEAD/advertised ACL checks catch overrides before reading bodies. `onPrivacySkip` reports
+Listing verifies the folder once and loads at most twelve entries concurrently, sharing one
+`createOwnerOnlySweep()` between its checks (never with a write). Entries are read alongside
+the folder and per-entry checks, but nothing is returned until the folder check passes, and no
+entry whose own check fails. `initialize({ opening: true })` starts that listing with the folder
+check for the next `list()` to return, and leaves the Type Index to `register()`; the suite uses
+it so entries never wait for registration. Any `save` or `remove` drops it. `onPrivacySkip` reports
 excluded entries; without it listing throws rather than silently returning an incomplete
 export. Photos use authenticated blob reads and the same privacy checks.
 

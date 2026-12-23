@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
-import type { DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
 import { seedDemoSession } from "../demo-session";
+import { editSavedPod } from "../demo-storage";
 
 const ROOT = "https://alice.demo.pod/";
 /** Change the same durable pod another tab reads, then send its real change notification. */
@@ -11,67 +12,45 @@ export async function editDemo(
   page: Page,
   edits: { path: string; body: string | null }[] | "no-calendars",
 ) {
-  return page.evaluate(
-    async ({ root, edits }) => {
-      const request = indexedDB.open("solid-suite-demo", 1);
-      const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-      const originals: { path: string; body: string }[] = [];
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction("pods", "readwrite");
-        const store = tx.objectStore("pods");
-        const read = store.get(root);
-        read.onsuccess = () => {
-          const stored = read.result as { revision: string; snapshot: DemoPodSnapshot };
-          let resources = [...stored.snapshot.resources];
-          let seq = stored.snapshot.etagSeq;
-          const changes =
-            edits === "no-calendars"
-              ? resources
-                  .filter(
-                    ([url]) =>
-                      url.startsWith(`${root}calendar/`) ||
-                      url === `${root}settings/privateTypeIndex.ttl`,
-                  )
-                  .map(([url]) => ({ path: url.slice(root.length), body: null }))
-              : edits;
-          for (const edit of changes) {
-            const url = new URL(edit.path, root).href;
-            const previous = resources.find(([key]) => key === url)?.[1];
-            if (!previous) throw new Error(`Missing demo fixture: ${edit.path}`);
-            originals.push({ path: edit.path, body: new TextDecoder().decode(previous.body) });
-            resources = resources.filter(([key]) => key !== url);
-            if (edit.body !== null)
-              resources.push([
-                url,
-                {
-                  ...previous,
-                  body: new TextEncoder().encode(edit.body),
-                  etag: `"regression-${++seq}"`,
-                },
-              ]);
-          }
-          store.put(
-            {
-              revision: crypto.randomUUID(),
-              snapshot: { ...stored.snapshot, resources, etagSeq: seq },
-            },
-            root,
-          );
-        };
-        tx.oncomplete = () => resolve();
-        tx.onabort = tx.onerror = () => reject(tx.error);
-      });
-      db.close();
-      const channel = new BroadcastChannel("solid-suite-demo-changes");
-      channel.postMessage(root);
-      channel.close();
-      return originals;
-    },
-    { root: ROOT, edits },
-  );
+  let originals: { path: string; body: string }[] = [];
+  await editSavedPod(page, (snapshot) => {
+    let resources = [...snapshot.resources];
+    let seq = snapshot.etagSeq;
+    originals = [];
+    const changes =
+      edits === "no-calendars"
+        ? resources
+            .filter(
+              ([url]) =>
+                url.startsWith(`${ROOT}calendar/`) ||
+                url === `${ROOT}settings/privateTypeIndex.ttl`,
+            )
+            .map(([url]) => ({ path: url.slice(ROOT.length), body: null }))
+        : edits;
+    for (const edit of changes) {
+      const url = new URL(edit.path, ROOT).href;
+      const previous = resources.find(([key]) => key === url)?.[1];
+      if (!previous) throw new Error(`Missing demo fixture: ${edit.path}`);
+      originals.push({ path: edit.path, body: new TextDecoder().decode(previous.body) });
+      resources = resources.filter(([key]) => key !== url);
+      if (edit.body !== null)
+        resources.push([
+          url,
+          {
+            ...previous,
+            body: new TextEncoder().encode(edit.body),
+            etag: `"regression-${++seq}"`,
+          },
+        ]);
+    }
+    return { ...snapshot, resources, etagSeq: seq };
+  });
+  await page.evaluate((root) => {
+    const channel = new BroadcastChannel("solid-suite-demo-changes");
+    channel.postMessage(root);
+    channel.close();
+  }, ROOT);
+  return originals;
 }
 
 export async function accessible(page: Page) {

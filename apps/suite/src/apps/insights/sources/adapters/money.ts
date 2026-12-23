@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import { storeOf } from "@/apps/money/lib/data/container";
 import { monthKeys, runningBalance, type Transaction } from "@/apps/money/lib/model";
+import { mapConcurrent } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
 
 /** Read overlapping month shards once, then apply Money's ledger checks per account. */
@@ -16,8 +18,12 @@ export async function readMoneyTransactions(
   if (!accounts.length) return [];
   const byAccount = new Map(accounts.map((account) => [account.id, account]));
   const window = { start: range.start.toISOString(), end: range.end.toISOString() };
-  for (const month of monthKeys(window)) {
-    const { document } = await store.read(`transactions/${month}.ttl`);
+  const shards = await mapConcurrent(
+    monthKeys(window),
+    (month) => store.read(`transactions/${month}.ttl`),
+    12,
+  );
+  for (const { document } of shards) {
     for (const row of document.transactions()) byAccount.get(row.account)?.rows.push(row);
   }
   return accounts.flatMap((account) =>

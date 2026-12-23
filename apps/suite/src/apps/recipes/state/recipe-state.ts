@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 
 import type {
   Day,
   PlanRecord,
   RecipeData,
+  RecipeListing,
   RecipeRecord,
   RecipeStore,
   SkippedRecipeEntry,
@@ -68,11 +70,11 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
     emit();
     if (operations.length === 1) void drain();
   };
-  async function refresh() {
+  async function refresh(load: () => Promise<RecipeListing> = store.list) {
     if (!alive || operations.length) return;
     const captured = ++generation;
     try {
-      const data = await store.list();
+      const data = await load();
       if (!alive || captured !== generation) return;
       confirmed = data;
       skipped = data.skipped;

@@ -855,3 +855,36 @@ it("lets a caller confirm a write itself", async () => {
   await store.confirm(`${BASE}own.ttl`, written);
   await store.confirm(`${BASE}folder/`, written);
 });
+it("only checks folders that are already there and private, and refuses one shared since", async () => {
+  const { store, put, calls } = make();
+  await store.initialize();
+  calls.length = 0;
+  await store.initialize();
+  expect(calls.some((call) => call.method === "PUT")).toBe(false);
+  // Each folder's policy is read, and read once.
+  const policies = calls.filter((call) => call.method === "GET").map((call) => call.url);
+  expect(policies.filter((url) => url.endsWith(".acl"))).toHaveLength(7);
+  expect(new Set(policies).size).toBe(policies.length);
+  const medications = `${BASE}medications/`;
+  put(
+    "medications/.acl",
+    `${ownerAcl(medications, true)}
+      <#public> a <${NS.ACL}Authorization>; <${NS.ACL}accessTo> <${medications}>;
+      <${NS.ACL}agentClass> <${NS.FOAF}Agent>; <${NS.ACL}mode> <${NS.ACL}Read>.`,
+  );
+  calls.length = 0;
+  await expect(store.initialize()).rejects.toMatchObject(unwritten);
+  expect(calls.some((call) => call.method === "PUT" && call.url.endsWith(".acl"))).toBe(false);
+});
+it("keeps the first description of a workout that two files name", async () => {
+  const { store, put } = make();
+  for (const [path, name] of [
+    ["workouts.ttl", "First"],
+    ["activities.ttl", "Second"],
+  ] as const)
+    put(
+      path,
+      `@prefix s: <${NS.SCHEMA}>. <${BASE}shared.ttl#it> a s:ExerciseAction; s:name "${name}".`,
+    );
+  expect((await store.loadWorkouts()).map((workout) => workout.name)).toEqual(["First"]);
+});

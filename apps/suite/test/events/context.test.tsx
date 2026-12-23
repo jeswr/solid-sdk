@@ -49,6 +49,26 @@ it("owns an account controller, refreshes on online/subscription and fences it a
   await controller.refresh();
   expect(controller.snapshot()).toBe(before);
 });
+it("reads the invitations again when the reading beside the sample check fails", async () => {
+  vi.mocked(ensureEventsSample).mockResolvedValue(undefined);
+  const session = fixture();
+  let failing = true;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (!failing) return session.fetch(input, init);
+    failing = false;
+    return new Response(null, { status: 503 });
+  };
+  const view = await mount(
+    h(EventsProvider, { session: { ...session, fetch }, children: h(Probe) }),
+  );
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(view.host.textContent).toBe("Ready");
+  });
+  expect(failing).toBe(false);
+  expect(value.error).toBe(false);
+  await view.unmount();
+});
 it("offers retry when demo initialisation fails", async () => {
   vi.mocked(ensureEventsSample)
     .mockRejectedValueOnce(new Error("storage unavailable"))

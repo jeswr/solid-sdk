@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { NS } from "@jeswr/suite-vocab";
 import { LiteralAs, LiteralFrom, OptionalAs, OptionalFrom } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
@@ -63,9 +64,13 @@ export async function loadRecords(
   kind: ClinicalKind,
 ): Promise<ClinicalRecord[]> {
   const result: ClinicalRecord[] = [];
-  for (const entry of await store.loadRecords(kind)) {
+  const found = (await store.loadRecordDocuments(kind)).flatMap((source) =>
+    source.records.map((entry) => ({ entry, source })),
+  );
+  for (const { entry, source } of found) {
     const path = entry.value.split("#")[0] as string;
-    const { document, etag } = await store.read(path);
+    // A record named after another document is that document's to describe.
+    const { document, etag } = path === source.url ? source : await store.read(path);
     const fields = new RecordFields(entry.value, document, DataFactory);
     const frequency = fields.text("repeatFrequency");
     result.push({

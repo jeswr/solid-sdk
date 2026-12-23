@@ -50,7 +50,7 @@ export async function children(
     }
   });
 }
-/** Six concurrent reads, stable result order, isolated document failures. */
+/** Twelve concurrent reads, stable result order, isolated document failures. */
 export async function collect<T>(
   urls: readonly string[],
   load: (url: string) => Promise<T[]>,
@@ -59,7 +59,7 @@ export async function collect<T>(
   const failures: Failure[] = [];
   let cursor = 0;
   await Promise.all(
-    Array.from({ length: Math.min(6, urls.length) }, async () => {
+    Array.from({ length: Math.min(12, urls.length) }, async () => {
       while (cursor < urls.length) {
         const index = cursor++;
         const url = urls[index] as string;

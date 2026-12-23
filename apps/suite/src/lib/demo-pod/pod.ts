@@ -177,11 +177,11 @@ async function bodyBytes(body: RequestInit["body"] | null | undefined): Promise<
   return new Uint8Array(await new Response(body as BodyInit).arrayBuffer());
 }
 
+/** The containing container of a normalised URL, by string: this runs for every stored URL. */
 function parentOf(url: string): string | undefined {
-  const { pathname } = new URL(url);
-  if (pathname === "/") return undefined;
-  const trimmed = url.endsWith("/") ? url.slice(0, -1) : url;
-  return trimmed.slice(0, trimmed.lastIndexOf("/") + 1);
+  const slash = url.lastIndexOf("/", url.length - 2);
+  // The slash found is the authority's own ("https://host/"): the origin has no parent.
+  return url[slash - 1] === "/" ? undefined : url.slice(0, slash + 1);
 }
 
 function isContainerUrl(url: string): boolean {
@@ -220,6 +220,26 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
   const containers = new Map<string, { modified: number; created: number; etag?: string }>();
   const listeners = new Set<DemoPodListener>();
   let etagSeq = 0;
+  // Child URLs by container, built on the first listing and then maintained, so a listing
+  // costs its own members rather than a scan of the whole pod.
+  let members: Map<string, Set<string>> | undefined;
+  const link = (index: Map<string, Set<string>>, url: string) => {
+    const parent = parentOf(url);
+    if (parent === undefined) return;
+    const siblings = index.get(parent);
+    if (siblings) siblings.add(url);
+    else index.set(parent, new Set([url]));
+  };
+  const unlink = (url: string) => members?.get(parentOf(url) as string)?.delete(url);
+  const setResource = (url: string, resource: DemoResource) => {
+    resources.set(url, resource);
+    if (members) link(members, url);
+  };
+  const deleteResource = (url: string): boolean => {
+    if (!resources.delete(url)) return false;
+    unlink(url);
+    return true;
+  };
 
   const touch = (container: string, at: number) => {
     const meta = containers.get(container);
@@ -247,6 +267,7 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
         created: at,
         etag: `"demo-c-${etagSeq.toString(36)}"`,
       });
+      if (members) link(members, container);
       const parent = parentOf(container);
       if (parent) touch(parent, at);
     }
@@ -257,7 +278,7 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
     ensureContainer(parent, at);
     const existing = resources.get(url);
     etagSeq += 1;
-    resources.set(url, {
+    setResource(url, {
       body,
       contentType,
       etag: quoteEtag(etagSeq),
@@ -268,10 +289,10 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
   };
 
   if (options.snapshot) {
-    for (const [url, meta] of options.snapshot.containers) containers.set(url, { ...meta });
-    for (const [url, resource] of options.snapshot.resources) {
-      resources.set(url, { ...resource, body: new Uint8Array(resource.body) });
-    }
+    // Entries are replaced, never mutated, so pods and snapshots share them. Persistence
+    // relies on that identity to find what a batch changed.
+    for (const [url, meta] of options.snapshot.containers) containers.set(url, meta);
+    for (const [url, resource] of options.snapshot.resources) resources.set(url, resource);
     etagSeq = options.snapshot.etagSeq;
   }
   ensureContainer(root, now());
@@ -310,11 +331,12 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
   };
 
   const children = (container: string): string[] => {
-    const out: string[] = [];
-    for (const url of [...containers.keys(), ...resources.keys()]) {
-      if (url !== container && parentOf(url) === container && !isAuxiliary(url)) out.push(url);
+    if (!members) {
+      members = new Map();
+      for (const url of containers.keys()) link(members, url);
+      for (const url of resources.keys()) link(members, url);
     }
-    return out.sort();
+    return [...(members.get(container) ?? [])].filter((url) => !isAuxiliary(url)).sort();
   };
 
   const containerEtag = (container: string): string => {
@@ -563,8 +585,8 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
   const remove = (url: string): Response => {
     if (url === root) return respond(405);
     const auxiliary = isAuxiliary(url);
-    if (resources.delete(url)) {
-      if (!auxiliary) resources.delete(`${url}.acl`);
+    if (deleteResource(url)) {
+      if (!auxiliary) deleteResource(`${url}.acl`);
       touch(parentOf(url) as string, now());
       const receipt = parentValidators(url);
       notify(url);
@@ -573,7 +595,8 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
     if (containers.has(url)) {
       if (children(url).length > 0) return respond(409);
       containers.delete(url);
-      resources.delete(`${url}.acl`);
+      unlink(url);
+      deleteResource(`${url}.acl`);
       touch(parentOf(url) as string, now());
       const receipt = parentValidators(url);
       notify(url);
@@ -635,8 +658,8 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
     snapshot: () => ({
       version: 1,
       etagSeq,
-      resources: [...resources.entries()].map(([url, r]) => [url, { ...r }] as const),
-      containers: [...containers.entries()].map(([url, m]) => [url, { ...m }] as const),
+      resources: [...resources],
+      containers: [...containers],
     }),
     subscribe: (listener) => {
       listeners.add(listener);

@@ -1,8 +1,12 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import { openPlacesRepository } from "@jeswr/solid-places";
 import { createPodClient } from "@jeswr/storage-client";
 import type { PodSession } from "@/lib/session/pod-session";
-export async function openPlaces(session: PodSession) {
+export async function openPlaces(
+  session: PodSession,
+  onRegistrationWarning: (message: string) => void,
+) {
   // The suite's explicitly non-enforcing demo pod predates storage-description
   // discovery. Reuse its own root listing as the empty description, then let the
   // public factory probe its advertised ACL. No backend is selected by the app.
@@ -45,5 +49,6 @@ export async function openPlaces(session: PodSession) {
     storageUrl: session.storageUrl,
     owner: session.webId,
     storage,
+    opening: { onRegistrationWarning },
   });
 }

@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Sonnet 5.5
@@ -293,4 +294,21 @@ it("stops sharing through the repository, queued like reshare (sst-4dzw)", async
   repository.unshare.mockRejectedValueOnce(error);
   await expect(controller.unshare(event)).resolves.toBe(false);
   expect(failure).toHaveBeenCalledWith(error);
+});
+it("opens with a listing already under way, unless it is empty, failed or overtaken", async () => {
+  const opened = fixture();
+  await opened.controller.refresh(Promise.resolve([event]));
+  expect(opened.controller.snapshot()).toMatchObject({ loading: false, events: [event] });
+  expect(opened.repository.list).not.toHaveBeenCalled();
+  // A later refresh never goes back to the opening's listing.
+  const newer = { ...event, name: "Newer" };
+  opened.repository.list.mockResolvedValue([newer]);
+  await opened.controller.refresh(Promise.resolve([event]));
+  expect(opened.controller.snapshot().events).toEqual([newer]);
+  for (const first of [Promise.resolve([]), Promise.reject(new Error("offline"))]) {
+    const { repository, controller } = fixture();
+    await controller.refresh(first);
+    expect(repository.list).toHaveBeenCalledOnce();
+    expect(controller.snapshot()).toMatchObject({ error: false, events: [event] });
+  }
 });

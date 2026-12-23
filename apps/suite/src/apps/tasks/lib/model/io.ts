@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { parseRdf } from "@jeswr/fetch-rdf";
 import type { DatasetCore } from "@rdfjs/types";
 import { isomorphic } from "rdf-isomorphic";
+import { mapConcurrent } from "@/lib/parallel";
 import { ModelError } from "./errors";
 import { aliases, NS, node, requireHttp, Store, serialize } from "./rdf";
 
@@ -15,6 +17,24 @@ export interface Resource {
   url: string;
   dataset: Store;
   etag: string | null;
+}
+/** Read many resources a few at a time, keeping each result or failure in the order given. */
+export function readEach<T, U>(
+  items: Iterable<T>,
+  read: (item: T) => Promise<U>,
+): Promise<PromiseSettledResult<U>[]> {
+  return mapConcurrent([...items], async (item) => (await Promise.allSettled([read(item)]))[0], 12);
+}
+/** List each distinct registered container once, keyed by its location. */
+export async function listContainers(
+  registrations: readonly { kind: string; location: string }[],
+  list: (url: string) => Promise<string[]>,
+): Promise<Map<string, PromiseSettledResult<string[]>>> {
+  const urls = new Set(
+    registrations.filter((reg) => reg.kind === "instanceContainer").map((reg) => reg.location),
+  );
+  const listings = await readEach(urls, list);
+  return new Map([...urls].map((url, index) => [url, listings[index] as (typeof listings)[0]]));
 }
 /** The caller injects a scope-guarded authenticated fetch, including redirect policy. */
 export class RdfIO {

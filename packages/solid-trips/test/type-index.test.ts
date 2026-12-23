@@ -185,3 +185,19 @@ describe("existing private Type Index integration", () => {
     storage.readRdf = read;
   });
 });
+it("reads the profile once for the private index check and the registration after it", async () => {
+  const { fetch, index, verifyPrivateIndex } = await fixture();
+  const register = () =>
+    index.register("http://schema.org/Trip", { container: `${root}trips/` }, { index: "private" });
+  await verifyPrivateIndex();
+  await register();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  // The copy is used once: later work reads the profile as it is then.
+  await index.find("http://schema.org/Trip");
+  expect(fetch).toHaveBeenCalledTimes(2);
+  // A failed check leaves no copy behind.
+  vi.mocked(checkOwnerOnly).mockResolvedValue({ private: false, reasons: [] });
+  await expect(verifyPrivateIndex()).rejects.toThrow("owner-only");
+  await index.find("http://schema.org/Trip");
+  expect(fetch).toHaveBeenCalledTimes(4);
+});

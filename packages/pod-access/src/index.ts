@@ -16,10 +16,12 @@ export {
   checkOwnerOnly,
   checkOwnerOnlyAuto,
   checkPresetAccess,
+  createOwnerOnlySweep,
   type OwnerOnlyAutoResult,
   type OwnerOnlyOptions,
   type OwnerOnlyReason,
   type OwnerOnlyResult,
+  type OwnerOnlySweep,
 } from "./owner-only.js";
 export {
   assertNotWider,

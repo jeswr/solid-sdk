@@ -22,7 +22,7 @@ export const SHARED_UNKNOWN = "Unknown";
 export const SHARED_TTL = 60_000;
 /** A failed read is asked again soon: one network blip should not stick for a minute. */
 export const SHARED_FAILURE_TTL = 5_000;
-export const SHARED_CONCURRENCY = 4;
+export const SHARED_CONCURRENCY = 8;
 
 // One cache per authenticated transport: signing in again never reuses another session's answers.
 const loaders = new WeakMap<SharingSession["fetch"], CachedLoader<string>>();
