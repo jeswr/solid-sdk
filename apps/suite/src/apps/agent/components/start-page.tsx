@@ -102,14 +102,19 @@ export function StartGate({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [skipped, setSkipped] = useState(false);
   const [waited, setWaited] = useState(false);
+  const [seen, setSeen] = useState(false);
   useEffect(() => {
     if (tabState(SKIP) === "true") setSkipped(true);
   }, []);
   useEffect(() => {
-    if (status.neverSeen) setWaited(true);
-  }, [status.neverSeen]);
+    if (status.neverSeen && !seen) setWaited(true);
+  }, [status.neverSeen, seen]);
+  // Once an agent has been here, losing its check-in must not take away the screen in use.
+  useEffect(() => {
+    if (status.lastSeen) setSeen(true);
+  }, [status.lastSeen]);
   if (skipped || pathname.startsWith("/agent/settings")) return children;
-  if (status.neverSeen)
+  if (status.neverSeen && !seen)
     return (
       <StartPage
         onSkip={() => {
@@ -118,7 +123,7 @@ export function StartGate({ children }: { children: ReactNode }) {
         }}
       />
     );
-  if (status.query.status === "loading" && !status.lastSeen)
+  if (status.query.status === "loading" && !status.lastSeen && !seen)
     return <LoadingSkeleton label="Finding your agent" />;
   return (
     <>

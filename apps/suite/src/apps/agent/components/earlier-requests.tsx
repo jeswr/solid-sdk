@@ -3,6 +3,7 @@
 "use client";
 import type { Account } from "@jeswr/agent-model";
 import { Button } from "@jeswr/suite-ui";
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
   type EarlierRequest,
@@ -114,6 +115,9 @@ export function EarlierRequests({
           Show more
         </Button>
       )}
+      <p className="agent-muted">
+        <Link href="/agent/activity">See everything your agent has done</Link>
+      </p>
     </section>
   );
 }

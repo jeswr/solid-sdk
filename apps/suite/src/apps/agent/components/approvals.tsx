@@ -914,6 +914,12 @@ export function ApprovalsScreen({ id }: { id?: string }) {
                     <li key={row.proposal.id} className="agent-card agent-request">
                       <RequestHeading row={row} accounts={own} />
                       <DecisionState row={row} />
+                      <Link
+                        aria-label={`Details: ${Object.values(proposalSentence(row.proposal, own)).filter(Boolean).join(", ")}`}
+                        href={`/agent/approvals/${encodeURIComponent(resourceSlug(row.proposal.id) ?? "")}`}
+                      >
+                        Details
+                      </Link>
                     </li>
                   ))}
                 </ul>

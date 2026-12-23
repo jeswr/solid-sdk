@@ -14,7 +14,7 @@ vi.mock("next/link", () => ({ default: "a" }));
 
 import { FIRST_CHECK_IN_MS, StartGate } from "../src/apps/agent/components/start-page";
 import { OfflineBanner, useDaemonStatus } from "../src/apps/agent/components/status-pill";
-import { AgentWorkspaceProvider } from "../src/apps/agent/lib/hooks";
+import { AgentWorkspaceProvider, STATUS_REFRESH_MS } from "../src/apps/agent/lib/hooks";
 import { AGENT, metadataNode, PROV, RDF } from "../src/apps/agent/lib/paths";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
@@ -89,6 +89,25 @@ it("explains the agent until one checks in, then moves on by itself", async () =
   await until(() => text(view.host).includes("The screen itself"));
   expect(text(view.host)).toContain("Your agent is here");
   expect(text(view.host)).not.toContain("Meet your agent");
+  await view.unmount();
+});
+
+it("keeps the screen in use when a check-in that was there goes missing", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(NOW);
+  const f = await fixture();
+  await f.checkIn();
+  function Probe() {
+    return h("i", null, useDaemonStatus().neverSeen ? "gone" : "here");
+  }
+  const view = await mount(f.tree(h("div", null, gate(), h(Probe))));
+  await until(() => text(view.host) === "The screen itselfhere");
+  await act(async () => {
+    await f.pod.fetch(HEARTBEAT, { method: "DELETE" });
+    await vi.advanceTimersByTimeAsync(STATUS_REFRESH_MS);
+  });
+  await until(() => text(view.host).endsWith("gone"));
+  expect(text(view.host)).toBe("The screen itselfgone");
   await view.unmount();
 });
 

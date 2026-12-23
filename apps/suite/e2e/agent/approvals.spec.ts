@@ -138,6 +138,8 @@ test("2: live queue proposal verifies, sends and appears in Activity", async ({ 
   await expect(row).not.toContainText(/Costs|£|sha-?256/);
   await accessible(page, info, "queue");
   await row.getByRole("link", { name: /^Details:/ }).click();
+  await expect(page).toHaveURL(/\/approvals\/live-send$/);
+  await expect(page.getByRole("heading", { name: "Approval request", exact: true })).toBeVisible();
   const prepared = page.getByRole("region", { name: "What your agent prepared" });
   await expect(prepared).toContainText("Dana Finch <");
   await expect(prepared).toContainText("I will bring the posters with me.");
@@ -279,7 +281,7 @@ test("7: Halt stops sending and Resume requires typing RESUME", async ({ page },
   );
   await accessible(page, info, "halt-confirmation");
   await dialog.getByRole("button", { name: "Stop the agent", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Agent status: Stopped" }).first()).toBeVisible();
+  await expect(page.getByText(/^You stopped your agent\./)).toBeVisible();
   const { daemon, proposal } = await proposalOnPod(page);
   expect(await daemon.tick(proposal)).toBe("halted");
   await accessible(page, info, "stopped-pill");
@@ -291,7 +293,7 @@ test("7: Halt stops sending and Resume requires typing RESUME", async ({ page },
   await accessible(page, info, "resume-confirmation");
   await dialog.getByRole("textbox", { name: "Type RESUME to confirm" }).fill("RESUME");
   await dialog.getByRole("button", { name: "Resume", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Agent status: Running" }).first()).toBeVisible();
+  await expect(page.getByText(/^Your agent is running\./)).toBeVisible();
   expect(await daemon.tick(proposal)).toBe("awaiting-approval");
   await accessible(page, info, "resumed");
 });

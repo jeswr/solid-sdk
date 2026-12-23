@@ -3,7 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { AGENT_COMMANDS } from "../../src/apps/agent/lib/setup-steps";
 import { DEMO_WEBID } from "../../src/lib/demo-pod/constants";
 import { seedDemoSession } from "../demo-session";
-import { agentScreenshot } from "./helpers";
+import { agentScreenshot, hideSidebar, showSidebar } from "./helpers";
 
 type Agent = "never" | "old" | "on";
 declare global {
@@ -87,9 +87,11 @@ test("an agent that has gone quiet is called offline, with the steps to start it
 }, info) => {
   await openWith(page, "old", "approvals");
   await expect(page.getByText("Your agent isn't running.", { exact: true })).toBeVisible();
+  await showSidebar(page);
   await expect(
-    page.getByRole("button", { name: "Agent status: Offline seen 3 hours ago" }).first(),
+    page.getByRole("button", { name: "Agent status: Offline seen 3 hours ago" }),
   ).toBeVisible();
+  await hideSidebar(page);
   await page.getByRole("button", { name: "How to start it", exact: true }).click();
   const help = page.getByRole("dialog", { name: "How to start your agent" });
   await expect(help.locator("code")).toHaveText([AGENT_COMMANDS.run, AGENT_COMMANDS.check]);
