@@ -33,17 +33,18 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { type DragEvent, useState } from "react";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { ExtensionSessionError } from "../../../lib/session/extension-pod-session";
 import { usePodSessionState } from "../../../lib/session/pod-session";
-import { nameOf } from "../lib/client/client";
+import { type DriveItem, nameOf } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import { formatFileSize } from "../lib/files";
 import { hrefFor } from "../lib/files/urls";
+import { DRIVE_ITEMS_TYPE, takeDragItems } from "../state/drag-items";
 import { useDrive } from "../state/drive-context";
 import { changeSaved, resolveShortcut, useSavedItems } from "../state/saved-items";
-import { useDriveUi } from "../state/ui";
+import { useDriveActions, useDriveUi } from "../state/ui";
 
 const NAV = [
   { href: "/drive/my", label: "My Drive", icon: HardDrive, match: ["/drive/my", "/drive/f/"] },
@@ -141,7 +142,9 @@ export function DriveSidebar({
   onNewMenuOpenChange?: (open: boolean) => void;
 }) {
   const pathname = usePathname();
-  const { session, driveRoot } = useDrive();
+  const { session, driveRoot, client } = useDrive();
+  const actions = useDriveActions();
+  const [over, setOver] = useState<string>();
   const place = folderOf(pathname);
   // A folder outside My Drive, but in the same pod, belongs to All files.
   const inAllFiles =
@@ -151,6 +154,36 @@ export function DriveSidebar({
     isOwnStorage(place, session.storageUrl);
   const current = (href: string, match: readonly string[]) =>
     match.some((prefix) => pathname.startsWith(prefix)) && !(href === "/drive/my" && inAllFiles);
+  /** Dropping on My Drive moves there, on Starred stars and on Trash deletes. */
+  const drops: Record<string, (items: readonly DriveItem[]) => void> = {
+    "/drive/my": (items) => {
+      if (driveRoot) void actions.move(items, driveRoot);
+    },
+    "/drive/starred": (items) => {
+      const plain = items.filter((item) => !actions.starred.has(item.url));
+      if (plain.length > 0) actions.toggleStar(plain);
+    },
+    "/drive/trash": (items) => void actions.trash(items),
+  };
+  const dropProps = (href: string) => {
+    const drop = drops[href];
+    if (!drop) return {};
+    return {
+      "data-drop": over === href || undefined,
+      onDragOver: (event: DragEvent) => {
+        if (![...event.dataTransfer.types].includes(DRIVE_ITEMS_TYPE)) return;
+        event.preventDefault();
+        setOver(href);
+      },
+      onDragLeave: () => setOver(undefined),
+      onDrop: (event: DragEvent) => {
+        event.preventDefault();
+        setOver(undefined);
+        const items = takeDragItems(client, event.dataTransfer.getData(DRIVE_ITEMS_TYPE));
+        if (items.length > 0) drop(items);
+      },
+    };
+  };
   const saved = useSavedItems(session);
   const { extension, connectExtension, extensionError } = usePodSessionState();
   const [connecting, setConnecting] = useState(false);
@@ -189,6 +222,7 @@ export function DriveSidebar({
                 href={href}
                 className="drv-nav-item"
                 aria-current={current(href, match) ? "page" : undefined}
+                {...dropProps(href)}
               >
                 <Icon aria-hidden="true" size={18} strokeWidth={1.75} />
                 {label}

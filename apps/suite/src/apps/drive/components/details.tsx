@@ -7,26 +7,51 @@
  * "Show technical details", its content type and address.
  */
 
-import { Button, IconButton } from "@jeswr/suite-ui";
+import { Avatar, AvatarFallback, Button, IconButton } from "@jeswr/suite-ui";
 import { OnlineGate } from "@jeswr/suite-ui/sync";
 import { Copy, X } from "lucide-react";
 import Link from "next/link";
 import { type MouseEventHandler, useId, useState } from "react";
+import { useDisplayNames } from "@/lib/profile/use-display-names";
 import { encodeRef } from "@/lib/refs";
 import { useOnline } from "@/shell/lib/use-online";
 import { useDisplayPreferences } from "@/shell/settings/display";
 import { type DriveItem, parentOf } from "../lib/client/client";
+import { isOwnStorage } from "../lib/client/ownership";
+import { isWorkbookLike } from "../lib/client/workbook";
 import { formatFileSize } from "../lib/files";
 import { breadcrumbs } from "../lib/files/breadcrumbs";
-import { formatModified, formatSize, friendlyType } from "../lib/view/view";
-import { useAccessLabel } from "../state/access";
+import type { SharingRole } from "../lib/sharing/types";
+import { formatModified, formatSize, friendlyType, initials } from "../lib/view/view";
+import { useItemAccess } from "../state/access";
 import { useDrive } from "../state/drive-context";
+import { type FolderContents, useFolderContents } from "../state/folder-contents";
 import { useItemOwner } from "../state/ownership";
 import { useLiveItems } from "../state/resource";
 import { useDriveUi } from "../state/ui";
 import { ItemIcon } from "./item-icon";
 import { ProtectionBanner } from "./protection-banner";
 import { VersionHistory } from "./version-history";
+
+const ROLE_LABELS: Record<SharingRole, string> = {
+  owner: "Owner",
+  editor: "Editor",
+  commenter: "Commenter",
+  viewer: "Viewer",
+};
+/** People named before "and N more"; Share lists everyone. */
+const PEOPLE_SHOWN = 6;
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+function contentsLabel({ files, folders, partial }: FolderContents): string {
+  if (files === 0 && folders === 0) return "Empty";
+  const label = [
+    ...(files > 0 ? [count(files, "file", "files")] : []),
+    ...(folders > 0 ? [count(folders, "folder", "folders")] : []),
+  ].join(", ");
+  return partial ? `More than ${label}` : label;
+}
 
 function Location({ url }: { url: string }) {
   const { driveRoot, session } = useDrive();
@@ -86,7 +111,21 @@ export function DetailsPane({
   const online = useOnline();
   const item = detailsItems[0];
   const owner = useItemOwner(detailsItems.length === 1 ? item?.url : undefined);
-  const access = useAccessLabel(detailsItems.length === 1 ? detailsItems[0]?.url : undefined);
+  const { session } = useDrive();
+  const access = useItemAccess(detailsItems.length === 1 ? item?.url : undefined);
+  const people = access.people.slice(0, PEOPLE_SHOWN);
+  const personName = useDisplayNames(
+    people.map((person) => person.webId),
+    session,
+  );
+  const contents = useFolderContents(
+    detailsItems.length === 1 &&
+      item?.kind === "folder" &&
+      !isWorkbookLike(item) &&
+      isOwnStorage(item.url, session.storageUrl)
+      ? item.url
+      : undefined,
+  );
   // Room to scroll the pane's last controls above the docks instead of under them.
   const style = clearance
     ? { paddingBlockEnd: `calc(var(--space-4) + ${clearance}px)` }
@@ -133,8 +172,24 @@ export function DetailsPane({
       <section aria-labelledby={accessId}>
         <h3 id={accessId}>Who has access</h3>
         <p className="drv-access-line" role="status" aria-live="polite">
-          {access}
+          {access.label}
         </p>
+        {people.length > 0 ? (
+          <ul className="drv-access-people" aria-label="People with access">
+            {people.map((person) => (
+              <li key={person.webId}>
+                <Avatar size="sm" aria-hidden="true">
+                  <AvatarFallback>{initials(personName(person.webId))}</AvatarFallback>
+                </Avatar>
+                <span title={person.webId}>{personName(person.webId)}</span>
+                <span className="drv-access-role">{ROLE_LABELS[person.role]}</span>
+              </li>
+            ))}
+            {access.people.length > people.length ? (
+              <li className="drv-access-role">and {access.people.length - people.length} more</li>
+            ) : null}
+          </ul>
+        ) : null}
         <OnlineGate online={online}>
           <Button variant="outline" size="sm" onClick={() => openDialog({ kind: "share", item })}>
             Share
@@ -153,6 +208,23 @@ export function DetailsPane({
               <dt>Size</dt>
               <dd>{formatSize(item)}</dd>
             </div>
+          ) : null}
+          {contents ? (
+            <>
+              <div>
+                <dt>Contains</dt>
+                <dd>{contentsLabel(contents)}</dd>
+              </div>
+              {contents.files > 0 ? (
+                <div>
+                  <dt>Size</dt>
+                  <dd>
+                    {contents.partial ? "More than " : ""}
+                    {formatFileSize(Math.round(contents.bytes))}
+                  </dd>
+                </div>
+              ) : null}
+            </>
           ) : null}
           <div>
             <dt>Location</dt>

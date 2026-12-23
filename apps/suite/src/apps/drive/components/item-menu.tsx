@@ -31,6 +31,7 @@ import {
   AppWindow,
   Check,
   Circle,
+  ClipboardCopy,
   CloudDownload,
   Copy,
   Download,
@@ -65,6 +66,9 @@ import { pinItem, unpin } from "../state/pins";
 import { pinRoot, toggleShortcut, useSavedItems } from "../state/saved-items";
 import type { DriveActions } from "../state/ui";
 import { useDriveUi } from "../state/ui";
+
+const COPY_SHORTCUT =
+  typeof navigator !== "undefined" && /Mac|iP/.test(navigator.platform) ? "⌘C" : "Ctrl+C";
 
 export interface MenuItemEntry {
   id: string;
@@ -240,7 +244,16 @@ export function useItemMenu(
       shortcut: "M",
       onSelect: () => ui.openDialog({ kind: "move", items: [...targets] }),
     });
-  if (single && first.kind === "file" && !kept) {
+  if (!hasWorkbook && !kept)
+    entries.push({
+      id: "copy-items",
+      disabled: !writable,
+      label: "Copy",
+      icon: ClipboardCopy,
+      shortcut: COPY_SHORTCUT,
+      onSelect: () => actions.copyItems(targets),
+    });
+  if (single && !hasWorkbook && !kept) {
     entries.push({
       id: "copy",
       disabled: !writable,

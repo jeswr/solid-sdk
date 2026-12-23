@@ -16,6 +16,8 @@
  */
 
 import {
+  Avatar,
+  AvatarFallback,
   Button,
   ContextMenu,
   ContextMenuTrigger,
@@ -33,8 +35,14 @@ import {
 } from "@jeswr/suite-ui";
 import { OFFLINE_REASON } from "@jeswr/suite-ui/sync";
 import {
+  ArrowDown,
   ArrowDownUp,
+  ArrowUp,
+  CheckSquare,
+  ClipboardPaste,
   FolderPlus,
+  FolderUp,
+  Info,
   LayoutGrid,
   List,
   MoreVertical,
@@ -74,6 +82,7 @@ import { gridRowStep } from "../lib/view/grid-nav";
 import {
   formatModified,
   formatSize,
+  initials,
   MODIFIED_FILTERS,
   type ModifiedFilter,
   type ModifiedRange,
@@ -83,7 +92,7 @@ import {
   TYPE_FILTER_LABELS,
   viewItems,
 } from "../lib/view/view";
-import { copyDriveItems, pastableDriveItems } from "../state/clipboard";
+import { copiedDriveItems, pastableDriveItems } from "../state/clipboard";
 import {
   captureDragItems,
   clearDragItems,
@@ -93,10 +102,19 @@ import {
 import { useDrive } from "../state/drive-context";
 import { readDrop } from "../state/dropped-files";
 import { useDriveListingFocus } from "../state/listing-focus";
+import { PHONE, TOUCH, useMedia } from "../state/media";
 import { OwnerLabel } from "../state/ownership";
+import { useSharerNames } from "../state/sharers";
 import { useSharedLabel } from "../state/sharing-summary";
 import { errorMessage, focusDriveListing, useDriveActions, useDriveUi } from "../state/ui";
-import { ContextEntries, DropdownEntries, type MenuItemEntry, useItemMenu } from "./item-menu";
+import { useMarquee } from "../state/use-marquee";
+import {
+  ContextEntries,
+  DropdownEntries,
+  type MenuEntry,
+  type MenuItemEntry,
+  useItemMenu,
+} from "./item-menu";
 import { ProtectionBanner } from "./protection-banner";
 import { isTyping } from "./shortcut-targets";
 import { Thumbnail } from "./thumbnail";
@@ -289,6 +307,8 @@ export function FileBrowser(props: FileBrowserProps) {
   const container = useRef<HTMLDivElement>(null);
   const view = prefs.view;
   const shared = columns.includes("opened");
+  const phone = useMedia(PHONE);
+  const touch = useMedia(TOUCH);
 
   const canAdd = (url: string) =>
     url === driveRoot || mayChange(url, { storageUrl: session.storageUrl, driveRoot });
@@ -413,6 +433,24 @@ export function FileBrowser(props: FileBrowserProps) {
     [ids],
   );
 
+  /** Replace the selection with what a drawn box touches. */
+  const select = useCallback((next: readonly string[]) => {
+    selectionRequest.current += 1;
+    setSelection((current) => ({
+      selected: next,
+      anchor: next[0] ?? null,
+      focus: next.at(-1) ?? current.focus,
+    }));
+  }, []);
+  const marquee = useMarquee({
+    area: container,
+    selected: selection.selected,
+    onSelect: select,
+    onClear: () => {
+      if (selection.selected.length > 0) dispatch({ type: "clear" });
+    },
+  });
+
   const focusRow = useCallback((url: string) => {
     const row = container.current?.querySelector<HTMLElement>(`[data-url="${CSS.escape(url)}"]`);
     row?.focus();
@@ -461,9 +499,15 @@ export function FileBrowser(props: FileBrowserProps) {
     if (event.shiftKey)
       dispatch({ type: "range", id: item.url, additive: event.metaKey || event.ctrlKey });
     else if (event.metaKey || event.ctrlKey) dispatch({ type: "toggle", id: item.url });
-    else if (window.matchMedia("(max-width: 767px)").matches && selection.selected.length === 0)
-      actions.open(item, visible, ui.setPreview);
-    else dispatch({ type: "click", id: item.url });
+    else if (
+      phone ||
+      (event.nativeEvent as globalThis.MouseEvent & { pointerType?: string }).pointerType ===
+        "touch"
+    ) {
+      // A finger opens an item, and while some are selected it adds or removes one.
+      if (selection.selected.length === 0) actions.open(item, visible, ui.setPreview);
+      else dispatch({ type: "toggle", id: item.url });
+    } else dispatch({ type: "click", id: item.url });
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -580,12 +624,7 @@ export function FileBrowser(props: FileBrowserProps) {
         // Selected text keeps the browser's own copy.
         if (window.getSelection()?.toString()) return;
         event.preventDefault();
-        copyDriveItems(client, targets);
-        const [first] = targets;
-        return void toast(
-          targets.length === 1 && first ? `Copied ${first.name}` : `Copied ${targets.length} items`,
-          { description: "Paste here to make a copy" },
-        );
+        return actions.copyItems(targets);
       }
       case event.key === "." && !mod && !event.altKey && targets.length === 1:
         event.preventDefault();
@@ -646,6 +685,7 @@ export function FileBrowser(props: FileBrowserProps) {
     }
     event.dataTransfer.setData(DRIVE_ITEMS_TYPE, captureDragItems(client, targets));
     event.dataTransfer.effectAllowed = "move";
+    if (targets.length > 1) showDragCount(event.dataTransfer, targets.length);
   };
 
   const dropUpload = (target: string, data: DataTransfer) =>
@@ -701,6 +741,54 @@ export function FileBrowser(props: FileBrowserProps) {
         },
       }
     : {};
+
+  const blankEntries = (): MenuEntry[] => {
+    if (!writableFolder) return [];
+    const copied = copiedDriveItems(client);
+    return [
+      {
+        id: "new-folder",
+        label: "New folder",
+        icon: FolderPlus,
+        shortcut: "⇧F",
+        onSelect: () => ui.openDialog({ kind: "new-folder", parent: writableFolder }),
+      },
+      "separator",
+      {
+        id: "upload",
+        label: "Upload files",
+        icon: Upload,
+        shortcut: "⇧U",
+        onSelect: () => fileInput.current?.click(),
+      },
+      {
+        id: "upload-folder",
+        label: "Upload folder",
+        icon: FolderUp,
+        onSelect: () => folderInput.current?.click(),
+      },
+      "separator",
+      {
+        id: "paste",
+        label: copied.length > 1 ? `Paste ${copied.length} items` : "Paste",
+        icon: ClipboardPaste,
+        disabled: copied.length === 0,
+        onSelect: () => void actions.pasteCopies(copied, writableFolder),
+      },
+      {
+        id: "select-all",
+        label: "Select all",
+        icon: CheckSquare,
+        disabled: visible.length === 0,
+        onSelect: () => dispatch({ type: "select-all" }),
+      },
+    ];
+  };
+
+  const sharers = useSharerNames(
+    session,
+    shared ? visible.flatMap((item) => (item.sharedBy ? [item.sharedBy] : [])) : NO_SHARERS,
+  );
 
   const filtered =
     appFilter !== undefined || filters.types.length > 0 || filters.modified !== undefined;
@@ -958,6 +1046,8 @@ export function FileBrowser(props: FileBrowserProps) {
         visible={visible}
         menuOpen={menuFor === item.url}
         onMenuOpenChange={(open) => setMenuFor(open ? item.url : undefined)}
+        selected={selection.selected.includes(item.url)}
+        {...(touch ? { onSelect: () => dispatch({ type: "toggle", id: item.url }) } : {})}
       >
         {(menuButton) => (
           <li
@@ -1041,6 +1131,8 @@ export function FileBrowser(props: FileBrowserProps) {
           visible={visible}
           menuOpen={menuFor === item.url}
           onMenuOpenChange={(open) => setMenuFor(open ? item.url : undefined)}
+          selected={selection.selected.includes(item.url)}
+          {...(touch ? { onSelect: () => dispatch({ type: "toggle", id: item.url }) } : {})}
         >
           {(menuButton) => (
             <tr
@@ -1071,11 +1163,13 @@ export function FileBrowser(props: FileBrowserProps) {
                       <UnreadMark item={item} />
                     </span>
                     <span className="drv-name-meta">
-                      {item.app
-                        ? `${documentNoun(item.app)} · ${formatModified(item.modified)}`
-                        : item.kind === "folder"
-                          ? formatModified(item.modified)
-                          : `${formatModified(item.modified)} · ${formatSize(item)}`}
+                      {shared
+                        ? sharedMeta(item, sharers)
+                        : item.app
+                          ? `${documentNoun(item.app)} · ${formatModified(item.modified)}`
+                          : item.kind === "folder"
+                            ? formatModified(item.modified)
+                            : `${formatModified(item.modified)} · ${formatSize(item)}`}
                     </span>
                   </span>
                   <button
@@ -1125,21 +1219,29 @@ export function FileBrowser(props: FileBrowserProps) {
                 </td>
               ) : null}
               {columns.includes("shared-by") ? (
-                <td>
+                <td className="drv-col-wide">
                   {item.announced ? (
                     // An announced item is requested only when the user opens it (DRV-12):
                     // owner discovery would tell the sender's server the list was viewed. Opened
                     // once, it stays sticky like its hydration (views.tsx `announced`).
-                    new URL(item.url).host
+                    <Sharer item={item} names={sharers} />
                   ) : (
                     <OwnerLabel url={item.url} fallback={new URL(item.url).host} />
                   )}
                 </td>
               ) : null}
-              {columns.includes("shared-on") ? <td>{formatModified(item.sharedOn)}</td> : null}
-              {columns.includes("role") ? <td>{item.role ?? "—"}</td> : null}
-              {columns.includes("opened") ? <td>{formatModified(item.openedAt)}</td> : null}
-              {columns.includes("host") ? <td>{new URL(item.url).host}</td> : null}
+              {columns.includes("shared-on") ? (
+                <td className="drv-col-wide">{formatModified(item.sharedOn)}</td>
+              ) : null}
+              {columns.includes("role") ? (
+                <td className="drv-col-wide">{item.role ?? "—"}</td>
+              ) : null}
+              {columns.includes("opened") ? (
+                <td className="drv-col-wide">{formatModified(item.openedAt)}</td>
+              ) : null}
+              {columns.includes("host") ? (
+                <td className="drv-col-wide">{new URL(item.url).host}</td>
+              ) : null}
               {columns.includes("modified") ? (
                 <td className="drv-col-modified">{formatModified(item.modified)}</td>
               ) : null}
@@ -1153,12 +1255,60 @@ export function FileBrowser(props: FileBrowserProps) {
         </ItemShell>
       );
     };
+    /** A press sorts by the column; another press reverses it. */
+    const heading = (key: typeof prefs.sort.key, label: string, className?: string) => {
+      const sorted = !fixedOrder && prefs.sort.key === key;
+      return (
+        <th
+          scope="col"
+          {...(className ? { className } : {})}
+          {...(sorted
+            ? { "aria-sort": prefs.sort.dir === "asc" ? "ascending" : "descending" }
+            : {})}
+        >
+          {fixedOrder ? (
+            label
+          ) : (
+            <button
+              type="button"
+              className="drv-sort"
+              onClick={() =>
+                updatePrefs((current) => ({
+                  ...current,
+                  sort: {
+                    key,
+                    dir:
+                      current.sort.key === key
+                        ? current.sort.dir === "asc"
+                          ? "desc"
+                          : "asc"
+                        : // Names start at A; the newest and the largest are what people look for.
+                          key === "name"
+                          ? "asc"
+                          : "desc",
+                  },
+                }))
+              }
+            >
+              {label}
+              {sorted ? (
+                prefs.sort.dir === "asc" ? (
+                  <ArrowUp aria-hidden="true" size={14} />
+                ) : (
+                  <ArrowDown aria-hidden="true" size={14} />
+                )
+              ) : null}
+            </button>
+          )}
+        </th>
+      );
+    };
     body = (
       // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: ARIA grid pattern for a selectable listing
       <table className="drv-table" role="grid" aria-label={title} aria-multiselectable="true">
         <thead>
           <tr>
-            <th scope="col">Name</th>
+            {heading("name", "Name")}
             {columns.includes("app") ? (
               <th scope="col" className="drv-col-app">
                 App
@@ -1179,16 +1329,10 @@ export function FileBrowser(props: FileBrowserProps) {
             {columns.includes("role") ? <th scope="col">Access</th> : null}
             {columns.includes("opened") ? <th scope="col">Opened</th> : null}
             {columns.includes("host") ? <th scope="col">Location</th> : null}
-            {columns.includes("modified") ? (
-              <th scope="col" className="drv-col-modified">
-                Modified
-              </th>
-            ) : null}
-            {columns.includes("size") ? (
-              <th scope="col" className="drv-col-size">
-                Size
-              </th>
-            ) : null}
+            {columns.includes("modified")
+              ? heading("modified", "Modified", "drv-col-modified")
+              : null}
+            {columns.includes("size") ? heading("size", "Size", "drv-col-size") : null}
             {columns.includes("shared") ? (
               <th scope="col" className="drv-col-shared">
                 Shared
@@ -1222,6 +1366,19 @@ export function FileBrowser(props: FileBrowserProps) {
         {refreshing ? (
           <span className="drv-refreshing" role="status" aria-label="Refreshing" />
         ) : null}
+        {phone ? (
+          // On a phone the app bar has no room for this; the page does.
+          <span className="drv-heading-end">
+            <IconButton
+              label={ui.detailsOpen ? "Hide details" : "Show details"}
+              variant="ghost"
+              aria-pressed={ui.detailsOpen}
+              onClick={() => ui.setDetailsOpen((open) => !open)}
+            >
+              <Info aria-hidden="true" size={20} />
+            </IconButton>
+          </span>
+        ) : null}
       </div>
       {props.banner}
       {filtered ? null : props.lead}
@@ -1231,42 +1388,61 @@ export function FileBrowser(props: FileBrowserProps) {
           <ProtectionBanner key={item.url} item={item} />
         ))}
       {toolbar}
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: keyboard model for the listing lives on its wrapper */}
-      <div
-        ref={container}
-        className="drv-content"
-        data-drive-listing
-        tabIndex={-1}
-        onFocusCapture={(event) => {
-          listingFocus.onFocusCapture(event);
-          const row = (event.target as HTMLElement).closest<HTMLElement>("[data-url]");
-          const url = row?.dataset.url;
-          if (url)
-            setSelection((current) =>
-              current.focus === url ? current : { ...current, focus: url },
-            );
-        }}
-        onBlurCapture={listingFocus.onBlurCapture}
-        onKeyDown={onKeyDown}
-        {...contentDropProps}
-      >
-        {error && items ? (
-          <div role="alert" className="drv-banner">
-            <p>Some items couldn't be read.</p>
-            {onRetry ? (
-              <Button variant="outline" onClick={onRetry}>
-                Retry
-              </Button>
+      <ContextMenu>
+        {/* Items have their own menu, so this one answers only on empty space. */}
+        <ContextMenuTrigger asChild disabled={!writableFolder || touch}>
+          {/* biome-ignore lint/a11y/noStaticElementInteractions: keyboard model for the listing lives on its wrapper */}
+          <div
+            ref={container}
+            className="drv-content"
+            data-drive-listing
+            tabIndex={-1}
+            onFocusCapture={(event) => {
+              listingFocus.onFocusCapture(event);
+              const row = (event.target as HTMLElement).closest<HTMLElement>("[data-url]");
+              const url = row?.dataset.url;
+              if (url)
+                setSelection((current) =>
+                  current.focus === url ? current : { ...current, focus: url },
+                );
+            }}
+            onBlurCapture={listingFocus.onBlurCapture}
+            onKeyDown={onKeyDown}
+            onPointerDown={marquee.onPointerDown}
+            {...contentDropProps}
+          >
+            {error && items ? (
+              <div role="alert" className="drv-banner">
+                <p>Some items couldn't be read.</p>
+                {onRetry ? (
+                  <Button variant="outline" onClick={onRetry}>
+                    Retry
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+            {body}
+            {dropping && folder ? (
+              <div className="drv-drop-overlay" aria-hidden="true">
+                Drop to upload to {folderLabel(folder, driveRoot)}
+              </div>
+            ) : null}
+            {marquee.box ? (
+              <div
+                className="drv-marquee"
+                aria-hidden="true"
+                style={{
+                  left: marquee.box.left,
+                  top: marquee.box.top,
+                  width: marquee.box.right - marquee.box.left,
+                  height: marquee.box.bottom - marquee.box.top,
+                }}
+              />
             ) : null}
           </div>
-        ) : null}
-        {body}
-        {dropping && folder ? (
-          <div className="drv-drop-overlay" aria-hidden="true">
-            Drop to upload to {folderLabel(folder, driveRoot)}
-          </div>
-        ) : null}
-      </div>
+        </ContextMenuTrigger>
+        <BlankMenu entries={blankEntries} />
+      </ContextMenu>
       {props.footer}
       {writableFolder ? (
         <>
@@ -1325,6 +1501,67 @@ function SharedCell({ url }: { url: string }) {
   );
 }
 
+const NO_SHARERS: readonly string[] = [];
+
+/** The name to show for whoever a notification says shared an item. */
+function sharerName(item: BrowserItem, names: ReadonlyMap<string, string>): string | undefined {
+  return item.sharedBy ? names.get(item.sharedBy) : undefined;
+}
+
+function sharedMeta(item: BrowserItem, names: ReadonlyMap<string, string>): string {
+  const by = sharerName(item, names) ?? new URL(item.url).host;
+  const when = item.sharedOn ?? item.openedAt;
+  return [
+    item.senderElsewhere && sharerName(item, names) ? `${by} (unconfirmed)` : by,
+    ...(when ? [formatModified(when)] : []),
+  ].join(" · ");
+}
+
+/**
+ * Who a notification says shared an item. The claim is the sender's own, so a name on an item
+ * kept somewhere else says that nothing confirms it.
+ */
+function Sharer({ item, names }: { item: BrowserItem; names: ReadonlyMap<string, string> }) {
+  const host = new URL(item.url).host;
+  const name = sharerName(item, names);
+  if (!name) return host;
+  return (
+    <span className="drv-sharer">
+      <Avatar size="sm" aria-hidden="true">
+        <AvatarFallback>{initials(name)}</AvatarFallback>
+      </Avatar>
+      <span className="drv-sharer-name">
+        {name}
+        {item.senderElsewhere ? (
+          <span
+            className="drv-sharer-note"
+            title={`The message says it is from ${name}, but the item is kept at ${host}`}
+          >
+            Unconfirmed
+          </span>
+        ) : null}
+      </span>
+    </span>
+  );
+}
+
+/** Dragging several items shows how many, not a picture of the one under the pointer. */
+function showDragCount(data: DataTransfer, count: number) {
+  if (!data.setDragImage) return;
+  const badge = document.createElement("div");
+  badge.className = "drv-drag-count";
+  badge.textContent = `${count} items`;
+  document.body.append(badge);
+  data.setDragImage(badge, -8, -8);
+  // The browser takes its picture as soon as this event ends.
+  setTimeout(() => badge.remove());
+}
+
+/** The menu of empty space; what can be pasted is looked up when it opens. */
+function BlankMenu({ entries }: { entries: () => readonly MenuEntry[] }) {
+  return <ContextEntries entries={entries()} />;
+}
+
 /** Wraps a row/card with its context menu and supplies the `…` menu button. */
 function ItemShell({
   item,
@@ -1332,6 +1569,8 @@ function ItemShell({
   visible,
   menuOpen,
   onMenuOpenChange,
+  onSelect,
+  selected,
   children,
 }: {
   item: BrowserItem;
@@ -1339,10 +1578,24 @@ function ItemShell({
   visible: readonly DriveItem[];
   menuOpen: boolean;
   onMenuOpenChange: (open: boolean) => void;
+  /** Touch has no Ctrl key: the menu starts (or changes) a selection instead. */
+  onSelect?: () => void;
+  selected: boolean;
   children: (menuButton: ReactNode) => ReactNode;
 }) {
   const actions = useDriveActions();
-  const entries = useItemMenu(actions, targets, visible);
+  const own = useItemMenu(actions, targets, visible);
+  const entries: readonly MenuEntry[] = onSelect
+    ? [
+        {
+          id: "select",
+          label: selected ? "Deselect" : "Select",
+          icon: CheckSquare,
+          onSelect,
+        },
+        ...own,
+      ]
+    : own;
   const menuButton = (
     <DropdownMenu open={menuOpen} onOpenChange={onMenuOpenChange}>
       <DropdownMenuTrigger asChild>

@@ -462,7 +462,7 @@ describe("Keyboard and clipboard (DRV-05/06)", () => {
     });
     await press(row(view.host, items[1]), { key: "c", ctrlKey: true });
     expect(mocks.toast).toHaveBeenLastCalledWith("Copied 2 items", {
-      description: "Paste here to make a copy",
+      description: "Paste in any of your folders to make a copy",
     });
     expect(copiedDriveItems(drive.client).map((item) => item.name)).toEqual(["A.txt", "B.txt"]);
     const event = await paste(document.body);
@@ -483,7 +483,7 @@ describe("Keyboard and clipboard (DRV-05/06)", () => {
     const view = await mount(tree(items));
     await press(row(view.host), { key: "c", metaKey: true });
     expect(mocks.toast).toHaveBeenLastCalledWith("Copied A.txt", {
-      description: "Paste here to make a copy",
+      description: "Paste in any of your folders to make a copy",
     });
     clearCopiedDriveItems(drive.client);
     vi.spyOn(window, "getSelection").mockReturnValue({ toString: () => "text" } as Selection);
@@ -500,7 +500,7 @@ describe("Keyboard and clipboard (DRV-05/06)", () => {
     expect(copiedDriveItems(drive.client)).toEqual([]);
   });
 
-  it("pastes only files copied from this folder and says what was left out", async () => {
+  it("pastes files and folders from anywhere in the storage and says what was left out", async () => {
     mocks.client.list.mockResolvedValue([]);
     mocks.client.copy.mockResolvedValue(undefined);
     const elsewhere: BrowserItem = { ...file("far.txt"), url: `${ROOT}Other/far.txt` };
@@ -510,16 +510,21 @@ describe("Keyboard and clipboard (DRV-05/06)", () => {
     await act(async () => {
       created = await actions.pasteCopies(mixed, ROOT);
     });
-    expect(created).toEqual([`${ROOT}Copy%20of%20A.txt`]);
-    expect(mocks.client.copy).toHaveBeenCalledTimes(1);
-    expect(mocks.toast).toHaveBeenLastCalledWith("2 items weren't pasted", {
-      description: "Paste makes a copy of files in the folder they were copied from.",
-    });
+    // Beside its source a copy says so; brought from elsewhere it keeps its name.
+    expect(created).toEqual([
+      `${ROOT}Copy%20of%20A.txt`,
+      `${ROOT}Copy%20of%20Docs/`,
+      `${ROOT}far.txt`,
+    ]);
+    // A folder can't go into itself, and nobody else's items are copied.
+    mocks.client.copy.mockClear();
+    const foreign: BrowserItem = { ...file("b.txt"), url: "https://bob.example/pod/b.txt" };
     await act(async () => {
-      created = await actions.pasteCopies([elsewhere], ROOT);
+      created = await actions.pasteCopies([folder("Docs"), foreign], `${ROOT}Docs/Inner/`);
     });
     expect(created).toEqual([]);
-    expect(mocks.toast).toHaveBeenLastCalledWith("1 item wasn't pasted", expect.anything());
+    expect(mocks.client.copy).not.toHaveBeenCalled();
+    expect(mocks.toast).toHaveBeenLastCalledWith("2 items weren't pasted", expect.anything());
     // A copy that fails is reported by Make a copy and left out of the result.
     mocks.client.copy.mockRejectedValueOnce(new Error("offline"));
     await act(async () => {

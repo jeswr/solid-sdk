@@ -25,6 +25,7 @@ import {
 } from "../lib/operations/operations";
 import { DriveFocusBoundary } from "../state/app-focus";
 import { DriveProvider, DriveRootDiscoveryError, useDrive } from "../state/drive-context";
+import { PHONE, useMedia } from "../state/media";
 import { claimPurge } from "../state/purge-marker";
 import { DriveSurvey } from "../state/survey";
 import { DriveUiProvider, errorMessage, reportFailure, useDriveUi } from "../state/ui";
@@ -78,6 +79,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
   const { setDetailsOpen, requestUpload, openDialog, currentFolder } = ui;
   const [docksClearance, docksRef] = useDocksClearance();
   const online = useOnline();
+  const phone = useMedia(PHONE);
 
   // Once per session: purge trash older than 30 days (04-drive §4.9).
   useEffect(() => {
@@ -194,14 +196,17 @@ function DriveChrome({ children }: { children: ReactNode }) {
       }
       search={{ placeholder: "Search in Drive", action: "/drive/search", scopeLabel: "in Drive" }}
       actions={
-        <IconButton
-          label={ui.detailsOpen ? "Hide details" : "Show details"}
-          variant="ghost"
-          aria-pressed={ui.detailsOpen}
-          onClick={() => setDetailsOpen((open) => !open)}
-        >
-          <Info aria-hidden="true" size={20} />
-        </IconButton>
+        // A phone's app bar would give this a row of its own; there it sits beside the heading.
+        phone ? undefined : (
+          <IconButton
+            label={ui.detailsOpen ? "Hide details" : "Show details"}
+            variant="ghost"
+            aria-pressed={ui.detailsOpen}
+            onClick={() => setDetailsOpen((open) => !open)}
+          >
+            <Info aria-hidden="true" size={20} />
+          </IconButton>
+        )
       }
       details={
         ui.detailsOpen ? (

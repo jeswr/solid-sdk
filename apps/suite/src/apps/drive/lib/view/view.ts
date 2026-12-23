@@ -317,3 +317,12 @@ export function parseCsvPreview(
 export function parseCsv(text: string, maxRows = 200): string[][] {
   return parseCsvPreview(text, maxRows).rows;
 }
+
+/** The letters an avatar shows for someone without a picture. */
+export function initials(name: string): string {
+  const words = name.trim().split(/\s+/u);
+  return [words[0], words.length > 1 ? words.at(-1) : undefined]
+    .map((word) => [...(word ?? "")][0] ?? "")
+    .join("")
+    .toUpperCase();
+}

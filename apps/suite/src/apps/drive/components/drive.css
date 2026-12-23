@@ -50,6 +50,11 @@
   color: var(--primary-soft-foreground);
   font-weight: 600;
 }
+.drv-nav-item[data-drop] {
+  background: var(--primary-soft);
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
 .drv-nav-item:focus-visible,
 .drv-chip:focus-visible,
 .drv-table tbody tr:focus-visible,
@@ -221,6 +226,62 @@
   position: relative;
   flex: 1;
   min-height: 240px;
+}
+.drv-content[data-marquee] {
+  user-select: none;
+}
+.drv-marquee {
+  position: absolute;
+  z-index: 3;
+  border: 1px solid var(--primary);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  pointer-events: none;
+}
+.drv-drag-count {
+  position: fixed;
+  top: -200px;
+  left: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.drv-heading-end {
+  margin-left: auto;
+}
+.drv-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.drv-sort:hover {
+  color: var(--foreground);
+}
+.drv-sort:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.drv-sharer {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.drv-sharer-name {
+  display: grid;
+}
+.drv-sharer-note {
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
 }
 .drv-drop-overlay {
   position: absolute;
@@ -781,6 +842,24 @@ tr:focus .drv-star {
   align-items: center;
   gap: var(--space-2);
   margin: 0;
+}
+.drv-access-people {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+.drv-access-people li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.drv-access-role {
+  margin-left: auto;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
 }
 .drv-facts {
   display: grid;
@@ -1363,6 +1442,7 @@ tr:focus .drv-star {
     display: none;
   }
   .drv-table thead,
+  .drv-col-wide,
   .drv-col-modified,
   .drv-col-size,
   .drv-col-location,

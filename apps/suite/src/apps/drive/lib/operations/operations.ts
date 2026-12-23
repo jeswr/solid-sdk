@@ -265,26 +265,40 @@ export async function renameItem(
   client: DriveClient,
   item: Pick<DriveItem, "url" | "kind" | "name" | "etag" | "verifyHeaders">,
   newName: string,
+  /** Told what the rename left behind, so that it can be undone. */
+  onMoved?: (identity: MoveResult) => void,
 ): Promise<string> {
   const parent = parentOf(item.url);
   if (!parent || newName.trim() === item.name) return item.url;
   const name = normalizeUploadName(newName, item.kind === "folder" ? "folder" : "file");
+  const identity = await client.move(
+    item.url,
+    childUrl(parent, name, item.kind === "folder"),
+    {
+      kind: "confirm-move",
+    },
+    confirmationOptions(item),
+  );
+  onMoved?.(identity);
+  return identity.url;
+}
+
+/** The move failed only because the folder already has something with that name. */
+export function isNameTaken(error: unknown, url: string, targetFolder: string): boolean {
   return (
-    await client.move(
-      item.url,
-      childUrl(parent, name, item.kind === "folder"),
-      {
-        kind: "confirm-move",
-      },
-      confirmationOptions(item),
-    )
-  ).url;
+    error instanceof DriveError &&
+    error.kind === "conflict" &&
+    error.status !== 412 &&
+    !(url.endsWith("/") && targetFolder.startsWith(url))
+  );
 }
 
 export async function moveItems(
   client: DriveClient,
   urls: readonly (string | Pick<DriveItem, "url" | "etag" | "verifyHeaders">)[],
   targetFolder: string,
+  /** Give an item whose name is taken there a free one, such as `notes (1).txt`. */
+  { keepBoth = false } = {},
 ): Promise<BatchResult<{ from: string; to: string; identity: MoveResult }>> {
   const result: BatchResult<{ from: string; to: string; identity: MoveResult }> = {
     done: [],
@@ -297,7 +311,13 @@ export async function moveItems(
       if (url.endsWith("/") && targetFolder.startsWith(url)) {
         throw new DriveError("conflict", 409, targetFolder);
       }
-      const to = childUrl(targetFolder, nameOf(url), url.endsWith("/"));
+      const name = keepBoth
+        ? keepBothName(
+            nameOf(url),
+            (await client.list(targetFolder)).map((item) => item.name),
+          )
+        : nameOf(url);
+      const to = childUrl(targetFolder, name, url.endsWith("/"));
       const identity = await client.move(
         url,
         to,
@@ -314,16 +334,22 @@ export async function moveItems(
   return result;
 }
 
-/** "Make a copy" of a file next to it: `Copy of {name}`, then `(n)` on collisions. */
+/**
+ * Copy a file or folder. Beside its source it is `Copy of {name}`; in another folder it keeps
+ * its name. Either gains `(n)` when the name is taken. The copy keeps its source's access.
+ */
 export async function copyItem(
   client: DriveClient,
   selected: string | Pick<DriveItem, "url" | "etag" | "verifyHeaders">,
+  targetFolder?: string,
 ): Promise<string> {
   const url = typeof selected === "string" ? selected : selected.url;
   const parent = parentOf(url) as string;
-  const taken = (await client.list(parent)).map((item) => item.name);
-  const name = keepBothName(`Copy of ${nameOf(url)}`, taken);
-  const to = childUrl(parent, name, url.endsWith("/"));
+  const folder = targetFolder ?? parent;
+  if (url.endsWith("/") && folder.startsWith(url)) throw new DriveError("conflict", 409, folder);
+  const taken = (await client.list(folder)).map((item) => item.name);
+  const name = keepBothName(folder === parent ? `Copy of ${nameOf(url)}` : nameOf(url), taken);
+  const to = childUrl(folder, name, url.endsWith("/"));
   await client.copy(
     url,
     to,
@@ -1821,6 +1847,11 @@ export async function searchByName(
 export interface TreeSurvey {
   /** Bytes used by files, hidden names included: trash counts. */
   readonly bytes: number;
+  /** Files and folders met, hidden names left out. */
+  readonly files: number;
+  readonly folders: number;
+  /** The walk stopped at its limit, so the counts and size are the least there is. */
+  readonly partial: boolean;
   /** The files changed last, newest first. */
   readonly recent: readonly (DriveItem & { folder: string })[];
 }
@@ -1833,6 +1864,8 @@ export async function surveyTree(
 ): Promise<TreeSurvey> {
   const maxContainers = options.maxContainers ?? 400;
   let bytes = 0;
+  let files = 0;
+  let folders = 0;
   let recent: (DriveItem & { folder: string; modified: Date })[] = [];
   const frontier = [{ url: root, hidden: false }];
   let visited = 0;
@@ -1848,6 +1881,7 @@ export async function surveyTree(
     for (const { url, hidden: inHidden, items } of listings) {
       for (const item of items) {
         const hidden = inHidden || isHidden(item);
+        if (!hidden) item.kind === "folder" ? folders++ : files++;
         if (item.kind === "folder") frontier.push({ url: item.url, hidden });
         else {
           bytes += item.size ?? 0;
@@ -1860,7 +1894,7 @@ export async function surveyTree(
       .sort((a, b) => b.modified.getTime() - a.modified.getTime())
       .slice(0, options.recent ?? 8);
   }
-  return { bytes, recent };
+  return { bytes, files, folders, partial: frontier.length > 0, recent };
 }
 
 /** Bytes used by files under `root` (hidden names included: trash counts). */
