@@ -6,14 +6,28 @@ A security-critical, generated record of recovery and digital legacy wishes. Thi
 **never applies a grant**. `proposedGrants` returns `pod-access` descriptions for review only;
 there is no executor, timer, background delivery or automatic enforcement.
 
-`legacy.ttl`, `legacy.shacl.ttl` and `codegen.config.json` generate `src/generated/` using
-`@jeswr/federation-codegen`; the byte-for-byte regeneration test covers all artifacts. Do not
-edit generated files. The identity sector models people and claims, not inactivity plans, so
+The model is a release of the Digital legacy plans ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/`
+and pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md). It defines the plan's
+own terms and says which borrowed ones go with them.
+To change the model, change it in Concord, pull the release, then run
+`pnpm run codegen --update-lock`. Never edit `codegen/concord/` or `codegen/shapes.ttl`.
+
+From the release and `codegen/codegen.config.json`, `@jeswr/federation-codegen` generates
+`src/generated/`; the byte-for-byte regeneration test covers all artifacts. Do not
+edit generated files. The package ships the release's ontology and shapes in `codegen/concord/`, in
+place of the former `legacy.ttl` and `legacy.shacl.ttl`.
+
+The identity sector models people and claims, not inactivity plans, so
 this package has its own profile. It reuses Dublin Core creator/created/modified, schema.org
 contentUrl/url/isActive/lastInteractionDate, vCard fn, and ODRL target/action. Only LegacyPlan,
 LegacyContact and plan-specific contact/scope/inactivityMonths/warningDays/notifyMeBy are minted
 under `NS.LEGACY` (`https://jeswr.org/ns/legacy#`). Required SHACL fields fail closed. Contacts
 are generated entities linked inside the same document; no remote contact data is fetched.
+The model requires links only to be addresses. HTTPS, staying inside the pod and naming a contact in
+an enabled plan are checked by the package: a pattern on a link would make the runtime rewrite WebIDs
+and folder addresses, which have to stay exactly as they are.
 
 - `serializePlan(url, plan)` / `buildPlan` / `parsePlan`: generated RDF access and the ODRL policy.
 - `evaluatePlan(plan, now)`: disabled, active, warning (level 1, 2, …), or due, with nextCheck

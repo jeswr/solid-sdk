@@ -20,15 +20,15 @@
   },
   "files": [
     "dist",
-    "legacy.ttl",
-    "legacy.shacl.ttl",
+    "codegen/concord",
     "README.md",
     "SKILL.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-generated.mjs",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology legacy.ttl --shapes legacy.shacl.ttl --config codegen.config.json --out src/generated",
-    "lint": "biome check src scripts test *.json *.ts",
+    "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/concord/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated",
+    "lint": "biome check src scripts test codegen/*.json *.json *.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --coverage"
   },
@@ -41,6 +41,7 @@
     "n3": "2.0.3"
   },
   "devDependencies": {
+    "@jeswr/concord-models": "workspace:*",
     "@jeswr/federation-codegen": "workspace:*",
     "@biomejs/biome": "^2.5.1",
     "@rdfjs/types": "2.0.1",
