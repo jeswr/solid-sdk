@@ -109,7 +109,7 @@ export function BoardList({
               </button>
               <div className="wb-card-foot">
                 <div>
-                  <h3>{board.title}</h3>
+                  <h2>{board.title}</h2>
                   <span className="wb-muted">
                     {board.descriptor
                       ? `${board.scene.elements.filter((e) => !e.isDeleted).length} shapes`

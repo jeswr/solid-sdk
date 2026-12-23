@@ -471,7 +471,7 @@ export function BoardEditor({
           <IconButton label="All boards" variant="ghost" onClick={onBack}>
             <ArrowLeft size={19} />
           </IconButton>
-          <h2>{board.title}</h2>
+          <h1>{board.title}</h1>
           <span role="status" className="wb-save">
             {
               {
@@ -935,7 +935,7 @@ export function BoardEditor({
         </div>
       </footer>
       <div className="wb-sr-only">
-        <h3>Shapes on this board</h3>
+        <h2>Shapes on this board</h2>
         <ul>
           {scene.elements.filter(isRenderable).map((e, index) => (
             <li key={e.id}>
