@@ -645,6 +645,10 @@
     right: 8px;
     bottom: auto;
   }
+  .wb-editor :is(.wb-toolbar, .wb-view, .wb-quick) button {
+    min-width: 44px;
+    min-height: 44px;
+  }
   .wb-zoom-step,
   .wb-view .wb-divider {
     display: none;

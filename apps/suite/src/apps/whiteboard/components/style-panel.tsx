@@ -367,7 +367,7 @@ function Fields(props: PanelProps) {
             { value: 16, name: "Small", show: "S" },
             { value: 20, name: "Medium text", show: "M" },
             { value: 28, name: "Large", show: "L" },
-            { value: 36, name: "Extra large", show: "XL" },
+            { value: 36, name: "XL, extra large", show: "XL" },
           ]}
           onChange={(fontSize) => onStyle({ fontSize })}
         />
