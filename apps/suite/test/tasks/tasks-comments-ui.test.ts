@@ -20,6 +20,7 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 import { toast } from "@jeswr/suite-ui";
 
 beforeEach(() => {
+  vi.unstubAllGlobals();
   vi.stubGlobal("HTMLTextAreaElement", window.HTMLTextAreaElement);
   vi.mocked(toast.error).mockClear();
 });
@@ -117,6 +118,28 @@ describe("task comment UI", () => {
     expect(host.textContent).toContain("Answer");
     expect(document.activeElement).toBe(host.querySelector("h3"));
     expect(host.querySelector("time")?.getAttribute("datetime")).toBeTruthy();
+  });
+
+  it("returns focus after sending even when a frame comes before the controls are enabled", async () => {
+    // The Reply button and the box are disabled while saving; focusing them then was lost.
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(0);
+      return 0;
+    });
+    const fixture = await setup();
+    await fixture.render();
+    await settle();
+    await act(() => field().focus());
+    await type("Root");
+    await shortcut();
+    await settle();
+    expect(document.activeElement).toBe(field());
+    const reply = button("Reply");
+    await click(reply);
+    await type("Answer", "Reply");
+    await shortcut("Reply", true);
+    await settle();
+    expect(document.activeElement).toBe(reply);
   });
 
   it("uses the assignment name helper, plain text and safe http(s) links, with own-only controls", async () => {

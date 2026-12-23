@@ -60,6 +60,13 @@ function CommentForm({
   useEffect(() => {
     if (cancel) input.current?.focus();
   }, [cancel]);
+  // The box is disabled while saving, and a disabled box cannot take focus.
+  const [returning, setReturning] = useState(false);
+  useEffect(() => {
+    if (busy || !returning) return;
+    setReturning(false);
+    input.current?.focus();
+  }, [busy, returning]);
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (pending.current || !text.trim()) return;
@@ -71,7 +78,7 @@ function CommentForm({
         if (!mounted.current) return dropSentDraft(key, { text });
         setText("");
         if (cancel) cancel();
-        else requestAnimationFrame(() => input.current?.focus());
+        else setReturning(true);
       }
     } finally {
       pending.current = false;
@@ -240,8 +247,15 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
   const cancel = useCallback(() => {
     setEditing(undefined);
     setReplying(undefined);
-    requestAnimationFrame(() => origin.current?.focus());
+    setReturning(true);
   }, []);
+  // The button that opened the form is disabled while saving, so wait for it to be usable.
+  const [returning, setReturning] = useState(false);
+  useEffect(() => {
+    if (busy || !returning) return;
+    setReturning(false);
+    origin.current?.focus();
+  }, [busy, returning]);
   const nameOf = useMemberNames(
     threads.flatMap(({ root, replies }) => [root, ...replies].map((comment) => comment.creator)),
   );
