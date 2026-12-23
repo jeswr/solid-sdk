@@ -432,7 +432,8 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
     setLoaded(undefined);
     try {
       if (eventRef === "new") {
-        const first = calendars.calendars.find((c) => !prefs.hidden.includes(c.url));
+        const visible = calendars.calendars.filter((c) => !prefs.hidden.includes(c.url));
+        const first = visible.find((c) => c.url === editing?.lastCalendar) ?? visible[0];
         const convert = (s: string): CalendarDate => (s.length === 10 ? s : new Date(s));
         const usual = newEventTimes(date);
         const begin = start ? convert(start) : usual.start;

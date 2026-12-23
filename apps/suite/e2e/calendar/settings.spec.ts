@@ -139,7 +139,7 @@ test("choosing an event time zone keeps the typed time and previews it in the vi
   const editor = await newEventEditor(page, "Call with New York");
   const zone = editor.getByLabel("Time zone", { exact: true });
   await expect(zone).toHaveValue("");
-  await expect(zone.locator("option").first()).toHaveText("Your time zone (London (Europe))");
+  await expect(zone.locator("option").first()).toHaveText("Your time zone: London (Europe)");
   await zone.selectOption("America/New_York");
   await expect(editor.getByLabel("Start date", { exact: true })).toHaveValue("2026-11-03");
   await expect(editor.getByLabel("Start time", { exact: true })).toHaveValue("10:00");

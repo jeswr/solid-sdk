@@ -21,6 +21,17 @@
   font-size: 12px;
   --cell-size: 28px;
 }
+/* Seven 44px days do not fit a phone's drawer: they stay as tall and share its width. */
+.cal-sidebar [data-slot="calendar"] :is(td, th) {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  aspect-ratio: auto;
+}
+.cal-sidebar [data-slot="calendar"] td button {
+  width: 100%;
+  min-width: 0;
+}
 .cal-calendar-choice {
   display: flex;
   align-items: center;
@@ -852,8 +863,16 @@
   gap: 12px;
 }
 /* The label around it is the touch target. */
-.cal-switch [role="switch"] {
+/* On touch screens every button grows to 44px; here the whole label is the target. */
+.cal-switch [role="switch"],
+.cal-calendar-choice [role="checkbox"] {
+  min-width: 0;
   min-height: 0;
+}
+@media (pointer: coarse) {
+  .cal-calendar-choice {
+    min-height: 44px;
+  }
 }
 .cal-quick {
   width: min(360px, calc(100vw - 24px));
@@ -1167,6 +1186,10 @@
   border: 0;
   margin: 0;
   padding: 0;
+}
+.cal-settings fieldset > button {
+  justify-self: start;
+  border: 1px solid var(--border);
 }
 .cal-settings legend {
   font-size: 13px;

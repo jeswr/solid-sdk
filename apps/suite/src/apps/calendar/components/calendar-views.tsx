@@ -91,7 +91,7 @@ export function EventButton({
   /** Show the bottom-edge resize grip (the final segment of a timed event). */
   resizable?: boolean;
   /** Said after the time, such as how a series in search results repeats. */
-  note?: string;
+  note?: string | undefined;
 }) {
   const { openEvent } = useCalendarState();
   return (
@@ -1201,9 +1201,13 @@ export function CalendarSearch() {
                 <EventButton
                   key={event.id}
                   event={event}
-                  {...(event.data.recurrence
-                    ? { note: recurrenceSummary(event.data.recurrence) }
-                    : {})}
+                  note={
+                    event.data.recurrence
+                      ? recurrenceSummary(event.data.recurrence)
+                      : monthRangeLabel(event.data).includes("–")
+                        ? monthRangeLabel(event.data)
+                        : undefined
+                  }
                 />
               ))}
             </div>

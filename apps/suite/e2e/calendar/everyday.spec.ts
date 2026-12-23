@@ -213,3 +213,15 @@ test("search lists a series once and events by day", async ({ page }) => {
   await page.getByRole("button", { name: /^Team stand-up,.*Weekly on Mon, Wed, Fri$/ }).click();
   await expect(details(page, "Team stand-up")).toBeVisible();
 });
+
+test("a phone's drawer shows every day of the small month", async ({ page }) => {
+  test.skip(!phone(page), "the small month is beside the calendar on a wide window");
+  await open(page);
+  await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: "Calendar navigation", exact: true });
+  const edge = await drawer.boundingBox();
+  // Seven days at a finger's width once ran past the drawer and hid the weekend.
+  const sunday = await drawer.getByRole("button", { name: /Sunday, November 8/ }).boundingBox();
+  if (!edge || !sunday) throw new Error("Nothing to measure");
+  expect(sunday.x + sunday.width).toBeLessThanOrEqual(edge.x + edge.width);
+});
