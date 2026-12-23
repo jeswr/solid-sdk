@@ -25,6 +25,7 @@ import {
   progressStep,
   progressUnitFor,
   shortDate,
+  sourceName,
   statusLabel,
   statusPatch,
 } from "../lib/view";
@@ -240,7 +241,7 @@ export function ItemView({
   const history = historyOf(records, record);
   const link = originLink(data.origin, storageUrl);
   const webCover = data.cover && !data.cover.startsWith(storageUrl) ? data.cover : undefined;
-  const source = data.source && !["Demo", "Manual"].includes(data.source) ? data.source : undefined;
+  const source = sourceName(data);
   return (
     <article className="media-item">
       <Link href={shelfAddress} className="media-back">

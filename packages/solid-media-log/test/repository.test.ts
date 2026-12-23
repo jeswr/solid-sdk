@@ -380,7 +380,7 @@ it("returns partial results promptly on timeout even when a resource ignores abo
     timeout.mockRestore();
   }
 });
-it("reads with at most twelve concurrent requests and includes records beyond 1,000", async () => {
+it("reads with at most 32 concurrent requests and includes records beyond 1,000", async () => {
   const storage = createMemoryStorage({ root, protocol: "lws" });
   const repo = mediaRepository(storage, typeIndex(), verifiedFixture);
   await repo.load();
@@ -420,7 +420,7 @@ it("reads with at most twelve concurrent requests and includes records beyond 1,
   const listing = await repo.load({ complete: true });
   expect(listing.records).toHaveLength(1002);
   expect(listing.incomplete).toBe(false);
-  expect(maximum).toBe(12);
+  expect(maximum).toBe(32);
 }, 15000);
 it("retains a committed new or edited item as unconfirmed if read-back fails", async () => {
   const storage = createMemoryStorage({ root, protocol: "solid" });

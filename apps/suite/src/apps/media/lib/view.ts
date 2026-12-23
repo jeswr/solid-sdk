@@ -65,6 +65,10 @@ export function countLabel(kind: ShelfKind, count: number): string {
   }[kind] as [string, string];
   return `${count} ${count === 1 ? one : many}`;
 }
+/** The service an item came from; nothing for what was typed in here. */
+export function sourceName({ source }: MediaEntry): string | undefined {
+  return source === "Manual" || source === "Demo" ? undefined : source;
+}
 /** Where someone is in an item, when that was recorded. */
 export function progressLabel({ progress, progressUnit }: MediaEntry): string | undefined {
   if (progress === undefined) return undefined;
@@ -142,7 +146,14 @@ export function filterMedia(records: readonly MediaRecord[], filters: MediaFilte
   const words = filters.query.toLocaleLowerCase("en-GB").split(/\s+/).filter(Boolean);
   const found = ofKind(records, filters.kind).filter(({ data }) => {
     if (filters.status !== "all" && data.status !== filters.status) return false;
-    const text = [data.title, data.creator, data.year, data.review, KIND_LABELS[data.kind]]
+    const text = [
+      data.title,
+      data.creator,
+      data.year,
+      data.review,
+      KIND_LABELS[data.kind],
+      sourceName(data),
+    ]
       .join(" ")
       .toLocaleLowerCase("en-GB");
     return words.every((word) => text.includes(word));

@@ -1,173 +1,477 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import type { MediaRecord } from "@jeswr/solid-media-log";
-import { afterEach, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "../../../../packages/suite-ui/node_modules/@testing-library/react";
-import { MediaCard } from "../../src/apps/media/components/media-card";
+
+const mocks = vi.hoisted(() => ({ saveBlob: vi.fn(async () => {}), replace: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace }) }));
+vi.mock("@/lib/native/save-file", () => ({ saveBlob: mocks.saveBlob }));
+vi.mock("@/shell/app-frame", () => ({
+  AppHeading: ({ children }: { children: ReactNode }) => <h1>{children}</h1>,
+}));
+
+import { MediaCover } from "../../src/apps/media/components/cover";
+import { AddDialog, FinishDialog } from "../../src/apps/media/components/dialogs";
+import { Front } from "../../src/apps/media/components/front";
+import { ItemView } from "../../src/apps/media/components/item-view";
 import { MediaImportDialog } from "../../src/apps/media/components/media-import";
-import { MediaStats } from "../../src/apps/media/components/media-stats";
+import { StarInput } from "../../src/apps/media/components/stars";
+import { YearView } from "../../src/apps/media/components/year-view";
+import { readFilters } from "../../src/apps/media/lib/view";
+import { useMediaApp } from "../../src/apps/media/state/media-context";
+import { mediaContext, record, within } from "./kit";
 
-const record: MediaRecord = {
-  id: "https://pod.example/media/1",
-  url: "https://pod.example/media/1",
-  etag: '"1"',
-  data: { title: "The Copper Shore", year: 2025, kind: "film", status: "want" },
-};
-afterEach(cleanup);
-it("keeps the visible action text in accessible names and uses a card h3", () => {
-  const edit = vi.fn();
-  const finish = vi.fn();
-  render(<MediaCard record={record} offline={false} onEdit={edit} onFinish={finish} />);
-  expect(screen.getByRole("heading", { level: 3, name: "The Copper Shore" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Edit & review The Copper Shore" }));
-  fireEvent.click(screen.getByRole("button", { name: "Mark finished: The Copper Shore" }));
-  expect(edit).toHaveBeenCalledOnce();
-  expect(finish).toHaveBeenCalledOnce();
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
-it("keeps an unconfirmed saved item visible with an honest confirmation notice", () => {
-  render(
-    <MediaCard
-      record={{ ...record, unconfirmed: true }}
-      offline
-      onEdit={() => {}}
-      onFinish={() => {}}
-    />,
-  );
-  expect(screen.getByRole("status").textContent).toContain("awaiting confirmation");
-  expect(
-    (screen.getByRole("button", { name: "Mark finished: The Copper Shore" }) as HTMLButtonElement)
-      .disabled,
-  ).toBe(true);
+const noop = () => {};
+const filters = readFilters(new URLSearchParams());
+
+it("only works inside an open library", () => {
+  const Part = () => <p>{useMediaApp().storageUrl}</p>;
+  const quiet = vi.spyOn(console, "error").mockImplementation(noop);
+  expect(() => render(<Part />)).toThrow("open library");
+  quiet.mockRestore();
 });
-it("uses an h2 for the monthly stats section", () => {
-  render(
-    <MediaStats
-      records={[
-        {
-          ...record,
-          data: {
-            ...record.data,
-            status: "finished",
-            finished: `${new Date().getFullYear()}-02-03`,
-          },
-        },
-      ]}
-    />,
-  );
-  expect(screen.getByRole("heading", { level: 2, name: "Finished each month" })).toBeTruthy();
-});
-async function chooseCsv(bytes: Uint8Array) {
-  const file = new File([], "watched.csv", { type: "text/csv" });
-  Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
-  fireEvent.change(screen.getByLabelText("CSV file (up to 4 MiB, 5,000 rows)"), {
-    target: { files: [file] },
+
+describe("the front page", () => {
+  it("moves a book or series on with one tap and asks before finishing", () => {
+    const book = record({
+      title: "Letters",
+      kind: "book",
+      status: "in-progress",
+      progress: 96,
+      progressUnit: "page",
+    });
+    const series = record({ title: "Signal Station", kind: "tv", status: "in-progress" }, "2");
+    const game = record({ title: "Night Ferry", kind: "game", status: "in-progress" }, "3");
+    const context = mediaContext({ records: [book, series, game] });
+    render(within(context, <Front filters={filters} onAdd={noop} />));
+    fireEvent.click(screen.getByRole("button", { name: "Read 10 more pages of Letters" }));
+    expect(context.update).toHaveBeenCalledWith(book, { progress: 106, progressUnit: "page" });
+    fireEvent.click(screen.getByRole("button", { name: "Watched episode 1 of Signal Station" }));
+    expect(context.update).toHaveBeenCalledWith(series, { progress: 1, progressUnit: "episode" });
+    fireEvent.click(screen.getByRole("button", { name: "Finished Night Ferry" }));
+    expect(context.finish).toHaveBeenCalledWith(game);
   });
-  await screen.findByText(/ready to import/);
-}
-it("shows the legacy decoding notice and keeps accented titles readable", async () => {
-  const onImport = vi.fn();
-  render(<MediaImportDialog records={[]} offline={false} onClose={() => {}} onImport={onImport} />);
-  const utf8 = new TextEncoder().encode("Name,Year\nCaf");
-  await chooseCsv(new Uint8Array([...utf8, 233, ...new TextEncoder().encode(",2025")]));
-  expect(screen.getByText(/decoded it as Windows-1252/)).toBeTruthy();
-  expect(screen.getByText("Café (2025)")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Import 1 item" }));
-  expect(onImport).toHaveBeenCalledWith([expect.objectContaining({ title: "Café" })], 0);
-});
-it("previews diary rows as duplicates of existing watched rows despite different URLs", async () => {
-  render(
-    <MediaImportDialog
-      records={[
-        {
-          ...record,
-          data: {
-            ...record.data,
-            status: "finished",
-            origin: "https://letterboxd.com/film/the-copper-shore/",
-          },
-        },
-      ]}
-      offline={false}
-      onClose={() => {}}
-      onImport={() => {}}
-    />,
-  );
-  await chooseCsv(
-    new TextEncoder().encode(
-      "Name,Year,Watched Date,Letterboxd URI\nThe Copper Shore,2025,2026-11-10,https://letterboxd.com/aster-fiction/film/the-copper-shore/1/",
-    ),
-  );
-  expect(
-    screen.getByText("0 ready to import · 0 skipped · 1 already in your library"),
-  ).toBeTruthy();
-  expect((screen.getByRole("button", { name: "Import items" }) as HTMLButtonElement).disabled).toBe(
-    true,
-  );
-});
-it("keeps a diary completion ready to import when the work is still on the watchlist", async () => {
-  const onImport = vi.fn();
-  render(
-    <MediaImportDialog records={[record]} offline={false} onClose={() => {}} onImport={onImport} />,
-  );
-  await chooseCsv(
-    new TextEncoder().encode(
-      "Name,Year,Watched Date,Rating,Review\nThe Copper Shore,2025,2026-11-10,4.5,A favourite",
-    ),
-  );
-  expect(
-    screen.getByText("1 ready to import · 0 skipped · 0 already in your library"),
-  ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Import 1 item" }));
-  expect(onImport).toHaveBeenCalledWith(
-    [
-      expect.objectContaining({
-        status: "finished",
-        finished: "2026-11-10",
-        rating: 4.5,
-        review: "A favourite",
-      }),
-    ],
-    0,
-  );
+  it("changes nothing offline", () => {
+    const context = mediaContext({
+      offline: true,
+      records: [record({ kind: "book", status: "in-progress" })],
+    });
+    render(within(context, <Front filters={filters} onAdd={noop} />));
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Finished The Copper Shore" }).disabled,
+    ).toBe(true);
+  });
+  it("offers to add what a search did not find", () => {
+    const add = vi.fn();
+    render(
+      within(
+        mediaContext({ records: [record()] }),
+        <Front filters={{ ...filters, query: "zebra" }} onAdd={add} />,
+      ),
+    );
+    expect(screen.getByText("Nothing matches “zebra”")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Up next" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Add/ }));
+    expect(add).toHaveBeenCalledOnce();
+  });
 });
 
-it("waits for cover consent, sends no credentials, and renders only a local blob URL", async () => {
-  const fetch = vi.fn(
-    async () =>
-      new Response(new Uint8Array([1, 2, 3]), {
-        headers: { "Content-Type": "image/png" },
-      }),
-  );
-  const revoke = vi.fn();
-  vi.stubGlobal("fetch", fetch);
-  vi.stubGlobal(
-    "URL",
-    class extends URL {
-      static createObjectURL = () => "blob:https://suite.example/cover";
-      static revokeObjectURL = revoke;
-    },
-  );
-  try {
-    const url = "https://93.184.215.14/tagged.png";
-    const { container, unmount } = render(
-      <MediaCard
-        record={{ ...record, data: { ...record.data, cover: url } }}
-        offline={false}
-        onEdit={() => {}}
-        onFinish={() => {}}
-      />,
+describe("an item's page", () => {
+  const show = (item: MediaRecord, context = mediaContext({ records: [item] })) => {
+    const view = render(
+      within(
+        context,
+        <ItemView record={item} onEdit={noop} onCover={noop} onAgain={noop} onRemove={noop} />,
+      ),
     );
+    return { context, ...view };
+  };
+  it("names itself, and says when a save is still to be confirmed", () => {
+    show({ ...record(), unconfirmed: true });
+    expect(screen.getByRole("heading", { level: 1, name: "The Copper Shore" })).toBeTruthy();
+    expect(screen.getByText("Saved, but your pod hasn't confirmed it yet.")).toBeTruthy();
+  });
+  it("cannot be changed offline", () => {
+    const item = record({ status: "in-progress", kind: "book" });
+    show(item, mediaContext({ records: [item], offline: true }));
+    for (const name of ["Delete", "Edit details", "Change cover", "10 pages on"]) {
+      const button = screen.getByRole<HTMLButtonElement>("button", { name });
+      expect(button.disabled || button.getAttribute("aria-disabled") === "true").toBe(true);
+    }
+    expect(screen.getByRole("slider").getAttribute("aria-disabled")).toBe("true");
+  });
+  it("cannot be deleted when an import owns it", () => {
+    show({ ...record({ origin: "https://pod.example/history#1" }), url: null });
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(screen.getByText(/can only be deleted where it was imported/)).toBeTruthy();
+  });
+  it("dates a new status, and takes a page number that was typed", () => {
+    const item = record({ status: "in-progress", kind: "book", progress: 10 });
+    const { context } = show(item);
+    const page = screen.getByLabelText("Page");
+    fireEvent.change(page, { target: { value: "214" } });
+    fireEvent.keyDown(page, { key: "Enter" });
+    expect(context.update).toHaveBeenLastCalledWith(item, { progress: 214, progressUnit: "page" });
+    fireEvent.change(page, { target: { value: "many" } });
+    fireEvent.blur(page);
+    expect(context.update).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("radio", { name: "Finished" }));
+    expect(context.update).toHaveBeenLastCalledWith(
+      item,
+      expect.objectContaining({ status: "finished", finished: expect.any(String) }),
+    );
+  });
+  it("refuses dates in the wrong order without losing the page", () => {
+    const item = record({ status: "finished", started: "2026-02-01", finished: "2026-03-01" });
+    const { context } = show(item);
+    const finished = screen.getByLabelText("Finished", { selector: "input[type=date]" });
+    fireEvent.change(finished, { target: { value: "2026-01-01" } });
+    fireEvent.blur(finished);
+    expect(screen.getByRole("alert").textContent).toBeTruthy();
+    expect(context.update).not.toHaveBeenCalled();
+    fireEvent.change(finished, { target: { value: "2026-03-05" } });
+    fireEvent.blur(finished);
+    expect(context.update).toHaveBeenCalledWith(item, { finished: "2026-03-05" });
+  });
+  it("saves a review when the typing stops, and at once when the page is left", async () => {
+    vi.useFakeTimers();
+    const item = record({ status: "finished" });
+    const { context, unmount } = show(item);
+    const review = screen.getByLabelText("Review and notes");
+    fireEvent.change(review, { target: { value: "Loved" } });
+    expect(context.change).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(1300));
+    expect(context.change).toHaveBeenCalledExactlyOnceWith(item, { review: "Loved" });
+    fireEvent.change(review, { target: { value: "Loved it" } });
+    unmount();
+    expect(context.change).toHaveBeenLastCalledWith(item, { review: "Loved it" });
+    expect(context.change).toHaveBeenCalledTimes(2);
+  });
+  it("keeps a review that could not be saved and tries again when asked", async () => {
+    const item = record({ status: "finished" });
+    const context = mediaContext({ records: [item] });
+    vi.mocked(context.change).mockRejectedValueOnce(new Error("Offline"));
+    show(item, context);
+    const review = screen.getByLabelText<HTMLTextAreaElement>("Review and notes");
+    fireEvent.change(review, { target: { value: "Loved it" } });
+    fireEvent.blur(review);
+    expect(await screen.findByText(/Couldn't save your review/)).toBeTruthy();
+    expect(review.value).toBe("Loved it");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(context.change).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("rating", () => {
+  const show = (value?: number, disabled = false) => {
+    const change = vi.fn();
+    const view = render(
+      <StarInput label="Rating" value={value} disabled={disabled} onChange={change} />,
+    );
+    const slider = screen.getByRole("slider");
+    slider.getBoundingClientRect = () => ({ left: 0, width: 200 }) as DOMRect;
+    return { change, slider, ...view };
+  };
+  it("takes half stars from a tap and settles on where a drag ends", () => {
+    const { change, slider } = show();
+    fireEvent.pointerDown(slider, { clientX: 15, button: 0 });
+    fireEvent.pointerUp(slider, { clientX: 15 });
+    expect(change).toHaveBeenLastCalledWith(0.5);
+    fireEvent.pointerDown(slider, { clientX: 15, button: 0 });
+    fireEvent.pointerMove(slider, { clientX: 140, buttons: 1 });
+    expect(slider.getAttribute("aria-valuetext")).toBe("3 and a half stars");
+    fireEvent.pointerUp(slider, { clientX: 400 });
+    expect(change).toHaveBeenLastCalledWith(5);
+    expect(change).toHaveBeenCalledTimes(2);
+  });
+  it("takes arrows, digits, Home and End, saving once the keys stop or the page is left", () => {
+    vi.useFakeTimers();
+    const { change, slider, unmount } = show(3);
+    for (const key of ["ArrowRight", "ArrowRight", "ArrowLeft"]) fireEvent.keyDown(slider, { key });
+    expect(change).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(800));
+    expect(change).toHaveBeenCalledExactlyOnceWith(3.5);
+    fireEvent.keyDown(slider, { key: "Home" });
+    fireEvent.blur(slider);
+    expect(change).toHaveBeenLastCalledWith(undefined);
+    fireEvent.keyDown(slider, { key: "x" });
+    fireEvent.keyDown(slider, { key: "4" });
+    unmount();
+    expect(change).toHaveBeenLastCalledWith(4);
+    expect(change).toHaveBeenCalledTimes(3);
+  });
+  it("can be cleared, and does nothing when disabled", () => {
+    const { change, unmount } = show(3);
+    fireEvent.click(screen.getByRole("button", { name: "Clear rating" }));
+    expect(change).toHaveBeenCalledExactlyOnceWith(undefined);
+    unmount();
+    const off = show(3, true);
+    fireEvent.keyDown(off.slider, { key: "5" });
+    fireEvent.pointerDown(off.slider, { clientX: 15, button: 0 });
+    fireEvent.pointerUp(off.slider, { clientX: 15 });
+    fireEvent.blur(off.slider);
+    expect(off.change).not.toHaveBeenCalled();
+  });
+});
+
+describe("adding and finishing", () => {
+  it("adds from a title alone, then another, and reuses an attempt only for a retry", async () => {
+    const save = vi.fn(async () => {}).mockRejectedValueOnce(new Error("Offline"));
+    const close = vi.fn();
+    render(within(mediaContext(), <AddDialog initialKind="book" onClose={close} onSave={save} />));
+    const title = screen.getByLabelText<HTMLInputElement>("Title");
+    expect(document.activeElement).toBe(title);
+    fireEvent.change(title, { target: { value: " Winter Kitchen " } });
+    fireEvent.click(screen.getByRole("button", { name: "Add another" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(title.value).toBe(" Winter Kitchen ");
+    fireEvent.click(screen.getByRole("button", { name: "Add another" }));
+    expect(await screen.findByText("Added Winter Kitchen.")).toBeTruthy();
+    expect(title.value).toBe("");
+    fireEvent.change(title, { target: { value: "Letters" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    const calls = save.mock.calls as unknown as [{ title: string; kind: string }, object][];
+    expect(calls.map(([entry]) => entry.title)).toEqual([
+      "Winter Kitchen",
+      "Winter Kitchen",
+      "Letters",
+    ]);
+    expect(calls[2]?.[0].kind).toBe("book");
+    expect(calls[0]?.[1]).toBe(calls[1]?.[1]);
+    expect(calls[1]?.[1]).not.toBe(calls[2]?.[1]);
+  });
+  it("asks for a rating and date only when something is finished, and notices repeats", () => {
+    render(
+      within(
+        mediaContext({ records: [record()] }),
+        <AddDialog
+          initialKind="film"
+          initialTitle="the copper shore"
+          onClose={noop}
+          onSave={async () => {}}
+        />,
+      ),
+    );
+    expect(screen.getByRole("link", { name: "The Copper Shore" })).toBeTruthy();
+    expect(screen.queryByRole("slider")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Finished" }));
+    expect(screen.getByRole("slider", { name: "Rating" })).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Finished on").value).toMatch(/^\d{4}-/);
+  });
+  it("finishes with a date, rating and review in one save", async () => {
+    const item = record({ status: "in-progress", started: "2026-01-01" });
+    const context = mediaContext({ records: [item] });
+    const close = vi.fn();
+    render(within(context, <FinishDialog record={item} onClose={close} />));
+    fireEvent.keyDown(screen.getByRole("slider"), { key: "4" });
+    fireEvent.blur(screen.getByRole("slider"));
+    fireEvent.change(screen.getByLabelText("Finished on"), { target: { value: "2026-01-09" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(context.change).toHaveBeenCalledExactlyOnceWith(item, {
+      status: "finished",
+      finished: "2026-01-09",
+      rating: 4,
+      review: undefined,
+    });
+  });
+});
+
+describe("the year", () => {
+  const items = [
+    record({ status: "finished", finished: "2024-02-03", rating: 4 }),
+    record({ title: "Older", status: "finished", finished: "2022-02-03", kind: "book" }, "2"),
+  ];
+  it("shows the latest year with something in it, and its figures as a table", () => {
+    render(within(mediaContext({ records: items }), <YearView asked="2023" />));
+    expect(screen.getByRole("heading", { level: 1, name: "Your 2024" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Month by month" })).toBeTruthy();
+    const row = screen.getByRole("rowheader", { name: "Feb", hidden: true }).closest("tr");
+    expect([...(row?.children ?? [])].map((cell) => cell.textContent)).toEqual([
+      "Feb",
+      "1",
+      "0",
+      "0",
+      "0",
+      "1",
+    ]);
+  });
+  it("sets, shows and clears a goal", async () => {
+    let goals: Record<string, number> = {};
+    const saveGoal = vi.fn(async (year: number, goal?: number) => {
+      goals = goal === undefined ? {} : { [year]: goal };
+      return goals;
+    });
+    const files = vi.fn(async () => ({ canStore: true, goals: async () => goals, saveGoal }));
+    render(
+      within(mediaContext({ records: items, files: files as never }), <YearView asked="2022" />),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Set a goal" }));
+    fireEvent.change(screen.getByLabelText("Things to finish"), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("3 short of the goal")).toBeTruthy();
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("1");
+    saveGoal.mockRejectedValueOnce(new Error("Offline"));
+    fireEvent.click(screen.getByRole("button", { name: "Change goal" }));
+    fireEvent.change(screen.getByLabelText("Things to finish"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Couldn't save your goal");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("button", { name: "Set a goal" })).toBeTruthy();
+    expect(saveGoal).toHaveBeenLastCalledWith(2022, undefined);
+  });
+  it("says how to begin when nothing is finished", () => {
+    render(within(mediaContext({ records: [record()] }), <YearView asked={null} />));
+    expect(screen.getByRole("link", { name: "Go to your shelf" })).toBeTruthy();
+  });
+});
+
+function chooseCsv(...files: [name: string, bytes: Uint8Array | string][]) {
+  fireEvent.change(screen.getByLabelText("CSV files"), {
+    target: {
+      files: files.map(([name, content]) => {
+        const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
+        const file = new File([], name, { type: "text/csv" });
+        Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
+        return file;
+      }),
+    },
+  });
+  return screen.findByText(/to add from/);
+}
+describe("importing and exporting", () => {
+  const show = (records: MediaRecord[] = []) => {
+    const onImport = vi.fn();
+    render(
+      <MediaImportDialog records={records} offline={false} onClose={noop} onImport={onImport} />,
+    );
+    return onImport;
+  };
+  it("shows the legacy decoding notice and keeps accented titles readable", async () => {
+    const onImport = show();
+    const utf8 = new TextEncoder().encode("Name,Year\nCaf");
+    await chooseCsv([
+      "watched.csv",
+      new Uint8Array([...utf8, 233, ...new TextEncoder().encode(",2025")]),
+    ]);
+    expect(screen.getByText(/older text encoding/)).toBeTruthy();
+    expect(screen.getByText("Café (2025)")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Import 1 item" }));
+    expect(onImport).toHaveBeenCalledWith([expect.objectContaining({ title: "Café" })], 0);
+  });
+  it("previews diary rows as duplicates of existing watched rows despite different URLs", async () => {
+    show([record({ status: "finished", origin: "https://letterboxd.com/film/the-copper-shore/" })]);
+    await chooseCsv([
+      "diary.csv",
+      "Name,Year,Watched Date,Letterboxd URI\nThe Copper Shore,2025,2026-11-10,https://letterboxd.com/aster-fiction/film/the-copper-shore/1/",
+    ]);
+    expect(screen.getByText("0 to add from Letterboxd").parentElement?.textContent).toContain(
+      "1 already on your shelf",
+    );
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Import items" }).disabled).toBe(
+      true,
+    );
+  });
+  it("keeps a diary completion ready to import when the work is still on the watchlist", async () => {
+    const onImport = show([record()]);
+    await chooseCsv([
+      "diary.csv",
+      "Name,Year,Watched Date,Rating,Review\nThe Copper Shore,2025,2026-11-10,4.5,A favourite",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Import 1 item" }));
+    expect(onImport).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          status: "finished",
+          finished: "2026-11-10",
+          rating: 4.5,
+          review: "A favourite",
+        }),
+      ],
+      0,
+    );
+  });
+  it("reads several services' files together, and says which rows were skipped and why", async () => {
+    const onImport = show();
+    await chooseCsv(
+      ["watched.csv", "Name,Year\nThe Copper Shore,2025\n,2020"],
+      [
+        "goodreads_library_export.csv",
+        "Book Id,Title,Author,My Rating,Exclusive Shelf\n1,Winter Kitchen,Greta Holm,4,read",
+      ],
+    );
+    expect(screen.getByText("2 to add from Letterboxd and Goodreads")).toBeTruthy();
+    expect(screen.getByText(/\(watched\.csv\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Import 2 items" }));
+    expect(onImport.mock.calls[0]?.[0]).toHaveLength(2);
+  });
+  it("exports the whole shelf as a file it can read back", async () => {
+    show([record({ rating: 4.5 })]);
+    fireEvent.click(screen.getByRole("button", { name: "Export 1 item" }));
+    const [blob, name] = mocks.saveBlob.mock.lastCall as unknown as [Blob, string];
+    expect(name).toMatch(/^media-\d{4}-\d\d-\d\d\.csv$/);
+    const text = await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(blob);
+    });
+    expect(text).toContain("The Copper Shore");
+    expect(text).toContain("4.5");
+  });
+});
+
+describe("covers", () => {
+  const revoke = vi.fn();
+  const stubUrls = () =>
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = () => "blob:https://suite.example/cover";
+        static revokeObjectURL = revoke;
+      },
+    );
+  it("waits for cover consent, sends no credentials, and renders only a local blob URL", async () => {
+    const fetch = vi.fn(
+      async () =>
+        new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "image/png" } }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    stubUrls();
+    const url = "https://93.184.215.14/tagged.png";
+    const item = record({ cover: url });
+    const context = mediaContext({ records: [item] });
+    const page = (value = context) =>
+      within(
+        value,
+        <ItemView record={item} onEdit={noop} onCover={noop} onAgain={noop} onRemove={noop} />,
+      );
+    const { container, unmount, rerender } = render(page());
     expect(fetch).not.toHaveBeenCalled();
-    expect(container.querySelector("img")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Load cover" }));
-    expect((await screen.findByAltText("")).getAttribute("src")).toBe(
-      "blob:https://suite.example/cover",
+    expect(container.querySelector(".media-cover img")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Load cover from 93.184.215.14" }));
+    expect(context.allowCover).toHaveBeenCalledExactlyOnceWith(url);
+    rerender(page({ ...context, allowed: new Set([url]) }));
+    await waitFor(() =>
+      expect(container.querySelector(".media-cover img")?.getAttribute("src")).toBe(
+        "blob:https://suite.example/cover",
+      ),
     );
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       url,
@@ -179,38 +483,41 @@ it("waits for cover consent, sends no credentials, and renders only a local blob
     );
     unmount();
     expect(revoke).toHaveBeenCalledWith("blob:https://suite.example/cover");
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
-
-it("refuses cover redirects and private destinations without handing their URLs to an image", async () => {
-  const fetch = vi.fn(
-    async () =>
-      new Response(null, {
-        status: 302,
-        headers: { Location: "https://127.0.0.1/cover" },
-      }),
-  );
-  vi.stubGlobal("fetch", fetch);
-  try {
-    const show = (cover: string) => (
-      <MediaCard
-        record={{ ...record, data: { ...record.data, cover } }}
-        offline={false}
-        onEdit={() => {}}
-        onFinish={() => {}}
-      />
+  });
+  it("refuses cover redirects and private destinations without handing their URLs to an image", async () => {
+    const fetch = vi.fn(
+      async () =>
+        new Response(null, { status: 302, headers: { Location: "https://127.0.0.1/cover" } }),
     );
+    vi.stubGlobal("fetch", fetch);
+    const show = (cover: string) =>
+      within(
+        mediaContext({ allowed: new Set([cover]) }),
+        <MediaCover data={record({ cover }).data} />,
+      );
     const { container, rerender } = render(show("https://127.0.0.1/cover"));
-    fireEvent.click(screen.getByRole("button", { name: "Load cover" }));
-    await Promise.resolve();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
     expect(fetch).not.toHaveBeenCalled();
     rerender(show("https://93.184.215.14/redirect"));
-    fireEvent.click(screen.getByRole("button", { name: "Load cover" }));
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
     expect(container.querySelector("img")).toBeNull();
-  } finally {
-    vi.unstubAllGlobals();
-  }
+  });
+  it("shows a picture from the person's own pod at once, through the pod's own access", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    stubUrls();
+    const readImage = vi.fn(async () => new Blob(["x"], { type: "image/webp" }));
+    const cover = "https://pod.example/media/covers/a.webp";
+    const { container } = render(
+      within(
+        mediaContext({ files: (async () => ({ readImage })) as never }),
+        <MediaCover data={record({ cover }).data} />,
+      ),
+    );
+    await waitFor(() => expect(container.querySelector("img")).toBeTruthy());
+    expect(readImage).toHaveBeenCalledExactlyOnceWith(cover);
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });

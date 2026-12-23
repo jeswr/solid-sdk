@@ -69,7 +69,7 @@ export function mediaFiles(storage: StorageClient, requirePrivate: RequirePrivat
       const reading = (async () => {
         const file = await storage.read(url, { maxBytes: MAX_IMAGE_BYTES });
         const blob = await file.blob();
-        const type = (file.contentType ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? "";
+        const type = (file.contentType ?? "").replace(/;.*/, "").trim().toLowerCase();
         if (!PASSIVE_IMAGE.test(type)) throw new TypeError("This file is not a picture");
         return new Blob([blob], { type });
       })();
@@ -92,7 +92,8 @@ export function mediaFiles(storage: StorageClient, requirePrivate: RequirePrivat
     async removeCover(url: string): Promise<void> {
       if (!url.startsWith(`${media}covers/`)) return;
       images.delete(url);
-      await storage.delete(url);
+      const { etag } = await storage.head(url);
+      if (etag) await storage.delete(url, { ifMatch: etag });
     },
     async goals(): Promise<Goals> {
       return (await readSettings()).goals;

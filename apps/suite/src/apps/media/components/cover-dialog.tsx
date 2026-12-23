@@ -72,7 +72,7 @@ export function CoverDialog({
   session: PodSession;
   onClose: () => void;
 }) {
-  const { files, change, offline, storageUrl, allowCover } = useMediaApp();
+  const { records, files, change, offline, storageUrl, allowCover } = useMediaApp();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -91,8 +91,9 @@ export function CoverDialog({
     try {
       const next = await cover();
       await change(record, { cover: next });
-      // The old picture was only ever this item's. Failing to delete it loses nothing.
-      if (previous && previous !== next)
+      // Nothing shows the old picture any more, unless this was logged more than once.
+      const shared = records.some(({ id, data }) => id !== record.id && data.cover === previous);
+      if (previous && previous !== next && !shared)
         void files()
           .then((opened) => opened.removeCover(previous))
           .catch(() => {});

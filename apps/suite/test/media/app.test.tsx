@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { Blob as NodeBlob } from "node:buffer";
 
@@ -11,6 +12,7 @@ import { DataFactory, Store } from "n3";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -21,6 +23,8 @@ import {
 const mocks = vi.hoisted(() => ({
   load: vi.fn(),
   save: vi.fn(),
+  remove: vi.fn(),
+  undo: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
   session: {
@@ -33,13 +37,29 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@jeswr/solid-media-log", async (original) => ({
   ...(await original<typeof import("@jeswr/solid-media-log")>()),
-  createMediaRepository: async () => ({ load: mocks.load, save: mocks.save }),
+  createMediaRepository: async () => ({ load: mocks.load, save: mocks.save, remove: mocks.remove }),
 }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   Toaster: () => null,
   toast: { error: mocks.toastError, success: mocks.toastSuccess },
 }));
+vi.mock("next/navigation", async () => {
+  const { useSyncExternalStore } = await import("react");
+  const { address } = await import("./address");
+  const useAddress = () =>
+    useSyncExternalStore(
+      address.subscribe,
+      () => address.current,
+      () => address.current,
+    );
+  return {
+    usePathname: () => useAddress().split("?")[0],
+    useSearchParams: () => new URLSearchParams(useAddress().split("?")[1]),
+    useRouter: () => address,
+  };
+});
+vi.mock("@/shell/undo/provider", () => ({ useOptionalUndo: () => ({ push: mocks.undo }) }));
 vi.mock("@/lib/session/pod-session", () => ({
   PodSessionProvider: ({ children }: { children: ReactNode }) => children,
 }));
@@ -53,11 +73,16 @@ vi.mock("@/shell/app-frame", () => ({
 }));
 
 import { MediaApp } from "../../src/apps/media/components/media-app";
+import { itemHref } from "../../src/apps/media/lib/links";
+import { address } from "./address";
 
 beforeEach(() => {
   mocks.session.fetch = vi.fn();
   mocks.load.mockReset().mockResolvedValue({ records: [], incomplete: false, skipped: [] });
   mocks.save.mockReset();
+  mocks.remove.mockReset();
+  mocks.undo.mockReset();
+  address.current = "/media";
   mocks.toastError.mockReset();
   mocks.toastSuccess.mockReset();
 });
@@ -69,9 +94,9 @@ it("describes a first-load failure without claiming that any items are already a
   mocks.load.mockRejectedValue(new Error("Offline"));
   render(<MediaApp />);
   expect(
-    await screen.findByText("We couldn't load your media. Check your connection and try again."),
+    await screen.findByText("Couldn't load your shelf. Check your connection and try again."),
   ).toBeTruthy();
-  expect(screen.queryByText(/Items already loaded remain available/)).toBeNull();
+  expect(screen.queryByText(/how it looked last time/)).toBeNull();
 });
 it("shows a quiet unreadable-items notice while keeping the readable library", async () => {
   mocks.load.mockResolvedValue({
@@ -88,22 +113,22 @@ it("shows a quiet unreadable-items notice while keeping the readable library", a
   });
   render(<MediaApp />);
   expect(
-    await screen.findByText("1 item couldn't be read. Other items are available."),
+    await screen.findByText("1 file in your media folder couldn't be read as an item."),
   ).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "The Copper Shore", level: 3 })).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "Your shelves", level: 2 })).toBeTruthy();
-  expect(screen.queryByText(/This is a partial library/)).toBeNull();
+  expect(screen.getAllByRole("link", { name: "The Copper Shore" })[0]).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Everything", level: 2 })).toBeTruthy();
+  expect(screen.queryByText(/Some of your library couldn't be read yet/)).toBeNull();
 });
 async function importCsv() {
-  fireEvent.click(screen.getByRole("button", { name: /Import CSV/ }));
+  act(() => address.push("/media?do=import"));
   const file = new File([], "diary.csv", { type: "text/csv" });
   Object.defineProperty(file, "arrayBuffer", {
     value: async () => new TextEncoder().encode("Name,Year\nA New Film,2025").buffer,
   });
-  fireEvent.change(screen.getByLabelText("CSV file (up to 4 MiB, 5,000 rows)"), {
+  fireEvent.change(screen.getByLabelText("CSV files"), {
     target: { files: [file] },
   });
-  await screen.findByText(/1 ready to import/);
+  await screen.findByText(/1 to add from/);
   fireEvent.click(screen.getByRole("button", { name: "Import 1 item" }));
 }
 it("explains why nothing was imported when the duplicate scan leaves a source unscanned", async () => {
@@ -113,7 +138,7 @@ it("explains why nothing was imported when the duplicate scan leaves a source un
     skipped: options?.complete ? [{ url: "https://pod.example/source/", reason: "network" }] : [],
   }));
   render(<MediaApp />);
-  await screen.findByRole("heading", { name: "Your shelves" });
+  await screen.findByText("What are you in the middle of?");
   await importCsv();
   await waitFor(() =>
     expect(mocks.toastError).toHaveBeenCalledWith(
@@ -158,7 +183,7 @@ it("refuses an import with the explanatory toast when an entry returns 429 durin
   });
   mocks.save.mockImplementation(repo.save);
   render(<MediaApp />);
-  await screen.findByRole("heading", { name: "A New Film", level: 3 });
+  await screen.findAllByRole("link", { name: "A New Film" });
   await importCsv();
   await waitFor(() =>
     expect(mocks.toastError).toHaveBeenCalledWith(
@@ -207,16 +232,14 @@ it("loads a connector WatchAction, non-RDF file and 403 item as a complete scan,
   mocks.save.mockImplementation(repo.save);
   render(<MediaApp />);
   expect(
-    await screen.findByText("2 items couldn't be read. Other items are available."),
+    await screen.findByText("2 files in your media folder couldn't be read as an item."),
   ).toBeTruthy();
-  expect(screen.queryByText(/This is a partial library/)).toBeNull();
+  expect(screen.queryByText(/Some of your library couldn't be read yet/)).toBeNull();
   await importCsv();
-  await waitFor(() =>
-    expect(mocks.toastSuccess).toHaveBeenCalledWith("Imported 1 · skipped 0 · failed 0"),
-  );
+  await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Added 1 item."));
   expect(mocks.save).toHaveBeenCalledOnce();
   expect(mocks.toastError).not.toHaveBeenCalled();
-  expect(screen.queryByText(/This is a partial library/)).toBeNull();
+  expect(screen.queryByText(/Some of your library couldn't be read yet/)).toBeNull();
 });
 it("leaves the first-load skeleton and shows the existing error copy when initialisation times out", async () => {
   const storage = createMemoryStorage({ root: mocks.session.storageUrl, protocol: "solid" });
@@ -249,9 +272,9 @@ it("leaves the first-load skeleton and shows the existing error copy when initia
     await waiting;
     controller.abort(new DOMException("Timed out", "TimeoutError"));
     expect(
-      await screen.findByText("We couldn't load your media. Check your connection and try again."),
+      await screen.findByText("Couldn't load your shelf. Check your connection and try again."),
     ).toBeTruthy();
-    expect(screen.queryByText(/Items already loaded remain available/)).toBeNull();
+    expect(screen.queryByText(/how it looked last time/)).toBeNull();
   } finally {
     timeout.mockRestore();
   }
@@ -264,24 +287,56 @@ it("keeps a stale review draft visible and retries it over the refreshed record"
   const original = await repo.save({ title: "Paper Moons", kind: "film", status: "want" });
   mocks.load.mockImplementation(repo.load);
   mocks.save.mockImplementation(repo.save);
+  address.current = itemHref(original);
   render(<MediaApp />);
-  fireEvent.click(await screen.findByRole("button", { name: "Edit & review Paper Moons" }));
-  const draft = screen.getByLabelText<HTMLTextAreaElement>("Your review");
+  const draft = await screen.findByLabelText<HTMLTextAreaElement>("Review and notes");
+  // The same field, changed on another device since this page was opened.
+  const other = await repo.save({ ...original.data, review: "Hm." }, original);
   fireEvent.change(draft, { target: { value: "Loved the ending" } });
-  await repo.save({ ...original.data, creator: "Another client added this" }, original);
-
-  fireEvent.click(screen.getByRole("button", { name: "Save item" }));
-  expect((await screen.findByRole("alert")).textContent).toContain("This item changed on your pod");
+  fireEvent.blur(draft);
+  expect((await screen.findByRole("alert")).textContent).toContain("changed somewhere else");
   expect(draft.value).toBe("Loved the ending");
-  fireEvent.click(screen.getByRole("button", { name: "Save item" }));
+  await repo.save({ ...other.data, creator: "Another client added this" }, other);
+  fireEvent.click(screen.getByRole("button", { name: "Keep mine" }));
 
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  const listing = await repo.load();
-  expect(listing.records).toHaveLength(1);
-  expect(listing.records[0]?.data).toMatchObject({
-    review: "Loved the ending",
-    creator: "Another client added this",
-  });
-  expect(mocks.save.mock.calls[0]?.[2].attempt).toBe(mocks.save.mock.calls[1]?.[2].attempt);
-  expect(screen.getByText(/Connector discovery is unavailable/)).toBeTruthy();
+  // A change to another field is no conflict: both are kept.
+  await waitFor(async () =>
+    expect((await repo.load()).records.map(({ data }) => data)).toMatchObject([
+      { review: "Loved the ending", creator: "Another client added this" },
+    ]),
+  );
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+it("deletes an item, goes back to the shelf and puts it back on undo", async () => {
+  vi.stubGlobal("Blob", NodeBlob);
+  const storage = createMemoryStorage({ root: mocks.session.storageUrl, protocol: "solid" });
+  const repo = mediaRepository(storage, undefined, async () => true);
+  const original = await repo.save({ title: "Paper Moons", kind: "film", status: "want" });
+  mocks.load.mockImplementation(repo.load);
+  mocks.save.mockImplementation(repo.save);
+  mocks.remove.mockImplementation(repo.remove);
+  address.current = "/media?kind=film";
+  render(<MediaApp />);
+  await screen.findAllByRole("link", { name: "Paper Moons" });
+  act(() => address.push(itemHref(original)));
+  fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  expect(address.current).toBe("/media?kind=film");
+  await waitFor(() => expect(mocks.undo).toHaveBeenCalledOnce());
+  expect((await repo.load()).records).toEqual([]);
+  const [[{ label, undo }]] = mocks.undo.mock.calls as [
+    [{ label: string; undo: () => Promise<void> }],
+  ];
+  expect(label).toBe("Deleted Paper Moons");
+  await act(undo);
+  expect((await repo.load()).records).toMatchObject([
+    { url: original.url, data: { title: "Paper Moons" } },
+  ]);
+  // The address of its page works again.
+  act(() => address.push(itemHref(original)));
+  expect(await screen.findByRole("heading", { level: 1, name: "Paper Moons" })).toBeTruthy();
+});
+it("says when an address names nothing on the shelf", async () => {
+  address.current = "/media/item?ref=https%3A%2F%2Fpod.example%2Fmedia%2Fgone";
+  render(<MediaApp />);
+  expect(await screen.findByText("This isn't on your shelf")).toBeTruthy();
 });

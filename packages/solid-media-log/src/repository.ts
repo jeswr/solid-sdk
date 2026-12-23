@@ -82,8 +82,9 @@ export class MediaPrivacyError extends Error {
 }
 type VerifyPrivate = (url: string, signal: AbortSignal) => Promise<boolean>;
 const MAX_MEDIA_BYTES = 2 * 1024 * 1024;
-/** Media documents read at once, across every source of a listing. */
-const READ_CONCURRENCY = 12;
+/** Media documents read at once, across every source of a listing. They are small, and a long shelf
+ * should not take a round trip for every dozen items. */
+const READ_CONCURRENCY = 32;
 /** Registered sources scanned at once, after the media container. */
 const SOURCE_CONCURRENCY = 4;
 
