@@ -152,6 +152,26 @@ describe("library creation (Solid)", () => {
       expect(register).toHaveBeenCalledTimes(1);
     });
 
+    it("is still registered by a later put when the first one was cancelled", async () => {
+      const h = await setup();
+      const cancel = new AbortController();
+      const next = await h.reopen({
+        classes: [...h.options.classes, Added],
+        typeIndex: {
+          register: h.options.typeIndex.register,
+          findAll: (classes, options) => {
+            if (options?.sources?.length === 1) cancel.abort();
+            return h.options.typeIndex.findAll(classes, options);
+          },
+        },
+      });
+      await next.put(putInput({ seed: 2, signal: cancel.signal })).catch(() => undefined);
+      expect(cancel.signal.aborted).toBe(true);
+      expect(await registered(h)).toEqual([]);
+      await next.put(putInput({ seed: 3 }));
+      expect(await registered(h)).toEqual([h.store.library]);
+    });
+
     it("is not registered for a library only the public index names", async () => {
       const h = await harness("solid");
       await h.storage.create(ROOT, null, { kind: "container", name: "media" });

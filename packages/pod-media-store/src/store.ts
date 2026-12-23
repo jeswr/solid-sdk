@@ -400,6 +400,8 @@ export async function openMediaStore<T, I>(
         await abortable(signal, typeIndex.register(cls, { container: lib }, { index: "private" }));
       }
     } catch {
+      // A cancelled put must not lose the registration for the store's later puts.
+      if (signal?.aborted) unregistered = added;
       throwIfAborted(signal);
     }
   }
