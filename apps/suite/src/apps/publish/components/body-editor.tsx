@@ -255,7 +255,17 @@ export function BodyEditor({
       latest.current.onChange(closeBody(changed.getJSON().content, opened)),
   });
   live.current = editor;
-  useImperativeHandle(ref, () => ({ focus: () => void editor?.commands.focus("start") }), [editor]);
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => {
+        // The command alone waits a frame, and the first letter typed would miss the text.
+        editor?.view.dom.focus();
+        editor?.commands.focus("start");
+      },
+    }),
+    [editor],
+  );
   return (
     <Tools value={{ siteUrl, cover, setCover: onCover }}>
       {editor && (

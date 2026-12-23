@@ -51,6 +51,8 @@ export function SiteThumbnail({ width = 1000, ...content }: PreviewContent & { w
     <div className="pub-thumb" ref={frame} aria-hidden="true" inert>
       {scale > 0 && (
         <iframe
+          // A changed srcdoc on the same frame would add a step to the Back button.
+          key={html}
           title="Small preview"
           sandbox=""
           srcDoc={html}
@@ -145,6 +147,7 @@ function PreviewScreen({
       <div className="pub-preview-stage" data-narrow={narrow || undefined}>
         {/* Never allow-scripts: beside allow-same-origin it would undo the sandbox. */}
         <iframe
+          key={html}
           ref={frame}
           title="Your site as readers will see it"
           sandbox="allow-same-origin"

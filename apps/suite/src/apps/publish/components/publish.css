@@ -711,6 +711,14 @@
   padding-inline-end: 1.5rem;
   overflow-wrap: anywhere;
 }
+.pub-more-details {
+  justify-self: start;
+  align-self: flex-start;
+  height: auto;
+  padding: 0;
+  white-space: normal;
+  text-align: left;
+}
 .pub-public-list {
   list-style: disc;
   padding-left: 1.3rem;

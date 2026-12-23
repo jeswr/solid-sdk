@@ -208,7 +208,8 @@ it("keeps words on this device while offline, brings them back, and then saves t
   net.online = false;
   await write("Written on a train");
   await flush();
-  expect(state()).toBe("Offline. Kept on this device.");
+  expect(state()).toBe("Offline");
+  expect(host.textContent).toContain("Your writing is kept on this device until you reconnect.");
   await close();
   expect(await storedPage()).toBeUndefined();
   net.online = true;

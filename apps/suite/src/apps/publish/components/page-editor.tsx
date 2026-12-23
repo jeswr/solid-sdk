@@ -292,16 +292,14 @@ export function PageEditor({
 
   const status = conflict
     ? "Not saved"
-    : !online
-      ? onDevice
-        ? "Offline. Kept on this device."
-        : "Offline. Keep this tab open."
-      : {
-          saved: exists || state !== "saved" ? "Saved" : "",
+    : online
+      ? {
+          saved: exists ? "Saved" : "",
           unsaved: "Saving soon…",
           saving: "Saving…",
-          failed: onDevice ? "Not saved. Kept on this device." : "Not saved. Keep this tab open.",
-        }[state];
+          failed: "Not saved",
+        }[state]
+      : "Offline";
   const pictures = ownPictures(`${draft.body}\n${draft.image}`, site.url).length;
   const undescribed = undescribedPictures(draft.body);
   return (
@@ -322,14 +320,13 @@ export function PageEditor({
           <span className="pub-status" data-state={published ? "published" : "draft"}>
             {published ? (upToDate ? "Published" : "Unpublished changes") : "Draft"}
           </span>
-          <span className="pub-save-state" role="status" data-state={online ? state : "failed"}>
+          <span
+            className="pub-save-state"
+            role="status"
+            data-state={online && !conflict ? state : "failed"}
+          >
             {status}
           </span>
-          {state === "failed" && online && !conflict && (
-            <Button size="sm" variant="ghost" onClick={() => void autosave.current?.flush()}>
-              Try again
-            </Button>
-          )}
         </div>
       }
       actions={
@@ -439,6 +436,23 @@ export function PageEditor({
             </div>
           </div>
         )}
+        {!conflict && (!online || state === "failed") && (
+          <div className="pub-conflict" role="status">
+            <p>
+              {online ? "Your last changes couldn't be saved. " : "You're offline. "}
+              {onDevice
+                ? online
+                  ? "They are kept on this device."
+                  : "Your writing is kept on this device until you reconnect."
+                : "This device can't keep a copy, so leave this tab open."}
+            </p>
+            {online && (
+              <Button size="sm" variant="outline" onClick={() => void autosave.current?.flush()}>
+                Try again
+              </Button>
+            )}
+          </div>
+        )}
         <BodyEditor
           key={opened.version}
           ref={body}
@@ -534,6 +548,19 @@ export function PageEditor({
                     : `${undescribed} pictures have no description, so people who can't see them won't know what they show.`}
                 </p>
               )}
+              <Button
+                variant="link"
+                className="pub-more-details"
+                disabled={publishing === "working"}
+                onClick={() => {
+                  setPublishing(undefined);
+                  setDetails(true);
+                }}
+              >
+                {page.kind === "post"
+                  ? "Add a cover, summary, tags or another date"
+                  : "Add a cover or summary, or change the address"}
+              </Button>
               <div className="pub-actions pub-actions-end">
                 <Button
                   variant="outline"

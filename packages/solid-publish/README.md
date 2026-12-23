@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # @jeswr/solid-publish
 
@@ -37,8 +38,17 @@ scripts, styles, forms, embeds, event handlers and scheme-relative links. Extern
 get `rel="noopener noreferrer"`. All template text and XML fields are escaped;
 XML also removes illegal XML 1.0 code points. An inline stylesheet, semantic landmarks,
 skip link, language, canonical/description/Open Graph metadata and script-src 'none'
-CSP make each HTML file self-contained. Images permit HTTPS only; HTTP image sources
-are stripped and blocked by CSP. Markdown H1s become H2s below the page title.
+CSP make each HTML file self-contained. Images permit HTTPS, or the site's own origin; other
+sources are stripped, and `img-src` names only the exact origins of the pictures that page
+shows. Markdown H1s become H2s below the page title.
+
+A picture's Markdown title becomes a visible caption (`<figure>`), task lists become ☐ and ☑,
+and a page without a summary uses its opening words (`excerpt`). Posts carry their date, tags,
+cover picture and links to the older and newer post. The front page lists posts newest first
+and, once two tags are in use, groups them by topic. The feed is RSS 2.0 with full content.
+`INITIAL_COLOURS` colours the favicon, an SVG of the site's initial. The three themes (`themes.ts`)
+share one base stylesheet, use fonts already on the reader's device, and follow the reader's
+light or dark setting.
 
 `openPublishRepository(fetch, storageRoot, owner, options?)` discovers a storage through
 the SDK. A caller that already knows the account protocol may supply `{protocol: "solid"}`;
@@ -77,7 +87,42 @@ Missing members are skipped; missing/weak document ETags go into `invalid`.
 Authentication failures ask the user to reconnect; container and transient transport
 failures still surface.
 
-Public output is `public/sites/<site>/index.html`, `<slug>/index.html` and `feed.xml`.
+### Pictures
+
+`addPicture(site, blob)` keeps a PNG, JPEG, GIF or WebP picture (never SVG, which can run
+scripts) owner-only at `publish/<site>/images/<uuid>.<ext>` and returns its address for the
+page's Markdown or `image`. Publishing copies the pictures a page uses beside its HTML,
+`public/sites/<site>/<slug>/<uuid>.<ext>`, and points the HTML at the copies: the originals
+stay private, so a draft's pictures are never public. Updating removes copies no longer used,
+and unpublishing removes them all. A missing picture is left out with a warning.
+
+### Edits to a published page
+
+`saveChanges(site, page, data)` keeps edits to a published page privately at
+`publish/<site>/changes/<id>.ttl`, as a draft of the same page model. `listPages` returns them
+as `page.changes`; readers see nothing until `publish`. `discardChanges` drops them. Changes
+older than their page were already published and are ignored. `unpublish` carries the newest
+writing on as the draft.
+
+### Deleting
+
+`deletePage` takes a page off the public site before deleting its source, and `deleteSite`
+removes the public site, then every source, picture and change. Both can be repeated after an
+interruption.
+
+### Keeping the public copy current
+
+Each front page carries `<meta name="publish-version">`, a fingerprint of the settings, the
+published pages and `RENDER_VERSION`. It is written last, so it is only ever right when
+everything before it is in place. `isCurrent(site, listing)` compares it with what is stored.
+The app calls `refreshPublic` when it differs, which finishes an update that a closed tab cut
+short and brings older sites up to date after a change to the published HTML. A rebuild skips
+files that already match. Raise `RENDER_VERSION` whenever the published HTML changes.
+
+### Publishing
+
+Public output is `public/sites/<site>/index.html`, `<slug>/index.html` (with that page's
+pictures) and `feed.xml`.
 Publishing requires first-time confirmation, saves the owner-only RDF source, rebuilds
 published pages/navigation/index/feed, then grants public **Read only** on that site's
 container and its members via pod-access. It never grants public access to ancestors or
@@ -86,8 +131,7 @@ and refuses a `published` status with a `PublicationError`; only `publish` makes
 is, or would become, published (a `PublicationError` telling the caller to use `publish`
 or `unpublish`), judged against the stored page rather than the caller's copy, so
 `refreshPublic` can only ever re-render what an explicit `publish` call published. The one
-exception is a position-only change, which the app's re-order uses. Editing a published
-page in the app stays in a local editor draft until Update, which calls `publish`. Unpublishing removes its HTML and
+exception is a position-only change, which the app's re-order uses. Unpublishing removes a page's HTML and pictures and
 refreshes all remaining public navigation and RSS; removing the last published page
 also removes the index/feed, empty slug folders and the site's public grant, and clears
 the public URL. Rebuild/repair removes stale validated slug folders strictly within the
@@ -95,7 +139,7 @@ site's own public container, so interrupted renames and unpublishes can be repai
 While any page source is in `listPages(site).invalid`, a rebuild deletes no slug folders
 (that page may still be live) and warns with the unreadable URLs. Unpublishing requires
 a complete listing, so repair the unreadable sources first.
-It deletes only its `index.html` in a stale slug folder. If extra files prevent deleting
+It deletes only its `index.html` and copied pictures in a stale slug folder. If extra files prevent deleting
 the folder, it leaves them, installs owner-only folder permissions and warns with the
 folder URL. Rebuilds continue. Reusing that slug while retained files remain is refused
 with `RetainedFilesError` (a `PublicationError` carrying the `directory`): `publish`
