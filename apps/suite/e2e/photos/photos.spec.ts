@@ -186,12 +186,12 @@ async function capture(page: Page, info: TestInfo, screen: string) {
 }
 async function navigate(page: Page, name: string) {
   if ((page.viewportSize()?.width ?? 1280) < 1024) {
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
     await page
-      .getByRole("dialog", { name: "Navigation", exact: true })
+      .getByRole("dialog", { name: "Photos navigation", exact: true })
       .getByRole("link", { name: new RegExp(`^${name}`) })
       .click();
-    await expect(page.getByRole("dialog", { name: "Navigation", exact: true })).toBeHidden();
+    await expect(page.getByRole("dialog", { name: "Photos navigation", exact: true })).toBeHidden();
   } else
     await page
       .getByRole("navigation", { name: "Photos", exact: true })
@@ -405,6 +405,9 @@ test("search, selection, direct lightbox reload and album deletion keep original
   await page.goto("/photos");
   await holds(page, 30);
   const search = page.getByRole("searchbox", { name: "Search in Photos", exact: true });
+  const opener = page.getByRole("button", { name: "Search in Photos", exact: true });
+  // Search is behind a button on phones.
+  if (await opener.isVisible()) await opener.click();
   const longName = "W".repeat(100);
   await search.fill(longName);
   await search.press("Enter");
@@ -412,6 +415,7 @@ test("search, selection, direct lightbox reload and album deletion keep original
     page.getByRole("heading", { level: 1, name: `“${longName}”`, exact: true }),
   ).toBeVisible();
   await capture(page, info, "search-long-term");
+  if (await opener.isVisible()) await opener.click();
   await search.fill("Ghent trip");
   await search.press("Enter");
   await holds(page, 8);
@@ -577,10 +581,15 @@ test("imports a Google Takeout folder with sidecar dates and album folders", asy
       exact: true,
     }),
   ).toBeChecked();
+  // Desktop Chrome confirms a folder in a dialog that a window under 400px wide has no room for,
+  // on any page, and then takes it as cancelled. Only the choice itself needs the width.
+  const size = page.viewportSize() ?? { width: 1280, height: 900 };
+  await page.setViewportSize({ ...size, width: Math.max(size.width, 480) });
   await page
     .locator(".pho-takeout-pick")
     .getByLabel("Choose folder", { exact: true })
     .setInputFiles(root);
+  await page.setViewportSize(size);
   const panel = page.locator(".pho-takeout-panel");
   await expect(panel.getByRole("heading", { name: "Ready to import" })).toBeFocused();
   for (const [label, value] of [
