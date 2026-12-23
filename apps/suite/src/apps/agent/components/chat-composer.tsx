@@ -97,7 +97,12 @@ export function Composer({
       {about && (
         <p className="agent-composer-about">
           <span>Changing: {about}</span>
-          <IconButton size="icon-sm" label="Stop changing this request" onClick={clearAbout}>
+          <IconButton
+            size="icon-sm"
+            variant="ghost"
+            label="Stop changing this request"
+            onClick={clearAbout}
+          >
             <X size={14} aria-hidden="true" />
           </IconButton>
         </p>
