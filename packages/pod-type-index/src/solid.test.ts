@@ -507,7 +507,7 @@ describe("Solid discovery and bootstrap adversarial cases", () => {
     });
 
     it("creates no preferences there either, beside an index that already exists", async () => {
-      const { index, storage, create } = await listed(OWNER, { settings: null });
+      const { index, storage, create } = await listed(Owner, { settings: null });
       const existing = `${ROOT}settings/privateTypeIndex.ttl`;
       await put(storage, existing, `<> a solid:TypeIndex. ${reg()}`);
       create.mockClear();
