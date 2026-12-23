@@ -1,0 +1,23 @@
+@prefix schema: <https://schema.org/>.
+@prefix prov: <http://www.w3.org/ns/prov#>.
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+
+<https://pod.example/creative/assets/sunset#it> a schema:AudioObject;
+    prov:wasGeneratedBy <https://pod.example/creative/assets/sunset#run>;
+    schema:contentUrl <https://pod.example/creative/files/fox.mp3>;
+    schema:duration "PT92.4S"^^xsd:duration;
+    schema:encodingFormat "audio/mpeg";
+    schema:keywords "music";
+    schema:name "Fox theme";
+    schema:thumbnail <https://pod.example/creative/assets/sunset#thumbnail>.
+<https://pod.example/creative/assets/sunset#run> a prov:Activity;
+    prov:used <https://pod.example/creative/assets/sunset#prompt>;
+    prov:wasAssociatedWith <https://pod.example/creative/assets/sunset#model>.
+<https://pod.example/creative/assets/sunset#thumbnail> a schema:ImageObject;
+    schema:contentUrl <https://pod.example/creative/files/fox-cover.webp>;
+    schema:encodingFormat "image/webp".
+<https://pod.example/creative/assets/sunset#prompt> a schema:CreativeWork, prov:Entity;
+    schema:text "a gentle folk tune".
+<https://pod.example/creative/assets/sunset#model> a schema:SoftwareApplication, prov:SoftwareAgent;
+    schema:identifier "music-gen-1".
