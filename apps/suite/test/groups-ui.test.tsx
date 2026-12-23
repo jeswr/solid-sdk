@@ -571,7 +571,7 @@ it("refreshes group grants after a failed sharing write and reports the partial 
 });
 
 it("removes group access data-first and keeps listing a group any target still holds", async () => {
-  setup();
+  const { retract } = setup();
   const tracker = `${root}tracker.ttl`;
   const folder = `${root}tasks/`;
   const family = `${root}groups/family.ttl#this`;
@@ -631,6 +631,8 @@ it("removes group access data-first and keeps listing a group any target still h
   await waitFor(() =>
     expect(order).toEqual([...failed, `removing ${family}`, folder, tracker, "settled"]),
   );
+  // The host follows removals, so it also takes back what the item contains.
+  expect(retract).not.toHaveBeenCalled();
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "Remove group access" })).toBeNull(),
   );

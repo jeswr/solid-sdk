@@ -159,7 +159,8 @@ export async function openOriginConsent(
   await expect(consent.locator('#webid')).not.toBeEmpty();
   if (profile) {
     await consent.getByLabel('Change account').selectOption({
-      label: `${profile.label} (${profile.webId})`,
+      // Both accounts have a name and site of their own, so neither shows its full address.
+      label: `${profile.label} (${new URL(profile.webId).host})`,
     });
     // Selecting a different account resolves its own targets asynchronously. Wait for
     // both account and targets so approval cannot race the previous profile's view.

@@ -183,6 +183,8 @@ export function GroupSharing({
         if (result.failed.length) throw result.failed[0]?.error;
       }
       onGone?.();
+      // An app that follows removals takes back what these contain itself, however much there is.
+      if (onRemoval) return;
       // What the group could open only because it was in one of these (a shared album's photos).
       let left = 0;
       for (const target of new Set([url, ...targets]))
