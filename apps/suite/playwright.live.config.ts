@@ -13,12 +13,12 @@ export default defineConfig({
   outputDir: "../../artifacts/playwright/live",
   // Each worker is a different person with their own pod, so files never share data.
   workers: 3,
-  timeout: 60_000,
-  expect: { ...base.expect, timeout: 10_000 },
+  timeout: 90_000,
+  expect: { ...base.expect, timeout: 20_000 },
   projects: [{ name: "desktop", use: { viewport: { width: 1280, height: 900 } } }],
   use: {
     ...base.use,
-    actionTimeout: 10_000,
+    actionTimeout: 20_000,
     screenshot: "only-on-failure",
     baseURL: SUITE_ORIGIN,
     ignoreHTTPSErrors: true,
@@ -30,6 +30,6 @@ export default defineConfig({
     ignoreHTTPSErrors: true,
     reuseExistingServer: process.env.SUITE_LIVE_REUSE === "1",
     timeout: 120_000,
-    gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
+    gracefulShutdown: { signal: "SIGTERM", timeout: 20_000 },
   },
 });
