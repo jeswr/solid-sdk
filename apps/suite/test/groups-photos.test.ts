@@ -7,8 +7,12 @@ import { GroupDirectory } from "@jeswr/suite-groups";
 import { toast } from "@jeswr/suite-ui";
 import { expect, it, vi } from "vitest";
 import { scenes } from "../src/apps/photos/demo/images";
-import { photoResources, shareAddedPhotos } from "../src/apps/photos/lib/data/album-groups";
-import { changeMembers, createAlbumWriter } from "../src/apps/photos/lib/data/albums";
+import {
+  photoResources,
+  shareAddedPhotos,
+  unshareRemovedPhotos,
+} from "../src/apps/photos/lib/data/album-groups";
+import { changeMembers, createAlbum, createAlbumWriter } from "../src/apps/photos/lib/data/albums";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
 import { uploadFiles } from "../src/apps/photos/lib/data/upload";
 import { PhotosProvider, usePhotos } from "../src/apps/photos/state/photos-context";
@@ -324,4 +328,131 @@ it("counts only the item's own original and thumbnail; one bad entry never block
     ]);
   for (const url of [secret.split("#")[0] as string, ...secretFiles])
     expect(await groupGrant(pod.fetch, url)).toEqual([]);
+});
+
+/** A Family group with a shared album, a second album, one photo, and the mounted Photos state. */
+async function sharedAlbums() {
+  const env = await setup();
+  const { pod, session, directory, io, upload } = env;
+  const group = await directory.create("Family Photos", [bob]);
+  const first = (await createAlbum(io, "Trips", NOW)).url;
+  const second = (await createAlbum(io, "Garden", NOW)).url;
+  await directory.share(group.id, first, "viewer");
+  const ref = await upload();
+  const item = ref.split("#")[0] as string;
+  const files = [
+    item,
+    `${io.root}originals/family-photo-1.png`,
+    `${io.root}thumbs/family-photo-1.webp`,
+  ];
+  let photos!: ReturnType<typeof usePhotos>;
+  function Probe() {
+    photos = usePhotos();
+    return null;
+  }
+  await mount(h(PhotosProvider, { session, children: h(Probe) }));
+  await act(async () => {
+    await photos.refresh();
+  });
+  const edit = (album: string, add: boolean) =>
+    act(async () => {
+      expect(await photos.editAlbum(album, (value) => changeMembers(value, [ref], add))).toBe(true);
+    });
+  const open = async () =>
+    (await Promise.all(files.map((url) => groupGrant(pod.fetch, url)))).map(
+      (grants) => grants.length,
+    );
+  const said = () =>
+    [vi.mocked(toast), messages.warning].flatMap((fn) => fn.mock.calls.map(([text]) => text));
+  return { ...env, group, first, second, ref, item, edit, open, said, photos: () => photos };
+}
+
+it("says who can open a photo added to a shared album, and stops that when it leaves", async () => {
+  // Removing a photo from the album used to leave the group able to open it.
+  const { first, edit, open, said } = await sharedAlbums();
+  await edit(first, true);
+  expect(said()).toEqual(["Family Photos can now open this photo."]);
+  expect(await open()).toEqual([1, 1, 1]);
+  await edit(first, false);
+  expect(await open()).toEqual([0, 0, 0]);
+  expect(said()).toHaveLength(1);
+  expect(messages.error).not.toHaveBeenCalled();
+});
+
+it("keeps a photo open to the group while another album shared with it holds the photo", async () => {
+  const { directory, group, first, second, edit, open, said } = await sharedAlbums();
+  await directory.share(group.id, second, "viewer");
+  await edit(first, true);
+  await edit(second, true);
+  await edit(first, false);
+  expect(await open()).toEqual([1, 1, 1]);
+  expect(said().at(-1)).toBe(
+    "Family Photos can still open this photo through another shared album.",
+  );
+  await edit(second, false);
+  expect(await open()).toEqual([0, 0, 0]);
+});
+
+it("deleting a shared album stops its group opening the photos", async () => {
+  const { first, edit, open, photos } = await sharedAlbums();
+  await edit(first, true);
+  const album = photos().albums.find(({ url }) => url === first);
+  if (!album) throw new Error("No album");
+  await act(async () => {
+    expect(await photos().removeAlbum(album)).toBe(true);
+  });
+  expect(await open()).toEqual([0, 0, 0]);
+});
+
+it("leaves access given to the photo directly, says so and offers to remove it", async () => {
+  const { directory, group, first, item, edit, open, said } = await sharedAlbums();
+  await directory.share(group.id, item, "viewer");
+  await edit(first, true);
+  await edit(first, false);
+  // The document was the owner's own choice; its files only followed the album.
+  expect(await open()).toEqual([1, 0, 0]);
+  expect(said().at(-1)).toBe(
+    "Family Photos can still open this photo: access was given to it directly.",
+  );
+  const { action } = messages.warning.mock.calls.at(-1)?.[1] ?? {};
+  await act(async () => {
+    action.onClick();
+    await vi.waitFor(() => expect(messages.success).toHaveBeenCalledWith("Access removed"));
+  });
+  expect(await open()).toEqual([0, 0, 0]);
+});
+
+it("warns when the group's access to a removed photo can't be confirmed, and retries", async () => {
+  const { first, edit, open, said } = await sharedAlbums();
+  await edit(first, true);
+  const retract = vi.spyOn(GroupDirectory.prototype, "retract").mockRejectedValueOnce(new Error());
+  await edit(first, false);
+  expect(said().at(-1)).toBe("Groups sharing this album may still be able to open this photo.");
+  const { action } = messages.warning.mock.calls.at(-1)?.[1] ?? {};
+  await act(async () => {
+    action.onClick();
+    await vi.waitFor(async () => expect(await open()).toEqual([0, 0, 0]));
+  });
+  retract.mockRestore();
+});
+
+it("reports access it could not check when many photos leave an album", async () => {
+  const root = "https://pod.example/photos/";
+  const refs = Array.from({ length: 102 }, (_, n) => `${root}items/p${n}.ttl#it`);
+  const nothing = { removed: [], kept: [], failed: [] };
+  const holders = vi.fn(async () => [] as string[]);
+  const left = await unshareRemovedPhotos(
+    { retract: async () => nothing, holders },
+    { root },
+    `${root}albums/a.ttl`,
+    [...refs, "https://elsewhere.example/x.jpg"],
+    ["https://pod.example/groups/g.ttl#this"],
+    [],
+  );
+  expect(holders).toHaveBeenCalledTimes(100);
+  expect(left).toEqual({
+    elsewhere: [],
+    direct: [],
+    unconfirmed: ["https://pod.example/groups/g.ttl#this"],
+  });
 });

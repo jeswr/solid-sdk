@@ -16,7 +16,11 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { groupDirectory } from "../../../shell/groups/client";
 import { ensureSample } from "../demo/sample";
 import { browserEncoder, LocationStripError } from "../lib/browser/encoder";
-import { shareAddedPhotos } from "../lib/data/album-groups";
+import {
+  removePhotoAccess,
+  shareAddedPhotos,
+  unshareRemovedPhotos,
+} from "../lib/data/album-groups";
 import {
   changeMembers,
   createAlbum,
@@ -61,6 +65,15 @@ interface Snapshot {
   favourites: string[];
   warnings: number;
   albumFailures: Failure[];
+}
+const photoCount = (count: number) => (count === 1 ? "this photo" : `these ${count} photos`);
+async function groupNames(
+  directory: Awaited<ReturnType<typeof groupDirectory>>,
+  ids: readonly string[],
+): Promise<string> {
+  const groups = await directory.list();
+  const names = ids.map((id) => groups.find((group) => group.id === id)?.name ?? "A group");
+  return new Intl.ListFormat("en").format([...new Set(names)]);
 }
 type Patch = (state: Snapshot) => Snapshot;
 const empty: Snapshot = {
@@ -224,11 +237,86 @@ function usePhotosState(session: PodSession) {
         return; // Group sharing is WAC-only; elsewhere no group can hold the album.
       }
       try {
-        await shareAddedPhotos(directory, io, album, refs);
+        const granted = await shareAddedPhotos(directory, io, album, refs);
+        if (granted.length)
+          toast(`${await groupNames(directory, granted)} can now open ${photoCount(refs.length)}.`);
       } catch {
         toast.warning(
           "Photos added. Groups sharing this album may not see them yet; add them again to retry.",
         );
+      }
+    },
+    [session, io],
+  );
+  /** The groups that can see an album, read before it changes; undefined when unknown. */
+  const albumGroups = useCallback(
+    async (album: string): Promise<string[] | undefined> => {
+      try {
+        return await (await groupDirectory(session)).holders(album);
+      } catch {
+        return undefined;
+      }
+    },
+    [session],
+  );
+  /** Groups the album is shared with lose the access it gave them to photos that left it. */
+  const unshareFromAlbumGroups = useCallback(
+    async (album: string, refs: string[], groups: string[] | undefined): Promise<void> => {
+      let directory: Awaited<ReturnType<typeof groupDirectory>>;
+      try {
+        directory = await groupDirectory(session);
+      } catch {
+        return; // Group sharing is WAC-only; elsewhere no group can hold the album.
+      }
+      const photos = refs.length === 1 ? "this photo" : "some of these photos";
+      const retry = {
+        label: "Try again",
+        onClick: () => void unshareFromAlbumGroups(album, refs, groups),
+      };
+      const stays = { duration: Number.POSITIVE_INFINITY };
+      try {
+        const left = await unshareRemovedPhotos(
+          directory,
+          io,
+          album,
+          refs,
+          groups ?? [],
+          baseline.current.albums,
+        );
+        if (left.elsewhere.length)
+          toast(
+            `${await groupNames(directory, left.elsewhere)} can still open ${photos} through another shared album.`,
+          );
+        if (left.direct.length)
+          toast.warning(
+            `${await groupNames(
+              directory,
+              left.direct.map(({ group }) => group),
+            )} can still open ${photos}: access was given to ${refs.length === 1 ? "it" : "them"} directly.`,
+            {
+              ...stays,
+              action: {
+                label: "Remove access",
+                onClick: () =>
+                  void removePhotoAccess(io, session, left.direct).then(
+                    () => toast.success("Access removed"),
+                    () => toast.error("Couldn't remove access. Check Permissions."),
+                  ),
+              },
+            },
+          );
+        if (left.unconfirmed.length || !groups)
+          toast.warning(`Groups sharing this album may still be able to open ${photos}.`, {
+            ...stays,
+            action: retry,
+          });
+      } catch {
+        // The album is known to be shared with no group: nothing to take back.
+        if (groups && !groups.length) return;
+        toast.warning(`Groups sharing this album may still be able to open ${photos}.`, {
+          ...stays,
+          action: retry,
+        });
       }
     },
     [session, io],
@@ -243,12 +331,15 @@ function usePhotosState(session: PodSession) {
         // Only refs THIS edit's transform added: members someone else (e.g. a group Editor)
         // wrote to the album in the meantime must never be extended to the album's groups.
         let added: string[] = [];
+        let removed: string[] = [];
         const saved = await writeAlbum.edit(url, (fresh) => {
           const changed = transform(fresh);
           added = changed.members.filter((member) => !fresh.members.includes(member));
+          removed = fresh.members.filter((member) => !changed.members.includes(member));
           return changed;
         });
         if (added.length) await shareWithAlbumGroups(url, added);
+        if (removed.length) await unshareFromAlbumGroups(url, removed, await albumGroups(url));
         announce(message);
         return (state) => ({
           ...state,
@@ -256,7 +347,7 @@ function usePhotosState(session: PodSession) {
         });
       });
     },
-    [writeAlbum, run, shareWithAlbumGroups],
+    [writeAlbum, run, shareWithAlbumGroups, unshareFromAlbumGroups, albumGroups],
   );
   const newAlbum = useCallback(
     (name: string, refs: string[] = []) => {
@@ -287,11 +378,14 @@ function usePhotosState(session: PodSession) {
         albums: s.albums.filter((value) => value.url !== album.url),
       });
       return run(patch, async () => {
+        const groups = await albumGroups(album.url);
         await writeAlbum.remove(album);
+        if (album.members.length)
+          await unshareFromAlbumGroups(album.url, [...album.members], groups);
         return patch;
       });
     },
-    [writeAlbum, run],
+    [writeAlbum, run, unshareFromAlbumGroups, albumGroups],
   );
   const favourite = useCallback(
     (refs: string[], enabled: boolean) => {
