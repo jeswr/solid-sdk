@@ -1,5 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
-const holders = new Map<object, () => boolean>();
+interface Holder {
+  unsaved(): boolean;
+  within: string | undefined;
+}
+const holders = new Map<object, Holder>();
 
 export const LEAVE_QUESTION = "Leave without saving your changes?";
 
@@ -17,6 +21,12 @@ const EXPECT_MS = 1_000;
 
 const historyEntries = () => (window as { navigation?: HistoryEntries }).navigation;
 const pageOf = (url: string | null) => url?.split("#")[0];
+const isWithin = (path: string, app: string) => path === app || path.startsWith(`${app}/`);
+/** Whether a move to `path` would lose something. */
+const wouldLose = (path: string) =>
+  [...holders.values()].some(
+    ({ unsaved, within }) => !(within && isWithin(path, within)) && unsaved(),
+  );
 
 /** The entry that the last move left, noted while something could be lost. */
 let left: HistoryEntry | undefined;
@@ -68,7 +78,7 @@ function back(event: Event) {
     if (stayOn && entries && entries.currentEntry?.key !== stayOn.key) returnTo(stayOn, entries);
     return;
   }
-  if (agreed.take() || !leavingNeedsWarning()) return;
+  if (agreed.take() || !wouldLose(window.location.pathname)) return;
   const entries = historyEntries();
   const to = entries?.currentEntry;
   // A link to a heading is the same page: nothing is lost.
@@ -102,8 +112,14 @@ export function watchHistory(): void {
 /**
  * Ask before the page closes, before Back or Forward leaves it, and make the shell's links ask
  * too. Returns the release.
+ *
+ * `within` is the path of an app that keeps the work going while its own pages change, such as
+ * "/photos": Back and Forward between those pages lose nothing, so they don't ask.
  */
-export function warnBeforeLeaving(unsaved: () => boolean = () => true): () => void {
+export function warnBeforeLeaving(
+  unsaved: () => boolean = () => true,
+  { within }: { within?: string } = {},
+): () => void {
   const warn = (event: BeforeUnloadEvent) => {
     if (!unsaved()) return;
     event.preventDefault();
@@ -114,7 +130,7 @@ export function warnBeforeLeaving(unsaved: () => boolean = () => true): () => vo
     held = pageOf(window.location.href);
     historyEntries()?.addEventListener("currententrychange", moved);
   }
-  holders.set(warn, unsaved);
+  holders.set(warn, { unsaved, within });
   window.addEventListener("beforeunload", warn);
   return () => {
     holders.delete(warn);
@@ -125,7 +141,7 @@ export function warnBeforeLeaving(unsaved: () => boolean = () => true): () => vo
   };
 }
 
-export const leavingNeedsWarning = () => [...holders.values()].some((unsaved) => unsaved());
+export const leavingNeedsWarning = () => [...holders.values()].some(({ unsaved }) => unsaved());
 
 let ask: ((go: () => void) => void) | undefined;
 
@@ -147,6 +163,12 @@ export function leaveBy(go: () => void, load: () => void): void {
 /** Back, for the phone's own button. An answer to the app's question is not asked for again. */
 export function leaveByBack(): void {
   const go = () => window.history.back();
+  // Where Back leads is known only once it has moved. Work that goes on within its own app may
+  // not be lost by it, so `back` decides then.
+  if (![...holders.values()].some(({ unsaved, within }) => !within && unsaved())) {
+    go();
+    return;
+  }
   leaveBy(() => {
     agreed.start();
     go();

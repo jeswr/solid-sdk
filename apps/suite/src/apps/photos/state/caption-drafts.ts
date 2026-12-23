@@ -21,8 +21,9 @@ export function subscribeCaptions(listener: () => void) {
 function set(key: string, draft: CaptionDraft | undefined) {
   if (draft) drafts.set(key, draft);
   else drafts.delete(key);
-  if (drafts.size) release ??= warnBeforeLeaving(() => drafts.size > 0);
-  else {
+  if (drafts.size) {
+    release ??= warnBeforeLeaving(() => drafts.size > 0, { within: "/photos" });
+  } else {
     release?.();
     release = undefined;
   }

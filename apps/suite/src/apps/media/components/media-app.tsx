@@ -232,7 +232,7 @@ function Tracker({ session }: { session: PodSession }) {
           action: { label: "Retry", onClick: () => router.push(itemHref({ id, url })) },
         }),
     });
-    const release = warnBeforeLeaving(drafts.hasUnsaved);
+    const release = warnBeforeLeaving(drafts.hasUnsaved, { within: "/media" });
     return () => {
       release();
       close();

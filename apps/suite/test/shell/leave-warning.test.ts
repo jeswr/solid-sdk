@@ -13,8 +13,8 @@ import {
 const router = vi.fn();
 const confirm = vi.fn<(message?: string) => boolean>();
 let releases: (() => void)[] = [];
-const guard = (unsaved?: () => boolean) => {
-  const release = warnBeforeLeaving(unsaved);
+const guard = (unsaved?: () => boolean, options?: { within?: string }) => {
+  const release = warnBeforeLeaving(unsaved, options);
   releases.push(release);
   return release;
 };
@@ -234,5 +234,32 @@ it("without the phone's question, its Back still asks through the browser", asyn
   confirm.mockReturnValue(true);
   leaveByBack();
   await vi.waitFor(() => expect(router).toHaveBeenCalledOnce());
+  expect(confirm).toHaveBeenCalledOnce();
+});
+
+it("work that goes on within its app asks only when Back leaves that app", async () => {
+  history.replaceState({ page: "photos" }, "", "/photos");
+  history.pushState({ page: "album" }, "", "/photos/a/1");
+  history.pushState({ page: "photo" }, "", "/photos/p/1");
+  guard(undefined, { within: "/photos" });
+  confirm.mockReturnValue(false);
+  await move(-1);
+  expect(location.pathname).toBe("/photos/a/1");
+  leaveByBack();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(location.pathname).toBe("/photos");
+  expect(confirm).not.toHaveBeenCalled();
+  expect(router).toHaveBeenCalledTimes(2);
+  await move(-1);
+  await vi.waitFor(() => expect(location.pathname).toBe("/photos"));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(router).toHaveBeenCalledTimes(2);
+});
+
+it("a page whose name only starts like the app's is outside it", async () => {
+  await move(-1);
+  confirm.mockReturnValue(true);
+  guard(undefined, { within: "/li" });
+  await move(-1);
   expect(confirm).toHaveBeenCalledOnce();
 });
