@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex
 import Image from "@tiptap/extension-image";
 import type { DOMOutputSpec } from "@tiptap/pm/model";
+import { NodeSelection } from "@tiptap/pm/state";
 import { normaliseImageDestination } from "../lib/editor/destination";
 import {
   captionFromHtml,
@@ -11,6 +12,7 @@ import {
   imageCaption,
 } from "../lib/editor/image-figure";
 import { readPodImage } from "../lib/editor/image-upload";
+import { imageHandle } from "./image-handle";
 import { imageLinkFromHtml, normaliseImageLink } from "./image-link";
 /** The stored src stays a pod URL; authenticated bytes are displayed only in the node view. */
 export function privateImage(fetchImpl: typeof fetch, acceptSource = normaliseImageDestination) {
@@ -56,7 +58,7 @@ export function privateImage(fetchImpl: typeof fetch, acceptSource = normaliseIm
       ];
     },
     addNodeView() {
-      return ({ node, editor }) => {
+      return ({ node, editor, getPos }) => {
         const dom = document.createElement("img");
         // Keep a stable node-view root while link wrappers and presentation
         // attributes change; the loaded image belongs to this source URL.
@@ -138,6 +140,16 @@ export function privateImage(fetchImpl: typeof fetch, acceptSource = normaliseIm
         };
         // Every failed request shares this recovery path. Pending and loaded
         // views retain their bytes/request; destroyed views cannot retry.
+        const handle = imageHandle(dom, wrapper, (width) => {
+          const position = getPos();
+          if (typeof position !== "number" || !editor.isEditable) return;
+          // The stored height belongs to the old width; without one the picture keeps its shape.
+          editor.commands.command(({ tr }) => {
+            tr.setNodeMarkup(position, undefined, { ...current.attrs, width, height: null });
+            tr.setSelection(NodeSelection.create(tr.doc, position));
+            return true;
+          });
+        });
         const reconnect = () => {
           if (dom.dataset.docsImageState === "error") load();
         };
@@ -152,11 +164,24 @@ export function privateImage(fetchImpl: typeof fetch, acceptSource = normaliseIm
           update(next) {
             if (next.type !== current.type || next.attrs.src !== current.attrs.src) return false;
             current = next;
+            const resizing = handle.element.isConnected;
             present();
+            if (resizing) handle.show();
             return true;
           },
+          selectNode() {
+            wrapper.classList.add("ProseMirror-selectednode");
+            if (editor.isEditable) handle.show();
+          },
+          deselectNode() {
+            wrapper.classList.remove("ProseMirror-selectednode");
+            handle.hide();
+          },
+          // The handle's drags and keys are its own; the rest of the image is ProseMirror's.
+          stopEvent: (event) => handle.element.contains(event.target as Node),
           destroy() {
             alive = false;
+            handle.hide();
             window.removeEventListener("online", reconnect);
             abort.abort();
             if (objectUrl) URL.revokeObjectURL(objectUrl);

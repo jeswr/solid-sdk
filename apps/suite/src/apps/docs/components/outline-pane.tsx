@@ -3,46 +3,44 @@
 import { Button, IconButton } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import { X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { focusDocument } from "../editor/focus";
-import { buildOutline, type OutlineHeading } from "../lib/outline";
+import { useDocumentChanges } from "../hooks/use-editor-changes";
 export function OutlinePane({
   editor,
-  revision,
   close,
+  picked,
 }: {
   editor: Editor | null;
-  revision: number;
   close?: () => void;
+  /** Called after a heading is chosen, so a pane that covers the page can step aside. */
+  picked?: () => void;
 }) {
-  const [active, setActive] = useState("");
-  const headings: OutlineHeading[] = [];
-  const flatten = (items: readonly OutlineHeading[]) => {
-    for (const item of items) {
-      headings.push(item);
-      flatten(item.children);
-    }
-  };
-  if (editor) {
-    try {
-      flatten(buildOutline(editor.getJSON()));
-    } catch {
-      /* Unsupported content has no outline. */
-    }
-  }
-  const anchors = headings.map((h) => h.anchor).join(" ");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: revision updates heading DOM positions
+  const revision = useDocumentChanges(editor, 250);
+  const [active, setActive] = useState(-1);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision re-reads the changed document
+  const headings = useMemo(() => {
+    const found: { text: string; level: number; index: number }[] = [];
+    editor?.state.doc.descendants((node) => {
+      if (node.type.name === "heading")
+        found.push({
+          text: node.textContent.trim(),
+          level: Number(node.attrs.level),
+          index: found.length,
+        });
+      return !node.isTextblock;
+    });
+    // An empty heading has nothing to show; the others keep their place in the document.
+    return found.filter((heading) => heading.text);
+  }, [editor, revision]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision re-reads heading elements
   useEffect(() => {
     if (!editor) return;
     const elements = [...editor.view.dom.querySelectorAll("h1,h2,h3")];
-    anchors.split(" ").forEach((anchor, i) => {
-      const element = elements[i];
-      if (element) element.id = `docs-${anchor}`;
-    });
     const observer = new IntersectionObserver(
       (entries) => {
         const first = entries.find((entry) => entry.isIntersecting);
-        if (first) setActive(first.target.id);
+        if (first) setActive(elements.indexOf(first.target));
       },
       { root: editor.view.dom.closest("#main-content"), rootMargin: "-10% 0px -60% 0px" },
     );
@@ -50,42 +48,41 @@ export function OutlinePane({
       observer.observe(element);
     });
     return () => observer.disconnect();
-  }, [editor, anchors, revision]);
+  }, [editor, revision]);
   return (
     <div className="docs-outline">
       <div className="docs-outline-heading">
-        <p className="docs-eyebrow">DOCUMENT OUTLINE</p>
+        <h2>Outline</h2>
         {close && (
           <IconButton variant="ghost" label="Hide outline" onClick={close}>
             <X aria-hidden="true" size={16} />
           </IconButton>
         )}
       </div>
-      <h2>Outline</h2>
       <nav aria-label="Document outline">
         {headings.length ? (
-          headings.map((heading, index) => (
+          headings.map(({ text, level, index }) => (
             <Button
-              key={heading.anchor}
+              key={index}
               variant="ghost"
-              style={{ paddingInlineStart: 12 + (heading.level - 1) * 12 }}
-              aria-current={active === `docs-${heading.anchor}` ? "location" : undefined}
+              style={{ paddingInlineStart: 12 + (level - 1) * 12 }}
+              aria-current={active === index ? "location" : undefined}
               onClick={() => {
                 if (!editor) return;
-                // ProseMirror can replace the heading DOM after the effect assigned IDs.
                 const element = editor.view.dom.querySelectorAll("h1,h2,h3")[index];
                 element?.scrollIntoView({ block: "center" });
                 if (element) {
                   editor.commands.setTextSelection(editor.view.posAtDOM(element, 0));
                   focusDocument(editor, { scrollIntoView: false });
                 }
+                picked?.();
               }}
             >
-              {heading.text || "Untitled heading"}
+              {text}
             </Button>
           ))
         ) : (
-          <p>Headings you add will appear here.</p>
+          <p>Headings you add to the document appear here.</p>
         )}
       </nav>
     </div>

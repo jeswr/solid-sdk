@@ -8,11 +8,10 @@ import {
   DialogDescription,
   DialogTitle,
   Popover,
-  PopoverAnchor,
   toast,
 } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
-import { Check, Pencil, X } from "lucide-react";
+import { Check, MessageSquarePlus, Pencil, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
 import type { PodSession } from "@/lib/session/types";
@@ -23,28 +22,43 @@ import {
   suggestionAt,
   suggestionUnsupported,
 } from "../lib/editor/suggestions";
+import { DocsSelect } from "./docs-select";
+import { SelectionAnchor } from "./editor-anchor";
 import { EditorPopoverContent } from "./editor-popover-content";
+import { ModifiedTime } from "./modified-time";
+
+const MODES = [
+  { value: "editing", label: "Editing" },
+  { value: "suggesting", label: "Suggesting" },
+];
 
 export function SuggestionModeSwitch({
   suggesting,
   change,
+  done,
 }: {
   suggesting: boolean;
   change: (value: boolean) => void;
+  done?: () => void;
 }) {
   return (
-    <label className="docs-suggestion-mode">
-      <Pencil size={16} aria-hidden="true" />
-      <select
-        aria-label="Editing mode"
-        className="docs-block-select"
+    <div className="docs-suggestion-mode" data-suggesting={suggesting || undefined}>
+      <DocsSelect
+        label="Editing mode"
+        className="docs-mode-select"
+        icon={
+          suggesting ? (
+            <MessageSquarePlus size={16} aria-hidden="true" />
+          ) : (
+            <Pencil size={16} aria-hidden="true" />
+          )
+        }
         value={suggesting ? "suggesting" : "editing"}
-        onChange={(event) => change(event.target.value === "suggesting")}
-      >
-        <option value="editing">Editing</option>
-        <option value="suggesting">Suggesting</option>
-      </select>
-    </label>
+        options={MODES}
+        change={(value) => change(value === "suggesting")}
+        {...(done ? { done } : {})}
+      />
+    </div>
   );
 }
 
@@ -125,12 +139,11 @@ export function SuggestionPopover({ editor, session }: { editor: Editor; session
       </span>
       {active && active.id !== dismissed && editor.isEditable && (
         <Popover open onOpenChange={() => setDismissed(active.id)}>
-          <PopoverAnchor asChild>
-            <span className="docs-popover-anchor" />
-          </PopoverAnchor>
+          <SelectionAnchor editor={editor} />
           <EditorPopoverContent
             editor={editor}
             aria-label="Review suggestion"
+            className="docs-suggestion-popover"
             restoreFocus={() => {
               if (!editor.isDestroyed) editor.view.focus();
             }}
@@ -144,11 +157,13 @@ export function SuggestionPopover({ editor, session }: { editor: Editor; session
               <strong>
                 {active.kind === "suggestionInsert" ? "Suggested addition" : "Suggested deletion"}
               </strong>
-              <span title={active.author} aria-description={active.author}>
-                {displayName(active.author)}
-              </span>
-              <time dateTime={active.created}>{active.created}</time>
-              <small>Ctrl/Cmd+Alt+Shift+A to review; Escape to return to the document.</small>
+              <p className="docs-suggestion-by">
+                <span title={active.author} aria-description={active.author}>
+                  {displayName(active.author)}
+                </span>
+                {" · "}
+                <ModifiedTime value={active.created} />
+              </p>
               <div className="docs-suggestion-actions">
                 <Button ref={acceptButton} onClick={() => decide(editor, true, active.id)}>
                   <Check size={16} aria-hidden="true" /> Accept

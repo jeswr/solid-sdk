@@ -54,7 +54,6 @@ export function FileMenu({
               versionReason={versionReason}
             />
           )}
-          <DropdownMenuItem disabled>Details — Coming soon</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem
             onSelect={choose(remove)}

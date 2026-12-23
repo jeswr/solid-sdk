@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
-import { Editor } from "@tiptap/react";
+import { Editor, type JSONContent } from "@tiptap/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { clipboardAction } from "../src/apps/docs/editor/clipboard";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
@@ -60,7 +60,8 @@ it("keeps a Google Docs checklist without treating its boxes as pictures", () =>
   );
   const html = paste(google);
   expect(html).toContain("<p><strong>Bold</strong> plain</p>");
-  const list = editor.getJSON().content?.find((node) => node.type === "taskList");
+  const content = editor.getJSON().content as JSONContent[];
+  const list = content.find((node) => node.type === "taskList");
   expect(list?.content?.map((item) => item.attrs?.checked)).toEqual([true, false]);
   expect(html).not.toMatch(/<s>|<img|line-through/);
 });

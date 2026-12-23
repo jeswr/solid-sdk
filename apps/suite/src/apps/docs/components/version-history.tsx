@@ -35,17 +35,20 @@ export function VersionAction({
   children,
   run,
   busy = false,
+  variant = "default",
 }: {
   reason: string | undefined;
   children: ReactNode;
   run: () => void;
   busy?: boolean;
+  variant?: "default" | "outline" | "ghost";
 }) {
   const id = useId();
   return (
     <>
       <Hint text={reason}>
         <Button
+          variant={variant}
           aria-disabled={!!reason || busy}
           aria-describedby={reason ? id : undefined}
           onClick={() => {
@@ -384,7 +387,7 @@ export function VersionHistory({
           <h2 id={headingId} ref={heading} tabIndex={-1}>
             Version history
           </h2>
-          <Button variant="ghost" onClick={close}>
+          <Button variant="outline" onClick={close}>
             {routed ? "Back to document" : "Back to editing"}
           </Button>
           {!routed && pageHref && <Link href={pageHref}>Open version history as a page</Link>}

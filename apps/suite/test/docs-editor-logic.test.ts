@@ -30,13 +30,13 @@ describe("Docs editor decisions", () => {
     const local: Record<SaveState, string> = {
       saving: "Saving on this device…",
       saved: "Saved on this device",
-      retrying: "Not saved — retrying on this device",
+      retrying: "Not saved. Trying again on this device",
       failed: "Couldn't save on this device",
     };
     const remote: Record<SaveState, string> = {
       saving: "Saving…",
       saved: "Saved to your pod · just now",
-      retrying: "Couldn't save — retrying",
+      retrying: "Couldn't save. Trying again",
       failed: "Couldn't save",
     };
     const states: SaveState[] = ["saving", "saved", "retrying", "failed"];
@@ -47,7 +47,7 @@ describe("Docs editor decisions", () => {
           expect(saveStatus(state, localState, online, 0, 0, true)).toBe("View only");
           expect(saveStatus(state, localState, online, 0, 0)).toBe(
             !online
-              ? `Offline — ${local[localState]}`
+              ? `Offline. ${local[localState]}`
               : localState === "saved"
                 ? remote[state]
                 : local[localState],

@@ -7,7 +7,6 @@ import {
   DropdownMenuSubTrigger,
 } from "@jeswr/suite-ui";
 import type { DownloadFormat } from "../editor/export-document";
-import { MARKDOWN_NOTES } from "../lib/convert/markdown";
 
 export function DownloadMenu({
   download,
@@ -28,13 +27,14 @@ export function DownloadMenu({
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => download("html")}>Web page (.html)</DropdownMenuItem>
         <p id="docs-markdown-notes" className="docs-menu-help">
-          {MARKDOWN_NOTES}
+          Keeps headings, lists, tables, links and images. Leaves out fonts, colours and spacing.
+          Suggestions become plain text.
         </p>
         <DropdownMenuItem onSelect={print} aria-describedby="docs-print-help">
-          Print / Save as PDF
+          PDF document (.pdf)
         </DropdownMenuItem>
         <p id="docs-print-help" className="docs-menu-help">
-          Choose 'Save as PDF' in the print dialog
+          Opens the print window. Choose Save as PDF there.
         </p>
       </DropdownMenuSubContent>
     </DropdownMenuSub>

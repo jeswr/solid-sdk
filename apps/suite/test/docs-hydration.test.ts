@@ -145,7 +145,7 @@ it("renders a working Docs Trash link to Drive's unfiltered trash route", () => 
 it.each([
   ["saved", "Saved on this device"],
   ["saving", "Saving on this device…"],
-  ["retrying", "Not saved — retrying on this device"],
+  ["retrying", "Not saved. Trying again on this device"],
   ["failed", "Couldn't save on this device"],
 ])("round27 offline and trash banners report the actual local %s state", (localState, message) => {
   const doc = new Doc();
@@ -176,8 +176,8 @@ it.each([
     );
     const host = document.createElement("div");
     host.innerHTML = html;
-    expect(host.textContent).toContain(`Moved to trash — ${message}`);
-    expect(host.textContent).toContain(`Offline — ${message}`);
+    expect(host.textContent).toContain(`Moved to trash. ${message}`);
+    expect(host.textContent).toContain(`Offline. ${message}`);
     expect(html).not.toContain("Saved to your pod");
     if (localState !== "saved") expect(host.textContent).not.toContain("Saved on this device");
   } finally {
@@ -188,7 +188,7 @@ it.each([
 it.each([
   ["saved", "Saved on this device"],
   ["saving", "Saving on this device…"],
-  ["retrying", "Not saved — retrying on this device"],
+  ["retrying", "Not saved. Trying again on this device"],
   ["failed", "Couldn't save on this device"],
 ])("round27 save-error and title-conflict dialogs report the local %s state", async (localState, message) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

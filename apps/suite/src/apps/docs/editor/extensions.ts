@@ -24,6 +24,7 @@ import { normalisePastedHtml } from "../lib/editor/paste-html";
 import { Suggestions } from "../lib/editor/suggestions";
 import { normaliseTableSpan } from "../lib/editor/table-spans";
 import { Autoformat } from "./autoformat";
+import { caretKeys } from "./caret-keys";
 import { FindDecorations } from "./find-plugin";
 import { clearFormatting } from "./formatting";
 import { protectiveLinkRel } from "./link-rel";
@@ -114,6 +115,11 @@ const PasteDestinations = Extension.create({
 
 const EditorKeys = Extension.create({
   name: "docsKeys",
+  // Reads the caret before any other extension handles the key.
+  priority: 1000,
+  addProseMirrorPlugins() {
+    return [caretKeys()];
+  },
   addKeyboardShortcuts() {
     return {
       "Mod-e": () => this.editor.commands.toggleCode(),
@@ -131,16 +137,20 @@ const EditorKeys = Extension.create({
       },
       Tab: () => {
         const e = this.editor;
-        if (e.isActive("table")) return e.commands.goToNextCell();
+        // Tab in the last cell adds a row, as in other editors, instead of leaving the document.
+        if (e.isActive("table"))
+          return e.commands.goToNextCell() || e.chain().addRowAfter().goToNextCell().run();
         if (e.isActive("taskItem")) {
           if (e.state.selection.$from.depth >= 7) return true;
-          return e.commands.sinkListItem("taskItem");
+          e.commands.sinkListItem("taskItem");
+          return true;
         }
-        return e.commands.sinkListItem("listItem");
+        // The first item has nothing to go under; the key still belongs to the list.
+        return e.commands.sinkListItem("listItem") || e.isActive("listItem");
       },
       "Shift-Tab": () =>
         this.editor.isActive("table")
-          ? this.editor.commands.goToPreviousCell()
+          ? this.editor.commands.goToPreviousCell() || true
           : this.editor.commands.liftListItem(
               this.editor.isActive("taskItem") ? "taskItem" : "listItem",
             ),

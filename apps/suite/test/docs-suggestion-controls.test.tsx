@@ -22,6 +22,7 @@ import { suggestionKey, suggestions } from "../src/apps/docs/lib/editor/suggesti
 import { ABSENT } from "../src/lib/session/extension-session";
 import { SessionContext } from "../src/lib/session/shell-pod-session";
 import type { PodSession } from "../src/lib/session/types";
+import { chooseOption } from "./helpers/docs-select";
 
 let editor: Editor;
 const author = "https://alice.example/#me";
@@ -59,16 +60,16 @@ function insert() {
 }
 const button = (name: string) => screen.getByRole("button", { name });
 
-it("switches between Editing and Suggesting and reflects the current per-document mode", () => {
+it("switches between Editing and Suggesting and reflects the current per-document mode", async () => {
   const change = vi.fn();
   const view = render(<SuggestionModeSwitch suggesting={false} change={change} />);
-  const select = screen.getByRole("combobox", { name: "Editing mode" }) as HTMLSelectElement;
-  expect(select.value).toBe("editing");
-  fireEvent.change(select, { target: { value: "suggesting" } });
+  const select = screen.getByRole("combobox", { name: "Editing mode" });
+  expect(select.textContent).toBe("Editing");
+  await chooseOption("Editing mode", "Suggesting");
   expect(change).toHaveBeenLastCalledWith(true);
   view.rerender(<SuggestionModeSwitch suggesting change={change} />);
-  expect(select.value).toBe("suggesting");
-  fireEvent.change(select, { target: { value: "editing" } });
+  expect(select.textContent).toBe("Suggesting");
+  await chooseOption("Editing mode", "Editing");
   expect(change).toHaveBeenLastCalledWith(false);
 });
 it.each([

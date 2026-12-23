@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import { deriveTitle, wordCount } from "../src/apps/docs/lib/editor/logic";
 import { findMatches, nextMatch, replaceMatches } from "../src/apps/docs/lib/find";
+import { readDocument } from "../src/apps/docs/lib/outline/validation";
 
 const schema = getSchema(baseExtensions(fetch));
 const paragraph = (...content: Node[]) => schema.node("paragraph", null, content);
@@ -95,4 +96,19 @@ it("deletes matches with an empty replacement and moves on past text that matche
   expect(once.textContent).toBe("CAT cat cat");
   expect(nextMatch(findMatches(once, "cat"), first.from + 3)).toBe(1);
   expect(nextMatch(findMatches(once, "cat"), 99)).toBe(0);
+});
+
+it("refuses a chip whose link is not one", () => {
+  const chip = (attrs: Record<string, unknown>) =>
+    readDocument({
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "chip", attrs }] }],
+    });
+  expect(chip({ iri: "https://pod.test/a", label: "Plan", kind: "file" }).type).toBe("doc");
+  for (const attrs of [
+    { iri: "javascript:alert(1)", label: "Plan", kind: "file" },
+    { iri: "https://pod.test/a", label: 4, kind: "file" },
+    { iri: "https://pod.test/a", label: "Plan", kind: "program" },
+  ])
+    expect(() => chip(attrs)).toThrow("Invalid chip attributes");
 });

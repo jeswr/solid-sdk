@@ -19,16 +19,16 @@ export function saveStatus(
   readOnly = false,
 ): string {
   if (readOnly) return "View only";
-  if (!online) return `Offline — ${deviceSaveStatus(localState)}`;
+  if (!online) return `Offline. ${deviceSaveStatus(localState)}`;
   if (localState !== "saved") return deviceSaveStatus(localState);
   if (state === "saving") return "Saving…";
-  if (state === "retrying") return "Couldn't save — retrying";
+  if (state === "retrying") return "Couldn't save. Trying again";
   if (state === "failed") return "Couldn't save";
   return `Saved to your pod · ${relativeTime(timestamp, now)}`;
 }
 export function deviceSaveStatus(state: SaveState): string {
   if (state === "saving") return "Saving on this device…";
-  if (state === "retrying") return "Not saved — retrying on this device";
+  if (state === "retrying") return "Not saved. Trying again on this device";
   if (state === "failed") return "Couldn't save on this device";
   return "Saved on this device";
 }

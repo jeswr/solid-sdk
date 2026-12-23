@@ -204,6 +204,7 @@ export function EditorMenubar(props: EditorMenubarProps) {
             showHistory={choose(props.showHistory)}
             nameVersion={choose(props.nameVersion)}
             versionReason={props.versionReason}
+            mac={mac}
           />
         )}
         {item("Move to trash", props.remove, "", readOnly || props.draft)}

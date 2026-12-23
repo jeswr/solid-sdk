@@ -3,6 +3,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { addComment, choose, editingMode } from "./controls";
 
 test.beforeEach(async ({ page }) => {
   await seedDemoSession(page);
@@ -74,9 +75,7 @@ test("document list has no axe violations", async ({ page }, info) => {
 test("editing a document has no axe violations", async ({ page }) => {
   const body = await openDocument(page);
   await expect(body).toHaveAttribute("contenteditable", "true");
-  await expect(page.getByRole("combobox", { name: "Editing mode", exact: true })).toHaveValue(
-    "editing",
-  );
+  await expect(editingMode(page)).toHaveText("Editing");
   await accessible(page);
 });
 
@@ -85,10 +84,7 @@ test("comments sidebar and composer have no axe violations", async ({ page }) =>
   await body.focus();
   await page.keyboard.press("Control+Home");
   await page.keyboard.press("Control+Shift+End");
-  await expect(page.getByRole("button", { name: "Add comment", exact: true })).toHaveAttribute(
-    "aria-disabled",
-    "false",
-  );
+  await expect(addComment(page)).toHaveAttribute("aria-disabled", "false");
   await page.keyboard.press("Control+Alt+m");
   const panel = page.getByRole("complementary", { name: "Comments", exact: true });
   const composer = panel.getByRole("textbox", { name: "Add comment", exact: true });
@@ -120,9 +116,7 @@ test("comments sidebar and composer have no axe violations", async ({ page }) =>
 
 test("suggesting mode with a suggestion has no axe violations", async ({ page }) => {
   const body = await openDocument(page);
-  await page
-    .getByRole("combobox", { name: "Editing mode", exact: true })
-    .selectOption("suggesting");
+  await choose(page, editingMode(page), "Suggesting");
   await body.focus();
   await page.keyboard.press("Control+End");
   await page.keyboard.type(" Suggested addition.");
@@ -210,10 +204,7 @@ test("keyboard-only: create, write a heading and paragraph, comment and open Sha
   await expect(page).toHaveURL(/\/docs\/d\//);
   // Select the written content across visual line wraps on narrow screens.
   await page.keyboard.press("Control+Shift+Home");
-  await expect(page.getByRole("button", { name: "Add comment", exact: true })).toHaveAttribute(
-    "aria-disabled",
-    "false",
-  );
+  await expect(addComment(page)).toHaveAttribute("aria-disabled", "false");
   await page.keyboard.press("Control+Alt+m");
   const panel = page.getByRole("complementary", { name: "Comments", exact: true });
   await expect(panel.getByRole("textbox", { name: "Add comment", exact: true })).toBeFocused();
@@ -275,7 +266,7 @@ test("DOC-11 keyboard autosave, find and replace, reload and make a separate cop
   await accessible(page);
   const replace = bar.getByRole("button", { name: "Replace all", exact: true });
   await replace.press("Enter");
-  await expect(bar.getByRole("status")).toHaveText("0 of 0");
+  await expect(bar.getByRole("status")).toHaveText("Replaced 3");
   await page.keyboard.press("Escape");
   await expect(body).toBeFocused();
   await expect(body.locator("p")).toHaveText(["dog on a mat", "dog and dog"]);
@@ -298,7 +289,9 @@ test("DOC-11 keyboard selection formatting, slash table, reload and print layout
   await page.keyboard.press("Control+Shift+End");
   const bubble = page.getByRole("toolbar", { name: "Selection formatting" });
   await expect(bubble).toBeVisible();
-  await expect(bubble.getByRole("button", { name: /^Bold/ })).toBeVisible();
+  // On a phone Bold stays on the bar above the keyboard, so the bubble leaves it out.
+  const bold = page.viewportSize()?.width === 375 ? page.locator(".docs-toolbar") : bubble;
+  await expect(bold.getByRole("button", { name: /^Bold/ })).toBeVisible();
   await page.keyboard.press("Control+b");
   await expect(body.locator("strong")).toHaveText("A clear plan for everyone.");
   await page.keyboard.press("Control+End");

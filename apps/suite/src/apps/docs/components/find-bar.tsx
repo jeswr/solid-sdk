@@ -7,18 +7,18 @@ import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { type Ref, useEffect, useState } from "react";
 import { findKey } from "../editor/find-plugin";
 import { focusDocument } from "../editor/focus";
+import { useDocumentChanges } from "../hooks/use-editor-changes";
 import { findMatches, nextMatch, replaceMatches } from "../lib/find";
 export function FindBar({
   editor,
-  revision,
   close,
   inputRef,
 }: {
   editor: Editor;
-  revision: number;
   close: () => void;
   inputRef?: Ref<HTMLInputElement>;
 }) {
+  const revision = useDocumentChanges(editor);
   // Finding starts from the selected words, as people expect of Ctrl+F.
   const [query, setQuery] = useState(() => {
     const { from, to, $from, $to } = editor.state.selection;
