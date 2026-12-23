@@ -60,8 +60,7 @@ export function addDays(day: string, days: number): string {
 }
 const weekday = (day: string) => new Date(`${day}T12:00:00Z`).getUTCDay();
 /** The first given weekday (0 is Sunday) on or after a day. */
-const nextWeekday = (day: string, target: number) =>
-  addDays(day, (target - weekday(day) + 7) % 7);
+const nextWeekday = (day: string, target: number) => addDays(day, (target - weekday(day) + 7) % 7);
 
 export interface StoryDates {
   readonly today: string;
@@ -166,3 +165,6 @@ export const COLOURS = {
   orange: "#C2410C",
   purple: "#7E22CE",
 } as const;
+/** Paths of the base seed's placeholders that the story replaces. */
+export const REPLACED =
+  /^(?:docs\/launch|notes\/weekend\.ttl$|calendar\/personal\/.|calendar\/work\/(?:planning|design)\.ttl$)/;

@@ -1,6 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createDocsStore } from "@/apps/docs/lib/model/store";
-import { type Block, blocksToHtml, blocksToUpdate, bullets, heading, tasks, text, wordCount } from "./blocks";
+import {
+  type Block,
+  blocksToHtml,
+  blocksToUpdate,
+  bullets,
+  heading,
+  tasks,
+  text,
+  wordCount,
+} from "./blocks";
 import { daysAgo, type StoryContext } from "./context";
 import { BRAM, LINKS, longDay, PEOPLE } from "./facts";
 import { personChip } from "./notes";

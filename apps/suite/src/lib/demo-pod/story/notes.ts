@@ -119,7 +119,13 @@ export async function seedNotes(story: StoryContext): Promise<void> {
       labels: ["Travel"],
       reminder: new Date(`${dates.lisbon.start}T06:00:00Z`).toISOString(),
       body: [
-        text("We leave on ", { bold: longDay(dates.lisbon.start) }, ". Times are in ", LINKS.trips, "."),
+        text(
+          "We leave on ",
+          { bold: longDay(dates.lisbon.start) },
+          ". Times are in ",
+          LINKS.trips,
+          ".",
+        ),
         tasks(
           [true, ["Find passport"]],
           [false, [LINKS.insuranceTask]],

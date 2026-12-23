@@ -38,7 +38,7 @@ interface StoryProject {
 
 export async function seedTasks(story: StoryContext): Promise<void> {
   const { dates, now, session } = story;
-  const { bob, carol, dana, maya, sam, alex } = PEOPLE;
+  const { bob, dana, maya, sam, alex } = PEOPLE;
   const store = new TaskStore({
     storage: session.storageUrl,
     webId: session.webId,
@@ -80,7 +80,11 @@ export async function seedTasks(story: StoryContext): Promise<void> {
             ".",
           ),
           comments: [
-            [bob, 2, "It is the font size, not the tiles. I can move the labels once you pick one."],
+            [
+              bob,
+              2,
+              "It is the font size, not the tiles. I can move the labels once you pick one.",
+            ],
             ["me", 1, "14 pixels, and hide the pontoon numbers until you zoom in."],
             [bob, 0.4, "Done on my side. Have a look on a real phone?"],
           ],
@@ -185,7 +189,11 @@ export async function seedTasks(story: StoryContext): Promise<void> {
           section: "Before the day",
           priority: "medium",
           due: addDays(dates.openDay, -6),
-          description: words("Twenty copies, on green paper. Times are in ", LINKS.openDayPlan, "."),
+          description: words(
+            "Twenty copies, on green paper. Times are in ",
+            LINKS.openDayPlan,
+            ".",
+          ),
           comments: [
             [dana, 1, "The library will put two in the window if we bring them by the weekend."],
           ],

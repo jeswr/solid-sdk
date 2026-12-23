@@ -83,11 +83,14 @@ export function placesController(
       // Type Index registration is best-effort: surface its warning, but open Places regardless.
       const opened = await repository.initialize();
       if (opened?.registrationWarning) warn(opened.registrationWarning);
-      // The sample is relative to today, so it is only added once: to a demo without any places.
-      if (demo && !(await repository.load()).places.length)
-        await repository.importTimeline(sampleWeek());
       changedWhileOpening = false;
-      const data = await repository.load();
+      let data = await repository.load();
+      // The sample is relative to today, so it is only added once: to a demo without any places.
+      if (demo && !data.places.length) {
+        await repository.importTimeline(sampleWeek());
+        changedWhileOpening = false;
+        data = await repository.load();
+      }
       if (alive && current === generation) {
         confirmed = data;
         publish({ status: "ready", snapshot: visible() });

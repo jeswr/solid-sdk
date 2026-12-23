@@ -1,6 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 import { type ChipRef, chipText } from "@jeswr/suite-sdk/chips/core";
-import { createRoom, react, roomContainer, saveJoinedRoom, sendMessage } from "@/apps/chat/lib/model";
+import {
+  createRoom,
+  react,
+  roomContainer,
+  saveJoinedRoom,
+  sendMessage,
+} from "@/apps/chat/lib/model";
 import { daysAgo, type StoryContext } from "./context";
 import { LINKS, longDay, PEOPLE, type Person, shortDay } from "./facts";
 

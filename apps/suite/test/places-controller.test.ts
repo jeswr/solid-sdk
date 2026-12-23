@@ -74,14 +74,19 @@ it("opens, publishes, unsubscribes and fences a superseded read", async () => {
   expect(controller.getSnapshot().snapshot.places).toHaveLength(1);
   expect(listener).not.toHaveBeenCalled();
 });
-it("seeds a realistic week only for demo sessions", async () => {
+it("seeds realistic weeks only for demo sessions that have no places yet", async () => {
   const { controller, repo } = setup(true);
   await controller.open();
+  // The dates are relative to today, so seeding a saved demo again would add to it every day.
+  expect(repo.importTimeline).not.toHaveBeenCalled();
+  repo.load.mockResolvedValueOnce({ places: [], visits: [], journeys: [] });
+  await controller.open();
   expect(repo.importTimeline).toHaveBeenCalledWith(sampleWeek());
+  expect(controller.getSnapshot().snapshot.places).toHaveLength(1);
   const real = setup();
   await real.controller.open();
   expect(real.repo.importTimeline).not.toHaveBeenCalled();
-  expect(sampleWeek().visits).toHaveLength(15);
+  expect(sampleWeek().visits).toHaveLength(19);
   expect(sampleWeek().journeys).toHaveLength(7);
 });
 it("hides stale data after failed privacy checks or refreshes and can retry", async () => {

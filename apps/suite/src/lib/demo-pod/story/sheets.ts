@@ -1,6 +1,16 @@
 // AUTHORED-BY Claude Opus 5.6
-import type { JsonValue, Snapshot } from "@/apps/sheets/lib/model/snapshot";
-import { createWorkbookService } from "@/apps/sheets/lib/workbook";
+
+import { ensureTypeRegistrations } from "@/apps/docs/lib/model/type-index";
+import {
+  createSheetStorage,
+  csvToGrid,
+  inferDescriptor,
+  type JsonValue,
+  type Snapshot,
+  SPREADSHEET_CLASS,
+} from "@/apps/sheets/lib/model";
+import { serializeCsv } from "@/apps/sheets/lib/univer-spike/csv";
+import { slug } from "@/apps/sheets/lib/workbook/layout";
 import { daysAgo, type StoryContext } from "./context";
 import { LINKS, shortDay } from "./facts";
 
@@ -75,18 +85,45 @@ const total = (rows: Cell[][], column: number, letter: string): Cell => ({
   value: sum(rows, column),
 });
 
+/**
+ * Writes the resources that saving a workbook writes, with the same storage. The app's own
+ * `create` would also load the spreadsheet engine, which is too much to download just to
+ * open the demo.
+ */
 export async function seedSheets(story: StoryContext): Promise<void> {
   const { dates, now, session } = story;
-  const service = createWorkbookService({
-    fetch: session.fetch,
-    publicFetch: session.fetch,
-    podRoot: session.storageUrl,
-    webId: session.webId,
-    now: story.clock,
-  });
+  const storage = createSheetStorage(session.fetch, session.storageUrl);
+  const root = `${session.storageUrl}sheets/`;
   const create = async (ago: number, title: string, sheets: Sheet[]) => {
     story.setClock(daysAgo(now, ago));
-    await service.create({ title, snapshot: workbook("demo", title, sheets) });
+    const container = `${root}${slug(title)}/`;
+    await storage.saveSnapshot(container, workbook(crypto.randomUUID(), title, sheets), {
+      ifNoneMatch: "*",
+    });
+    for (const [index, sheet] of sheets.entries()) {
+      const csv = serializeCsv(
+        sheet.rows.map((row) =>
+          row.map((value) => String(typeof value === "object" ? value.value : value)),
+        ),
+      );
+      await storage.saveCsv(container, index + 1, csv);
+      await storage.saveDescriptor(
+        container,
+        index + 1,
+        inferDescriptor(sheet.name, csvToGrid(csv)),
+      );
+    }
+    await storage.saveIndex(
+      container,
+      {
+        title,
+        created: story.clock(),
+        modified: story.clock(),
+        creator: session.webId,
+        sheets: sheets.map(({ name }, index) => ({ number: index + 1, name })),
+      },
+      { ifNoneMatch: "*" },
+    );
   };
 
   const budget: Cell[][] = [
@@ -142,18 +179,18 @@ export async function seedSheets(story: StoryContext): Promise<void> {
   ];
   const spent = sum(costs, 2);
   const each = spent / 3;
-  const paid = (name: string) => sum(costs.filter((row) => row[1] === name), 2);
+  const paid = (name: string) =>
+    sum(
+      costs.filter((row) => row[1] === name),
+      2,
+    );
   await create(1.2, LINKS.tripCosts.label, [
     {
       name: "Costs",
       widths: [190, 110, 110],
       money: [2],
       bold: [costs.length + 1],
-      rows: [
-        ["What", "Paid by", "Amount"],
-        ...costs,
-        ["Total", "", total(costs, 2, "C")],
-      ],
+      rows: [["What", "Paid by", "Amount"], ...costs, ["Total", "", total(costs, 2, "C")]],
     },
     {
       name: "Who owes what",
@@ -191,4 +228,10 @@ export async function seedSheets(story: StoryContext): Promise<void> {
       ],
     },
   ]);
+  await ensureTypeRegistrations({
+    webId: session.webId,
+    podRoot: session.storageUrl,
+    fetchImpl: session.fetch,
+    registrations: [{ forClass: SPREADSHEET_CLASS, container: root }],
+  });
 }

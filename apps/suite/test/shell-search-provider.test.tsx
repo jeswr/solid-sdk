@@ -6,6 +6,7 @@ import { createPodClient, type PodClient, type StorageClient } from "@jeswr/stor
 import type { Bindings, Term, Variable } from "@rdfjs/types";
 import { useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { DEMO_PLAIN_KEY } from "../src/lib/demo-pod/constants";
 import type { SearchResponse, SearchSource } from "../src/shell/lib/search-results";
 import { ShellSearchProvider, useShellSearchSource } from "../src/shell/search/search-context";
 import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
@@ -120,6 +121,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
+  localStorage.removeItem(DEMO_PLAIN_KEY);
 });
 
 it("uses the advertised server and account fetch, reusing one discovery cache", async () => {
@@ -307,9 +310,15 @@ it("disposes an index that completes initialization after sign-out", async () =>
 
 it("preserves demo seed search without capability discovery, pod fetch or WASM", async () => {
   accounts.current = { ...accounts.current, active: { ...alice, kind: "demo" } };
+  // The story is written through the storage client, which this file replaces.
+  vi.stubEnv("NEXT_PUBLIC_DEV_FIXTURES", "1");
+  localStorage.setItem(DEMO_PLAIN_KEY, "1");
   render(tree());
-  await waitFor(async () =>
-    expect((await source.search("budget", { signal: signal() })).results.length).toBeGreaterThan(0),
+  await waitFor(
+    async () =>
+      expect((await source.search("budget", { signal: signal() })).results).not.toEqual([]),
+    // Search lists what the demo pod holds, so it loads and builds the pod first.
+    { timeout: 10_000 },
   );
   const result = await source.search("budget", { signal: signal() });
   expect(result.source).toBe("local");

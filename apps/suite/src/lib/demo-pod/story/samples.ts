@@ -9,14 +9,19 @@ import type { DemoPodSession } from "@/lib/session/types";
  */
 const SAMPLES: Record<string, (session: DemoPodSession, now: Date) => Promise<unknown>> = {
   bookmarks: async (session, now) => {
-    const [{ createBookmarkRepository }, { createPodClient }, { createMemoryCache }, sample, access] =
-      await Promise.all([
-        import("@jeswr/solid-bookmark/pod"),
-        import("@jeswr/storage-client"),
-        import("@jeswr/storage-capabilities/cache"),
-        import("@/apps/bookmarks/demo/sample"),
-        import("@jeswr/pod-access/roles"),
-      ]);
+    const [
+      { createBookmarkRepository },
+      { createPodClient },
+      { createMemoryCache },
+      sample,
+      access,
+    ] = await Promise.all([
+      import("@jeswr/solid-bookmark/pod"),
+      import("@jeswr/storage-client"),
+      import("@jeswr/storage-capabilities/cache"),
+      import("@/apps/bookmarks/demo/sample"),
+      import("@jeswr/pod-access/roles"),
+    ]);
     const { storage } = await createPodClient({
       fetch: session.fetch,
       storage: session.storageUrl,
@@ -31,8 +36,7 @@ const SAMPLES: Record<string, (session: DemoPodSession, now: Date) => Promise<un
         getItem: (key: string) => known.get(key) ?? null,
         setItem: (key: string, value: string) => void known.set(key, value),
       },
-      verifyOwnerOnly: (url: string) =>
-        access.verifyPrivateDemoAccess(session, url, session.webId),
+      verifyOwnerOnly: (url: string) => access.verifyPrivateDemoAccess(session, url, session.webId),
     });
     await sample.ensureSample(session, repository, now);
   },

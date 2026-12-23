@@ -122,7 +122,10 @@ export async function seedCalendar(story: StoryContext): Promise<void> {
         method: "PUT",
         headers: { "content-type": "text/turtle" },
         body: await serializeDataset(
-          buildEvent(url, { ...data, inCalendar: `${session.storageUrl}calendar/${calendar}.ttl#it` }),
+          buildEvent(url, {
+            ...data,
+            inCalendar: `${session.storageUrl}calendar/${calendar}.ttl#it`,
+          }),
         ),
       });
       if (!saved.ok) throw new Error(`Couldn't write the story event ${data.name}`);

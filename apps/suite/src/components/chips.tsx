@@ -24,6 +24,7 @@ import {
 } from "@tiptap/react";
 import { type ComponentProps, useMemo } from "react";
 import { ContactsModel } from "@/apps/contacts/lib/model";
+import { suitePageFor } from "@/lib/pod-links";
 import { encodeRef } from "@/lib/refs";
 import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
 import { useOptionalShellSearchSource } from "@/shell/search/search-context";
@@ -51,7 +52,7 @@ export function SuiteChip({ reference }: { reference: ChipRef }) {
     <Chip
       reference={reference}
       resolve={resolve}
-      href={chipHref(reference)}
+      href={(storageUrl && suitePageFor(reference, storageUrl)) || chipHref(reference)}
       resolveOnMount={!!session && isOwnPodIri(reference.iri, session.storageUrl)}
     />
   );

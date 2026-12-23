@@ -48,7 +48,11 @@ export function blocksToHtml(blocks: readonly Block[]): string {
 }
 
 type Attributes = Record<string, string | number | boolean>;
-function element(name: string, attributes: Attributes = {}, children: (XmlElement | XmlText)[] = []) {
+function element(
+  name: string,
+  attributes: Attributes = {},
+  children: (XmlElement | XmlText)[] = [],
+) {
   const node = new XmlElement<Attributes>(name);
   for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
   if (children.length) node.insert(0, children);
@@ -118,9 +122,7 @@ export function wordCount(blocks: readonly Block[]): number {
   return lines
     .map((line) =>
       line
-        .map((part) =>
-          typeof part === "string" ? part : "bold" in part ? part.bold : part.label,
-        )
+        .map((part) => (typeof part === "string" ? part : "bold" in part ? part.bold : part.label))
         .join(""),
     )
     .join(" ")

@@ -10,7 +10,7 @@
  */
 
 import { discardUnsentChat } from "../../apps/chat/state/discard-unsent";
-import { FRIENDS_ROOT } from "./constants";
+import { DEMO_PLAIN_KEY, FRIENDS_ROOT, isDemoAddress } from "./constants";
 import { migrateDemoHealthPrivacy } from "./migrate-health";
 import { createDemoPod, type DemoPod, type DemoPodSnapshot } from "./pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "./seed";
@@ -90,7 +90,6 @@ declare global {
   }
 }
 
-/** The tab's stable demo pod facade (created on first use). */
 /** The demo pod behaves like a remote server: unreachable while the browser is offline. */
 function offline(pod: DemoPod): DemoPod {
   return {
@@ -100,6 +99,7 @@ function offline(pod: DemoPod): DemoPod {
       const url = input instanceof Request ? input.url : String(input);
       if (url.startsWith(FRIENDS_ROOT))
         return friendsFetch(input instanceof Request ? input.method : (init?.method ?? "GET"), url);
+      if (isDemoAddress(url) && !url.startsWith(DEMO_ROOT)) return profileFetch(url);
       return pod.fetch(input, init);
     },
   };
@@ -119,27 +119,58 @@ async function friendsFetch(method: string, url: string): Promise<Response> {
   return (await friends).fetch(url, { method });
 }
 
+/** The public profiles of the people in the demo's story, so their names show in every app. */
+async function profileFetch(url: string): Promise<Response> {
+  const { peopleProfile } = await import("./story/people");
+  const body = await peopleProfile(url.split("#")[0] as string);
+  return body
+    ? new Response(body, { headers: { "content-type": "text/turtle" } })
+    : new Response(null, { status: 404 });
+}
+
+/**
+ * What a new demo starts with. The builder is loaded only here, so reopening a saved demo
+ * never downloads it. The browser tests of single apps ask for the plain seed instead, which
+ * only fixture builds honour: the story would add to every list that they count.
+ */
+async function newDemo(): Promise<DemoPodSnapshot> {
+  if (
+    process.env.NEXT_PUBLIC_DEV_FIXTURES === "1" &&
+    typeof localStorage !== "undefined" &&
+    localStorage.getItem(DEMO_PLAIN_KEY) !== null
+  )
+    return createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) }).snapshot();
+  const { buildDemoStory } = await import("./story");
+  return buildDemoStory(Date.now());
+}
+
+/** The tab's stable demo pod facade (created on first use). */
 export function getDemoPod(): Promise<DemoPod> {
   current ??= (async () => {
     const db = await openDb();
     let stored = db ? await readStored(db) : undefined;
-    const seed = stored ? undefined : await buildDemoSeed(Date.now());
-    const fresh = () => createDemoPod({ root: DEMO_ROOT, ...(seed ? { seed } : {}) });
-    let view = stored ? createDemoPod({ root: DEMO_ROOT, snapshot: stored.snapshot }) : fresh();
+    // While nothing is saved (first use, or another tab has just reset the demo), every
+    // request must see the same new pod: its item addresses are random.
+    let unsaved: Promise<DemoPodSnapshot> | undefined;
+    const open = async (saved: StoredPod | undefined): Promise<DemoPod> => {
+      if (saved) unsaved = undefined;
+      else unsaved ??= newDemo();
+      const snapshot = saved?.snapshot ?? (await (unsaved as Promise<DemoPodSnapshot>));
+      return createDemoPod({ root: DEMO_ROOT, snapshot });
+    };
+    let view = await open(stored);
     if (!db) return offline(view);
     // Upgrade saved demos atomically before exposing them. Never overwrite a
     // concurrent tab's changes or a policy that differs from the old fixture.
     while (stored && (await migrateDemoHealthPrivacy(view))) {
       if (await commit(db, stored.revision, view.snapshot())) break;
       stored = await readStored(db);
-      view = stored
-        ? createDemoPod({ root: DEMO_ROOT, snapshot: stored.snapshot })
-        : createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) });
+      view = await open(stored);
     }
     if (!stored) {
       if (!(await commit(db, undefined, view.snapshot()))) {
         stored = await readStored(db);
-        if (stored) view = createDemoPod({ root: DEMO_ROOT, snapshot: stored.snapshot });
+        if (stored) view = await open(stored);
       }
     }
 
@@ -157,10 +188,7 @@ export function getDemoPod(): Promise<DemoPod> {
       for (const listener of listeners) listener(url);
     };
     const reload = async () => {
-      const latest = await readStored(db);
-      view = latest
-        ? createDemoPod({ root: DEMO_ROOT, snapshot: latest.snapshot })
-        : createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) });
+      view = await open(await readStored(db));
     };
     if (channel)
       channel.onmessage = (event: MessageEvent<unknown>) => {
@@ -196,11 +224,7 @@ export function getDemoPod(): Promise<DemoPod> {
           // Plain read batches use the view refreshed by BroadcastChannel. A batch with
           // a mutation or a conditional read starts from the latest durable revision.
           const latest = durable ? await readStored(db) : undefined;
-          const trial = !durable
-            ? view
-            : latest
-              ? createDemoPod({ root: DEMO_ROOT, snapshot: latest.snapshot })
-              : createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) });
+          const trial = durable ? await open(latest) : view;
           const changed: string[] = [];
           const unsubscribe = trial.subscribe((url) => changed.push(url));
           const responses: Response[] = [];

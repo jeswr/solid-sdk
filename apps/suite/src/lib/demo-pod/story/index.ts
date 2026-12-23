@@ -5,25 +5,24 @@
  * and an app that changes its format changes the demo with it. The result is a snapshot, so
  * the "modified" dates that the story sets along the way are kept.
  */
+import { parseRdf } from "@jeswr/fetch-rdf";
+import { entities } from "@jeswr/solid-places";
 import type { DemoPodSession } from "@/lib/session/types";
 import { DEMO_ROOT, DEMO_WEBID } from "../constants";
 import { createDemoPod, type DemoPodSnapshot } from "../pod";
 import { buildDemoSeed } from "../seed";
-import type { StoryContext } from "./context";
 import { seedCalendar } from "./calendar";
 import { seedChat } from "./chat";
 import { seedContacts } from "./contacts";
+import type { StoryContext } from "./context";
 import { seedDocs } from "./docs";
-import { ALICE, storyDates } from "./facts";
+import { ALICE, REPLACED, storyDates } from "./facts";
 import { seedMail } from "./mail";
 import { seedNotes } from "./notes";
 import SAMPLES from "./samples";
 import { seedSheets } from "./sheets";
 import { seedTasks } from "./tasks";
 
-/** Placeholders in the base seed that the story replaces. */
-const REPLACED =
-  /^(?:docs\/launch|notes\/weekend\.ttl$|calendar\/personal\/.|calendar\/work\/(?:planning|design)\.ttl$)/;
 const DRIVE_NOTES = [
   "# Notes",
   "",
@@ -68,10 +67,13 @@ export async function buildDemoStory(now: number): Promise<DemoPodSnapshot> {
     story.setClock(now);
     await sample(session, new Date(now));
   }
-  const { openPlaces } = await import("@/apps/places/lib/data");
-  const repository = await openPlaces(session);
-  await repository.initialize();
-  for (const { url, data } of (await repository.load()).places) places.set(data.name, url);
+  const folder = `${DEMO_ROOT}places/places/`;
+  for (const [url, { body, contentType }] of pod.snapshot().resources) {
+    if (!url.startsWith(folder) || url.endsWith(".acl")) continue;
+    const dataset = await parseRdf(new TextDecoder().decode(body), contentType, { baseIRI: url });
+    const place = entities.Place.parse(url, dataset);
+    if (place) places.set(place.name, url);
+  }
   await seedContacts(story);
   await seedCalendar(story);
   await seedDocs(story);
