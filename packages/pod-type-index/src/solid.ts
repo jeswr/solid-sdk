@@ -213,6 +213,29 @@ export function solidIndex(storage: StorageClient, profile: string) {
     return output;
   }
 
+  /**
+   * Refuse to bootstrap unless the session shows Write and Control on the storage root. On a root
+   * anyone may list, a session that signs requests only after a 401 is answered as anonymous, and
+   * storage-client then reports no `allow` at all. The root's own access document settles it:
+   * servers let only an agent with Control read one.
+   */
+  async function requireOwner(signal: AbortSignal): Promise<void> {
+    const root = await storage.head(storage.root, { signal });
+    const owns = (allow: typeof root.allow) => Boolean(allow?.write && allow.control);
+    if (owns(root.allow)) return;
+    const document = root.links.get("acl")?.[0]?.target;
+    if (root.allow === null && document !== undefined && storage.isWithinStorage(document)) {
+      try {
+        const own = await storage.head(document, { signal });
+        if (own.allow === null || owns(own.allow)) return;
+      } catch (cause) {
+        if (![401, 403, 404].includes((cause as Partial<StorageError>)?.status as number))
+          throw cause;
+      }
+    }
+    throw error("forbidden", storage.root, "PUT");
+  }
+
   async function save(document: RdfReadResult, fresh: boolean, signal: AbortSignal) {
     if (!fresh) {
       if (!document.etag || !STRONG_ETAG_PATTERN.test(document.etag)) {
@@ -225,8 +248,7 @@ export function solidIndex(storage: StorageClient, profile: string) {
       });
       return;
     }
-    const access = (await storage.head(storage.root, { signal })).allow;
-    if (!access?.write || !access.control) throw error("forbidden", storage.root, "PUT");
+    await requireOwner(signal);
     const parent = new URL(".", document.url).href;
     try {
       await storage.head(parent, { signal });

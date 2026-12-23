@@ -46,6 +46,17 @@ export interface OwnerOnlyOptions extends Pick<AccessClientOptions, "storage" | 
    */
   accessModel?: "wac" | "acp" | undefined;
   /**
+   * Judge what a resource created directly in the container `url` would inherit, instead of
+   * `url` itself: rules that apply to the container alone (WAC `acl:accessTo` without
+   * `acl:default`, ACP `acp:accessControl`) are left out. Many servers make a new pod's root
+   * listing public this way while everything made inside it stays private. `private: true` then
+   * says nothing about `url` or anything already in it, and a server may hold an access document
+   * for the new resource, so check the resource itself once it exists and before filling it.
+   * Under reactive authentication a public container's own HEAD shows only the anonymous view, so
+   * here WAC-Allow on the access document that decides is accepted as WAC evidence too.
+   */
+  forNewMember?: boolean | undefined;
+  /**
    * Cancels the walk: every HEAD and access-document read carries it, and once it aborts the
    * check rejects with its reason, even when a request ignores it. Without a signal the walk is
    * bounded in count (64 resources, 1 MiB per access document) but not in time.
@@ -216,6 +227,7 @@ async function inspect(
   acpDialect: "css" | "ess" | undefined,
   explicitModel: boolean,
   audience?: Audience,
+  forNewMember = false,
 ): Promise<Inspection> {
   const { storage, url, ownerWebId } = options;
   const evaluated: string[] = [];
@@ -249,6 +261,7 @@ async function inspect(
       if (current === url) {
         container = head.kind === "container";
         evidence = hasWacEvidence(head);
+        if (forNewMember && !container) return done(refused("unknown"));
       }
       const found = locate(head, storage, root);
       if ("problem" in found) return done(refused("unknown"));
@@ -268,6 +281,7 @@ async function inspect(
       }
       const { endpoint } = found;
       evaluated.push(endpoint);
+      if (forNewMember) evidence ||= hasWacEvidence(document.head);
       const dataset = document.dataset;
       if (!dataset.size) return done(refused("unknown"));
       assertAgrees(dataset, found.acpLink, model, acpDialect, explicitModel);
@@ -280,14 +294,14 @@ async function inspect(
       if (!parsed.grants.length) return done(refused("unrepresentable"));
       if (
         model === "wac" &&
-        current !== url &&
+        (current !== url || forNewMember) &&
         !parsed.grants.some((grant) => grant.appliesTo !== "resource")
       )
         return done(refused("unknown"));
       for (const grant of parsed.grants) {
         if (
           !grant.modes.size ||
-          (current !== url && grant.appliesTo === "resource") ||
+          ((current !== url || forNewMember) && grant.appliesTo === "resource") ||
           (current === url && !container && grant.appliesTo === "members")
         )
           continue;
@@ -373,6 +387,8 @@ export async function checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOn
         model,
         acpDialect,
         options.accessModel !== undefined,
+        undefined,
+        options.forNewMember,
       ),
     )
   ).result;

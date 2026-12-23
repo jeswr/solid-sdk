@@ -444,6 +444,42 @@ describe("Solid discovery and bootstrap adversarial cases", () => {
   });
 
   it.each([
+    ["Write and Control on the document", { write: true, control: true }, undefined, true],
+    ["a server that sends no WAC-Allow", null, undefined, true],
+    ["a document without Control", { write: true, control: false }, undefined, false],
+    ["an unreadable document", null, fail("forbidden", 403), false],
+    ["a missing document", null, fail("not-found", 404), false],
+  ] as const)("on a root answered as anonymous, asks the root's access document: %s", async (_name, allow, failure, creates) => {
+    const { index, storage } = await setup();
+    const original = storage.head;
+    vi.spyOn(storage, "head").mockImplementation(async (url, opts) => {
+      if (url === `${ROOT}.acl`) {
+        if (failure) throw failure;
+        return { ...(await original(ROOT, opts)), url, allow: allow as never };
+      }
+      if (url !== ROOT) return original(url, opts);
+      const links = new Map([["acl", [{ target: `${ROOT}.acl`, params: {} }]]]);
+      return { ...(await original(url, opts)), allow: null, links };
+    });
+    const registered = index.register(CLASS, LOCATION);
+    if (!creates) return expect(registered).rejects.toMatchObject({ code: "forbidden" });
+    await registered;
+    expect(await index.find(CLASS)).toEqual([LOCATION.container]);
+  });
+
+  it("does not read a failing server as a refusal", async () => {
+    const { index, storage } = await setup();
+    const original = storage.head;
+    vi.spyOn(storage, "head").mockImplementation(async (url, opts) => {
+      if (url === `${ROOT}.acl`) throw fail("unavailable" as never, 503);
+      if (url !== ROOT) return original(url, opts);
+      const links = new Map([["acl", [{ target: `${ROOT}.acl`, params: {} }]]]);
+      return { ...(await original(url, opts)), allow: null, links };
+    });
+    await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ status: 503 });
+  });
+
+  it.each([
     "forbidden",
     "not-found",
   ] as const)("does not create unsafe/unreadable linked parents (%s)", async (code) => {

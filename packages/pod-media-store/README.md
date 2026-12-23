@@ -25,7 +25,8 @@ const opened = await openMediaStore<MyModel, MyInput>({
   parse: async (url, body, contentType) => myParse(url, body, contentType), // undefined: not mine
   build: async (url, binaryUrl, input, ctx) => ({ body: myTurtle(url, binaryUrl, input, ctx), contentType: 'text/turtle' }),
   locate: (model) => ({ binaryUrl: model.contentUrl, thumbnailUrl: model.thumbnail }),
-  exposure: exposureFromOwnerOnly((url) => checkOwnerOnly({ storage, url, ownerWebId: webId })),
+  exposure: exposureFromOwnerOnly((url, signal, question) =>
+    checkOwnerOnly({ storage, url, ownerWebId: webId, signal, ...question })),
 });
 if (!opened.ok) throw new Error(opened.error.kind);
 const store = opened.value;
@@ -83,8 +84,10 @@ the user that exact URL (and its `exposure`) before the first `put`. `put` still
 - A registered library returns `{ url, created: false, exposure, probed: url }` without writes.
   Adopting an existing unregistered Solid container registers it and also returns `created: false`.
   Concurrent initialisation in one store shares the library and shard containers.
-- No library: the storage root is probed first (a new container inherits its parent's access). Only a `private`
-  root, or an `unknown` one for which `allowUnknownExposureFor(root)` returns exactly `true`, allows creation:
+- No library: the storage root is probed first, with `{ forNewMember: true }` as the probe's third argument: a new
+  container inherits its parent's access, so the probe may answer for what one would inherit instead of for the
+  root's own listing, which many servers make public. Pass it on to `checkOwnerOnly`; a probe that ignores it
+  refuses under a publicly listed root. Only a `private` root, or an `unknown` one for which `allowUnknownExposureFor(root)` returns exactly `true`, allows creation:
   `{ url, created: true, exposure: <probe of the new library>, probed: url }`. An `exposed` root (the override is
   not even asked), an unknown root the caller has not allowed, a missing probe, a throwing probe or a nonsense
   answer create nothing: `{ url: null, created: false, exposure, probed: <root> }` (a failed probe reads as
