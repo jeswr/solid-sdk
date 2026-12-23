@@ -511,7 +511,12 @@ Notification delivery lives at `@jeswr/pod-access/notify`:
 ```ts
 import { assignmentAnnounce, createInboxManager, createNotify } from '@jeswr/pod-access/notify';
 
-const notify = createNotify({ fetch: auth.fetch, webId: auth.webId });
+const notify = createNotify({
+  fetch: auth.fetch,
+  webId: auth.webId,
+  // Refuses an inbox inside the sender's own storage, whatever the recipient's profile says.
+  ownStorageRoots: [storageRoot],
+});
 const result = await notify(assigneeWebId, {
   ...assignmentAnnounce(task, tracker, assignerName, title),
   actor: senderWebId,

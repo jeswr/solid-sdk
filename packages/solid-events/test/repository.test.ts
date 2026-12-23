@@ -28,8 +28,11 @@ vi.mock("@jeswr/storage-client", async (original) => ({
 vi.mock("@jeswr/ldp-container", () => ({ readContainerMembers: vi.fn() }));
 vi.mock("@jeswr/storage-client/solid", () => ({ createSolidBackend: vi.fn() }));
 vi.mock("@jeswr/pod-type-index", () => ({ createTypeIndex: vi.fn() }));
+const { createNotify } = vi.hoisted(() => ({ createNotify: vi.fn() }));
 vi.mock("@jeswr/pod-access/notify", () => ({
-  createNotify: () => vi.fn().mockResolvedValue({ delivered: true }),
+  createNotify: createNotify.mockImplementation(() =>
+    vi.fn().mockResolvedValue({ delivered: true }),
+  ),
   roomInvitation: (url: string) => ({ type: "Offer", object: url }),
 }));
 beforeEach(() => vi.clearAllMocks());
@@ -78,6 +81,10 @@ it("persists and discovers invitations, independent invitees, replies, notificat
     { webId: invited.webId, event: entities.Event.subject(event.url) },
   ]);
   expect(await repository.notify(event, [invited.webId])).toEqual([{ delivered: true }]);
+  // An invitee's profile cannot name an inbox inside the organiser's own storage.
+  expect(createNotify).toHaveBeenCalledWith(
+    expect.objectContaining({ ownStorageRoots: [expect.stringMatching(/^https:\/\/.*\/$/)] }),
+  );
   const first = await appendRsvp(fetch, event, {
     agent: invited.webId,
     event: entities.Event.subject(event.url),

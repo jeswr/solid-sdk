@@ -878,7 +878,11 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     },
     invitees: async (event: Invitation) => readInvitees(event.url, (await getClient()).storage),
     async notify(event: Invitation, webIds: readonly string[]) {
-      const notify = createNotify({ fetch: options.fetch, webId: owner });
+      const notify = createNotify({
+        fetch: options.fetch,
+        webId: owner,
+        ownStorageRoots: [options.storageRoot],
+      });
       return Promise.all(
         webIds.map((webId) => notify(webId, { ...roomInvitation(event.url), actor: owner })),
       );
