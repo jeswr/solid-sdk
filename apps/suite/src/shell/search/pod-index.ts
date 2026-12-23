@@ -56,6 +56,8 @@ const WORKING_DATA = [
   /^places\/(?:journeys|visits)\//u,
   /^(?:pod-)?sheets\/[^/]+\/sheets\//u,
   /^tasks\/projects\/[^/]+\/comments\//u,
+  // Signed JSON-LD whose vocabulary is on the web, which the suite does not load to read it.
+  /^wallet\/credentials\//u,
 ];
 /** In these apps' folders people browse real files; in the others the names are the app's own. */
 const FILE_APPS = new Set<string>(["drive", "music", "photos"]);

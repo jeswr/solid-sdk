@@ -74,6 +74,7 @@ it("a return that finds no entry never swallows a later Back", async () => {
   guard();
   confirm.mockReturnValueOnce(false).mockReturnValueOnce(true);
   // The history has nothing after this entry, as after Forward to the newest page.
+  history.replaceState({ page: "newest" }, "", "/newest");
   window.dispatchEvent(new PopStateEvent("popstate"));
   vi.advanceTimersByTime(1_000);
   window.dispatchEvent(new PopStateEvent("popstate"));
@@ -118,6 +119,19 @@ it("does not ask about a move within the same page", () => {
   visit({ index: 3, url: "https://suite.example/4#access" });
   expect(confirm).not.toHaveBeenCalled();
   expect(router).toHaveBeenCalledOnce();
+});
+
+it("knows a move within the page in browsers that do not say what was left", async () => {
+  history.pushState({ page: "next" }, "", "/next#access");
+  guard();
+  await move(-1);
+  expect(location.hash).toBe("");
+  expect(confirm).not.toHaveBeenCalled();
+  expect(router).toHaveBeenCalledOnce();
+  confirm.mockReturnValueOnce(false);
+  await move(-1);
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(location.pathname).toBe("/next");
 });
 
 it("asks once for a move that loads no page, and only while something is unsaved", () => {

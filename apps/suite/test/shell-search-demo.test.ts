@@ -22,6 +22,8 @@ describe("demo pod search", () => {
     });
     const last = seen.at(-1);
     if (last?.kind !== "results") throw new Error("Search failed");
+    // The demo is small enough to be read in full.
+    expect(last.partial).toBeUndefined();
     return last.results;
   };
   const text = (title: string) =>

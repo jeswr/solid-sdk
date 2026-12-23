@@ -99,6 +99,7 @@ describe("the pod index", () => {
       "drive/a.csv.acl",
       "settings/prefs.ttl",
       "groups/team.ttl",
+      "wallet/credentials/a.json",
       "mail/a/messages/1.ttl",
       "photos/originals/a.jpg",
     ])

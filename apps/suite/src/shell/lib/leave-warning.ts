@@ -15,10 +15,12 @@ interface HistoryEntries extends EventTarget {
 const EXPECT_MS = 1_000;
 
 const historyEntries = () => (window as { navigation?: HistoryEntries }).navigation;
-const pageOf = (entry: HistoryEntry) => entry.url?.split("#")[0];
+const pageOf = (url: string | null) => url?.split("#")[0];
 
 /** The entry that the last move left, noted while something could be lost. */
 let left: HistoryEntry | undefined;
+/** The page on which something could first be lost, for browsers that do not say what was left. */
+let held: string | undefined;
 const moved = (event: Event) => {
   left = (event as Event & { from?: HistoryEntry }).from;
 };
@@ -55,7 +57,8 @@ function back(event: Event) {
   if (agreed.take() || !leavingNeedsWarning()) return;
   const to = historyEntries()?.currentEntry;
   // A link to a heading is the same page: nothing is lost.
-  if (from && to && pageOf(from) === pageOf(to)) return;
+  if (from && to ? pageOf(from.url) === pageOf(to.url) : held === pageOf(window.location.href))
+    return;
   if (window.confirm(LEAVE_QUESTION)) return;
   event.stopImmediatePropagation();
   restoring.start();
@@ -87,7 +90,10 @@ export function warnBeforeLeaving(unsaved: () => boolean = () => true): () => vo
     event.returnValue = "";
   };
   watchHistory();
-  if (!holders.size) historyEntries()?.addEventListener("currententrychange", moved);
+  if (!holders.size) {
+    held = pageOf(window.location.href);
+    historyEntries()?.addEventListener("currententrychange", moved);
+  }
   holders.set(warn, unsaved);
   window.addEventListener("beforeunload", warn);
   return () => {
