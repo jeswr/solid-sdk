@@ -70,6 +70,10 @@ test("sign up, first run, make something, sign out and come back to it", async (
     await page.getByRole("button", { name: `Account: ${person.name}`, exact: true }).click();
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await page.waitForURL(/\/(signin|welcome)/);
+    // Leaving straight away must not stop the sign-out: it once left the sign-in stored, and the
+    // next page signed the person back in.
+    await page.goto("/signin");
+    await expect(page.getByRole("button", { name: /Test pods/ }).first()).toBeEnabled();
     await page.goto("/notes");
     await expect(page.getByText("Ring the nursery")).toHaveCount(0);
   });

@@ -52,8 +52,15 @@ const config: NextConfig = {
           return [{ source: "/drive", destination: "/drive/my", permanent: false }];
         },
       }),
-  // The live harness's build (e2e/live) skips the type check that every other gate already runs.
-  ...(process.env.SUITE_LIVE_BUILD === "1" ? { typescript: { ignoreBuildErrors: true } } : {}),
+  // A web build checks only what ships: `typecheck` covers the tests too, and doing both here
+  // needs more than Node's default heap. The native build has its own staged tsconfig, and the
+  // live harness's build (e2e/live) skips the check that every other gate already runs.
+  typescript: {
+    ignoreBuildErrors: process.env.SUITE_LIVE_BUILD === "1",
+    ...(process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_SUITE_TARGET !== "native"
+      ? { tsconfigPath: "tsconfig.build.json" }
+      : {}),
+  },
   transpilePackages: ["@jeswr/suite-ui"],
   devIndicators: false,
   // Yjs must be a singleton across the app, TipTap, IndexedDB and the workspace provider.
