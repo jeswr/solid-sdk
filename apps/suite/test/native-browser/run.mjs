@@ -7,7 +7,8 @@ import { serveExport } from "./server.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const origin = "https://localhost";
-const ref = (folder) => Buffer.from(`https://native-browser.pod/${folder}/`).toString("base64url");
+const ref = (folder) =>
+  Buffer.from(`https://alice.demo.pod/drive/${folder}/`).toString("base64url");
 const href = (folder) => `/drive/f/${ref(folder)}/`;
 // One Playwright version drives both the browser and the assertions.
 const browser = await chromium.launch();
@@ -87,15 +88,15 @@ async function run(directory, exercise, expectedViolations = []) {
   }
 }
 
-/** Without an account a deep link opens sign-in, which returns there afterwards. */
+/** Without an account a deep link opens sign-in, which returns to that link afterwards. */
 async function signedOut(page) {
   await expect(page.getByRole("form", { name: "Sign in with your WebID" })).toBeVisible();
-  expect(new URL(page.url()).searchParams.get("next")).toContain("/drive/p/");
+  expect(new URL(page.url()).searchParams.get("next")).toBe(href("Archive"));
 }
 
 try {
   await run(`${root}www`, async (page) => {
-    await page.goto(`${origin}${href("alpha")}`);
+    await page.goto(`${origin}${href("Archive")}`);
     await signedOut(page);
     // The theme bootstrap adds this class; it is absent from the exported HTML.
     await expect(page.locator("html")).toHaveClass(/\b(light|dark)\b/);
@@ -107,7 +108,7 @@ try {
   await run(
     `${root}www`,
     async (page) => {
-      await page.goto(`${origin}${href("alpha")}`);
+      await page.goto(`${origin}${href("Archive")}`);
       await signedOut(page);
       await page.evaluate(() => {
         const script = document.createElement("script");
@@ -120,7 +121,7 @@ try {
   );
   console.log("PASS control: an unhashed inline script is blocked and reported");
 
-  // Same build pipeline, isolated fixture session + page-local observations. www stays untouched.
+  // Same build pipeline, signed in to the demo pod + page-local observations. www stays untouched.
   await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ["scripts/build-native.mjs", "--browser-test"], {
       cwd: root,
@@ -132,39 +133,45 @@ try {
     );
   });
   await run(`${root}.native-stage/browser/www`, async (page, requests) => {
+    await page.goto(`${origin}${href("Archive")}`);
+    await signedOut(page);
+    await page.getByRole("button", { name: "Try it with a demo pod" }).click();
+    // Signing in returns to the link that asked for it.
+    await expect(page).toHaveURL(`${origin}${href("Archive")}`, { timeout: 40_000 });
+    await expect(page.getByTestId("route-ref")).toHaveText(ref("Archive"));
     // Next's Link prefetch also fetch()es each target's HTML, so counting .html responses
     // at the server cannot tell a prefetch from a reload. Count main-frame navigations.
     let navigations = 0;
     page.on("request", (request) => {
       if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations += 1;
     });
-    await page.goto(`${origin}${href("alpha")}`);
-    await expect(page.getByTestId("route-ref")).toHaveText(ref("alpha"));
-    await expect(page.getByRole("heading", { name: "alpha", exact: true })).toBeVisible();
+    await page.goto(`${origin}${href("Archive")}`);
+    await expect(page.getByTestId("route-ref")).toHaveText(ref("Archive"));
+    await expect(page.getByRole("heading", { name: "Archive", exact: true })).toBeVisible();
     await page.getByLabel("Route state", { exact: true }).fill("retained across siblings");
     await page.evaluate(() => {
       window.documentToken = "same document";
     });
     expect(navigations, "the cold deep link is one document load").toBe(1);
 
-    await page.getByRole("link", { name: "Open beta", exact: true }).click();
-    await expect(page).toHaveURL(`${origin}${href("beta")}`);
-    await expect(page.getByTestId("route-ref")).toHaveText(ref("beta"));
-    await expect(page.getByRole("heading", { name: "beta", exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "Open Work", exact: true }).click();
+    await expect(page).toHaveURL(`${origin}${href("Work")}`);
+    await expect(page.getByTestId("route-ref")).toHaveText(ref("Work"));
+    await expect(page.getByRole("heading", { name: "Work", exact: true })).toBeVisible();
     await expect(page.getByLabel("Route state", { exact: true })).toHaveValue(
       "retained across siblings",
     );
     expect(
       requests.some(
         (request) =>
-          request.rawPath.includes(ref("beta")) &&
+          request.rawPath.includes(ref("Work")) &&
           request.path.endsWith(".txt") &&
           request.status === 200,
       ),
     ).toBe(true);
 
     const beforePrefetch = requests.length;
-    await page.getByRole("button", { name: "Prefetch gamma", exact: true }).click();
+    await page.getByRole("button", { name: "Prefetch Photos", exact: true }).click();
     await expect
       .poll(
         () =>
@@ -172,23 +179,23 @@ try {
             .slice(beforePrefetch)
             .filter(
               (request) =>
-                request.rawPath.includes(ref("gamma")) &&
+                request.rawPath.includes(ref("Photos")) &&
                 request.path.endsWith(".txt") &&
                 request.status === 200,
             ).length,
       )
       .toBeGreaterThan(0);
-    await page.getByRole("button", { name: "Push gamma", exact: true }).click();
-    await expect(page).toHaveURL(`${origin}${href("gamma")}`);
-    await expect(page.getByTestId("route-ref")).toHaveText(ref("gamma"));
-    await expect(page.getByRole("heading", { name: "gamma", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Push Photos", exact: true }).click();
+    await expect(page).toHaveURL(`${origin}${href("Photos")}`);
+    await expect(page.getByTestId("route-ref")).toHaveText(ref("Photos"));
+    await expect(page.getByRole("heading", { name: "Photos", exact: true })).toBeVisible();
     await expect(page.getByLabel("Route state", { exact: true })).toHaveValue(
       "retained across siblings",
     );
     await page.goBack();
-    await expect(page.getByTestId("route-ref")).toHaveText(ref("beta"));
+    await expect(page.getByTestId("route-ref")).toHaveText(ref("Work"));
     await page.goForward();
-    await expect(page.getByTestId("route-ref")).toHaveText(ref("gamma"));
+    await expect(page.getByTestId("route-ref")).toHaveText(ref("Photos"));
     await expect(page.getByLabel("Route state", { exact: true })).toHaveValue(
       "retained across siblings",
     );
@@ -205,13 +212,13 @@ try {
     ).toEqual([]);
     // The navigation sheet mounts Radix's scroll lock, which inserts a runtime <style>.
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole("button", { name: "Open navigation" }).click();
-    await expect(page.getByRole("dialog", { name: "Navigation" })).toBeVisible();
+    await page.locator(".suite-bottom-tabs").getByRole("button").last().click();
+    await expect(page.getByRole("dialog")).toBeVisible();
     await expect
       .poll(() => page.evaluate(() => getComputedStyle(document.body).overflow))
       .toBe("hidden");
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: "Navigation" })).toBeHidden();
+    await expect(page.getByRole("dialog")).toBeHidden();
   });
   console.log(
     "PASS fixture export: cold deep link, Link, router.push, prefetch, sibling state, back/forward, scroll-locked sheet, final CSP",

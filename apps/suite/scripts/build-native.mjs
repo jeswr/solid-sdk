@@ -20,7 +20,7 @@ import {
 } from "./stage-native.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-// Browser instrumentation and its in-memory session never enter the distributable export.
+// Browser instrumentation never enters the distributable export.
 const browserTest = process.argv.includes("--browser-test");
 const stage = join(root, ".native-stage", ...(browserTest ? ["browser"] : []));
 const www = browserTest ? join(stage, "www") : join(root, "www");
@@ -62,10 +62,6 @@ await cp(
   join(stage, "src/lib/session/pod-session.tsx"),
 );
 if (browserTest) {
-  await cp(
-    join(root, "test/native-browser/session.tsx"),
-    join(stage, "src/lib/session/pod-session.tsx"),
-  );
   await cp(
     join(root, "test/native-browser/probe.tsx"),
     join(stage, "src/lib/native-browser-probe.tsx"),
