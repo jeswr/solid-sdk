@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { PublicationError, type PublishRepository, type StoredSite } from "@jeswr/solid-publish";
 import { toast } from "@jeswr/suite-ui";
@@ -191,50 +192,15 @@ describe("Publish React session context", () => {
       }).saved;
     });
     expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+    // Moving to another app is free: the save carries on there, and its failure would say so.
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const anchor = document.createElement("a");
-    anchor.href = "/elsewhere";
+    anchor.href = `${window.location.href.split("#")[0]}#elsewhere`;
     document.body.append(anchor);
     expect(anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))).toBe(
-      false,
+      true,
     );
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("still saving"));
-    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    expect(confirm).toHaveBeenCalledTimes(1);
-    // A click whose target is not an Element (the document itself) is never a link.
-    expect(
-      document.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })),
-    ).toBe(true);
-    expect(confirm).toHaveBeenCalledTimes(1);
-    for (const init of [
-      { ctrlKey: true },
-      { metaKey: true },
-      { shiftKey: true },
-      { altKey: true },
-      { button: 1 },
-    ]) {
-      anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init }));
-    }
-    anchor.target = "_blank";
-    anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    anchor.target = "_self";
-    anchor.href = `${window.location.href.split("#")[0]}#preview`;
-    anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    expect(confirm).toHaveBeenCalledTimes(1);
-    // Confirming the prompt lets the link navigate: the guard leaves the click alone.
-    anchor.href = "/elsewhere";
-    confirm.mockReturnValueOnce(true);
-    let leftAlone: boolean | undefined;
-    const observe = (event: Event) => {
-      leftAlone = !event.defaultPrevented;
-      event.preventDefault(); // jsdom cannot navigate; stop the default action here.
-    };
-    anchor.addEventListener("click", observe);
-    anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    anchor.removeEventListener("click", observe);
-    expect(leftAlone).toBe(true);
-    expect(confirm).toHaveBeenCalledTimes(2);
-
+    expect(confirm).not.toHaveBeenCalled();
     anchor.remove();
     confirm.mockRestore();
     await act(async () => root.render(<p>Another route</p>));
@@ -283,7 +249,9 @@ describe("Publish React session context", () => {
     fail(new PublicationError("Your site could not be saved."));
     expect(await saving).toBe(false);
     expect(host.textContent).toBe("Another route");
-    expect(errorToast).toHaveBeenCalledWith("Your site could not be saved.");
+    expect(errorToast).toHaveBeenCalledWith("Your site could not be saved.", {
+      id: "publish-failure",
+    });
     errorToast.mockRestore();
   });
   it("never shows a late connection from an earlier account", async () => {
@@ -357,7 +325,7 @@ describe("Publish React session context", () => {
       ),
     );
     await act(async () => host.querySelector("button")?.click());
-    expect(errorToast).toHaveBeenCalledWith(expect.stringContaining("site"));
+    expect(errorToast).toHaveBeenCalledWith(expect.stringContaining("site"), expect.anything());
     errorToast.mockRestore();
   });
   it("hides a late failure's pod URLs after the shell switches account away from Publish", async () => {
@@ -394,7 +362,7 @@ describe("Publish React session context", () => {
       new PublicationError("Couldn't read permissions for https://pod.example/publish/."),
     );
     expect(await saving).toBe(false);
-    expect(errorToast).toHaveBeenCalledExactlyOnceWith(STALE_ACCOUNT_FAILURE);
+    expect(errorToast).toHaveBeenCalledExactlyOnceWith(STALE_ACCOUNT_FAILURE, expect.anything());
     expect(JSON.stringify(errorToast.mock.calls)).not.toContain("pod.example");
     errorToast.mockRestore();
   });
@@ -431,7 +399,7 @@ describe("Publish React session context", () => {
       new PublicationError("Couldn't read permissions for https://pod.example/publish/."),
     );
     expect(await saving).toBe(false);
-    expect(errorToast).toHaveBeenCalledExactlyOnceWith(STALE_ACCOUNT_FAILURE);
+    expect(errorToast).toHaveBeenCalledExactlyOnceWith(STALE_ACCOUNT_FAILURE, expect.anything());
     errorToast.mockRestore();
   });
 });

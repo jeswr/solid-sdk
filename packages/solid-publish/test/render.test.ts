@@ -24,6 +24,13 @@ import { at, pageData, root, siteData } from "./fixtures.js";
 const site = { ...siteData, publicUrl: `${root}public/sites/field/` };
 const post = { ...pageData, status: "published" as const, published: at };
 describe("safe standalone output", () => {
+  it("shows a cover above the text unless it is already in the text", () => {
+    const image = "https://images.example/cover.png";
+    const count = (body: string) =>
+      renderPage(site, { ...post, image, body }, [post]).split(`<img`).length - 1;
+    expect(count("Words")).toBe(1);
+    expect(count(`Words\n\n![A gate](${image})`)).toBe(1);
+  });
   it("renders complete accessible HTML, metadata, skip link and strict script-free CSP", () => {
     const html = renderPage(site, { ...post, image: "https://images.example/cover.png" }, [post]);
     for (const text of [

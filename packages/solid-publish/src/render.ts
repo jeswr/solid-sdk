@@ -312,11 +312,13 @@ export function renderPage(
     if (links) more = `<nav class="more" aria-label="More posts">${links}</nav>`;
   }
   const body = renderMarkdown(page.body, url);
+  // A cover chosen from the pictures in the text is not shown twice on the page.
+  const shown = page.image !== undefined && page.body.includes(page.image);
   return document(site, {
     title: page.title,
     description: page.summary || excerpt(page.body) || site.description,
     url,
-    content: `<article class="post"><h1>${escapeHtml(page.title)}</h1>${post ? meta(site, page, topics(posts)) : ""}${pictureTag(site, page, "cover")}<div class="body">${body}</div></article>${more}`,
+    content: `<article class="post"><h1>${escapeHtml(page.title)}</h1>${post ? meta(site, page, topics(posts)) : ""}${shown ? "" : pictureTag(site, page, "cover")}<div class="body">${body}</div></article>${more}`,
     pages,
     image: page.image,
     ...(post ? { article: page } : {}),
@@ -368,7 +370,7 @@ export function renderFeed(site: RenderSite, pages: readonly PageData[]): string
 }
 const FINGERPRINT = "publish-version";
 /** Raised whenever the published HTML changes, so that existing sites are brought up to date. */
-const RENDER_VERSION = 2;
+const RENDER_VERSION = 3;
 /**
  * Names everything the public files are made from: the site's settings, its published pages and
  * this renderer. The front page carries it and is written last, so a public copy whose

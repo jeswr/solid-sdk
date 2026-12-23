@@ -9,13 +9,19 @@ import { SiteView } from "../src/apps/publish/components/site-view";
 const seam = vi.hoisted(() => ({
   reorder: vi.fn(),
   updatePublic: vi.fn(),
+  savePage: vi.fn(),
   outdated: [] as string[],
+  pending: 0,
 }));
 vi.mock("../src/apps/publish/state/publish-context", () => ({
   usePublish: () => ({
-    workspace: { reorder: seam.reorder, updatePublic: seam.updatePublic },
+    workspace: {
+      reorder: seam.reorder,
+      updatePublic: seam.updatePublic,
+      savePage: seam.savePage,
+    },
     repository: { publicUrl: () => "https://pod.example/public/sites/site/" },
-    snapshot: { sites: [], outdated: seam.outdated },
+    snapshot: { sites: [], outdated: seam.outdated, pending: seam.pending },
     session: { displayName: "Writer" },
   }),
 }));
@@ -25,6 +31,11 @@ vi.mock("@/shell/app-frame", () => ({
 vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => "online" }));
 vi.mock("@/shell/sync/requires-online", () => ({
   RequiresOnline: ({ children }: { children: ReactNode }) => children,
+  useNeedsConnection: () => ({ disabled: false, reason: "" }),
+}));
+vi.mock("../src/apps/publish/components/site-preview", () => ({
+  SiteThumbnail: () => null,
+  PreviewDialog: () => null,
 }));
 
 it("moves only pages and disables the first/last page controls despite interleaved posts", async () => {
@@ -51,7 +62,8 @@ it("moves only pages and disables the first/last page controls despite interleav
       slug: `item-${position}`,
       kind: kind as "page" | "post",
       position,
-      status: "draft",
+      status: "published",
+      published: at,
       body: "",
       summary: "",
       modified: at,
@@ -61,7 +73,7 @@ it("moves only pages and disables the first/last page controls despite interleav
   document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<SiteView site={site} pages={pages} openPage={() => {}} />));
+    await act(async () => root.render(<SiteView site={site} pages={pages} />));
     const button = (label: string) =>
       host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
     expect(button("Move Item 1 up")?.getAttribute("aria-disabled")).toBe("true");
@@ -76,11 +88,13 @@ it("moves only pages and disables the first/last page controls despite interleav
   }
 });
 
-// sst-1ngc: settings and order reach the public site only through an explicit update.
+// Readers normally get every change without a click; these are the times that failed.
 it.each([
-  [false, null],
-  [true, "aren't on the public site yet"],
-])("offers Update public site on a public site (outdated: %s)", async (outdated, notice) => {
+  ["nothing when readers see everything", { publicUrl: true }, null, null],
+  ["progress while it updates", { publicUrl: true, outdated: true, pending: 1 }, "Updating", null],
+  ["a retry", { publicUrl: true, outdated: true }, "haven't reached", "Update now"],
+  ["to finish publishing", { publicUrl: false }, "didn't finish", "Finish publishing"],
+])("offers %s", async (_name, state, notice, action) => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const at = new Date();
   const site: StoredSite = {
@@ -94,23 +108,47 @@ it.each([
       inLanguage: "en",
       created: at,
       modified: at,
-      publicUrl: "https://pod.example/public/sites/site/",
+      ...(state.publicUrl ? { publicUrl: "https://pod.example/public/sites/site/" } : {}),
     },
   };
+  const page: StoredPage = {
+    url: "https://pod.example/publish/site/pages/a.ttl",
+    etag: '"1"',
+    data: {
+      title: "A",
+      slug: "a",
+      kind: "post",
+      position: 0,
+      status: "published",
+      published: at,
+      body: "",
+      summary: "",
+      modified: at,
+    },
+  };
+  const { outdated = false, pending = 0 } = state as { outdated?: boolean; pending?: number };
   seam.outdated.splice(0, seam.outdated.length, ...(outdated ? [site.url] : []));
+  seam.pending = pending;
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<SiteView site={site} pages={[]} openPage={() => {}} />));
-    const status = host.querySelector(".pub-outdated");
-    if (notice) expect(status?.textContent).toContain(notice);
-    else expect(status).toBeNull();
-    const update = [...host.querySelectorAll("button")].find(
-      (b) => b.textContent === "Update public site",
-    );
-    await act(async () => update?.click());
-    expect(seam.updatePublic).toHaveBeenLastCalledWith(site.url);
+    await act(async () => root.render(<SiteView site={site} pages={[page]} />));
+    const shown = host.querySelector(".pub-notice");
+    if (notice) expect(shown?.textContent).toContain(notice);
+    else expect(shown).toBeNull();
+    const button = shown?.querySelector("button");
+    expect(button?.textContent ?? null).toBe(action);
+    await act(async () => button?.click());
+    if (action === "Update now") expect(seam.updatePublic).toHaveBeenLastCalledWith(site.url);
+    if (action === "Finish publishing")
+      expect(seam.savePage).toHaveBeenLastCalledWith(
+        site.url,
+        page.url,
+        page.data,
+        "publish",
+        true,
+      );
   } finally {
     await act(async () => root.unmount());
     host.remove();

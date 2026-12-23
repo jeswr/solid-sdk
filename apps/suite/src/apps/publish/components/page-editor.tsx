@@ -1,12 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import {
-  type PageData,
-  pageUrl,
-  renderPage,
-  type StoredPage,
-  type StoredSite,
-} from "@jeswr/solid-publish";
+import { type PageData, pageUrl, type StoredPage, type StoredSite } from "@jeswr/solid-publish";
 import {
   Button,
   Dialog,
@@ -14,27 +9,49 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  Input,
-  Label,
-  Textarea,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  IconButton,
   toast,
 } from "@jeswr/suite-ui";
-import { Globe2, Save } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AppHeading } from "@/shell/app-frame";
+import { ArrowLeft, Ellipsis, Eye } from "lucide-react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { AppFrame } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { RequiresOnline } from "@/shell/sync/requires-online";
+import { type OpenedBody, openBody } from "../lib/body/parse";
 import {
   draftKey,
   type EditorDraft,
   editorDraft,
   editorPage,
+  followTitle,
   forgetDraft,
+  freshPage,
   keepDraft,
+  publishProblem,
   recoverDraft,
+  sameDraft,
+  savable,
+  UNTITLED,
+  undescribedPictures,
+  working,
 } from "../lib/editor";
+import { ownPictures } from "../lib/pictures";
+import { previewPages } from "../lib/preview";
+import { pageIdOf, siteKeyOf } from "../lib/route";
+import { type Autosave, createAutosave, type SaveState } from "../state/autosave";
 import { usePublish } from "../state/publish-context";
-import { PublicLink } from "./site-view";
+import { BodyEditor, type BodyEditorHandle } from "./body-editor";
+import { Confirm, type Question, questions } from "./confirm";
+import { PageDetails } from "./page-details";
+import { goTo } from "./place";
+import { preparePicture } from "./prepare-picture";
+import { rememberPicture } from "./private-pictures";
+import { copyLink, PublicLink } from "./public-link";
+import { PreviewDialog } from "./site-preview";
 
 function deviceStorage(): Storage | undefined {
   try {
@@ -43,250 +60,544 @@ function deviceStorage(): Storage | undefined {
     return undefined;
   }
 }
+const stamp = (page: StoredPage) => working(page).modified.toISOString();
+
+/** Where the author's words start: this device's unsaved copy if it has one, else storage. */
+function useStart(key: string, stored: StoredPage | undefined, blank: PageData) {
+  return useState(() => {
+    const saved = editorDraft(stored ? working(stored) : blank);
+    const kept = recoverDraft(deviceStorage(), key);
+    const base = stored ? stamp(stored) : "";
+    const differs = kept !== undefined && !sameDraft(kept.draft, saved);
+    return {
+      draft: differs ? kept.draft : saved,
+      dirty: differs,
+      base,
+      // Written here from one version, while another was saved elsewhere.
+      conflict: differs && stored !== undefined && kept.base !== base,
+    };
+  })[0];
+}
 export function PageEditor({
   site,
-  page,
   pages,
+  url,
+  stored,
+  fresh,
 }: {
   site: StoredSite;
-  page: StoredPage;
-  pages: StoredPage[];
+  pages: readonly StoredPage[];
+  url: string;
+  stored: StoredPage | undefined;
+  /** What to create with the first words, while nothing is stored. */
+  fresh: PageData["kind"];
 }) {
-  const { session, workspace, repository, snapshot } = usePublish();
-  const key = draftKey(session.webId, `${session.mode}:${session.storageUrl}`, page.url);
-  const [draft, setDraft] = useState<EditorDraft>(() => editorDraft(page.data));
-  const initial = useRef(page.data);
-  const currentDraft = useRef(draft);
-  const [error, setError] = useState("");
-  const [confirm, setConfirm] = useState(false);
-  const [local, setLocal] = useState(true);
-  const [dirty, setDirty] = useState(false);
-  const [preview, setPreview] = useState(false);
+  const { session, workspace, repository } = usePublish();
   const online = useConnectionState() === "online";
-  useEffect(() => {
-    const recovered = recoverDraft(deviceStorage(), key, editorDraft(initial.current));
-    setDraft(recovered);
-    currentDraft.current = recovered;
-    setDirty(JSON.stringify(recovered) !== JSON.stringify(editorDraft(initial.current)));
-  }, [key]);
-  const publicSite = { ...site.data, publicUrl: repository.publicUrl(site) };
-  const rendered = useMemo(() => {
+  const key = draftKey(session.webId, `${session.mode}:${session.storageUrl}`, url);
+  const [blank] = useState(() => freshPage(fresh, pages));
+  const start = useStart(key, stored, blank);
+  const [draft, setDraft] = useState(start.draft);
+  const [opened, setOpened] = useState<{ body: OpenedBody; version: number }>(() => ({
+    body: openBody(start.draft.body),
+    version: 0,
+  }));
+  const [state, setState] = useState<SaveState>("saved");
+  const [onDevice, setOnDevice] = useState(true);
+  const [conflict, setConflict] = useState(start.conflict);
+  const [details, setDetails] = useState(false);
+  const [preview, setPreview] = useState<PageData[]>();
+  const [publishing, setPublishing] = useState<"ask" | "working" | "done">();
+  const [question, setQuestion] = useState<Question>();
+  const body = useRef<BodyEditorHandle>(null);
+
+  const page = stored?.data ?? blank;
+  const published = page.status === "published";
+  const others = pages.filter((entry) => entry.url !== url);
+  const taken = others.flatMap((entry) => [
+    entry.data.slug,
+    ...(entry.changes ? [entry.changes.data.slug] : []),
+  ]);
+  const root = repository.publicUrl(site);
+  const siteKey = siteKeyOf(site.url);
+
+  // Saving runs on after this screen closes, so it reads everything it needs from here.
+  const now = useRef({ draft, taken, online, conflict, base: start.base });
+  now.current = { ...now.current, taken, online, conflict };
+  const autosave = useRef<Autosave<EditorDraft>>(undefined);
+  function current(): StoredPage | undefined {
+    return workspace.getSnapshot().pages[site.url]?.find((entry) => entry.url === url);
+  }
+  async function save(value: EditorDraft): Promise<boolean> {
+    if (!now.current.online || now.current.conflict) return false;
+    const at = new Date();
+    const before = current();
+    const from = before ? working(before) : blank;
+    let data: PageData;
     try {
-      const view: PageData = { ...page.data, ...draft, keywords: draft.keywords.split(",") };
-      if (!draft.image) delete view.image;
-      return renderPage(
-        { ...site.data, publicUrl: repository.publicUrl(site) },
-        view,
-        pages.map((p) => p.data),
-      );
+      data = savable(from, value, now.current.taken, at);
     } catch {
-      return "";
+      return false;
     }
-  }, [site, page, draft, pages, repository]);
-  function change(field: keyof EditorDraft, value: string) {
-    const next = { ...draft, [field]: value };
-    currentDraft.current = next;
+    const saved = await (before
+      ? workspace.savePage(site.url, url, data, "draft")
+      : workspace.createPage(site.url, pageIdOf(url), data).saved);
+    const after = current();
+    if (saved || (after && stamp(after) === at.toISOString())) {
+      now.current.base = at.toISOString();
+      // An address still being typed isn't stored, so this device goes on remembering it.
+      if (sameDraft(now.current.draft, value) && data.slug === value.slug)
+        forgetDraft(deviceStorage(), key);
+      else keepDraft(deviceStorage(), key, now.current.draft, at);
+      return true;
+    }
+    if (after && stamp(after) !== now.current.base) setConflict(true);
+    return false;
+  }
+  const saver = useRef(save);
+  saver.current = save;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one saver for as long as the page is open
+  useEffect(() => {
+    const made = createAutosave<EditorDraft>((value) => saver.current(value), setState);
+    autosave.current = made;
+    if (start.dirty && !start.conflict) made.change(start.draft);
+    const leaving = () => {
+      if (document.visibilityState === "hidden") void made.flush();
+    };
+    document.addEventListener("visibilitychange", leaving);
+    return () => {
+      document.removeEventListener("visibilitychange", leaving);
+      made.dispose();
+    };
+  }, []);
+  useEffect(() => {
+    if (online) void autosave.current?.flush();
+  }, [online]);
+  // Once something is stored, a reload no longer needs to know that the page began empty.
+  const exists = stored !== undefined && stored.etag !== "";
+  useEffect(() => {
+    if (exists && location.search.includes("new="))
+      goTo({ site: siteKey, page: pageIdOf(url) }, "replace");
+  }, [exists, siteKey, url]);
+
+  function change(fields: Partial<EditorDraft>) {
+    const last = now.current.draft;
+    const next = { ...last, ...fields };
+    if (fields.title !== undefined && !page.published)
+      next.slug = followTitle(last, fields.title, page.kind, now.current.taken);
+    if (sameDraft(next, last)) return;
+    now.current.draft = next;
     setDraft(next);
-    setDirty(true);
-    setLocal(keepDraft(deviceStorage(), key, next));
-    setError("");
+    setOnDevice(keepDraft(deviceStorage(), key, next, new Date(now.current.base || page.modified)));
+    if (!now.current.conflict) autosave.current?.change(next);
   }
-  function save(mode: "draft" | "publish", confirmed = false) {
-    try {
-      const data = editorPage(page.data, draft, new Date());
-      if (mode === "publish" && !site.data.publicUrl && !confirmed) {
-        setConfirm(true);
-        return;
-      }
-      setConfirm(false);
-      setError("");
-      const submitted = JSON.stringify(draft);
-      void workspace.savePage(site.url, page.url, data, mode, confirmed).then((saved) => {
-        if (saved) {
-          if (JSON.stringify(currentDraft.current) === submitted) {
-            setDirty(false);
-            forgetDraft(deviceStorage(), key);
-          }
-          toast.success(mode === "publish" ? "Published to your pod" : "Draft saved to your pod");
-        }
+  /** Show another version, forgetting what was typed over it. */
+  function show(value: PageData, base: string) {
+    const next = editorDraft(value);
+    autosave.current?.settle();
+    forgetDraft(deviceStorage(), key);
+    now.current = { ...now.current, draft: next, base, conflict: false };
+    setConflict(false);
+    setDraft(next);
+    setOpened((last) => ({ body: openBody(next.body), version: last.version + 1 }));
+  }
+  function keepMine() {
+    const other = current();
+    if (other) now.current.base = stamp(other);
+    now.current.conflict = false;
+    setConflict(false);
+    autosave.current?.change(now.current.draft);
+    void autosave.current?.flush();
+  }
+  async function addPicture(file: File): Promise<string> {
+    if (!now.current.online) throw new TypeError("Reconnect to add a picture.");
+    const ready = await preparePicture(file);
+    const address = await workspace.addPicture(site.url, ready).catch(() => {
+      throw new TypeError(`“${file.name}” couldn't be saved. Check your connection and try again.`);
+    });
+    await rememberPicture(session, address, ready);
+    return address;
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const problem = publishProblem(draft, taken, today);
+  const upToDate = published && !stored?.changes && state === "saved" && !conflict;
+  function askToPublish() {
+    if (problem) {
+      toast.error(problem, { id: "publish-problem" });
+      if (draft.title.trim()) setDetails(true);
+      else document.getElementById("pub-title")?.focus();
+      return;
+    }
+    if (published) void publish();
+    else setPublishing("ask");
+  }
+  async function publish() {
+    if (!published) setPublishing("working");
+    const saved = await autosave.current?.flush();
+    const latest = current();
+    const failed = () => setPublishing(undefined);
+    if (!saved || !latest) return failed();
+    const data = editorPage(working(latest), now.current.draft, new Date());
+    if (!(await workspace.savePage(site.url, url, data, "publish", true))) return failed();
+    const live = current() as StoredPage;
+    now.current.base = stamp(live);
+    // The day it was published is filled in now, unless the author has typed since.
+    if (!now.current.draft.published) {
+      now.current.draft = { ...now.current.draft, published: editorDraft(live.data).published };
+      setDraft(now.current.draft);
+    }
+    if (published)
+      toast.success("Your page is up to date.", {
+        ...(session.mode === "demo"
+          ? {}
+          : {
+              action: {
+                label: "View",
+                onClick: () => window.open(address(live.data), "_blank", "noopener"),
+              },
+            }),
       });
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Check the page fields before saving.");
+    else setPublishing("done");
+  }
+  /** The page as it is written now, on the site as it is. */
+  function openPreview() {
+    const words = { ...draft, title: draft.title || UNTITLED[page.kind] };
+    setPreview(previewPages(pages, { url, data: savable(page, words, taken, new Date()) }));
+  }
+  const address = (data: PageData) => pageUrl({ ...site.data, publicUrl: root }, data);
+  async function unpublish() {
+    if (!(await autosave.current?.flush())) return;
+    if (await workspace.savePage(site.url, url, page, "unpublish")) {
+      const draftNow = current();
+      if (draftNow) now.current.base = stamp(draftNow);
+      toast.success("Unpublished. It is a private draft again.");
     }
   }
-  function unpublish() {
-    void workspace.savePage(site.url, page.url, page.data, "unpublish").then((saved) => {
-      if (saved) toast.success("Page unpublished. It is now a private draft.");
-    });
+  async function discard() {
+    autosave.current?.settle();
+    if (await workspace.savePage(site.url, url, page, "discard")) {
+      show(page, page.modified.toISOString());
+      toast.success("Your changes were dropped.");
+    }
   }
+  async function remove() {
+    autosave.current?.settle();
+    forgetDraft(deviceStorage(), key);
+    goTo({ site: siteKey }, "replace");
+    if (!current()) return;
+    // Let a save already on its way finish first, or it would find its page gone.
+    if (await workspace.deletePage(site.url, url)) toast.success("Deleted.");
+  }
+
+  const status = conflict
+    ? "Not saved"
+    : !online
+      ? onDevice
+        ? "Offline. Kept on this device."
+        : "Offline. Keep this tab open."
+      : {
+          saved: exists || state !== "saved" ? "Saved" : "",
+          unsaved: "Saving soon…",
+          saving: "Saving…",
+          failed: onDevice ? "Not saved. Kept on this device." : "Not saved. Keep this tab open.",
+        }[state];
+  const pictures = ownPictures(`${draft.body}\n${draft.image}`, site.url).length;
+  const undescribed = undescribedPictures(draft.body);
   return (
-    <section aria-label="Page editor">
-      <header className="pub-page-header">
-        <div>
-          <p className="pub-eyebrow">
-            {page.data.kind === "post" ? "Blog post" : "Website page"} ·{" "}
-            {page.data.status === "published" ? "Published" : "Private draft"}
-          </p>
-          <AppHeading>{page.data.title}</AppHeading>
-        </div>
-        <div className="pub-actions">
-          {page.data.status === "draft" && (
-            <RequiresOnline>
-              <Button variant="outline" onClick={() => save("draft")}>
-                <Save size={16} aria-hidden="true" />
-                Save draft
-              </Button>
-            </RequiresOnline>
-          )}
-          {(page.data.status === "published" || page.data.published) && (
-            <RequiresOnline>
-              <Button variant="outline" onClick={unpublish}>
-                Unpublish
-              </Button>
-            </RequiresOnline>
-          )}
-          <RequiresOnline>
-            <Button onClick={() => save("publish")}>
-              <Globe2 size={16} aria-hidden="true" />
-              {page.data.status === "published" ? "Update" : "Publish"}
+    <AppFrame
+      app="publish"
+      editor
+      sidebar={null}
+      pageTitle={draft.title || UNTITLED[page.kind]}
+      context={
+        <div className="pub-editor-context">
+          <IconButton
+            variant="ghost"
+            label={`Back to ${site.data.name}`}
+            onClick={() => goTo({ site: siteKey })}
+          >
+            <ArrowLeft size={18} aria-hidden="true" />
+          </IconButton>
+          <span className="pub-status" data-state={published ? "published" : "draft"}>
+            {published ? (upToDate ? "Published" : "Unpublished changes") : "Draft"}
+          </span>
+          <span className="pub-save-state" role="status" data-state={online ? state : "failed"}>
+            {status}
+          </span>
+          {state === "failed" && online && !conflict && (
+            <Button size="sm" variant="ghost" onClick={() => void autosave.current?.flush()}>
+              Try again
             </Button>
-          </RequiresOnline>
+          )}
         </div>
-      </header>
-      {page.data.status === "published" && site.data.publicUrl && (
-        <PublicLink url={pageUrl(publicSite, page.data)} />
-      )}
-      <p className="pub-muted" role="status">
-        {dirty
-          ? local
-            ? "Draft kept on this device. Save or publish when you're ready."
-            : "Device storage is full or unavailable. Keep this tab open until you can save."
-          : snapshot.pending
-            ? "Saving…"
-            : "Your writing is saved to your pod."}
-        {!online ? " Reconnect to save to your pod." : ""}
-      </p>
-      {error && (
-        <p className="pub-notice" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="pub-editor-toggle">
-        <Button
-          variant={preview ? "outline" : "secondary"}
-          aria-pressed={!preview}
-          onClick={() => setPreview(false)}
-        >
-          Write
-        </Button>
-        <Button
-          variant={preview ? "secondary" : "outline"}
-          aria-pressed={preview}
-          onClick={() => setPreview(true)}
-        >
-          Preview
-        </Button>
-      </div>
-      <div className="pub-editor-grid" data-view={preview ? "preview" : "write"}>
-        <div className="pub-editor-fields">
-          <Label htmlFor="pub-title">Title</Label>
-          <Input
-            id="pub-title"
-            value={draft.title}
-            maxLength={200}
-            onChange={(e) => change("title", e.target.value)}
-          />
-          <div className="pub-field-pair">
-            <div>
-              <Label htmlFor="pub-slug">URL slug</Label>
-              <Input
-                id="pub-slug"
-                value={draft.slug}
-                aria-describedby="pub-slug-help"
-                onChange={(e) => change("slug", e.target.value)}
-              />
-              <p id="pub-slug-help" className="pub-muted">
-                Lowercase letters, numbers and hyphens.
-              </p>
-            </div>
-            <div>
-              <Label htmlFor="pub-keywords">Keywords</Label>
-              <Input
-                id="pub-keywords"
-                value={draft.keywords}
-                placeholder="garden, ideas"
-                onChange={(e) => change("keywords", e.target.value)}
-              />
-            </div>
-          </div>
-          <Label htmlFor="pub-summary">Summary</Label>
-          <Textarea
-            id="pub-summary"
-            rows={2}
-            value={draft.summary}
-            onChange={(e) => change("summary", e.target.value)}
-          />
-          <Label htmlFor="pub-body">Markdown</Label>
-          <p className="pub-muted" id="pub-markdown-help">
-            Use ## for headings, **bold**, [links](https://example.org) and lists.
-          </p>
-          <Textarea
-            id="pub-body"
-            className="pub-markdown"
-            rows={20}
-            value={draft.body}
-            aria-describedby="pub-markdown-help"
-            spellCheck
-            onChange={(e) => change("body", e.target.value)}
-          />
-          <Label htmlFor="pub-image">Preview image URL (optional)</Label>
-          <Input
-            id="pub-image"
-            type="url"
-            value={draft.image}
-            placeholder="https://example.org/image.jpg"
-            onChange={(e) => change("image", e.target.value)}
-          />
+      }
+      actions={
+        <div className="pub-editor-actions">
+          <IconButton variant="ghost" label="Preview" onClick={() => openPreview()}>
+            <Eye size={18} aria-hidden="true" />
+          </IconButton>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton variant="ghost" label="More">
+                <Ellipsis size={18} aria-hidden="true" />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {published && (
+                <>
+                  {session.mode !== "demo" && (
+                    <DropdownMenuItem asChild>
+                      <a href={address(page)} target="_blank" rel="noopener noreferrer">
+                        View on the web
+                      </a>
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem onSelect={() => copyLink(address(page))}>
+                    Copy link
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={!online || upToDate}
+                    onSelect={() =>
+                      setQuestion({
+                        title: "Drop your changes?",
+                        body: "Everything written since this page was last published goes, and you are back to what readers see.",
+                        action: "Drop changes",
+                        run: () => void discard(),
+                      })
+                    }
+                  >
+                    Go back to the published version
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!online}
+                    onSelect={() =>
+                      setQuestion(questions.unpublish(page.title, () => void unpublish()))
+                    }
+                  >
+                    Unpublish
+                  </DropdownMenuItem>
+                </>
+              )}
+              <DropdownMenuItem
+                variant="destructive"
+                disabled={!online}
+                onSelect={() =>
+                  setQuestion(
+                    questions.deletePage(draft.title || page.title, published, () => void remove()),
+                  )
+                }
+              >
+                Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Button disabled={!online || conflict || upToDate} onClick={askToPublish}>
+            {published ? "Update" : "Publish"}
+          </Button>
         </div>
-        <div className="pub-preview">
-          <div className="pub-preview-heading">
-            <h3>Live preview</h3>
-            <span>Same HTML as your public page</span>
-          </div>
-          {rendered ? (
-            <iframe
-              title="Published page preview"
-              sandbox=""
-              srcDoc={rendered}
-              referrerPolicy="no-referrer"
-            />
-          ) : (
-            <p role="status" className="pub-notice">
-              Enter a valid URL slug to see your preview.
+      }
+      detailsTitle="Details"
+      detailsOpen={details}
+      onDetailsOpenChange={setDetails}
+      details={
+        <PageDetails
+          draft={draft}
+          change={change}
+          kind={page.kind}
+          taken={taken}
+          knownTags={[...new Set(others.flatMap((entry) => entry.data.keywords ?? []))].sort()}
+          siteUrl={site.url}
+          publicUrl={root}
+          publishedSlug={published ? page.slug : undefined}
+          addPicture={addPicture}
+        />
+      }
+    >
+      <div className="pub-editor">
+        {conflict && (
+          <div className="pub-conflict" role="alert">
+            <p>
+              This page was also changed in another tab or on another device, so what you have here
+              isn't saved.
             </p>
-          )}
-        </div>
-      </div>
-      <Dialog open={confirm} onOpenChange={setConfirm}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Make this site public?</DialogTitle>
-            <DialogDescription>
-              Anyone with the public URL will be able to read your published pages. Your Markdown
-              sources and drafts stay private in your pod. Copies already made by readers cannot be
-              recalled.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="pub-actions">
-            <Button variant="outline" onClick={() => setConfirm(false)}>
-              Keep private
-            </Button>
-            <Button disabled={!online} onClick={() => save("publish", true)}>
-              Publish publicly
-            </Button>
+            <div className="pub-actions">
+              <Button size="sm" disabled={!online} onClick={keepMine}>
+                Keep this version
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const other = current();
+                  if (other) show(working(other), stamp(other));
+                }}
+              >
+                Use the other version
+              </Button>
+            </div>
           </div>
+        )}
+        <BodyEditor
+          key={opened.version}
+          ref={body}
+          opened={opened.body}
+          siteUrl={site.url}
+          theme={site.data.theme}
+          cover={draft.image}
+          onCover={(image) => change({ image })}
+          onChange={(text) => change({ body: text })}
+          addPicture={addPicture}
+          before={
+            <TitleField
+              value={draft.title}
+              kind={page.kind}
+              onChange={(title) => change({ title })}
+              onDone={() => body.current?.focus()}
+            />
+          }
+        />
+      </div>
+      <Confirm question={question} close={() => setQuestion(undefined)} />
+      <PreviewDialog
+        open={preview !== undefined}
+        onClose={() => setPreview(undefined)}
+        siteUrl={site.url}
+        publicUrl={root}
+        site={site.data}
+        pages={preview ?? []}
+        start={preview?.at(-1)?.slug ?? page.slug}
+        note="Only you can see this. It is how the page will look once published."
+      />
+      <Dialog
+        open={publishing !== undefined}
+        onOpenChange={(open) => !open && publishing !== "working" && setPublishing(undefined)}
+      >
+        <DialogContent className="pub-publish">
+          {publishing === "done" ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>“{page.title}” is live</DialogTitle>
+                <DialogDescription>Anyone with this link can read it.</DialogDescription>
+              </DialogHeader>
+              <PublicLink
+                url={address(page)}
+                onPreview={
+                  session.mode === "demo"
+                    ? () => {
+                        setPublishing(undefined);
+                        openPreview();
+                      }
+                    : undefined
+                }
+              />
+              {session.mode === "demo" && (
+                <p className="pub-muted">
+                  This is a demo, so the link only opens a preview. With your own account it is a
+                  real page on the web.
+                </p>
+              )}
+              <div className="pub-actions pub-actions-end">
+                <Button variant="outline" onClick={() => goTo({ site: siteKey })}>
+                  Go to the site
+                </Button>
+                <Button onClick={() => setPublishing(undefined)}>Keep writing</Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <DialogHeader>
+                <DialogTitle>Publish “{draft.title}”?</DialogTitle>
+                <DialogDescription>Anyone on the web will be able to read:</DialogDescription>
+              </DialogHeader>
+              <ul className="pub-public-list">
+                <li>
+                  This {page.kind}
+                  {pictures > 0 &&
+                    ` and its ${pictures === 1 ? "picture" : `${pictures} pictures`}`}
+                </li>
+                <li>
+                  {site.data.publicUrl
+                    ? `Your front page, which will ${page.kind === "post" ? "list this post" : "have this page in its menu"}`
+                    : `The front page of ${site.data.name}, with the name ${site.data.author}`}
+                </li>
+              </ul>
+              <p className="pub-muted">
+                Drafts and their pictures stay private. You can unpublish whenever you like, though
+                people may have kept a copy.
+              </p>
+              {undescribed > 0 && (
+                <p className="pub-notice">
+                  {undescribed === 1
+                    ? "One picture has no description, so people who can't see it won't know what it shows."
+                    : `${undescribed} pictures have no description, so people who can't see them won't know what they show.`}
+                </p>
+              )}
+              <div className="pub-actions pub-actions-end">
+                <Button
+                  variant="outline"
+                  disabled={publishing === "working"}
+                  onClick={() => setPublishing(undefined)}
+                >
+                  Not yet
+                </Button>
+                <Button
+                  disabled={!online || publishing === "working"}
+                  onClick={() => void publish()}
+                >
+                  {publishing === "working" ? "Publishing…" : "Publish now"}
+                </Button>
+              </div>
+            </>
+          )}
         </DialogContent>
       </Dialog>
-    </section>
+    </AppFrame>
+  );
+}
+function TitleField({
+  value,
+  kind,
+  onChange,
+  onDone,
+}: {
+  value: string;
+  kind: PageData["kind"];
+  onChange: (value: string) => void;
+  onDone: () => void;
+}) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a longer title needs more lines
+  useEffect(() => {
+    const element = field.current;
+    if (!element) return;
+    const resize = () => {
+      element.style.height = "0";
+      element.style.height = `${element.scrollHeight}px`;
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    if (element.parentElement) observer.observe(element.parentElement);
+    return () => observer.disconnect();
+  }, [value]);
+  function key(event: KeyboardEvent) {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    onDone();
+  }
+  return (
+    <textarea
+      ref={field}
+      id="pub-title"
+      className="pub-title"
+      aria-label="Title"
+      rows={1}
+      maxLength={200}
+      placeholder={kind === "post" ? "Post title" : "Page title"}
+      value={value}
+      onKeyDown={key}
+      onChange={(event) => onChange(event.target.value.replace(/\s*\n\s*/g, " "))}
+    />
   );
 }
