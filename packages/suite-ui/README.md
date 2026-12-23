@@ -406,7 +406,8 @@ native disclosure. Bind that prop to Settings › Advanced, never to the resourc
 
 `TypedView` and `TypedRendererProps` accept an optional `resolveImage: ImageResolver`,
 `(url: string, signal: AbortSignal) => Promise<string | undefined>`. Supply a stable resolver
-that reads through the authenticated SDK and returns an object URL. Contacts, tracks and
+that reads through the authenticated SDK and returns an object URL, or the SVG `data:` URL that
+`imageBlobUrl` makes; a `data:` URL in the data itself is rejected. Contacts, tracks and
 photos show a placeholder while resolving, after rejection/undefined/unsafe output, and
 after image load errors. Reads are aborted on URL/resolver changes and unmount; late
 results are ignored. The caller owns object URL creation, caching and revocation, including
