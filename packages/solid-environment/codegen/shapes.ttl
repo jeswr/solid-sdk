@@ -1,0 +1,104 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/environment 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/profiles/environment/shapes#QuantityValueShape> a sh:NodeShape;
+    sh:targetClass <http://qudt.org/schema/qudt/QuantityValue>;
+    sh:property [
+  sh:name "numericValue";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://qudt.org/schema/qudt/numericValue>;
+  sh:datatype xsd:decimal
+], [
+  sh:name "unit";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://qudt.org/schema/qudt/unit>;
+  sh:nodeKind sh:IRI;
+  sh:in (<http://qudt.org/vocab/unit/DEG_C> <http://qudt.org/vocab/unit/MicroGM-PER-M3> <http://qudt.org/vocab/unit/PERCENT> <http://qudt.org/vocab/unit/PPM> <http://qudt.org/vocab/unit/UNITLESS>)
+].
+<https://jeswr.org/ns/profiles/environment/shapes#FeatureOfInterestShape> a sh:NodeShape;
+    sh:targetClass <http://www.w3.org/ns/sosa/FeatureOfInterest>;
+    sh:property [
+  sh:name "label";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:minLength 1;
+  sh:path <http://www.w3.org/2000/01/rdf-schema#label>;
+  sh:pattern "\\S"
+].
+<https://jeswr.org/ns/profiles/environment/shapes#ObservationShape> a sh:NodeShape;
+    sh:targetClass <http://www.w3.org/ns/sosa/Observation>;
+    sh:property [
+  sh:name "hasFeatureOfInterest";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://www.w3.org/ns/sosa/hasFeatureOfInterest>;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "hasResult";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://www.w3.org/ns/sosa/hasResult>;
+  sh:class <http://qudt.org/schema/qudt/QuantityValue>;
+  sh:nodeKind sh:IRI;
+  sh:node <https://jeswr.org/ns/profiles/environment/shapes#QuantityValueShape>
+], [
+  sh:name "madeBySensor";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://www.w3.org/ns/sosa/madeBySensor>;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "observedProperty";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://www.w3.org/ns/sosa/observedProperty>;
+  sh:nodeKind sh:IRI;
+  sh:in (<https://jeswr.org/ns/sectors/environment#AirQualityIndex> <https://jeswr.org/ns/sectors/environment#AirTemperature> <https://jeswr.org/ns/sectors/environment#CO2Concentration> <https://jeswr.org/ns/sectors/environment#FanSpeedLevel> <https://jeswr.org/ns/sectors/environment#FilterLifeRemaining> <https://jeswr.org/ns/sectors/environment#PM10MassConcentration> <https://jeswr.org/ns/sectors/environment#PM2_5MassConcentration> <https://jeswr.org/ns/sectors/environment#RelativeHumidity> <https://jeswr.org/ns/sectors/environment#VOCIndex>)
+], [
+  sh:name "resultTime";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://www.w3.org/ns/sosa/resultTime>;
+  sh:datatype xsd:dateTime
+].
+<https://jeswr.org/ns/profiles/environment/shapes#PlatformShape> a sh:NodeShape;
+    sh:targetClass <http://www.w3.org/ns/sosa/Platform>;
+    sh:property [
+  sh:name "label";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2000/01/rdf-schema#label>
+].
+<https://jeswr.org/ns/profiles/environment/shapes#SensorShape> a sh:NodeShape;
+    sh:targetClass <http://www.w3.org/ns/sosa/Sensor>;
+    sh:property [
+  sh:name "label";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:minLength 1;
+  sh:path <http://www.w3.org/2000/01/rdf-schema#label>;
+  sh:pattern "\\S"
+], [
+  sh:name "isHostedBy";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/sosa/isHostedBy>;
+  sh:class <http://www.w3.org/ns/sosa/Platform>;
+  sh:nodeKind sh:IRI;
+  sh:node <https://jeswr.org/ns/profiles/environment/shapes#PlatformShape>
+], [
+  sh:name "manufacturer";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/manufacturer>
+], [
+  sh:name "model";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://schema.org/model>
+].
