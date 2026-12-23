@@ -118,6 +118,9 @@ shared individually is refused.
 outside the storage or a registration error does not stop the store opening. `store.registration`
 is `registered`, `skipped` (shared folder), or `failed` with a user-facing `message` and the
 `cause`; `await store.retryRegistration()` re-verifies a previously shared folder and tries again.
+`initialise({ deferRegistration: true })` resolves without waiting for the index: `store.registration`
+is updated later, and `await store.registered` waits for it. `initialise({ load: true })` also returns
+the user's trips, read beside the folder checks and handed over only once those have passed.
 The tolerant open for a WebID outside the storage is `tripsTypeIndex` (this package's local
 read-only shim); `@jeswr/pod-type-index` has no shared tolerant constructor yet.
 
