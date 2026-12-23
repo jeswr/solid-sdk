@@ -1,0 +1,357 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * One bounded, read-only look at the documents the Suite's apps keep in a pod. Every document
+ * goes through {@link PodOutput} (scope, memory, audit and profile exclusions) and the owner's
+ * registered shared context is withheld, exactly as for `pod_read` and `search`.
+ */
+import { isDirectChild } from "@jeswr/solid-docs/layout";
+import { termsEqual } from "@jeswr/suite-vocab";
+import { DataFactory, type Store } from "n3";
+import { podScopedUrlOrUndefined } from "../auth.js";
+import { parseBoundedRdf } from "../bounded-rdf.js";
+import { mediaType, RDF_MEDIA_TYPES } from "../content.js";
+import { MemoryNode, status } from "../memory-context.js";
+import { PodOutput, podOutputError, registeredContextUrls } from "../output.js";
+import { requireContextReadAccess } from "../personal-data.js";
+import { POD_READ_TIMEOUT_MS, withPodDataAccess, withPodFetchLimits } from "../pod-operation.js";
+import { type PodPort, podSearchLimits } from "../pod-port.js";
+import { SearchBudget, searchLimit } from "../search-budget.js";
+import { EverydayToolError } from "./error.js";
+
+const SOLID = "http://www.w3.org/ns/solid/terms#";
+const PREFERENCES = "http://www.w3.org/ns/pim/space#preferencesFile";
+const RDF_ACCEPT = "text/turtle, application/ld+json;q=0.9";
+/** A personal pod's everyday items; an operator's searchLimits.maxResources takes precedence. */
+const MAX_RESOURCES = 2000;
+const CONCURRENCY = 12;
+
+export interface AppDocument {
+  /** The document's own URL after any redirect, which its subjects are named from. */
+  url: string;
+  dataset: Store;
+  etag?: string | undefined;
+}
+export interface Registration {
+  instance?: string;
+  container?: string;
+}
+
+class ReadBudgetSpent extends Error {
+  constructor() {
+    super("Search resource/time budget exhausted.");
+  }
+}
+
+function documentUrl(url: string): string {
+  const parsed = new URL(url);
+  parsed.hash = "";
+  return parsed.href;
+}
+const missing = (error: unknown) => [404, 410].includes(status(error) ?? 0);
+
+export class AppReader {
+  /** Reading stopped at the time or resource limit, so something may be left out. */
+  incomplete = false;
+  /** Documents that are there but could not be read. */
+  unreadable = 0;
+  private reads = 0;
+  private failure: unknown;
+  private readonly output: PodOutput;
+
+  constructor(
+    private readonly pod: PodPort,
+    private readonly budget: SearchBudget,
+    private readonly expired: Promise<never>,
+    private readonly contexts: readonly string[],
+  ) {
+    this.output = new PodOutput(pod);
+  }
+
+  /** Scope and exclusion filtering, without reading. */
+  allowed(url: string): string | undefined {
+    const target = this.output.candidate(url);
+    if (!target) return undefined;
+    try {
+      requireContextReadAccess(target, this.contexts);
+      return target;
+    } catch {
+      return undefined;
+    }
+  }
+
+  get active(): boolean {
+    return this.budget.active;
+  }
+
+  private async bounded<T>(operation: () => Promise<T>): Promise<T> {
+    if (!this.budget.active) throw new ReadBudgetSpent();
+    // A port that ignores the abort signal must not hold the call open.
+    return Promise.race([operation(), this.expired]);
+  }
+
+  /** Count what could not be read instead of failing the whole call. */
+  note(error: unknown): void {
+    if (error instanceof ReadBudgetSpent || this.budget.spent) this.incomplete = true;
+    else {
+      this.unreadable += 1;
+      this.failure ??= error;
+    }
+  }
+
+  /** When nothing at all could be read, an empty answer would be wrong: report why. */
+  requireSomeAccess(): void {
+    if (this.reads === 0 && this.failure !== undefined) throw this.failure;
+  }
+
+  /** A parsed RDF document, or undefined when it is missing or is another kind of file. */
+  async document(url: string): Promise<AppDocument | undefined> {
+    const target = this.allowed(url);
+    if (!target) return undefined;
+    let read: Awaited<ReturnType<PodOutput["read"]>>;
+    try {
+      read = await this.bounded(() => this.output.read(target, { accept: RDF_ACCEPT }));
+    } catch (error) {
+      if (missing(error)) return undefined;
+      throw error;
+    }
+    this.reads += 1;
+    const final = this.allowed(read.url ?? target);
+    if (!final || read.isContainer || !RDF_MEDIA_TYPES.has(mediaType(read.contentType)))
+      return undefined;
+    return {
+      url: documentUrl(final),
+      dataset: await parseBoundedRdf(
+        new TextDecoder("utf-8", { fatal: true }).decode(read.body),
+        mediaType(read.contentType),
+        documentUrl(final),
+      ),
+      etag: read.etag,
+    };
+  }
+
+  /** The files directly inside a folder; a folder that does not exist yet has none. */
+  async files(container: string): Promise<string[]> {
+    const target = this.allowed(container);
+    if (!target?.endsWith("/")) return [];
+    try {
+      const entries = await this.bounded(() => this.output.candidates(target));
+      this.reads += 1;
+      return entries
+        .filter(
+          (entry) =>
+            !entry.isContainer &&
+            isDirectChild(entry.url, target) &&
+            !/\.(?:acl|acr|meta)$/i.test(new URL(entry.url).pathname),
+        )
+        .map((entry) => entry.url);
+    } catch (error) {
+      if (!missing(error)) this.note(error);
+      return [];
+    }
+  }
+
+  /** Read many documents at once, keeping what `use` returns in the order given. */
+  async each<T>(
+    urls: Iterable<string>,
+    use: (document: AppDocument) => T | undefined,
+  ): Promise<T[]> {
+    const queue = [...new Set(urls)];
+    const found = new Array<T | undefined>(queue.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < queue.length) {
+        const at = next++;
+        if (!this.budget.active) {
+          this.incomplete = true;
+          return;
+        }
+        try {
+          const document = await this.document(queue[at] as string);
+          if (document) found[at] = use(document);
+        } catch (error) {
+          this.note(error);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker));
+    return found.filter((value) => value !== undefined) as T[];
+  }
+
+  /**
+   * In-pod places the owner's Type Indexes register for a class. Discovery only adds places:
+   * a profile, preferences or index that cannot be read leaves the Suite's usual folders.
+   */
+  async registrations(forClass: string, publicToo = false): Promise<Registration[]> {
+    if (!this.pod.webId) return [];
+    const read = async (url: string): Promise<Store | undefined> => {
+      try {
+        const raw = await this.bounded(() =>
+          withPodDataAccess(this.pod, "profile-discovery", () =>
+            this.pod.read(url, { accept: RDF_ACCEPT }),
+          ),
+        );
+        return await parseBoundedRdf(
+          new TextDecoder("utf-8", { fatal: true }).decode(raw.body),
+          mediaType(raw.contentType || "text/turtle"),
+          raw.url ?? url,
+        );
+      } catch {
+        return undefined;
+      }
+    };
+    const inPod = (url: string) => podScopedUrlOrUndefined({ podRoot: this.pod.root }, url);
+    const profileUrl = documentUrl(this.pod.webId);
+    const profile = await read(inPod(profileUrl) ? profileUrl : this.pod.webId);
+    if (!profile) return [];
+    const named = (dataset: Store, predicate: string) =>
+      [...new MemoryNode(this.pod.webId, dataset, DataFactory).terms(predicate)].flatMap((term) => {
+        const url = term.termType === "NamedNode" ? inPod(term.value) : undefined;
+        return url ? [documentUrl(url)] : [];
+      });
+    const indexes = new Set(named(profile, `${SOLID}privateTypeIndex`));
+    for (const url of new Set(named(profile, PREFERENCES))) {
+      const preferences = await read(url);
+      if (preferences)
+        for (const index of named(preferences, `${SOLID}privateTypeIndex`)) indexes.add(index);
+    }
+    if (publicToo) for (const url of named(profile, `${SOLID}publicTypeIndex`)) indexes.add(url);
+    const found: Registration[] = [];
+    for (const index of indexes) {
+      const dataset = await read(index);
+      if (!dataset) continue;
+      for (const subject of dataset.getSubjects(
+        DataFactory.namedNode(`${SOLID}forClass`),
+        null,
+        null,
+      )) {
+        const entry = new MemoryNode(subject, dataset, DataFactory);
+        if (![...entry.terms(`${SOLID}forClass`)].some((term) => termsEqual(term.value, forClass)))
+          continue;
+        for (const [predicate, kind] of [
+          [`${SOLID}instance`, "instance"],
+          [`${SOLID}instanceContainer`, "container"],
+        ] as const)
+          for (const term of entry.terms(predicate)) {
+            const url = term.termType === "NamedNode" ? this.allowed(term.value) : undefined;
+            if (url) found.push({ [kind]: documentUrl(url) });
+          }
+      }
+    }
+    return found;
+  }
+
+  /** The advice that goes with a partial answer. */
+  hints(): string[] {
+    return [
+      ...(this.incomplete
+        ? ["Reading stopped at the time limit, so some items may be missing."]
+        : []),
+      ...(this.unreadable
+        ? [
+            `${this.unreadable} ${this.unreadable === 1 ? "item" : "items"} could not be read and ${this.unreadable === 1 ? "is" : "are"} not included.`,
+          ]
+        : []),
+    ];
+  }
+}
+
+/** Run one tool call's reads under a single deadline and resource limit. */
+export async function withAppReader<T>(
+  source: PodPort,
+  operation: (reader: AppReader) => Promise<T>,
+): Promise<T> {
+  const limits = podSearchLimits(source);
+  const budget = new SearchBudget(
+    searchLimit(limits?.maxResources ?? MAX_RESOURCES, "maxResources"),
+    searchLimit(limits?.maxTimeMs ?? POD_READ_TIMEOUT_MS, "maxTimeMs"),
+  );
+  if (limits?.maxResources === 0 || limits?.maxTimeMs === 0)
+    throw new EverydayToolError("Reading is turned off by this server's search limits.");
+  const claim = (url: string) => {
+    if (!budget.claim(url)) throw new ReadBudgetSpent();
+  };
+  const head = source.head;
+  const pod: PodPort = {
+    root: source.root,
+    webId: source.webId,
+    write: async () => {
+      throw new Error("write disabled: a read cannot write");
+    },
+    delete: async () => {
+      throw new Error("write disabled: a read cannot write");
+    },
+    async read(url, options) {
+      claim(url);
+      return source.read(url, options);
+    },
+    async list(url) {
+      claim(url);
+      return source.list(url);
+    },
+    ...(head
+      ? {
+          async head(url: string) {
+            claim(url);
+            return head.call(source, url);
+          },
+        }
+      : {}),
+  };
+  let expire: () => void = () => {};
+  const expired = new Promise<never>((_resolve, reject) => {
+    expire = () => reject(new ReadBudgetSpent());
+  });
+  // Nothing may be waiting for it when the time runs out.
+  expired.catch(() => {});
+  const timer = setTimeout(() => {
+    budget.stop();
+    expire();
+  }, limits?.maxTimeMs ?? POD_READ_TIMEOUT_MS);
+  try {
+    return await withPodFetchLimits(
+      (fetcher) => budget.wrap(fetcher),
+      async () => {
+        const contexts = await Promise.race([registeredContextUrls(pod, source), expired]);
+        return operation(new AppReader(pod, budget, expired, contexts));
+      },
+    );
+  } catch (error) {
+    if (error instanceof ReadBudgetSpent || (budget.spent && isUnknown(error)))
+      throw new EverydayToolError(
+        "The pod took too long to answer. Try again, or ask for a narrower range.",
+      );
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    budget.stop();
+  }
+}
+
+function isUnknown(error: unknown): boolean {
+  return (
+    !(error instanceof EverydayToolError) &&
+    podOutputError(error).message === "Pod operation failed"
+  );
+}
+
+/** A short, stable name for an item: its path inside the pod. */
+export function itemId(pod: PodPort, url: string): string {
+  return url.slice(pod.root.length);
+}
+
+/** Accept the id a tool returned, or the item's full address. */
+export function itemUrl(pod: PodPort, id: string, listTool: string): string {
+  let url: string | undefined;
+  try {
+    const parsed = new URL(id, pod.root);
+    if (!parsed.search && !parsed.username && !parsed.password) {
+      parsed.hash = "";
+      url = podScopedUrlOrUndefined({ podRoot: pod.root }, parsed.href);
+    }
+  } catch {
+    // Not an address.
+  }
+  if (!url || url.endsWith("/"))
+    throw new EverydayToolError(`That id is not an item in this pod. Use an id from ${listTool}.`);
+  return url;
+}

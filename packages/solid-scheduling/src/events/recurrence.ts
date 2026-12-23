@@ -4,18 +4,30 @@ import { RRule } from "./rrule.js";
 import type { CalendarDate, CalendarEvent, RecurrenceRule } from "./types.js";
 import { asDate, durationMilliseconds, validateEvent, validateRule } from "./validation.js";
 
+/** Building a formatter costs far more than using one, and a long series converts every date. */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function formatter(timeZone: string): Intl.DateTimeFormat {
+  let cached = formatters.get(timeZone);
+  if (!cached) {
+    cached = new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+    // Zone names come from stored events, so keep only a few.
+    if (formatters.size >= 32) formatters.clear();
+    formatters.set(timeZone, cached);
+  }
+  return cached;
+}
 /** Encode the zone's wall-clock fields as UTC fields for rrule's floating-date API. */
 export function wallClock(date: Date, timeZone: string): Date {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
+  const parts = formatter(timeZone).formatToParts(date);
   const get = (type: string) => Number(parts.find((part) => part.type === type)?.value);
   return new Date(
     Date.UTC(

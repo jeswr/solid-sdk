@@ -24,6 +24,7 @@ import {
   registrationWriteCount,
   SHARED_CONTEXT_PATH,
 } from "./context-discovery.js";
+import { EverydayToolError } from "./everyday/error.js";
 import {
   AUXILIARY_MUTATION_DENIED,
   MUTATION_DISCOVERY_UNAVAILABLE,
@@ -553,6 +554,8 @@ function chatRepairPendingMessage(error: unknown): string | undefined {
 
 /** Public diagnostics are fixed strings: backend errors may contain rejected values. */
 export function podOutputError(error: unknown): Error {
+  // Composed for the assistant by the everyday tools, never from a backend error.
+  if (error instanceof EverydayToolError) return error;
   const repair = chatRepairPendingMessage(error);
   if (repair) return new Error(repair);
   const message = error instanceof Error ? error.message : String(error);
