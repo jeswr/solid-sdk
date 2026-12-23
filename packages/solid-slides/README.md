@@ -4,7 +4,7 @@
 
 Generated presentation and slide entities, Markdown interchange, immutable slide operations and atomic pod storage for Slides.
 
-`codegen/slides.ontology.ttl`, `slides.shapes.ttl` and `codegen.config.json` generate every RDF accessor, guard and model declaration in `src/generated/`. `src/model.ts` is the thin document facade: it assembles generated Presentation and Slide entities in one document and validates hash-node membership. Parsing uses fetch-rdf; serialising uses rdf-serialize/N3 Writer. No runtime/generator modifications.
+A release of the Slides ontology made in [Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/` and pinned in `codegen/concord.json` through [`@jeswr/concord-models`](../../tools/concord-models/README.md), and `codegen.config.json` generate every RDF accessor, guard and model declaration in `src/generated/`. `src/model.ts` is the thin document facade: it assembles generated Presentation and Slide entities in one document and validates hash-node membership. Parsing uses fetch-rdf; serialising uses rdf-serialize/N3 Writer. No runtime/generator modifications.
 
 The presentation class is `http://schema.org/PresentationDigitalDocument`. Its name, description and parts use schema:name, schema:description and schema:hasPart; dates use dct:created/modified. Slides use `https://jeswr.org/ns/slides#Slide`, schema:position/name/text/image and suite layout/secondBody/imageAlt/speakerNotes/hidden/drawing. Presentation theme and aspectRatio are suite properties. The drawing value is an opaque IRI, without rendering or a class assertion on the linked document.
 

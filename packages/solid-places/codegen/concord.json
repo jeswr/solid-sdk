@@ -1,0 +1,57 @@
+{
+  "olderTypes": {
+    "https://schema.org/Place": ["http://schema.org/Place"]
+  },
+  "fields": {
+    "https://schema.org/Place": {
+      "https://schema.org/name": {
+        "name": "name",
+        "also": ["http://schema.org/name"]
+      },
+      "https://schema.org/address": {
+        "name": "address",
+        "also": ["http://schema.org/address"]
+      },
+      "https://schema.org/latitude": {
+        "name": "latitude",
+        "also": ["http://schema.org/latitude"]
+      },
+      "https://schema.org/longitude": {
+        "name": "longitude",
+        "also": ["http://schema.org/longitude"]
+      },
+      "https://schema.org/category": {
+        "name": "category",
+        "also": ["http://schema.org/category"]
+      },
+      "https://schema.org/description": "notes",
+      "https://schema.org/identifier": {
+        "name": "externalId",
+        "also": ["http://schema.org/identifier"]
+      }
+    },
+    "https://jeswr.org/ns/places#Visit": {
+      "https://schema.org/location": {
+        "name": "place",
+        "links": "http",
+        "separate": true,
+        "also": ["http://schema.org/location"]
+      },
+      "https://schema.org/description": "notes"
+    },
+    "https://jeswr.org/ns/places#Journey": {
+      "https://schema.org/distance": {
+        "name": "distance",
+        "also": ["http://schema.org/distance"]
+      }
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/places",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "05d49b4aec755923be43b1dc5438a8e38fb58994ee08df12f358e39fde7dbbc7",
+      "ontology.shacl.ttl": "9f1b36875457f47fcfd4f82175eee3924d3057576f58b5469358c922c9b2c88a"
+    }
+  }
+}

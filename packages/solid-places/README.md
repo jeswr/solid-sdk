@@ -3,7 +3,7 @@
 <!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 # @jeswr/solid-places
 
-Private places history for Solid Suite. All RDF accessors, shapes and runtime manifests are generated from `codegen/places.ontology.ttl`, `codegen/places.shapes.ttl` and `codegen.config.json`. `src/model.ts` is a thin facade that validates a generated build before serialising and checks end time follows start time. There are no hand-written RDF model classes.
+Private places history for Solid Suite. All RDF accessors, shapes and runtime manifests are generated from a release of the Places ontology made in [Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/` and pinned in `codegen/concord.json` through [`@jeswr/concord-models`](../../tools/concord-models/README.md), and `codegen.config.json`. A visit's place is a record in another file, so its class is not checked. Older `http://schema.org/` addresses are read but never written, except for the properties that places, visits and journeys share (`description`, `startTime`, `endTime`), which the generator can't read under two addresses. `src/model.ts` is a thin facade that validates a generated build before serialising and checks end time follows start time. There are no hand-written RDF model classes.
 
 | Entity | Class | Properties |
 | --- | --- | --- |

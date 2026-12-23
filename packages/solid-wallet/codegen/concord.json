@@ -1,0 +1,34 @@
+{
+  "fields": {
+    "https://schema.org/DigitalDocument": {
+      "https://schema.org/name": "name",
+      "https://jeswr.org/ns/wallet#itemKind": "kind",
+      "https://schema.org/identifier": "identifier",
+      "https://jeswr.org/ns/wallet#issuerName": "issuerName",
+      "https://schema.org/validFrom": "validFrom",
+      "https://schema.org/expires": "expires",
+      "https://jeswr.org/ns/wallet#holderName": "holderName",
+      "https://schema.org/description": "notes",
+      "https://schema.org/keywords": "tags",
+      "https://schema.org/associatedMedia": {
+        "name": "file",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/wallet#credential": {
+        "name": "credential",
+        "links": "http"
+      },
+      "http://purl.org/dc/terms/created": "created",
+      "http://purl.org/dc/terms/modified": "modified",
+      "https://jeswr.org/ns/wallet#favourite": "favourite"
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/wallet",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "c12bd97c216e8861ca6e7b0f7aa471cda7f73ffa88955f116f045a994d35e8ef",
+      "ontology.shacl.ttl": "c5f23f64cc62d9368bd33cbbe762af3397f963489eb62587e30e3eb15dd91801"
+    }
+  }
+}

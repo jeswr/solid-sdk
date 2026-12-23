@@ -1,0 +1,42 @@
+{
+  "fields": {
+    "http://schema.org/PresentationDigitalDocument": {
+      "http://schema.org/name": "name",
+      "http://schema.org/description": "description",
+      "https://jeswr.org/ns/slides#theme": "theme",
+      "https://jeswr.org/ns/slides#aspectRatio": "aspectRatio",
+      "http://purl.org/dc/terms/created": "created",
+      "http://purl.org/dc/terms/modified": "modified",
+      "http://schema.org/hasPart": {
+        "name": "slideUrls",
+        "links": "http"
+      }
+    },
+    "https://jeswr.org/ns/slides#Slide": {
+      "http://schema.org/position": "position",
+      "https://jeswr.org/ns/slides#layout": "layout",
+      "http://schema.org/name": "title",
+      "http://schema.org/text": "body",
+      "https://jeswr.org/ns/slides#secondBody": "secondBody",
+      "http://schema.org/image": {
+        "name": "image",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/slides#imageAlt": "imageAlt",
+      "https://jeswr.org/ns/slides#speakerNotes": "notes",
+      "https://jeswr.org/ns/slides#hidden": "hidden",
+      "https://jeswr.org/ns/slides#drawing": {
+        "name": "drawing",
+        "links": "http"
+      }
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/slides",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "32643dadc11dcd35f03f432897491f7c21a808665d7a35023b6579ad4f2fa5e3",
+      "ontology.shacl.ttl": "b9fbf8b26cdf9d692b627df17fc344e8d53a6fdf8de36fc3849a78caf717e667"
+    }
+  }
+}

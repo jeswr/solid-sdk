@@ -3,64 +3,64 @@
 @prefix sh: <http://www.w3.org/ns/shacl#>.
 @prefix shapes: <https://jeswr.org/ns/templates/shapes#>.
 
-shapes:012ee7a22079948dcdedf9256c30cd03e10520195a79933b528d8cf43eb372ca-n2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "notes";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:1ad0ad5415fdd724cae870d5df4c2a23b6358b7ef19475494d1bb5bee98aa300-n3.
-shapes:0b1f2d9d419c8084901bc2d7335fb016b1e22760ba71841f510d1ecd58127ecf-Template-modified sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
+shapes:04f881b6a961fea5d6e9b556170764d8958c38df56a87b65e9d155c6c034937b-Template-modified sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
     sh:maxCount 1;
     sh:name "modified";
     sh:path dct:modified.
-shapes:1ad0ad5415fdd724cae870d5df4c2a23b6358b7ef19475494d1bb5bee98aa300-n3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "tasks";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
-shapes:1e0187e36de8e9cf4fb96a8d663e76b39279746f4dfe6d8b5c363a455bc34f1e-Template-image sh:maxCount 1;
-    sh:name "previewImage";
-    sh:nodeKind sh:IRI;
-    sh:path schema:image;
-    sh:pattern "^https?://".
-shapes:30c82c419d0fc34711c41e32d3e937894716a4529c7dbd8cfb5c571f7a1ece2d-Template-creator sh:maxCount 1;
-    sh:name "author";
-    sh:nodeKind sh:IRI;
-    sh:path dct:creator;
-    sh:pattern "^https?://".
-shapes:362cea99c7c600ceca39fede9ef6cb98a47b5483b5b97c4f25fb509eb7aea1c3-Template-about sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:in shapes:6837985206a8e541b49f131889489972851b35dddc7303c5bf497610bcdfce96-n0;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "app";
-    sh:path schema:about.
-shapes:41d2b2d4251e6c3e2833b5037811c4c38708e63944efdbab9cc2c6b03317993d-n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "sheets";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:012ee7a22079948dcdedf9256c30cd03e10520195a79933b528d8cf43eb372ca-n2.
-shapes:472905904e170400734bf9bf2d845aadec23090606cb606c61eb62be18fba3e7-Template-created sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
-    sh:maxCount 1;
-    sh:name "created";
-    sh:path dct:created.
-shapes:5408d995bcb7941258900c2a31b695f6b792176a0a0f18707dc4b8efdebb5436-Template-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "name";
-    sh:path schema:name;
-    sh:pattern "\\S".
-shapes:66bbe7a014dd58a2fb033a45991ed520c595b239690f5f990140c5ec822c1eeb-Template-genre sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:name "category";
-    sh:path schema:genre;
-    sh:pattern "\\S".
-shapes:6837985206a8e541b49f131889489972851b35dddc7303c5bf497610bcdfce96-n0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "docs";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:41d2b2d4251e6c3e2833b5037811c4c38708e63944efdbab9cc2c6b03317993d-n1.
-shapes:6e4bf37c07826b101da9a7b46a516cb29b190dcc7c101d57a008fe426a82f139-TemplateShape a sh:NodeShape;
-    sh:property shapes:0b1f2d9d419c8084901bc2d7335fb016b1e22760ba71841f510d1ecd58127ecf-Template-modified, shapes:1e0187e36de8e9cf4fb96a8d663e76b39279746f4dfe6d8b5c363a455bc34f1e-Template-image, shapes:30c82c419d0fc34711c41e32d3e937894716a4529c7dbd8cfb5c571f7a1ece2d-Template-creator, shapes:362cea99c7c600ceca39fede9ef6cb98a47b5483b5b97c4f25fb509eb7aea1c3-Template-about, shapes:472905904e170400734bf9bf2d845aadec23090606cb606c61eb62be18fba3e7-Template-created, shapes:5408d995bcb7941258900c2a31b695f6b792176a0a0f18707dc4b8efdebb5436-Template-name, shapes:66bbe7a014dd58a2fb033a45991ed520c595b239690f5f990140c5ec822c1eeb-Template-genre, shapes:b16508adcad0e1248663af73d23a0abf4f0f01459ce1169d9509bbd5bd8fe2d9-Template-description, shapes:cb8aaefa398d1f4df08f21d11d0d832fee25ca81e5507d7189b22f4a3d33fb0c-Template-text, shapes:d7a2fe9a866e2b84f9d2a9b17125312f79adf3d6e9f769883241a51e669eab4f-Template-url;
-    sh:targetClass <https://jeswr.org/ns/templates#Template>.
-shapes:b16508adcad0e1248663af73d23a0abf4f0f01459ce1169d9509bbd5bd8fe2d9-Template-description sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+shapes:0f3f59129c2ee951c585bbea9f1ff2b1a564b640008706bc803da3f0948796ce-Template-description sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
     sh:maxCount 1;
     sh:name "description";
     sh:path schema:description.
-shapes:cb8aaefa398d1f4df08f21d11d0d832fee25ca81e5507d7189b22f4a3d33fb0c-Template-text sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:name "previewText";
-    sh:path schema:text.
-shapes:d7a2fe9a866e2b84f9d2a9b17125312f79adf3d6e9f769883241a51e669eab4f-Template-url sh:maxCount 1;
+shapes:1524e3bd5b45fe7769bf1cf0a8dd58d26d587c50446bc327de25192e23be8431-Template-url sh:maxCount 1;
     sh:minCount 1;
     sh:name "content";
     sh:nodeKind sh:IRI;
     sh:path schema:url;
     sh:pattern "^https?://".
+shapes:237de2ea38621ecf43b2ba02f0de87dd731f03803feaaab2b503892b7593c465-Template-text sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "previewText";
+    sh:path schema:text.
+shapes:2ad70c5dca7d9c578395805b6c163f562ba2009f90510408a1065f9238e40a57-n3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "tasks";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
+shapes:2d4e295b9ec67ec2d6cbb0c628cdf5215cdb4972d7266d9bd75d87337a2d57e2-n0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "docs";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:ca6f506d10566dec18add5093893767665102eeed10934fcd67905f3a7e22193-n1.
+shapes:3087a5ba5ebd49e342fcf20b190a5569e06a7ce2b5af2b26dd7ce7d0e6aaa605-Template-image sh:maxCount 1;
+    sh:name "previewImage";
+    sh:nodeKind sh:IRI;
+    sh:path schema:image;
+    sh:pattern "^https?://".
+shapes:3d69b4959bda00cd9eaf2ffa6f6f3c4912de471a7677d79398b639d4fced3e6b-Template-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "name";
+    sh:path schema:name;
+    sh:pattern "\\S".
+shapes:80aaea8f5a2402115a34da78a5b65222bbde89a324e0521861e12a5c1aa4eb93-Template-creator sh:maxCount 1;
+    sh:name "author";
+    sh:nodeKind sh:IRI;
+    sh:path dct:creator;
+    sh:pattern "^https?://".
+shapes:8c1267e1bf573e31d1f7cf917fd3fbfce5cbcbd564cc33e7c38131879b24d532-Template-genre sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "category";
+    sh:path schema:genre;
+    sh:pattern "\\S".
+shapes:TemplateShape a sh:NodeShape;
+    sh:property shapes:04f881b6a961fea5d6e9b556170764d8958c38df56a87b65e9d155c6c034937b-Template-modified, shapes:0f3f59129c2ee951c585bbea9f1ff2b1a564b640008706bc803da3f0948796ce-Template-description, shapes:1524e3bd5b45fe7769bf1cf0a8dd58d26d587c50446bc327de25192e23be8431-Template-url, shapes:237de2ea38621ecf43b2ba02f0de87dd731f03803feaaab2b503892b7593c465-Template-text, shapes:3087a5ba5ebd49e342fcf20b190a5569e06a7ce2b5af2b26dd7ce7d0e6aaa605-Template-image, shapes:3d69b4959bda00cd9eaf2ffa6f6f3c4912de471a7677d79398b639d4fced3e6b-Template-name, shapes:80aaea8f5a2402115a34da78a5b65222bbde89a324e0521861e12a5c1aa4eb93-Template-creator, shapes:8c1267e1bf573e31d1f7cf917fd3fbfce5cbcbd564cc33e7c38131879b24d532-Template-genre, shapes:b4016104e96db77c97e236317b95c766040120ffad8e7ce0e2b28a92c629ad55-Template-about, shapes:e9f7a239b9625f726480f4a43b077e22dff2cfd439b1b8468c15f88567d51b6b-Template-created;
+    sh:targetClass <https://jeswr.org/ns/templates#Template>.
+shapes:b4016104e96db77c97e236317b95c766040120ffad8e7ce0e2b28a92c629ad55-Template-about sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:in shapes:2d4e295b9ec67ec2d6cbb0c628cdf5215cdb4972d7266d9bd75d87337a2d57e2-n0;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "app";
+    sh:path schema:about.
+shapes:ca6f506d10566dec18add5093893767665102eeed10934fcd67905f3a7e22193-n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "sheets";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:e070957f14f720b49efe936a5de62b244a04cd67b7c27fc7c14373992593b2f8-n2.
+shapes:e070957f14f720b49efe936a5de62b244a04cd67b7c27fc7c14373992593b2f8-n2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "notes";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:2ad70c5dca7d9c578395805b6c163f562ba2009f90510408a1065f9238e40a57-n3.
+shapes:e9f7a239b9625f726480f4a43b077e22dff2cfd439b1b8468c15f88567d51b6b-Template-created sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
+    sh:maxCount 1;
+    sh:name "created";
+    sh:path dct:created.
