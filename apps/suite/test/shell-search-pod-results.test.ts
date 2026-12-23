@@ -3,7 +3,12 @@
 import type { SearchResult } from "@jeswr/suite-sdk/search";
 import { describe, expect, it } from "vitest";
 import { encodeRef } from "../src/lib/refs";
-import { podSearchResponse, podSearchResult } from "../src/shell/search/pod-results";
+import { defaultSearchFilters, filterSearchResults } from "../src/shell/lib/search-filters";
+import {
+  type PodResult,
+  podSearchResponse,
+  podSearchResult,
+} from "../src/shell/search/pod-results";
 
 const document = "https://pod.example/alice/item.ttl";
 const subject = `${document}#it`;
@@ -175,5 +180,124 @@ describe("pod search result routes", () => {
     expect(
       podSearchResponse({ source: "local", results: [{ ...row, url }] }, "drive").results,
     ).toHaveLength(1);
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.6
+describe("results in the account's own storage", () => {
+  const account = {
+    storageUrl: "https://pod.example/alice/",
+    webId: "https://pod.example/alice/profile/card#me",
+  };
+  const at = (path: string, rest: Partial<PodResult> = {}) => {
+    const url = account.storageUrl + path;
+    const parent = url.slice(0, url.replace(/\/$/u, "").lastIndexOf("/") + 1);
+    return podSearchResult({ ...row, url, parent, ...rest }, account);
+  };
+  const other = "https://example.org/Thing";
+
+  it("belong to the account, so the owner filter finds them", () => {
+    const mine = at("tasks/inbox/a.ttl#it", { types: ["http://www.w3.org/2005/01/wf/flow#Task"] });
+    expect(mine.owner).toBe(account.webId);
+    expect(
+      filterSearchResults(
+        [mine],
+        { ...defaultSearchFilters, owner: "me" },
+        {
+          accountId: account.webId,
+        },
+      ),
+    ).toEqual([mine]);
+    expect(podSearchResult(row, { storageUrl: account.storageUrl })).not.toHaveProperty("owner");
+    expect(podSearchResult(row, { ...account, storageUrl: "https://other.example/" })).toEqual(
+      podSearchResult(row),
+    );
+  });
+
+  it("use every type of an item, not only the first", () => {
+    expect(
+      at("tasks/inbox/a.ttl#it", {
+        types: ["http://www.w3.org/2005/01/wf/flow#Open", "http://www.w3.org/2005/01/wf/flow#Task"],
+      }),
+    ).toMatchObject({ app: "tasks", type: "task" });
+  });
+
+  it("name a file's folder, and leave out the storage itself", () => {
+    expect(at("drive/Work%20plans/a.csv")).toMatchObject({
+      app: "drive",
+      parent: "My Drive / Work plans",
+    });
+    expect(at("drive/%E0%A4%A/a.csv").parent).toBe("My Drive / %E0%A4%A");
+    expect(at("a.csv")).not.toHaveProperty("parent");
+  });
+
+  it("carry a line of an item's text instead of a folder", () => {
+    const item = at("journal/2026/12/a.ttl#it", { types: [other], snippet: "Planted the peas" });
+    expect(item).toMatchObject({ app: "journal", href: "/journal", detail: "Planted the peas" });
+    expect(item).not.toHaveProperty("parent");
+  });
+
+  it.each([
+    [
+      "chat/rooms/r1/index.ttl#it",
+      "chat",
+      `/chat/r/${encodeRef(`${account.storageUrl}chat/rooms/r1/`)}`,
+    ],
+    ["chat/rooms.ttl#it", "chat", "/chat"],
+    [
+      "mail/a1/threads/t.ttl#it",
+      "mail",
+      `/mail/t/${encodeRef(`${account.storageUrl}mail/a1/threads/t.ttl#it`)}`,
+    ],
+    ["mail/a1/account.ttl#it", "mail", "/mail"],
+    [
+      "money/accounts/a.ttl#it",
+      "money",
+      `/money/a/${encodeRef(`${account.storageUrl}money/accounts/a.ttl#it`)}`,
+    ],
+    ["money/goals/a.ttl#it", "money", "/money"],
+    [
+      "photos/albums/a.ttl#it",
+      "photos",
+      `/photos/a/${encodeRef(`${account.storageUrl}photos/albums/a.ttl`)}`,
+    ],
+    [
+      "photos/library/a.ttl#it",
+      "photos",
+      `/photos/p/${encodeRef(`${account.storageUrl}photos/library/a.ttl#it`)}`,
+    ],
+    [
+      "sheets/costs/index.ttl#it",
+      "sheets",
+      `/sheets/s/${encodeRef(`${account.storageUrl}sheets/costs/`)}`,
+    ],
+    [
+      "slides/deck.ttl#it",
+      "slides",
+      `/slides?deck=${encodeURIComponent(`${account.storageUrl}slides/deck.ttl`)}`,
+    ],
+    ["recipes/soup.ttl#it", "recipes", "/recipes"],
+    ["drive/data.ttl#it", "drive", `/drive/p/${encodeRef(`${account.storageUrl}drive/data.ttl`)}`],
+    [
+      "elsewhere/data.ttl#it",
+      "drive",
+      `/drive/p/${encodeRef(`${account.storageUrl}elsewhere/data.ttl`)}`,
+    ],
+  ])("open %s in %s", (path, app, href) => {
+    expect(at(path, { types: [other], contentType: "text/turtle" })).toMatchObject({ app, href });
+  });
+
+  it("identify a workbook by its folder, as links to it do", () => {
+    expect(at("sheets/costs/index.ttl#it", { types: [other] }).id).toBe(
+      `${account.storageUrl}sheets/costs/`,
+    );
+  });
+
+  it("look up a person kept outside the address book", () => {
+    const types = ["http://www.w3.org/2006/vcard/ns#Individual"];
+    expect(at("drive/data.ttl#it", { types, title: "Bram Kerst" }).href).toBe(
+      "/contacts?q=Bram+Kerst",
+    );
+    expect(at("contacts/people/bram.ttl#this", { types }).href).toMatch(/^\/contacts\/c\//u);
   });
 });

@@ -1,82 +1,115 @@
 // AUTHORED-BY Claude Opus 5.5
-import { describe, expect, it } from "vitest";
-import { DEMO_ROOT } from "../src/lib/demo-pod/seed";
+// AUTHORED-BY Claude Opus 5.6
+import { NS } from "@jeswr/suite-vocab";
+import { DataFactory, Writer } from "n3";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/constants";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { buildDemoStory } from "../src/lib/demo-pod/story";
 import { decodeRef } from "../src/lib/refs";
-import { demoSearchItems } from "../src/shell/search/demo-items";
-import { createLocalSearchSource } from "../src/shell/search/local-source";
+import { runSearch, type SearchOutcome } from "../src/shell/lib/search-run";
+import { createPodSearchSource, type PodSearchSource } from "../src/shell/search/pod-source";
 
-describe("demo search items", () => {
-  const items = demoSearchItems([
-    { path: "profile/card" },
-    { path: "drive/" },
-    { path: "drive/Work/Budget%202026.csv", modified: 0 },
-    { path: "drive/Archive/", modified: 5 },
-  ]);
-  it("indexes Drive files and folders only, with readable titles and parents", () => {
-    expect(items.map((item) => [item.title, item.parent])).toEqual([
-      ["Budget 2026.csv", "My Drive / Work"],
-      ["Archive", "My Drive"],
-    ]);
-    expect(items[1]?.modified).toEqual(new Date(5));
-    expect(items[0]?.modified).toBeUndefined();
-  });
-  it("links files to the preview and folders to the folder view", () => {
-    expect(items[0]?.href.startsWith("/drive/p/")).toBe(true);
-    expect(decodeRef(items[0]?.href.slice("/drive/p/".length) ?? "")).toBe(
-      `${DEMO_ROOT}drive/Work/Budget%202026.csv`,
-    );
-    expect(items[1]?.href.startsWith("/drive/f/")).toBe(true);
-  });
-  it("indexes seeded events through the same source and links to their real resource", async () => {
-    const source = createLocalSearchSource(
-      demoSearchItems([
-        {
-          path: "calendar/work/planning.ttl",
-          search: {
-            iri: `${DEMO_ROOT}calendar/work/planning.ttl#it`,
-            label: "Project planning",
-            kind: "event",
-          },
-        },
-      ]),
-    );
-    const page = await source.search("planning", { signal: new AbortController().signal });
-    expect(page.results[0]?.app).toBe("calendar");
-    expect(page.results[0]?.href).toContain("/calendar/e/");
-    expect(page.results[0]?.id).toBe(`${DEMO_ROOT}calendar/work/planning.ttl#it`);
-  });
-  it("honours each seed's kind and explicit app instead of treating every resource as an event", () => {
-    const seeds = [
-      ["doc", "docs", "/docs/d/", "document"],
-      ["note", "notes", "/notes/n/", "document"],
-      ["sheet", "sheets", "/sheets/s/", "document"],
-      ["task", "tasks", "/tasks/inbox?task=", "task"],
-      ["person", "contacts", "https://", "person"],
-      ["file", "drive", "/drive/p/", "file"],
-      ["place", "drive", "https://", "data"],
-    ] as const;
-    for (const [kind, app, route, type] of seeds) {
-      const [item] = demoSearchItems([
-        { path: "test", search: { iri: "https://pod.example/item#it", label: "Item", kind } },
-      ]);
-      expect(item).toMatchObject({ app, type });
-      expect(item?.href).toContain(route);
-    }
-    expect(
-      demoSearchItems([
-        {
-          path: "test",
-          search: { iri: "https://pod.example/item", label: "Item", kind: "link", app: "docs" },
-        },
-      ])[0],
-    ).toMatchObject({ app: "docs", href: expect.stringContaining("/docs/d/") });
-  });
-  it("is searchable through the local source", async () => {
-    const source = createLocalSearchSource(items);
-    const { results, source: kind } = await source.search("budget", {
-      signal: new AbortController().signal,
+/** Search the demo pod as the shell does: through the same live index as any other storage. */
+describe("demo pod search", () => {
+  let pod: ReturnType<typeof createDemoPod>;
+  const request = vi.fn<typeof fetch>((input, init) => pod.fetch(input, init));
+  let source: PodSearchSource;
+  const find = async (query: string) => {
+    const seen: SearchOutcome[] = [];
+    await runSearch(source, query, { signal: new AbortController().signal }, (outcome) => {
+      seen.push(outcome);
     });
-    expect(kind).toBe("local");
-    expect(results.map((result) => result.title)).toEqual(["Budget 2026.csv"]);
+    const last = seen.at(-1);
+    if (last?.kind !== "results") throw new Error("Search failed");
+    return last.results;
+  };
+  const text = (title: string) =>
+    new Promise<string>((resolve, reject) => {
+      const writer = new Writer();
+      writer.addQuad(
+        DataFactory.namedNode(`${DEMO_ROOT}notes/zebra.ttl#it`),
+        DataFactory.namedNode(`${NS.RDF}type`),
+        DataFactory.namedNode(`${NS.SCHEMA}TextDigitalDocument`),
+      );
+      writer.addQuad(
+        DataFactory.namedNode(`${DEMO_ROOT}notes/zebra.ttl#it`),
+        DataFactory.namedNode(`${NS.SCHEMA}name`),
+        DataFactory.literal(title),
+      );
+      writer.end((error, result) => (error ? reject(error) : resolve(result)));
+    });
+  beforeAll(async () => {
+    pod = createDemoPod({ root: DEMO_ROOT, snapshot: await buildDemoStory(Date.now()) });
+    source = createPodSearchSource(DEMO_ROOT, request, DEMO_WEBID);
+    // Building the story and its index takes a few seconds on a busy machine.
+    await find("dinner");
+  }, 60_000);
+
+  it("finds the story's items in the apps that own them, within its request budget", async () => {
+    expect(request.mock.calls.length).toBeLessThanOrEqual(620);
+    for (const [query, app] of [
+      ["dinner", "calendar"],
+      ["umbrella", "tasks"],
+      ["seedlings", "journal"],
+      ["packing", "notes"],
+      ["maya", "contacts"],
+      ["booking", "mail"],
+      ["launch plan", "docs"],
+      ["lisbon costs", "sheets"],
+      ["lisbon weekend", "chat"],
+      ["harbour map", "slides"],
+      ["budget", "drive"],
+    ] as const)
+      expect(
+        (await find(query)).map((row) => row.app),
+        query,
+      ).toContain(app);
+  });
+
+  it("lists no app working data, and marks everything as the account's own", async () => {
+    const rows = await find("lisbon");
+    expect(rows.length).toBeGreaterThan(5);
+    for (const row of rows) {
+      expect(row.title).not.toMatch(/\.ttl$/u);
+      expect(row.id).not.toMatch(/\.acl|#rev-|\/(?:agent|settings|inbox)\//u);
+      expect(row.detail ?? "").not.toContain("](");
+      expect(row.owner).toBe(DEMO_WEBID);
+    }
+  });
+
+  it("names a Drive file's folder and opens its preview", async () => {
+    const file = (await find("budget")).find((row) => row.app === "drive");
+    expect(file?.parent).toMatch(/^My Drive/u);
+    expect(file?.href).toMatch(/^\/drive\/[pf]\//u);
+    expect(decodeRef(file?.href.split("/").at(-1) ?? "")).toBe(file?.id);
+  });
+
+  it("opens a person", async () => {
+    const [person] = await find("maya quill");
+    expect(person).toMatchObject({ title: "Maya Quill", type: "person" });
+    expect(person?.href).toMatch(/^\/contacts\/c\//u);
+  });
+
+  it("follows an item that is made, renamed and deleted", async () => {
+    const url = `${DEMO_ROOT}notes/zebra.ttl`;
+    const put = async (title: string) => {
+      const response = await pod.fetch(url, {
+        method: "PUT",
+        headers: { "Content-Type": "text/turtle" },
+        body: await text(title),
+      });
+      expect(response.ok).toBe(true);
+      source.changed(url);
+    };
+    expect(await find("zebra")).toEqual([]);
+    await put("Zebra crossing");
+    expect(await find("zebra")).toMatchObject([{ title: "Zebra crossing", app: "notes" }]);
+    await put("Pelican crossing");
+    expect(await find("zebra")).toEqual([]);
+    expect((await find("pelican")).map((row) => row.title)).toEqual(["Pelican crossing"]);
+    await pod.fetch(url, { method: "DELETE" });
+    source.changed(url);
+    expect(await find("pelican")).toEqual([]);
   });
 });

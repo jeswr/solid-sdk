@@ -1,0 +1,176 @@
+// AUTHORED-BY Claude Opus 5.6
+import type { Entry } from "@jeswr/storage-client";
+import { NS } from "@jeswr/suite-vocab";
+import { DataFactory, Store } from "n3";
+import { describe, expect, it } from "vitest";
+import { describeDocument, PodIndex } from "../src/shell/search/pod-index";
+
+const root = "https://pod.example/alice/";
+const { namedNode, literal, blankNode } = DataFactory;
+type Fact = readonly [subject: string, predicate: string, object: string];
+/** Objects that are addresses become IRIs; the rest are literals. */
+const facts = (...all: Fact[]) =>
+  new Store(
+    all.map(([subject, predicate, object]) =>
+      DataFactory.quad(
+        subject === "_" ? blankNode("b") : namedNode(subject),
+        namedNode(predicate),
+        object.startsWith("http") ? namedNode(object) : literal(object),
+      ),
+    ),
+  );
+const entry = (path: string, values: Partial<Entry> = {}): Entry => ({
+  url: root + path,
+  kind: path.endsWith("/") ? "container" : "resource",
+  contentType: path.endsWith(".ttl") ? "text/turtle" : null,
+  size: null,
+  modified: null,
+  types: [],
+  ...values,
+});
+const titles = (index: PodIndex, query: string) => index.search(query).map((row) => row.title);
+
+describe("describing a document", () => {
+  const url = `${root}journal/a.ttl`;
+  it("takes the main item's best name and all of the document's words", () => {
+    const items = describeDocument(
+      url,
+      facts(
+        [`${url}#it`, `${NS.RDFS}label`, "Second best"],
+        [`${url}#it`, `${NS.SCHEMA}headline`, " Seedlings everywhere "],
+        [`${url}#it`, `${NS.DCT}modified`, "2026-12-01T10:00:00Z"],
+        [`${url}#it`, `${NS.RDF}type`, `${NS.SCHEMA}SocialMediaPosting`],
+        [`${url}#it`, `${NS.SCHEMA}text`, "<p>Peas and @[Dana](https://pod.example/d)</p>"],
+        [`${url}#it`, `${NS.SCHEMA}color`, "oklch(0.5 0.11 250)"],
+        [`${url}#rev-0`, `${NS.DCT}title`, "An old revision"],
+        ["_", `${NS.SCHEMA}text`, "Marigolds too"],
+      ),
+    );
+    expect([...items]).toEqual([
+      [
+        `${url}#it`,
+        {
+          title: "Seedlings everywhere",
+          types: [`${NS.SCHEMA}SocialMediaPosting`],
+          modified: new Date("2026-12-01T10:00:00Z"),
+          body: "Second best · Peas and Dana · An old revision · Marigolds too",
+        },
+      ],
+    ]);
+  });
+  it("lists each named item of a document without a main one", () => {
+    const items = describeDocument(
+      url,
+      facts(
+        [`${url}#a`, `${NS.SKOS}prefLabel`, "Food"],
+        [`${url}#b`, `${NS.SKOS}prefLabel`, "Travel"],
+        [`${url}#c`, `${NS.SCHEMA}color`, "red"],
+        ["https://other.example/#it", `${NS.DCT}title`, "Someone else's"],
+      ),
+    );
+    expect([...items.values()].map((item) => item.title)).toEqual(["Food", "Travel"]);
+  });
+  it("lists nothing for a main item without a name, or for the address book itself", () => {
+    expect(
+      describeDocument(
+        url,
+        facts([`${url}#it`, `${NS.SCHEMA}color`, "red"], [`${url}#x`, `${NS.DCT}title`, "Part"]),
+      ).size,
+    ).toBe(0);
+    expect(
+      describeDocument(
+        url,
+        facts(
+          [`${url}#this`, `${NS.DCT}title`, "Contacts"],
+          [`${url}#this`, `${NS.RDF}type`, `${NS.VCARD}AddressBook`],
+        ),
+      ).size,
+    ).toBe(0);
+  });
+});
+
+describe("the pod index", () => {
+  it("leaves working data out", () => {
+    const index = new PodIndex(root);
+    for (const path of [
+      "",
+      ".well-known/x",
+      "drive/.acl",
+      "drive/a.csv.acl",
+      "settings/prefs.ttl",
+      "mail/a/messages/1.ttl",
+      "photos/originals/a.jpg",
+    ])
+      expect(index.skips(root + path), path).toBe(true);
+    expect(index.skips("https://other.example/a.ttl")).toBe(true);
+    for (const path of ["drive/settings/a.ttl", "notes/a.ttl", "mail/a/threads/1.ttl"])
+      expect(index.skips(root + path), path).toBe(false);
+  });
+
+  it("names files and folders in Drive, but not the apps' own files", () => {
+    const index = new PodIndex(root);
+    index.list(
+      root,
+      [
+        entry("drive/Trip%20photo.jpg"),
+        entry("drive/Trip/"),
+        entry("chat/trip.bin"),
+        entry("trip/"),
+      ],
+      true,
+    );
+    expect(titles(index, "trip").sort()).toEqual(["Trip", "Trip photo.jpg", "trip"]);
+  });
+
+  it("falls back to the file name for a document that names nothing", () => {
+    const index = new PodIndex(root);
+    const file = entry("drive/readings.ttl");
+    index.list(`${root}drive/`, [file], true);
+    expect(titles(index, "readings")).toEqual([]);
+    index.describe(file, facts([`${file.url}#x`, `${NS.SCHEMA}color`, "red"]));
+    expect(titles(index, "readings")).toEqual(["readings.ttl"]);
+  });
+
+  it("replaces what a document said before and drops what left a complete listing", () => {
+    const index = new PodIndex(root);
+    const note = entry("notes/a.ttl", { modified: new Date(1000) });
+    index.list(`${root}notes/`, [note, entry("notes/b.ttl")], true);
+    index.describe(note, facts([`${note.url}#it`, `${NS.DCT}title`, "Tulips"]));
+    index.describe(note, facts([`${note.url}#it`, `${NS.DCT}title`, "Daffodils"]));
+    expect(titles(index, "tulips")).toEqual([]);
+    expect(index.search("daffodils")[0]?.modified).toEqual(new Date(1000));
+    expect(index.isCurrent(note)).toBe(true);
+    expect(index.isCurrent({ ...note, modified: new Date(2000) })).toBe(false);
+    index.list(`${root}notes/`, [], false);
+    expect(titles(index, "daffodils")).toEqual(["Daffodils"]);
+    index.list(`${root}notes/`, [], true);
+    expect(titles(index, "daffodils")).toEqual([]);
+  });
+
+  it("forgets a folder with everything in it", () => {
+    const index = new PodIndex(root);
+    index.list(root, [entry("drive/")], true);
+    index.list(`${root}drive/`, [entry("drive/Work/")], true);
+    index.name(entry("drive/Work/Plan.csv"));
+    index.add(`${root}drive/Work/Plan.csv`);
+    expect(titles(index, "plan")).toEqual(["Plan.csv"]);
+    index.remove(`${root}drive/`);
+    expect(titles(index, "plan")).toEqual([]);
+    expect(titles(index, "work")).toEqual([]);
+  });
+
+  it("matches words in the text and shows them", () => {
+    const index = new PodIndex(root);
+    const note = entry("notes/a.ttl");
+    index.describe(
+      note,
+      facts(
+        [`${note.url}#it`, `${NS.DCT}title`, "Garden"],
+        [`${note.url}#it`, `${NS.SCHEMA}text`, "Water the seedlings on Friday"],
+      ),
+    );
+    expect(index.search("seedl")).toMatchObject([
+      { title: "Garden", snippet: "Water the seedlings on Friday", parent: `${root}notes/` },
+    ]);
+  });
+});
