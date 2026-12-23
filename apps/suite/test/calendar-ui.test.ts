@@ -1937,6 +1937,9 @@ it("retains offline intents and replays them on online, while rejecting invalid 
   expect((await calendarIO(account.fetch, account.storageUrl).loadEvent(url))?.data.name).toBe(
     "Offline",
   );
+  // "Saved" is news for a moment, not a label that stays.
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 3100)));
+  expect(status).toBe("");
   for (const etag of ["", "*", 'W/"1"'])
     await act(async () => {
       await expect(api?.update(url, data, etag)).rejects.toThrow("Reload");

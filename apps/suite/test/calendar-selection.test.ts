@@ -71,7 +71,7 @@ describe("the open event in the address", () => {
     const load = (at: string | null) =>
       loadSelection(pod, [work], encodeRef(url), at, "Europe/London");
     expect(await load(null)).toBeUndefined();
-    const etag = await io.saveEvent(url, single, { create: true });
+    const etag = (await io.saveEvent(url, single, { create: true })) as string;
     // A leftover `at` on an event that does not repeat is ignored.
     expect(await load("2026-11-09T10:00:00.000Z")).toMatchObject({
       url,
@@ -182,9 +182,8 @@ describe("deleting and undoing", () => {
     ],
   ])("recreates the event when %s", async (_, read) => {
     const pod = await account();
-    const etag = await calendarIO(pod.fetch, pod.storageUrl).saveEvent(url, single, {
-      create: true,
-    });
+    const io = calendarIO(pod.fetch, pod.storageUrl);
+    const etag = (await io.saveEvent(url, single, { create: true })) as string;
     const via = { ...mutations(pod), resolve: vi.fn(async () => etag) };
     const source = { url, etag, data: single };
     const blocked = { ...pod, fetch: read as typeof pod.fetch };
