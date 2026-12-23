@@ -243,18 +243,23 @@ learns `/alice/`, never `/`; the same holds behind a path prefix (`-b https://ho
 `/solid/alice/`). Everything else past a passed container learns nothing (`no-storage-declared`):
 any claimed container (typed or 401; e.g. `/solid/` when the WebID document sits in a private pod
 root `/solid/alice/card`), any typed origin root, any typed container answering 401/403, and any
-typed container when the profile advertises no description. The trade-off: on a CSS configuration
-that claims each pod root itself (pod-location storage descriptions, such as `file.json`), a profile
-in a `/profile/` sub-container learns nothing, because its claimed pod root is indistinguishable from
-a claimed server storage above a private pod root. Those users add `pim:storage` to their profile,
-or the app configures `boundary.roots`.
+typed container when the profile advertises no description. The exception is
+a CSS configuration that claims each pod root itself (pod-location storage descriptions, such as
+`file.json`): its new pods keep the WebID document at `<pod>/profile/card`, in `/profile/` (private
+by default), and a claimed root in exactly that position is learned (`storage-description`, typed or 401) when it is the
+only claimed container holding the document and its description is served from inside it. The passed
+container is then the pod's profile folder. A WebID document made by hand at `/profile/card` directly under
+a shared server storage at a path prefix (`/solid/profile/card` under a claimed `/solid/`) would be misread
+this way, and credentials could then go to that whole storage on the same origin; CSS does not make such
+WebIDs. Any other document path under a claimed root still learns nothing: those users add
+`pim:storage` to their profile, or the app configures `boundary.roots`.
 
 Nothing is learned if the profile lists any `pim:storage` (even only ineligible ones), or if
 `boundary.automatic` is `false`. It never reaches another origin, a sibling or a descendant of the
 document's container, and every candidate holds the WebID document. The server that serves the
 WebID document could already add `pim:storage` to it, but the claimed root comes from server
 configuration, which can nest storages (CSS `default.json` does): hence the nearest-storage,
-stop-at-unreadable and no-claim-past-a-passed-container rules. `Identity.storageDiscovery` reports where the automatic roots came from:
+stop-at-unreadable and no-claim-past-a-passed-container rules, the last with the one exception above. `Identity.storageDiscovery` reports where the automatic roots came from:
 `{ source: "profile" }`, `{ source: "storage-description" | "storage-type", root }`, or
 `{ source: "none", reason }` with `reason` one of `"no-storage-declared"`, `"profile-redirected"`,
 `"storage-unconfirmed"`, `"discovery-failed"` (transient; the next login or restore tries again) or

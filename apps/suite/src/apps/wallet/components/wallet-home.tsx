@@ -23,6 +23,7 @@ import {
 } from "@jeswr/suite-ui";
 import { FileCheck2, FileText, Plus, Star } from "lucide-react";
 import { useEffect, useId, useState } from "react";
+import { formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { useWallet } from "../state/wallet-context";
@@ -137,7 +138,7 @@ export function WalletHome() {
             {expiring.map((item) => (
               <Button key={item.url} variant="outline" onClick={() => setSelected(item.url)}>
                 {item.name} · {claimed(item) ? "claims to expire " : ""}
-                {item.expires?.toISOString().slice(0, 10)}
+                {item.expires && formatDay(item.expires.toISOString().slice(0, 10))}
               </Button>
             ))}
           </div>
@@ -268,7 +269,7 @@ export function WalletHome() {
                         <span data-expiry={status}>
                           {claimed(item)
                             ? item.expires
-                              ? `Expires ${item.expires.toISOString().slice(0, 10)}`
+                              ? `Expires ${formatDay(item.expires.toISOString().slice(0, 10))}`
                               : "No expiry date"
                             : status === "expiring-soon"
                               ? "Expiring soon"
@@ -283,7 +284,7 @@ export function WalletHome() {
                             ? "Saving…"
                             : claimed(item)
                               ? "Unverified claims"
-                              : item.expires?.toISOString().slice(0, 10)}
+                              : item.expires && formatDay(item.expires.toISOString().slice(0, 10))}
                         </span>
                       </div>
                     </article>

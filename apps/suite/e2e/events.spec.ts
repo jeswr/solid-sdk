@@ -4,13 +4,11 @@ import { expect, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
+
 test("demo invitation, reply change, edit and cancellation are accessible and persist", async ({
   page,
 }) => {
   test.setTimeout(120000);
-  await page.goto("/events");
-  const demo = page.getByRole("button", { name: "Try it with a demo pod", exact: true });
-  if (await demo.isVisible()) await demo.click();
   await page.goto("/events");
   await expect(
     page.getByRole("article", { name: "A little supper club", exact: true }),
@@ -21,7 +19,6 @@ test("demo invitation, reply change, edit and cancellation are accessible and pe
   await dialog.getByLabel("Starts", { exact: true }).fill("2027-12-10T18:30");
   await dialog.getByLabel("Place", { exact: true }).fill("The Glasshouse");
   await dialog.getByLabel("Anyone with the link, including named guests", { exact: true }).check();
-  await dialog.getByLabel("Let guests see the guest list and replies", { exact: true }).check();
   await dialog.getByRole("button", { name: "Save invitation", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Lanterns in the garden", exact: true }),
@@ -49,7 +46,7 @@ test("demo invitation, reply change, edit and cancellation are accessible and pe
   await expect(page.getByText("Saving invitation…", { exact: true })).toHaveCount(0);
   await page.reload();
   await page
-    .getByRole("button", { name: "Cancelled", exact: true })
+    .getByRole("button", { name: /^Cancelled/ })
     .filter({ visible: true })
     .first()
     .click();
@@ -59,9 +56,6 @@ test("demo invitation, reply change, edit and cancellation are accessible and pe
 for (const width of [375, 768, 1280])
   test(`invitations fit a ${width}px viewport in both themes`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto("/events");
-    const demo = page.getByRole("button", { name: "Try it with a demo pod", exact: true });
-    if (await demo.isVisible()) await demo.click();
     await page.goto("/events");
     await expect(
       page.getByRole("article", { name: "A little supper club", exact: true }),

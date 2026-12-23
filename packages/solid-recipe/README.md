@@ -6,7 +6,11 @@ Generated recipes and weekly meal plans, browser-safe schema.org JSON-LD import,
 ingredient scaling and pod persistence. No network access or remote JSON-LD context
 resolution takes place during import. No additional third-party dependency is used.
 
-The ontology, SHACL profile and `codegen.config.json` generate `src/generated/`.
+A release of the Recipes ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/` and
+pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md), and
+`codegen.config.json` generate `src/generated/`.
 `src/model.ts` is a thin facade for validation and ordered text; it delegates all RDF
 reads, writes, parsing and serialisation to generated entities and model-runtime.
 The pod model reads and writes only `http://schema.org/` classes and properties,
@@ -26,9 +30,12 @@ whose `schema:reviewRating` links to a generated `schema:Rating` at `#rating`.
 Its `schema:ratingValue` is the owner's optional decimal score between 0 and 5.
 `recipe:favourite` is a boolean. No aggregateRating is created.
 
-No recipes federation sector exists in this checkout. Narrowings are stated in the
-SHACL header: one literal author name, one source/image HTTP(S) IRI, text yield,
-one optional nutrition node, and ordered text instead of RDF lists. Only a nonblank
+No recipes federation sector exists in this checkout. The model
+narrows schema.org to one literal author name, one source/image HTTP(S) IRI, text yield,
+one optional nutrition node, and ordered text instead of RDF lists. The
+`NNNNNN:` prefix of the ordered copies, their contiguous positions and the 2,000-item cap are checked
+in `src/model.ts`; `src/meal-plan.ts` refuses to write a start date that isn't a
+Monday, and ignores one when reading. Only a nonblank
 name is required; ingredients and steps can be added later.
 
 ## Exact divergences

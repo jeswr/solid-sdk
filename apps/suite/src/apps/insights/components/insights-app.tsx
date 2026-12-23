@@ -67,7 +67,10 @@ function Frame({ children }: { children: ReactNode }) {
           </p>
         )}
         {status === "loading" ? (
-          <LoadingSkeleton preset="grid" label="Finding patterns in your pod" />
+          <>
+            <AppHeading>Insights</AppHeading>
+            <LoadingSkeleton preset="grid" label="Finding patterns in your pod" />
+          </>
         ) : status === "error" ? (
           <ErrorState error="unreachable" actions={{ retry: refresh }}>
             <p>
@@ -100,6 +103,7 @@ function SessionGate({ children }: { children: ReactNode }) {
     <PodSessionGate
       loading={
         <div className="ins-page">
+          <AppHeading>Insights</AppHeading>
           <LoadingSkeleton preset="grid" label="Opening Insights" />
         </div>
       }

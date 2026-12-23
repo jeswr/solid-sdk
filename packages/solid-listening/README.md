@@ -195,17 +195,26 @@ pnpm exec turbo run lint build typecheck test --filter=@jeswr/solid-listening
 
 `src/generated/` is committed; `dist/` is built fresh and never committed here. The
 drift test (`test/codegen.test.ts`) regenerates into a temporary directory and fails on
-any byte difference, and the workspace `check:codegen` guard requires it. Edit the
-`codegen/` inputs, never the generated files; for a deliberate input change pass
-`--update-lock` to the codegen command and review the lock diff.
+any byte difference, and the workspace `check:codegen` guard requires it. Never
+edit the generated files. To change the model, change it in Concord and run
+`pnpm run concord pull <release>`, or edit the `fields` in `codegen/concord.json` and run
+`pnpm run concord sync`; then pass `--update-lock` to the codegen command and review the
+lock diff.
 
-The codegen input profile (`codegen/media.shapes.ttl`) is the media sector's five
-scrobble shapes, with three deliberate projections documented in its header: the ISRC
-`sh:pattern` and the unprojected `media:playedVia` shape are left out (the generator
-has no reviewed guard for them, and no earlier model enforced them), and
-`media:playedWork` is narrowed to `sh:class media:Track`, matching
-`listening.shacl.ttl`. The published `listening.shacl.ttl` keeps the ISRC pattern (it
-never constrained `playedVia`).
+The model is a release of the Music library and listening ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/` and
+pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
+class and property comes from the Solid Media & Activity
+vocabulary, its core, schema.org, FOAF, Dublin Core or OWL-Time, and the ontology says only
+which of them this package's files need, and in what form. Rules the sector grades SHOULD or MAY are
+marked `severity` in `codegen/concord.json`.
+
+The scrobble rules are the media sector's five scrobble shapes, with three deliberate differences. The
+ISRC pattern and the unprojected `media:playedVia` shape are left out: the generator has no reviewed
+guard for them, and no earlier model enforced them. `media:playedWork` is narrowed to `media:Track`,
+matching `listening.shacl.ttl`. The published `listening.shacl.ttl` keeps the ISRC pattern (it never
+constrained `playedVia`).
 
 ### Exact divergences from the July package
 
@@ -239,8 +248,21 @@ The Suite Music app (`apps/suite`, `src/apps/music/lib/model`) writes its librar
 listening history through this package's generated **flat** entities `LibraryTrack`,
 `LibraryArtist`, `LibraryAlbum`, `LibraryPlaylist` and `Listen` (one subject per
 track/artist/album/playlist/play, many per document), plus the scrobble composite's
-`playedAt` node for play instants. The profile is the "Suite Music library profile"
-section of `codegen/media.shapes.ttl`; its header lists every mapping and narrowing.
+`playedAt` node for play instants. The same Concord release describes both,
+the library under the jeswr.org addresses. Compared with the sector's shapes:
+
+- The schema.org mirrors (below) and the app's own fields are added: `schema:url`, `schema:image`,
+  `schema:contentUrl`, `schema:lyrics`, `schema:track` and `schema:endTime`. Artists, albums and
+  playlists also accept the `byArtist`, `performedByArtist`, `url` and `image` fields.
+- The classes of linked things are not checked, because they are often in other documents.
+- The ISRC pattern is left out and the field is optional advice. `Listen` leaves out `onAccount`,
+  `playedVia`, `completionFraction` and `loved`, which the app does not write on a play, and has one
+  `core:hadParticipant`.
+- Links are not limited to `http(s)`: the app checks that itself and keeps addresses exactly as given.
+  Titles and other text are kept exactly too (`sanitizeText: false`).
+- `loved` is on a library track; the sector's shapes put it on a play only.
+- Playlist entries (blank `schema:ListItem` nodes) are not described: generated wrappers address named
+  subjects only.
 
 - **IRIs.** The app's on-pod IRIs are kept exactly: the jeswr.org sector namespace
   (`https://jeswr.org/ns/sectors/media#`, `https://jeswr.org/ns/core#`) it has always

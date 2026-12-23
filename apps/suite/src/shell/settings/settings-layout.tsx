@@ -3,6 +3,7 @@
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
 import { CapabilityProvider } from "@jeswr/suite-ui/sync";
+import { Settings } from "lucide-react";
 import type { ReactNode } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { useSuiteEnvironment } from "../environment";
@@ -44,7 +45,12 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
         pageTitle={t(page)}
         sidebar={{
           label: t("settings.sections"),
-          header: <h2>{t("settings.title")}</h2>,
+          brand: (
+            <>
+              <Settings size={24} aria-hidden="true" />
+              {t("settings.title")}
+            </>
+          ),
           sections: [
             {
               id: "settings",

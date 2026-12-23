@@ -43,6 +43,7 @@ import {
   validateEvent,
   validateReminder,
   validateRule,
+  validateTimeZone,
 } from "./validation";
 
 export { NS } from "@jeswr/suite-vocab";
@@ -397,8 +398,21 @@ export function buildEvent(
   return store;
 }
 export function parseEvent(url: string, dataset: DatasetCore): CalendarEvent | undefined {
-  if (!isCalendarEvent(resource(url), dataset)) return undefined;
-  const doc = new EventDoc(subject(url), dataset, DataFactory);
+  return isCalendarEvent(resource(url), dataset) ? readEvent(subject(url), dataset) : undefined;
+}
+/** Imports put the zone on the repeat rule; a name that isn't an IANA zone is left out. */
+function ruleZone(rule: ModelNode): string | undefined {
+  const zone = rule.text(`${s}scheduleTimezone`);
+  try {
+    if (zone) validateTimeZone(zone);
+    return zone || undefined;
+  } catch {
+    return undefined;
+  }
+}
+/** One event of a document that holds several, such as an import. The caller knows its type. */
+export function readEvent(id: string, dataset: DatasetCore): CalendarEvent | undefined {
+  const doc = new EventDoc(id, dataset, DataFactory);
   const start = doc.start;
   if (start === undefined) return undefined;
   const rule = doc.nodes(`${c}recurrence`)[0];
@@ -406,7 +420,7 @@ export function parseEvent(url: string, dataset: DatasetCore): CalendarEvent | u
     name: doc.name ?? "",
     start,
     end: doc.end,
-    timeZone: doc.timeZone,
+    timeZone: doc.timeZone ?? (rule && ruleZone(rule)),
     location: doc.location,
     description: doc.description,
     inCalendar: doc.inCalendar,

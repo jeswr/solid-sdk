@@ -1,0 +1,127 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/media-log 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/media-log/shapes#RatingShape> a sh:NodeShape;
+    sh:targetClass schema:Rating;
+    sh:property [
+  sh:name "ratingValue";
+  sh:in (0.5 "1"^^xsd:decimal 1.5 "2"^^xsd:decimal 2.5 "3"^^xsd:decimal 3.5 "4"^^xsd:decimal 4.5 "5"^^xsd:decimal);
+  sh:maxCount 1;
+  sh:path schema:ratingValue;
+  sh:datatype xsd:decimal
+].
+<https://jeswr.org/ns/media-log/shapes#ReviewShape> a sh:NodeShape;
+    sh:targetClass schema:Review;
+    sh:property [
+  sh:name "reviewBody";
+  sh:maxCount 1;
+  sh:path schema:reviewBody;
+  sh:datatype xsd:string
+], [
+  sh:name "reviewRating";
+  sh:maxCount 1;
+  sh:path schema:reviewRating;
+  sh:nodeKind sh:IRI;
+  sh:node <https://jeswr.org/ns/media-log/shapes#RatingShape>
+].
+<https://jeswr.org/ns/media-log/shapes#LogEntryShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/media-log#LogEntry>;
+    sh:property [
+  sh:name "endDate";
+  sh:maxCount 1;
+  sh:path schema:endDate;
+  sh:datatype xsd:date
+], [
+  sh:name "review";
+  sh:maxCount 1;
+  sh:path schema:review;
+  sh:nodeKind sh:IRI;
+  sh:node <https://jeswr.org/ns/media-log/shapes#ReviewShape>
+], [
+  sh:name "startDate";
+  sh:maxCount 1;
+  sh:path schema:startDate;
+  sh:datatype xsd:date
+], [
+  sh:name "wasDerivedFrom";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "about";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://jeswr.org/ns/core#about>;
+  sh:class <https://jeswr.org/ns/sectors/media#CreativeWork>;
+  sh:nodeKind sh:IRI;
+  sh:node <https://jeswr.org/ns/media-log/shapes#CreativeWorkShape>
+], [
+  sh:name "progress";
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/media-log#progress>;
+  sh:minInclusive 0;
+  sh:datatype xsd:integer
+], [
+  sh:name "progressUnit";
+  sh:in ("page" "episode");
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/media-log#progressUnit>;
+  sh:datatype xsd:string
+], [
+  sh:name "repeatCount";
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/media-log#repeatCount>;
+  sh:minInclusive 0;
+  sh:datatype xsd:integer
+], [
+  sh:name "sourceLabel";
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/media-log#sourceLabel>;
+  sh:datatype xsd:string
+], [
+  sh:name "status";
+  sh:in ("want" "in-progress" "finished" "abandoned");
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://jeswr.org/ns/media-log#status>;
+  sh:datatype xsd:string
+].
+<https://jeswr.org/ns/media-log/shapes#CreativeWorkShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/sectors/media#CreativeWork>;
+    sh:property [
+  sh:name "creator";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/elements/1.1/creator>;
+  sh:datatype xsd:string
+], [
+  sh:name "issued";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/issued>;
+  sh:maxInclusive 9999;
+  sh:minInclusive 1000;
+  sh:datatype xsd:integer
+], [
+  sh:name "title";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://purl.org/dc/terms/title>;
+  sh:datatype xsd:string;
+  sh:pattern "\\S";
+  sh:minLength 1
+], [
+  sh:name "additionalType";
+  sh:nodeKind sh:IRI;
+  sh:in (schema:Book schema:Movie schema:TVEpisode schema:TVSeries schema:VideoGame <https://schema.org/Movie> <https://schema.org/TVSeries> <https://schema.org/TVEpisode> <https://schema.org/Book> <https://schema.org/VideoGame>);
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path schema:additionalType
+], [
+  sh:name "image";
+  sh:maxCount 1;
+  sh:path schema:image;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+].

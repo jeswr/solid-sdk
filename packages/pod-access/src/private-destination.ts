@@ -137,10 +137,10 @@ function destinationChecks(
     storage: StorageClient,
     url: string,
     signal?: AbortSignal,
-    membersOnly = false,
+    forNewMember = false,
   ) {
     signal?.throwIfAborted();
-    const check = { storage, url, ownerWebId, membersOnly, ...(signal && { signal }) };
+    const check = { storage, url, ownerWebId, forNewMember, ...(signal && { signal }) };
     if (acpDialect === "detect") return (await checkOwnerOnlyAuto(check)).private;
     return (await checkOwnerOnly({ ...check, ...(acpDialect && { acpDialect }) })).private;
   }
@@ -217,7 +217,13 @@ function destinationChecks(
         if (!(error instanceof StorageError && error.status === 412)) throw error;
       }
     }
-    return privateAccess(storage, url, signal, holdsMembers && url === root);
+    if (holdsMembers && url === root) {
+      if (await privateAccess(storage, url, signal, true)) return true;
+      // An ACP root's rules for new members cannot always be told (CSS dialect); one that is
+      // owner-only itself still passes.
+      if (!acpDialect) return false;
+    }
+    return privateAccess(storage, url, signal);
   }
 
   async function verifyPrivateDestination(url: string, guard?: MutationGuard): Promise<boolean> {

@@ -74,6 +74,9 @@ permissions, before the lossy roles projection. Its result is `{ private: true }
 `authenticated`, `agent` other than the owner, `group`, `origin/client-scoped`, or `unknown`),
 `modes` (lowercase access modes), and `reason` (`non-owner`, `unknown`, `unrepresentable`,
 `unsupported-model`, `not-storage-root`, or `undecided`, which only `checkOwnerOnlyAuto` returns). No policy text, principal identifiers or error messages are returned.
+`forNewMember: true` judges what a resource created directly in the container `url` would inherit, leaving out
+rules for the container alone (a public root listing, for example). Control over the container alone still counts, since
+its holder can change what is passed on, and CSS-dialect ACP answers `unknown`. `checkOwnerOnlyAuto` takes it too. Check the resource itself once it exists.
 The only allowed owner is the exact supplied WebID; listing another owner is non-owner access.
 An optional `signal` goes on every HEAD and access-document read; once it aborts the check
 rejects with its reason, even if a request ignores it. Without one the walk is bounded in count
@@ -95,7 +98,7 @@ violation, abort, or failure while probing or creating a destination can reject.
 `checkOwnerOnly` directly for an existing resource or container. Only `beforeWrite(url, guard)`
 honours a session's refusal; plain `verify(url)` may still create missing empty containers (only
 under a parent proven owner-only, or directly in a pod root whose member defaults are). A pod
-root is judged only by what a new container would inherit (`checkOwnerOnly`'s `membersOnly`),
+root is judged only by what a new container would inherit (`checkOwnerOnly`'s `forNewMember`), or by its own rules where an ACP pod cannot tell,
 because servers commonly publish the root itself, as Community Solid Server does by default; the
 name of a folder created there is then as visible as the root's listing, and the new folder is
 verified in full before anything is written into it. Its single client observes the run signal, so a cancellation

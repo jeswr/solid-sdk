@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 import { EditorContent, useEditor } from "@tiptap/react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { OpenWithAccount } from "@/components/open-with-account";
 import type { SessionResourceGrant } from "@/shell/session/types";
@@ -24,7 +25,7 @@ function SharedBody({ note, ownerRoot }: { note: StoredNote; ownerRoot: string }
       <h1>{note.title || "Untitled note"}</h1>
       <p role="status">View only</p>
       <EditorContent editor={editor} />
-      <a href="/notes">Open your Notes</a>
+      <Link href="/notes">Open your Notes</Link>
     </article>
   );
 }

@@ -10,6 +10,8 @@
 .fm-page h1 {
   font-size: var(--text-3xl);
   font-weight: 650;
+  line-height: 1.2;
+  margin-block: var(--space-1);
 }
 .fm-page h2 {
   font-size: var(--text-xl);
@@ -25,8 +27,7 @@
   color: var(--foreground-muted);
   font-size: var(--text-sm);
 }
-.fm-page a,
-.fm-sidebar a {
+.fm-page a {
   color: var(--primary);
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -202,4 +203,11 @@
   .fm-actions {
     row-gap: var(--space-3);
   }
+}
+.fm-sidebar nav a {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-h);
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-md);
 }

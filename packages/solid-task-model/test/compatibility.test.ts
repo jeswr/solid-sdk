@@ -319,7 +319,7 @@ it("drops throwing optional reads without masking the valid fields and fails clo
 
 it("documents closed admission's qualified rdf:type state gap without changing the published shape", () => {
   const ontologyTtl = readFileSync(
-    new URL("../codegen/task.ontology.ttl", import.meta.url),
+    new URL("../codegen/concord/ontology.ttl", import.meta.url),
     "utf8",
   );
   const shapesTtl = readFileSync(new URL("../shapes/task.ttl", import.meta.url), "utf8");

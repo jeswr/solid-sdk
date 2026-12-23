@@ -1,0 +1,92 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sdo: <http://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix taskssh: <https://jeswr.org/ns/profiles/tasks/shapes#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/tasks/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Shared tasks"@en ;
+    dcterms:source <https://jeswr.org/ns/profiles/tasks/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+taskssh:TaskShape a sh:NodeShape ;
+    sh:codeIdentifier "Task" ;
+    sh:name "Task"@en ;
+    sh:property [ sh:codeIdentifier "assignee" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/2005/01/wf/flow#assignee> ] ,
+        [ sh:codeIdentifier "created" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:created ] ,
+        [ sh:codeIdentifier "creator" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path dcterms:creator ] ,
+        [ sh:codeIdentifier "dateDue" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path <http://www.w3.org/2005/01/wf/flow#dateDue> ] ,
+        [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path dcterms:description ] ,
+        [ sh:codeIdentifier "description2" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/2005/01/wf/flow#description> ] ,
+        [ sh:codeIdentifier "endedAtTime" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path prov:endedAtTime ] ,
+        [ sh:codeIdentifier "isPartOf" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path dcterms:isPartOf ] ,
+        [ sh:codeIdentifier "isReplacedBy" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path dcterms:isReplacedBy ] ,
+        [ sh:codeIdentifier "modified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:modified ] ,
+        [ sh:codeIdentifier "position" ;
+            sh:datatype xsd:double ;
+            sh:maxCount 1 ;
+            sh:path sdo:position ] ,
+        [ sh:codeIdentifier "priority" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:priority ] ,
+        [ sh:codeIdentifier "relation" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path dcterms:relation ] ,
+        [ sh:codeIdentifier "requires" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path dcterms:requires ] ,
+        [ sh:codeIdentifier "title" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path dcterms:title ] ,
+        [ sh:codeIdentifier "tracker" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/2005/01/wf/flow#tracker> ] ,
+        [ sh:codeIdentifier "wasDerivedFrom" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path prov:wasDerivedFrom ] ;
+    sh:targetClass <http://www.w3.org/2005/01/wf/flow#Task> .

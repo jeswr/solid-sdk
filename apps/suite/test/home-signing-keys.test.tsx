@@ -46,11 +46,11 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it("shows creation dates and device labels only, under an h3", async () => {
+it("shows creation dates and device labels only, under an h2", async () => {
   render(<SigningKeys />);
   expect(await screen.findByText("This device")).toBeTruthy();
   expect(screen.getByText("Another device")).toBeTruthy();
-  expect(screen.getByRole("heading", { level: 3, name: "Signing keys" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 2, name: "Signing keys" })).toBeTruthy();
   // This device's own key has no Revoke button.
   expect(screen.getAllByRole("button", { name: /^Revoke key/ })).toHaveLength(1);
   expect(document.body.textContent).not.toContain("0123abcd");
@@ -83,7 +83,7 @@ it("revokes, then moves focus to the heading because the row is gone", async () 
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(mocks.revoke).toHaveBeenCalledWith(mocks.workspace.client, mocks.workspace.session, OLD);
   await waitFor(() => expect(screen.queryByText("Another device")).toBeNull());
-  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 3 }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2 }));
 });
 
 it("keeps the dialog open and the key listed when revocation fails", async () => {

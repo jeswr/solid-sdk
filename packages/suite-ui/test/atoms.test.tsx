@@ -114,13 +114,17 @@ describe("§3 file mappings", () => {
     it(`${mime}: expected glyph, badge and hue token`, async () => {
       expect(getFileType(mime)).toBe(type);
       expect(FILE_TYPES[type]).toMatchObject({ glyph, badge, app });
-      const { container, unmount } = render(<FileTypeIcon contentType={mime} />);
+      const { container, rerender, unmount } = render(
+        <FileTypeIcon contentType={mime} size={32} />,
+      );
       const icon = screen.getByRole("img", { name: FILE_TYPES[type].label });
       expect(icon.dataset.glyph).toBe(glyph);
       expect(icon.style.getPropertyValue("--file-accent")).toBe(
         app ? `var(--app-${app})` : "var(--foreground-muted)",
       );
       expect(container.querySelector(".suite-file-badge")?.textContent ?? null).toBe(badge);
+      rerender(<FileTypeIcon contentType={mime} />);
+      expect(container.querySelector(".suite-file-badge")).toBeNull();
       unmount();
       await accessible(<FileTypeIcon contentType={mime} />);
     });

@@ -7,7 +7,7 @@
  * from `codegen/` (`./generated/`), so type recognition, read aliases, datatype and
  * cardinality guards run in the audited `@jeswr/model-runtime`.
  *
- * Facade policy (what the generator cannot express, see `codegen/scheduling.shapes.ttl`):
+ * Facade policy (what the generator cannot express, see the README, "Where the model comes from"):
  * an event is written with BOTH `jsched:CalendarEvent` and `schema:Event` (a generated
  * entity stamps one class; the second is the Pod Manager interop type). The event's
  * dates, `jsched:summary`, `jsched:inCalendar`, recurrence and reminders are not
