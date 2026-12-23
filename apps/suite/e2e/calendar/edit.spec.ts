@@ -171,6 +171,7 @@ test("imports five fixture events and exports all calendar masters as parseable 
             url.startsWith("https://alice.demo.pod/calendar/work/") && url.endsWith(".ttl"),
         ).length,
   );
+  if (count === undefined) throw new Error("Demo pod fixture is unavailable");
   await menu(page);
   const download = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "Export (.ics)", exact: true }).click();
