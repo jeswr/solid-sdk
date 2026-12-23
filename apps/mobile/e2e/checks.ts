@@ -397,3 +397,18 @@ export function quoteAndroidShell(value: string): string {
   if (value.includes("\0")) throw new Error("NUL is not a shell argument");
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
+
+/**
+ * A new page may ask for its saved sign-in from its first script. A read of its own that comes back
+ * `cancelled` is shown to the person as an ended session (sst-5rq8), so none may fail.
+ */
+export function checkEarlyReads(
+  rounds: readonly { answered?: number; failures?: readonly string[]; drawnAfter?: number | null }[],
+): string[] {
+  if (rounds.length === 0) return ["No early-read rounds ran"];
+  return rounds.flatMap(({ answered, failures, drawnAfter }, round) => [
+    ...(answered ? [] : [`Round ${round}: no read was answered`]),
+    ...(typeof drawnAfter === "number" ? [] : [`Round ${round}: the page was never drawn`]),
+    ...(failures ?? ["no failure list"]).map((failure) => `Round ${round}: read failed: ${failure}`),
+  ]);
+}
