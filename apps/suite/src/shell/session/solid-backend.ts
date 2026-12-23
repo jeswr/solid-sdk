@@ -343,7 +343,7 @@ export class SolidBackend implements SessionBackend {
   #restoreSettled = false;
   readonly #restoredListeners = new Set<(account: SuiteAccount) => void>();
   /** WebIDs whose grant the provider or storage refused: ended, not merely unchecked. */
-  readonly #dead = new Set<string>();
+  readonly #lapsed = new Set<string>();
   /** The WebIDs pod-auth still remembered when the latest restore round finished. */
   #remembered: ReadonlySet<string> | undefined;
   #legacyPurge: Promise<void> | undefined;
@@ -572,7 +572,7 @@ export class SolidBackend implements SessionBackend {
     const manager = (this.#options.createManager ?? createAccountManager)(options);
     void this.#purgeLegacySessions(options);
     manager.on("expired", (webId) => {
-      this.#dead.add(webId);
+      this.#lapsed.add(webId);
       this.#drop(webId);
     });
     // Logout in another tab, retirement or replacement: drop every account whose exact grant
@@ -692,7 +692,7 @@ export class SolidBackend implements SessionBackend {
     if (live) this.#ended.set(webId, live.identity.grantId);
     // A refused grant also ends an account that was listed but never live, without waiting for
     // the rest of the round it was checked in.
-    if (!this.#live.delete(id) && !this.#dead.has(webId)) return;
+    if (!this.#live.delete(id) && !this.#lapsed.has(webId)) return;
     for (const listener of [...this.#listeners]) {
       try {
         listener(id);
@@ -757,7 +757,7 @@ export class SolidBackend implements SessionBackend {
     // A sign-out, expiry or replacement while display metadata loaded wins.
     if (this.#epoch(webId) !== epoch || !this.#holds(identity)) throw new SignInError("cancelled");
     this.#live.set(account.id, { account, identity: { ...identity, webId } });
-    this.#dead.delete(webId);
+    this.#lapsed.delete(webId);
     return account;
   }
 
@@ -918,7 +918,7 @@ export class SolidBackend implements SessionBackend {
   unverified({ id, webId }: SuiteAccount): boolean {
     return (
       !this.#live.has(id) &&
-      !this.#dead.has(webId) &&
+      !this.#lapsed.has(webId) &&
       !this.#ended.has(webId) &&
       !this.#locked.has(webId) &&
       (this.#remembered?.has(webId) ?? true)
@@ -1070,7 +1070,7 @@ export class SolidBackend implements SessionBackend {
     // Fence pending work first, so nothing can bring the removed account back.
     this.#epochs.set(account.webId, this.#epoch(account.webId) + 1);
     this.#live.delete(account.id);
-    this.#dead.add(account.webId);
+    this.#lapsed.add(account.webId);
     this.#attempt?.abort();
     const manager =
       this.#manager ??
@@ -1195,7 +1195,7 @@ export class SolidBackend implements SessionBackend {
   signedOutElsewhere(account: SuiteAccount): void {
     const { id, webId } = account;
     this.#epochs.set(webId, this.#epoch(webId) + 1);
-    this.#dead.add(webId);
+    this.#lapsed.add(webId);
     const live = this.#live.get(id);
     if (!live) return;
     this.#live.delete(id);

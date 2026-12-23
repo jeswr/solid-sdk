@@ -41,7 +41,7 @@ describe("describing a document", () => {
         [`${url}#it`, `${NS.DCT}modified`, "2026-12-01T10:00:00Z"],
         [`${url}#it`, `${NS.RDF}type`, `${NS.SCHEMA}SocialMediaPosting`],
         [`${url}#it`, `${NS.SCHEMA}text`, "<p>Peas and @[Dana](https://pod.example/d)</p>"],
-        [`${url}#it`, `${NS.SCHEMA}color`, "oklch(0.5 0.11 250)"],
+        [`${url}#it`, `${NS.SCHEMA}color`, "tint(0.5 0.11 250)"],
         [`${url}#rev-0`, `${NS.DCT}title`, "An old revision"],
         ["_", `${NS.SCHEMA}text`, "Marigolds too"],
       ),

@@ -84,16 +84,16 @@ it("a return that finds no entry never swallows a later Back", async () => {
 
 function navigationApi(index: number) {
   const navigation = Object.assign(new EventTarget(), {
-    currentEntry: { index, key: `entry-${index}`, url: `https://suite.example/${index}` },
+    currentEntry: { key: `entry-${index}`, url: `https://suite.example/${index}` },
     traverseTo: vi.fn((_key: string) => ({
       committed: Promise.reject(new Error("Overtaken")),
       finished: Promise.reject(new Error("Overtaken")),
     })),
   });
   Object.defineProperty(window, "navigation", { configurable: true, value: navigation });
-  const visit = (next: { index: number; url: string }) => {
+  const visit = ({ index, url }: { index: number; url: string }) => {
     const from = navigation.currentEntry;
-    navigation.currentEntry = { ...next, key: `entry-${next.index}` };
+    navigation.currentEntry = { key: `entry-${index}`, url };
     navigation.dispatchEvent(Object.assign(new Event("currententrychange"), { from }));
     window.dispatchEvent(new PopStateEvent("popstate"));
   };
@@ -101,33 +101,31 @@ function navigationApi(index: number) {
 }
 
 it("returns exactly where it was, whichever way and however far the move went", () => {
-  const go = vi.spyOn(history, "go").mockImplementation(() => {});
   const visit = navigationApi(4);
   const release = guard();
   confirm.mockReturnValue(false);
   visit({ index: 5, url: "https://suite.example/5" });
-  expect(go).toHaveBeenLastCalledWith(-1);
+  expect(visit.traverseTo).toHaveBeenLastCalledWith("entry-4");
   visit({ index: 4, url: "https://suite.example/4" });
   visit({ index: 1, url: "https://suite.example/1" });
-  expect(go).toHaveBeenLastCalledWith(3);
+  expect(visit.traverseTo).toHaveBeenCalledTimes(2);
+  expect(visit.traverseTo).toHaveBeenLastCalledWith("entry-4");
   expect(confirm).toHaveBeenCalledTimes(2);
   expect(router).not.toHaveBeenCalled();
   visit({ index: 4, url: "https://suite.example/4" });
   release();
   visit({ index: 0, url: "https://suite.example/0" });
   expect(confirm).toHaveBeenCalledTimes(2);
-  go.mockRestore();
 });
 
 it("returns to the page that was kept when a second Back overtakes the answer", () => {
-  const go = vi.spyOn(history, "go").mockImplementation(() => {});
   const visit = navigationApi(4);
   guard();
   confirm.mockReturnValueOnce(false).mockReturnValueOnce(true);
   visit({ index: 3, url: "https://suite.example/3" });
   // The second Back was under way before the answer, so the return lands one entry short.
   visit({ index: 2, url: "https://suite.example/2" });
-  expect(visit.traverseTo).toHaveBeenCalledExactlyOnceWith("entry-4");
+  expect(visit.traverseTo.mock.calls).toEqual([["entry-4"], ["entry-4"]]);
   visit({ index: 4, url: "https://suite.example/4" });
   expect(confirm).toHaveBeenCalledOnce();
   expect(router).not.toHaveBeenCalled();
@@ -135,7 +133,6 @@ it("returns to the page that was kept when a second Back overtakes the answer", 
   visit({ index: 3, url: "https://suite.example/3" });
   expect(confirm).toHaveBeenCalledTimes(2);
   expect(router).toHaveBeenCalledOnce();
-  go.mockRestore();
 });
 
 it("does not ask about a move within the same page", () => {

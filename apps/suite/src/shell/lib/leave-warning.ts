@@ -6,7 +6,6 @@ export const LEAVE_QUESTION = "Leave without saving your changes?";
 /** The part of the Navigation API used here; older browsers do not have it. */
 interface HistoryEntry {
   readonly key: string;
-  readonly index: number;
   readonly url: string | null;
 }
 interface HistoryEntries extends EventTarget {
@@ -50,6 +49,15 @@ let stayOn: HistoryEntry | undefined;
 /** A Back that the person has already agreed to. */
 const agreed = expectMove();
 
+function returnTo(entry: HistoryEntry, entries: HistoryEntries) {
+  restoring.start();
+  // Not `history.go`: Chrome drops that one when a second Back meanwhile tries to leave the site.
+  const { committed, finished } = entries.traverseTo(entry.key);
+  // Another move can overtake it; the event of that one brings it back here.
+  committed.catch(() => {});
+  finished.catch(() => {});
+}
+
 function back(event: Event) {
   const from = left;
   left = undefined;
@@ -57,26 +65,25 @@ function back(event: Event) {
     event.stopImmediatePropagation();
     // A second Back pressed before the answer lands somewhere else: keep going to the entry.
     const entries = historyEntries();
-    if (stayOn && entries && entries.currentEntry?.key !== stayOn.key) {
-      restoring.start();
-      const { committed, finished } = entries.traverseTo(stayOn.key);
-      // Another move can overtake it; the event of that one brings it back here.
-      committed.catch(() => {});
-      finished.catch(() => {});
-    }
+    if (stayOn && entries && entries.currentEntry?.key !== stayOn.key) returnTo(stayOn, entries);
     return;
   }
   if (agreed.take() || !leavingNeedsWarning()) return;
-  const to = historyEntries()?.currentEntry;
+  const entries = historyEntries();
+  const to = entries?.currentEntry;
   // A link to a heading is the same page: nothing is lost.
   if (from && to ? pageOf(from.url) === pageOf(to.url) : held === pageOf(window.location.href))
     return;
   if (window.confirm(LEAVE_QUESTION)) return;
   event.stopImmediatePropagation();
-  restoring.start();
   stayOn = from;
+  if (from && entries) {
+    returnTo(from, entries);
+    return;
+  }
   // Without the Navigation API the direction is unknown; it is nearly always Back.
-  window.history.go(from && to ? from.index - to.index : 1);
+  restoring.start();
+  window.history.go(1);
 }
 
 /**

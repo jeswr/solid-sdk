@@ -2,7 +2,7 @@
 import "./drive-ui-dom";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import Page from "../src/app/(suite)/search/page";
+import Page from "@/app/(suite)/search/page";
 import type { SearchResult } from "../src/shell/lib/search-results";
 import type { GlobalSearchProps } from "../src/shell/search/global-search";
 import { AccountsContext } from "../src/shell/session/accounts-context";
