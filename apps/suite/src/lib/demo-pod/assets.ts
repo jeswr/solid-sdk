@@ -4,13 +4,23 @@
  * so photos and songs would make every visit slower. A demo file can instead hold a short
  * marker that names an asset shipped with the app; the pod reports the asset's own size and
  * streams its bytes when something reads the file.
+ *
+ * A demo song is not shipped at all: its marker is a recipe from which the browser composes the
+ * audio when the file is read (apps/music/demo/songs). Its size follows from its length.
  */
+import { type DemoSong, songBytes, songOf } from "../../apps/music/demo/songs/spec";
 
 export interface DemoAsset {
   /** A file under `/samples/` on the app's own origin. */
   readonly path: string;
   /** Its size in bytes, which listings and HEAD report without loading it. */
   readonly size: number;
+}
+/** A song, which has no file: only the size that the finished one will have. */
+export interface DemoSongAsset {
+  readonly song: DemoSong;
+  readonly size: number;
+  readonly path: "";
 }
 
 const PREFIX = "solid-suite-demo-asset:";
@@ -36,8 +46,12 @@ export function assetMarker(asset: DemoAsset): Uint8Array<ArrayBuffer> {
   ) as Uint8Array<ArrayBuffer>;
 }
 
-/** The asset a stored body stands for, or undefined for an ordinary file. */
-export function assetOf(body: Uint8Array): DemoAsset | undefined {
+/** What a stored body stands for, or undefined for an ordinary file. */
+export function assetOf(body: Uint8Array): DemoAsset | DemoSongAsset | undefined {
+  const song = songOf(body);
+  return song ? { song, size: songBytes(song), path: "" } : sampleOf(body);
+}
+function sampleOf(body: Uint8Array): DemoAsset | undefined {
   if (body.byteLength > MAX_MARKER || body[0] !== PREFIX.charCodeAt(0)) return undefined;
   const text = new TextDecoder().decode(body);
   if (!text.startsWith(PREFIX)) return undefined;
@@ -56,22 +70,37 @@ export function storedSize(body: Uint8Array): number {
 
 /**
  * Streams an asset, so a slow one never holds up the demo pod's other requests. A failed load
- * breaks the body off, as a dropped connection would.
+ * breaks the body off, as a dropped connection would. The song composer is downloaded only when
+ * a song is read, and stops when nobody is reading it any more.
  */
 export function assetStream(
-  asset: DemoAsset,
+  asset: DemoAsset | DemoSongAsset,
   fetch: typeof globalThis.fetch = globalThis.fetch,
 ): ReadableStream<Uint8Array> {
+  const reading = new AbortController();
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
-        const response = await fetch(asset.path);
-        if (!response.ok) throw new Error("The demo file is unavailable");
-        controller.enqueue(new Uint8Array(await response.arrayBuffer()));
+        const bytes =
+          "song" in asset
+            ? await (await import("../../apps/music/demo/songs/load")).loadSong(
+                asset.song,
+                reading.signal,
+              )
+            : await sampleBytes(asset, fetch);
+        controller.enqueue(bytes);
         controller.close();
       } catch (error) {
-        controller.error(error);
+        if (!reading.signal.aborted) controller.error(error);
       }
     },
+    cancel(reason) {
+      reading.abort(reason);
+    },
   });
+}
+async function sampleBytes(asset: DemoAsset, fetch: typeof globalThis.fetch) {
+  const response = await fetch(asset.path);
+  if (!response.ok) throw new Error("The demo file is unavailable");
+  return new Uint8Array(await response.arrayBuffer());
 }

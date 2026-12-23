@@ -2,12 +2,12 @@
 // biome-ignore-all assist/source/organizeImports: Establish the DOM before Radix computes browser capability flags.
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { expect, it, vi } from "vitest";
 import { AddSongs, EditPlaylistDetails } from "../src/apps/music/components/playlist-dialogs";
 import { flac } from "./music-metadata-fixtures";
 import { recordPlay } from "../src/apps/music/lib/data/history";
-import { PlaylistTracks, TrackMenu } from "../src/apps/music/components/track-list";
+import { PlaylistTracks, TrackList } from "../src/apps/music/components/track-list";
 import {
   createDocument,
   loadLibrary,
@@ -49,6 +49,23 @@ let music: ReturnType<typeof useMusic>;
 function Probe() {
   music = useMusic();
   return null;
+}
+/** Stands in for the playlist menu, which opens this dialog and takes the focus back. */
+function DetailsButton({ playlist }: { playlist: MusicPlaylist }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return h(
+    "div",
+    {},
+    h("button", { type: "button", ref: trigger, onClick: () => setOpen(true) }, "Edit"),
+    open &&
+      h(EditPlaylistDetails, {
+        playlist,
+        open,
+        onOpenChange: setOpen,
+        returnFocus: () => trigger.current,
+      }),
+  );
 }
 async function fixture(
   wrap: (fetch: typeof globalThis.fetch) => typeof globalThis.fetch = (fetch) => fetch,
@@ -195,7 +212,7 @@ it("opens Add to playlist from the row menu and restores focus when dismissed", 
   function MenuProbe() {
     music = useMusic();
     const track = music.snapshot?.library.tracks[0];
-    return track ? h(TrackMenu, { track }) : null;
+    return track ? h(TrackList, { tracks: [track], sortable: false }) : null;
   }
   const view = await fixture(undefined, h(MenuProbe));
   await ready();
@@ -402,7 +419,7 @@ it("edits playlist details in a dialog and returns focus to the action after sav
   function DetailsProbe() {
     music = useMusic();
     const playlist = music.snapshot?.playlists[0];
-    return playlist ? h(EditPlaylistDetails, { playlist }) : null;
+    return playlist ? h(DetailsButton, { playlist }) : null;
   }
   const { view } = await fixture(undefined, h(DetailsProbe));
   await ready();
@@ -455,7 +472,7 @@ async function submitDetails() {
 function DetailsProbe() {
   music = useMusic();
   const playlist = music.snapshot?.playlists[0];
-  return playlist ? h(EditPlaylistDetails, { playlist }) : null;
+  return playlist ? h(DetailsButton, { playlist }) : null;
 }
 
 it.each([
@@ -651,7 +668,7 @@ it.each([
   );
   await settled();
   const trigger = view.host.querySelectorAll(
-    '.mus-playlist-row button[aria-label="More actions for First"]',
+    '.mus-row button[aria-label="More actions for First"]',
   )[remove === 2 ? 1 : 0] as HTMLButtonElement;
   await act(async () => trigger.focus());
   await key(trigger, "ArrowDown");

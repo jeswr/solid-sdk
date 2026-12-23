@@ -13,7 +13,14 @@ import {
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ensureSample } from "../demo/sample";
-import { importSpotifyFixture } from "../demo/spotify";
+import {
+  type AlbumDetails,
+  editAlbum,
+  editTrack,
+  removeTracks,
+  renameArtist,
+  type TrackDetails,
+} from "../lib/data/catalog";
 import { loadHistory } from "../lib/data/history";
 import {
   type Library,
@@ -43,12 +50,15 @@ import {
 import { type PreferencesSnapshot, preferencesStore } from "../lib/data/preferences";
 import { type ScrobblePlan, saveScrobbles } from "../lib/data/scrobbles";
 import { type MusicDocument, MusicWriteError, type Playback } from "../lib/model";
+import { type SavedSmartPlaylist, type SmartSnapshot, smartStore } from "../lib/smart/saved";
 
 export interface MusicSnapshot {
   library: Library;
   playlists: MusicPlaylist[];
   history: Playback[];
   preferences: PreferencesSnapshot;
+  /** Missing when they could not be read, so that a save cannot replace what is there. */
+  smart?: SmartSnapshot | undefined;
   failures?: MusicReadFailure[];
   libraryError?: unknown;
 }
@@ -68,7 +78,12 @@ interface MusicContextValue extends State {
   edit(playlist: MusicPlaylist, edit: PlaylistEdit): void;
   remove(playlist: MusicPlaylist): Promise<boolean>;
   artwork(enabled: boolean): void;
-  importFixture(): Promise<boolean>;
+  /** Replace, add or (with only an id) delete a smart playlist. */
+  saveSmart(playlist: SavedSmartPlaylist | { id: string }): Promise<boolean>;
+  editTrack(id: string, details: TrackDetails): Promise<boolean>;
+  editAlbum(id: string, details: AlbumDetails): Promise<boolean>;
+  renameArtist(id: string, name: string): Promise<boolean>;
+  removeTracks(ids: readonly string[]): Promise<boolean>;
   /** The pod storage root Music reads and writes. */
   storage: string;
   /** Saves imported listens, then reloads Music so they appear. */
@@ -143,7 +158,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       const failures: MusicReadFailure[] = [];
       const report = (failure: MusicReadFailure) => failures.push(failure);
       let libraryError: unknown;
-      const [library, history, preferences] = await Promise.all([
+      const [library, history, preferences, smart] = await Promise.all([
         loadLibrary(
           session.fetch,
           session.storageUrl,
@@ -175,6 +190,16 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
               baseline.current?.preferences ?? { value: { artwork: "none" as const }, etag: null }
             );
           }),
+        smartStore(session.fetch, session.storageUrl)
+          .load()
+          .catch((error: unknown) => {
+            report({
+              url: new URL("smart-playlists.json", musicRoot(session.storageUrl)).href,
+              error,
+              area: "preferences",
+            });
+            return baseline.current?.smart;
+          }),
       ]);
       // A pagination request may have extended the range while this read was in flight.
       // Retry the complete snapshot so neither refresh nor write reconciliation drops it.
@@ -186,6 +211,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
             libraryError && baseline.current ? baseline.current.playlists : listPlaylists(library),
           history,
           preferences,
+          smart,
           failures,
           libraryError,
         },
@@ -490,11 +516,67 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         "Artwork preference saved",
       );
     },
-    importFixture() {
+    saveSmart(playlist) {
+      const saving = "name" in playlist ? playlist : undefined;
+      const change = (current: readonly SavedSmartPlaylist[]) =>
+        !saving
+          ? current.filter((entry) => entry.id !== playlist.id)
+          : current.some((entry) => entry.id === saving.id)
+            ? current.map((entry) => (entry.id === saving.id ? saving : entry))
+            : [...current, saving];
+      return mutate(
+        (snapshot) => ({
+          ...snapshot,
+          smart: snapshot.smart && {
+            ...snapshot.smart,
+            playlists: change(snapshot.smart.playlists),
+          },
+        }),
+        async (snapshot) => {
+          if (!snapshot.smart) throw new Error("Smart playlists are unavailable");
+          await provision(session.fetch, session.storageUrl, session);
+          const smart = await smartStore(session.fetch, session.storageUrl).save(
+            snapshot.smart,
+            change(snapshot.smart.playlists),
+          );
+          return { apply: (current) => ({ ...current, smart }) };
+        },
+        saving ? "Smart playlist saved" : "Smart playlist deleted",
+      );
+    },
+    editTrack(id, details) {
       return mutate(
         (snapshot) => snapshot,
-        () => importSpotifyFixture(session),
-        "Spotify sample imported",
+        (snapshot) => editTrack(session.fetch, session.storageUrl, snapshot.library, id, details),
+        "Song details saved",
+      );
+    },
+    editAlbum(id, details) {
+      return mutate(
+        (snapshot) => snapshot,
+        () => editAlbum(session.fetch, session.storageUrl, id, details),
+        "Album details saved",
+      );
+    },
+    renameArtist(id, name) {
+      return mutate(
+        (snapshot) => snapshot,
+        () => renameArtist(session.fetch, session.storageUrl, id, name),
+        "Artist renamed",
+      );
+    },
+    removeTracks(ids) {
+      const removed = new Set(ids);
+      return mutate(
+        (snapshot) => ({
+          ...snapshot,
+          library: {
+            ...snapshot.library,
+            tracks: snapshot.library.tracks.filter((track) => !removed.has(track.id)),
+          },
+        }),
+        (snapshot) => removeTracks(session.fetch, session.storageUrl, snapshot.library, removed),
+        removed.size === 1 ? "Song removed" : `${removed.size} songs removed`,
       );
     },
     async importFile(file) {

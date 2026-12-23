@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6 (opened from menus, several songs at once)
 "use client";
 import {
   Button,
@@ -15,14 +16,17 @@ import {
   Input,
   Label,
   Textarea,
+  toast,
 } from "@jeswr/suite-ui";
 import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type ReactNode, type Ref, useId, useState } from "react";
+import { type Ref, useId, useState } from "react";
 import type { MusicPlaylist } from "../lib/data/playlists";
 import { playlistHref } from "../lib/navigation";
+import { songs } from "../lib/words";
 import { useMusic } from "../state/music-context";
 import { AddMusicFiles } from "./add-files";
+import { ConfirmRemoval, type ControlledDialog, returnTo } from "./track-dialogs";
 
 export function CreatePlaylist({ compact = false }: { compact?: boolean }) {
   const music = useMusic();
@@ -58,9 +62,7 @@ export function CreatePlaylist({ compact = false }: { compact?: boolean }) {
       <DialogContent className="mus-dialog">
         <DialogHeader>
           <DialogTitle>New playlist</DialogTitle>
-          <DialogDescription>
-            Give your collection a name. You can add songs next.
-          </DialogDescription>
+          <DialogDescription>Give your playlist a name. You can add songs next.</DialogDescription>
         </DialogHeader>
         <form
           onSubmit={async (event) => {
@@ -117,34 +119,25 @@ export function CreatePlaylist({ compact = false }: { compact?: boolean }) {
   );
 }
 
-export function EditPlaylistDetails({ playlist }: { playlist: MusicPlaylist }) {
+export function EditPlaylistDetails({
+  playlist,
+  open,
+  onOpenChange: setOpen,
+  returnFocus,
+}: ControlledDialog & { playlist: MusicPlaylist }) {
   const music = useMusic();
   const id = useId();
-  const [open, setOpen] = useState(false);
   const [name, setName] = useState(playlist.name);
   const [description, setDescription] = useState(playlist.description);
-  const [opening, setOpening] = useState(playlist);
+  // What was on screen when editing began, so another device's change is not overwritten.
+  const [opening] = useState(playlist);
   const [error, setError] = useState("");
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next) {
-          setOpening(playlist);
-          setName(playlist.name);
-          setDescription(playlist.description);
-          setError("");
-        }
-      }}
-    >
-      <DialogTrigger asChild>
-        <Button variant="outline">Edit details</Button>
-      </DialogTrigger>
-      <DialogContent className="mus-dialog">
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent className="mus-dialog" onCloseAutoFocus={returnTo(returnFocus)}>
         <DialogHeader>
           <DialogTitle>Edit playlist details</DialogTitle>
-          <DialogDescription>Update the name and description of your collection.</DialogDescription>
+          <DialogDescription>Change the name and description of this playlist.</DialogDescription>
         </DialogHeader>
         <form
           className="mus-form"
@@ -271,13 +264,13 @@ export function AddSongs({
               <EmptyState variant="no-results" query={query} onClearFilters={() => setQuery("")} />
             ) : (
               <EmptyState
-                title="No tracks to add yet"
+                title="No songs to add yet"
                 body="Add music files to your library, then choose songs for this playlist."
                 primaryAction={<AddMusicFiles />}
               />
             ))}
         </div>
-        <p role="status">{selected.length} songs selected</p>
+        <p role="status">{songs(selected.length)} selected</p>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>
             Cancel
@@ -298,39 +291,42 @@ export function AddSongs({
     </Dialog>
   );
 }
-export function AddToPlaylist({
-  trackId,
-  children,
-  open: controlledOpen,
-  onOpenChange,
-  returnFocus,
-}: {
-  trackId: string;
-  children: ReactNode;
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  returnFocus?: () => HTMLElement | null | undefined;
-}) {
+export function DeletePlaylist({
+  playlist,
+  onDeleted,
+  ...dialog
+}: ControlledDialog & { playlist: MusicPlaylist; onDeleted: () => void }) {
   const music = useMusic();
-  const [localOpen, setLocalOpen] = useState(false);
-  const open = controlledOpen ?? localOpen;
-  const setOpen = onOpenChange ?? setLocalOpen;
+  return (
+    <ConfirmRemoval
+      {...dialog}
+      title={`Delete ${playlist.name}?`}
+      description="The playlist will be deleted. Its songs stay in your library."
+      action="Delete playlist"
+      remove={async () => {
+        const deleted = await music.remove(playlist);
+        if (deleted) onDeleted();
+        return deleted;
+      }}
+    />
+  );
+}
+export function AddToPlaylist({
+  trackIds,
+  open,
+  onOpenChange: setOpen,
+  returnFocus,
+}: ControlledDialog & { trackIds: readonly string[] }) {
+  const music = useMusic();
+  const several = trackIds.length > 1;
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>{children}</DialogTrigger>
-      <DialogContent
-        className="mus-dialog"
-        onCloseAutoFocus={(event) => {
-          const target = returnFocus?.();
-          if (target) {
-            event.preventDefault();
-            target.focus();
-          }
-        }}
-      >
+      <DialogContent className="mus-dialog" onCloseAutoFocus={returnTo(returnFocus)}>
         <DialogHeader>
           <DialogTitle>Add to playlist</DialogTitle>
-          <DialogDescription>Choose a playlist for this song.</DialogDescription>
+          <DialogDescription>
+            Choose a playlist for {several ? `these ${trackIds.length} songs` : "this song"}.
+          </DialogDescription>
         </DialogHeader>
         <div className="mus-playlist-picker">
           {music.snapshot?.playlists.map((playlist) => (
@@ -338,19 +334,20 @@ export function AddToPlaylist({
               variant="outline"
               key={playlist.id}
               onClick={() => {
-                music.edit(playlist, { kind: "add", tracks: [trackId] });
+                music.edit(playlist, { kind: "add", tracks: [...trackIds] });
                 setOpen(false);
+                toast.success(`Added to ${playlist.name}`);
               }}
             >
               {playlist.name}
-              <span className="mus-muted">{playlist.tracks.length} songs</span>
+              <span className="mus-muted">{songs(playlist.tracks.length)}</span>
             </Button>
           ))}
         </div>
         {!music.snapshot?.playlists.length && (
           <EmptyState
             title="Create a playlist first"
-            body="Make a collection for your favourite songs."
+            body="Then you can add songs to it from here."
             primaryAction={<CreatePlaylist />}
           />
         )}

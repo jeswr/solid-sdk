@@ -1,7 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { describe, expect, it, vi } from "vitest";
-import { sampleWav } from "../src/apps/music/demo/wav";
 import {
   createDocument,
   loadLibrary,
@@ -37,6 +36,7 @@ import {
 } from "../src/apps/music/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { flac, id3, join, mpeg, png } from "./music-metadata-fixtures";
+import { sampleWav } from "./music-wav";
 
 const root = "https://owned.test/alice/";
 const owner = { webId: `${root}profile#me`, mode: "demo" as const };

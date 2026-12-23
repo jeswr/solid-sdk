@@ -1,24 +1,38 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6 (smart playlists, settings in the sidebar)
 "use client";
 import {
-  Badge,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
   ErrorState,
-  IconButton,
   LoadingSkeleton,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   Switch,
   Toaster,
 } from "@jeswr/suite-ui";
-import { Disc3, Heart, History, House, ListMusic, Music2, Settings2, Users } from "lucide-react";
+import {
+  Disc3,
+  Heart,
+  History,
+  House,
+  ListMusic,
+  Music2,
+  Settings2,
+  Sparkles,
+  Users,
+} from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { playlistHref } from "../lib/navigation";
+import { smartId } from "../lib/smart/saved";
 import { MusicProvider, useMusic } from "../state/music-context";
 import { PlayerProvider } from "../state/player-context";
 import { MusicPlayer } from "./player";
@@ -26,7 +40,7 @@ import { CreatePlaylist } from "./playlist-dialogs";
 
 const navigation = [
   ["Home", "/music", House],
-  ["Tracks", "/music/tracks", Music2],
+  ["Songs", "/music/tracks", Music2],
   ["Albums", "/music/albums", Disc3],
   ["Artists", "/music/artists", Users],
   ["Playlists", "/music/playlists", ListMusic],
@@ -36,16 +50,23 @@ const navigation = [
 function Sidebar() {
   const pathname = useRoutePathname();
   const music = useMusic();
+  const lists = [
+    ...(music.snapshot?.playlists ?? []).map(({ id, name }) => ({ id, name, Icon: ListMusic })),
+    ...(music.snapshot?.smart?.playlists ?? []).map(({ id, name }) => ({
+      id: smartId(music.storage, id),
+      name,
+      Icon: Sparkles,
+    })),
+  ];
   return (
     <nav className="mus-sidebar" aria-label="Music">
-      <p className="mus-eyebrow">Your library</p>
       <ul>
         {navigation.map(([name, href, Icon]) => (
           <li key={href}>
             <Link href={href} aria-current={pathname === href ? "page" : undefined}>
               <Icon size={18} aria-hidden="true" />
               {name}
-              {name === "Tracks" && music.snapshot ? (
+              {name === "Songs" && music.snapshot ? (
                 <span className="mus-nav-count">{music.snapshot.library.tracks.length}</span>
               ) : null}
             </Link>
@@ -53,25 +74,24 @@ function Sidebar() {
         ))}
       </ul>
       <div className="mus-sidebar-heading">
-        <p className="mus-eyebrow">Your playlists</p>
+        <h2>Your playlists</h2>
         <CreatePlaylist compact />
       </div>
       <ul>
-        {music.snapshot?.playlists.map((playlist) => (
-          <li key={playlist.id}>
+        {lists.map(({ id, name, Icon }) => (
+          <li key={id}>
             <Link
-              href={playlistHref(playlist.id)}
-              aria-current={pathname === playlistHref(playlist.id) ? "page" : undefined}
+              href={playlistHref(id)}
+              aria-current={pathname === playlistHref(id) ? "page" : undefined}
             >
-              <ListMusic size={16} aria-hidden="true" />
-              <span className="mus-truncate">{playlist.name}</span>
+              <Icon size={16} aria-hidden="true" />
+              <span className="mus-truncate">{name}</span>
             </Link>
           </li>
         ))}
       </ul>
-      <div className="mus-sidebar-note">
-        <Badge variant="secondary">Saved to your pod</Badge>
-        <p>Your music, collected in one place.</p>
+      <div className="mus-sidebar-foot">
+        <Settings />
       </div>
     </nav>
   );
@@ -79,14 +99,20 @@ function Sidebar() {
 function Settings() {
   const music = useMusic();
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <IconButton label="Music settings" variant="ghost">
-          <Settings2 size={19} aria-hidden="true" />
-        </IconButton>
-      </PopoverTrigger>
-      <PopoverContent className="mus-settings" align="end">
-        <h2>Artwork</h2>
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button variant="ghost">
+          <Settings2 size={18} aria-hidden="true" />
+          Music settings
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="mus-dialog">
+        <DialogHeader>
+          <DialogTitle>Music settings</DialogTitle>
+          <DialogDescription>
+            Cover art from your own files is always shown. Other covers can be loaded from the web.
+          </DialogDescription>
+        </DialogHeader>
         <div className="mus-setting-row">
           <label htmlFor="mus-artwork">Load images from Spotify</label>
           <Switch
@@ -94,18 +120,17 @@ function Settings() {
             checked={music.snapshot?.preferences.value.artwork === "hot-link"}
             disabled={
               !music.snapshot ||
-              music.snapshot.failures?.some((failure) => failure.area === "preferences")
+              music.snapshot.failures?.some((failure) => failure.url.endsWith("/preferences.json"))
             }
             onCheckedChange={music.artwork}
             aria-describedby="mus-artwork-help"
           />
         </div>
-        <p id="mus-artwork-help">
-          Off by default. Loading artwork contacts the image provider and shares your IP address
-          with them.
+        <p id="mus-artwork-help" className="mus-muted">
+          Off by default. When it is on, Spotify can see your IP address.
         </p>
-      </PopoverContent>
-    </Popover>
+      </DialogContent>
+    </Dialog>
   );
 }
 function Chrome({ children }: { children: ReactNode }) {
@@ -116,7 +141,6 @@ function Chrome({ children }: { children: ReactNode }) {
       flush
       sidebar={<Sidebar />}
       search={{ placeholder: "Search in Music", action: "/music/search", scopeLabel: "in Music" }}
-      actions={<Settings />}
     >
       <div className="mus-frame-body">
         <div className="mus-content">

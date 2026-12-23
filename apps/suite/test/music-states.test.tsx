@@ -42,7 +42,7 @@ function Probe() {
 }
 const emptyViews = [
   ["home", "No music yet"],
-  ["tracks", "No tracks yet"],
+  ["tracks", "No songs yet"],
   ["albums", "No albums yet"],
   ["artists", "No artists yet"],
   ["liked", "No liked songs yet"],
@@ -148,7 +148,7 @@ it("announces loading without flashing an empty state", async () => {
   expect(ui.host.querySelector('[data-variant="first-use"]')).toBeNull();
   await act(async () => pending.resolve());
   await loaded();
-  expect(ui.host.textContent).toContain("No tracks yet");
+  expect(ui.host.textContent).toContain("No songs yet");
 });
 
 it.each([
@@ -178,13 +178,13 @@ it.each([
   await loaded("error");
   expect(ui.host.textContent).toContain("Couldn’t read your music library");
   expect(ui.host.textContent).not.toContain("secret transport details");
-  expect(ui.host.textContent).not.toContain("No tracks yet");
+  expect(ui.host.textContent).not.toContain("No songs yet");
   if (failure === 401 || failure === 403) expect(button(ui.host, "Sign in")).toBeDefined();
   const before = reads;
   await click(button(ui.host, "Retry"));
   expect(reads).toBeGreaterThan(before);
   expect(document.activeElement).toBe(ui.host.querySelector("h1"));
-  expect(ui.host.textContent).not.toContain("No tracks yet");
+  expect(ui.host.textContent).not.toContain("No songs yet");
   broken = false;
   await click(button(ui.host, "Retry"));
   await loaded("ready");
@@ -250,7 +250,7 @@ it("treats a missing listed required document as an error rather than an empty l
   });
   await loaded();
   expect(ui.host.querySelector(".suite-error-state")).not.toBeNull();
-  expect(ui.host.textContent).not.toContain("No tracks yet");
+  expect(ui.host.textContent).not.toContain("No songs yet");
 });
 
 it("keeps readable months and recovers the failed month on Retry", async () => {
@@ -335,7 +335,7 @@ it("lets an empty playlist's song picker add the library's first files", async (
   });
   await click(button(view.host, "Add songs"));
   const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
-  expect(dialog.textContent).toContain("No tracks to add yet");
+  expect(dialog.textContent).toContain("No songs to add yet");
   await click(button(dialog, "Add music files"));
   expect(document.querySelector("#mus-audio-files")).not.toBeNull();
 });
@@ -438,7 +438,7 @@ it("distinguishes a search with no matches from a first-run library", async () =
   await loaded("ready");
   expect(ui.host.textContent).toContain("No results for 'No match'");
   expect(ui.host.textContent).not.toContain("No music to search yet");
-  expect(ui.host.querySelector('a[href="/music/tracks"]')?.textContent).toBe("Browse all tracks");
+  expect(ui.host.querySelector('a[href="/music/tracks"]')?.textContent).toBe("Browse all songs");
 });
 
 it("clears a file filter that hides the library's existing tracks", async () => {
@@ -446,8 +446,8 @@ it("clears a file filter that hides the library's existing tracks", async () => 
   await loaded("ready");
   await click(button(ui.host, "Your files"));
   expect(ui.host.textContent).toContain("No music files in your library");
-  expect(ui.host.textContent).not.toContain("No tracks yet");
-  await click(button(ui.host, "Show all tracks"));
+  expect(ui.host.textContent).not.toContain("No songs yet");
+  await click(button(ui.host, "Show all songs"));
   expect(ui.host.textContent).toContain("Good");
   expect(ui.host.querySelector('[data-variant="filtered-empty"]')).toBeNull();
 });

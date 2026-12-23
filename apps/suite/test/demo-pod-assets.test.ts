@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MIN_SONG_SECONDS, songBytes, songMarker } from "@/apps/music/demo/songs/spec";
 import { assetMarker, assetOf, storedSize } from "@/lib/demo-pod/assets";
 import { createDemoPod } from "@/lib/demo-pod/pod";
 
@@ -56,5 +57,20 @@ describe("demo assets", () => {
       seed: [{ path: "b.webp", body: assetMarker(asset), contentType: "image/webp" }],
     });
     await expect((await pod.fetch(`${root}b.webp`)).arrayBuffer()).rejects.toThrow("unavailable");
+  });
+
+  it("reports a composed song's size without composing it, and composes it when read", async () => {
+    const song = { style: "rain", seed: 3, seconds: MIN_SONG_SECONDS } as const;
+    expect(assetOf(songMarker(song))).toEqual({ song, size: songBytes(song), path: "" });
+    const pod = createDemoPod({
+      root,
+      seed: [{ path: "a/b.wav", body: songMarker(song), contentType: "audio/wav" }],
+    });
+    const url = `${root}a/b.wav`;
+    const head = await pod.fetch(url, { method: "HEAD" });
+    expect(head.headers.get("content-length")).toBe(String(songBytes(song)));
+    const wav = new Uint8Array(await (await pod.fetch(url)).arrayBuffer());
+    expect(wav.byteLength).toBe(songBytes(song));
+    expect(new TextDecoder().decode(wav.subarray(0, 4))).toBe("RIFF");
   });
 });

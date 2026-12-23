@@ -1,8 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6 (redesign: shared player, full-screen view, sleep timer)
 "use client";
 import {
   Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   IconButton,
   Sheet,
   SheetContent,
@@ -13,12 +21,13 @@ import {
   Slider,
 } from "@jeswr/suite-ui";
 import {
-  ArrowDown,
-  ArrowUp,
-  Expand,
+  AudioLines,
+  ChevronUp,
   GripVertical,
   ListMusic,
   Mic2,
+  Moon,
+  MoreHorizontal,
   Pause,
   Play,
   Repeat,
@@ -26,22 +35,22 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
-  Trash2,
   Volume2,
   VolumeX,
 } from "lucide-react";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { MusicTrack } from "../lib/data/library";
+import { formatDuration } from "../lib/library";
 import { currentLineAt } from "../lib/lyrics";
 import { albumHref, artistHref } from "../lib/navigation";
-import { usePlayer } from "../state/player-context";
+import type { SleepTimer } from "../playback/player";
+import { useElapsed, usePlayer } from "../state/player-context";
 import { Artwork } from "./artwork";
+import { Like } from "./like";
 
-function time(value: number) {
-  const seconds = Math.floor(Math.max(0, value));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
+const time = (seconds: number) => formatDuration(Math.floor(Math.max(0, seconds)));
+
 export function PlayTrack({ track }: { track: MusicTrack }) {
   const player = usePlayer();
   if (!track.contentUrl) return null;
@@ -59,96 +68,278 @@ export function PlayTrack({ track }: { track: MusicTrack }) {
     </IconButton>
   );
 }
+
+/** Whether what is playing came from this collection: Play then pauses it instead of restarting. */
+function usePlayingHere(tracks: readonly MusicTrack[]) {
+  const { current, queue } = usePlayer();
+  const queued = new Set(queue.entries.map((entry) => entry.track.id));
+  const playable = tracks.filter((track) => track.contentUrl);
+  return Boolean(
+    current &&
+      playable.some((track) => track.id === current.id) &&
+      playable.length === queued.size &&
+      playable.every((track) => queued.has(track.id)),
+  );
+}
 export function PlayCollection({
   tracks,
   total = tracks.length,
+  children,
 }: {
   tracks: readonly MusicTrack[];
   total?: number;
+  children?: ReactNode;
 }) {
   const player = usePlayer();
+  const here = usePlayingHere(tracks);
   const playable = tracks.filter((track) => track.contentUrl);
+  const missing = total - playable.length;
   return (
     <div className="mus-collection-play">
-      <Button disabled={!playable.length} onClick={() => player.playTracks(playable)}>
-        <Play size={16} aria-hidden="true" />
-        Play
+      <Button
+        disabled={!playable.length}
+        onClick={() => (here ? player.toggle() : player.playTracks(playable))}
+      >
+        {here && player.active ? (
+          <Pause size={16} aria-hidden="true" />
+        ) : (
+          <Play size={16} aria-hidden="true" />
+        )}
+        {here && player.active ? "Pause" : "Play"}
       </Button>
       <Button
         variant="outline"
         disabled={!playable.length}
-        onClick={() => player.playTracks(playable, true)}
+        onClick={() => player.playTracks(playable, { shuffle: true })}
       >
         <Shuffle size={16} aria-hidden="true" />
         Shuffle
       </Button>
-      {playable.length < total && (
+      {children}
+      {missing > 0 && (
         <span className="mus-muted">
-          {total - playable.length} songs need an audio file to play here.
+          {missing === 1 ? "1 song has" : `${missing} songs have`} no audio file to play.
         </span>
       )}
     </div>
   );
 }
-function PlayerIdentity() {
+
+function PlayerIdentity({ onLeave = () => {} }: { onLeave?: () => void }) {
   const { current } = usePlayer();
-  return current ? (
-    <div className="mus-player-identity">
-      <Artwork name={current.albumTitle} image={current.imageUrl} />
-      <div className="mus-player-credit">
-        <Link className="mus-player-title" href={albumHref(current.albumId)}>
-          {current.title}
-        </Link>
-        <Link className="mus-player-artist" href={artistHref(current.artistId)}>
-          {current.artist}
-        </Link>
-      </div>
+  if (!current) return null;
+  return (
+    <div className="mus-player-credit">
+      <Link className="mus-player-title" href={albumHref(current.albumId)} onClick={onLeave}>
+        {current.title}
+      </Link>
+      <Link className="mus-player-artist" href={artistHref(current.artistId)} onClick={onLeave}>
+        {current.artist}
+      </Link>
     </div>
-  ) : (
-    <span className="mus-muted">Choose a song from Your files</span>
   );
 }
-function Transport() {
+function CurrentArtwork() {
+  const { current } = usePlayer();
+  return current ? (
+    <Artwork
+      key={current.albumId}
+      name={current.albumTitle}
+      identity={current.albumId}
+      image={current.imageUrl}
+    />
+  ) : null;
+}
+function PlayPause({ size = 21 }: { size?: number }) {
   const player = usePlayer();
+  return (
+    <IconButton
+      className="mus-play-pause"
+      label={player.active ? "Pause" : "Play"}
+      onClick={player.toggle}
+    >
+      {player.active ? (
+        <Pause size={size} aria-hidden="true" fill="currentColor" />
+      ) : (
+        <Play size={size} aria-hidden="true" fill="currentColor" />
+      )}
+    </IconButton>
+  );
+}
+function NextSong() {
+  const { next } = usePlayer();
+  return (
+    <IconButton label="Next song" variant="ghost" onClick={next}>
+      <SkipForward size={19} aria-hidden="true" />
+    </IconButton>
+  );
+}
+function Transport({ size }: { size?: number }) {
+  const player = usePlayer();
+  const { repeat, unshuffledOrder } = player.queue;
+  const shuffled = unshuffledOrder !== null;
   return (
     <div className="mus-transport">
       <IconButton
-        label="Previous song"
+        label="Shuffle"
         variant="ghost"
-        disabled={!player.queue.entries.length}
-        onClick={player.previous}
+        aria-pressed={shuffled}
+        onClick={() =>
+          player.dispatch({
+            type: "shuffle",
+            enabled: !shuffled,
+            seed: Math.floor(Math.random() * 0x100000000),
+          })
+        }
       >
+        <Shuffle size={17} aria-hidden="true" />
+      </IconButton>
+      <IconButton label="Previous song" variant="ghost" onClick={player.previous}>
         <SkipBack size={19} aria-hidden="true" />
       </IconButton>
+      <PlayPause {...(size ? { size } : {})} />
+      <NextSong />
       <IconButton
-        label={player.active ? "Pause" : "Play"}
-        disabled={!player.queue.entries.length}
-        onClick={player.toggle}
-      >
-        {player.active ? (
-          <Pause size={21} aria-hidden="true" />
-        ) : (
-          <Play size={21} aria-hidden="true" />
-        )}
-      </IconButton>
-      <IconButton
-        label="Next song"
+        label={`Repeat: ${repeat === "one" ? "this song" : repeat === "all" ? "all songs" : "off"}`}
         variant="ghost"
-        disabled={!player.queue.entries.length}
-        onClick={player.next}
+        aria-pressed={repeat !== "off"}
+        onClick={() =>
+          player.dispatch({
+            type: "repeat",
+            mode: repeat === "off" ? "all" : repeat === "all" ? "one" : "off",
+          })
+        }
       >
-        <SkipForward size={19} aria-hidden="true" />
+        {repeat === "one" ? (
+          <Repeat1 size={17} aria-hidden="true" />
+        ) : (
+          <Repeat size={17} aria-hidden="true" />
+        )}
       </IconButton>
     </div>
   );
 }
-function Queue({ trigger = true }: { trigger?: boolean }) {
+function Seek() {
   const player = usePlayer();
-  const [open, setOpen] = useState(false);
+  const elapsed = useElapsed();
+  // While a hand is on the slider it shows where the hand is; the song moves when it lets go.
+  const [held, setHeld] = useState<number>();
+  const duration = player.audio.duration || player.current?.durationSeconds || 0;
+  const at = Math.min(held ?? elapsed, duration);
+  return (
+    <div className="mus-seek">
+      <span>{time(at)}</span>
+      <Slider
+        aria-label="Seek"
+        aria-valuetext={`${time(at)} of ${time(duration)}`}
+        value={[at]}
+        min={0}
+        max={Math.max(1, duration)}
+        step={1}
+        disabled={!duration || player.audio.loading}
+        onValueChange={([seconds]) => setHeld(seconds)}
+        onValueCommit={([seconds]) => {
+          setHeld(undefined);
+          player.seek(seconds ?? 0);
+        }}
+      />
+      <span>{time(duration)}</span>
+    </div>
+  );
+}
+function Volume() {
+  const player = usePlayer();
+  const silent = player.muted || player.volume === 0;
+  return (
+    <div className="mus-volume">
+      <IconButton
+        label={player.muted ? "Unmute" : "Mute"}
+        variant="ghost"
+        onClick={() => player.setMuted(!player.muted)}
+      >
+        {silent ? (
+          <VolumeX size={18} aria-hidden="true" />
+        ) : (
+          <Volume2 size={18} aria-hidden="true" />
+        )}
+      </IconButton>
+      <Slider
+        aria-label="Volume"
+        value={[player.muted ? 0 : player.volume]}
+        min={0}
+        max={1}
+        step={0.01}
+        onValueChange={([value]) => player.setVolume(value ?? 0)}
+      />
+    </div>
+  );
+}
+
+const SLEEP_MINUTES = [15, 30, 45, 60];
+function sleepLabel(sleep: SleepTimer, now: number): string {
+  if (sleep.kind === "off") return "Sleep timer";
+  if (sleep.kind === "song") return "Sleep timer: stops after this song";
+  const minutes = Math.max(1, Math.ceil((sleep.until - now) / 60_000));
+  return `Sleep timer: ${minutes} ${minutes === 1 ? "minute" : "minutes"} left`;
+}
+function Sleep() {
+  const { sleep, setSleep } = usePlayer();
+  const [now, setNow] = useState(() => Date.now());
+  const [minutes, setMinutes] = useState(0);
+  const timed = sleep.kind === "time";
+  useEffect(() => {
+    if (!timed) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, [timed]);
+  const label = sleepLabel(sleep, now);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <IconButton label={label} variant="ghost" aria-pressed={sleep.kind !== "off"}>
+          <Moon size={18} aria-hidden="true" />
+        </IconButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuLabel>{sleep.kind === "off" ? "Stop playing after" : label}</DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuRadioGroup
+          value={timed ? String(minutes) : sleep.kind}
+          onValueChange={(choice) => {
+            if (choice === "off" || choice === "song") setSleep({ kind: choice });
+            else {
+              setMinutes(Number(choice));
+              setNow(Date.now());
+              setSleep({ kind: "time", until: Date.now() + Number(choice) * 60_000 });
+            }
+          }}
+        >
+          <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
+          {SLEEP_MINUTES.map((value) => (
+            <DropdownMenuRadioItem key={value} value={String(value)}>
+              {value === 60 ? "1 hour" : `${value} minutes`}
+            </DropdownMenuRadioItem>
+          ))}
+          <DropdownMenuRadioItem value="song">End of this song</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function QueueList() {
+  const player = usePlayer();
+  const { entries, currentId } = player.queue;
   const dragged = useRef<string | undefined>(undefined);
   const list = useRef<HTMLOListElement>(null);
   const clear = useRef<HTMLButtonElement>(null);
+  const [over, setOver] = useState<number>();
   const [announcement, setAnnouncement] = useState("");
+  const moving = useRef(false);
+  useEffect(() => {
+    list.current?.querySelector("[aria-current]")?.scrollIntoView?.({ block: "center" });
+  }, []);
   function focus(id: string | undefined) {
     requestAnimationFrame(() => {
       (
@@ -163,299 +354,374 @@ function Queue({ trigger = true }: { trigger?: boolean }) {
     setAnnouncement(`Moved song to position ${index + 1}`);
     focus(id);
   }
+  const playing = entries.findIndex((entry) => entry.id === currentId);
+  const left = entries.slice(playing + 1).reduce((s, e) => s + (e.track.durationSeconds ?? 0), 0);
   return (
-    <Sheet open={open} onOpenChange={setOpen}>
-      <SheetTrigger asChild>
-        {trigger ? (
-          <IconButton label="Open queue" variant="ghost">
+    <>
+      <p role="status" className="mus-sr-only">
+        {announcement}
+      </p>
+      {entries.length ? (
+        <>
+          <div className="mus-queue-head">
+            <span className="mus-muted">
+              {entries.length - playing - 1
+                ? `${entries.length - playing - 1} next · ${formatDuration(left)}`
+                : "Last song"}
+            </span>
+            <Button
+              ref={clear}
+              variant="ghost"
+              onClick={() => {
+                player.clear();
+                setAnnouncement("Queue cleared");
+              }}
+            >
+              Clear queue
+            </Button>
+          </div>
+          <ol className="mus-queue" ref={list} aria-label="Songs in the queue">
+            {entries.map((entry, i) => {
+              const { track } = entry;
+              const current = entry.id === currentId;
+              return (
+                <li
+                  key={entry.id}
+                  aria-current={current ? "true" : undefined}
+                  data-played={i < playing ? "" : undefined}
+                  data-over={over === i ? "" : undefined}
+                  onDragOver={(event) => {
+                    if (!dragged.current) return;
+                    event.preventDefault();
+                    setOver(i);
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    if (dragged.current) move(dragged.current, i);
+                    dragged.current = undefined;
+                    setOver(undefined);
+                  }}
+                >
+                  <IconButton
+                    data-queue-handle={entry.id}
+                    className="mus-handle"
+                    label={`Reorder ${track.title}, position ${i + 1}`}
+                    variant="ghost"
+                    draggable
+                    onDragStart={(event) => {
+                      dragged.current = entry.id;
+                      event.dataTransfer.setData("text/plain", entry.id);
+                    }}
+                    onDragEnd={() => {
+                      dragged.current = undefined;
+                      setOver(undefined);
+                    }}
+                    onKeyDown={(event) => {
+                      const to = i + (event.key === "ArrowUp" ? -1 : 1);
+                      if (
+                        event.altKey &&
+                        ["ArrowUp", "ArrowDown"].includes(event.key) &&
+                        entries[to]
+                      ) {
+                        event.preventDefault();
+                        move(entry.id, to);
+                      }
+                    }}
+                  >
+                    <GripVertical size={16} aria-hidden="true" />
+                  </IconButton>
+                  <button
+                    type="button"
+                    className="mus-queue-song"
+                    aria-label={`Play ${track.title}`}
+                    onClick={() => player.jump(entry.id)}
+                  >
+                    <Artwork
+                      name={track.albumTitle}
+                      identity={track.albumId}
+                      image={track.imageUrl}
+                    />
+                    <span className="mus-queue-title">
+                      <strong>{track.title}</strong>
+                      <small>{track.artist}</small>
+                    </span>
+                    {current ? (
+                      <AudioLines size={16} aria-hidden="true" />
+                    ) : (
+                      <span className="mus-number mus-muted">
+                        {formatDuration(track.durationSeconds)}
+                      </span>
+                    )}
+                  </button>
+                  <DropdownMenu
+                    onOpenChange={(open) => {
+                      if (open) moving.current = false;
+                    }}
+                  >
+                    <DropdownMenuTrigger asChild>
+                      <IconButton label={`More actions for ${track.title}`} variant="ghost">
+                        <MoreHorizontal size={17} aria-hidden="true" />
+                      </IconButton>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="end"
+                      onCloseAutoFocus={(event) => {
+                        if (moving.current) event.preventDefault();
+                      }}
+                    >
+                      <DropdownMenuItem
+                        disabled={i === 0}
+                        onSelect={() => {
+                          moving.current = true;
+                          move(entry.id, i - 1);
+                        }}
+                      >
+                        Move up
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        disabled={i === entries.length - 1}
+                        onSelect={() => {
+                          moving.current = true;
+                          move(entry.id, i + 1);
+                        }}
+                      >
+                        Move down
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onSelect={() => {
+                          moving.current = true;
+                          player.dispatch({ type: "remove", id: entry.id });
+                          setAnnouncement(`Removed ${track.title}`);
+                          focus(entries[i + 1]?.id ?? entries[i - 1]?.id);
+                        }}
+                      >
+                        Remove from queue
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </li>
+              );
+            })}
+          </ol>
+        </>
+      ) : (
+        <p className="mus-muted">Your queue is empty. Play a song or add one from its menu.</p>
+      )}
+    </>
+  );
+}
+function LyricsText() {
+  const player = usePlayer();
+  const elapsed = useElapsed();
+  const list = useRef<HTMLOListElement>(null);
+  const line = player.lyrics && currentLineAt(player.lyrics, elapsed * 1000);
+  const index =
+    line && player.lyrics?.kind !== "plain" ? (player.lyrics?.lines.indexOf(line) ?? -1) : -1;
+  useEffect(() => {
+    if (index < 0) return;
+    const calm = matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    list.current?.children[index]?.scrollIntoView?.({
+      block: "center",
+      behavior: calm ? "auto" : "smooth",
+    });
+  }, [index]);
+  if (!player.current?.lyricsUrl)
+    return <p className="mus-muted">There are no lyrics for this song.</p>;
+  if (player.lyricsError) return <p role="alert">{player.lyricsError}</p>;
+  if (!player.lyrics) return <p role="status">Loading lyrics…</p>;
+  if (player.lyrics.kind === "plain")
+    return <p className="mus-lyrics-plain">{player.lyrics.text}</p>;
+  return (
+    <ol className="mus-lyrics" ref={list}>
+      {player.lyrics.lines.map((entry, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: LRC cues are immutable and can share timestamps and text.
+        <li key={`${entry.timeMs}-${i}`} aria-current={i === index ? "true" : undefined}>
+          <button type="button" onClick={() => player.seek(entry.timeMs / 1000)}>
+            {entry.text || "♪"}
+          </button>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function SidePanel({
+  title,
+  description,
+  trigger,
+  children,
+}: {
+  title: string;
+  description: string;
+  trigger: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <Sheet>
+      <SheetTrigger asChild>{trigger}</SheetTrigger>
+      <SheetContent className="mus-player-sheet" data-music-player="">
+        <SheetHeader>
+          <SheetTitle>{title}</SheetTitle>
+          <SheetDescription>{description}</SheetDescription>
+        </SheetHeader>
+        {children}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+type Panel = "artwork" | "lyrics" | "queue";
+/** The whole screen for one song: where phones control the music. */
+function NowPlaying({ trigger }: { trigger: ReactNode }) {
+  const player = usePlayer();
+  const { current } = player;
+  const [open, setOpen] = useState(false);
+  const [panel, setPanel] = useState<Panel>("artwork");
+  const close = () => setOpen(false);
+  if (!current) return null;
+  const toggle = (next: Panel) => setPanel((now) => (now === next ? "artwork" : next));
+  return (
+    <Sheet
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) setPanel("artwork");
+      }}
+    >
+      <SheetTrigger asChild>{trigger}</SheetTrigger>
+      <SheetContent side="bottom" className="mus-now" data-music-player="">
+        <SheetHeader>
+          <SheetTitle>Now playing</SheetTitle>
+          <SheetDescription className="mus-truncate">{current.albumTitle}</SheetDescription>
+        </SheetHeader>
+        <div className="mus-now-panel" data-panel={panel}>
+          {panel === "artwork" ? (
+            <CurrentArtwork />
+          ) : panel === "lyrics" ? (
+            <LyricsText />
+          ) : (
+            <QueueList />
+          )}
+        </div>
+        <div className="mus-now-song">
+          <PlayerIdentity onLeave={close} />
+          <Like track={current} />
+        </div>
+        <Seek />
+        <Transport size={28} />
+        <PlayerMessage />
+        <div className="mus-now-options">
+          <IconButton
+            label="Lyrics"
+            variant="ghost"
+            aria-pressed={panel === "lyrics"}
+            disabled={!current.lyricsUrl}
+            onClick={() => toggle("lyrics")}
+          >
+            <Mic2 size={20} aria-hidden="true" />
+          </IconButton>
+          <Sleep />
+          <IconButton
+            label="Queue"
+            variant="ghost"
+            aria-pressed={panel === "queue"}
+            onClick={() => toggle("queue")}
+          >
             <ListMusic size={20} aria-hidden="true" />
           </IconButton>
-        ) : (
-          <Button variant="outline">Queue</Button>
-        )}
-      </SheetTrigger>
-      <SheetContent className="mus-player-sheet">
-        <SheetHeader>
-          <SheetTitle>Play queue</SheetTitle>
-          <SheetDescription>
-            Drag to reorder, use Move up and Move down, or Alt + arrow keys on a handle.
-          </SheetDescription>
-        </SheetHeader>
-        <p role="status" className="mus-sr-only">
-          {announcement}
-        </p>
-        <Button
-          ref={clear}
-          variant="outline"
-          onClick={() => {
-            if (!player.queue.entries.length) return;
-            player.clear();
-            setAnnouncement("Queue cleared");
-          }}
-        >
-          Clear queue
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
+function PlayerMessage() {
+  const player = usePlayer();
+  const [slow, setSlow] = useState(false);
+  const { loading, error } = player.audio;
+  // Most songs start at once; only a wait worth explaining is mentioned.
+  useEffect(() => {
+    if (!loading) return;
+    const timer = setTimeout(() => setSlow(true), 1500);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [loading]);
+  if (error)
+    return (
+      <p className="mus-player-message" role="alert">
+        {error}{" "}
+        <Button variant="outline" onClick={player.toggle}>
+          Retry playback
         </Button>
-        {player.queue.entries.length ? (
-          <ol className="mus-queue" ref={list}>
-            {player.queue.entries.map((entry, i) => (
-              <li
-                key={entry.id}
-                aria-current={entry.id === player.queue.currentId ? "true" : undefined}
-                onDragOver={(event) => event.preventDefault()}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  if (dragged.current) move(dragged.current, i);
-                  dragged.current = undefined;
-                }}
-              >
-                <IconButton
-                  data-queue-handle={entry.id}
-                  label={`Reorder ${entry.track.title}, position ${i + 1}`}
-                  variant="ghost"
-                  draggable
-                  onDragStart={(event) => {
-                    dragged.current = entry.id;
-                    event.dataTransfer.setData("text/plain", entry.id);
-                  }}
-                  onDragEnd={() => {
-                    dragged.current = undefined;
-                  }}
-                  onKeyDown={(event) => {
-                    const to = i + (event.key === "ArrowUp" ? -1 : 1);
-                    if (
-                      event.altKey &&
-                      ["ArrowUp", "ArrowDown"].includes(event.key) &&
-                      to >= 0 &&
-                      to < player.queue.entries.length
-                    ) {
-                      event.preventDefault();
-                      move(entry.id, to);
-                    }
-                  }}
-                >
-                  <GripVertical size={16} aria-hidden="true" />
-                </IconButton>
-                <span className="mus-queue-title">
-                  {entry.track.title}
-                  <small>{entry.track.artist}</small>
-                </span>
-                <IconButton
-                  label={`Move ${entry.track.title} up`}
-                  variant="ghost"
-                  disabled={i === 0}
-                  onClick={() => move(entry.id, i - 1)}
-                >
-                  <ArrowUp size={16} aria-hidden="true" />
-                </IconButton>
-                <IconButton
-                  label={`Move ${entry.track.title} down`}
-                  variant="ghost"
-                  disabled={i === player.queue.entries.length - 1}
-                  onClick={() => move(entry.id, i + 1)}
-                >
-                  <ArrowDown size={16} aria-hidden="true" />
-                </IconButton>
-                <IconButton
-                  label={`Remove ${entry.track.title} from queue`}
-                  variant="ghost"
-                  onClick={() => {
-                    player.dispatch({ type: "remove", id: entry.id });
-                    setAnnouncement(`Removed ${entry.track.title}`);
-                    focus(player.queue.entries[i + 1]?.id ?? player.queue.entries[i - 1]?.id);
-                  }}
-                >
-                  <Trash2 size={16} aria-hidden="true" />
-                </IconButton>
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p className="mus-muted">Your queue is empty. Play a song or add one from its menu.</p>
-        )}
-      </SheetContent>
-    </Sheet>
-  );
+      </p>
+    );
+  return loading && slow ? (
+    <p className="mus-player-message" role="status">
+      Loading song…
+    </p>
+  ) : null;
 }
-function Lyrics() {
-  const player = usePlayer();
-  const [open, setOpen] = useState(false);
-  const current = player.lyrics && currentLineAt(player.lyrics, player.audio.elapsed * 1000);
-  return (
-    <Sheet open={open} onOpenChange={setOpen}>
-      <SheetTrigger asChild>
-        <IconButton label="Lyrics" variant="ghost" disabled={!player.current?.lyricsUrl}>
-          <Mic2 size={19} aria-hidden="true" />
-        </IconButton>
-      </SheetTrigger>
-      <SheetContent className="mus-player-sheet">
-        <SheetHeader>
-          <SheetTitle>Lyrics</SheetTitle>
-          <SheetDescription>{player.current?.title ?? "No song selected"}</SheetDescription>
-        </SheetHeader>
-        {player.lyricsError ? (
-          <p role="alert">{player.lyricsError}</p>
-        ) : !player.lyrics ? (
-          <p role="status">Loading lyrics…</p>
-        ) : player.lyrics.kind === "plain" ? (
-          <p className="mus-lyrics-plain">{player.lyrics.text}</p>
-        ) : (
-          <ol className="mus-lyrics">
-            {player.lyrics.lines.map((line, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: LRC cues are immutable and can share timestamps and text.
-              <li key={`${line.timeMs}-${i}`} aria-current={line === current ? "true" : undefined}>
-                {line.text || "♪"}
-              </li>
-            ))}
-          </ol>
-        )}
-      </SheetContent>
-    </Sheet>
-  );
-}
-function FullControls() {
-  const player = usePlayer();
-  const duration = player.audio.duration || player.current?.durationSeconds || 0;
-  const repeat = player.queue.repeat;
-  return (
-    <div className="mus-full-controls">
-      <div className="mus-player-middle">
-        <Transport />
-        <div className="mus-seek">
-          <span>{time(player.audio.elapsed)}</span>
-          <Slider
-            aria-label="Seek"
-            value={[Math.min(player.audio.elapsed, duration)]}
-            min={0}
-            max={Math.max(1, duration)}
-            step={0.1}
-            disabled={!duration || player.audio.loading}
-            onValueChange={([seconds]) => player.seek(seconds ?? 0)}
-          />
-          <span>−{time(duration - player.audio.elapsed)}</span>
-        </div>
-      </div>
-      <div className="mus-player-options">
-        <IconButton
-          label="Shuffle"
-          variant="ghost"
-          aria-pressed={player.queue.unshuffledOrder !== null}
-          onClick={() =>
-            player.dispatch({
-              type: "shuffle",
-              enabled: player.queue.unshuffledOrder === null,
-              seed: Math.floor(Math.random() * 0x100000000),
-            })
-          }
-        >
-          <Shuffle size={18} aria-hidden="true" />
-        </IconButton>
-        <IconButton
-          label={`Repeat: ${repeat}`}
-          variant="ghost"
-          aria-pressed={repeat !== "off"}
-          onClick={() =>
-            player.dispatch({
-              type: "repeat",
-              mode: repeat === "off" ? "all" : repeat === "all" ? "one" : "off",
-            })
-          }
-        >
-          {repeat === "one" ? (
-            <Repeat1 size={18} aria-hidden="true" />
-          ) : (
-            <Repeat size={18} aria-hidden="true" />
-          )}
-        </IconButton>
-        <IconButton
-          label={player.muted ? "Unmute" : "Mute"}
-          variant="ghost"
-          onClick={() => player.setMuted(!player.muted)}
-        >
-          {player.muted ? (
-            <VolumeX size={18} aria-hidden="true" />
-          ) : (
-            <Volume2 size={18} aria-hidden="true" />
-          )}
-        </IconButton>
-        <div className="mus-volume">
-          <Slider
-            aria-label="Volume"
-            value={[player.muted ? 0 : player.volume]}
-            min={0}
-            max={1}
-            step={0.01}
-            onValueChange={([value]) => {
-              player.setVolume(value ?? 0);
-              player.setMuted(false);
-            }}
-          />
-        </div>
-        <Lyrics />
-        <Queue />
-      </div>
-    </div>
-  );
-}
+
 export function MusicPlayer() {
   const player = usePlayer();
+  const { current } = player;
   return (
-    <section className="mus-player" aria-label="Music player">
+    <>
       <p role="status" className="mus-sr-only">
-        {player.current ? `Now playing: ${player.current.title}, ${player.current.artist}` : ""}
+        {current && player.active ? `Now playing: ${current.title}, ${current.artist}` : ""}
       </p>
-      <PlayerIdentity />
-      <div className="mus-player-desktop">
-        <FullControls />
-      </div>
-      <div className="mus-mini-controls">
-        <IconButton
-          label={player.active ? "Pause" : "Play"}
-          disabled={!player.queue.entries.length}
-          onClick={player.toggle}
-        >
-          {player.active ? (
-            <Pause size={19} aria-hidden="true" />
-          ) : (
-            <Play size={19} aria-hidden="true" />
-          )}
-        </IconButton>
-        <IconButton
-          label="Next song"
-          variant="ghost"
-          disabled={!player.queue.entries.length}
-          onClick={player.next}
-        >
-          <SkipForward size={19} aria-hidden="true" />
-        </IconButton>
-        <Sheet>
-          <SheetTrigger asChild>
-            <IconButton label="Expand player" variant="ghost">
-              <Expand size={18} aria-hidden="true" />
-            </IconButton>
-          </SheetTrigger>
-          <SheetContent side="bottom" className="mus-expanded-player" data-music-player="">
-            <SheetHeader>
-              <SheetTitle>Now playing</SheetTitle>
-              <SheetDescription>Music from your pod</SheetDescription>
-            </SheetHeader>
+      {current ? (
+        <section className="mus-player" aria-label="Music player">
+          <div className="mus-player-identity">
+            <NowPlaying
+              trigger={
+                <button type="button" className="mus-player-cover" aria-label="Expand player">
+                  <CurrentArtwork />
+                  <ChevronUp size={20} aria-hidden="true" />
+                </button>
+              }
+            />
             <PlayerIdentity />
-            <FullControls />
-          </SheetContent>
-        </Sheet>
-      </div>
-      {player.audio.loading && (
-        <p className="mus-player-message" role="status">
-          Loading audio…
-        </p>
-      )}
-      {player.audio.error && (
-        <p className="mus-player-message" role="alert">
-          {player.audio.error}{" "}
-          <Button variant="outline" onClick={player.toggle}>
-            Retry playback
-          </Button>
-        </p>
-      )}
-    </section>
+            <Like track={current} />
+          </div>
+          <div className="mus-player-middle">
+            <Transport />
+            <Seek />
+          </div>
+          <div className="mus-player-options">
+            <SidePanel
+              title="Lyrics"
+              description={current.title}
+              trigger={
+                <IconButton label="Lyrics" variant="ghost" disabled={!current.lyricsUrl}>
+                  <Mic2 size={18} aria-hidden="true" />
+                </IconButton>
+              }
+            >
+              <LyricsText />
+            </SidePanel>
+            <SidePanel
+              title="Play queue"
+              description="Drag a song to move it, or use its menu."
+              trigger={
+                <IconButton label="Open queue" variant="ghost">
+                  <ListMusic size={18} aria-hidden="true" />
+                </IconButton>
+              }
+            >
+              <QueueList />
+            </SidePanel>
+            <Sleep />
+            <Volume />
+          </div>
+          <div className="mus-mini-controls">
+            <PlayPause />
+            <NextSong />
+          </div>
+          <PlayerMessage />
+        </section>
+      ) : null}
+    </>
   );
 }
