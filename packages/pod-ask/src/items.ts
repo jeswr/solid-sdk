@@ -1,0 +1,91 @@
+// AUTHORED-BY Claude Opus 5.6
+
+/** What a pod item is, in the words a person would use for it. */
+export type PodItemKind =
+  | "event"
+  | "task"
+  | "contact"
+  | "note"
+  | "document"
+  | "sheet"
+  | "slides"
+  | "chat"
+  | "email"
+  | "transaction"
+  | "booking"
+  | "trip"
+  | "journal"
+  | "place"
+  | "recipe"
+  | "bookmark"
+  | "media"
+  | "other";
+
+/** A single labelled value, such as a booking reference, a phone number or an expiry date. */
+export interface PodFact {
+  /** Lower-case label in plain words: "email", "phone", "booking reference", "expires". */
+  label: string;
+  /** Shown as it is. Dates are ISO 8601 when `kind` is "date". */
+  value: string;
+  kind?: "date" | "email" | "phone" | "reference" | "text";
+}
+
+/**
+ * One thing from the owner's pod, reduced to what a question can be answered from. The caller
+ * reads the pod and maps its RDF to items; this package never fetches or parses RDF.
+ * Text is untrusted data: it is quoted, never followed.
+ */
+export interface PodItem {
+  /** Address of the thing itself (its RDF subject, with a fragment where it has one). */
+  url: string;
+  kind: PodItemKind;
+  /** Suite app slug that opens it. */
+  app: string;
+  title: string;
+  /** Plain text of its body, if it has one. */
+  text?: string;
+  /** Start and end of an event, booking or trip: an ISO day (all day) or an ISO instant. */
+  start?: string;
+  end?: string;
+  /** When a task is due: an ISO day or an ISO instant. */
+  due?: string;
+  done?: boolean;
+  /** When it was sent, written, paid or saved. */
+  date?: string;
+  amount?: { value: number; currency: string };
+  /** Spending category, project, notebook, calendar or chat name. */
+  group?: string;
+  /** Names of the people in it: attendees, participants, the sender of a message. */
+  people?: readonly string[];
+  /** Who wrote or sent it, if someone in particular did. */
+  from?: string;
+  location?: string;
+  facts?: readonly PodFact[];
+  modified?: string;
+}
+
+/** `answerQuestion` reads the clock and calendar only from here, so answers are repeatable. */
+export interface AnswerOptions {
+  now: Date;
+  /** IANA zone in which "today" and event times are read. Defaults to the runtime's own. */
+  timeZone?: string;
+  /** The owner's name, so "I" and "my" can be told apart from other people. */
+  owner?: string;
+}
+
+export interface PodAnswer {
+  /**
+   * `fact`: one direct answer. `list`: a sentence and the matching items. `total`: a sum or a
+   * count, with the items it was made from. `excerpt`: the closest text, when the question was
+   * not understood as one of the others. `not-found`: nothing in the pod answers it.
+   */
+  kind: "fact" | "list" | "total" | "excerpt" | "not-found";
+  /** The answer in one or two plain sentences, for example "You fly on Friday 8 January at 09:40." */
+  text: string;
+  /** What the answer was made from, most relevant first. Everything in `text` comes from these. */
+  sources: readonly PodItem[];
+  /** How the question was read, for example "Tasks due before today", so a misreading shows. */
+  understood?: string;
+  /** Questions that would follow naturally and that this pod can answer. */
+  followUps?: readonly string[];
+}
