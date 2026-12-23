@@ -980,8 +980,8 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         throw new InviteesError("remove", false, cause);
       }
       try {
-        for (const record of records)
-          if (record.guest.webId === webId) await discard(storage, record.url);
+        const theirs = records.filter(({ guest }) => guest.webId === webId);
+        for (const record of theirs) await discard(storage, record.url);
       } catch (cause) {
         throw new InviteesError("remove", true, cause);
       }
