@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Fable 5.2
 import { layoutMonthEvents, monthGrid } from "../lib/layout";
 import type { CalendarEvent } from "../lib/model";
+import type { DueTask } from "./task-due";
 import { addDays, dateKey, localDate, type Occurrence, occursOn } from "./view";
 
 /** Project instants onto civil dates; midnight ends are exclusive, including across DST. */
@@ -36,13 +37,17 @@ export function monthRangeLabel(event: CalendarEvent): string {
   return `${first}${last === startDate ? "" : ` – ${formatDay(last)}`}`;
 }
 
-/** Pack all-day and multi-day occurrences above single-day timed events. No input is mutated. */
+/**
+ * Pack all-day and multi-day occurrences above single-day timed events, and tasks due that day
+ * below them. Weeks wholly outside the month are left out. No input is mutated.
+ */
 export function layoutMonth(
   events: readonly Occurrence[],
   year: number,
   month: number,
   weekStart: number,
   limit: number,
+  tasks: readonly DueTask[] = [],
 ) {
   const grid = monthGrid(year, month, weekStart);
   const byId = new Map(events.map((event) => [event.id, event]));
@@ -58,7 +63,8 @@ export function layoutMonth(
   });
   const spanningIds = new Set(spanning.map((event) => event.id));
   const rows = layoutMonthEvents(spanning, year, month, weekStart);
-  return grid.map((week, index) => {
+  return grid.flatMap((week, index) => {
+    if (!week.some((cell) => cell.inMonth)) return [];
     const row = rows[index] as (typeof rows)[number];
     const barLanes = Math.min(limit, row.laneCount);
     const bars = row.bars
@@ -84,12 +90,16 @@ export function layoutMonth(
             (a, b) => +(a.data.start as Date) - +(b.data.start as Date) || a.id.localeCompare(b.id),
           )
           .slice(0, limit - dayBarLanes);
+        const due = tasks.filter((task) => dateKey(task.due) === cell.date);
+        const shown = due.slice(0, limit - dayBarLanes - timed.length);
         return {
           ...cell,
           barLanes: dayBarLanes,
           events: dayEvents,
           timed,
-          hidden: dayEvents.length - dayBars.length - timed.length,
+          due,
+          tasks: shown,
+          hidden: dayEvents.length - dayBars.length - timed.length + due.length - shown.length,
         };
       }),
     };

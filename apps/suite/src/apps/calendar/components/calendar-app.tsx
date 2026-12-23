@@ -18,38 +18,46 @@ import {
   Toaster,
   ToggleGroup,
   ToggleGroupItem,
+  toast,
   useDirection,
 } from "@jeswr/suite-ui";
-import { CalendarDays, ChevronLeft, ChevronRight, Plus, Printer, Settings, X } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Plus, Printer, Settings } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { PodSessionProvider } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
+import { characterShortcutsEnabled } from "@/shell/lib/shortcut-settings";
 import { CalendarProvider, useCalendarState, useCalendars } from "../state/calendar-context";
-import { editorHref } from "../state/editing";
 import { CalendarPrivacyError } from "../state/repository";
+import { isSelected, loadSelection, SELECTION_PARAMS, selectionHref } from "../state/selection";
+import { localZone } from "../state/time-zone";
 import {
   type CalendarView,
   calendarHref,
   dateKey,
-  eventDateRange,
   isView,
   localDate,
   PALETTE,
   parseDate,
   rangeTitle,
-  recurrenceSummary,
-  reminderSummary,
   stepDate,
   VIEWS,
   viewForKey,
 } from "../state/view";
 import { CalendarReminders, DesktopRemindersButton } from "./calendar-reminders";
 import { CalendarDropArea, CalendarMenu, CalendarTransferProvider } from "./calendar-transfer";
+import { EventDetails } from "./event-details";
 import { CalendarEditingProvider } from "./event-editor";
-import { EventZoneLine } from "./event-time-zone";
-import { ShowTasksSetting } from "./task-due-lane";
+import { ShowTasksSetting } from "./task-chips";
 
 export function useCalendarNavigation() {
   const pathname = usePathname();
@@ -62,18 +70,23 @@ export function useCalendarNavigation() {
   const returnView = returnTo?.match(/^\/calendar\/([a-z]+)/)?.[1] ?? "";
   const view = isView(segment) ? segment : isView(returnView) ? returnView : prefs.view;
   const date = parseDate(params.get("d") ?? returnTo?.match(/[?&]d=(\d{4}-\d{2}-\d{2})/)?.[1]);
+  // An open event stays open while the view moves behind it.
+  const open = SELECTION_PARAMS.map((name) => [name, params.get(name)] as const)
+    .filter((entry): entry is [(typeof SELECTION_PARAMS)[number], string] => Boolean(entry[1]))
+    .map(([name, value]) => `&${name}=${encodeURIComponent(value)}`)
+    .join("");
   const navigate = useCallback(
     (nextDate: string, nextView: CalendarView = view) => {
-      const href = calendarHref(nextView, nextDate);
+      const href = calendarHref(nextView, nextDate) + open;
       if (nextView === view) router.replace(href);
       else router.push(href);
       setPrefs((current) => ({ ...current, view: nextView }));
     },
-    [router, view, setPrefs],
+    [router, view, setPrefs, open],
   );
   return { date, view, navigate, weekStart: prefs.weekStart };
 }
-export function CreateCalendar() {
+export function CreateCalendar({ compact = false }: { compact?: boolean }) {
   const { create } = useCalendarState();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
@@ -82,10 +95,16 @@ export function CreateCalendar() {
   const [error, setError] = useState("");
   return (
     <>
-      <Button variant="outline" onClick={() => setOpen(true)}>
-        <Plus size={16} aria-hidden="true" />
-        Create calendar
-      </Button>
+      {compact ? (
+        <IconButton variant="ghost" label="Create calendar" onClick={() => setOpen(true)}>
+          <Plus size={16} aria-hidden="true" />
+        </IconButton>
+      ) : (
+        <Button variant="outline" onClick={() => setOpen(true)}>
+          <Plus size={16} aria-hidden="true" />
+          Create calendar
+        </Button>
+      )}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="cal-create">
           <DialogTitle>Create calendar</DialogTitle>
@@ -153,7 +172,6 @@ function Sidebar() {
   const { prefs, setPrefs } = useCalendarState();
   return (
     <div className="cal-sidebar">
-      <CreateCalendar />
       <Calendar
         mode="single"
         selected={localDate(date)}
@@ -162,7 +180,10 @@ function Sidebar() {
         onSelect={(d) => d && navigate(dateKey(d), view)}
         weekStartsOn={weekStart as 0 | 1 | 2 | 3 | 4 | 5 | 6}
       />
-      <h3>My calendars</h3>
+      <div className="cal-sidebar-heading">
+        <h3>My calendars</h3>
+        <CreateCalendar compact />
+      </div>
       {calendars.status === "ready" &&
         calendars.calendars.map((calendar) => (
           <div className="cal-calendar-row" key={calendar.url}>
@@ -199,65 +220,50 @@ function Sidebar() {
     </div>
   );
 }
-function Details() {
-  const { selected, closeEvent } = useCalendarState();
-  const router = useRouter();
-  const { date, view } = useCalendarNavigation();
-  const close = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    close.current?.focus();
-  }, []);
-  if (!selected) return null;
-  const event = selected.data;
-  return (
-    <div className="cal-details">
-      <header>
-        <h2>{event.name}</h2>
-        <IconButton ref={close} variant="ghost" label="Close event details" onClick={closeEvent}>
-          <X size={20} aria-hidden="true" />
-        </IconButton>
-      </header>
-      <p className="cal-calendar-name">
-        <span className="cal-swatch" style={{ backgroundColor: selected.calendar.colour }} />
-        {selected.calendar.title}
-      </p>
-      <p>{eventDateRange(event)}</p>
-      <EventZoneLine event={event} />
-      {event.recurrence && <p>{recurrenceSummary(event.recurrence)}</p>}
-      {event.location && (
-        <>
-          <h3>Location</h3>
-          <p>{event.location}</p>
-        </>
-      )}
-      {event.description && (
-        <>
-          <h3>Description</h3>
-          <p className="cal-description">{event.description}</p>
-        </>
-      )}
-      <h3>Reminders</h3>
-      {event.reminders?.length ? (
-        <ul aria-label="Reminders">
-          {event.reminders.map((reminder, index) => (
-            <li key={String(index)}>{reminderSummary(reminder)}</li>
-          ))}
-        </ul>
-      ) : (
-        <p>No reminders</p>
-      )}
-      <div className="cal-details-actions">
-        <Button
-          onClick={() => {
-            closeEvent();
-            router.push(editorHref(selected.url, selected.data.start, calendarHref(view, date)));
-          }}
-        >
-          Edit
-        </Button>
-      </div>
-    </div>
+const PHONE = "(max-width: 639px)";
+function usePhone() {
+  return useSyncExternalStore(
+    (changed) => {
+      const media = window.matchMedia(PHONE);
+      media.addEventListener("change", changed);
+      return () => media.removeEventListener("change", changed);
+    },
+    () => window.matchMedia(PHONE).matches,
+    () => false,
   );
+}
+/** Open the event the address names: a shared link, a reload, or Back and Forward. */
+function useSelectionFromAddress() {
+  const params = useSearchParams();
+  const ref = params.get("event");
+  const at = params.get("at");
+  const { session, calendars, selected, showEvent } = useCalendarState();
+  const latest = useRef(selected);
+  latest.current = selected;
+  const list = calendars.status === "ready" ? calendars.calendars : undefined;
+  const ready = Boolean(list);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the address decides; a selection made on the page has already written it
+  useEffect(() => {
+    if (!ref) {
+      if (latest.current) showEvent(undefined);
+      return;
+    }
+    if (!list || isSelected(latest.current, ref, at)) return;
+    let live = true;
+    void loadSelection(session, list, ref, at, localZone())
+      .catch(() => undefined)
+      .then((occurrence) => {
+        if (!live) return;
+        showEvent(occurrence);
+        if (!occurrence) {
+          window.history.replaceState(null, "", selectionHref(window.location.href, undefined));
+          toast.error("That event is no longer in your calendar.");
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [session, ref, at, ready]);
 }
 function CalendarChrome({ children }: { children: ReactNode }) {
   const { date, view, navigate, weekStart } = useCalendarNavigation();
@@ -268,6 +274,27 @@ function CalendarChrome({ children }: { children: ReactNode }) {
   const settings = page === "/calendar/settings";
   const [picker, setPicker] = useState(false);
   const dir = useDirection();
+  const router = useRouter();
+  const phone = usePhone();
+  const editor = page.startsWith("/calendar/e/");
+  useSelectionFromAddress();
+  const create = useCallback(
+    () =>
+      router.push(
+        `/calendar/e/new?${new URLSearchParams({ d: date, return: calendarHref(view, date) })}`,
+      ),
+    [router, view, date],
+  );
+  const newEvent = phone ? (
+    <IconButton className="cal-new" label="New event" onClick={create}>
+      <Plus size={20} aria-hidden="true" />
+    </IconButton>
+  ) : (
+    <Button size="sm" onClick={create} aria-keyshortcuts="C">
+      <Plus size={16} aria-hidden="true" />
+      New event
+    </Button>
+  );
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && selected) {
@@ -276,6 +303,8 @@ function CalendarChrome({ children }: { children: ReactNode }) {
       }
       if (
         event.defaultPrevented ||
+        editor ||
+        !characterShortcutsEnabled() ||
         event.metaKey ||
         event.ctrlKey ||
         event.altKey ||
@@ -285,7 +314,8 @@ function CalendarChrome({ children }: { children: ReactNode }) {
       )
         return;
       const key = event.key.toLowerCase();
-      if (key === "t") navigate(dateKey(new Date()));
+      if (key === "c") create();
+      else if (key === "t") navigate(dateKey(new Date()));
       else if (key === "j" || key === "n") navigate(stepDate(view, date, 1));
       else if (key === "k" || key === "p") navigate(stepDate(view, date, -1));
       else if (["m", "w", "d", "a"].includes(key))
@@ -298,7 +328,12 @@ function CalendarChrome({ children }: { children: ReactNode }) {
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [date, view, navigate, selected, closeEvent]);
+  }, [date, view, navigate, selected, closeEvent, create, editor]);
+  const status = (
+    <p className="cal-sync-status" role="status" aria-live="polite">
+      {syncStatus}
+    </p>
+  );
   return (
     <AppFrame
       app="calendar"
@@ -309,52 +344,61 @@ function CalendarChrome({ children }: { children: ReactNode }) {
         scopeLabel: "in Calendar",
         action: "/calendar/search",
       }}
-      details={selected ? <Details key={selected.id} /> : undefined}
+      details={selected ? <EventDetails key={selected.id} /> : undefined}
+      actions={phone || editor ? undefined : newEvent}
       onDetailsClose={closeEvent}
       detailsReturnFocus={eventTrigger}
     >
       {search && <h1 className="cal-page-title">Search events</h1>}
       {!search && !settings && (
-        <div className="cal-toolbar" role="toolbar" aria-label="Calendar navigation">
-          <Button variant="outline" onClick={() => navigate(dateKey(new Date()))}>
-            Today
-          </Button>
-          <IconButton
-            variant="ghost"
-            label={`Previous ${view === "agenda" ? "30 days" : view}`}
-            onClick={() => navigate(stepDate(view, date, -1))}
-          >
-            <ChevronLeft size={20} aria-hidden="true" />
-          </IconButton>
-          <IconButton
-            variant="ghost"
-            label={`Next ${view === "agenda" ? "30 days" : view}`}
-            onClick={() => navigate(stepDate(view, date, 1))}
-          >
-            <ChevronRight size={20} aria-hidden="true" />
-          </IconButton>
-          <h1 className="cal-range">{rangeTitle(view, date, weekStart)}</h1>
-          <Popover open={picker} onOpenChange={setPicker}>
-            <PopoverTrigger asChild>
-              <IconButton variant="ghost" label="Choose date">
-                <CalendarDays size={20} aria-hidden="true" />
-              </IconButton>
-            </PopoverTrigger>
-            <PopoverContent className="cal-picker">
-              <Calendar
-                mode="single"
-                selected={localDate(date)}
-                defaultMonth={localDate(date)}
-                weekStartsOn={weekStart as 0 | 1 | 2 | 3 | 4 | 5 | 6}
-                onSelect={(day) => {
-                  if (day) {
-                    navigate(dateKey(day));
-                    setPicker(false);
-                  }
-                }}
-              />
-            </PopoverContent>
-          </Popover>
+        <div
+          className="cal-toolbar"
+          role="toolbar"
+          aria-label="Calendar navigation"
+          data-editor={editor || undefined}
+        >
+          <div className="cal-toolbar-dates">
+            <Button variant="outline" size="sm" onClick={() => navigate(dateKey(new Date()))}>
+              Today
+            </Button>
+            <IconButton
+              variant="ghost"
+              label={`Previous ${view === "agenda" ? "30 days" : view}`}
+              onClick={() => navigate(stepDate(view, date, -1))}
+            >
+              <ChevronLeft size={20} aria-hidden="true" />
+            </IconButton>
+            <IconButton
+              variant="ghost"
+              label={`Next ${view === "agenda" ? "30 days" : view}`}
+              onClick={() => navigate(stepDate(view, date, 1))}
+            >
+              <ChevronRight size={20} aria-hidden="true" />
+            </IconButton>
+            <h1 className="cal-range">{rangeTitle(view, date, weekStart, phone)}</h1>
+            <Popover open={picker} onOpenChange={setPicker}>
+              <PopoverTrigger asChild>
+                <IconButton variant="ghost" label="Choose date">
+                  <CalendarDays size={20} aria-hidden="true" />
+                </IconButton>
+              </PopoverTrigger>
+              <PopoverContent className="cal-picker">
+                <Calendar
+                  mode="single"
+                  selected={localDate(date)}
+                  defaultMonth={localDate(date)}
+                  weekStartsOn={weekStart as 0 | 1 | 2 | 3 | 4 | 5 | 6}
+                  onSelect={(day) => {
+                    if (day) {
+                      navigate(dateKey(day));
+                      setPicker(false);
+                    }
+                  }}
+                />
+              </PopoverContent>
+            </Popover>
+            {status}
+          </div>
           <ToggleGroup
             type="single"
             variant="outline"
@@ -378,8 +422,10 @@ function CalendarChrome({ children }: { children: ReactNode }) {
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
+          {phone && newEvent}
           <IconButton
             variant="ghost"
+            className="cal-print"
             label={`Print this ${view === "agenda" ? "agenda" : view}`}
             onClick={() => window.print()}
           >
@@ -393,11 +439,7 @@ function CalendarChrome({ children }: { children: ReactNode }) {
           {rangeTitle(view, date, weekStart)}
         </p>
       )}
-      {syncStatus && (
-        <p className="cal-sync-status" role="status" aria-live="polite">
-          {syncStatus}
-        </p>
-      )}
+      {(search || settings) && status}
       {offlineCopy && (
         <p className="cal-offline-notice" role="status">
           You're offline. These are the events saved on this device; they update when you're back

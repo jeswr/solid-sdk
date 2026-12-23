@@ -23,11 +23,8 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import {
-  DateTimeField,
-  type DateTimeValue,
   fromRRule,
   RecurrenceEditor,
-  recurrenceSummary,
   toRRule,
   type RecurrenceRule as UiRule,
 } from "@jeswr/suite-ui/date-time";
@@ -51,22 +48,29 @@ import {
   decodeEventRef,
   editorRecurrence,
   localEventItem,
+  newEventHref,
   planSeriesEdit,
   quickDraft,
   type SeriesMode,
   type SeriesReplacement,
   withSourceCalendar,
 } from "../state/editing";
+import { editedInstant, fieldDay, localZone, zoneFieldDate } from "../state/time-zone";
 import {
-  editedInstant,
-  fieldDay,
-  fieldMidnight,
-  localZone,
-  zoneFieldDate,
-} from "../state/time-zone";
-import { type CalendarInfo, calendarHref, dateKey, eventDateRange, localDate } from "../state/view";
+  addDays,
+  type CalendarInfo,
+  calendarHref,
+  dateKey,
+  eventDateRange,
+  newEventTimes,
+  recurrenceSummary,
+  reminderSummary,
+} from "../state/view";
+import { moveStart, optionsSummary, readWhen, type When, whenFields } from "../state/when";
 import { CreateCalendar, useCalendarNavigation } from "./calendar-app";
 import { CalendarScreen } from "./calendar-views";
+import { useDeleteEvent } from "./event-actions";
+import { ReminderFields } from "./event-reminders";
 import { EventTimeZoneField } from "./event-time-zone";
 import { SeriesScopeDialog } from "./series-scope-dialog";
 
@@ -78,6 +82,7 @@ const Editing = createContext<
   | {
       openQuick: (start: CalendarDate, end: CalendarDate, anchor: HTMLElement) => void;
       draft: CalendarEvent | undefined;
+      startDraft: (data: CalendarEvent) => void;
       consumeDraft: () => void;
       lastCalendar: string;
       remember: (calendar: string) => void;
@@ -119,6 +124,7 @@ export function CalendarEditingProvider({ children }: { children: ReactNode }) {
     <Editing
       value={{
         draft,
+        startDraft: setDraft,
         consumeDraft: () => setDraft(undefined),
         lastCalendar,
         remember,
@@ -251,7 +257,7 @@ function QuickCreate({
       <PopoverAnchor virtualRef={anchor} />
       <PopoverContent
         className="cal-quick cal-form"
-        aria-label="Create event"
+        aria-label="New event"
         role="dialog"
         style={{ maxHeight: `calc(100dvh - ${Math.min(rect.top, 20) + 24}px)` }}
         onCloseAutoFocus={(event) => {
@@ -259,7 +265,7 @@ function QuickCreate({
           quick.anchor.focus();
         }}
       >
-        <h2>Create event</h2>
+        <h2>New event</h2>
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -289,6 +295,8 @@ function QuickCreate({
               id="cal-quick-title"
               required
               aria-label="Title"
+              placeholder="Lunch with Bob tomorrow 1pm"
+              autoComplete="off"
               value={title}
               onChange={(e) => {
                 setTitle(e.target.value);
@@ -305,7 +313,10 @@ function QuickCreate({
               }}
             />
           </label>
-          <p role="status">{eventDateRange(parsed ?? quick.data)}</p>
+          <p role="status">
+            {eventDateRange(parsed ?? quick.data)}
+            {parsed?.recurrence && ` · ${recurrenceSummary(parsed.recurrence)}`}
+          </p>
           <CalendarSelect value={calendar} onChange={setCalendar} />
           {error && <p role="alert">{error}</p>}
           <div className="cal-actions">
@@ -317,13 +328,7 @@ function QuickCreate({
                 try {
                   const data = title.trim() ? parse() : { ...quick.data, inCalendar: calendar };
                   more(data);
-                  const query = new URLSearchParams({
-                    start: typeof data.start === "string" ? data.start : data.start.toISOString(),
-                    end: typeof data.end === "string" ? data.end : (data.end as Date).toISOString(),
-                    cal: calendar,
-                    return: `${pathname}?${params}`,
-                  });
-                  router.push(`/calendar/e/new?${query}`);
+                  router.push(newEventHref(data, `${pathname}?${params}`));
                 } catch {
                   setError("Check the date phrase before continuing.");
                 }
@@ -337,17 +342,52 @@ function QuickCreate({
     </Popover>
   );
 }
-const fieldValue = (date: CalendarDate | undefined): DateTimeValue | null =>
-  date === undefined
-    ? null
-    : typeof date === "string"
-      ? { kind: "date", date }
-      : { kind: "dateTime", dateTime: date.toISOString() };
-/** A field value as the editor holds it: a day, or wall-clock time (state/time-zone.ts). */
-function modelDate(value: DateTimeValue | null, allDay: boolean): CalendarDate | undefined {
-  if (!value) return undefined;
-  const date = value.kind === "date" ? value.date : new Date(value.dateTime);
-  return allDay ? fieldDay(date) : typeof date === "string" ? fieldMidnight(date) : date;
+/** Start and end as the browser's own date and time pickers; the end follows the start. */
+function WhenFields({ when, onChange }: { when: When; onChange: (when: When) => void }) {
+  const field = (
+    label: string,
+    type: "date" | "time",
+    value: string,
+    change: (value: string) => void,
+  ) => (
+    <Input
+      type={type}
+      aria-label={label}
+      required
+      value={value}
+      {...(type === "date" ? { min: "0001-01-01", max: "9999-12-31" } : {})}
+      onChange={(event) => change(event.target.value)}
+    />
+  );
+  return (
+    <div className="cal-when">
+      <label className="cal-switch" htmlFor="cal-event-all-day">
+        All day
+        <Switch
+          id="cal-event-all-day"
+          aria-label="All day"
+          checked={when.allDay}
+          onCheckedChange={(allDay) => onChange({ ...when, allDay })}
+        />
+      </label>
+      <div className="cal-when-row">
+        <span aria-hidden="true">Starts</span>
+        {field("Start date", "date", when.startDay, (startDay) =>
+          onChange(moveStart(when, { startDay })),
+        )}
+        {!when.allDay &&
+          field("Start time", "time", when.startTime, (startTime) =>
+            onChange(moveStart(when, { startTime })),
+          )}
+      </div>
+      <div className="cal-when-row">
+        <span aria-hidden="true">Ends</span>
+        {field("End date", "date", when.endDay, (endDay) => onChange({ ...when, endDay }))}
+        {!when.allDay &&
+          field("End time", "time", when.endTime, (endTime) => onChange({ ...when, endTime }))}
+      </div>
+    </div>
+  );
 }
 function uiRule(data: CalendarEvent): UiRule | null {
   if (!data.recurrence) return null;
@@ -393,10 +433,16 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
       if (eventRef === "new") {
         const first = calendars.calendars.find((c) => !prefs.hidden.includes(c.url));
         const convert = (s: string): CalendarDate => (s.length === 10 ? s : new Date(s));
+        const usual = newEventTimes(date);
+        const begin = start ? convert(start) : usual.start;
         const data = editing?.draft ?? {
           name: "",
-          start: start ? convert(start) : localDate(date),
-          end: end ? convert(end) : new Date(+localDate(date) + 3600000),
+          start: begin,
+          end: end
+            ? convert(end)
+            : typeof begin === "string"
+              ? addDays(begin, 1)
+              : new Date(+begin + 3600000),
           inCalendar: cal ?? (first ? `${first.url}#it` : ""),
         };
         asDate(data.start);
@@ -482,24 +528,26 @@ function EventEditor({
   });
   const initial = snapshot.data;
   const [data, setData] = useState(initial);
-  const [allDay, setAllDay] = useState(typeof initial.start === "string");
   // Fields show and accept wall-clock time in the event's own zone (state/time-zone.ts).
-  const [start, setStart] = useState(fieldValue(zoneFieldDate(initial.start, initial.timeZone)));
-  const [end, setEnd] = useState(fieldValue(zoneFieldDate(initial.end, initial.timeZone)));
+  const initialWhen = () =>
+    readWhen(
+      zoneFieldDate(initial.start, initial.timeZone),
+      zoneFieldDate(initial.end, initial.timeZone),
+    );
+  const [when, setWhen] = useState(initialWhen);
+  const { allDay } = when;
+  const { start, end } = whenFields(when);
   const [rule, setRule] = useState(uiRule(initial));
+  const [options, setOptions] = useState(false);
   const [ruleError, setRuleError] = useState("");
   const [error, setError] = useState("");
   const [discard, setDiscard] = useState(false);
   const [scope, setScope] = useState<"save" | "delete">();
   const [busy, setBusy] = useState(false);
   const mutations = useEventMutations();
+  const remove = useDeleteEvent();
   const originalSignature = useRef(
-    JSON.stringify({
-      data: initial,
-      start: fieldValue(zoneFieldDate(initial.start, initial.timeZone)),
-      end: fieldValue(zoneFieldDate(initial.end, initial.timeZone)),
-      rule: uiRule(initial),
-    }),
+    JSON.stringify({ data: initial, when: initialWhen(), rule: uiRule(initial) }),
   );
   // A calendar the field picked by itself is not an edit (#616 F5).
   const autoCalendar = useRef<string | undefined>(undefined);
@@ -509,8 +557,7 @@ function EventEditor({
         data.inCalendar && data.inCalendar === autoCalendar.current
           ? { ...data, inCalendar: initial.inCalendar }
           : data,
-      start,
-      end,
+      when,
       rule,
     }) !== originalSignature.current;
   const close = () => {
@@ -531,12 +578,29 @@ function EventEditor({
       : undefined;
   function assembled(): CalendarEvent {
     if (snapshot.error) throw new Error(snapshot.error);
-    const read = (field: DateTimeValue | null, stored: CalendarDate | undefined) =>
-      editedInstant(modelDate(field, allDay), data.timeZone, stored, initial.timeZone);
-    const begin = read(start, initial.start);
-    const finish = read(end, initial.end);
-    if (!begin || !finish) throw new Error("Enter a start and end date.");
-    if (+new Date(finish) <= +new Date(begin)) throw new Error("End must be after start.");
+    const read = (
+      field: CalendarDate | undefined,
+      stored: CalendarDate | undefined,
+      unchanged: boolean,
+    ) =>
+      // The inputs show whole minutes: an untouched time keeps its stored seconds.
+      unchanged && data.timeZone === initial.timeZone
+        ? stored
+        : editedInstant(field, data.timeZone, stored, initial.timeZone);
+    const first = initialWhen();
+    const same = (...keys: (keyof When)[]) => keys.every((key) => when[key] === first[key]);
+    const begin = read(start, initial.start, same("allDay", "startDay", "startTime"));
+    const finish = read(
+      end,
+      initial.end,
+      initial.end !== undefined && same("allDay", "endDay", "endTime"),
+    );
+    if (!begin || !finish)
+      throw new Error(allDay ? "Enter a start and end date." : "Enter a start and end time.");
+    if (+new Date(finish) <= +new Date(begin))
+      throw new Error(
+        allDay ? "The last day can't be before the first." : "End must be after start.",
+      );
     if (ruleError) throw new Error(ruleError);
     const result = {
       ...data,
@@ -552,8 +616,15 @@ function EventEditor({
   async function persist(action: "save" | "delete", mode: SeriesMode) {
     if (busy) return;
     try {
-      const edited = action === "save" ? assembled() : null;
       const source = confirmed.current;
+      if (action === "delete") {
+        setBusy(true);
+        setScope(undefined);
+        await remove(source, initial.start, mode);
+        close();
+        return;
+      }
+      const edited = assembled();
       const plan = planSeriesEdit(source.data, initial.start, edited, mode, zone);
       setBusy(true);
       setScope(undefined);
@@ -613,33 +684,7 @@ function EventEditor({
             onChange={(e) => setData({ ...data, name: e.target.value })}
           />
         </label>
-        <label className="cal-switch" htmlFor="cal-event-all-day">
-          All day
-          <Switch
-            id="cal-event-all-day"
-            aria-label="All day"
-            checked={allDay}
-            onCheckedChange={(value) => {
-              setAllDay(value);
-              setStart(fieldValue(modelDate(start, value)));
-              setEnd(fieldValue(modelDate(end, value)));
-            }}
-          />
-        </label>
-        <DateTimeField
-          label="Start"
-          locale="en-GB"
-          wallClock
-          value={start}
-          onChange={(value) => setStart(fieldValue(modelDate(value, allDay)))}
-        />
-        <DateTimeField
-          label={allDay ? "End (exclusive)" : "End"}
-          locale="en-GB"
-          wallClock
-          value={end}
-          onChange={(value) => setEnd(fieldValue(modelDate(value, allDay)))}
-        />
+        <WhenFields when={when} onChange={setWhen} />
         <CalendarSelect
           value={data.inCalendar ?? ""}
           onChange={(inCalendar) => setData({ ...data, inCalendar })}
@@ -648,124 +693,6 @@ function EventEditor({
             setData({ ...data, inCalendar });
           }}
         />
-        {!allDay && (
-          <EventTimeZoneField
-            event={data}
-            start={modelDate(start, allDay)}
-            end={modelDate(end, allDay)}
-            onChange={(timeZone) => setData({ ...data, timeZone })}
-          />
-        )}
-        <RecurrenceEditor
-          locale="en-GB"
-          value={rule}
-          startDate={fieldDay(
-            modelDate(start, allDay) ?? zoneFieldDate(initial.start, data.timeZone),
-          )}
-          onChange={(value) => {
-            setRule(value);
-            try {
-              setData({ ...data, recurrence: modelRule(value, data) });
-              setRuleError("");
-            } catch (failure) {
-              setRuleError((failure as Error).message);
-            }
-          }}
-        />
-        <p className="sr-only">{recurrenceSummary(rule, "en-GB")}</p>
-        {ruleError && <p role="alert">{ruleError}</p>}
-        <fieldset>
-          <legend>Reminders</legend>
-          {(data.reminders ?? []).map((reminder, index) => (
-            <div className="cal-reminder" key={String(index)}>
-              <label>
-                Before event
-                <select
-                  aria-label={`Reminder ${index + 1}`}
-                  value={reminder.triggerOffset ?? "absolute"}
-                  onChange={(e) =>
-                    setData({
-                      ...data,
-                      reminders: data.reminders?.map((r, i) =>
-                        i === index
-                          ? {
-                              triggerOffset:
-                                e.target.value === "custom" ? "-PT15M" : e.target.value,
-                            }
-                          : r,
-                      ),
-                    })
-                  }
-                >
-                  {[
-                    ["PT0M", "At start"],
-                    ["-PT5M", "5 minutes"],
-                    ["-PT10M", "10 minutes"],
-                    ["-PT30M", "30 minutes"],
-                    ["-PT1H", "1 hour"],
-                    ["-P1D", "1 day"],
-                  ].map(([value, label]) => (
-                    <option value={value} key={value}>
-                      {label}
-                    </option>
-                  ))}
-                  {reminder.triggerTime && (
-                    <option value="absolute">{reminder.triggerTime.toLocaleString()}</option>
-                  )}
-                  {reminder.triggerOffset &&
-                    !["PT0M", "-PT5M", "-PT10M", "-PT30M", "-PT1H", "-P1D"].includes(
-                      reminder.triggerOffset,
-                    ) && <option value={reminder.triggerOffset}>Custom</option>}
-                  <option value="custom">Custom duration…</option>
-                </select>
-              </label>
-              {reminder.triggerOffset &&
-                !["PT0M", "-PT5M", "-PT10M", "-PT30M", "-PT1H", "-P1D"].includes(
-                  reminder.triggerOffset,
-                ) && (
-                  <label htmlFor={`cal-custom-${index}`}>
-                    Custom duration
-                    <Input
-                      id={`cal-custom-${index}`}
-                      aria-label={`Custom duration ${index + 1}`}
-                      placeholder="-PT15M"
-                      value={reminder.triggerOffset}
-                      onChange={(e) =>
-                        setData({
-                          ...data,
-                          reminders: data.reminders?.map((r, i) =>
-                            i === index ? { triggerOffset: e.target.value } : r,
-                          ),
-                        })
-                      }
-                    />
-                  </label>
-                )}
-              <Button
-                variant="ghost"
-                type="button"
-                aria-label={`Remove reminder ${index + 1}`}
-                onClick={() =>
-                  setData({ ...data, reminders: data.reminders?.filter((_, i) => i !== index) })
-                }
-              >
-                Remove
-              </Button>
-            </div>
-          ))}
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() =>
-              setData({
-                ...data,
-                reminders: [...(data.reminders ?? []), { triggerOffset: "-PT10M" }],
-              })
-            }
-          >
-            Add reminder
-          </Button>
-        </fieldset>
         <label className="cal-field" htmlFor="cal-event-location">
           Location
           <Input
@@ -782,6 +709,59 @@ function EventEditor({
             onChange={(e) => setData({ ...data, description: e.target.value })}
           />
         </label>
+        <details
+          className="cal-options"
+          open={options}
+          onToggle={(event) => setOptions(event.currentTarget.open)}
+        >
+          <summary>
+            <span className="cal-options-title">
+              {allDay ? "Repeat and reminders" : "Time zone, repeat and reminders"}
+            </span>
+            <span className="cal-options-summary">
+              {optionsSummary(
+                allDay ? { reminders: data.reminders } : data,
+                data.recurrence ? recurrenceSummary(data.recurrence) : "Does not repeat",
+                (reminder) => {
+                  try {
+                    return reminderSummary(reminder);
+                  } catch {
+                    return "set";
+                  }
+                },
+              )}
+            </span>
+          </summary>
+          <div className="cal-options-body">
+            {!allDay && (
+              <EventTimeZoneField
+                event={data}
+                start={start}
+                end={end}
+                onChange={(timeZone) => setData({ ...data, timeZone })}
+              />
+            )}
+            <RecurrenceEditor
+              locale="en-GB"
+              value={rule}
+              startDate={fieldDay(start ?? zoneFieldDate(initial.start, data.timeZone))}
+              onChange={(value) => {
+                setRule(value);
+                try {
+                  setData({ ...data, recurrence: modelRule(value, data) });
+                  setRuleError("");
+                } catch (failure) {
+                  setRuleError((failure as Error).message);
+                }
+              }}
+            />
+            <ReminderFields
+              reminders={data.reminders ?? []}
+              onChange={(reminders) => setData({ ...data, reminders })}
+            />
+          </div>
+        </details>
+        {ruleError && <p role="alert">{ruleError}</p>}
         {(error || snapshot.error) && <p role="alert">{error || snapshot.error}</p>}
         <div className="cal-actions">
           <Button type="submit" disabled={busy}>
@@ -815,7 +795,9 @@ function EventEditor({
         >
           <SheetContent className="cal-editor" showCloseButton={false}>
             <SheetTitle>{item.url ? "Edit event" : "New event"}</SheetTitle>
-            <SheetDescription>Event details, repeat pattern and reminders.</SheetDescription>
+            <SheetDescription className="sr-only">
+              Title, dates, calendar, place, description, repeat and reminders.
+            </SheetDescription>
             {form}
           </SheetContent>
         </Sheet>

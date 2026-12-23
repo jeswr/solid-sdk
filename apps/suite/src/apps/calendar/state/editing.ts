@@ -4,6 +4,7 @@ import { decodeRef, encodeRef } from "../../../lib/refs";
 import {
   type CalendarDate,
   type CalendarEvent,
+  calendarIO,
   expandEvent,
   fromWallClock,
   importICal,
@@ -14,8 +15,8 @@ import {
 import { asDate, validateEvent } from "../lib/model/validation";
 import { EventQuickAddError, parseEventQuickAdd } from "../lib/quickadd";
 import { isEntryDocument } from "./add-to-calendar";
-import type { EventWrite } from "./repository";
-import type { CalendarInfo } from "./view";
+import type { CalendarAccount, EventWrite } from "./repository";
+import type { CalendarInfo, Occurrence } from "./view";
 
 export function eventDocument(
   url: string,
@@ -42,6 +43,19 @@ export function decodeEventRef(
 }
 export function editorHref(url: string, start: CalendarDate, returnTo: string): string {
   return `/calendar/e/${encodeRef(url)}?${new URLSearchParams({ occurrence: typeof start === "string" ? start : start.toISOString(), return: returnTo })}`;
+}
+/** The editor on a new event; a reload still has its time and calendar. */
+export function newEventHref(
+  { start, end, inCalendar }: Pick<CalendarEvent, "start" | "end" | "inCalendar">,
+  returnTo: string,
+): string {
+  const text = (date: CalendarDate) => (typeof date === "string" ? date : date.toISOString());
+  return `/calendar/e/new?${new URLSearchParams({
+    start: text(start),
+    ...(end === undefined ? {} : { end: text(end) }),
+    ...(inCalendar ? { cal: inCalendar } : {}),
+    return: returnTo,
+  })}`;
 }
 export function quickDraft(
   title: string,
@@ -354,4 +368,20 @@ export function withSourceCalendar(
       inCalendar: item.data.inCalendar ?? (source ? `${source.url}#it` : undefined),
     },
   };
+}
+/** What a change to an occurrence is planned against: the event itself, or its series' master. */
+export async function occurrenceSource(
+  account: CalendarAccount,
+  calendars: readonly CalendarInfo[],
+  writes: readonly EventWrite[],
+  { url, etag, data }: Pick<Occurrence, "url" | "etag" | "data">,
+): Promise<StoredItem<CalendarEvent>> {
+  if (!data.recurrence) return withSourceCalendar({ url, etag, data }, calendars);
+  const local = localEventItem(url, writes);
+  const item =
+    local === undefined
+      ? await calendarIO(account.fetch, account.storageUrl).loadEvent(url)
+      : local;
+  if (!item) throw new Error("This event is no longer here.");
+  return withSourceCalendar(item, calendars);
 }

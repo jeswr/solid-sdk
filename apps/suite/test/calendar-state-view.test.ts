@@ -131,6 +131,7 @@ describe("Calendar view and preference pure logic", () => {
       hidden: ["work"],
       view: "day",
       weekStart: 0,
+      weekStartChosen: true,
     });
     for (const weekStart of [-1, 7, 2.5, "1"])
       expect(readPreferences(JSON.stringify({ weekStart }), 1)).toEqual(defaults);
@@ -176,7 +177,7 @@ describe("Calendar view and preference pure logic", () => {
     );
     expect(
       recurrenceSummary({ frequency: "DAILY", interval: 1, until: "2026-12-01", byDay: [] }),
-    ).toBe("Daily · until 2026-12-01");
+    ).toBe("Daily · until 1 Dec 2026");
     for (const frequency of ["DAILY", "MONTHLY", "YEARLY"] as RecurrenceRule["frequency"][]) {
       expect(recurrenceSummary({ frequency })).toMatch(/Daily|Monthly|Yearly/);
       expect(recurrenceSummary({ frequency, interval: 2 })).toMatch(/Every 2 (days|months|years)/);
@@ -217,8 +218,8 @@ describe("Calendar view and preference pure logic", () => {
 it("groups only visible agenda days and repeats multi-day events on each day", () => {
   const trip = occurrence({ name: "trip", start: "2026-10-31", end: "2026-11-03" });
   expect(agendaGroups([trip], "2026-11-01", "2026-11-04")).toEqual([
-    { day: "2026-11-01", events: [trip] },
-    { day: "2026-11-02", events: [trip] },
+    { day: "2026-11-01", events: [trip], tasks: [] },
+    { day: "2026-11-02", events: [trip], tasks: [] },
   ]);
   expect(agendaGroups([], "2026-11-01", "2026-11-01")).toEqual([]);
 });
