@@ -46,6 +46,7 @@ import { bookingEntry, placeOf } from "../lib/calendar-entries";
 import { changesClocks, clock, daysLater, duration, nights, shortDay } from "../lib/when";
 import { useTrips } from "../state/trips-context";
 import { bookingInput } from "../state/trips-state";
+import { offerUndo } from "./offer-undo";
 
 export const kindIcons = {
   FlightReservation: Plane,
@@ -122,7 +123,11 @@ function Unverified({ item }: { item: Reservation }) {
             variant="outline"
             onClick={() => {
               setOpen(false);
-              state.editBooking(item.id, { ...bookingInput(item), trust: undefined });
+              state.editBooking(
+                item.id,
+                { ...bookingInput(item), trust: undefined },
+                state.version(item.id),
+              );
             }}
           >
             I've checked it
@@ -193,9 +198,11 @@ function Actions({
             variant="destructive"
             onSelect={() => {
               const undo = state.removeBooking(item.id, trip.id);
-              toast.success(deletes ? `Deleted '${name}'` : `Removed '${name}' from this trip`, {
-                action: { label: "Undo", onClick: undo },
-              });
+              offerUndo(
+                deletes ? `Deleted '${name}'` : `Removed '${name}' from this trip`,
+                name,
+                undo,
+              );
             }}
           >
             {deletes ? "Delete" : "Remove from trip"}

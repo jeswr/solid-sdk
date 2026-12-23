@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import type { Trip } from "@jeswr/solid-trips";
 import {
   Button,
   DropdownMenu,
@@ -16,7 +17,7 @@ import {
 import { Archive, CalendarDays, ChevronDown, History, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { type ComponentProps, useEffect, useState } from "react";
 import { CreateButton } from "@/components/create-button";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
@@ -66,8 +67,10 @@ function Workspace() {
   const view = readView(params.get("view"));
   const param = params.get("trip");
   const trip = param ? findTrip(trips, param, state.resolveId) : undefined;
-  const [editing, setEditing] = useState<"new" | "current">();
-  const [booking, setBooking] = useState(false);
+  // Each form keeps the trip it opened with: a refresh that drops or renames the trip on screen
+  // must not close the form, or turn "Edit trip" into "New trip".
+  const [editing, setEditing] = useState<{ trip?: Trip }>();
+  const [booking, setBooking] = useState<Omit<ComponentProps<typeof BookingEditor>, "close">>();
   const [importing, setImporting] = useState<{ file?: File }>();
   const [scan, setScan] = useState<Scan>();
   const online = useConnectionState() === "online";
@@ -95,7 +98,9 @@ function Workspace() {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
         {trip && (
-          <DropdownMenuItem onSelect={() => setBooking(true)}>Enter the details</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setBooking({ trip })}>
+            Enter the details
+          </DropdownMenuItem>
         )}
         <DropdownMenuItem onSelect={() => setImporting({})}>From an email or file</DropdownMenuItem>
         <DropdownMenuItem
@@ -124,7 +129,7 @@ function Workspace() {
       })}
     </nav>
   );
-  const create = () => setEditing("new");
+  const create = () => setEditing({});
   return (
     <AppFrame
       app="trips"
@@ -171,7 +176,8 @@ function Workspace() {
             trip={trip}
             now={now}
             add={addMenu}
-            edit={() => setEditing("current")}
+            edit={() => setEditing({ trip })}
+            book={(what) => setBooking({ trip, ...what })}
             leave={(list) => router.replace(list)}
           />
         ) : param ? (
@@ -228,12 +234,12 @@ function Workspace() {
       )}
       {editing && (
         <TripEditor
-          trip={editing === "current" ? trip : undefined}
+          trip={editing.trip}
           close={() => setEditing(undefined)}
           created={(id) => router.push(tripHref(id))}
         />
       )}
-      {booking && trip && <BookingEditor trip={trip} close={() => setBooking(false)} />}
+      {booking && <BookingEditor {...booking} close={() => setBooking(undefined)} />}
       {importing && (
         <ImportDialog
           trip={trip}

@@ -12,12 +12,24 @@ import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
 const addBooking = vi.fn();
 const editBooking = vi.fn();
+const edit = vi.fn();
+const refusal = vi.fn((): "changed" | "deleted" | undefined => undefined);
 vi.mock("../src/apps/trips/state/trips-context", () => ({
-  useTrips: () => ({ state: { addBooking, editBooking } }),
+  useTrips: () => ({ state: { addBooking, editBooking, edit, refusal, version: () => 3 } }),
 }));
 vi.mock("@jeswr/suite-ui", () => {
   const Wrapper = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+  // The question before closing is covered with the real dialogs in trips-app.test.ts.
+  const Hidden = () => null;
   return {
+    AlertDialog: Hidden,
+    AlertDialogAction: Hidden,
+    AlertDialogCancel: Hidden,
+    AlertDialogContent: Hidden,
+    AlertDialogDescription: Hidden,
+    AlertDialogFooter: Hidden,
+    AlertDialogHeader: Hidden,
+    AlertDialogTitle: Hidden,
     Dialog: Wrapper,
     DialogContent: Wrapper,
     DialogTitle: Wrapper,
@@ -160,6 +172,43 @@ it("edits a stored booking through the store's own path, and keeps its type", as
   expect(editBooking).toHaveBeenCalledWith(
     stay.id,
     expect.objectContaining({ title: "Casa da Aurora", start: stay.start, end: stay.end }),
+    3,
+  );
+});
+// A form opened before the page read a newer version used to write its old values over that.
+it("keeps the form open, with what was typed, when the record changed or went", async () => {
+  const alert = () => host.querySelector('[role="alert"]')?.textContent;
+  const close = await mount({ id: "booking", kind: "LodgingReservation", start: "2026-12-01" });
+  await type("Name of the place", "Casa Azul");
+  refusal.mockReturnValueOnce("changed");
+  await submit();
+  expect(refusal).toHaveBeenLastCalledWith("booking", 3);
+  expect(alert()).toContain("This booking was changed somewhere else");
+  expect(field("Name of the place").value).toBe("Casa Azul");
+  expect(editBooking).not.toHaveBeenCalled();
+  await act(() => root?.unmount());
+  const closeNew = await mount();
+  refusal.mockReturnValueOnce("deleted");
+  await submit();
+  expect(alert()).toContain("This trip isn't in your pod any more");
+  // A trip that was only renamed can still take a new booking.
+  refusal.mockReturnValueOnce("changed");
+  await submit();
+  expect(addBooking).toHaveBeenCalledOnce();
+  expect(closeNew).toHaveBeenCalledOnce();
+  await act(() => root?.render(<TripEditor trip={trip} close={close} />));
+  await type("Trip name", "Something else");
+  refusal.mockReturnValueOnce("changed");
+  await submit();
+  expect(alert()).toContain("This trip was changed somewhere else");
+  expect(field("Trip name").value).toBe("Something else");
+  expect(edit).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+  await submit();
+  expect(edit).toHaveBeenCalledWith(
+    trip.id,
+    expect.objectContaining({ name: "Something else" }),
+    3,
   );
 });
 it("shows skipped counts and distinguishes capped partial scans from ordinary load failures", () => {

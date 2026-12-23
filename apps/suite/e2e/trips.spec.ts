@@ -84,6 +84,8 @@ test("a booking is edited, moved, removed and put back", async ({ page }) => {
   await saved(page);
   await deleted.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(renamed).toBeVisible();
+  // Said only once it is in the pod again.
+  await expect(message(page, "'Casa Azul' is back")).toBeVisible();
   await saved(page);
 
   await page.getByRole("button", { name: "Actions for Casa Azul", exact: true }).click();
@@ -110,6 +112,7 @@ test("a trip is archived, deleted at once, and put back with its bookings", asyn
   await saved(page);
   await deleted.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.getByRole("link", { name: lisbon, exact: true })).toBeVisible();
+  await expect(message(page, `'${lisbon}' is back`)).toBeVisible();
   await saved(page);
 
   // It is in the pod again, bookings and all.
@@ -144,6 +147,41 @@ test("a new trip starts from the one button for this width, and unsaved work is 
   await page.getByRole("button", { name: "Create trip", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Trip to Porto" })).toBeVisible();
   await saved(page);
+});
+
+// Escape, a click outside and the close button used to throw away what was typed.
+test("closing a form asks before it throws work away, and not otherwise", async ({ page }) => {
+  await open(page);
+  const forms = [
+    ["More actions for this trip", "Edit trip", "Edit trip", "Trip name"],
+    ["Actions for Casa da Aurora (fictional)", "Edit", "Edit booking", "Name of the place"],
+    ["Add bookings", "Enter the details", "Add a booking", "Flight number"],
+    ["Add bookings", "From an email or file", "Add from a confirmation", "Confirmation email"],
+  ] as const;
+  const question = page.getByRole("alertdialog", { name: /^Discard / });
+  for (const [menu, item, title, name] of forms) {
+    const form = page.getByRole("dialog", { name: title, exact: true });
+    await choose(page, menu, item);
+    await expect(form).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(form).toBeHidden();
+
+    await choose(page, menu, item);
+    await form.getByLabel(name, { exact: true }).fill("Something typed");
+    await page.keyboard.press("Escape");
+    await expect(question).toBeVisible();
+    await question.getByRole("button", { name: "Keep editing", exact: true }).click();
+    await expect(form.getByLabel(name, { exact: true })).toHaveValue("Something typed");
+    // Outside the form.
+    await page.mouse.click(4, 4);
+    await expect(question).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(question).toBeHidden();
+    await form.getByRole("button", { name: "Close", exact: true }).click();
+    await question.getByRole("button", { name: "Discard", exact: true }).click();
+    await expect(form).toBeHidden();
+  }
+  await expect(booking(page, "Casa da Aurora (fictional)")).toBeVisible();
 });
 
 test("a trip's actions share one row", async ({ page }) => {

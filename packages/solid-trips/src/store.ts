@@ -101,9 +101,19 @@ export class BookingChangedError extends Error {
     this.name = "BookingChangedError";
   }
 }
-/** Equal in every field the document states; where it was read from does not matter. */
-function sameBooking(a: Reservation, b: Reservation): boolean {
-  const facts = ({ etag: _etag, origin: _origin, trust: _trust, ...rest }: Reservation) =>
+/**
+ * The same booking details, wherever and whenever each was saved and whether or not it is
+ * trusted. A booking that was put back at a new address has the same details as the one deleted.
+ */
+export function sameDetails(a: Reservation, b: Reservation): boolean {
+  const facts = ({
+    id: _id,
+    etag: _etag,
+    origin: _origin,
+    trust: _trust,
+    modified: _modified,
+    ...rest
+  }: Reservation) =>
     JSON.stringify(
       Object.entries(rest)
         .filter(([, value]) => value !== undefined)
@@ -111,6 +121,9 @@ function sameBooking(a: Reservation, b: Reservation): boolean {
     );
   return facts(a) === facts(b);
 }
+/** Equal in every field the document states; where it was read from does not matter. */
+const sameBooking = (a: Reservation, b: Reservation) =>
+  a.id === b.id && a.modified === b.modified && sameDetails(a, b);
 /** A definite refusal: the request never ran (scope, unsupported) or a 4xx other than 408. */
 function definiteRefusal(error: unknown): boolean {
   if (!(error instanceof StorageError)) return false;
@@ -386,7 +399,11 @@ export function createTripsStore(ports: StorePorts) {
     };
     return { container, document };
   }
-  async function load(): Promise<TripSnapshot> {
+  /**
+   * Read every trip and booking. With `last` (what was read before), a record that can't be read
+   * now stays as it was in `last`; it goes only when the server says that it is gone.
+   */
+  async function load(last?: TripSnapshot): Promise<TripSnapshot> {
     const trips: Trip[] = [],
       reservations: Reservation[] = [];
     const notice: ReadNotice = { skipped: 0, capped: false };
@@ -400,23 +417,46 @@ export function createTripsStore(ports: StorePorts) {
       manualExists ? documents(manual, notice, signal, Infinity, budget.maxPages) : [],
       documents(base, notice, signal, Infinity, budget.maxPages),
     ]);
+    let incomplete = notice.skipped > 0;
+    /** What is left of `known` when a read fails: all of it, unless the document is gone. */
+    const kept = <T>(error: unknown, listed: boolean, known: T[]): T[] => {
+      const gone = error instanceof StorageError && error.code === "not-found";
+      if (signal.aborted || (error instanceof StorageError && !definiteRefusal(error)))
+        incomplete = true;
+      notice.capped ||= signal.aborted;
+      if (gone ? listed : !known.length) notice.skipped++;
+      return gone ? [] : known;
+    };
+    // The lists may have failed too, so what was known is asked for by its address.
+    const tripsBefore = last?.trips ?? [];
+    const listedTrips = new Set(itineraries);
     const docs = new Set(bookings);
-    const found = await mapLimited(itineraries, LOAD_CONCURRENCY, async (url) => {
+    const known = (last?.reservations ?? []).filter((item) => owns(item));
+    for (const { id } of known) docs.add(documentOf(id));
+    const listedDocs = new Set(bookings);
+    const tripUrls = new Set([...itineraries, ...tripsBefore.map(({ id }) => documentOf(id))]);
+    const found = await mapLimited([...tripUrls], LOAD_CONCURRENCY, async (url) => {
       try {
         const { dataset, etag } = await read(url, signal);
         const trip = parseTrip(`${url}#it`, dataset);
         if (trip) return { ...trip, etag };
         notice.skipped++;
-      } catch {
-        notice.skipped++;
-        notice.capped ||= signal.aborted;
+      } catch (error) {
+        return kept(
+          error,
+          listedTrips.has(url),
+          tripsBefore.filter(({ id }) => documentOf(id) === url),
+        )[0];
       }
       return undefined;
     });
     for (const trip of found) {
       if (!trip) continue;
       trips.push(trip);
-      for (const id of trip.reservations) docs.add(documentOf(id));
+      for (const id of trip.reservations) {
+        docs.add(documentOf(id));
+        listedDocs.add(documentOf(id));
+      }
     }
     const booked = await mapLimited([...docs], LOAD_CONCURRENCY, async (url) => {
       try {
@@ -432,15 +472,17 @@ export function createTripsStore(ports: StorePorts) {
         });
         if (!parsed.length) notice.skipped++;
         return parsed;
-      } catch {
-        notice.skipped++;
-        notice.capped ||= signal.aborted;
-        return [];
+      } catch (error) {
+        return kept(
+          error,
+          listedDocs.has(url),
+          (last?.reservations ?? []).filter(({ id }) => documentOf(id) === url),
+        );
       }
     });
     reservations.push(...booked.flat());
     await refreshed;
-    return { trips, reservations, notice };
+    return { trips, reservations, notice, ...(incomplete && { incomplete }) };
   }
   async function saveTrip(trip: Trip): Promise<Trip> {
     if (trip.etag === null) throw new Error("A version is required to edit this trip safely");

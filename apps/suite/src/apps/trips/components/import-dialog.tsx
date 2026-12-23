@@ -19,6 +19,7 @@ import {
 } from "@jeswr/suite-ui";
 import { FileUp } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { useDiscardQuestion } from "@/components/discard-question";
 import { formatDays } from "@/lib/dates";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { draftOf, kindLabels } from "../lib/booking-form";
@@ -87,6 +88,7 @@ export function ImportDialog({
   const [target, setTarget] = useState(NEW);
   const unsaved = !!(text.trim() || rows || editing);
   useEffect(() => warnBeforeLeaving(() => unsaved), [unsaved]);
+  const discard = useDiscardQuestion(unsaved, "Discard this confirmation?", close);
   const pasted = useRef("");
   const picker = useRef<HTMLInputElement>(null);
   const today = localDay(new Date());
@@ -98,7 +100,8 @@ export function ImportDialog({
     id: "pending:import",
     reservations: [],
   };
-  const known = open.find((entry) => entry.id === target);
+  // A trip that was still being saved when it was chosen has another address since.
+  const known = open.find((entry) => entry.id === state.resolveId(target));
 
   async function read(run: () => Promise<ImportResult>) {
     setBusy(true);
@@ -161,7 +164,7 @@ export function ImportDialog({
       <select
         id={`${ids}-trip`}
         className="tr-select"
-        value={known ? target : NEW}
+        value={known?.id ?? NEW}
         onChange={(event) => setTarget(event.target.value)}
       >
         {open.map((entry) => (
@@ -180,8 +183,9 @@ export function ImportDialog({
   const form = guess ?? row?.booking;
   const formTrip = known ?? { ...planned, ...(form ? newTripFor([form], today) : {}) };
   return (
-    <Dialog open onOpenChange={(next) => !next && close()}>
+    <Dialog open onOpenChange={(next) => !next && discard.close()}>
       <DialogContent className="tr-dialog">
+        {discard.question}
         {form ? (
           <>
             <DialogTitle>{guess ? "Check your booking" : "Edit booking"}</DialogTitle>
@@ -198,13 +202,17 @@ export function ImportDialog({
               action={guess ? "Add booking" : "Done"}
               cancel={{ label: "Back", run: () => setEditing(undefined) }}
               save={(booking) => {
-                if (guess) return add([booking]);
+                if (guess) {
+                  add([booking]);
+                  return undefined;
+                }
                 setRows((old) =>
                   old?.map((entry) =>
                     entry === row ? { ...entry, booking, chosen: true } : entry,
                   ),
                 );
                 setEditing(undefined);
+                return undefined;
               }}
             />
           </>

@@ -18,7 +18,7 @@ import {
 } from "@jeswr/suite-ui";
 import { ArrowLeft, MoreHorizontal, Plus } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { formatDays } from "@/lib/dates";
 import { plainTextLinks } from "@/lib/plain-text-links";
@@ -28,13 +28,14 @@ import { readView, viewHref, viewLabels } from "../lib/route";
 import { clock, countdown, localDay, longDay, shortDay, upcoming } from "../lib/when";
 import { useTrips } from "../state/trips-context";
 import { BookingCard, NEXT_ID } from "./booking-card";
-import { BookingEditor } from "./editors";
+import { offerUndo } from "./offer-undo";
 
 export function TripPage({
   trip,
   now,
   add,
   edit,
+  book,
   leave,
 }: {
   trip: Trip;
@@ -42,11 +43,12 @@ export function TripPage({
   /** The "Add bookings" menu; its choices are the same on every page. */
   add: ReactNode;
   edit: () => void;
+  /** Edit a booking, or add one on a day. */
+  book: (booking: { booking?: Reservation; day?: string }) => void;
   /** Go back to the list the trip was on, after deleting. */
   leave: (list: string) => void;
 }) {
   const { reservations, state, session } = useTrips();
-  const [booking, setBooking] = useState<{ item?: Reservation; day?: string }>();
   const today = localDay(now);
   const { days, undated } = tripDays(trip, reservations);
   const bookings = tripBookings(trip, reservations);
@@ -62,7 +64,7 @@ export function TripPage({
       moment={moment}
       trip={trip}
       highlight={next?.moment === moment ? (next.now ? "Now" : "Next") : undefined}
-      edit={(item) => setBooking({ item })}
+      edit={(booking) => book({ booking })}
     />
   );
   return (
@@ -116,9 +118,7 @@ export function TripPage({
                 onSelect={() => {
                   const undo = state.removeTrip(trip.id);
                   leave(viewHref(back));
-                  toast.success(`Deleted '${trip.name}'`, {
-                    action: { label: "Undo", onClick: undo },
-                  });
+                  offerUndo(`Deleted '${trip.name}'`, trip.name, undo);
                 }}
               >
                 Delete
@@ -149,7 +149,7 @@ export function TripPage({
               <IconButton
                 variant="ghost"
                 label={`Add a booking on ${longDay(day.date)}`}
-                onClick={() => setBooking({ day: day.date })}
+                onClick={() => book({ day: day.date })}
               >
                 <Plus size={18} aria-hidden="true" />
               </IconButton>
@@ -174,14 +174,6 @@ export function TripPage({
           </section>
         )}
       </div>
-      {booking && (
-        <BookingEditor
-          trip={trip}
-          booking={booking.item}
-          day={booking.day}
-          close={() => setBooking(undefined)}
-        />
-      )}
     </div>
   );
 }

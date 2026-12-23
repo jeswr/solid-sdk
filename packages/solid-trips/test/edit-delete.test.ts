@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   BookingChangedError,
   createTripsStore,
+  sameDetails,
   serializeReservation,
   type Trip,
   TripsPrivacyError,
@@ -137,6 +138,58 @@ describe("changing a booking the person added", () => {
     storage.read = async (url, options) =>
       Object.assign(await original.read(url, options), { etag: 'W/"weak"' });
     await expect(store.updateReservation(added, input)).rejects.toThrow("version");
+  });
+});
+describe("reading again", () => {
+  async function opened() {
+    const made = await fixture();
+    const booking = await made.store.addReservation(input);
+    const saved = await made.store.saveTrip({ ...trip, reservations: [booking.id] });
+    return { ...made, booking, saved, last: await made.store.load() };
+  }
+  // A failed refresh used to read as an empty pod.
+  it("keeps what was read before when the pod can't be read, and says so", async () => {
+    const { store, storage, original, last } = await opened();
+    expect(last).not.toHaveProperty("incomplete");
+    const { notice: _notice, ...records } = last;
+    const failing = async () => {
+      throw refused(503);
+    };
+    storage.read = failing;
+    expect(await store.load(last)).toMatchObject({ ...records, incomplete: true });
+    storage.list = failing;
+    expect(await store.load(last)).toMatchObject({ ...records, incomplete: true });
+    // The lists alone failing hides nothing that was known.
+    storage.read = original.read;
+    expect(await store.load(last)).toMatchObject({ ...records, incomplete: true });
+    expect(await store.load()).toMatchObject({ trips: [], reservations: [], incomplete: true });
+    storage.list = original.list;
+    expect(await store.load(last)).toEqual(last);
+  });
+  it("lets go of what was deleted, without calling it unread", async () => {
+    const { store, saved, booking, last } = await opened();
+    await store.deleteTrip(saved);
+    await store.removeReservation(booking);
+    expect(await store.load(last)).toEqual({
+      trips: [],
+      reservations: [],
+      notice: { skipped: 0, capped: false },
+    });
+  });
+  it("keeps a record it may not read, which is not something still unknown", async () => {
+    const { store, storage, last } = await opened();
+    storage.read = async () => {
+      throw refused(403);
+    };
+    const again = await store.load(last);
+    expect(again.trips).toEqual(last.trips);
+    expect(again).not.toHaveProperty("incomplete");
+  });
+  it("compares bookings by their details alone", async () => {
+    const { booking } = await opened();
+    const copy = { ...booking, id: "elsewhere", etag: null, modified: "2027", trust: "verified" };
+    expect(sameDetails(booking, copy as typeof booking)).toBe(true);
+    expect(sameDetails(booking, { ...booking, title: "Other" })).toBe(false);
   });
 });
 describe("bookings in use", () => {

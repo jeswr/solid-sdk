@@ -21,6 +21,7 @@ import {
 } from "@jeswr/suite-ui";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { zoneChoices, zoneLabel } from "@/apps/calendar/state/time-zone";
+import { useDiscardQuestion } from "@/components/discard-question";
 import { formatDays } from "@/lib/dates";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import {
@@ -38,6 +39,12 @@ import {
 } from "../lib/booking-form";
 import { useTrips } from "../state/trips-context";
 import { bookingInput } from "../state/trips-state";
+
+/** Why the form stays open, with what was typed still in it. */
+const refusals = (what: "trip" | "booking") => ({
+  changed: `This ${what} was changed somewhere else while you had it open, so nothing was saved. Copy what you want to keep, then close this and edit the latest version.`,
+  deleted: `This ${what} isn't in your pod any more, so nothing was saved. Copy what you want to keep before you close this.`,
+});
 
 function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
   const id = useId();
@@ -74,9 +81,16 @@ export function TripEditor({
     notes !== (trip?.notes ?? "") ||
     cover !== (trip?.cover ?? "");
   useEffect(() => warnBeforeLeaving(() => dirty), [dirty]);
+  const [opened] = useState(() => (trip ? state.version(trip.id) : 0));
+  const discard = useDiscardQuestion(
+    dirty,
+    trip ? "Discard your changes?" : "Discard this trip?",
+    close,
+  );
   return (
-    <Dialog open onOpenChange={(open) => !open && close()}>
+    <Dialog open onOpenChange={(open) => !open && discard.close()}>
       <DialogContent className="tr-dialog" aria-describedby={undefined}>
+        {discard.question}
         <DialogTitle>{trip ? "Edit trip" : "New trip"}</DialogTitle>
         <form
           className="tr-form"
@@ -95,8 +109,11 @@ export function TripEditor({
               notes: notes.trim() || undefined,
               cover: cover.trim() || undefined,
             };
-            if (trip) state.edit(trip.id, patch);
-            else {
+            if (trip) {
+              const refusal = state.refusal(trip.id, opened);
+              if (refusal) return setError(refusals("trip")[refusal]);
+              state.edit(trip.id, patch, opened);
+            } else {
               const id = `pending:${crypto.randomUUID()}`;
               state.add({ ...patch, id, reservations: [] });
               created?.(id);
@@ -255,6 +272,7 @@ export function BookingForm({
   action,
   save,
   cancel,
+  onDirty,
 }: {
   trip: Trip;
   initial: BookingDraft;
@@ -262,13 +280,17 @@ export function BookingForm({
   /** A stored booking keeps its type. */
   fixedKind?: boolean | undefined;
   action: string;
-  save: (booking: ReservationInput) => void;
+  /** Returns why it can't be saved, when it can't. */
+  save: (booking: ReservationInput) => string | undefined;
   cancel?: { label: string; run: () => void } | undefined;
+  /** Told whether anything here would be lost by closing. */
+  onDirty?: ((dirty: boolean) => void) | undefined;
 }) {
   const [first] = useState(initial);
   const [draft, setDraft] = useState(first);
   const dirty = draft !== first;
   useEffect(() => warnBeforeLeaving(() => dirty), [dirty]);
+  useEffect(() => onDirty?.(dirty), [dirty, onDirty]);
   const [error, setError] = useState("");
   const list = useId();
   const layout = layouts[draft.kind];
@@ -337,8 +359,7 @@ export function BookingForm({
       onSubmit={(event) => {
         event.preventDefault();
         const result = bookingOf(draft, trip, original);
-        if ("error" in result) setError(result.error);
-        else save(result.booking);
+        setError(("error" in result ? result.error : save(result.booking)) ?? "");
       }}
     >
       {!fixedKind && (
@@ -416,9 +437,18 @@ export function BookingEditor({
   const [initial] = useState(() =>
     original ? draftOf(original, trip) : newDraft("FlightReservation", trip, day),
   );
+  const record = booking ?? trip;
+  const [opened] = useState(() => state.version(record.id));
+  const [dirty, setDirty] = useState(false);
+  const discard = useDiscardQuestion(
+    dirty,
+    booking ? "Discard your changes?" : "Discard this booking?",
+    close,
+  );
   return (
-    <Dialog open onOpenChange={(open) => !open && close()}>
+    <Dialog open onOpenChange={(open) => !open && discard.close()}>
       <DialogContent className="tr-dialog">
+        {discard.question}
         <DialogTitle>{booking ? "Edit booking" : "Add a booking"}</DialogTitle>
         <DialogDescription>
           Use the times on your confirmation. Leave a time empty if you don't know it yet.
@@ -429,12 +459,18 @@ export function BookingEditor({
           original={original}
           fixedKind={!!booking}
           action={booking ? "Save changes" : "Add booking"}
+          onDirty={setDirty}
           save={(input) => {
+            const refusal = state.refusal(record.id, opened);
+            // Adding to a trip that was renamed since writes over nothing.
+            if (refusal && (booking || refusal === "deleted"))
+              return refusals(booking ? "booking" : "trip")[refusal];
             // A booking typed here makes no email-markup trust claim; the owner-only manual
             // container is what makes it trusted (see isTrusted).
-            if (booking) state.editBooking(booking.id, input);
+            if (booking) state.editBooking(booking.id, input, opened);
             else state.addBooking(trip.id, input);
             close();
+            return undefined;
           }}
         />
       </DialogContent>
