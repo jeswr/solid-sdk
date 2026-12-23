@@ -76,7 +76,7 @@ test("saves a pasted link, edits, reads, tags, imports, exports and keeps it all
   await saved(page);
   await page.getByLabel("Link to save").fill("http://www.example.org/garden/the-orchard-notebook/");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("already saved this link");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("already saved this link");
   await page.getByRole("button", { name: "Show it", exact: true }).click();
   await expect(page.locator(".bkm-item")).toHaveCount(1);
   await searchFor(page, "Search bookmarks", "remember spring");

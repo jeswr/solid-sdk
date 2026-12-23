@@ -31,7 +31,7 @@ export function relativeDay(day: string, today: string): string | undefined {
   return days === 0 ? "Today" : days === 1 ? "Yesterday" : undefined;
 }
 export function timeOfDay(date: Date, locale?: string): string {
-  return date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  return date.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
 }
 
 export interface EntryFilters {

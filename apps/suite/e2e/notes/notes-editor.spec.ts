@@ -111,6 +111,7 @@ test("confirms permanent deletion and keeps a cancelled deletion recoverable", a
   await expect(confirmation.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
   await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(card(page, "Temporary note")).toBeVisible();
+  await card(page, "Temporary note").hover();
   await card(page, "Temporary note")
     .getByRole("button", { name: "Delete forever", exact: true })
     .click();

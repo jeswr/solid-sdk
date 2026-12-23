@@ -260,7 +260,9 @@ test("two sticky notes and a stroke drawn while a new board is being saved all s
   await page.keyboard.press("p");
   const b = await canvas.boundingBox();
   if (!b) throw new Error("Missing canvas");
-  await drag(page, [b.x + 60, b.y + 120], [b.x + 160, b.y + 180]);
+  // Clear of the style panel, which opens on the left when the screen is wide.
+  const right = b.x + b.width;
+  await drag(page, [right - 160, b.y + 120], [right - 60, b.y + 180]);
   await expect(shape(page, /pen stroke at/)).toHaveCount(1);
   for (const words of ["First", "Second"]) {
     await canvas.focus();

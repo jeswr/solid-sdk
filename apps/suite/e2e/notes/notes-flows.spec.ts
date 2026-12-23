@@ -57,6 +57,7 @@ test("Notes capture, checklist, labels, archive, trash, search and persistence a
   await card(page, "Garden ideas").hover();
   await card(page, "Garden ideas").getByRole("button", { name: "Pin note", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Pinned", exact: true })).toBeVisible();
+  await card(page, "Garden ideas").hover();
   await card(page, "Garden ideas")
     .getByRole("button", { name: "Note colour", exact: true })
     .click();

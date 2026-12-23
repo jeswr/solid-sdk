@@ -31,7 +31,7 @@ it("writes days and times as people say them", () => {
   expect(dayName("2025-12-23", "2026-12-24", "en-GB")).toMatch(/^Tuesday,? 23 December 2025$/);
   // The reader's own format, not always the British one.
   expect(dayName("2026-12-23", "2026-12-24", "en-US")).toBe("Wednesday, December 23");
-  expect(timeOfDay(new Date("2026-12-23T17:47:05Z"), "en-US")).toMatch(/^05:47\sPM$/);
+  expect(timeOfDay(new Date("2026-12-23T17:47:05Z"), "en-US")).toMatch(/^5:47\sPM$/);
   expect(relativeDay("2026-12-24", "2026-12-24")).toBe("Today");
   expect(relativeDay("2026-12-31", "2027-01-01")).toBe("Yesterday");
   expect(relativeDay("2026-12-20", "2026-12-24")).toBeUndefined();

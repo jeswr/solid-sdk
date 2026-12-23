@@ -66,6 +66,8 @@ test("typing # @ and ! suggests, and typed text survives a reload", async ({ pag
   await title(page).pressSequentially("Pay rent !");
   const list = page.getByRole("listbox", { name: "Priority and reminders", exact: true });
   await expect(list.getByRole("option", { name: "Priority 1", exact: true })).toBeVisible();
+  // Nothing is chosen until an arrow key moves into the list.
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(title(page)).toHaveValue("Pay rent p2 ");
