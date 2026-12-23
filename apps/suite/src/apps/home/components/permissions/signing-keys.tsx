@@ -129,9 +129,9 @@ function KeyList() {
   const hasDeviceKey = Array.isArray(rows) && rows.some((row) => row.thisDevice);
   return (
     <section className="hm-permission-about hm-signing-keys" aria-labelledby="signing-keys">
-      <h3 id="signing-keys" ref={heading} tabIndex={-1}>
+      <h2 id="signing-keys" ref={heading} tabIndex={-1}>
         Signing keys
-      </h3>
+      </h2>
       <p className="hm-permission-muted">
         Each device you approve your agent's actions from has its own key. Revoke a key for a device
         you no longer use.

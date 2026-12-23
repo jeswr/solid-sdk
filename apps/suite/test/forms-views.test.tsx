@@ -44,7 +44,7 @@ const session: PodSession = {
 const makeStore = () => createMemoryFormsStore(root, sample);
 function show(children: React.ReactNode, store = makeStore()) {
   return render(
-    <FormsProvider session={session} store={store} unavailable={null}>
+    <FormsProvider session={session} store={store}>
       {children}
     </FormsProvider>,
   );

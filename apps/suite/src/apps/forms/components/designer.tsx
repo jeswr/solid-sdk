@@ -31,7 +31,9 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { ArrowDown, ArrowUp, Copy, GripVertical, Trash2 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AppHeading } from "@/shell/app-frame";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { DemoSnapshotConflictError } from "../lib/data/store";
 import {
   designerIssues,
@@ -305,6 +307,7 @@ export function Designer({
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
+  useEffect(() => (dirty ? warnBeforeLeaving() : undefined), [dirty]);
   const change = (form: FormModel) => {
     const next = { ...form, fields: form.fields.map((field, order) => ({ ...field, order })) };
     currentDraft.current = next;
@@ -317,7 +320,7 @@ export function Designer({
     <>
       <div className="fm-toolbar">
         <div>
-          <h2>Design your form</h2>
+          <AppHeading>Design your form</AppHeading>
           <p className="fm-muted">Start a conversation, one question at a time.</p>
         </div>
         <div className="fm-actions">

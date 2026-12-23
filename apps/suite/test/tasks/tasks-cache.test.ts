@@ -93,6 +93,31 @@ describe("Tasks cache and pure optimistic helpers", () => {
     expect(listener).toHaveBeenCalled();
     unsubscribe();
   });
+  it("adds a task to a project the pod has not finished creating", async () => {
+    // It used to be written under the project's temporary address, which failed with a 404.
+    const { cache, failures, store } = await setup();
+    const saving = cache.createProject("Plot 12");
+    const pending = cache.getSnapshot().projects.find((item) => item.tracker.title === "Plot 12");
+    if (!pending) throw new Error("Expected the new project on screen");
+    expect(pending.etag).toBeNull();
+    const adding = cache.createTask(pending, { title: "Mend the fence" });
+    const [saved, task] = await Promise.all([saving, adding]);
+    if (!saved || !task) throw new Error("Expected both to be saved");
+    expect(task.url.startsWith(saved.tracker.stateStore as string)).toBe(true);
+    expect((await store.readTask(task.url)).task.title).toBe("Mend the fence");
+    expect((await cache.savedProject(pending))?.url).toBe(saved.url);
+    expect(failures).not.toHaveBeenCalled();
+  });
+  it("adds nothing when the new project could not be saved", async () => {
+    const { cache, failures, store } = await setup();
+    vi.spyOn(store, "createProject").mockRejectedValueOnce(new Error("offline"));
+    const saving = cache.createProject("Plot 13");
+    const pending = cache.getSnapshot().projects.find((item) => item.tracker.title === "Plot 13");
+    if (!pending) throw new Error("Expected the new project on screen");
+    expect(await cache.createTask(pending, { title: "Lost" })).toBeUndefined();
+    expect(await saving).toBeUndefined();
+    expect(failures).toHaveBeenCalledOnce();
+  });
   it("rebases later edits after an earlier failure and uses the latest ETag", async () => {
     const { cache, store, failures, inbox } = await setup();
     const task = await cache.createTask(inbox, { title: "Original" });

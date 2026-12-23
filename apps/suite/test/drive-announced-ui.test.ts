@@ -145,24 +145,24 @@ it("an announced row never opened shows the sender's host without owner discover
 });
 
 it("an announced row opened before still shows the sender's host without owner discovery (security L4)", async () => {
+  // Its own pod, as above: earlier tests open Bob's, and their requests can arrive late.
+  const sender = "https://dave.example/pod/";
   localStorage.setItem(
     prefsKey,
     JSON.stringify({
       openedShared: [
-        { url: `${SENDER}opened.txt`, openedAt: "2026-10-28T10:00:00Z", announced: true },
+        { url: `${sender}opened.txt`, openedAt: "2026-10-28T10:00:00Z", announced: true },
       ],
     }),
   );
   const fetch = vi.spyOn(globalThis, "fetch");
   try {
     const view = await mount(wrap(h(SharedView)));
-    const row = view.host.querySelector(`[data-url="${SENDER}opened.txt"]`);
-    expect(row?.textContent).toContain("bob.example");
-    // Nothing reaches the sender's pod (the item, or its folder for owner lookup). On a loaded
-    // CI shard an earlier test's settling work can still hit the origin root, so only
-    // requests into the pod count.
+    const row = view.host.querySelector(`[data-url="${sender}opened.txt"]`);
+    expect(row?.textContent).toContain("dave.example");
+    // Nothing reaches the sender's pod (the item, or its folder for owner lookup).
     expect(
-      fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith(SENDER)),
+      fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith(sender)),
     ).toEqual([]);
     expect(mocks.client.stat).not.toHaveBeenCalled();
     await view.unmount();

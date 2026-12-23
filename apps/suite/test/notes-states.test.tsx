@@ -19,7 +19,7 @@ it.each([
   const create = vi.fn();
   const ui = await mount(h(NotesEmptyState, { view, onCreate: create }));
   expect(ui.host.querySelector('[role="status"]')?.getAttribute("data-variant")).toBe(variant);
-  expect(ui.host.querySelector("h3")?.textContent).toBe(title);
+  expect(ui.host.querySelector("h2")?.textContent).toBe(title);
   expect(ui.host.querySelector("p")?.textContent).toBeTruthy();
   if (view === "active" || view === "label") {
     await click(ui.host.querySelector("button") as HTMLButtonElement);

@@ -356,7 +356,12 @@ export function AskApp() {
     <AppSessionGuard>
       <PodSessionProvider>
         <PodSessionGate
-          loading={<LoadingSkeleton label="Opening your pod…" />}
+          loading={
+            <>
+              <AppHeading>Ask</AppHeading>
+              <LoadingSkeleton label="Opening your pod…" />
+            </>
+          }
           signedOut={
             <EmptyState
               title="Sign in to ask your pod"

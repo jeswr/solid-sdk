@@ -1,0 +1,144 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix healthsh: <https://jeswr.org/ns/profiles/health/shapes#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/health/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Health readings"@en ;
+    dcterms:source <https://jeswr.org/ns/profiles/health/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+healthsh:CodeableConceptShape a sh:NodeShape ;
+    sh:codeIdentifier "CodeableConcept" ;
+    sh:name "Coded concept"@en ;
+    sh:property [ sh:codeIdentifier "inScheme" ;
+            sh:in ( <http://loinc.org> ) ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/core#inScheme> ] ,
+        [ sh:codeIdentifier "label" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path rdfs:label ] ,
+        [ sh:codeIdentifier "value_" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:minLength 1 ;
+            sh:path <https://jeswr.org/ns/core#value> ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#CodeableConcept> .
+
+healthsh:HeartRateObservationShape a sh:NodeShape ;
+    sh:codeIdentifier "HeartRateObservation" ;
+    sh:name "Heart rate observation"@en ;
+    sh:property [ sh:codeIdentifier "hasUnit" ;
+            sh:hasValue <http://qudt.org/vocab/unit/BEAT-PER-MIN> ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasUnit> ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#HeartRateObservation> .
+
+healthsh:InstantShape a sh:NodeShape ;
+    sh:codeIdentifier "Instant" ;
+    sh:name "Moment"@en ;
+    sh:property [ sh:codeIdentifier "inXSDDateTimeStamp" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path <http://www.w3.org/2006/time#inXSDDateTimeStamp> ] ;
+    sh:targetClass <http://www.w3.org/2006/time#Instant> .
+
+healthsh:ObservationShape a sh:NodeShape ;
+    sh:codeIdentifier "Observation" ;
+    sh:name "Observation"@en ;
+    sh:property [ sh:class <http://www.w3.org/2006/time#TemporalEntity> ;
+            sh:codeIdentifier "effectiveTime" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:class <https://jeswr.org/ns/core#Person> ;
+            sh:codeIdentifier "patient" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#patient> ] ,
+        [ sh:class <https://jeswr.org/ns/sectors/health#CodeableConcept> ;
+            sh:codeIdentifier "hasCode" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasCode> ] ,
+        [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:description ] ,
+        [ sh:codeIdentifier "hasUnit" ;
+            sh:in (
+                    <http://qudt.org/vocab/unit/BEAT-PER-MIN>
+                    <http://qudt.org/vocab/unit/M>
+                    <http://qudt.org/vocab/unit/NUM>
+                    <http://qudt.org/vocab/unit/SEC>
+                ) ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasUnit> ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "source" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path dcterms:source ] ,
+        [ sh:codeIdentifier "unitCode" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:minLength 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#unitCode> ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "value_" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path <https://jeswr.org/ns/sectors/health#value> ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#Observation> .
+
+healthsh:SleepObservationShape a sh:NodeShape ;
+    sh:codeIdentifier "SleepObservation" ;
+    sh:name "Sleep observation"@en ;
+    sh:property [ sh:codeIdentifier "hasUnit" ;
+            sh:hasValue <http://qudt.org/vocab/unit/SEC> ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasUnit> ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#SleepObservation> .
+
+healthsh:StepCountObservationShape a sh:NodeShape ;
+    sh:codeIdentifier "StepCountObservation" ;
+    sh:name "Step count observation"@en ;
+    sh:property [ sh:codeIdentifier "hasUnit" ;
+            sh:hasValue <http://qudt.org/vocab/unit/NUM> ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasUnit> ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#StepCountObservation> .

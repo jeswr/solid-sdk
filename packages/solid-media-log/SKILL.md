@@ -7,16 +7,16 @@ description: Use when reading or writing media tracker records, changing the gen
 # Solid media log
 
 Read README.md and the package-local federation-codegen and model-runtime skills before
-changing the generated model. `codegen/media.ontology.ttl` declares only minted log terms;
-borrowed vocabulary constraints are local to `codegen/media.shapes.ttl`. New schema.org
+changing the generated model. The ontology is made in Concord and pinned in
+`codegen/concord.json` (`tools/concord-models/README.md`). New schema.org
 writes use `http://schema.org/`; native connector views read their existing HTTPS vocabulary.
 
 `MediaLog` is a generated composite: LogEntry → CreativeWork, optional Review → Rating.
 Every link projects one child. `src/model.ts` keeps the public calendar-date strings,
 kind names, `review` body alias and cross-field policy. Never hand-edit `src/generated/`.
-Change ontology/profile/config, run `pnpm run codegen --update-lock`, and run the drift test.
-Do not modify the generator/runtime to work around admission gaps. The profile header and
-README list vocabulary choices, narrowings and unsupported constructs.
+Change the model in Concord and pull the release, or change the config, run `pnpm run codegen --update-lock`, and run the drift test.
+Do not modify the generator/runtime to work around admission gaps. The
+README lists vocabulary choices, narrowings and unsupported constructs.
 
 `mediaRepository(storage, index)` owns shared pod I/O. It caches best-effort registration
 and LWS hints once per session, uses returned URLs and observed ETags, reads at most twelve

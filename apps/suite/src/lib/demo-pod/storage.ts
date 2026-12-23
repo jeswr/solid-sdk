@@ -116,39 +116,46 @@ const contentBytes = (log: readonly LogEntry[]) =>
 const isLogKey = (key: IDBValidKey | undefined): key is [string, string, number] =>
   Array.isArray(key) && key[0] === LOG;
 
+/** The latest state in all the records of the store, with their keys in key order. */
+export function latestPod(
+  keys: readonly IDBValidKey[],
+  values: readonly unknown[],
+): StoredPod | undefined {
+  // A snapshot replaces every record before it, and keys sort by commit number.
+  const first = keys.findIndex(isLogKey);
+  if (first < 0) {
+    const old = storedSnapshot(
+      values[keys.indexOf(LEGACY_KEY)] as StoredSnapshot | DemoPodSnapshot | undefined,
+    );
+    return old && { ...old, entries: 0, bytes: 0, legacy: true };
+  }
+  const { snapshot, revision } = values[first] as StoredSnapshot;
+  const log = values.slice(first + 1) as LogEntry[];
+  return {
+    revision,
+    entries: log.length,
+    bytes: contentBytes(log),
+    snapshot: {
+      version: 1,
+      etagSeq: log.at(-1)?.etagSeq ?? snapshot.etagSeq,
+      resources: applyChanges(
+        snapshot.resources,
+        log.map((entry) => entry.resources),
+      ),
+      containers: applyChanges(
+        snapshot.containers,
+        log.map((entry) => entry.containers),
+      ),
+    },
+  };
+}
+
 export function readStored(db: IDBDatabase): Promise<StoredPod | undefined> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE);
     const store = tx.objectStore(STORE);
-    const keys = store.getAllKeys();
-    const values = store.getAll();
-    tx.oncomplete = () => {
-      // A snapshot replaces every record before it, and keys sort by commit number.
-      const first = keys.result.findIndex(isLogKey);
-      if (first < 0) {
-        const old = storedSnapshot(values.result[keys.result.indexOf(LEGACY_KEY)]);
-        return resolve(old && { ...old, entries: 0, bytes: 0, legacy: true });
-      }
-      const { snapshot, revision } = values.result[first] as StoredSnapshot;
-      const log = values.result.slice(first + 1) as LogEntry[];
-      resolve({
-        revision,
-        entries: log.length,
-        bytes: contentBytes(log),
-        snapshot: {
-          version: 1,
-          etagSeq: log.at(-1)?.etagSeq ?? snapshot.etagSeq,
-          resources: applyChanges(
-            snapshot.resources,
-            log.map((entry) => entry.resources),
-          ),
-          containers: applyChanges(
-            snapshot.containers,
-            log.map((entry) => entry.containers),
-          ),
-        },
-      });
-    };
+    const [keys, values] = [store.getAllKeys(), store.getAll()];
+    tx.oncomplete = () => resolve(latestPod(keys.result, values.result));
     tx.onabort = () => reject(tx.error);
   });
 }

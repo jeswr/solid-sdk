@@ -2,18 +2,17 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { HomeHeader, type HomeHeaderProps } from "../src/apps/home/components/home-header";
+import { HomeHeader, HomePod, type HomePodProps } from "../src/apps/home/components/home-header";
 
-const base: HomeHeaderProps = {
-  displayName: "Alice Wilder",
+const base: HomePodProps = {
   items: [],
   used: 1024,
   status: "ready",
   now: Date.parse("2026-11-01T09:00:00Z"),
   onRetry: () => {},
 };
-const render = (props: Partial<HomeHeaderProps> = {}) =>
-  renderToStaticMarkup(createElement(HomeHeader, { ...base, ...props }));
+const render = (props: Partial<HomePodProps> = {}) =>
+  renderToStaticMarkup(createElement(HomePod, { ...base, ...props }));
 
 describe("Home header access seam", () => {
   it("settles unavailable access and storage usage without a misleading total or perpetual loading", () => {
@@ -49,11 +48,26 @@ describe("Home header access seam", () => {
       hour: "numeric",
       minute: "2-digit",
     });
+    const render = (props: { offline?: boolean; asOf?: number }) =>
+      renderToStaticMarkup(
+        createElement(HomeHeader, { displayName: "Alice Wilder", now: base.now, ...props }),
+      );
     expect(render({ offline: true, asOf })).toContain(
       `You&#x27;re offline. This is your pod as of ${time}.`,
     );
     expect(render({ asOf })).not.toContain("offline");
     expect(render({ offline: true })).not.toContain("as of");
+  });
+  it("gives counts as minimums when a large pod wasn't checked to the end", () => {
+    const some = render({ access: { apps: 2, people: 6, publicItems: 4, partial: true } });
+    expect(some).toContain("At least 2 apps and 6 people have access");
+    expect(some.replaceAll("<!-- -->", "")).toContain(
+      "Anyone with the link can see at least 4 items",
+    );
+    expect(some).toContain("Part of your pod hasn&#x27;t been checked.");
+    const none = render({ access: { apps: 0, people: 0, publicItems: 0, partial: true } });
+    expect(none).not.toContain("Only you have access");
+    expect(none).toContain("Nobody else has access to the parts checked so far.");
   });
   it("settles an empty access snapshot as owner-only access", () => {
     const empty = render({ access: { apps: 0, people: 0, publicItems: 0 } });

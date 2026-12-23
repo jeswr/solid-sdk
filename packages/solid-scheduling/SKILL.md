@@ -10,8 +10,9 @@ Tasks (`sched:Task`), calendars (`sched:Calendar`), recurrence rules and reminde
 the federation scheduling sector; the package mints no IRIs. Task and calendar
 build/parse run on a model generated from `codegen/` (codegen Phase S, bead sst-ild.7.5):
 `src/task.ts` and `src/calendar.ts` are facades over `src/generated/model.js`. Never edit
-`src/generated/`; change `codegen/scheduling.shapes.ttl` or `codegen/codegen.config.json`,
-then run `pnpm run codegen --update-lock`. The drift test (`test/codegen.test.ts`) and
+`src/generated/`, `codegen/concord/` or `codegen/shapes.ttl`: the model is a release made in
+Concord. Change it there, run `pnpm run concord pull <release>` (or edit the `fields` in
+`codegen/concord.json` and run `pnpm run concord sync`), then `pnpm run codegen --update-lock`. The drift test (`test/codegen.test.ts`) and
 the divergence pins (`test/compatibility.test.ts`, README "Exact divergences") must pass.
 
 The generated composite covers the `sched:Task` core and its one `sched:RecurrenceRule`.
@@ -35,8 +36,8 @@ only the second event class (`schema:Event`). Event dates, `jsched:summary`,
 says why); its divergences are pinned in `test/suite-calendar-compatibility.test.ts`.
 
 `scheduling.shacl.ttl` is the published package profile (Task, RecurrenceRule, Reminder,
-Calendar); `codegen/scheduling.shapes.ttl` is the generation input derived from it, with
-the differences listed in its header;
+Calendar); the generated model comes from a Concord release pinned in
+`codegen/concord.json`, and the README ("Where the model comes from") lists how it differs;
 `src/shape.test.ts` validates it with rdf-validate-shacl. `scheduling.proposals.ttl` holds
 `fedcon:Proposal` candidates for sector gaps; do not edit the sector from here.
 

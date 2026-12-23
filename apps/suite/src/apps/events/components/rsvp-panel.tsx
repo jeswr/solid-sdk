@@ -62,9 +62,9 @@ export function RsvpPanel({
   return (
     <section className="ev-rsvp ev-panel" aria-labelledby="ev-rsvp-title">
       <span className="ev-eyebrow">A place for you</span>
-      <h3 id="ev-rsvp-title">
+      <h2 id="ev-rsvp-title">
         {closed ? "Replies are closed" : saved ? "Your reply is in" : "Will you be there?"}
-      </h3>
+      </h2>
       {closed ? (
         <p>
           This event is{" "}

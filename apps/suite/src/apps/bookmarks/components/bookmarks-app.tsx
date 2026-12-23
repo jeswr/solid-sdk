@@ -655,11 +655,11 @@ function Library() {
                     </span>
                   )}
                 </div>
-                <h3>
+                <h2>
                   <a href={item.data.url} target="_blank" rel="noopener noreferrer">
                     {bookmarkTitle(item.data)}
                   </a>
-                </h3>
+                </h2>
                 {item.data.description && (
                   <p className="bkm-description">{item.data.description}</p>
                 )}

@@ -1,0 +1,13 @@
+{
+  "kind": "model3d",
+  "asset": {
+    "name": "Fox splat",
+    "contentUrl": "https://pod.example/creative/files/fox.splat",
+    "encodingFormat": "application/x-gaussian-splat"
+  },
+  "generation": {
+    "model": {
+      "identifier": "splat-gen-2"
+    }
+  }
+}

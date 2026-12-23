@@ -38,6 +38,7 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 vi.mock("../src/apps/sheets/state/service", () => ({ useWorkbookService: () => mocks.service }));
 vi.mock("../src/apps/sheets/lib/engine", () => ({ loadEngine: async () => mocks.mount }));
 
+import { COMMENTS_WAIT_MS } from "../src/apps/sheets/components/cell-comments";
 import { SheetEditor } from "../src/apps/sheets/components/sheet-editor";
 import { SheetsSidebar, workbookHref } from "../src/apps/sheets/components/sheets-sidebar";
 import { CellCommentStore, type CellThread } from "../src/apps/sheets/lib/comments/store";
@@ -127,6 +128,33 @@ it.each([
   await click(item);
   expect(document.querySelector("fieldset")?.disabled).toBe(false);
   expect(button("Choose CSV file").disabled).toBe(false);
+  await ui.unmount();
+});
+
+it("holds typing until comments are placed, but not navigation, and not for ever", async () => {
+  vi.spyOn(CellCommentStore.prototype, "list").mockReturnValue(new Promise(() => {}));
+  const service = mocks.service as WorkbookService;
+  const book = await service.create({ title: "Slow comments", snapshot: snapshot() });
+  const timeouts = vi.spyOn(globalThis, "setTimeout");
+  const ui = await mount(h(SheetEditor, { container: book.container }));
+  await vi.waitFor(() =>
+    expect(document.querySelector(".sht-grid-preparing")?.textContent).toContain("ready to edit"),
+  );
+  const grid = document.querySelector(".sht-univer") as HTMLElement;
+  const press = (init: KeyboardEventInit) =>
+    grid.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+  // Before this, words typed now were lost under an alert about protected ranges.
+  expect(press({ key: "a" })).toBe(false);
+  expect(press({ key: "v", ctrlKey: true })).toBe(false);
+  expect(press({ key: "ArrowDown" })).toBe(true);
+  expect(press({ key: "r", ctrlKey: true })).toBe(true);
+  const waits = timeouts.mock.calls.filter(([, delay]) => delay === COMMENTS_WAIT_MS);
+  expect(waits.length).toBeGreaterThan(0);
+  await act(async () => {
+    for (const [expire] of waits) (expire as () => void)();
+  });
+  expect(document.querySelector(".sht-grid-preparing")).toBeNull();
+  expect(press({ key: "a" })).toBe(true);
   await ui.unmount();
 });
 

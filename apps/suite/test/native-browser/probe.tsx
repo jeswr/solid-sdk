@@ -6,7 +6,9 @@ import { type ReactNode, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { useRouteParams } from "@/lib/route-params";
 
-const href = (folder: string) => `/drive/f/${encodeRef(`https://native-browser.pod/${folder}/`)}/`;
+/** A folder of the demo pod. */
+const href = (folder: string) =>
+  `/drive/f/${encodeRef(`https://alice.demo.pod/drive/${folder}/`)}/`;
 
 /** Staged around the real folder view, at page scope, so local state detects remounts. */
 export function NativeRouteProbe({ children }: { children: ReactNode }) {
@@ -16,14 +18,14 @@ export function NativeRouteProbe({ children }: { children: ReactNode }) {
   return (
     <>
       <nav aria-label="Browser test navigation">
-        <Link href={href("beta")} prefetch={false}>
-          Open beta
+        <Link href={href("Work")} prefetch={false}>
+          Open Work
         </Link>
-        <button type="button" onClick={() => router.push(href("gamma"))}>
-          Push gamma
+        <button type="button" onClick={() => router.push(href("Photos"))}>
+          Push Photos
         </button>
-        <button type="button" onClick={() => router.prefetch(href("gamma"))}>
-          Prefetch gamma
+        <button type="button" onClick={() => router.prefetch(href("Photos"))}>
+          Prefetch Photos
         </button>
       </nav>
       <label>

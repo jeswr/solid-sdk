@@ -213,7 +213,36 @@ export function solidIndex(storage: StorageClient, profile: string) {
     return output;
   }
 
-  async function save(document: RdfReadResult, fresh: boolean, signal: AbortSignal) {
+  const owns = (allow: Awaited<ReturnType<StorageClient["head"]>>["allow"]) =>
+    Boolean(allow?.write && allow.control);
+
+  /**
+   * Refuse to bootstrap unless the session shows Write and Control on the storage root. On a root
+   * anyone may list, a session that signs requests only after a 401 is answered as anonymous, and
+   * storage-client then reports no `allow` at all. The root's own access document settles it when
+   * its answer shows those modes. Returns whether that was needed.
+   */
+  async function requireOwner(signal: AbortSignal): Promise<boolean> {
+    const root = await storage.head(storage.root, { signal });
+    if (owns(root.allow)) return false;
+    const document = root.links.get("acl")?.[0]?.target;
+    if (root.allow === null && document !== undefined && storage.isWithinStorage(document)) {
+      try {
+        if (owns((await storage.head(document, { signal })).allow)) return true;
+      } catch (cause) {
+        if (![401, 403, 404].includes((cause as Partial<StorageError>)?.status as number))
+          throw cause;
+      }
+    }
+    throw error("forbidden", storage.root, "PUT");
+  }
+
+  async function save(
+    document: RdfReadResult,
+    fresh: boolean,
+    signal: AbortSignal,
+    secret = false,
+  ) {
     if (!fresh) {
       if (!document.etag || !STRONG_ETAG_PATTERN.test(document.etag)) {
         throw error("precondition-required", document.url, "PUT");
@@ -225,8 +254,7 @@ export function solidIndex(storage: StorageClient, profile: string) {
       });
       return;
     }
-    const access = (await storage.head(storage.root, { signal })).allow;
-    if (!access?.write || !access.control) throw error("forbidden", storage.root, "PUT");
+    const anonymous = await requireOwner(signal);
     const parent = new URL(".", document.url).href;
     try {
       await storage.head(parent, { signal });
@@ -237,6 +265,10 @@ export function solidIndex(storage: StorageClient, profile: string) {
       if (parent !== new URL("settings/", storage.root).href) throw cause;
       await storage.create(storage.root, null, { kind: "container", name: "settings", signal });
     }
+    // Such a session gets its own `allow` only where an anonymous request is refused. Without one
+    // here, the root passes its public access on and a private document would be public too.
+    if (secret && anonymous && !owns((await storage.head(parent, { signal })).allow))
+      throw error("forbidden", document.url, "PUT");
     // Keep named creates for adapters that handle conventional settings files.
     // Linked URLs can contain characters such as ":" that name encoding changes.
     const name = decodeURIComponent(document.url.slice(parent.length));
@@ -340,11 +372,11 @@ export function solidIndex(storage: StorageClient, profile: string) {
         if (!existing) {
           markIndex(document, visibility);
         }
-        if (changed) await save(document, !existing, signal);
+        if (changed) await save(document, !existing, signal, visibility === "private");
         if (remove) return;
         if (!links(hostOwner, predicate, true).includes(url)) {
           pointer(hostOwner, predicate).add(url);
-          await save(host, hostFresh, signal);
+          await save(host, hostFresh, signal, visibility === "private");
         }
         if (preferencesUrl && !links(owner, PREFS, true).includes(preferencesUrl)) {
           pointer(owner, PREFS).add(preferencesUrl);

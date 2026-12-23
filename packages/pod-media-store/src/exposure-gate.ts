@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY GPT 6.2 Astra (Codex)
 import { abortable, fail } from "./errors.js";
-import type { ExposureState } from "./exposure.js";
+import type { ExposureQuestion, ExposureState } from "./exposure.js";
 import type { MediaStoreOptions } from "./types.js";
 
 export function createExposureGate(
@@ -21,19 +21,24 @@ export function createExposureGate(
   async function exposureOf(
     target: string,
     signal: AbortSignal | undefined,
+    question?: ExposureQuestion,
   ): Promise<ExposureState | "failed"> {
     const probe = options.exposure;
     if (probe === undefined) return "failed";
     let state: ExposureState | "failed";
     try {
-      const answer = await abortable(signal, probe(target, signal));
+      const answer = await abortable(
+        signal,
+        question ? probe(target, signal, question) : probe(target, signal),
+      );
       state =
         answer === "private" || answer === "exposed" || answer === "unknown" ? answer : "failed";
     } catch (cause) {
       if (signal?.aborted) throw cause;
       state = "failed";
     }
-    if (state === "private") privateUntil.set(target, now() + exposureTtlMs);
+    // What a new member would inherit says nothing about the container itself.
+    if (state === "private" && !question) privateUntil.set(target, now() + exposureTtlMs);
     return state;
   }
 

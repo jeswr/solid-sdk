@@ -1072,6 +1072,11 @@ describe("bundled-mode wiring (MOB-P3 E4, E5)", () => {
     expect(activity).toMatch(
       /super\.onNewIntent\(intent\);\s*if \(!ready \|\| bridge == null \|\| bridge\.getWebView\(\) == null\) return;/,
     );
+    // A warm link moves the running page; only a quoted path reaches it, and only a page without
+    // the hook is loaded afresh.
+    expect(activity).toContain("if (target != null) openInPage(target);");
+    expect(activity).toContain('window.suiteOpenPath(" + JSONObject.quote(path) + ")');
+    expect(activity).toContain('if (!"true".equals(moved)) webView.loadUrl(target);');
   });
 
   test("iOS wraps Capacitor's local scheme handler and blocks device-file navigations first", () => {

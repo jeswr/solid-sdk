@@ -2,24 +2,106 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DataFactory, Parser, Store } from "n3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { check, pull, sync } from "../src/release.ts";
-import { type Bindings, toCodegenShapes } from "../src/shapes.ts";
+import { type Bindings, type FieldBinding, toCodegenShapes } from "../src/shapes.ts";
 
 const PREFIXES = `@prefix sh: <http://www.w3.org/ns/shacl#> . @prefix x: <https://example.org/x#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> . @prefix owl: <http://www.w3.org/2002/07/owl#> .`;
 const shape = (rules: string) =>
   `${PREFIXES} x:S a sh:NodeShape ; sh:targetClass x:A ; sh:property [ sh:path x:p ; sh:codeIdentifier "p" ; ${rules} ] .`;
 const X = "https://example.org/x#";
+const nodeShapes = (turtle: string) => {
+  const store = new Store(new Parser().parse(turtle));
+  const target = DataFactory.namedNode("http://www.w3.org/ns/shacl#targetClass");
+  return {
+    subjects: store.getSubjects(target, null, null).length,
+    targets: store
+      .getObjects(null, target, null)
+      .map((t) => t.value)
+      .sort(),
+  };
+};
 const convert = (rules: string, bindings: Bindings = {}) =>
   toCodegenShapes(shape(rules), bindings, "");
 
 describe("shapes", () => {
-  it("names a field as the app does, or as Concord does", () => {
-    expect(convert("sh:maxCount 1")).toContain('sh:name "p"');
-    expect(convert("sh:maxCount 1", { [`${X}A`]: { [`${X}p`]: "title" } })).toContain(
-      'sh:name "title"',
+  it("makes a shape without rules for a declared class with an empty entry", () => {
+    const rules = shape("sh:datatype xsd:string ; sh:maxCount 1");
+    const made = (fields: Bindings, older = {}) =>
+      toCodegenShapes(rules, fields, "", older, new Set([`${X}A`, `${X}B`, `${X}Unused`]));
+    const { subjects, targets } = nodeShapes(made({ [`${X}B`]: {} }));
+    expect(targets).toEqual([`${X}A`, `${X}B`]);
+    expect(subjects).toBe(2);
+    expect(made({ [`${X}B`]: {} }).match(/sh:property/g)).toHaveLength(1);
+    // The same text every time, as `check` compares it.
+    expect(made({ [`${X}B`]: {} })).toBe(made({ [`${X}B`]: {} }));
+    // One that has a shape already keeps it, and one that nobody asks for gets none.
+    expect(made({ [`${X}A`]: {} })).toBe(made({}));
+    expect(nodeShapes(made({}, { [`${X}A`]: [`${X}Old`] })).subjects).toBe(1);
+    expect(nodeShapes(made({ [`${X}B`]: {} }, { [`${X}B`]: [`${X}Old`] })).targets).toEqual([
+      `${X}A`,
+      `${X}B`,
+      `${X}Old`,
+    ]);
+    expect(() => made({ [`${X}C`]: {} })).toThrow(/entry for .*#C, which .* doesn't declare/);
+    // It is a shape like any other, so a nested record can be checked against it.
+    const linked = toCodegenShapes(
+      shape("sh:class x:B"),
+      { [`${X}A`]: { [`${X}p`]: { name: "p", nested: "typed" } }, [`${X}B`]: {} },
+      "",
+      {},
+      new Set([`${X}B`]),
     );
+    expect(linked).toContain(`sh:node <${X}BShape>`);
+    expect(linked).toContain(`<${X}BShape> a sh:NodeShape`);
+    const taken = shape("sh:maxCount 1 ; sh:datatype xsd:string").replaceAll("x:S", "x:BShape");
+    expect(() => toCodegenShapes(taken, { [`${X}B`]: {} }, "", {}, new Set([`${X}B`]))).toThrow(
+      /already has a shape named/,
+    );
+    // Fields need the release to say something about them.
+    expect(() => made({ [`${X}B`]: { [`${X}p`]: "p" } })).toThrow(/doesn't have/);
+  });
+
+  it("checks a nested record against the shape of the narrower class it is", () => {
+    const made = (field: object) =>
+      toCodegenShapes(
+        shape("sh:class x:Thing"),
+        { [`${X}A`]: { [`${X}p`]: { name: "p", ...field } as FieldBinding }, [`${X}B`]: {} },
+        "",
+        {},
+        new Set([`${X}B`]),
+      );
+    const linked = made({ nested: "typed", kind: `${X}B` });
+    expect(linked).toContain(`sh:class <${X}Thing>`);
+    expect(linked).toContain(`sh:node <${X}BShape>`);
+    expect(() => made({ nested: "typed" })).toThrow(/has no shape/);
+    expect(() => made({ nested: "typed", kind: `${X}Other` })).toThrow(/has no shape/);
+    expect(() => made({ kind: `${X}B` })).toThrow(/should be a name/);
+    expect(() => made({ nested: true, kind: "B" })).toThrow(/should be a name/);
+  });
+
+  it("reads a value every record has as a list of one", () => {
+    const code = convert("sh:hasValue x:v ; sh:maxCount 1");
+    expect(code).toMatch(/sh:in \(<https:\/\/example.org\/x#v>\)/);
+    expect(code).toContain("sh:nodeKind sh:IRI");
+    expect(code).toContain("sh:minCount 1");
+    expect(code).not.toContain("sh:hasValue");
+    const text = convert('sh:hasValue "v" ; sh:maxCount 1');
+    expect(text).toMatch(/sh:in \("v"\)/);
+    expect(text).toContain("sh:datatype xsd:string");
+    expect(() => convert("sh:hasValue x:v")).toThrow(/may have others/);
+    expect(() => convert("sh:hasValue x:v ; sh:maxCount 1 ; sh:in ( x:v x:w )")).toThrow(/a list/);
+    expect(() => convert("sh:hasValue x:v, x:w ; sh:maxCount 1")).toThrow(/more than one/);
+    expect(() => convert("sh:hasValue [] ; sh:maxCount 1")).toThrow(/neither/);
+  });
+
+  it("names a field as the app does, or as Concord does", () => {
+    expect(convert("sh:datatype xsd:string ; sh:maxCount 1")).toContain('sh:name "p"');
+    expect(
+      convert("sh:datatype xsd:string ; sh:maxCount 1", { [`${X}A`]: { [`${X}p`]: "title" } }),
+    ).toContain('sh:name "title"');
   });
 
   it("takes the datatype the others are derived from", () => {
@@ -51,7 +133,7 @@ describe("shapes", () => {
     ["^([\\s\\S]*a|b[\\s\\S]*)$", "^([\\s\\S]*a|b[\\s\\S]*)$"],
     ["^([A-Z]+)$", "^([A-Z]+)$"],
   ])("reads the pattern %s as %s", (from, to) => {
-    expect(convert(`sh:pattern ${JSON.stringify(from)}`)).toContain(
+    expect(convert(`sh:datatype xsd:string ; sh:pattern ${JSON.stringify(from)}`)).toContain(
       `sh:pattern ${JSON.stringify(to)}`,
     );
   });
@@ -71,16 +153,27 @@ describe("shapes", () => {
   it("reads older addresses of a property and a class", () => {
     const older = { [`${X}A`]: ["https://example.org/old#A"] };
     const fields = { [`${X}A`]: { [`${X}p`]: { name: "p", also: ["https://example.org/old#p"] } } };
-    const made = toCodegenShapes(shape("sh:maxCount 1"), fields, "", older);
+    const made = toCodegenShapes(
+      shape("sh:datatype xsd:string ; sh:maxCount 1"),
+      fields,
+      "",
+      older,
+    );
     expect(made).toMatch(
       /sh:alternativePath \(<https:\/\/example.org\/x#p> <https:\/\/example.org\/old#p>\)/,
     );
     expect(made).toMatch(
       /sh:targetClass <https:\/\/example.org\/x#A>, <https:\/\/example.org\/old#A>/,
     );
-    expect(() => toCodegenShapes(shape("sh:maxCount 1"), {}, "", { [`${X}B`]: [X] })).toThrow(
-      /doesn't have/,
-    );
+    expect(() =>
+      toCodegenShapes(shape("sh:datatype xsd:string ; sh:maxCount 1"), {}, "", { [`${X}B`]: [X] }),
+    ).toThrow(/doesn't have/);
+  });
+
+  it("reads a link to a class as an IRI, and refuses a property that could hold anything", () => {
+    expect(convert("sh:class x:B")).toContain("sh:nodeKind sh:IRI");
+    expect(convert("sh:class x:B ; sh:nodeKind sh:IRI").match(/nodeKind/g)).toHaveLength(1);
+    expect(() => convert("sh:maxCount 1")).toThrow(/neither what datatype/);
   });
 
   it("doesn't check the class of something kept in its own file, when told so", () => {
@@ -88,11 +181,56 @@ describe("shapes", () => {
     expect(convert("sh:class x:B")).toContain("sh:class <https://example.org/x#B>");
     expect(convert("sh:class x:B", fields)).toContain("sh:nodeKind sh:IRI");
     expect(convert("sh:class x:B", fields)).not.toContain("sh:class");
-    expect(() => convert("sh:maxCount 1", fields)).toThrow(/has no class/);
+    expect(() => convert("sh:datatype xsd:string ; sh:maxCount 1", fields)).toThrow(/has no class/);
+  });
+
+  it("checks something kept in the same file against its own shape, when told so", () => {
+    const bound = (nested: true | "typed") => ({ [`${X}A`]: { [`${X}p`]: { name: "p", nested } } });
+    const fields = bound(true);
+    const inner = "x:T a sh:NodeShape ; sh:targetClass x:B .";
+    const made = toCodegenShapes(`${shape("sh:class x:B")} ${inner}`, fields, "");
+    expect(made).toContain("sh:node <https://example.org/x#T>");
+    expect(made).not.toContain("sh:class");
+    expect(toCodegenShapes(`${shape("sh:class x:B")} ${inner}`, bound("typed"), "")).toContain(
+      "sh:class <https://example.org/x#B>",
+    );
+    expect(made).toContain("sh:nodeKind sh:IRI");
+    expect(() => convert("sh:class x:B", fields)).toThrow(/class has no shape/);
+    expect(() => convert("sh:datatype xsd:string ; sh:maxCount 1", fields)).toThrow(
+      /class has no shape/,
+    );
+  });
+
+  it("makes the rules on a property advice, when told so", () => {
+    const fields = { [`${X}A`]: { [`${X}p`]: { name: "p", severity: "info" as const } } };
+    expect(convert("sh:datatype xsd:string ; sh:minCount 1")).not.toContain("sh:severity");
+    expect(convert("sh:datatype xsd:string ; sh:minCount 1", fields)).toContain(
+      "sh:severity sh:Info",
+    );
+    expect(() => convert("sh:datatype xsd:string ; sh:severity sh:Warning", fields)).toThrow(
+      /already has a severity/,
+    );
+  });
+
+  it("reads a list of codes as links, and a list of words as text", () => {
+    expect(convert("sh:in ( x:a x:b )")).toContain("sh:nodeKind sh:IRI");
+    expect(convert("sh:in ( x:a ) ; sh:nodeKind sh:IRI").match(/nodeKind/g)).toHaveLength(1);
+    expect(convert('sh:in ( "a" )')).not.toContain("sh:nodeKind");
+  });
+
+  it("reads older addresses of the codes in a list", () => {
+    const alsoValues = ["https://example.org/old#a"];
+    const fields = { [`${X}A`]: { [`${X}p`]: { name: "p", alsoValues } } };
+    expect(convert("sh:in ( x:a )", fields)).toMatch(/sh:in \(<\S+x#a> <\S+old#a>\)/);
+    expect(() => convert("sh:in ( <https://example.org/old#a> )", fields)).toThrow(
+      /same code twice/,
+    );
+    expect(() => convert('sh:in ( "a" )', fields)).toThrow(/not of codes/);
+    expect(() => convert("sh:datatype xsd:string ; sh:maxCount 1", fields)).toThrow(/no list/);
   });
 
   it("refuses shapes that Concord says are incomplete", () => {
-    const text = `# Note: x:p values must be in x:Short. The shapes don't check that.\n${shape("sh:maxCount 1")}`;
+    const text = `# Note: x:p values must be in x:Short. The shapes don't check that.\n${shape("sh:datatype xsd:string ; sh:maxCount 1")}`;
     expect(() => toCodegenShapes(text, {}, "")).toThrow(/incomplete.*x:Short/);
   });
 
@@ -101,6 +239,10 @@ describe("shapes", () => {
     { name: "p", links: "https" },
     { links: "http" },
     { name: "p", separate: false },
+    { name: "p", nested: false },
+    { name: "p", nested: true, separate: true },
+    { name: "p", severity: "Info" },
+    { name: "p", severity: "toString" },
     { name: "p", also: [] },
     { name: "p", also: "https://example.org/old#p" },
     { name: "p", also: ["sdo:name"] },
@@ -114,13 +256,15 @@ describe("shapes", () => {
     ["x:T a sh:PropertyShape ; sh:targetClass x:A ; sh:path x:p ; sh:maxCount 1 .", /not part of/],
     ["x:S a owl:Class .", /can't take/],
   ])("refuses rules outside a plain node shape: %s", (extra, message) => {
-    expect(() => toCodegenShapes(`${shape("sh:maxCount 1")} ${extra}`, {}, "")).toThrow(message);
+    expect(() =>
+      toCodegenShapes(`${shape("sh:datatype xsd:string ; sh:maxCount 1")} ${extra}`, {}, ""),
+    ).toThrow(message);
   });
 
   it("refuses a field name for a property the release doesn't have", () => {
-    expect(() => convert("sh:maxCount 1", { [`${X}A`]: { [`${X}gone`]: "gone" } })).toThrow(
-      /doesn't have.*gone/,
-    );
+    expect(() =>
+      convert("sh:datatype xsd:string ; sh:maxCount 1", { [`${X}A`]: { [`${X}gone`]: "gone" } }),
+    ).toThrow(/doesn't have.*gone/);
   });
 });
 
@@ -132,7 +276,11 @@ describe("release", () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
   const release =
-    (version: string, rules = "sh:maxCount 1", iri = "https://example.org/x") =>
+    (
+      version: string,
+      rules = "sh:datatype xsd:string ; sh:maxCount 1",
+      iri = "https://example.org/x",
+    ) =>
     async (ending: string) =>
       ending === ".ttl"
         ? `${PREFIXES} <${iri}> a owl:Ontology ; owl:versionInfo "${version}" ; owl:versionIRI <${iri}/${version}> .`
@@ -155,7 +303,7 @@ describe("release", () => {
       JSON.stringify({ fields: { [`${X}A`]: { [`${X}p`]: "title" } } }),
     );
     await pull(dir, release("1.0.0"));
-    await pull(dir, release("1.1.0", "sh:maxCount 3"));
+    await pull(dir, release("1.1.0", "sh:datatype xsd:string ; sh:maxCount 3"));
     expect(readFileSync(file("shapes.ttl"), "utf8")).toMatch(/sh:name "title";[^\]]*sh:maxCount 3/);
     check(dir);
   });
@@ -165,7 +313,7 @@ describe("release", () => {
     const config = (value: object) => writeFileSync(file("concord.json"), JSON.stringify(value));
     config({ olderTypes: { [`${X}A`]: [old] }, fields: {} });
     await pull(dir, release("1.0.0"));
-    await pull(dir, release("1.1.0", "sh:maxCount 3"));
+    await pull(dir, release("1.1.0", "sh:datatype xsd:string ; sh:maxCount 3"));
     expect(JSON.parse(readFileSync(file("concord.json"), "utf8")).olderTypes).toEqual({
       [`${X}A`]: [old],
     });
@@ -176,6 +324,19 @@ describe("release", () => {
     expect(() => check(dir)).toThrow(/unknown entry: olderType/);
     config({ olderTypes: { [`${X}A`]: [] } });
     await expect(pull(dir, release("1.2.0"))).rejects.toThrow(/should be addresses/);
+  });
+
+  it("makes a shape for a class only the ontology declares", async () => {
+    const config = (fields: Bindings) =>
+      writeFileSync(file("concord.json"), JSON.stringify({ fields }));
+    const source = async (ending: string) =>
+      (await release("1.0.0")(ending)) + (ending === ".ttl" ? " x:B a owl:Class ." : "");
+    config({ [`${X}C`]: {} });
+    await expect(pull(dir, source)).rejects.toThrow(/doesn't declare/);
+    config({ [`${X}B`]: {} });
+    await pull(dir, source);
+    check(dir);
+    expect(nodeShapes(readFileSync(file("shapes.ttl"), "utf8")).targets).toContain(`${X}B`);
   });
 
   it("refuses other files under a pinned version, another ontology, or a release that doesn't fit", async () => {

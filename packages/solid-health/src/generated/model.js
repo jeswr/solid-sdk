@@ -139,10 +139,10 @@ const manifest = {
               "kind": "iri",
               "maxCount": 1,
               "in": [
-                "http://qudt.org/vocab/unit/NUM",
+                "http://qudt.org/vocab/unit/BEAT-PER-MIN",
                 "http://qudt.org/vocab/unit/M",
-                "http://qudt.org/vocab/unit/SEC",
-                "http://qudt.org/vocab/unit/BEAT-PER-MIN"
+                "http://qudt.org/vocab/unit/NUM",
+                "http://qudt.org/vocab/unit/SEC"
               ],
               "guards": {}
             },
@@ -338,10 +338,10 @@ const nodeViewsManifest = {
           "kind": "iri",
           "maxCount": 1,
           "in": [
-            "http://qudt.org/vocab/unit/NUM",
+            "http://qudt.org/vocab/unit/BEAT-PER-MIN",
             "http://qudt.org/vocab/unit/M",
-            "http://qudt.org/vocab/unit/SEC",
-            "http://qudt.org/vocab/unit/BEAT-PER-MIN"
+            "http://qudt.org/vocab/unit/NUM",
+            "http://qudt.org/vocab/unit/SEC"
           ],
           "guards": {}
         },

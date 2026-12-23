@@ -2,7 +2,7 @@
 import { I18nProvider } from "@jeswr/suite-i18n/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { HomeHeader } from "../src/apps/home/components/home-header";
+import { HomeHeader, HomePod } from "../src/apps/home/components/home-header";
 
 it.each([
   ["09", "Alice Wilder", "Buenos días, Alice"],
@@ -14,8 +14,8 @@ it.each([
 ])("translates the Home headings at %s for %s", (hour, displayName, expected) => {
   const html = renderToStaticMarkup(
     <I18nProvider locale="es">
-      <HomeHeader
-        displayName={displayName}
+      <HomeHeader displayName={displayName} now={Date.parse(`2026-11-01T${hour}:00:00Z`)} />
+      <HomePod
         now={Date.parse(`2026-11-01T${hour}:00:00Z`)}
         items={[]}
         used={1024}
@@ -25,5 +25,6 @@ it.each([
     </I18nProvider>,
   );
   expect(html).toContain(expected);
+  expect(html).toContain("domingo, 1 de noviembre");
   expect(html).toContain("Tu pod");
 });

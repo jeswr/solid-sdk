@@ -596,7 +596,7 @@ export function SlidesWorkspace() {
             From Markdown
           </Button>
           <p className="sld-muted">
-            {decks.length} presentations
+            {decks.length} {decks.length === 1 ? "presentation" : "presentations"}
             {session.mode === "demo" ? " · Fictional demo" : " · In your pod"}
           </p>
         </div>
@@ -632,7 +632,7 @@ export function SlidesWorkspace() {
                 <AppHeading>Your presentations</AppHeading>
                 <p className="sld-muted">A place for stories, big ideas and what comes next.</p>
               </div>
-              <div className="sld-toolbar">
+              <div className="sld-toolbar suite-in-sidebar">
                 <Button onClick={create}>
                   <Plus size={16} />
                   New presentation
@@ -690,6 +690,7 @@ export function SlidesWorkspace() {
                       <IconButton
                         label={`Duplicate ${entry.deck.name}`}
                         size="icon-sm"
+                        variant="ghost"
                         onClick={() =>
                           setSelected(
                             store.add({
@@ -706,6 +707,7 @@ export function SlidesWorkspace() {
                       <IconButton
                         label={`Delete ${entry.deck.name}`}
                         size="icon-sm"
+                        variant="ghost"
                         onClick={() => remove(entry.url)}
                       >
                         <Trash2 size={15} />

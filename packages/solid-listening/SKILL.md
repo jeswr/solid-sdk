@@ -13,10 +13,12 @@ no IRIs. `src/scrobble.ts` is a thin facade over the generated core in `src/gene
 which `@jeswr/model-runtime` interprets; `iri.ts`, `acl.ts`, `vocab.ts`, `nodes.ts` and
 `shape.ts` stay hand-written. Never edit `src/generated/` directly.
 
-Generation inputs live in `codegen/`: the media ontology subset, the scrobble shapes
-subset and `codegen.config.json` (fragments, renames, links). The shapes subset leaves
-out the ISRC pattern and `media:playedVia`, and narrows `playedWork` to `media:Track`;
-the reasons are in its header. `listening.shacl.ttl` is the published, complete profile
+Generation inputs live in `codegen/`: a release of the model made in Concord (`concord/`,
+never edited), `concord.json` (field names and which rules are advice), the `shapes.ttl`
+made from the two, and `codegen.config.json` (fragments and links). To change the model,
+change it in Concord, then `pnpm run concord pull <release>` and `pnpm run codegen
+--update-lock`. The model leaves out the ISRC pattern and `media:playedVia`, and narrows
+`playedWork` to `media:Track`; the README gives the reasons. `listening.shacl.ttl` is the published, complete profile
 validated in `src/shape.test.ts`.
 
 `addScrobble` runs the generated composite build in one scratch store and remaps the

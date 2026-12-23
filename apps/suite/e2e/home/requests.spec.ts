@@ -6,10 +6,12 @@
 //   SUITE_TEST_CAPS='{"accessRequests":true,"grantExpiry":true}'  scenario 9 (expiring access)
 //   SUITE_TEST_CAPS='{"accessRequests":true}'                     scenario 9 (WAC: no expiry)
 //   SUITE_TEST_CAPS unset                                         scenario 10
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { Parser } from "n3";
 import { seedDemoSession } from "../demo-session";
+import { savedSnapshot } from "../demo-storage";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
 
@@ -55,32 +57,10 @@ async function accessible(page: Page) {
 
 /** Every stored document under `prefix` in the durable demo pod the page uses. */
 async function podDocuments(page: Page, prefix: string): Promise<[string, string][]> {
-  return page.evaluate(
-    async ({ root, prefix }) => {
-      const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open("solid-suite-demo", 1);
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-      try {
-        const stored = await new Promise<{
-          snapshot: { resources: [string, { body: Uint8Array }][] };
-        }>((resolve, reject) => {
-          const request = db.transaction("pods").objectStore("pods").get(root);
-          request.onsuccess = () => resolve(request.result);
-          request.onerror = () => reject(request.error);
-        });
-        return stored.snapshot.resources
-          .filter(([id]) => id.startsWith(prefix))
-          .map(
-            ([id, resource]) => [id, new TextDecoder().decode(resource.body)] as [string, string],
-          );
-      } finally {
-        db.close();
-      }
-    },
-    { root: ROOT, prefix },
-  );
+  const { resources } = await savedSnapshot(page);
+  return resources
+    .filter(([id]) => id.startsWith(prefix))
+    .map(([id, resource]) => [id, new TextDecoder().decode(resource.body)]);
 }
 function objects(turtle: string, baseIRI: string, predicate: string): string[] {
   return new Parser({ baseIRI })
@@ -101,7 +81,7 @@ test.describe("scenario 9: requests (accessRequests)", () => {
     await expect(link.locator(".hm-permission-count")).toHaveText("1 pending");
     await link.click();
     await expect(page).toHaveURL("/permissions/requests");
-    await expect(page.getByRole("heading", { level: 2, name: "Requests" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Requests" })).toBeVisible();
     const row = page.getByRole("listitem", { name: "Request from MaraCoach" });
     await expect(row).toContainText("Activity");
     await expect(row).toContainText("Build your training plan");
@@ -223,13 +203,13 @@ test.describe("scenario 10: requests hidden (no accessRequests)", () => {
 
   test("no Requests tab, and the route redirects to Permissions", async ({ page }) => {
     await page.goto("/permissions");
-    await expect(page.getByRole("heading", { level: 2, name: "Permissions" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Permissions" })).toBeVisible();
     await expect(page.getByRole("tablist", { name: "Permissions" })).toBeVisible();
     await expect(page.getByRole("link", { name: /^Requests/ })).toHaveCount(0);
     await expect(page.getByRole("tab", { name: /^Requests/ })).toHaveCount(0);
     await page.goto("/permissions/requests");
     await expect(page).toHaveURL("/permissions");
-    await expect(page.getByRole("heading", { level: 2, name: "Permissions" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Permissions" })).toBeVisible();
     await accessible(page);
   });
 });

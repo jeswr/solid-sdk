@@ -33,6 +33,7 @@ import {
   attachmentSlug,
   emlSlug,
   folderSlug,
+  isSystemFolderSlug,
   messageSlug,
   threadSlug,
 } from "./paths.js";
@@ -369,7 +370,7 @@ export function createMailWriter(
     let changed = false;
     for (const iri of iris) if (collection.members.delete(iri)) changed = true;
     if (!changed) return;
-    if (collection.members.size === 0 && !slug.includes("/folders/system:")) {
+    if (collection.members.size === 0 && !isSystemFolderSlug(slug)) {
       await ctx.remove(slug);
       return;
     }
@@ -452,7 +453,7 @@ export function createMailWriter(
         folder.title = title;
         changed = true;
       }
-      const system = slug.includes("/folders/system:");
+      const system = isSystemFolderSlug(slug);
       if (folder.members.size === 0 && !system) {
         if (current) await ctx.remove(slug);
         continue;

@@ -1,0 +1,62 @@
+{
+  "fields": {
+    "https://jeswr.org/ns/sectors/media#CreativeWork": {
+      "http://purl.org/dc/terms/title": "title",
+      "http://schema.org/additionalType": {
+        "name": "additionalType",
+        "alsoValues": [
+          "https://schema.org/Movie",
+          "https://schema.org/TVSeries",
+          "https://schema.org/TVEpisode",
+          "https://schema.org/Book",
+          "https://schema.org/VideoGame"
+        ]
+      },
+      "http://purl.org/dc/elements/1.1/creator": "creator",
+      "http://purl.org/dc/terms/issued": "issued",
+      "http://schema.org/image": {
+        "name": "image",
+        "links": "http"
+      }
+    },
+    "https://jeswr.org/ns/media-log#LogEntry": {
+      "https://jeswr.org/ns/core#about": {
+        "name": "about",
+        "nested": "typed"
+      },
+      "https://jeswr.org/ns/media-log#status": "status",
+      "http://schema.org/startDate": "startDate",
+      "http://schema.org/endDate": "endDate",
+      "http://schema.org/review": {
+        "name": "review",
+        "nested": true
+      },
+      "https://jeswr.org/ns/media-log#repeatCount": "repeatCount",
+      "https://jeswr.org/ns/media-log#progress": "progress",
+      "https://jeswr.org/ns/media-log#progressUnit": "progressUnit",
+      "https://jeswr.org/ns/media-log#sourceLabel": "sourceLabel",
+      "http://www.w3.org/ns/prov#wasDerivedFrom": {
+        "name": "wasDerivedFrom",
+        "links": "http"
+      }
+    },
+    "http://schema.org/Review": {
+      "http://schema.org/reviewBody": "reviewBody",
+      "http://schema.org/reviewRating": {
+        "name": "reviewRating",
+        "nested": true
+      }
+    },
+    "http://schema.org/Rating": {
+      "http://schema.org/ratingValue": "ratingValue"
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/media-log",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "f8e35c0c06a9e9a1e7760c6bc26860805033dc9d3fa6332e7ad11bad25858e8f",
+      "ontology.shacl.ttl": "47aa1a9b662284cce99fc4f9f923e7ae01bf3d76189dbbf4fd7c158279b6ac16"
+    }
+  }
+}

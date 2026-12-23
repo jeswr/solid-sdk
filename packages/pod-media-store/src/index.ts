@@ -2,7 +2,12 @@
 // AUTHORED-BY GPT 6.2 Astra (Codex)
 /** @jeswr/pod-media-store: a binary plus one RDF description in a Solid or LWS pod. */
 export type { MediaStoreError, MediaStoreErrorKind, MediaStoreReason, Result } from "./errors.js";
-export type { ExposureCheck, ExposureState, OwnerOnlyLike } from "./exposure.js";
+export type {
+  ExposureCheck,
+  ExposureQuestion,
+  ExposureState,
+  OwnerOnlyLike,
+} from "./exposure.js";
 export { exposureFromOwnerOnly } from "./exposure.js";
 export type { DeleteJournal, DeleteJournalEntry } from "./journal.js";
 export { createMemoryJournal } from "./journal.js";

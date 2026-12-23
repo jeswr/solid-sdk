@@ -44,7 +44,20 @@
                 <data android:scheme="org.jeswr.suite.link" android:host="open" />
             </intent-filter>
 
+            <!-- AUTHORED-BY Claude Opus 5.6: long-press the launcher icon. -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+
         </activity>
+
+        <!-- AUTHORED-BY Claude Opus 5.6: hands a launcher shortcut to MainActivity. Its own task
+             affinity means the shortcut's CLEAR_TASK clears nothing but this activity. -->
+        <activity
+            android:name=".ShortcutActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
 
         <!-- AUTHORED-BY Claude Opus 5.5: sign-in transaction (DESIGN D4) -->
         <activity

@@ -1,0 +1,21 @@
+@prefix schema: <https://schema.org/>.
+@prefix prov: <http://www.w3.org/ns/prov#>.
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+
+<https://pod.example/creative/assets/sunset#it> a schema:VideoObject;
+    prov:wasGeneratedBy <https://pod.example/creative/assets/sunset#run>;
+    schema:contentUrl <https://pod.example/creative/files/fox.mp4>;
+    schema:duration "PT5.5S"^^xsd:duration;
+    schema:encodingFormat "video/mp4";
+    schema:height 720;
+    schema:keywords "fox";
+    schema:name "Fox run";
+    schema:width 1280.
+<https://pod.example/creative/assets/sunset#run> a prov:Activity;
+    prov:used <https://pod.example/creative/assets/sunset#prompt>, <https://pod.example/creative/assets/sunset#setting-1>.
+<https://pod.example/creative/assets/sunset#prompt> a schema:CreativeWork, prov:Entity;
+    schema:text "a fox running".
+<https://pod.example/creative/assets/sunset#setting-1> a schema:PropertyValue;
+    schema:propertyID "seed";
+    schema:value "42".

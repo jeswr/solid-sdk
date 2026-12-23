@@ -64,7 +64,8 @@
     "test:watch": "vitest",
     "api:report": "npm run build && npx --yes @microsoft/api-extractor@7 run --local",
     "api:check": "npm run build && npx --yes @microsoft/api-extractor@7 run",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/task.ontology.ttl --shapes codegen/task.shapes.ttl --config codegen/codegen.config.json --out src/generated"
+    "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/concord/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated"
   },
   "dependencies": {
     "@jeswr/fetch-rdf": "workspace:*",
@@ -85,6 +86,7 @@
     "typescript": "^5",
     "vitest": "^4.1.12",
     "@jeswr/rdf-engine": "workspace:*",
+    "@jeswr/concord-models": "workspace:*",
     "@jeswr/federation-codegen": "workspace:*"
   },
   "engines": {

@@ -27,6 +27,7 @@ import {
 } from "../lib/model";
 import { DocumentReplacedError, sameIncarnation } from "../lib/model/incarnation";
 import { type DocumentVersion, DocumentVersionStore } from "../lib/model/versions";
+import { documentScopedFetch } from "./document-fetch";
 import { baseExtensions } from "./extensions";
 import { loadDocumentContent } from "./persistence";
 import { DocumentUpdateStore } from "./update-store";
@@ -238,7 +239,8 @@ export async function copyDocument(
                 return new Response(null, { status: 404 });
               throw error;
             }
-            return recoveryFetch(asset);
+            // The opened document may be in someone else's pod: its own folder is in scope too.
+            return documentScopedFetch(session, () => stored.url)(asset);
           },
         }
       : {}),

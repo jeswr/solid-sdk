@@ -99,7 +99,7 @@ describe("mail paths", () => {
     expect(pathId("a~b%c/d:e")).toBe("a~7Eb~25c~2Fd~3Ae");
     expect(messageSlug("me@x", "<1@x>")).toBe("mail/me~40x/messages/~3C1~40x~3E.ttl");
     expect(threadSlug("me@x", "t")).toBe("mail/me~40x/threads/t.ttl");
-    expect(folderSlug("me@x", "Inbox")).toBe("mail/me~40x/folders/system:inbox.ttl");
+    expect(folderSlug("me@x", "Inbox")).toBe("mail/me~40x/folders/system%3Ainbox.ttl");
     expect(folderSlug("me@x", "Work:2026")).toBe("mail/me~40x/folders/Work~3A2026.ttl");
     expect(attachmentSlug("me@x", "<1@x>", 2)).toBe("mail/attachments/me~40x/~3C1~40x~3E-2");
   });

@@ -59,7 +59,11 @@ for (const width of [375, 768, 1280]) {
     await expect(
       page.getByRole("button", { name: `Fictional kitchen soup ${width}`, exact: true }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Plan this week", exact: true }).click();
+    await page
+      .getByRole("button", { name: /^(Plan this week|Meal plan)$/ })
+      .filter({ visible: true })
+      .first()
+      .click();
     await page.getByLabel(/^tuesday/i).selectOption({ label: `Fictional kitchen soup ${width}` });
     await expect(page.getByText(/Saving your change/)).toHaveCount(0);
     expect(

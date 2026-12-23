@@ -120,6 +120,17 @@ export interface PodAuthOptions {
    */
   maxReplayBodyBytes?: number;
   /**
+   * Send the account's credentials on the first attempt to its own Solid-OIDC storage, instead of
+   * waiting for a 401 (default `false`). A publicly readable resource never answers 401, so without
+   * this the owner is answered as an anonymous visitor: on Community Solid Server, whose pod roots are
+   * public, `WAC-Allow` then says the owner cannot write. It also saves a round trip per request.
+   * Only the account's own storage is affected; resource grants and extra origins keep the challenge
+   * first. A storage that turns out to use UMA or LWS sees the DPoP-bound Solid-OIDC token once before
+   * its own challenge is handled. It never starts a sign-in: without a
+   * usable session, or if the storage rejects the credentials, the request starts unauthenticated.
+   */
+  preemptive?: boolean;
+  /**
    * Transport for pod-auth's OWN unauthenticated reads on the browser path, e.g. so a host that
    * allow-lists origins (a desktop webview's CSP) can gate them. Called with a single `Request`, which it
    * must forward unchanged, and only for body-less GET/HEAD requests with no Authorization, DPoP,
@@ -193,8 +204,9 @@ export interface Identity {
  * `storage-description` (claimed by the document's Solid storage description link) or
  * `storage-type` (an ancestor container whose HEAD carries `Link: <pim:Storage>; rel="type"`).
  * Reasons for `none`: `no-storage-declared` (no such evidence, an unreadable container that might
- * itself be the storage stopped the search, or past a passed container the only candidate was not
- * a typed, unclaimed pod nested in a claimed server storage), `profile-redirected` (the WebID
+ * itself be the storage stopped the search, or past a passed container the only candidate was
+ * neither a typed, unclaimed pod nested in a claimed server storage nor a claimed pod holding the
+ * document at `profile/card`), `profile-redirected` (the WebID
  * document was reached through any redirect, same-origin included, or one the platform hid),
  * `storage-unconfirmed` (the server's evidence was ambiguous or contradicted itself, e.g. the
  * profile response carries several or a cross-origin storage description link, a claimed

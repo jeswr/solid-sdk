@@ -49,13 +49,15 @@ Tests enforce 100% statement, branch, function and line coverage. MIT licensed.
 
 ## Connection records (MCP-A1 S2b)
 
-`codegen/connections.ttl`, `codegen/connections.shacl.ttl` and `codegen.config.json` generate
-`src/generated/` through `pnpm run codegen`. The generated model supplies all field accessors.
+A release of the Assistant connections ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/` and
+pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md), and `codegen.config.json` generate `src/generated/` through
+`pnpm run codegen`. The generated model supplies all field accessors.
 The facade additionally requires one exact document subject, the explicit ClientConnection type,
 default graph, valid optional fields and strict cardinalities. Invalid optional fields reject the
 whole record, especially revokedAt. The title limit is 256 Unicode code points; it is enforced by
-the facade because generator admission currently refuses sh:maxLength. The codegen profile
-explicitly records that omission. This package has no sector profile to narrow.
+the facade because generator admission currently refuses sh:maxLength, so the ontology leaves it out. This package has no sector profile to narrow.
 
 `ConnectionRecord` contains required resource/client IRIs, access (mcp:ReadOnly/ReadWrite),
 personalDataMode (mcp:OwnerPolicy/Mandate/NoPersonalData), created/expiresAt Dates; optional title,

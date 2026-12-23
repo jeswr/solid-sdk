@@ -243,19 +243,24 @@ export function DriveProvider({
   useEffect(() => {
     if (!provision) return;
     let live = true;
-    const check = async () => {
+    const check = async (retry = false) => {
       try {
-        const unresolved = await client.recheckDeletions?.();
+        // Usually nothing was waiting on load: listings are current, so leave them alone.
+        // Before a Retry, another tab or operation may already have settled the deletion.
+        let refresh = retry;
+        const unresolved = await client.recheckDeletions?.(() => {
+          refresh = true;
+        });
         if (!live) return;
-        invalidate(session.storageUrl);
+        if (refresh) invalidate(session.storageUrl);
         if (unresolved?.length)
           toast.error("Still deleting on the server", {
-            action: { label: "Retry", onClick: () => void check() },
+            action: { label: "Retry", onClick: () => void check(true) },
           });
       } catch {
         if (live)
           toast.error("Couldn't check pending deletions", {
-            action: { label: "Retry", onClick: () => void check() },
+            action: { label: "Retry", onClick: () => void check(true) },
           });
       }
     };
@@ -341,27 +346,45 @@ export function DriveProvider({
 /**
  * A resource outside the user's storage is read with a client whose transport uses the session
  * only inside the storage: everything else goes credential-free, without referrer or cache.
+ * Once the reader consents (`useForeignConsent`), the item's own folder uses the session too,
+ * whose grant still decides which addresses there receive credentials.
  * Resources inside the storage keep the account's own client unchanged.
  */
 export function ForeignPreviewScope({ url, children }: { url: string; children: ReactNode }) {
   const parent = useDrive();
   const { session } = parent;
   const own = isOwnStorage(url, session.storageUrl);
+  // The folder that holds the item, or the shared folder itself: never the rest of that pod.
+  const scope = new URL(".", url).href;
+  const [consented, setConsented] = useState<{ session: PodSession; url: string }>();
+  const granted = consented?.session === session && consented.url === url;
+  const consent = useCallback(() => setConsented({ session, url }), [session, url]);
   const client = useMemo(
     () =>
       own
         ? undefined
         : createSolidDriveClient({
-            storageUrl: session.storageUrl,
-            fetch: podScopedFetch(session.fetch, session.storageUrl),
+            storageUrl: scope,
+            fetch: podScopedFetch(
+              session.fetch,
+              granted ? [session.storageUrl, scope] : session.storageUrl,
+            ),
             webId: session.webId,
             provision: false,
           }),
-    [own, session],
+    [own, session, scope, granted],
   );
   const value = useMemo(() => (client ? { ...parent, client } : parent), [parent, client]);
-  return <DriveContext value={value}>{children}</DriveContext>;
+  return (
+    <ForeignConsent value={consent}>
+      <DriveContext value={value}>{children}</DriveContext>
+    </ForeignConsent>
+  );
 }
+
+const ForeignConsent = createContext<() => void>(() => {});
+/** Records that the reader agreed to open the foreign item in scope with their account. */
+export const useForeignConsent = () => useContext(ForeignConsent);
 
 export function useDrive(): DriveContextValue {
   const value = useContext(DriveContext);

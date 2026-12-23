@@ -156,6 +156,8 @@ export function validateOptions(options: PodAuthOptions): void {
     throw new TypeError(
       "sessionScope must be a public identifier of 1–128 letters, digits or hyphens",
     );
+  if (options.preemptive !== undefined && typeof options.preemptive !== "boolean")
+    throw new TypeError("preemptive must be a boolean");
   if (
     options.maxReplayBodyBytes !== undefined &&
     (!Number.isSafeInteger(options.maxReplayBodyBytes) || options.maxReplayBodyBytes < 0)

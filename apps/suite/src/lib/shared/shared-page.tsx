@@ -33,7 +33,9 @@ export function SharedPage() {
   return (
     <div className="hm-page shared-page">
       <AppHeading>Shared with me</AppHeading>
-      <p className="hm-muted">Everything people have shared with you, across your apps.</p>
+      <p className="hm-muted">
+        Everything people have shared with you, across your apps, newest first.
+      </p>
       <FilterChips
         label="Filter shared items by app"
         options={sharedApps.map((id) => ({ id, label: appLabel(id) }))}
@@ -41,10 +43,6 @@ export function SharedPage() {
         onChange={(apps) => setFilter({ query: initialApp, apps })}
         resultCount={items.length}
       />
-      <p className="hm-muted">
-        Newest first. Resource origins are shown first. Announcement senders and roles are
-        unverified.
-      </p>
       {data.failure ? <SharedFailure failure={data.failure} retry={data.refresh} /> : null}
       {data.truncated ? <SharedTruncated limit={data.truncated.limit} /> : null}
       {data.loading ? (

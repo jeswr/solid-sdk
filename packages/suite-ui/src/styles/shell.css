@@ -86,6 +86,22 @@
   min-height: 0;
   padding: 0;
 }
+/* Whatever an app puts in its sidebar, its links look alike and show the current one alike. */
+.suite-sidebar-nav[data-custom] nav a:not([data-slot="button"]) {
+  color: var(--foreground);
+  text-decoration: none;
+}
+.suite-sidebar-nav[data-custom]
+  :is(nav, ul)
+  :is(a, button):is([aria-current="page"], [aria-pressed="true"]) {
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+  font-weight: 500;
+}
+/* A control the open sidebar already offers; the page shows it only without the sidebar. */
+.suite-shell:has(.suite-sidebar-slot:not([hidden])) .suite-in-sidebar {
+  display: none;
+}
 .suite-nav-section {
   margin-bottom: var(--space-2);
 }
@@ -474,6 +490,46 @@
   .suite-main > h1 {
     font-size: var(--text-lg);
     line-height: var(--lh-lg);
+  }
+}
+/* Up to two actions share the phone header's one line. A button with an icon drops its words,
+   which stay in its accessible name. Editors, rows of three or more, and two actions beside the
+   offline button keep the second line. */
+@media (min-width: 360px) and (max-width: 767px) {
+  .suite-topbar:not(:has([data-only], .suite-topbar-actions > :nth-child(3 of :not(template)))):not(
+    :has(.suite-topbar-actions > :nth-child(2 of :not(template))):has(.suite-topbar-offline > *)
+  ) {
+    flex-wrap: nowrap;
+  }
+  .suite-topbar:not(:has([data-only], .suite-topbar-actions > :nth-child(3 of :not(template)))):not(
+      :has(.suite-topbar-actions > :nth-child(2 of :not(template))):has(.suite-topbar-offline > *)
+    )
+    > .suite-topbar-actions {
+    order: 0;
+    flex: none;
+    padding-block: 0;
+    overflow: visible;
+  }
+  .suite-topbar:not(:has([data-only], .suite-topbar-actions > :nth-child(3 of :not(template)))):not(
+      :has(.suite-topbar-actions > :nth-child(2 of :not(template))):has(.suite-topbar-offline > *)
+    )
+    .suite-topbar-actions
+    [data-slot="button"]:has(> svg) {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    gap: 0;
+    font-size: 0;
+    border-radius: var(--radius-full);
+  }
+  .suite-topbar:not(:has([data-only], .suite-topbar-actions > :nth-child(3 of :not(template)))):not(
+      :has(.suite-topbar-actions > :nth-child(2 of :not(template))):has(.suite-topbar-offline > *)
+    )
+    .suite-topbar-actions
+    [data-slot="button"]
+    > svg {
+    width: 20px;
+    height: 20px;
   }
 }
 @media (pointer: coarse) {

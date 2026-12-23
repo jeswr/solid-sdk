@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ItemForm } from "@/apps/wallet/components/item-form";
 import { WalletHome } from "@/apps/wallet/components/wallet-home";
 import { createWalletState, type WalletState } from "@/apps/wallet/state/wallet-state";
+import { formatDay } from "@/lib/dates";
 
 let state: WalletState;
 vi.mock("@/apps/wallet/state/wallet-context", () => ({
@@ -63,7 +64,7 @@ afterEach(async () => {
 it("shows neutral credential cards with an asserted expiry and no validity claim", async () => {
   await act(async () => root.render(<WalletHome />));
   const card = container.querySelector("article");
-  expect(card?.textContent).toContain("Expires 2099-01-01");
+  expect(card?.textContent).toContain(`Expires ${formatDay("2099-01-01")}`);
   expect(card?.textContent).not.toContain("Valid");
   expect(card?.querySelector(".lucide-shield-check")).toBeNull();
   expect(card?.querySelector(".lucide-file-text")).not.toBeNull();
@@ -149,7 +150,7 @@ it("shows skipped record warnings without hiding valid cards", async () => {
 });
 it("labels a credential's unverified expiry as a claim in Expiring soon", async () => {
   const soon = new Date(Date.now() + 10 * 86_400_000);
-  const day = soon.toISOString().slice(0, 10);
+  const day = formatDay(soon.toISOString().slice(0, 10));
   vi.mocked(state.repository.list).mockResolvedValueOnce([
     { ...item, expires: soon },
     {

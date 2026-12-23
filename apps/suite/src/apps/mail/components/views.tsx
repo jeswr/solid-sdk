@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { decodeRef } from "@/lib/refs";
 import { usePageRouteParams } from "@/lib/route-params";
@@ -114,7 +115,7 @@ export function SearchPage() {
                 <MailEmptyState
                   title={`No results for ‘${query}’`}
                   body="Try another search or clear your filters."
-                  primaryAction={<a href="/mail/inbox">Go to Inbox</a>}
+                  primaryAction={<Link href="/mail/inbox">Go to Inbox</Link>}
                 />
               )
             }
@@ -150,7 +151,7 @@ export function ThreadPage({ reference }: { reference: string }) {
         <>
           <AppHeading>This conversation doesn't exist</AppHeading>
           <ErrorState error="not-found" actions={{ goToParent: "/mail/inbox" }}>
-            <a href="/mail/inbox">Go to Inbox</a>
+            <Link href="/mail/inbox">Go to Inbox</Link>
           </ErrorState>
         </>
       )}

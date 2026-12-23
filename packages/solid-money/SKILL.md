@@ -7,10 +7,10 @@ description: Use when reading or writing finance RDF through @jeswr/solid-money,
 
 # Solid money model
 
-The model core is generated from `codegen/money.ontology.ttl`, `money.shapes.ttl` and
-`codegen.config.json`. Never edit `src/generated/`; run `pnpm run codegen --update-lock`
-after reviewing input changes. Read the federation-codegen and model-runtime package
-skills before changing the profile. The shapes header lists every finance-sector deviation.
+The model core is generated from a Concord release pinned in `codegen/concord.json` and
+`codegen.config.json`. Change the model in Concord, pull the release, then run
+`pnpm run codegen --update-lock`; never edit `src/generated/`, `codegen/concord/` or `codegen/shapes.ttl`. Read the federation-codegen and model-runtime package
+skills before changing the profile. The README lists every finance-sector deviation.
 
 `src/rdf.ts` and `src/document.ts` delegate generated field builds/reads to `entities.*` and retains domain
 policy. `src/node.ts` reuses generated descriptors for ordinary fields and supplies only
