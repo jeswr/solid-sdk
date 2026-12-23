@@ -1,8 +1,8 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
-import { LockKeyhole } from "lucide-react";
-import Link from "next/link";
+import { Suspense } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { WalletProvider } from "../state/wallet-context";
@@ -11,21 +11,7 @@ import { WalletHome } from "./wallet-home";
 function SessionWallet() {
   const account = usePodSessionState();
   return (
-    <AppFrame
-      app="wallet"
-      sidebar={
-        <div className="wallet-sidebar">
-          <nav aria-label="Wallet">
-            <Link href="/wallet" aria-current="page">
-              All documents
-            </Link>
-          </nav>
-          <p>
-            <LockKeyhole size={16} aria-hidden="true" /> Private storage required
-          </p>
-        </div>
-      }
-    >
+    <AppFrame app="wallet" sidebar={null}>
       <div className="wallet-page">
         {account.status === "loading" ? (
           <LoadingSkeleton preset="grid" label="Opening Wallet" />
@@ -38,7 +24,10 @@ function SessionWallet() {
             key={`${account.session.mode}:${account.session.webId}:${account.session.storageUrl}`}
             session={account.session}
           >
-            <WalletHome />
+            {/* The open card is read from the address. */}
+            <Suspense fallback={<LoadingSkeleton preset="grid" label="Opening Wallet" />}>
+              <WalletHome />
+            </Suspense>
           </WalletProvider>
         )}
       </div>

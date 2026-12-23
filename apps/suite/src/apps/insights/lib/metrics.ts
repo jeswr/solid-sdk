@@ -1,0 +1,158 @@
+// AUTHORED-BY Claude Opus 5.6
+import type { Series } from "@jeswr/suite-insights";
+
+/** How Insights talks about one kind of record. The phrases finish "On days …". */
+export interface Metric {
+  more: string;
+  less: string;
+  most: string;
+  /** Said after a daily average. */
+  daily: string;
+  /**
+   * Whether this is counted, so that a day without a record had none and a week is best told as a
+   * total. For the rest, a day without a record is unknown.
+   */
+  total: boolean;
+  /**
+   * Counted as it happens, so a quiet day right up to yesterday had none. Without this the records
+   * may simply stop, as spending does at the last statement brought in.
+   */
+  current?: boolean;
+  format(value: number): string;
+  /** A difference, where that needs other words than the value itself. */
+  amount?(value: number): string;
+  /** Short, for a chart's axis. */
+  axis(value: number): string;
+}
+const number = (value: number, digits = 0) =>
+  value.toLocaleString(undefined, { maximumFractionDigits: digits });
+const counted = (one: string, many: string) => (value: number) => {
+  const text = number(value, Math.abs(value) < 10 ? 1 : 0);
+  return `${text} ${text === "1" ? one : many}`;
+};
+/** Minutes as people say them: "7 h 12 min". */
+export function duration(minutes: number): string {
+  const whole = Math.round(minutes);
+  const [hours, rest] = [Math.floor(whole / 60), whole % 60];
+  if (!hours) return `${rest} min`;
+  return rest ? `${hours} h ${rest} min` : `${hours} h`;
+}
+/** Steps are a rough count, so their averages are told to the nearest ten. */
+const steps = (value: number) => `${number(Math.round(value / 10) * 10)} steps`;
+const money = (currency: string) => (amount: number) => {
+  // Sums of pence leave a residue that would otherwise be told as "£0.00".
+  const value = Math.round(amount * 100) / 100;
+  return value.toLocaleString(undefined, {
+    style: "currency",
+    currency,
+    maximumFractionDigits: value < 100 ? 2 : 0,
+    minimumFractionDigits: value < 100 && value % 1 ? 2 : 0,
+  });
+};
+
+const METRICS: Record<string, Metric> = {
+  "health.steps": {
+    more: "you walk more",
+    less: "you walk less",
+    most: "you walk most",
+    daily: " a day",
+    total: false,
+    format: steps,
+    axis: (value) => number(value),
+  },
+  "health.sleep": {
+    more: "you sleep longer",
+    less: "you sleep less",
+    most: "you sleep longest",
+    daily: " a night",
+    total: false,
+    format: duration,
+    axis: (value) => `${number(value / 60, 1)} h`,
+  },
+  "health.heartRate": {
+    more: "your heart rate is higher",
+    less: "your heart rate is lower",
+    most: "your heart rate is highest",
+    daily: "",
+    total: false,
+    format: (value) => `${number(value)} bpm`,
+    axis: (value) => number(value),
+  },
+  "health.weight": {
+    more: "you weigh more",
+    less: "you weigh less",
+    most: "you weigh most",
+    daily: "",
+    total: false,
+    format: (value) => `${number(value, 1)} kg`,
+    axis: (value) => number(value, 1),
+  },
+  "journal.mood": {
+    more: "your mood is better",
+    less: "your mood is lower",
+    most: "your mood is best",
+    daily: "",
+    total: false,
+    format: (value) => `${number(value, 1)} out of 5`,
+    amount: (value) => `${number(value, 1)} points`,
+    axis: (value) => number(value, 1),
+  },
+  "music.listens": {
+    more: "you play more music",
+    less: "you play less music",
+    most: "you play most music",
+    daily: " a day",
+    total: true,
+    format: counted("play", "plays"),
+    axis: (value) => number(value, 1),
+  },
+  "tasks.completed": {
+    more: "you finish more tasks",
+    less: "you finish fewer tasks",
+    most: "you finish most tasks",
+    daily: " a day",
+    total: true,
+    current: true,
+    format: counted("task", "tasks"),
+    axis: (value) => number(value, 1),
+  },
+  "calendar.events": {
+    more: "your calendar is fuller",
+    less: "your calendar is emptier",
+    most: "your calendar is fullest",
+    daily: " a day",
+    total: true,
+    current: true,
+    format: counted("event", "events"),
+    axis: (value) => number(value, 1),
+  },
+};
+export function metric(series: Pick<Series, "id" | "label" | "unit">): Metric {
+  const known = METRICS[series.id];
+  if (known) return known;
+  if (series.id.startsWith("money.spending."))
+    return {
+      more: "you spend more",
+      less: "you spend less",
+      most: "you spend most",
+      daily: " a day",
+      total: true,
+      format: money(series.unit),
+      axis: (value) =>
+        value.toLocaleString(undefined, {
+          style: "currency",
+          currency: series.unit,
+          maximumFractionDigits: 0,
+        }),
+    };
+  const name = series.label.toLowerCase();
+  return {
+    more: `${name} is higher`,
+    less: `${name} is lower`,
+    most: `${name} is highest`,
+    daily: "",
+    total: false,
+    format: (value) => `${number(value, 1)} ${series.unit}`,
+    axis: (value) => number(value, 1),
+  };
+}

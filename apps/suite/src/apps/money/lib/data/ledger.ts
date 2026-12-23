@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import {
   addAmounts,
@@ -9,9 +10,11 @@ import {
   MoneyDocument,
   createTransfer as modelTransfer,
   monthKey,
+  parseMoney as parseMoneyDocument,
   putTransaction,
   type Range,
   runningBalance,
+  serialiseMoney,
   type Transaction,
   V,
   validateTransaction,
@@ -71,6 +74,34 @@ export interface LedgerFilters {
   query?: string | undefined;
   sign?: "in" | "out" | undefined;
 }
+/** Whether a row passes the filters; a category includes the ones under it. */
+export function matchesFilters(
+  row: Transaction,
+  filters: LedgerFilters,
+  categories: readonly Category[] = [],
+) {
+  if (filters.category) {
+    let current = resolveCategory(row.category, categories);
+    if (filters.category === "uncategorised") {
+      if (current || row.debitAccount || row.creditAccount) return false;
+    } else {
+      const seen = new Set<string>();
+      while (current && current !== filters.category && !seen.has(current)) {
+        seen.add(current);
+        const id: string = current;
+        current = categories.find((category) => category.id === id)?.parent;
+      }
+      if (current !== filters.category) return false;
+    }
+  }
+  return (
+    (!filters.query ||
+      `${row.payee ?? ""} ${row.description}`
+        .toLowerCase()
+        .includes(filters.query.toLowerCase())) &&
+    (!filters.sign || (filters.sign === "out") === row.amount.startsWith("-"))
+  );
+}
 export function ledgerRows(
   account: AccountSummary,
   transactions: readonly Transaction[],
@@ -91,19 +122,7 @@ export function ledgerRows(
     account.id,
     { amount: opening, currency: account.currency },
     range,
-  ).filter(
-    (row) =>
-      (!filters.category ||
-        (filters.category === "uncategorised"
-          ? !resolveCategory(row.category, categories)
-          : resolveCategory(row.category, categories) === filters.category)) &&
-      (!filters.query ||
-        `${row.payee ?? ""} ${row.description}`
-          .toLowerCase()
-          .includes(filters.query.toLowerCase())) &&
-      (!filters.sign ||
-        (filters.sign === "out" ? row.amount.startsWith("-") : !row.amount.startsWith("-"))),
-  );
+  ).filter((row) => matchesFilters(row, filters, categories));
 }
 export async function loadLedger(
   client: MoneyClient,
@@ -227,12 +246,16 @@ function sameTransaction(left: Transaction, right: Transaction) {
     ] as const
   ).every((key) => left[key] === right[key]);
 }
-/** Reuse the model's RDF deletion, pinned to the document version whose transaction we checked. */
+/**
+ * Reuse the model's RDF deletion, pinned to the document version whose transaction we checked.
+ * Returns what it removed; nothing when the transaction was already gone.
+ */
 async function deleteAtVersion(
   client: MoneyClient,
   row: Transaction,
   loaded: Awaited<ReturnType<MoneyStore["read"]>>,
-) {
+): Promise<MoneyDocument | undefined> {
+  let removed: MoneyDocument | undefined;
   await reconcileMutation(
     loaded,
     (value) => !value.document.transactions().some((current) => current.id === row.id),
@@ -251,10 +274,11 @@ async function deleteAtVersion(
             : init,
         ),
       );
-      await store.deleteTransaction(transactionKey(row.id), row.postingTime);
+      removed = await store.deleteTransaction(transactionKey(row.id), row.postingTime);
     },
     () => storeOf(client).read(loaded.url),
   );
+  return removed;
 }
 const TRANSFERS_IN_SELECTION =
   "Transfer legs must be changed together. Exclude transfers from your selection.";
@@ -321,7 +345,16 @@ export async function bulkCategorise(
   }
   return saved;
 }
-export async function deleteTransaction(client: MoneyClient, row: Transaction) {
+/** A deleted transaction as it was stored, with everything other apps had added to it. */
+export interface DeletedTransaction {
+  readonly row: Transaction;
+  readonly turtle: string;
+}
+/** Deletes a transaction, and returns what `restoreTransaction` needs to bring it back. */
+export async function deleteTransaction(
+  client: MoneyClient,
+  row: Transaction,
+): Promise<DeletedTransaction | undefined> {
   const loaded = await storeOf(client).read(row.id.slice(0, row.id.indexOf("#")));
   const current = loaded.document.transactions().find((value) => value.id === row.id);
   // An unreadable derivedFrom is left out of the listed record: check every stored value, so
@@ -329,7 +362,52 @@ export async function deleteTransaction(client: MoneyClient, row: Transaction) {
   if (current)
     for (const derivedFrom of loaded.document.linkIris(current.id, "derivedFrom"))
       await assertImportDeletionAllowed(client, derivedFrom);
-  return deleteAtVersion(client, row, loaded);
+  const removed = await deleteAtVersion(client, row, loaded);
+  return current && removed ? { row: current, turtle: await serialiseMoney(removed) } : undefined;
+}
+/** Shown when a deleted transaction's ID now belongs to something else. */
+export const TRANSACTION_REPLACED =
+  "Something else has been saved in this transaction's place, so it can't be brought back.";
+/** Puts a deleted transaction back exactly as it was stored, under the same ID. */
+export async function restoreTransaction(
+  client: MoneyClient,
+  { row, turtle }: DeletedTransaction,
+): Promise<void> {
+  const store = storeOf(client);
+  const url = row.id.slice(0, row.id.indexOf("#"));
+  // Parsing gives its blank nodes labels of their own, so they can't meet others in the month.
+  const { dataset } = await parseMoneyDocument(turtle, url);
+  const stored = [...dataset];
+  const isBack = (document: MoneyDocument) =>
+    document.listTransactions().items.some((value) => sameTransaction(value, row)) &&
+    stored.every(
+      (quad) =>
+        quad.subject.termType === "BlankNode" ||
+        quad.object.termType === "BlankNode" ||
+        document.dataset.has(quad),
+    );
+  const loaded = await store.read(url);
+  await reconcileMutation(
+    loaded,
+    (value) => isBack(value.document),
+    async () => {
+      const { document } = loaded;
+      // A move keeps the key, so look in every month. An older layout can leave the ID in use as
+      // another record's amount, which is no reuse of it.
+      if (
+        [...document.node(row.id).types].some((type) => type !== V.amountClass) ||
+        (await allTransactions(client)).some(
+          (value) => transactionKey(value.id) === transactionKey(row.id),
+        )
+      )
+        throw new Error(TRANSACTION_REPLACED);
+      for (const quad of stored) document.dataset.add(quad);
+      // Never save a mixture of this record and statements made about its ID since.
+      if (!isBack(document)) throw new Error(TRANSACTION_REPLACED);
+      await store.write(url, document, loaded.condition);
+    },
+    () => store.read(url),
+  );
 }
 /** The fragment remains stable when a transaction is explicitly moved to another month. */
 export function transactionKey(id: string) {

@@ -9,107 +9,62 @@
   "fields": {
     "https://w3id.org/jeswr/sectors/scheduling#Task": {
       "https://w3id.org/jeswr/sectors/scheduling#summary": "summary",
-      "https://w3id.org/jeswr/sectors/scheduling#description": {
-        "name": "description",
-        "severity": "info"
-      },
-      "https://w3id.org/jeswr/sectors/scheduling#startTime": {
-        "name": "startTime",
-        "severity": "info"
-      },
-      "https://w3id.org/jeswr/sectors/scheduling#dueTime": {
-        "name": "dueTime",
-        "severity": "info"
-      },
-      "https://w3id.org/jeswr/sectors/scheduling#completed": {
-        "name": "completed",
-        "severity": "info"
-      },
-      "https://w3id.org/jeswr/sectors/scheduling#completedAt": {
-        "name": "completedAt",
-        "severity": "info"
-      },
-      "https://w3id.org/jeswr/sectors/scheduling#organizer": {
-        "name": "organizer",
-        "severity": "info"
-      },
-      "https://w3id.org/jeswr/sectors/scheduling#inCalendar": {
-        "name": "inCalendar",
-        "severity": "info"
-      },
-      "https://w3id.org/jeswr/sectors/scheduling#recurrence": {
-        "name": "recurrence",
-        "severity": "info"
-      }
+      "https://w3id.org/jeswr/sectors/scheduling#description": "description",
+      "https://w3id.org/jeswr/sectors/scheduling#startTime": "startTime",
+      "https://w3id.org/jeswr/sectors/scheduling#dueTime": "dueTime",
+      "https://w3id.org/jeswr/sectors/scheduling#completed": "completed",
+      "https://w3id.org/jeswr/sectors/scheduling#completedAt": "completedAt",
+      "https://w3id.org/jeswr/sectors/scheduling#organizer": "organizer",
+      "https://w3id.org/jeswr/sectors/scheduling#inCalendar": "inCalendar",
+      "https://w3id.org/jeswr/sectors/scheduling#recurrence": "recurrence"
     },
     "https://w3id.org/jeswr/sectors/scheduling#RecurrenceRule": {
       "https://w3id.org/jeswr/sectors/scheduling#frequency": "frequency",
-      "https://w3id.org/jeswr/sectors/scheduling#interval": {
-        "name": "interval",
-        "severity": "info"
-      },
-      "https://w3id.org/jeswr/sectors/scheduling#count": {
-        "name": "count",
-        "severity": "info"
-      },
-      "https://w3id.org/jeswr/sectors/scheduling#until": {
-        "name": "until",
-        "severity": "info"
-      }
+      "https://w3id.org/jeswr/sectors/scheduling#interval": "interval",
+      "https://w3id.org/jeswr/sectors/scheduling#count": "count",
+      "https://w3id.org/jeswr/sectors/scheduling#until": "until"
     },
     "https://w3id.org/jeswr/sectors/scheduling#Calendar": {
       "https://w3id.org/jeswr/sectors/scheduling#summary": "summary",
-      "https://w3id.org/jeswr/sectors/scheduling#description": {
-        "name": "description",
-        "severity": "info"
-      },
-      "https://w3id.org/jeswr/sectors/scheduling#organizer": {
-        "name": "organizer",
-        "severity": "info"
-      }
+      "https://w3id.org/jeswr/sectors/scheduling#description": "description",
+      "https://w3id.org/jeswr/sectors/scheduling#organizer": "organizer"
     },
     "https://jeswr.org/ns/sectors/scheduling#Calendar": {
       "http://purl.org/dc/terms/title": "title",
       "https://schema.org/color": {
         "name": "color",
-        "severity": "info",
         "also": ["http://schema.org/color"]
       }
     },
     "https://jeswr.org/ns/sectors/scheduling#CalendarEvent": {
       "https://schema.org/name": {
         "name": "name",
-        "severity": "info",
         "also": ["http://schema.org/name"]
       },
       "https://schema.org/location": {
         "name": "location",
-        "severity": "info",
         "also": ["http://schema.org/location"]
       },
       "https://schema.org/description": {
         "name": "description",
-        "severity": "info",
         "also": ["http://schema.org/description"]
       },
       "https://schema.org/identifier": {
         "name": "uid",
-        "severity": "info",
         "also": ["http://schema.org/identifier"]
       },
       "https://jeswr.org/ns/sectors/scheduling#timeZone": {
         "name": "timeZone",
-        "severity": "info",
         "also": ["https://w3id.org/jeswr/sectors/scheduling#timeZone"]
       }
     }
   },
   "release": {
     "ontology": "https://jeswr.org/ns/profiles/calendar",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "sha256": {
-      "ontology.ttl": "1454501ae8b5da4786cbab2a2b282ec5ee210f94273a5d643707c4f092cc0f36",
-      "ontology.shacl.ttl": "61624ec3753688507bf103bd7c376467ccca84b8a192ab36969112a4d751875e"
+      "ontology.ttl": "bb459811e4b7b6ea53a6fdf7e862eb87ff8f1a53de39bb44b115c1f43dd75952",
+      "ontology.shacl.ttl": "cd9ef183844411201481284ac1852219bba5811a44623b8d81cd7a40c5e98f50"
     }
   }
 }

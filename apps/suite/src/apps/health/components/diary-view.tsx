@@ -1,22 +1,26 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
+import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import {
-  Badge,
-  Button,
-  EmptyState,
-  ErrorState,
-  FilterChips,
-  LoadingSkeleton,
-} from "@jeswr/suite-ui";
-import { Activity, Utensils } from "lucide-react";
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Plus,
+  RotateCw,
+  Thermometer,
+  Utensils,
+} from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { type DiaryDraft, type DiaryEntry, diaryLabel } from "../lib/data/diary";
-import { diaryDay, diaryWeek } from "../lib/diary-time";
+import { commonMeals, repeatMeal } from "../lib/data/diary-insights";
+import { diaryDay, diaryWeek, shift } from "../lib/diary-time";
+import { capital, dayLabel, durationText, shortDay, spanLabel, timeLabel } from "../lib/format";
 import { useDiary } from "../state/diary-context";
 import { useDiaryMode } from "../state/diary-mode-context";
 import { useHealth } from "../state/health-context";
@@ -24,6 +28,100 @@ import { DiaryModeSettings } from "./diary-mode-settings";
 import { DiaryReadNote } from "./diary-read-note";
 import { DiarySheet } from "./diary-sheet";
 
+type Meal = Extract<DiaryEntry, { kind: "meal" }>;
+const NO_ENTRIES: readonly DiaryEntry[] = [];
+const COMMON_DAYS = 28;
+
+/** Meals eaten often, each a tap away from being logged again now. */
+function CommonMeals({ onRepeat }: { onRepeat(meal: Meal): void }) {
+  const { clock } = useHealth();
+  const day = diaryDay(clock);
+  const range = useMemo(() => {
+    const today = new Date(`${day}T12:00:00`);
+    return { start: shift(today, 1 - COMMON_DAYS), end: shift(today, 1) };
+  }, [day]);
+  const { state } = useDiary(range);
+  const entries = state.status === "ready" ? state.data : NO_ENTRIES;
+  const meals = useMemo(() => commonMeals(entries), [entries]);
+  if (!meals.length) return null;
+  return (
+    <section className="hlt-again" aria-labelledby="hlt-again">
+      <h2 id="hlt-again">Log again</h2>
+      <div>
+        {meals.map((meal) => (
+          <Button
+            key={meal.url}
+            size="sm"
+            variant="outline"
+            aria-label={`Log ${diaryLabel(meal)} again now`}
+            onClick={() => onRepeat(meal)}
+          >
+            <RotateCw size={14} aria-hidden="true" />
+            <span>{diaryLabel(meal)}</span>
+          </Button>
+        ))}
+      </div>
+    </section>
+  );
+}
+function DiaryRow({
+  entry,
+  disabled,
+  onOpen,
+}: {
+  entry: DiaryEntry;
+  disabled: boolean;
+  onOpen(): void;
+}) {
+  const Icon = entry.kind === "meal" ? Utensils : Thermometer;
+  const label = diaryLabel(entry);
+  const details =
+    entry.kind === "meal"
+      ? [entry.tags.join(", ")]
+      : [
+          entry.severity === null ? "Severity not recorded" : `Severity ${entry.severity}/10`,
+          entry.durationMinutes === null ? "" : durationText(entry.durationMinutes * 60),
+        ];
+  return (
+    <article
+      className="hlt-diary-entry"
+      id={`diary-${encodeRef(entry.url)}`}
+      tabIndex={-1}
+      data-kind={entry.kind}
+    >
+      <time dateTime={entry.at.toISOString()}>{timeLabel(entry.at)}</time>
+      <span className="hlt-diary-icon">
+        <Icon size={16} aria-hidden="true" />
+        <span className="sr-only">{entry.kind === "meal" ? "Meal" : "Symptom"}</span>
+      </span>
+      <div>
+        {/* Named for the entry; the button inside says what pressing it does. */}
+        <h3 aria-label={capital(label)}>
+          {entry.readOnly ? (
+            capital(label)
+          ) : (
+            <button
+              type="button"
+              className="hlt-plain-button hlt-stretched"
+              disabled={disabled}
+              aria-label={`Edit ${label}`}
+              onClick={onOpen}
+            >
+              {capital(label)}
+            </button>
+          )}
+        </h3>
+        <p className="hlt-muted hlt-small">{details.filter(Boolean).join(" · ")}</p>
+        {entry.note && <p className="hlt-diary-note hlt-small">{entry.note}</p>}
+        {entry.readOnly && (
+          <p className="hlt-muted hlt-small">
+            Logged in the Coeliac app. Who can see it is set there, not checked here.
+          </p>
+        )}
+      </div>
+    </article>
+  );
+}
 export function DiaryView() {
   const { clock } = useHealth();
   const query = useSearchParams();
@@ -46,7 +144,8 @@ export function DiaryView() {
   const [failure, setFailure] = useState("");
   const range = diaryWeek(clock, queryDate, offset);
   const { start, end } = range;
-  const { state, busy, remove, failures, retry } = useDiary(range);
+  const last = new Date(end.getTime() - 1);
+  const { state, busy, save, remove, failures, retry } = useDiary(range);
   const entries = state.status === "ready" || state.status === "empty" ? state.data : [];
   const tags = [
     ...new Set(entries.flatMap((entry) => (entry.kind === "meal" ? entry.tags : []))),
@@ -80,20 +179,41 @@ export function DiaryView() {
     window.addEventListener("hashchange", focusAnchor);
     return () => window.removeEventListener("hashchange", focusAnchor);
   }, [state.status, queryDate, anchorEntries]);
+  const repeat = (meal: Meal) => {
+    setForm(null);
+    setFailure("");
+    void save(
+      repeatMeal(meal, new Date(Math.floor(Date.now() / 60000) * 60000)),
+      crypto.randomUUID(),
+    ).catch(() =>
+      setFailure(`Couldn't log ${diaryLabel(meal)}. Check your connection and try again.`),
+    );
+  };
+  const drop = (entry: DiaryEntry) => {
+    setForm(null);
+    setFailure("");
+    void remove(entry).catch(() =>
+      setFailure(
+        "Couldn't delete this entry. It may have changed elsewhere; review the refreshed diary and try again.",
+      ),
+    );
+  };
+  const options = [
+    { id: "meal", label: "Meals" },
+    { id: "symptom", label: "Symptoms" },
+    ...tags.map((tag) => ({ id: `tag:${tag}`, label: tag })),
+  ];
+  const latestWeek = diaryDay(last) >= diaryDay(clock);
+  // Someone with intolerance tracking on for this visit, or a problem to fix, sees it first.
+  const settingsFirst = mode.visitOnly || !!mode.error || mode.readError;
+  const editing = form?.entry;
   return (
-    <div className="hlt-page">
+    <div className="hlt-page hlt-narrow">
       <header className="hlt-page-header">
-        <div>
-          <p className="hlt-eyebrow">FOOD & SYMPTOMS</p>
-          <h1>Diary</h1>
-          {/* Only entries saved here are checked owner-only (F18); legacy entries say so below. */}
-          <p className="hlt-muted">
-            Your meals and symptoms, day by day. Entries you save here are checked to be private to
-            you.
-          </p>
-        </div>
+        <h1>Diary</h1>
         <div className="hlt-diary-actions">
           <Button disabled={modeUnavailable} onClick={() => setForm({ kind: "meal" })}>
+            <Plus size={16} aria-hidden="true" />
             Log meal
           </Button>
           <Button
@@ -101,31 +221,35 @@ export function DiaryView() {
             variant="outline"
             onClick={() => setForm({ kind: "symptom" })}
           >
+            <Plus size={16} aria-hidden="true" />
             Log symptom
           </Button>
-          <Link
-            href={mode.enabled ? "/health/diary/patterns?mode=coeliac" : "/health/diary/patterns"}
-          >
-            Patterns
-          </Link>
         </div>
       </header>
-      <DiaryModeSettings />
-      <section className="hlt-diary-actions" aria-label="Diary date range">
-        <Button variant="outline" onClick={() => setOffset(1)}>
-          Previous week
-        </Button>
-        <p role="status">
-          {diaryDay(start)} – {diaryDay(new Date(end.getTime() - 1))} · local time
-        </p>
-        <Button
-          variant="outline"
-          disabled={diaryDay(new Date(end.getTime() - 1)) >= diaryDay(clock)}
-          onClick={() => setOffset(-1)}
+      {settingsFirst && <DiaryModeSettings />}
+      <CommonMeals onRepeat={repeat} />
+      <div className="hlt-week">
+        <section className="hlt-week-nav" aria-label="Diary date range">
+          <Button variant="ghost" size="sm" aria-label="Previous week" onClick={() => setOffset(1)}>
+            <ChevronLeft size={20} aria-hidden="true" />
+          </Button>
+          <p role="status">{spanLabel(start, last, clock)}</p>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Next week"
+            disabled={latestWeek}
+            onClick={() => setOffset(-1)}
+          >
+            <ChevronRight size={20} aria-hidden="true" />
+          </Button>
+        </section>
+        <Link
+          href={mode.enabled ? "/health/diary/patterns?mode=coeliac" : "/health/diary/patterns"}
         >
-          Next week
-        </Button>
-      </section>
+          Patterns
+        </Link>
+      </div>
       {failure && <p role="alert">{failure}</p>}
       <DiaryReadNote count={failures.length} />
       {state.status === "loading" ? (
@@ -136,128 +260,85 @@ export function DiaryView() {
         </ErrorState>
       ) : (
         <>
-          <FilterChips
-            label="Filter diary entries"
-            options={[
-              { id: "meal", label: "Meals" },
-              { id: "symptom", label: "Symptoms" },
-              ...tags.map((tag) => ({ id: `tag:${tag}`, label: tag })),
-            ]}
-            value={filters}
-            onChange={setFilters}
-            resultCount={visible.length}
-          />
+          {(entries.length > 0 || filters.length > 0) && (
+            <fieldset className="hlt-filters" aria-label="Filter diary entries">
+              {options.map(({ id, label }) => {
+                const on = filters.includes(id);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() =>
+                      setFilters(on ? filters.filter((value) => value !== id) : [...filters, id])
+                    }
+                  >
+                    {on && <Check size={14} aria-hidden="true" />}
+                    {label}
+                  </button>
+                );
+              })}
+              {filters.length > 0 && (
+                <button type="button" className="hlt-filters-clear" onClick={() => setFilters([])}>
+                  Clear
+                </button>
+              )}
+            </fieldset>
+          )}
           {!visible.length ? (
-            <EmptyState
-              title={entries.length ? "No entries this week" : "Start your diary"}
-              body="Log meals and symptoms to keep a personal timeline. Try another week or clear your filters."
-              primaryAction={
-                <Button disabled={modeUnavailable} onClick={() => setForm({ kind: "meal" })}>
-                  Log meal
-                </Button>
-              }
-            />
+            filters.length ? (
+              <p className="hlt-muted">Nothing this week matches these filters.</p>
+            ) : (
+              <EmptyState
+                title="Nothing logged this week"
+                body="Note what you eat and how you feel, and patterns can start to show."
+                primaryAction={
+                  <Button disabled={modeUnavailable} onClick={() => setForm({ kind: "meal" })}>
+                    Log meal
+                  </Button>
+                }
+              />
+            )
           ) : (
-            days.map((day) => (
-              <section key={day} aria-label={`Diary for ${day}`}>
-                <h2>
-                  {new Date(`${day}T12:00:00`).toLocaleDateString("en-GB", {
-                    weekday: "long",
-                    day: "numeric",
-                    month: "long",
-                  })}
-                </h2>
-                <ol className="hlt-diary-timeline">
-                  {visible
-                    .filter((entry) => diaryDay(entry.at) === day)
-                    .map((entry) => {
-                      const Icon = entry.kind === "meal" ? Utensils : Activity;
-                      return (
+            days.map((day) => {
+              const date = new Date(`${day}T12:00:00`);
+              const near = dayLabel(date, clock);
+              return (
+                <section key={day} className="hlt-diary-day" aria-labelledby={`hlt-day-${day}`}>
+                  <h2 id={`hlt-day-${day}`}>
+                    {near}
+                    {near !== shortDay(date, clock) && (
+                      <span className="hlt-muted"> {shortDay(date, clock)}</span>
+                    )}
+                  </h2>
+                  <ol className="hlt-diary-timeline">
+                    {visible
+                      .filter((entry) => diaryDay(entry.at) === day)
+                      .map((entry) => (
                         <li key={entry.url}>
-                          <article
-                            className="hlt-diary-entry"
-                            id={`diary-${encodeRef(entry.url)}`}
-                            tabIndex={-1}
-                          >
-                            <div className="hlt-diary-entry-heading">
-                              <Icon size={18} aria-hidden="true" />
-                              <span className="hlt-muted">
-                                {entry.kind === "meal" ? "Meal" : "Symptom"}
-                              </span>
-                              <time dateTime={entry.at.toISOString()}>
-                                {entry.at.toLocaleTimeString("en-GB", {
-                                  hour: "2-digit",
-                                  minute: "2-digit",
-                                })}
-                              </time>
-                            </div>
-                            <h3>{diaryLabel(entry)}</h3>
-                            {entry.kind === "meal" ? (
-                              <>
-                                {entry.ingredients && <p>Ingredients: {entry.ingredients}</p>}
-                                <div className="hlt-diary-actions">
-                                  {entry.tags.map((tag) => (
-                                    <Badge key={tag}>{tag}</Badge>
-                                  ))}
-                                </div>
-                              </>
-                            ) : (
-                              <p>
-                                {entry.severity === null
-                                  ? "Severity not recorded"
-                                  : `Severity ${entry.severity}/10`}
-                                {entry.durationMinutes === null
-                                  ? ""
-                                  : ` · ${entry.durationMinutes} minutes`}
-                              </p>
-                            )}
-                            {entry.note && <p className="hlt-diary-note">{entry.note}</p>}
-                            {entry.readOnly ? (
-                              <p className="hlt-muted">
-                                Logged in the Coeliac app. Who can see it is set there, not checked
-                                here.
-                              </p>
-                            ) : (
-                              <div className="hlt-diary-actions">
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={modeUnavailable || busy.includes(entry.url)}
-                                  onClick={() => setForm({ kind: entry.kind, entry })}
-                                  aria-label={`Edit ${diaryLabel(entry)}`}
-                                >
-                                  Edit
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  disabled={busy.includes(entry.url)}
-                                  onClick={() => {
-                                    setFailure("");
-                                    void remove(entry).catch(() =>
-                                      setFailure(
-                                        "Couldn't delete this entry. It may have changed elsewhere; review the refreshed diary and try again.",
-                                      ),
-                                    );
-                                  }}
-                                  aria-label={`Delete ${diaryLabel(entry)}`}
-                                >
-                                  Delete
-                                </Button>
-                              </div>
-                            )}
-                          </article>
+                          <DiaryRow
+                            entry={entry}
+                            disabled={modeUnavailable || busy.includes(entry.url)}
+                            onOpen={() => setForm({ kind: entry.kind, entry })}
+                          />
                         </li>
-                      );
-                    })}
-                </ol>
-              </section>
-            ))
+                      ))}
+                  </ol>
+                </section>
+              );
+            })
           )}
         </>
       )}
+      {!settingsFirst && <DiaryModeSettings />}
       {form && !modeUnavailable && (
-        <DiarySheet key={mode.trigger} {...form} onClose={() => setForm(null)} />
+        <DiarySheet
+          key={mode.trigger}
+          {...form}
+          onClose={() => setForm(null)}
+          {...(editing ? { onDelete: () => drop(editing) } : {})}
+          {...(editing?.kind === "meal" ? { onRepeat: () => repeat(editing) } : {})}
+        />
       )}
     </div>
   );

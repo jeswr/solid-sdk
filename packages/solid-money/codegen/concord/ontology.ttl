@@ -1,8 +1,10 @@
 @prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix money: <https://jeswr.org/ns/profiles/money#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix vann: <http://purl.org/vocab/vann/> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
@@ -12,15 +14,18 @@
 #################################################################
 
 <https://jeswr.org/ns/profiles/money> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/profiles/money/0.1.0> ;
-    owl:versionInfo "0.1.0" ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/money/1.0.0> ;
+    owl:versionInfo "1.0.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/money/0.1.0> ;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/money/0.1.0> ;
     dcterms:title "Personal money"@en ;
-    dcterms:description "Accounts, balances, transactions and spending categories a person keeps in their Solid pod. The terms come from the Solid Finance vocabulary, pod-money, schema.org, SKOS and PROV. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data. The package that uses it also checks amounts and dates."@en ;
+    dcterms:description "Accounts, balances, transactions and spending categories a person keeps in their Solid pod. The terms come from the Solid Finance vocabulary, pod-money, schema.org, SKOS and PROV. This says which of them a file that follows this profile has, and in what form. The package that uses it also checks amounts and dates."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Personal money. Version 0.1.0. https://jeswr.org/ns/profiles/money" ;
+    dcterms:bibliographicCitation "Personal money. Version 1.0.0. https://jeswr.org/ns/profiles/money" ;
     dcterms:issued "2026-12-23"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
     dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:type <http://www.w3.org/ns/dx/prof/Profile> ;
     vann:preferredNamespacePrefix "money" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/money#"^^xsd:anyURI .
 
@@ -28,227 +33,323 @@
 ### Classes
 #################################################################
 
-<https://jeswr.org/ns/sectors/finance#Balance> a owl:Class ;
-    rdfs:label "Balance"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
+money:Balance-rules a owl:Class ;
+    rdfs:label "Balance in this profile"@en ;
+    rdfs:comment "Any Balance as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/finance#Balance> ,
+        [ a owl:Restriction ;
             owl:onProperty <https://jeswr.org/ns/pod-money#ofAccount> ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
             owl:onProperty <https://jeswr.org/ns/pod-money#ofAccount> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/money> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#Balance> .
+
+money:BudgetCategory-may a owl:Class ;
+    rdfs:label "BudgetCategory with optional details"@en ;
+    rdfs:comment "Any BudgetCategory described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/finance#BudgetCategory> ,
+        [ a owl:Restriction ;
+            owl:onProperty skos:broader ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty skos:broader ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/money> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#BudgetCategory> .
+
+money:BudgetCategory-rules a owl:Class ;
+    rdfs:label "BudgetCategory in this profile"@en ;
+    rdfs:comment "Any BudgetCategory as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/finance#BudgetCategory> ,
+        [ a owl:Restriction ;
+            owl:onProperty skos:prefLabel ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty skos:prefLabel ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/money> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#BudgetCategory> .
+
+money:CardPayment-may a owl:Class ;
+    rdfs:label "CardPayment with optional details"@en ;
+    rdfs:comment "Any CardPayment described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/finance#CardPayment> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#creditAccount> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#debitAccount> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#creditAccount> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#debitAccount> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/money> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#CardPayment> .
+
+money:CardPayment-rules a owl:Class ;
+    rdfs:label "CardPayment in this profile"@en ;
+    rdfs:comment "Any CardPayment as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/finance#CardPayment> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#account> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#account> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/money> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#CardPayment> .
+
+money:FinancialAccount-rules a owl:Class ;
+    rdfs:label "FinancialAccount in this profile"@en ;
+    rdfs:comment "Any FinancialAccount as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/finance#FinancialAccount> ,
+        [ a owl:Restriction ;
+            owl:onProperty skos:prefLabel ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty skos:prefLabel ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/money> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#FinancialAccount> .
+
+money:MonetaryAmount-rules a owl:Class ;
+    rdfs:label "MonetaryAmount in this profile"@en ;
+    rdfs:comment "Any MonetaryAmount as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/finance#MonetaryAmount> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:currency ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:currency ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/money> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#MonetaryAmount> .
+
+money:Payment-may a owl:Class ;
+    rdfs:label "Payment with optional details"@en ;
+    rdfs:comment "Any Payment described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/finance#Payment> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#creditAccount> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#debitAccount> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#creditAccount> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#debitAccount> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/money> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#Payment> .
+
+money:Payment-rules a owl:Class ;
+    rdfs:label "Payment in this profile"@en ;
+    rdfs:comment "Any Payment as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/finance#Payment> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#account> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#account> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/money> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#Payment> .
+
+money:Transaction-may a owl:Class ;
+    rdfs:label "Transaction with optional details"@en ;
+    rdfs:comment "Any Transaction described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/finance#Transaction> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#creditAccount> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#debitAccount> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#creditAccount> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#debitAccount> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/money> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#Transaction> .
+
+money:Transaction-rules a owl:Class ;
+    rdfs:label "Transaction in this profile"@en ;
+    rdfs:comment "Any Transaction as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/finance#Transaction> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#account> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#account> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/money> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#Transaction> .
+
+money:Transfer-may a owl:Class ;
+    rdfs:label "Transfer with optional details"@en ;
+    rdfs:comment "Any Transfer described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/finance#Transfer> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#creditAccount> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#debitAccount> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#creditAccount> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#debitAccount> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/money> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#Transfer> .
+
+money:Transfer-rules a owl:Class ;
+    rdfs:label "Transfer in this profile"@en ;
+    rdfs:comment "Any Transfer as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/finance#Transfer> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#account> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#account> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/money> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#Transfer> .
+
+<https://jeswr.org/ns/sectors/finance#Balance> a owl:Class ;
+    rdfs:label "Balance"@en .
 
 <https://jeswr.org/ns/sectors/finance#BudgetCategory> a owl:Class ;
-    rdfs:label "Budget category"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
-            owl:onProperty skos:prefLabel ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty skos:broader ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty skos:prefLabel ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty skos:broader ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:label "Budget category"@en .
 
 <https://jeswr.org/ns/sectors/finance#CardPayment> a owl:Class ;
-    rdfs:label "Card payment"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
-            owl:onProperty schema:description ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty prov:wasDerivedFrom ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/pod-money#account> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#creditAccount> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#debitAccount> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/pod-money#account> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty prov:wasDerivedFrom ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#creditAccount> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#debitAccount> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:description ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:label "Card payment"@en .
 
 <https://jeswr.org/ns/sectors/finance#FinancialAccount> a owl:Class ;
-    rdfs:label "Financial account"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
-            owl:onProperty skos:prefLabel ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty skos:prefLabel ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:label "Financial account"@en .
 
 <https://jeswr.org/ns/sectors/finance#MonetaryAmount> a owl:Class ;
-    rdfs:label "Monetary amount"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
-            owl:onProperty schema:currency ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:currency ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:label "Monetary amount"@en .
 
 <https://jeswr.org/ns/sectors/finance#Payment> a owl:Class ;
-    rdfs:label "Payment"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
-            owl:onProperty schema:description ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty prov:wasDerivedFrom ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/pod-money#account> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#creditAccount> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#debitAccount> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/pod-money#account> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty prov:wasDerivedFrom ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#creditAccount> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#debitAccount> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:description ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:label "Payment"@en .
 
 <https://jeswr.org/ns/sectors/finance#Transaction> a owl:Class ;
-    rdfs:label "Transaction"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
-            owl:onProperty schema:description ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty prov:wasDerivedFrom ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/pod-money#account> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#creditAccount> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#debitAccount> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/pod-money#account> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty prov:wasDerivedFrom ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#creditAccount> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#debitAccount> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:description ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:label "Transaction"@en .
 
 <https://jeswr.org/ns/sectors/finance#Transfer> a owl:Class ;
-    rdfs:label "Transfer"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
-            owl:onProperty schema:description ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty prov:wasDerivedFrom ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/pod-money#account> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#creditAccount> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#debitAccount> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/pod-money#account> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty prov:wasDerivedFrom ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#creditAccount> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#debitAccount> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:description ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:label "Transfer"@en .
 
 #################################################################
 ### Object properties
@@ -311,8 +412,14 @@ dcterms:modified a owl:AnnotationProperty .
 
 dcterms:title a owl:AnnotationProperty .
 
+dcterms:type a owl:AnnotationProperty .
+
 vann:preferredNamespacePrefix a owl:AnnotationProperty .
 
 vann:preferredNamespaceUri a owl:AnnotationProperty .
 
 skos:definition a owl:AnnotationProperty .
+
+sh:severity a owl:AnnotationProperty .
+
+sh:targetClass a owl:AnnotationProperty .

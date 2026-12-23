@@ -10,7 +10,7 @@ import {
 } from "@jeswr/solid-vc";
 import type { WalletItemData, WalletRepository } from "@jeswr/solid-wallet";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
-import { storyDates } from "@/lib/demo-pod/story/facts";
+import { BOOKINGS, storyDates } from "@/lib/demo-pod/story/facts";
 import type { PodSession } from "@/lib/session/pod-session";
 import { openWallet } from "../lib/data/client";
 
@@ -35,51 +35,121 @@ async function seed(session: PodSession, now: Date) {
   if (found.status !== 404) throw new Error("Couldn't check the Wallet sample data");
   await repository.initialise();
   const date = (days: number) => new Date(now.getTime() + days * 86_400_000);
-  const common = {
-    created: now,
-    modified: now,
-    holderName: "Alice Wilder",
-    notes: "Fictional sample document. Not valid for identification.",
-    tags: ["sample"],
-  };
+  // The day of the flight, when the insurance also runs out: Mail, Tasks and Trips agree.
+  const flight = new Date(`${storyDates(now.getTime()).lisbon.start}T00:00:00Z`);
+  const common = { created: now, modified: now, holderName: "Alice Wilder", tags: [] };
   const credential = await sampleCredential(session, storage, repository, now, date);
-  const samples = [
+  const samples: { file: string; data: WalletItemData }[] = [
     {
-      ...common,
-      name: "Alice's passport",
-      kind: "passport" as const,
-      identifier: "DEMO-P000042",
-      issuerName: "Republic of Meadowland",
-      validFrom: date(-730),
-      expires: date(600),
-      favourite: true,
+      file: "demo-passport.ttl",
+      data: {
+        ...common,
+        name: "Alice's passport",
+        kind: "passport",
+        identifier: "DEMO-P000042",
+        issuerName: "Republic of Meadowland",
+        // Ask's sample documents mention the same day.
+        validFrom: new Date("2018-09-18T00:00:00Z"),
+        expires: new Date("2028-09-18T00:00:00Z"),
+        favourite: true,
+      },
     },
     {
-      ...common,
-      name: "Travel insurance",
-      kind: "insurance" as const,
-      identifier: "DEMO-INS-731",
-      issuerName: "Fern & Finch Assurance",
-      // It runs out as the trip to Lisbon starts, which Mail and Tasks both mention.
-      expires: new Date(`${storyDates(now.getTime()).lisbon.start}T00:00:00Z`),
+      file: "demo-membership.ttl",
+      data: {
+        ...common,
+        name: "Willow gym",
+        kind: "membership",
+        identifier: "DEMO-GYM-108",
+        issuerName: "Willow Leisure Club",
+        notes: "The side door takes the barcode after 20:00.",
+        favourite: true,
+      },
     },
     {
-      ...common,
-      name: "Willow gym membership",
-      kind: "membership" as const,
-      identifier: "DEMO-GYM-108",
-      issuerName: "Willow Leisure Club",
+      file: "demo-insurance.ttl",
+      data: {
+        ...common,
+        name: "Travel insurance",
+        kind: "insurance",
+        identifier: "DEMO-INS-731",
+        issuerName: "Fern & Finch Assurance",
+        expires: flight,
+        notes: "Email cover@insurance.example.org to make a claim.",
+      },
     },
     {
-      ...common,
-      name: "Woodland first aid credential",
-      kind: "verifiable-credential" as const,
-      issuerName: "Demo Woodland Academy",
-      credential,
-      expires: date(365),
+      file: "demo-driving-licence.ttl",
+      data: {
+        ...common,
+        name: "Driving licence",
+        kind: "driving-licence",
+        identifier: "DEMO WILDE 905 146",
+        issuerName: "Meadowland Roads Office",
+        validFrom: new Date("2023-05-04T00:00:00Z"),
+        expires: new Date("2033-05-03T00:00:00Z"),
+      },
+    },
+    {
+      file: "demo-flight.ttl",
+      data: {
+        ...common,
+        name: "Flight to Lisbon",
+        kind: "ticket",
+        identifier: BOOKINGS.flight,
+        issuerName: "Example Air",
+        expires: flight,
+        notes: "EX204 from London Heathrow. The times are in Trips.",
+      },
+    },
+    {
+      file: "demo-health.ttl",
+      data: {
+        ...common,
+        name: "Health card",
+        kind: "other",
+        tags: ["health card"],
+        identifier: "DEMO 555 010 2276",
+        issuerName: "Meadowland Health Service",
+        expires: date(1290),
+      },
+    },
+    {
+      file: "demo-library.ttl",
+      data: {
+        ...common,
+        name: "Merewick library",
+        kind: "membership",
+        tags: ["library card"],
+        identifier: "2901 5550 0173 64",
+        issuerName: "Merewick library",
+        notes: "Six books at a time.",
+      },
+    },
+    {
+      file: "demo-loyalty.ttl",
+      data: {
+        ...common,
+        name: "Green Lane Market",
+        kind: "membership",
+        tags: ["loyalty card"],
+        identifier: "6330 0555 0192 8841",
+        issuerName: "Green Lane Market",
+      },
+    },
+    {
+      file: "demo-verifiable-credential.ttl",
+      data: {
+        ...common,
+        name: "Woodland first aid",
+        kind: "verifiable-credential",
+        issuerName: "Demo Woodland Academy",
+        credential,
+        expires: date(365),
+      },
     },
   ];
-  for (const data of samples) await seedRecord(storage, repository, `demo-${data.kind}.ttl`, data);
+  for (const { file, data } of samples) await seedRecord(storage, repository, file, data);
   await storage.create(repository.credentials, "seeded", {
     name: "demo-seeded.txt",
     contentType: "text/plain",

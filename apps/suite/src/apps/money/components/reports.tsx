@@ -1,49 +1,38 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, EmptyState, ErrorState } from "@jeswr/suite-ui";
-import { ArrowDownRight, ArrowUpRight, BarChart3, Minus } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, BarChart3, ChevronDown, Minus } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { useState } from "react";
+import { type MonthTotals, monthlyTotals } from "../lib/data/figures";
 import {
   buildReport,
+  type CategoryBar,
   type MoneyReport,
-  type MonthBar,
   REPORT_PRESETS,
   type ReportChange,
   type ReportPreset,
   reportCurrencies,
+  reportRows,
 } from "../lib/data/reports";
-import { minorUnits } from "../lib/reports";
 import { useMoney } from "../state/money-context";
-import { Amount } from "./money-forms";
-import { focusMoneyHeading, IncompleteNotice } from "./money-states";
-
-const monthLabel = (month: string, style: "short" | "long" = "short") =>
-  new Intl.DateTimeFormat("en-GB", { month: style, year: "numeric", timeZone: "UTC" }).format(
-    new Date(`${month}-01T12:00:00Z`),
-  );
-const dateLabel = (date: string) =>
-  new Intl.DateTimeFormat("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(`${date}T12:00:00Z`));
+import { CategoryIcon, categoryLook } from "./category-look";
+import { MonthBars } from "./charts";
+import { dateText } from "./format";
+import { Amount, amountText } from "./money-forms";
+import { focusMoneyHeading, IncompleteNotice, SkippedNotice } from "./money-states";
+import { WorthPanel } from "./overview";
 
 /** Whole percent, but never "0%" for a share that isn't zero. */
 function shareLabel(share: number) {
   const value = Math.round(share * 100);
   return value === 0 && share > 0 ? "<1%" : `${value}%`;
 }
-function partial(row: MonthBar) {
-  return row.days === undefined ? "" : ` (${row.days} ${row.days === 1 ? "day" : "days"})`;
-}
-
 export function ReportsScreen() {
   const money = useMoney();
   const [preset, setPreset] = useState<ReportPreset>("month");
-  const [rollUp, setRollUp] = useState(true);
   const currencies = reportCurrencies(money.accounts, money.transactions);
   const [chosen, setChosen] = useState<string>();
   const currency = chosen && currencies.includes(chosen) ? chosen : currencies[0];
@@ -67,10 +56,18 @@ export function ReportsScreen() {
       </>
     );
   let report: MoneyReport | undefined;
+  let detail: MoneyReport | undefined;
+  let months: MonthTotals[] = [];
   try {
-    report = buildReport(money.transactions, money.categories, currency, preset, money.today, {
-      rollUp,
-    });
+    const build = (rollUp: boolean) =>
+      buildReport(money.transactions, money.categories, currency, preset, money.today, { rollUp });
+    report = build(true);
+    detail = build(false);
+    months = monthlyTotals(
+      reportRows(money.transactions, money.categories, currency),
+      currency,
+      money.today,
+    );
   } catch {
     // Totals beyond safe integers or other data the exact library rejects.
     report = undefined;
@@ -106,7 +103,7 @@ export function ReportsScreen() {
           </label>
         )}
       </div>
-      {!report ? (
+      {!report || !detail ? (
         <section className="mon-panel">
           <h2>Couldn't calculate this report</h2>
           <ErrorState error="unknown">
@@ -122,7 +119,7 @@ export function ReportsScreen() {
           </ErrorState>
         </section>
       ) : (
-        <ReportBody report={report} versus={versus} rollUp={rollUp} onRollUp={setRollUp} />
+        <ReportBody report={report} detail={detail} months={months} versus={versus} />
       )}
     </>
   );
@@ -130,38 +127,37 @@ export function ReportsScreen() {
 
 function ReportBody({
   report,
+  detail,
+  months,
   versus,
-  rollUp,
-  onRollUp,
 }: {
   report: MoneyReport;
+  /** The same period with every category on its own line. */
+  detail: MoneyReport;
+  months: readonly MonthTotals[];
   versus: string;
-  rollUp: boolean;
-  onRollUp: (value: boolean) => void;
 }) {
-  const { currency } = report;
+  const { currency, current } = report;
   return (
     <>
       <p className="mon-hint mon-report-period">
-        {dateLabel(report.current.start)} to {dateLabel(report.current.end)}, compared with {versus}{" "}
-        ({dateLabel(report.previous.start)} to {dateLabel(report.previous.end)}). Transfers between
-        your accounts are left out, and refunds count as money in for now.
+        {dateText(current.start)} to {dateText(current.end)}, compared with {versus}. Transfers
+        between your accounts are left out, and refunds count as money in.
       </p>
-      {report.skipped > 0 && (
-        <p className="mon-hint" role="status">
-          {report.skipped} {report.skipped === 1 ? "transaction" : "transactions"} in this period{" "}
-          {report.skipped === 1 ? "has an amount that" : "have amounts that"} can't be counted
-          exactly in {currency}, so {report.skipped === 1 ? "it isn't" : "they aren't"} included.
-        </p>
-      )}
+      <SkippedNotice count={report.skipped} currency={currency} period="in this period" />
       <div className="mon-worth-grid mon-report-totals">
         <Total title="Money in" value={report.income} currency={currency} />
         <Total title="Spending" value={report.expense} currency={currency} />
-        <Total title="Net" value={report.net} currency={currency} signed />
+        <Total title="Left over" value={report.net} currency={currency} signed />
       </div>
+      <MonthBars
+        months={months}
+        currency={currency}
+        marked={(month) => month >= current.start.slice(0, 7) && month <= current.end.slice(0, 7)}
+      />
       <div className="mon-columns">
-        <Categories report={report} rollUp={rollUp} onRollUp={onRollUp} />
-        <Months report={report} />
+        <Categories report={report} detail={detail} />
+        <WorthPanel currency={currency} />
       </div>
     </>
   );
@@ -170,11 +166,7 @@ function ReportBody({
 function Heading() {
   return (
     <header className="mon-heading">
-      <div>
-        <p className="mon-eyebrow">Where your money goes</p>
-        <h1>Reports</h1>
-        <p className="mon-subtitle">Worked out in your browser from the data in your pod.</p>
-      </div>
+      <h1>Reports</h1>
     </header>
   );
 }
@@ -199,10 +191,10 @@ function Total({
   const size = value.percent === null ? null : Math.abs(value.percent);
   return (
     <section className="mon-worth" aria-label={title}>
-      <p className="mon-eyebrow">{title}</p>
-      <h2>
+      <h2>{title}</h2>
+      <p className="mon-big">
         <Amount amount={value.amount} currency={currency} signed={signed} />
-      </h2>
+      </p>
       <p className="mon-report-change">
         <Icon size={16} aria-hidden="true" />
         {direction === "same" ? (
@@ -210,233 +202,95 @@ function Total({
         ) : size === null ? (
           "No previous figure"
         ) : (
-          <>
-            {direction === "up" ? "Up" : "Down"} {size === 0 ? "<1" : size}% (
-            <Amount amount={value.change} currency={currency} signed />)
-          </>
+          <span>
+            {direction === "up" ? "Up" : "Down"} {size === 0 ? "<1" : size}%, by{" "}
+            {amountText(value.change.replace("-", ""), currency)}
+          </span>
         )}
       </p>
-      <p className="mon-report-was">
-        Previous period: <Amount amount={value.previous} currency={currency} signed={signed} />
-      </p>
+      <p className="mon-report-was">Was {amountText(value.previous, currency)}</p>
     </section>
   );
 }
 
-function Categories({
-  report,
-  rollUp,
-  onRollUp,
-}: {
-  report: MoneyReport;
-  rollUp: boolean;
-  onRollUp: (value: boolean) => void;
-}) {
-  const [table, setTable] = useState(false);
+/** Spending by top-level category; one with categories under it opens to show them. */
+function Categories({ report, detail }: { report: MoneyReport; detail: MoneyReport }) {
+  const { categories } = useMoney();
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const largest = Math.max(1, ...report.categories.map((row) => row.minor));
+  const { start, end } = report.current;
+  const topOf = (id: string | null) => {
+    const seen = new Set<string>();
+    let current = categories.find((row) => row.id === id);
+    while (current?.parent && !seen.has(current.id)) {
+      seen.add(current.id);
+      const parent = categories.find((row) => row.id === current?.parent);
+      if (!parent) break;
+      current = parent;
+    }
+    return current?.id;
+  };
+  const link = (id: string | null) =>
+    `/money/transactions?period=custom&from=${start}&to=${end}&category=${encodeURIComponent(id ?? "uncategorised")}`;
+  const line = (row: CategoryBar, label = row.label) => (
+    <div className="mon-spend-line">
+      <Link href={link(row.id)}>{label}</Link>
+      <span className="mon-report-share">
+        <span className="mon-hint">{shareLabel(row.share)}</span>
+        <Amount amount={row.amount} currency={report.currency} />
+      </span>
+    </div>
+  );
   return (
     <section className="mon-panel" aria-labelledby="mon-report-categories">
-      <div className="mon-panel-heading">
-        <h2 id="mon-report-categories">Spending by category</h2>
-        <Button variant="ghost" size="sm" onClick={() => setTable(!table)}>
-          {table ? "Show as bars" : "Show as table"}
-        </Button>
-      </div>
-      <label className="mon-checkbox-label">
-        <input
-          type="checkbox"
-          checked={rollUp}
-          onChange={(event) => onRollUp(event.target.checked)}
-        />
-        Include subcategories in their parent
-      </label>
+      <h2 id="mon-report-categories">Spending by category</h2>
       {!report.categories.length ? (
         <p className="mon-soft-empty">No spending in this period.</p>
-      ) : table ? (
-        <table className="mon-simple-table">
-          <caption className="sr-only">Spending by category</caption>
-          <thead>
-            <tr>
-              <th>Category</th>
-              <th>Share</th>
-              <th>Spend</th>
-            </tr>
-          </thead>
-          <tbody>
-            {report.categories.map((row) => (
-              <tr key={row.id ?? "none"}>
-                <td>{row.label}</td>
-                <td>{shareLabel(row.share)}</td>
-                <td>
-                  <Amount amount={row.amount} currency={report.currency} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
       ) : (
         <ul className="mon-spend-list">
-          {report.categories.map((row) => (
-            <li key={row.id ?? "none"}>
-              <div>
-                <span>{row.label}</span>
-                <span className="mon-report-share">
-                  <span className="mon-hint">{shareLabel(row.share)}</span>
-                  <Amount amount={row.amount} currency={report.currency} />
-                </span>
-              </div>
-              <div className="mon-bar-track" aria-hidden="true">
-                <span style={{ width: `${(row.minor / largest) * 100}%` }} />
-              </div>
-            </li>
-          ))}
+          {report.categories.map((row) => {
+            const look = categoryLook(row.id, categories);
+            const parts = detail.categories.filter((part) => row.id && topOf(part.id) === row.id);
+            const split = parts.length > 1 || (parts[0] && parts[0].id !== row.id);
+            const shown = row.id !== null && open.has(row.id);
+            return (
+              <li key={row.id ?? "none"} style={look.style}>
+                <CategoryIcon look={look} />
+                <div>
+                  {line(row)}
+                  <div className="mon-bar-track" aria-hidden="true">
+                    <span style={{ width: `${(row.minor / largest) * 100}%` }} />
+                  </div>
+                  {split && row.id && (
+                    <button
+                      type="button"
+                      className="mon-split"
+                      aria-expanded={shown}
+                      aria-label={`${shown ? "Hide" : "Show"} what is in ${row.label}`}
+                      onClick={() => {
+                        const next = new Set(open);
+                        if (!next.delete(row.id as string)) next.add(row.id as string);
+                        setOpen(next);
+                      }}
+                    >
+                      {shown ? "Hide" : `${parts.length} categories`}
+                      <ChevronDown size={14} aria-hidden="true" />
+                    </button>
+                  )}
+                  {shown && (
+                    <ul className="mon-spend-parts">
+                      {parts.map((part) => (
+                        <li key={part.id}>
+                          {line(part, part.id === row.id ? `${row.label} itself` : part.label)}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </li>
+            );
+          })}
         </ul>
-      )}
-    </section>
-  );
-}
-
-/** Rounds the axis maximum up to 1, 2 or 5 times a power of ten. */
-function niceMax(minor: number) {
-  if (minor <= 0) return 100;
-  const power = 10 ** Math.floor(Math.log10(minor));
-  return ([1, 2, 5, 10].find((step) => step * power >= minor) ?? 10) * power;
-}
-
-function Months({ report }: { report: MoneyReport }) {
-  const [table, setTable] = useState(false);
-  // The latest pointer or focus event wins; leaving a bar falls back to the focused one.
-  const [active, setActive] = useState<string>();
-  const focusedMonth = useRef<string>(undefined);
-  useEffect(() => {
-    if (!active) return;
-    const dismiss = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setActive(undefined);
-    };
-    document.addEventListener("keydown", dismiss);
-    return () => document.removeEventListener("keydown", dismiss);
-  }, [active]);
-  const scale = 10 ** minorUnits(report.currency);
-  const tip = useId();
-  const top = niceMax(Math.max(0, ...report.months.map((row) => row.minor)));
-  const ticks = [0, top / 2, top];
-  const width = 100 / report.months.length;
-  const index = report.months.findIndex((row) => row.month === active);
-  const focused = report.months[index];
-  return (
-    <section className="mon-panel" aria-labelledby="mon-report-months">
-      <div className="mon-panel-heading">
-        <h2 id="mon-report-months">Spending by month</h2>
-        <Button variant="ghost" size="sm" onClick={() => setTable(!table)}>
-          {table ? "Show as chart" : "Show as table"}
-        </Button>
-      </div>
-      {table ? (
-        <table className="mon-simple-table">
-          <caption className="sr-only">Spending by month</caption>
-          <thead>
-            <tr>
-              <th>Month</th>
-              <th>Spend</th>
-            </tr>
-          </thead>
-          <tbody>
-            {report.months.map((row) => (
-              <tr key={row.month}>
-                <td>
-                  {monthLabel(row.month, "long")}
-                  {partial(row)}
-                </td>
-                <td>
-                  <Amount amount={row.amount} currency={report.currency} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : (
-        <div className="mon-chart">
-          <div className="mon-chart-axis" aria-hidden="true">
-            {[...ticks].reverse().map((tick) => (
-              <span key={tick}>
-                {new Intl.NumberFormat("en-GB", {
-                  style: "currency",
-                  currency: report.currency,
-                  notation: "compact",
-                }).format(tick / scale)}
-              </span>
-            ))}
-          </div>
-          <div className="mon-chart-plot">
-            {ticks.map((tick) => (
-              <span
-                key={tick}
-                className="mon-chart-grid"
-                style={{ bottom: `${(tick / top) * 100}%` }}
-                aria-hidden="true"
-              />
-            ))}
-            <ul className="mon-chart-bars" aria-label="Spending by month">
-              {report.months.map((row) => (
-                <li key={row.month} style={{ width: `${width}%` }}>
-                  <button
-                    type="button"
-                    className="mon-chart-hit"
-                    aria-describedby={active === row.month ? tip : undefined}
-                    onPointerEnter={(event) => {
-                      if (event.pointerType !== "touch") setActive(row.month);
-                    }}
-                    onPointerLeave={(event) => {
-                      if (event.pointerType === "touch") return;
-                      setActive((current) =>
-                        current === row.month ? focusedMonth.current : current,
-                      );
-                    }}
-                    onFocus={() => {
-                      focusedMonth.current = row.month;
-                      setActive(row.month);
-                    }}
-                    onBlur={() => {
-                      focusedMonth.current = undefined;
-                      setActive((current) => (current === row.month ? undefined : current));
-                    }}
-                    // Taps don't focus buttons in iOS Safari; a click shows the value there.
-                    onClick={() => setActive(row.month)}
-                  >
-                    <span
-                      className="mon-chart-bar"
-                      style={{ height: `${(Math.max(0, row.minor) / top) * 100}%` }}
-                    />
-                    <span className="sr-only">
-                      {monthLabel(row.month, "long")}
-                      {partial(row)}: <Amount amount={row.amount} currency={report.currency} />
-                    </span>
-                  </button>
-                  <span className="mon-chart-label" aria-hidden="true">
-                    {monthLabel(row.month).split(" ")[0]}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {focused && (
-              <div
-                className="mon-chart-tip"
-                id={tip}
-                role="tooltip"
-                style={{
-                  left: `${Math.min(85, Math.max(15, (index + 0.5) * width))}%`,
-                  bottom: `${Math.min(100, (Math.max(0, focused.minor) / top) * 100)}%`,
-                }}
-              >
-                <strong>
-                  {monthLabel(focused.month, "long")}
-                  {partial(focused)}
-                </strong>
-                <Amount amount={focused.amount} currency={report.currency} />
-              </div>
-            )}
-          </div>
-        </div>
       )}
     </section>
   );

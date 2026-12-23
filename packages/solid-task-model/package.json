@@ -65,7 +65,7 @@
     "api:report": "npm run build && npx --yes @microsoft/api-extractor@7 run --local",
     "api:check": "npm run build && npx --yes @microsoft/api-extractor@7 run",
     "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/concord/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated"
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated"
   },
   "dependencies": {
     "@jeswr/fetch-rdf": "workspace:*",

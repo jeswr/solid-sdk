@@ -2,7 +2,9 @@
 @prefix foaf: <http://xmlns.com/foaf/0.1/> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix typeindex: <https://jeswr.org/ns/profiles/type-index#> .
 @prefix vann: <http://purl.org/vocab/vann/> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
@@ -11,15 +13,18 @@
 #################################################################
 
 <https://jeswr.org/ns/profiles/type-index> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/profiles/type-index/0.1.0> ;
-    owl:versionInfo "0.1.0" ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/type-index/1.0.0> ;
+    owl:versionInfo "1.0.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/type-index/0.1.0> ;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/type-index/0.1.0> ;
     dcterms:title "Type indexes"@en ;
-    dcterms:description "The lists in a Solid pod that say where each kind of thing is kept, and how to find those lists from a person’s profile. The terms come from the Solid terms vocabulary, the Workspace vocabulary and FOAF. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data."@en ;
+    dcterms:description "The lists in a Solid pod that say where each kind of thing is kept, and how to find those lists from a person’s profile. The terms come from the Solid terms vocabulary, the Workspace vocabulary and FOAF. This says which of them a file that follows this profile has, and in what form."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Type indexes. Version 0.1.0. https://jeswr.org/ns/profiles/type-index" ;
+    dcterms:bibliographicCitation "Type indexes. Version 1.0.0. https://jeswr.org/ns/profiles/type-index" ;
     dcterms:issued "2026-12-23"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
     dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:type <http://www.w3.org/ns/dx/prof/Profile> ;
     vann:preferredNamespacePrefix "typeindex" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/type-index#"^^xsd:anyURI .
 
@@ -31,20 +36,16 @@
     rdfs:label "Type index"@en .
 
 <http://www.w3.org/ns/solid/terms#TypeRegistration> a owl:Class ;
-    rdfs:label "Type registration"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/ns/solid/terms#forClass> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/ns/solid/terms#instance> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/ns/solid/terms#instanceContainer> ;
-            owl:allValuesFrom owl:Thing ] .
+    rdfs:label "Type registration"@en .
 
 foaf:Agent a owl:Class ;
-    rdfs:label "Agent"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
+    rdfs:label "Agent"@en .
+
+typeindex:Agent-rules a owl:Class ;
+    rdfs:label "Agent in this profile"@en ;
+    rdfs:comment "Any Agent as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf foaf:Agent ,
+        [ a owl:Restriction ;
             owl:onProperty <http://www.w3.org/ns/pim/space#preferencesFile> ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
@@ -52,7 +53,25 @@ foaf:Agent a owl:Class ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
             owl:onProperty <http://www.w3.org/ns/solid/terms#publicTypeIndex> ;
-            owl:allValuesFrom owl:Thing ] .
+            owl:allValuesFrom owl:Thing ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/type-index> ;
+    sh:targetClass foaf:Agent .
+
+typeindex:TypeRegistration-rules a owl:Class ;
+    rdfs:label "TypeRegistration in this profile"@en ;
+    rdfs:comment "Any TypeRegistration as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <http://www.w3.org/ns/solid/terms#TypeRegistration> ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/solid/terms#forClass> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/solid/terms#instance> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/solid/terms#instanceContainer> ;
+            owl:allValuesFrom owl:Thing ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/type-index> ;
+    sh:targetClass <http://www.w3.org/ns/solid/terms#TypeRegistration> .
 
 #################################################################
 ### Object properties
@@ -96,8 +115,12 @@ dcterms:modified a owl:AnnotationProperty .
 
 dcterms:title a owl:AnnotationProperty .
 
+dcterms:type a owl:AnnotationProperty .
+
 vann:preferredNamespacePrefix a owl:AnnotationProperty .
 
 vann:preferredNamespaceUri a owl:AnnotationProperty .
 
 skos:definition a owl:AnnotationProperty .
+
+sh:targetClass a owl:AnnotationProperty .

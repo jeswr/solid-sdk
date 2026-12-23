@@ -9,7 +9,7 @@ description: Use when writing or reading imported health-sector observations, se
 Read README.md before changing the write profile: it lists every difference from the sector source of
 truth, ../solid-federation-vocab/sectors/health/health.shacl.ttl. The model is the Concord release
 pinned in `codegen/concord.json`. Change the model in Concord and pull the release with `pnpm run concord pull <release>`; never edit
-`codegen/concord/` or `codegen/shapes.ttl`.
+`codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`.
 Use buildObservation and parseObservations; never handwrite domain accessor classes
 or model manifests. HealthObservation, HealthCode and HealthInstant are generated
 constructor aliases. Keep the facade's patient locality, unit policy and explicit

@@ -241,9 +241,10 @@ it("uses local dates in the week, grouping, displayed times and search links, in
       expect(view.host.querySelector(`#diary-${encodeRef(entry.url)}`)).not.toBeNull(),
     );
     const article = document.getElementById(`diary-${encodeRef(entry.url)}`);
-    expect(article?.closest("section")?.getAttribute("aria-label")).toBe("Diary for 2026-10-31");
-    expect(article?.querySelector("time")?.textContent).toBe("17:15");
-    expect(view.host.textContent).toContain("2026-10-25 – 2026-10-31 · local time");
+    const day = article?.closest("section")?.getAttribute("aria-labelledby") ?? "";
+    expect(document.getElementById(day)?.textContent).toMatch(/Sat,? (31 Oct|Oct 31)/);
+    expect(article?.querySelector("time")?.textContent).toMatch(/^(17:15|5:15.PM)$/);
+    expect(view.host.textContent).toMatch(/(25 Oct – 31 Oct|Oct 25 – Oct 31)/);
     await view.render(
       h(HealthProvider, { session, children: h(SearchView, { query: "Local oats" }) }),
     );
@@ -304,7 +305,9 @@ it("resets pagination for a changed date, advances to today and focuses an ancho
   await eventually(() => expect(view.host.textContent).toContain("Anchored meal"));
   for (let i = 0; i < 3; i++) await click(button("Next week", view.host));
   await eventually(() => expect(button("Next week", view.host).disabled).toBe(true));
-  expect(view.host.textContent).toContain(diaryDay(new Date()));
+  expect(view.host.textContent).toContain(
+    new Date().toLocaleDateString(undefined, { day: "numeric", month: "short" }),
+  );
 });
 it("shares the diary listing with search and keeps results when a Health source or diary entry fails", async () => {
   const { session, diary, pod } = await setup();
@@ -373,7 +376,7 @@ it("shows pattern counts and the dashboard summary, and finds notes in Health se
   );
   expect(view.host.querySelector('[role="alert"]')?.textContent).toContain("Enter a window");
   await view.render(h(HealthProvider, { session, children: h(DiaryCard) }));
-  await eventually(() => expect(view.host.textContent).toContain("Last entry: bloating"));
+  await eventually(() => expect(view.host.textContent).toContain("Bloating"));
   await view.render(
     h(HealthProvider, { session, children: h(SearchView, { query: "Mild discomfort" }) }),
   );

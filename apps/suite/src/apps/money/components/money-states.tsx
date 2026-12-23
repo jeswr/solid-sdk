@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, ErrorState, IconButton, LoadingSkeleton } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
@@ -44,6 +45,26 @@ export function IncompleteNotice({
           ? "amounts available to spend are not shown and other budget figures may be wrong"
           : "these report figures may be wrong"}{" "}
       until it can be.
+    </p>
+  );
+}
+
+/** Says how many transactions a total leaves out because their amounts can't be added exactly. */
+export function SkippedNotice({
+  count,
+  currency,
+  period,
+}: {
+  count: number;
+  currency: string;
+  period: string;
+}) {
+  if (!count) return null;
+  return (
+    <p className="mon-hint" role="status">
+      {count} {count === 1 ? "transaction" : "transactions"} {period}{" "}
+      {count === 1 ? "has an amount that" : "have amounts that"} can't be counted exactly in{" "}
+      {currency}, so {count === 1 ? "it isn't" : "they aren't"} included.
     </p>
   );
 }

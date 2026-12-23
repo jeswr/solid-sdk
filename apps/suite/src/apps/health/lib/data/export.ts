@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import {
   CalendarTimeError,
@@ -6,6 +7,7 @@ import {
   wallClockToInstant,
 } from "../../../calendar/lib/tz";
 import {
+  type AdministrationInput,
   type ConditionInput,
   type HealthRecords,
   type MedicationInput,
@@ -13,6 +15,7 @@ import {
   serialiseFhirBundle,
 } from "../fhir";
 import type { Measurement, Range } from "../model";
+import { type DoseRecord, loadDoses } from "./doses";
 import type { HealthStore } from "./metrics";
 import { loadMeasurements } from "./metrics";
 import { type ClinicalRecord, isRecordDate, loadRecords } from "./records";
@@ -25,11 +28,14 @@ export interface ExportSkips {
   unpairedBloodPressure: number;
   /** Medications or conditions without a valid start/onset date. */
   undatedRecords: number;
+  /** Logged doses of a medication that has since been deleted. */
+  unnamedDoses: number;
 }
 export interface ExportCounts {
   observations: number;
   medications: number;
   conditions: number;
+  doses: number;
 }
 
 const SIMPLE = {
@@ -43,6 +49,7 @@ function schedule(record: ClinicalRecord) {
   const at = zone ? `${record.time} (${zone})` : record.time;
   if (record.frequency === "daily") return `Daily at ${at}`;
   if (record.frequency === "weekly") return `Weekly at ${at}`;
+  if (record.frequency === "other") return `Repeats as recorded elsewhere (${record.repeat})`;
   return "As needed";
 }
 const sourceOf = (entry: Measurement) => entry.source.trim() || "Entered in Health";
@@ -60,8 +67,14 @@ export function toFhirRecords(
   entries: readonly Measurement[],
   medications: readonly ClinicalRecord[],
   conditions: readonly ClinicalRecord[],
+  doses: readonly DoseRecord[] = [],
 ): { records: HealthRecords; skipped: ExportSkips; counts: ExportCounts } {
-  const skipped: ExportSkips = { sleep: 0, unpairedBloodPressure: 0, undatedRecords: 0 };
+  const skipped: ExportSkips = {
+    sleep: 0,
+    unpairedBloodPressure: 0,
+    undatedRecords: 0,
+    unnamedDoses: 0,
+  };
   const observations: ObservationInput[] = [];
   type Group = { systolic: Measurement[]; diastolic: Measurement[] };
   const add = (groups: Map<string, Group>, key: string, entry: Measurement) => {
@@ -131,6 +144,9 @@ export function toFhirRecords(
       name: record.name,
       dosageText: [record.dose.trim(), schedule(record)].filter(Boolean).join(", "),
       start: record.date,
+      ...(record.endDate && isRecordDate(record.endDate) && record.endDate >= record.date
+        ? { end: record.endDate }
+        : {}),
     });
   }
   const conds: ConditionInput[] = [];
@@ -141,13 +157,30 @@ export function toFhirRecords(
     }
     conds.push({ id: `cond-${conds.length + 1}`, name: record.name, onset: record.date });
   }
+  const names = new Map(medications.map((record) => [record.iri, record.name]));
+  const administrations: AdministrationInput[] = [];
+  for (const dose of doses) {
+    const name = names.get(dose.statement);
+    if (name === undefined) {
+      skipped.unnamedDoses += 1;
+      continue;
+    }
+    const taken = dose.outcome === "taken";
+    administrations.push({
+      id: `dose-${administrations.length + 1}`,
+      name,
+      taken,
+      effective: (taken ? dose.at : (dose.scheduledAt ?? dose.at)).toISOString(),
+    });
+  }
   return {
-    records: { observations, medications: meds, conditions: conds },
+    records: { observations, medications: meds, conditions: conds, administrations },
     skipped,
     counts: {
       observations: observations.length,
       medications: meds.length,
       conditions: conds.length,
+      doses: administrations.length,
     },
   };
 }
@@ -169,7 +202,8 @@ function startOfDay(date: string, zone: string) {
 }
 /** Today's civil date (YYYY-MM-DD) in `zone`. */
 export function civilToday(now: Date, zone: string) {
-  return instantToWallClock(now.getTime(), zone).wallTime.slice(0, 10);
+  // The time helpers take whole seconds, which a running clock almost never shows.
+  return instantToWallClock(Math.floor(now.getTime() / 1000) * 1000, zone).wallTime.slice(0, 10);
 }
 export const EARLIEST_EXPORT_DATE = "2000-01-02";
 export const LATEST_EXPORT_DATE = "2099-12-30";
@@ -184,7 +218,7 @@ export function exportRange(from: string, to: string, zone: string): Range {
 }
 
 /**
- * Reads readings in `range` plus all medications and conditions, and serialises
+ * Reads readings and logged doses in `range` plus all medications and conditions, and serialises
  * a FHIR R4 Bundle. `unsaved` readings (still being written) are included too.
  */
 export async function exportHealth(
@@ -192,10 +226,11 @@ export async function exportHealth(
   range: Range,
   options: { clock: () => Date; uuid: () => string; unsaved: readonly Measurement[] },
 ) {
-  const [loaded, medications, conditions] = await Promise.all([
+  const [loaded, medications, conditions, doses] = await Promise.all([
     loadMeasurements(store, range),
     loadRecords(store, "medications"),
     loadRecords(store, "conditions"),
+    loadDoses(store, range),
   ]);
   const entries = new Map(loaded.map((entry) => [entry.iri, entry]));
   for (const entry of options.unsaved)
@@ -204,6 +239,7 @@ export async function exportHealth(
     [...entries.values()],
     medications,
     conditions,
+    doses,
   );
   return {
     json: serialiseFhirBundle(records, { clock: options.clock, uuid: options.uuid }),

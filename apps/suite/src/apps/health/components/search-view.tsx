@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import Link from "next/link";
@@ -9,9 +10,11 @@ import { CATALOGUE } from "../lib/data/metrics";
 import { loadRecords } from "../lib/data/records";
 import { listWorkouts } from "../lib/data/workouts";
 import { diaryDay } from "../lib/diary-time";
+import { shortDay } from "../lib/format";
 import { useDiary } from "../state/diary-context";
 import { useHealth, useHealthResource } from "../state/health-context";
 import { DiaryReadNote } from "./diary-read-note";
+import { SINGULAR } from "./record-sheet";
 
 const empty = (result: { items: { name: string; href: string }[] }) => result.items.length === 0;
 export function SearchView({ query }: { query: string }) {
@@ -39,6 +42,7 @@ export function SearchView({ query }: { query: string }) {
         })),
         ...records.map((record) => ({
           name: record.name,
+          text: `${record.dose} ${record.note} ${SINGULAR[record.kind]}`,
           key: record.iri,
           href: `/health/${record.kind}`,
         })),
@@ -53,7 +57,7 @@ export function SearchView({ query }: { query: string }) {
   const state = useHealthResource(loader, empty);
   const items = [
     ...(diary.status === "ready" || diary.status === "empty" ? diary.data : []).map((entry) => ({
-      name: `${entry.kind === "meal" ? "Meal" : "Symptom"}: ${diaryLabel(entry)} · ${diaryDay(entry.at)}`,
+      name: `${entry.kind === "meal" ? "Meal" : "Symptom"}: ${diaryLabel(entry)} · ${shortDay(entry.at, new Date())}`,
       text: `${diaryLabel(entry)} ${entry.note} ${entry.kind === "meal" ? `${entry.ingredients} ${entry.tags.join(" ")}` : ""}`,
       key: entry.url,
       href: `/health/diary?date=${diaryDay(entry.at)}#diary-${encodeRef(entry.url)}`,
@@ -83,7 +87,7 @@ export function SearchView({ query }: { query: string }) {
         <EmptyState
           variant="no-results"
           query={query}
-          primaryAction={<Link href="/health">Go to summary</Link>}
+          primaryAction={<Link href="/health">Back to summary</Link>}
         />
       ) : (
         <ul className="hlt-search-results">

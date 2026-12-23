@@ -163,9 +163,8 @@ export function ImportScreen() {
     <>
       <header className="mon-heading">
         <div>
-          <p className="mon-eyebrow">Bring your history with you</p>
           <h1>Import a statement</h1>
-          <p className="mon-subtitle">CSV, OFX and QFX files. Your original stays in your pod.</p>
+          <p className="mon-subtitle">Bring in a CSV, OFX or QFX file from your bank.</p>
         </div>
       </header>
       {money.rulesProblem && (

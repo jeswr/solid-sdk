@@ -4,6 +4,7 @@ export { assertFhirBundle } from "./check";
 export { CATEGORY_SYSTEM, LOINC_SYSTEM, UCUM_SYSTEM } from "./codes";
 export { buildFhirBundle, serialiseFhirBundle } from "./export";
 export {
+  type AdministrationInput,
   type BloodPressureValue,
   type ConditionInput,
   type ConditionResource,

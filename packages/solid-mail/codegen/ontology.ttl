@@ -1,0 +1,83 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/mail 1.0.0, without its rule classes. Do not edit.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+<https://jeswr.org/ns/profiles/mail> a owl:Ontology;
+    owl:versionIRI <https://jeswr.org/ns/profiles/mail/1.0.0>;
+    owl:versionInfo "1.0.0";
+    owl:priorVersion <https://jeswr.org/ns/profiles/mail/0.1.0>;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/mail/0.1.0>;
+    <http://purl.org/dc/terms/title> "Mailbox"@en;
+    <http://purl.org/dc/terms/description> "Email kept in a person’s Solid pod: messages, the conversations and folders they belong to, and their attachments. The terms come from schema.org, SIOC and Dublin Core. This says which of them a file that follows this profile has, and in what form."@en;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/bibliographicCitation> "Mailbox. Version 1.0.0. https://jeswr.org/ns/profiles/mail";
+    <http://purl.org/dc/terms/issued> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/license> <https://creativecommons.org/licenses/by/4.0/>;
+    <http://purl.org/dc/terms/modified> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/type> <http://www.w3.org/ns/dx/prof/Profile>;
+    <http://purl.org/vocab/vann/preferredNamespacePrefix> "mail";
+    <http://purl.org/vocab/vann/preferredNamespaceUri> "https://jeswr.org/ns/profiles/mail#"^^<http://www.w3.org/2001/XMLSchema#anyURI>.
+<http://purl.org/dc/terms/title> a owl:DatatypeProperty;
+    rdfs:label "title"@en.
+<http://purl.org/dc/terms/description> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/created> a owl:DatatypeProperty;
+    rdfs:label "created"@en.
+<http://purl.org/dc/terms/bibliographicCitation> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/issued> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/license> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/modified> a owl:DatatypeProperty;
+    rdfs:label "modified"@en.
+<http://purl.org/dc/terms/type> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespacePrefix> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespaceUri> a owl:AnnotationProperty.
+<http://schema.org/Collection> a owl:Class;
+    rdfs:label "Collection"@en.
+<http://schema.org/Conversation> a owl:Class;
+    rdfs:label "Conversation"@en.
+<http://schema.org/EmailMessage> a owl:Class;
+    rdfs:label "Email message"@en.
+<http://schema.org/MediaObject> a owl:Class;
+    rdfs:label "Media object"@en.
+<http://schema.org/hasPart> a owl:ObjectProperty;
+    rdfs:label "has part"@en.
+<http://www.w3.org/ns/shacl#targetClass> a owl:AnnotationProperty.
+<http://schema.org/dateRead> a owl:DatatypeProperty;
+    rdfs:label "date read"@en.
+<http://schema.org/dateReceived> a owl:DatatypeProperty;
+    rdfs:label "date received"@en.
+<http://schema.org/dateSent> a owl:DatatypeProperty;
+    rdfs:label "date sent"@en.
+<http://schema.org/articleBody> a owl:DatatypeProperty;
+    rdfs:label "article body"@en.
+<http://schema.org/headline> a owl:DatatypeProperty;
+    rdfs:label "headline"@en.
+<http://schema.org/identifier> a owl:DatatypeProperty;
+    rdfs:label "identifier"@en.
+<http://schema.org/text> a owl:DatatypeProperty;
+    rdfs:label "text"@en.
+<http://rdfs.org/sioc/ns#has_container> a owl:ObjectProperty;
+    rdfs:label "has container"@en.
+<http://schema.org/bccRecipient> a owl:ObjectProperty;
+    rdfs:label "BCC recipient"@en.
+<http://schema.org/ccRecipient> a owl:ObjectProperty;
+    rdfs:label "CC recipient"@en.
+<http://schema.org/encoding> a owl:ObjectProperty;
+    rdfs:label "encoding"@en.
+<http://schema.org/isPartOf> a owl:ObjectProperty;
+    rdfs:label "is part of"@en.
+<http://schema.org/messageAttachment> a owl:ObjectProperty;
+    rdfs:label "message attachment"@en.
+<http://schema.org/replyToUrl> a owl:ObjectProperty;
+    rdfs:label "reply to URL"@en.
+<http://schema.org/sender> a owl:ObjectProperty;
+    rdfs:label "sender"@en.
+<http://schema.org/toRecipient> a owl:ObjectProperty;
+    rdfs:label "to recipient"@en.
+<http://schema.org/contentSize> a owl:DatatypeProperty;
+    rdfs:label "content size"@en.
+<http://schema.org/encodingFormat> a owl:DatatypeProperty;
+    rdfs:label "encoding format"@en.
+<http://schema.org/name> a owl:DatatypeProperty;
+    rdfs:label "name"@en.
+<http://purl.org/dc/terms/creator> a owl:AnnotationProperty.
+<http://www.w3.org/2004/02/skos/core#definition> a owl:AnnotationProperty.

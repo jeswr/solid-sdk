@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 export * from "./apple-health.js";
+export * from "./doses.js";
 export * from "./gpx.js";
 export * from "./io.js";
 export * from "./metrics.js";

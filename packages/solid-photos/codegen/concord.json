@@ -1,322 +1,100 @@
 {
   "fields": {
     "https://schema.org/Photograph": {
-      "https://schema.org/duration": {
-        "name": "duration",
-        "severity": "info"
-      },
-      "https://schema.org/name": {
-        "name": "name",
-        "severity": "info"
-      },
-      "https://schema.org/description": {
-        "name": "description",
-        "severity": "info"
-      },
-      "https://schema.org/contentUrl": {
-        "name": "contentUrl",
-        "severity": "info"
-      },
-      "https://schema.org/thumbnailUrl": {
-        "name": "thumbnailUrl",
-        "severity": "info"
-      },
-      "http://purl.org/dc/terms/created": {
-        "name": "created",
-        "severity": "info"
-      },
-      "http://purl.org/dc/terms/modified": {
-        "name": "modified",
-        "severity": "info"
-      },
-      "https://schema.org/keywords": {
-        "name": "keywords",
-        "severity": "info"
-      },
-      "https://schema.org/width": {
-        "name": "width",
-        "severity": "info"
-      },
-      "https://schema.org/height": {
-        "name": "height",
-        "severity": "info"
-      },
-      "https://schema.org/dateCreated": {
-        "name": "dateCreated",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#make": {
-        "name": "exifMake",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#model": {
-        "name": "exifModel",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#lensModel": {
-        "name": "exifLensModel",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#focalLength": {
-        "name": "exifFocalLength",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#fNumber": {
-        "name": "exifFNumber",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#exposureTime": {
-        "name": "exifExposureTime",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#isoSpeedRatings": {
-        "name": "exifIso",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#orientation": {
-        "name": "exifOrientation",
-        "severity": "info"
-      },
-      "http://www.w3.org/ns/prov#wasGeneratedBy": {
-        "name": "restoreActivity",
-        "severity": "info"
-      }
+      "https://schema.org/duration": "duration",
+      "https://schema.org/name": "name",
+      "https://schema.org/description": "description",
+      "https://schema.org/contentUrl": "contentUrl",
+      "https://schema.org/thumbnailUrl": "thumbnailUrl",
+      "http://purl.org/dc/terms/created": "created",
+      "http://purl.org/dc/terms/modified": "modified",
+      "https://schema.org/keywords": "keywords",
+      "https://schema.org/width": "width",
+      "https://schema.org/height": "height",
+      "https://schema.org/dateCreated": "dateCreated",
+      "http://www.w3.org/2003/12/exif/ns#make": "exifMake",
+      "http://www.w3.org/2003/12/exif/ns#model": "exifModel",
+      "http://www.w3.org/2003/12/exif/ns#lensModel": "exifLensModel",
+      "http://www.w3.org/2003/12/exif/ns#focalLength": "exifFocalLength",
+      "http://www.w3.org/2003/12/exif/ns#fNumber": "exifFNumber",
+      "http://www.w3.org/2003/12/exif/ns#exposureTime": "exifExposureTime",
+      "http://www.w3.org/2003/12/exif/ns#isoSpeedRatings": "exifIso",
+      "http://www.w3.org/2003/12/exif/ns#orientation": "exifOrientation",
+      "http://www.w3.org/ns/prov#wasGeneratedBy": "restoreActivity"
     },
     "https://schema.org/ImageGallery": {
-      "https://schema.org/name": {
-        "name": "name",
-        "severity": "info"
-      },
-      "https://schema.org/description": {
-        "name": "description",
-        "severity": "info"
-      },
-      "https://schema.org/dateCreated": {
-        "name": "dateCreated",
-        "severity": "info"
-      },
-      "https://schema.org/image": {
-        "name": "coverUrl",
-        "severity": "info"
-      },
-      "https://schema.org/hasPart": {
-        "name": "legacyMembers",
-        "severity": "info"
-      }
+      "https://schema.org/name": "name",
+      "https://schema.org/description": "description",
+      "https://schema.org/dateCreated": "dateCreated",
+      "https://schema.org/image": "coverUrl",
+      "https://schema.org/hasPart": "legacyMembers"
     },
     "https://schema.org/ListItem": {
-      "https://schema.org/item": {
-        "name": "item",
-        "severity": "info"
-      },
-      "https://schema.org/position": {
-        "name": "position",
-        "severity": "info"
-      }
+      "https://schema.org/item": "item",
+      "https://schema.org/position": "position"
     },
     "http://www.w3.org/2003/01/geo/wgs84_pos#Point": {
-      "http://www.w3.org/2003/01/geo/wgs84_pos#lat": {
-        "name": "lat",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/01/geo/wgs84_pos#long": {
-        "name": "long",
-        "severity": "info"
-      }
+      "http://www.w3.org/2003/01/geo/wgs84_pos#lat": "lat",
+      "http://www.w3.org/2003/01/geo/wgs84_pos#long": "long"
     },
     "http://www.w3.org/ns/prov#Entity": {
-      "https://schema.org/creativeWorkStatus": {
-        "name": "state",
-        "severity": "info"
-      },
-      "http://www.w3.org/ns/prov#wasDerivedFrom": {
-        "name": "originalUrl",
-        "severity": "info"
-      },
-      "http://www.w3.org/ns/prov#wasAttributedTo": {
-        "name": "actor",
-        "severity": "info"
-      },
-      "http://www.w3.org/ns/prov#invalidatedAtTime": {
-        "name": "trashedAt",
-        "severity": "info"
-      },
-      "http://www.w3.org/ns/prov#wasGeneratedBy": {
-        "name": "restoreActivity",
-        "severity": "info"
-      }
+      "https://schema.org/creativeWorkStatus": "state",
+      "http://www.w3.org/ns/prov#wasDerivedFrom": "originalUrl",
+      "http://www.w3.org/ns/prov#wasAttributedTo": "actor",
+      "http://www.w3.org/ns/prov#invalidatedAtTime": "trashedAt",
+      "http://www.w3.org/ns/prov#wasGeneratedBy": "restoreActivity"
     },
     "https://schema.org/ImageObject": {
-      "https://schema.org/duration": {
-        "name": "duration",
-        "severity": "info"
-      },
-      "https://schema.org/name": {
-        "name": "name",
-        "severity": "info"
-      },
-      "https://schema.org/description": {
-        "name": "description",
-        "severity": "info"
-      },
-      "https://schema.org/contentUrl": {
-        "name": "contentUrl",
-        "severity": "info"
-      },
-      "https://schema.org/thumbnailUrl": {
-        "name": "thumbnailUrl",
-        "severity": "info"
-      },
-      "http://purl.org/dc/terms/created": {
-        "name": "created",
-        "severity": "info"
-      },
-      "http://purl.org/dc/terms/modified": {
-        "name": "modified",
-        "severity": "info"
-      },
-      "https://schema.org/keywords": {
-        "name": "keywords",
-        "severity": "info"
-      },
-      "https://schema.org/width": {
-        "name": "width",
-        "severity": "info"
-      },
-      "https://schema.org/height": {
-        "name": "height",
-        "severity": "info"
-      },
-      "https://schema.org/dateCreated": {
-        "name": "dateCreated",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#make": {
-        "name": "exifMake",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#model": {
-        "name": "exifModel",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#lensModel": {
-        "name": "exifLensModel",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#focalLength": {
-        "name": "exifFocalLength",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#fNumber": {
-        "name": "exifFNumber",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#exposureTime": {
-        "name": "exifExposureTime",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#isoSpeedRatings": {
-        "name": "exifIso",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#orientation": {
-        "name": "exifOrientation",
-        "severity": "info"
-      },
-      "http://www.w3.org/ns/prov#wasGeneratedBy": {
-        "name": "restoreActivity",
-        "severity": "info"
-      }
+      "https://schema.org/duration": "duration",
+      "https://schema.org/name": "name",
+      "https://schema.org/description": "description",
+      "https://schema.org/contentUrl": "contentUrl",
+      "https://schema.org/thumbnailUrl": "thumbnailUrl",
+      "http://purl.org/dc/terms/created": "created",
+      "http://purl.org/dc/terms/modified": "modified",
+      "https://schema.org/keywords": "keywords",
+      "https://schema.org/width": "width",
+      "https://schema.org/height": "height",
+      "https://schema.org/dateCreated": "dateCreated",
+      "http://www.w3.org/2003/12/exif/ns#make": "exifMake",
+      "http://www.w3.org/2003/12/exif/ns#model": "exifModel",
+      "http://www.w3.org/2003/12/exif/ns#lensModel": "exifLensModel",
+      "http://www.w3.org/2003/12/exif/ns#focalLength": "exifFocalLength",
+      "http://www.w3.org/2003/12/exif/ns#fNumber": "exifFNumber",
+      "http://www.w3.org/2003/12/exif/ns#exposureTime": "exifExposureTime",
+      "http://www.w3.org/2003/12/exif/ns#isoSpeedRatings": "exifIso",
+      "http://www.w3.org/2003/12/exif/ns#orientation": "exifOrientation",
+      "http://www.w3.org/ns/prov#wasGeneratedBy": "restoreActivity"
     },
     "https://schema.org/VideoObject": {
-      "https://schema.org/duration": {
-        "name": "duration",
-        "severity": "info"
-      },
-      "https://schema.org/name": {
-        "name": "name",
-        "severity": "info"
-      },
-      "https://schema.org/description": {
-        "name": "description",
-        "severity": "info"
-      },
-      "https://schema.org/contentUrl": {
-        "name": "contentUrl",
-        "severity": "info"
-      },
-      "https://schema.org/thumbnailUrl": {
-        "name": "thumbnailUrl",
-        "severity": "info"
-      },
-      "http://purl.org/dc/terms/created": {
-        "name": "created",
-        "severity": "info"
-      },
-      "http://purl.org/dc/terms/modified": {
-        "name": "modified",
-        "severity": "info"
-      },
-      "https://schema.org/keywords": {
-        "name": "keywords",
-        "severity": "info"
-      },
-      "https://schema.org/width": {
-        "name": "width",
-        "severity": "info"
-      },
-      "https://schema.org/height": {
-        "name": "height",
-        "severity": "info"
-      },
-      "https://schema.org/dateCreated": {
-        "name": "dateCreated",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#make": {
-        "name": "exifMake",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#model": {
-        "name": "exifModel",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#lensModel": {
-        "name": "exifLensModel",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#focalLength": {
-        "name": "exifFocalLength",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#fNumber": {
-        "name": "exifFNumber",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#exposureTime": {
-        "name": "exifExposureTime",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#isoSpeedRatings": {
-        "name": "exifIso",
-        "severity": "info"
-      },
-      "http://www.w3.org/2003/12/exif/ns#orientation": {
-        "name": "exifOrientation",
-        "severity": "info"
-      },
-      "http://www.w3.org/ns/prov#wasGeneratedBy": {
-        "name": "restoreActivity",
-        "severity": "info"
-      }
+      "https://schema.org/duration": "duration",
+      "https://schema.org/name": "name",
+      "https://schema.org/description": "description",
+      "https://schema.org/contentUrl": "contentUrl",
+      "https://schema.org/thumbnailUrl": "thumbnailUrl",
+      "http://purl.org/dc/terms/created": "created",
+      "http://purl.org/dc/terms/modified": "modified",
+      "https://schema.org/keywords": "keywords",
+      "https://schema.org/width": "width",
+      "https://schema.org/height": "height",
+      "https://schema.org/dateCreated": "dateCreated",
+      "http://www.w3.org/2003/12/exif/ns#make": "exifMake",
+      "http://www.w3.org/2003/12/exif/ns#model": "exifModel",
+      "http://www.w3.org/2003/12/exif/ns#lensModel": "exifLensModel",
+      "http://www.w3.org/2003/12/exif/ns#focalLength": "exifFocalLength",
+      "http://www.w3.org/2003/12/exif/ns#fNumber": "exifFNumber",
+      "http://www.w3.org/2003/12/exif/ns#exposureTime": "exifExposureTime",
+      "http://www.w3.org/2003/12/exif/ns#isoSpeedRatings": "exifIso",
+      "http://www.w3.org/2003/12/exif/ns#orientation": "exifOrientation",
+      "http://www.w3.org/ns/prov#wasGeneratedBy": "restoreActivity"
     }
   },
   "release": {
     "ontology": "https://jeswr.org/ns/profiles/photos",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "sha256": {
-      "ontology.ttl": "21a00189ba9293e835bb0ff67d19b98ed8f4e307c433a3c843ebb2613a5c2b09",
-      "ontology.shacl.ttl": "c3eaacf41f2c27e2132083809b2d7d1220ac96cc851827f3ceb767f91d96b78e"
+      "ontology.ttl": "4548117a595fd78991d540d57ad2bcfff9c2d265f931b5293aa253a5a0dda292",
+      "ontology.shacl.ttl": "334019ac4200b7c18e007b4834df6f1de9d843eeb0176ea7ad1df72f488a6bcf"
     }
   }
 }
