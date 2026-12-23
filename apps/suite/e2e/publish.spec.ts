@@ -20,8 +20,15 @@ const saved = (page: Page) => expect(page.locator(".pub-save-state")).toHaveText
 const preview = (page: Page) =>
   page.frameLocator('iframe[title="Your site as readers will see it"]');
 const site = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
+/** The first paint waits for code and storage, which a busy machine can hold up; nothing later does. */
+async function open(page: Page, path?: string) {
+  await (path ? page.goto(path) : page.reload());
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1 }).or(title(page)).first(),
+  ).toBeVisible({ timeout: 30_000 });
+}
 async function createSite(page: Page, name: string, look?: string) {
-  await page.goto("/publish");
+  await open(page, "/publish");
   await button(page, "Create site").click();
   const create = page.getByRole("dialog", { name: "Create a site" });
   await create.getByLabel("Site name", { exact: true }).fill(name);
@@ -48,7 +55,7 @@ const addPicture = async (page: Page) =>
 test("goes from nothing to a published post with a picture, then updates and unpublishes it", async ({
   page,
 }) => {
-  await page.goto("/publish");
+  await open(page, "/publish");
   await expect(site(page, "Your sites")).toBeVisible();
   await expect(page.getByRole("link", { name: "The little field journal" }).last()).toBeVisible();
   await audit(page);
@@ -74,7 +81,7 @@ test("goes from nothing to a published post with a picture, then updates and unp
   await audit(page);
 
   // Everything is in storage: a reload brings all of it back, at the same address.
-  await page.reload();
+  await open(page);
   await expect(title(page)).toHaveValue("An autumn walk");
   await expect(text(page).locator("strong")).toHaveText("golden");
   await expect(page.getByLabel("Description", { exact: true })).toHaveValue("A green hill");
@@ -119,7 +126,7 @@ test("goes from nothing to a published post with a picture, then updates and unp
   await page.keyboard.type(" And cold.");
   await expect(page.getByText("Unpublished changes", { exact: true })).toBeVisible();
   await saved(page);
-  await page.reload();
+  await open(page);
   await expect(text(page)).toContainText("And cold.");
   await button(page, "Update").click();
   await expect(page.getByText("Your page is up to date.", { exact: true })).toBeVisible();
@@ -137,13 +144,13 @@ test("goes from nothing to a published post with a picture, then updates and unp
 test("the address names the open site and page, so reload, Back and a lost page all work", async ({
   page,
 }) => {
-  await page.goto("/publish");
+  await open(page, "/publish");
   await page.getByRole("link", { name: "The little field journal" }).last().click();
   await expect(page).toHaveURL(/\/publish\?site=field-journal$/);
   await page.getByRole("link", { name: "A slower Sunday", exact: true }).click();
   await expect(title(page)).toHaveValue("A slower Sunday");
   await expect(page).toHaveURL(/site=field-journal&page=/);
-  await page.reload();
+  await open(page);
   await expect(title(page)).toHaveValue("A slower Sunday");
   // Looking at a page changes nothing about it.
   await expect(button(page, "Update")).toBeDisabled();
@@ -152,14 +159,14 @@ test("the address names the open site and page, so reload, Back and a lost page 
   await audit(page);
   await page.goBack();
   await expect(site(page, "Your sites")).toBeVisible();
-  await page.goto("/publish?site=field-journal&page=not-here");
+  await open(page, "/publish?site=field-journal&page=not-here");
   await expect(site(page, "This isn't here")).toBeVisible();
   await button(page, "Go to The little field journal").click();
   await expect(site(page, "The little field journal")).toBeVisible();
 });
 
 test("an empty new post leaves nothing behind", async ({ page }) => {
-  await page.goto("/publish?site=field-journal");
+  await open(page, "/publish?site=field-journal");
   await button(page, "New post").click();
   await expect(title(page)).toHaveValue("");
   await button(page, "Publish").click();
@@ -170,7 +177,7 @@ test("an empty new post leaves nothing behind", async ({ page }) => {
 
 test("changes the look, adds and orders pages, and deletes them", async ({ page }) => {
   test.slow();
-  await page.goto("/publish?site=field-journal");
+  await open(page, "/publish?site=field-journal");
   await button(page, "Settings").click();
   const settings = page.getByRole("dialog", { name: "Site settings" });
   await settings.getByRole("radio", { name: /Garden/ }).check();
@@ -191,7 +198,7 @@ test("changes the look, adds and orders pages, and deletes them", async ({ page 
   await button(pages, "Move Contact up").click();
   await expect(pages.getByRole("listitem").first()).toContainText("Contact");
   await expect(page.getByText("Updating your public site…")).toHaveCount(0);
-  await page.reload();
+  await open(page);
   await expect(pages.getByRole("listitem").first()).toContainText("Contact");
 
   await button(page, "More for Contact").click();
@@ -249,7 +256,7 @@ test("writes with the toolbar, links, pasted Markdown and pasted pages", async (
   await expect(page.getByText("Pictures from another website", { exact: false })).toBeVisible();
   await expect(text(page).locator("img")).toHaveCount(0);
   await saved(page);
-  await page.reload();
+  await open(page);
   await expect(text(page).getByRole("heading")).toHaveText(["Plans", "From another blog"]);
   await expect(text(page).getByRole("listitem")).toHaveText(["One"]);
   await expect(text(page)).toContainText("Seen here");
@@ -278,7 +285,7 @@ test("sets the address, summary, tags, date and cover beside the writing", async
   await expect(page.getByRole("img", { name: "The cover" })).toBeVisible();
   await audit(page);
   await page.waitForTimeout(1500);
-  await page.reload();
+  await open(page);
   await expect(title(page)).toHaveValue("Hens");
   await saved(page);
   await button(page, "Toggle details pane").click();
@@ -299,7 +306,7 @@ test("keeps writing on this device while offline and saves it after reconnecting
       get: () => sessionStorage.getItem("publish-offline") !== "1",
     });
   });
-  await page.goto("/publish?site=field-journal");
+  await open(page, "/publish?site=field-journal");
   await page.getByRole("link", { name: "A winter window box", exact: true }).click();
   await expect(title(page)).toHaveValue("A winter window box");
   await page.evaluate(() => {

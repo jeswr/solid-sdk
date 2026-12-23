@@ -159,7 +159,10 @@ export function recoverDraft(
       !("draft" in envelope)
     )
       return undefined;
-    const draft = { published: "", ...(envelope.draft as EditorDraft) };
+    const draft = {
+      published: "",
+      ...(envelope.draft as Omit<EditorDraft, "published"> & Partial<EditorDraft>),
+    };
     if (!FIELDS.every((field) => typeof draft[field] === "string")) return undefined;
     return {
       draft: Object.fromEntries(

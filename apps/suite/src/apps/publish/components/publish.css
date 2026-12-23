@@ -826,6 +826,13 @@
   .pub-tools {
     justify-content: flex-start;
   }
+  /* The bar gives these a row of their own here, so the main button sits where a thumb is. */
+  .pub-editor-actions {
+    width: 100%;
+  }
+  .pub-editor-actions > :last-child {
+    margin-left: auto;
+  }
   .pub-look .pub-muted,
   .pub-preview-widths {
     display: none;

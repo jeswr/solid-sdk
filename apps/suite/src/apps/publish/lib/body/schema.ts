@@ -8,19 +8,33 @@ import { type AnyExtension, getSchema, mergeAttributes, Node } from "@tiptap/rea
 import StarterKit from "@tiptap/starter-kit";
 import { isSafeContentLink } from "./links";
 
-/** A picture on a line of its own. `title` is its caption. */
+/** The address of a picture written out by the editor, or pasted from elsewhere. */
+export const pictureSource = (image: Element) =>
+  image.getAttribute("data-picture") ?? image.getAttribute("src") ?? "";
+/**
+ * A picture on a line of its own. `title` is its caption. Written out as HTML it has no `src`:
+ * the browser would ask for it without signing in, and a draft's picture answers nobody else.
+ */
 export const Picture = Node.create({
   name: "picture",
   group: "block",
   atom: true,
   draggable: true,
-  addAttributes: () => ({ src: { default: "" }, alt: { default: "" }, title: { default: "" } }),
+  addAttributes: () => ({
+    src: {
+      default: "",
+      parseHTML: pictureSource,
+      renderHTML: ({ src }) => ({ "data-picture": src }),
+    },
+    alt: { default: "" },
+    title: { default: "" },
+  }),
   parseHTML: () => [
     {
-      tag: "img[src]",
+      tag: "img",
       getAttrs: (image) => {
-        const src = image.getAttribute("src") as string;
-        return isSafeContentLink(src) ? null : false;
+        const src = pictureSource(image);
+        return src && isSafeContentLink(src) ? null : false;
       },
     },
   ],

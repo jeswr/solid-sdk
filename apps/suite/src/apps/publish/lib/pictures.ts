@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** What Publish accepts as a picture, and how large it keeps one. */
 import { escapeHtml } from "@jeswr/solid-publish";
+import { pictureSource } from "./body/schema";
 
 const TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 export const PICTURE_ACCEPT = TYPES.join(",");
@@ -50,7 +51,7 @@ export function ownPastedHtml(html: string, siteUrl: string): { html: string; dr
   let dropped = 0;
   const document = new DOMParser().parseFromString(html, "text/html");
   for (const image of document.querySelectorAll("img"))
-    if (!isOwnPicture(image.getAttribute("src") ?? "", siteUrl)) {
+    if (!isOwnPicture(pictureSource(image), siteUrl)) {
       image.remove();
       dropped++;
     }

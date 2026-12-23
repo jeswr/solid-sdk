@@ -370,7 +370,7 @@ export function renderFeed(site: RenderSite, pages: readonly PageData[]): string
 }
 const FINGERPRINT = "publish-version";
 /** Raised whenever the published HTML changes, so that existing sites are brought up to date. */
-const RENDER_VERSION = 3;
+const RENDER_VERSION = 4;
 /**
  * Names everything the public files are made from: the site's settings, its published pages and
  * this renderer. The front page carries it and is written last, so a public copy whose

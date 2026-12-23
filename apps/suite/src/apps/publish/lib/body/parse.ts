@@ -125,7 +125,7 @@ function pictures(tokens: readonly Token[]): JSONContent[] | undefined {
 /** The description as written, before Marked removes its escapes. */
 function altSource(image: Tokens.Image): string {
   let depth = 0;
-  const end = [...image.raw.matchAll(/\\.|[[\]]/gs)].find(([found]) => {
+  const end = [...image.raw.matchAll(/\\[\s\S]|[[\]]/g)].find(([found]) => {
     if (found === "[") depth++;
     return found === "]" && --depth === 0;
   });

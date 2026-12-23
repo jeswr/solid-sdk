@@ -30,7 +30,7 @@ describe("the editor", () => {
       `<img src="https://a.example/x.png" alt="A gate" title="The gate"><img src="javascript:x"><img alt="none">`,
     );
     expect(markdown()).toBe('![A gate](https://a.example/x.png "The gate")');
-    expect(editor.getHTML()).toContain('<img src="https://a.example/x.png" alt="A gate"');
+    expect(editor.getHTML()).toContain('<img data-picture="https://a.example/x.png" alt="A gate"');
   });
   it("carries kept Markdown through copy and paste", () => {
     edit({ type: "doc", content: openBody("| a | b |\n|---|---|\n| 1 | 2 |").content });
@@ -55,5 +55,15 @@ describe("pasted pictures", () => {
       html: "<p>a</p>",
       dropped: 2,
     });
+  });
+  it("copies a picture without asking the browser to fetch it", () => {
+    const site = "https://alice.example/publish/notes/";
+    edit({ type: "doc", content: openBody(`![Shore](${site}images/a.png "Low tide")`).content });
+    const html = editor.getHTML();
+    expect(html).not.toContain(" src=");
+    const pasted = ownPastedHtml(html, site);
+    expect(pasted.dropped).toBe(0);
+    editor.commands.setContent(pasted.html);
+    expect(markdown()).toBe(`![Shore](${site}images/a.png "Low tide")`);
   });
 });
