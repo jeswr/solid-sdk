@@ -1,0 +1,133 @@
+// AUTHORED-BY Claude Opus 5.6
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { coalesceReads, JOIN_WINDOW_MS } from "../src/lib/session/coalesce-reads";
+
+const URL_A = "https://pod.example/a.ttl";
+
+/** A server whose answers wait until released, so requests overlap on demand. */
+function server() {
+  const calls: Array<{ url: string; init: RequestInit; answer(body?: string): void }> = [];
+  const fetch = vi.fn(
+    (input: RequestInfo | URL, init: RequestInit = {}) =>
+      new Promise<Response>((resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        calls.push({
+          url: String(input),
+          init,
+          answer: (body = "body") => resolve(new Response(body, { headers: { etag: '"1"' } })),
+        });
+      }),
+  );
+  return { calls, fetch: coalesceReads(fetch as typeof globalThis.fetch), raw: fetch };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["performance"] });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+it("answers identical simultaneous reads with one request, each with its own body", async () => {
+  const { calls, fetch } = server();
+  const reads = [
+    fetch(URL_A),
+    fetch(new URL(URL_A), { method: "GET", headers: {} }),
+    fetch(URL_A, { method: "get", signal: new AbortController().signal }),
+  ];
+  expect(calls).toHaveLength(1);
+  calls[0]?.answer("hello");
+  const bodies = await Promise.all(reads.map(async (read) => (await read).text()));
+  expect(bodies).toEqual(["hello", "hello", "hello"]);
+});
+
+it("keeps reads apart when anything that can change the answer differs", async () => {
+  const { calls, fetch } = server();
+  void fetch(URL_A);
+  void fetch(URL_A, { method: "HEAD" });
+  void fetch(URL_A, { headers: { accept: "text/turtle" } });
+  void fetch(URL_A, { cache: "no-cache" });
+  void fetch(URL_A, { redirect: "manual" });
+  void fetch(URL_A, { keepalive: true });
+  void fetch(URL_A, { keepalive: true });
+  void fetch(new Request(URL_A));
+  void fetch(new Request(URL_A));
+  expect(calls).toHaveLength(9);
+});
+
+it("never joins a finished read, or one that is no longer recent", async () => {
+  const { calls, fetch } = server();
+  const first = fetch(URL_A);
+  calls[0]?.answer("old");
+  await first;
+  const second = fetch(URL_A);
+  expect(calls).toHaveLength(2);
+  vi.advanceTimersByTime(JOIN_WINDOW_MS);
+  void fetch(URL_A);
+  expect(calls).toHaveLength(3);
+  // The older request finishing must not detach the newer one from later callers.
+  calls[1]?.answer();
+  await second;
+  void fetch(URL_A);
+  expect(calls).toHaveLength(3);
+});
+
+it.each([
+  [
+    "options",
+    (fetch: typeof globalThis.fetch) => fetch("https://pod.example/b", { method: "PUT" }),
+  ],
+  [
+    "a Request",
+    (fetch: typeof globalThis.fetch) =>
+      fetch(new Request("https://pod.example/b", { method: "DELETE" })),
+  ],
+])("reads after a write sent with %s never join a read from before or during it", async (_, send) => {
+  const { calls, fetch } = server();
+  void fetch(URL_A);
+  const write = send(fetch);
+  void fetch(URL_A);
+  expect(calls).toHaveLength(3);
+  calls[1]?.answer("");
+  await write;
+  void fetch(URL_A);
+  expect(calls).toHaveLength(4);
+});
+
+it("passes a failure to every joined caller and retries on the next read", async () => {
+  const failing = vi.fn().mockRejectedValue(new TypeError("offline"));
+  const fetch = coalesceReads(failing);
+  const results = await Promise.allSettled([fetch(URL_A), fetch(URL_A)]);
+  expect(results.map((result) => result.status)).toEqual(["rejected", "rejected"]);
+  expect(failing).toHaveBeenCalledTimes(1);
+  await expect(fetch(URL_A)).rejects.toThrow("offline");
+  expect(failing).toHaveBeenCalledTimes(2);
+});
+
+it("lets one caller give up without cancelling the others, and cancels when all have", async () => {
+  const { calls, fetch } = server();
+  const [a, b] = [new AbortController(), new AbortController()];
+  const first = fetch(URL_A, { signal: a.signal });
+  const second = fetch(URL_A, { signal: b.signal });
+  a.abort(new Error("left"));
+  await expect(first).rejects.toThrow("left");
+  expect(calls[0]?.init.signal?.aborted).toBe(false);
+  b.abort(new Error("also left"));
+  await expect(second).rejects.toThrow("also left");
+  expect(calls[0]?.init.signal?.aborted).toBe(true);
+  // A cancelled request is never joined, and an already aborted caller sends nothing.
+  void fetch(URL_A);
+  expect(calls).toHaveLength(2);
+  await expect(fetch(URL_A, { signal: a.signal })).rejects.toThrow("left");
+  expect(calls).toHaveLength(2);
+});
+
+it("still ends the body of a lone read when its caller aborts after the headers", async () => {
+  const { calls, fetch } = server();
+  const controller = new AbortController();
+  const read = fetch(URL_A, { signal: controller.signal });
+  calls[0]?.answer();
+  await read;
+  controller.abort();
+  expect(calls[0]?.init.signal?.aborted).toBe(true);
+});
