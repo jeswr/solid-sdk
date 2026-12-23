@@ -151,7 +151,7 @@ const WALLET_KINDS: Partial<Record<ItemKind, string>> = {
   "verifiable-credential": "credential",
   other: "",
 };
-export const walletCard: ItemReader = ({ url, dataset, modified }) => {
+export const walletCard: ItemReader = ({ url, dataset }) => {
   const card = walletItem.parse(url, dataset);
   if (!card) return [];
   return [
@@ -170,7 +170,7 @@ export const walletCard: ItemReader = ({ url, dataset, modified }) => {
         ...fact("issued by", card.issuerName),
         ...fact("holder", card.holderName),
       ],
-      modified: isoOf(card.modified) ?? modified,
+      modified: isoOf(card.modified),
     }),
   ];
 };
@@ -273,7 +273,7 @@ export const named: ItemReader = ({ url, dataset, modified }, source) => {
   const path = source.path(url);
   // The owner's profile, and the column descriptions that Sheets keeps beside each table.
   if (url === documentOf(source.owner.webId) || /^sheets\//.test(path)) return [];
-  const [folder = ""] = path.split("/");
+  const folder = path.split("/", 1).join();
   return [...typedSubjects(dataset)].flatMap(([subject, types]) => {
     const thing = new Named(subject, dataset, DataFactory);
     const { name } = thing;

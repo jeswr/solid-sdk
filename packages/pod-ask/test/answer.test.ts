@@ -114,6 +114,44 @@ describe("time", () => {
   });
 });
 
+describe("the time that a source is cited for", () => {
+  const lesson = (question: string) => {
+    const { sources, times } = answerQuestion(question, pod, options);
+    const { url } = sources.find(({ title }) => title === "Piano lesson") as PodItem;
+    return times?.[url]?.start;
+  };
+  it("is the one that was asked about, not the next one", () => {
+    expect(lesson("What did I do yesterday?")).toBe("2026-12-22T17:30:00.000Z");
+    expect(lesson("What is on next week?")).toBe("2026-12-29T17:30:00.000Z");
+    expect(lesson("When was my last piano lesson?")).toBe("2026-12-22T17:30:00.000Z");
+  });
+  it("is left out for what happens once", () => {
+    expect(answerQuestion("When is the dentist?", pod, options)).not.toHaveProperty("times");
+  });
+});
+
+describe("bills", () => {
+  const paid = (title: string, value: number, group: string, parent: string): PodItem => ({
+    url: `https://pod.example/${title}`,
+    title,
+    kind: "transaction",
+    app: "money",
+    date: "2026-11-03",
+    amount: { value, currency: "GBP" },
+    group,
+    facts: [{ label: "part of", value: parent }],
+  });
+  const items = [paid("Rent", -1100, "Rent", "Bills"), paid("Cake", -4, "Eating out", "Fun")];
+  it("are the owner's category of that name, and otherwise any payment", () => {
+    expect(answerQuestion("Which bills did I pay last month?", items, options).text).toBe(
+      "You spent £1,100.00 on bills in November: “Rent”.",
+    );
+    expect(
+      answerQuestion("Which bills did I pay last month?", items.slice(1), options).text,
+    ).toContain("£4.00");
+  });
+});
+
 describe("what is missing or unclear", () => {
   it("says so for an empty pod and an empty question", () => {
     expect(ask("When do I fly?", [])).toEqual({

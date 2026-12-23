@@ -157,7 +157,7 @@ export const task: ItemReader = ({ url, dataset, modified }, source) => {
   if (!task) return [];
   // A project holds its tasks in a folder of its own name.
   const folder = new URL("./", url).href.replace(/\/$/, ".ttl");
-  const tracker = source.dataset(task.project) ? documentOf(task.project as string) : folder;
+  const tracker = task.project && source.dataset(task.project) ? documentOf(task.project) : folder;
   const project = source.once("tracker", tracker, () => {
     const dataset = source.dataset(tracker);
     return dataset && new TaskTracker(`${tracker}#this`, dataset, DataFactory);

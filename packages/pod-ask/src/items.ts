@@ -111,6 +111,11 @@ export interface PodAnswer {
   text: string;
   /** What the answer was made from, most relevant first. Everything in `text` comes from these. */
   sources: readonly PodItem[];
+  /**
+   * For a source that repeats, the time that the answer is about, by its `url`: a lesson "last
+   * Tuesday" is not the next one.
+   */
+  times?: Readonly<Record<string, PodOccurrence>>;
   /** How the question was read, for example "Tasks due before today", so a misreading shows. */
   understood?: string;
   /** Questions that would follow naturally and that this pod can answer. */

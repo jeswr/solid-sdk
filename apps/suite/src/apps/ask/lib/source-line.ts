@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** The one line under a source's title: when it is, where it is or how much it was. */
-import type { PodItem } from "@jeswr/pod-ask";
+import type { PodItem, PodOccurrence } from "@jeswr/pod-ask";
 
 export interface Clock {
   now: Date;
@@ -59,15 +59,16 @@ const firstLine = (text: string | undefined) => {
   return line.length > 110 ? `${line.slice(0, 110).replace(/\s+\S*$/, "")}…` : line;
 };
 
-export function sourceLine(item: PodItem, clock: Clock): string {
+/** `meant` is the time that the answer is about, when the item happens more than once. */
+export function sourceLine(item: PodItem, clock: Clock, meant?: PodOccurrence): string {
   const expires = factOf(item, "expires");
   const parts = (() => {
     switch (item.kind) {
       case "event":
       case "booking":
       case "trip": {
-        const start = startOf(item, clock.now);
-        const last = item.end?.slice(0, 10);
+        const start = meant?.start ?? startOf(item, clock.now);
+        const last = (meant ?? item).end?.slice(0, 10);
         const span =
           DAY.test(start ?? "") && last && last > (start as string)
             ? `${shortWhen(start, clock)} to ${shortWhen(last, clock)}`
@@ -87,7 +88,10 @@ export function sourceLine(item: PodItem, clock: Clock): string {
       case "email":
         return [item.from, shortWhen(item.date, clock)];
       case "place":
-        return [item.location ?? firstLine(item.text)];
+        return [shortWhen(meant?.start, clock), item.location ?? firstLine(item.text)];
+      case "sheet":
+        // The first row that says something, not the name of the table it is in.
+        return [firstLine(item.text?.split("\n").find((line) => line.includes(": ")) ?? item.text)];
       case "journal":
       case "media":
         return [shortWhen(item.date, clock, false), firstLine(item.text) || item.location];

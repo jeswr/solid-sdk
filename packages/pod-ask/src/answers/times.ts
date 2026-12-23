@@ -222,7 +222,9 @@ export const when: Answerer = (context) => {
     const text = arrives
       ? `Your ${bookingType(item)}${fact(item, "to") ? ` to ${clean(fact(item, "to")?.value ?? "", 80)}` : ""} ${over ? "arrived" : "arrives"} ${onDay(end?.day ?? lastDay, today)}${time}.`
       : `${item.kind === "trip" ? "Your trip " : ""}${quote(titleOf(item))} ${over ? "ended" : "ends"} ${onDay(lastDay, today)}${time}.`;
-    return result("fact", text, [first.entry, ...same.map(({ entry }) => entry)], understood);
+    return result("fact", text, [first.entry, ...same.map(({ entry }) => entry)], understood, [
+      first,
+    ]);
   }
   const text = [sentence(first, context)];
   const sources = [first.entry, ...same.map(({ entry }) => entry)];
@@ -258,7 +260,7 @@ export const when: Answerer = (context) => {
       text.push(`After that it is ${onDay(next.start.day, today)}.`);
   }
   if (!asked) text.unshift(past ? "Yes." : isOver(first.span, corpus) ? "Not any more." : "Yes.");
-  return result("fact", text.join(" "), sources, understood);
+  return result("fact", text.join(" "), sources, understood, [first]);
 };
 
 /** "What day is Christmas?", "What is the date today?" */
@@ -382,12 +384,15 @@ export const where: Answerer = (context) => {
     const { item } = first.entry;
     const sources = [first.entry, ...twins(first, placed).map(({ entry }) => entry)];
     if (item.kind === "booking" || item.kind === "trip" || item.kind === "place")
-      return result("fact", happening(first.entry, first.span, corpus), sources, understood);
+      return result("fact", happening(first.entry, first.span, corpus), sources, understood, [
+        first,
+      ]);
     return result(
       "fact",
       `${quote(titleOf(item))} ${isOver(first.span, corpus) ? "was" : "is"} at ${clean(item.location ?? "", 160)}, ${whenOf(first.span, corpus)}.`,
       sources,
       understood,
+      [first],
     );
   }
   // A saved place, a person's address or a file by name.
@@ -563,7 +568,11 @@ export const agenda: Answerer = (context) => {
     );
   }
   const text: string[] = [];
-  const parts = shown.map(({ entry, span }) => briefly(entry, span, single, today));
+  // Within one week the weekday is enough: the dates of the week are in the sentence already.
+  const week = !!period.from && !!period.to && daysBetween(period.from, period.to) < 7;
+  const dayName = (text: string) =>
+    week ? text.replace(/\((\w+day) \d{1,2} \p{L}+(, [\d:]{5})?\)$/u, "($1$2)") : text;
+  const parts = shown.map(({ entry, span }) => dayName(briefly(entry, span, single, today)));
   if (shown.length) {
     const was = past || (period.to !== undefined && period.to < today);
     const lead = free ? "Not completely free: you have " : was ? "You had " : "You have ";
@@ -573,7 +582,7 @@ export const agenda: Answerer = (context) => {
   } else if (free) text.push(`Your calendar is empty ${day}, so you look free.`);
   if (tasks.length)
     text.push(
-      `${tasks.length === 1 ? "One task is" : `${capital(amountOf(tasks.length, "task"))} are`} due${shown.length ? " too" : ` ${day}`}: ${listed(tasks.map((entry) => `${quote(titleOf(entry.item), 80)}${single ? (entry.due?.time ? ` at ${entry.due.time}` : "") : ` (${longDay(entry.due?.day ?? today, today)})`}`))}.`,
+      `${tasks.length === 1 ? "One task is" : `${capital(amountOf(tasks.length, "task"))} are`} due${shown.length ? " too" : ` ${day}`}: ${listed(tasks.map((entry) => dayName(`${quote(titleOf(entry.item), 80)}${single ? (entry.due?.time ? ` at ${entry.due.time}` : "") : ` (${longDay(entry.due?.day ?? today, today)})`}`)))}.`,
     );
   if (places.length)
     text.push(`You were at ${listed(places.map(({ item }) => clean(item.title, 80)))}.`);
@@ -581,7 +590,13 @@ export const agenda: Answerer = (context) => {
     text.push(
       `Your journal has ${listed(entries.map(({ item }) => quote(titleOf(item), 80)))}${shown.length || places.length ? "" : ` ${day}`}.`,
     );
-  return result("list", text.join(" "), [...sources, ...tasks, ...places, ...entries], understood);
+  return result(
+    "list",
+    text.join(" "),
+    [...sources, ...tasks, ...places, ...entries],
+    understood,
+    hits,
+  );
 };
 
 /** The period up to, during or after something in the calendar: "before the launch". */

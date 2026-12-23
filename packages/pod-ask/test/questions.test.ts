@@ -230,7 +230,7 @@ const cases: readonly (readonly [question: string, kind: string, text: string])[
   [
     "What's on this weekend?",
     "list",
-    "You have one thing this weekend (Saturday 26 to Sunday 27 December): “Late film” (Saturday 26 December, 21:30).",
+    "You have one thing this weekend (Saturday 26 to Sunday 27 December): “Late film” (Saturday, 21:30).",
   ],
   [
     "Am I free on Friday?",
@@ -435,7 +435,7 @@ const cases: readonly (readonly [question: string, kind: string, text: string])[
   [
     "How much does Maya owe?",
     "excerpt",
-    "“Lisbon costs” says, under “Who owes what”: “Maya, Paid: 13.5, Still to pay: 245”",
+    "“Lisbon costs” says, under “Who owes what”: “Maya: Paid 13.5, Still to pay 245”.",
   ],
   ["What did Zed say?", "not-found", "Nothing in your pod mentions “Zed”."],
   ["What is Zed's email address?", "not-found", "Nothing in your pod mentions “Zed”."],
@@ -452,7 +452,7 @@ const cases: readonly (readonly [question: string, kind: string, text: string])[
   [
     "What are my plans for the next few days?",
     "list",
-    "You have three things from today to Sunday 27 December: “Dinner with Maya” (Wednesday 23 December, 19:00), “Design review” (Thursday 24 December, 14:00) and “Late film” (Saturday 26 December, 21:30). Three tasks are due too: “Fix the map labels” (Wednesday 23 December), “Call Carol about Sunday lunch” (Wednesday 23 December) and “Check the ferry page” (Thursday 24 December).",
+    "You have three things from today to Sunday 27 December: “Dinner with Maya” (Wednesday, 19:00), “Design review” (Thursday, 14:00) and “Late film” (Saturday, 21:30). Three tasks are due too: “Fix the map labels” (Wednesday), “Call Carol about Sunday lunch” (Wednesday) and “Check the ferry page” (Thursday).",
   ],
   [
     "What did I spend between 1 and 10 December?",

@@ -104,8 +104,14 @@ export const spending: Answerer = (context) => {
     most ||
     (spend && !/\bwhen\b|\bwho\b|\bwhere\b/u.test(full) && !/^(?:have|has|did|do)\b/u.test(full));
   if (!amounts) return undefined;
+  // "Bills" says no more than "payments", unless the owner has a category of that name.
+  const bills = corpus.entries.some(({ item }) =>
+    [item.group, fact(item, "part of")?.value].some((name) => /^bills$/iu.test(name ?? "")),
+  );
   const terms = reading.subject.filter(
-    (term) => !MONEY_WORDS.has(term) && !(income && ["salary", "wage"].includes(term)),
+    (term) =>
+      (!MONEY_WORDS.has(term) || (bills && term === "bill")) &&
+      !(income && ["salary", "wage"].includes(term)),
   );
   const pool = corpus.entries.filter(
     (entry) =>
