@@ -585,7 +585,9 @@ WebID. These pointers never establish identity: `restoreAll()` asks each core to
 refresh record and non-extractable key under the existing refresh lock. Accounts restore independently;
 expired or temporarily unavailable accounts cannot prevent another from restoring. Transient failures
 retain their pointers for retry. The persisted active account wins if it restores, otherwise the first
-restored account wins. An expiry event carries that account's WebID. `rememberedActive()` returns the
+restored account wins. `restoreAll({ timeoutMs, onRestored, keepLive })` bounds each account's restore
+(one that runs out stays remembered, like any failed request), reports each account as soon as it is
+live instead of after the slowest, and can leave already live accounts untouched. An expiry event carries that account's WebID. `rememberedActive()` returns the
 WebID the last completed `restoreAll()` found remembered as active before it reselected (null before
 any restore, when no remembered entry was active, and after `dispose()`), so a caller can tell an
 expiry of the account last in use from an expiry of an inactive one. It is a pointer, not a session.

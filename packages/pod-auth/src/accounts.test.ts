@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import {
   createBrowserCaches,
   type RefreshSessionRecord,
@@ -1528,6 +1529,7 @@ test("restore propagates caller cancellation into an in-flight refresh", async (
   }
 });
 
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Claude Opus 5.5
 /** Hold the restore's token refresh until released; abort still rejects it. */
 function holdRefresh(issuer: string) {
@@ -2029,4 +2031,85 @@ test("restore(webId) releases the restored core when selecting it cannot be pers
   await expect(manager.restore?.(f.alice.webId!)).rejects.toThrow("Session storage failed");
   expect(manager.accounts()).toEqual([]);
   expect(manager.active()).toBeNull();
+});
+
+/** Two remembered accounts, with Alice's token endpoint never answering until `answer()`. */
+async function slowAlice() {
+  const f = fixture();
+  const first = f.load();
+  await first.add({ webId: f.alice.webId });
+  await first.add({ webId: f.bob.webId });
+  first.dispose();
+  const transport = globalThis.fetch;
+  const release = Promise.withResolvers<void>();
+  const slow = vi.fn<typeof fetch>(async (input, init) => {
+    const request = new Request(input, init);
+    if (request.url === f.alice.issuer + "token")
+      await Promise.race([
+        release.promise,
+        new Promise((_, reject) =>
+          request.signal.addEventListener("abort", () => reject(request.signal.reason)),
+        ),
+      ]);
+    return await transport(request);
+  });
+  vi.stubGlobal("fetch", slow);
+  return { f, manager: f.load(), answer: release.resolve };
+}
+
+test("a slow account does not hold up another, which is usable before restoreAll settles", async () => {
+  const { f, manager, answer } = await slowAlice();
+  const restored: string[] = [];
+  const bob = Promise.withResolvers<void>();
+  const all = manager.restoreAll({
+    onRestored: (identity) => {
+      restored.push(identity.webId!);
+      identity.storages.length = 0;
+      if (identity.webId === f.bob.webId) bob.resolve();
+      throw new Error("observer");
+    },
+  });
+  await bob.promise;
+  expect(restored).toEqual([f.bob.webId]);
+  expect(manager.accounts()).toMatchObject([{ webId: f.bob.webId, storages: [f.bobRoot] }]);
+  expect((await manager.fetchFor(f.bob.webId!)(f.bobRoot + "private")).status).toBe(200);
+  answer();
+  expect((await all).map((identity) => identity.webId)).toEqual([f.alice.webId, f.bob.webId]);
+  expect(restored).toEqual([f.bob.webId, f.alice.webId]);
+});
+
+test("timeoutMs gives up on one account, keeps it remembered and frees the manager", async () => {
+  const { f, manager, answer } = await slowAlice();
+  expect((await manager.restoreAll({ timeoutMs: 200 })).map((i) => i.webId)).toEqual([f.bob.webId]);
+  expect(await manager.restore?.(f.alice.webId!, { timeoutMs: 50 })).toBeNull();
+  expect(await manager.remembered?.()).toMatchObject([
+    { webId: f.alice.webId, live: false },
+    { webId: f.bob.webId, live: true },
+  ]);
+  answer();
+  const bobsFetch = manager.fetchFor(f.bob.webId!);
+  const requests = f.bob.requests.length;
+  expect(await manager.restoreAll({ timeoutMs: 5000, keepLive: true })).toHaveLength(2);
+  // Bob's live session was neither restored again nor replaced.
+  expect(f.bob.requests).toHaveLength(requests);
+  expect(manager.fetchFor(f.bob.webId!)).toBe(bobsFetch);
+  expect((await manager.fetchFor(f.alice.webId!)(f.alice.root + "private")).status).toBe(200);
+});
+
+test("accounts reported early are let go when the pointers cannot be saved", async () => {
+  const { f, manager, answer } = await slowAlice();
+  answer();
+  f.storage.sessions.setItem.mockImplementation(async (key: string, value: {}) => {
+    // The manager's own pointers, not a core's catalogue.
+    if ((value as { entries?: { scope?: string }[] }).entries?.[0]?.scope !== undefined)
+      throw new Error("Session storage failed");
+    f.values.set(key, structuredClone(value));
+  });
+  const changes = vi.fn();
+  manager.on("change", changes);
+  const onRestored = vi.fn();
+  await expect(manager.restoreAll({ onRestored })).rejects.toThrow("Session storage failed");
+  expect(onRestored).toHaveBeenCalledTimes(2);
+  expect(manager.accounts()).toEqual([]);
+  expect(changes).toHaveBeenCalledTimes(1);
 });

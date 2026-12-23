@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { createBrowserCaches, nonReactiveFetch, withLock } from "@jeswr/reactive-authentication";
 import { createPodAuth } from "./index.js";
 import { type InjectedFetchError, injectedFetchFailure } from "./injected-fetch.js";
@@ -49,6 +50,22 @@ interface Events {
   refused: { webId: string; error: InjectedFetchError };
 }
 
+export interface RestoreAccountsOptions {
+  /**
+   * Give up on each account that has not restored after this many milliseconds. It does not
+   * restore, as after any failed request, and stays remembered. Unlimited when omitted.
+   */
+  timeoutMs?: number;
+  /**
+   * Called as each remembered account becomes live, while slower ones are still restoring. The
+   * account is usable from then on; one whose pointers cannot be saved afterwards is let go again,
+   * with a `change` event and the rejection of `restoreAll()`.
+   */
+  onRestored?: (identity: Identity) => void;
+  /** Leave accounts that are already live untouched, and restore only the others. */
+  keepLive?: boolean;
+}
+
 /** Independent account sessions with public snapshots and no credential transfer on switching. */
 export interface AccountManager {
   accounts(): Identity[];
@@ -57,7 +74,7 @@ export interface AccountManager {
   /** Rejects ownership-guarded options, which require a direct core login. */
   add(hint?: LoginHint, options?: LoginOptions): Promise<Identity>;
   remove(webId: string): Promise<void>;
-  restoreAll(): Promise<Identity[]>;
+  restoreAll(options?: RestoreAccountsOptions): Promise<Identity[]>;
   /**
    * The WebID the most recent completed `restoreAll()` found remembered as active, before it
    * reselected: null before any restore, when no remembered account was marked active, and after
@@ -79,7 +96,10 @@ export interface AccountManager {
    * `UnknownAccountError` when no pointer remembers the WebID. A restored account becomes active
    * only when none is. Optional for the same reason as `remembered`.
    */
-  restore?(webId: string): Promise<Identity | null>;
+  restore?(
+    webId: string,
+    options?: Pick<RestoreAccountsOptions, "timeoutMs">,
+  ): Promise<Identity | null>;
   /**
    * Sign an account out even when it never restored: a live account is removed as `remove` does,
    * and a pointer another manager remembered for its WebID under a newer scope is forgotten too;
@@ -268,7 +288,11 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
     return auth;
   };
   /** Restore one pointer's core, reusing a live entry of the same scope. Null when it did not restore. */
-  const restorePointer = async (pointer: Pointer, existing: Entry | undefined) => {
+  const restorePointer = async (
+    pointer: Pointer,
+    existing: Entry | undefined,
+    timeoutMs?: number,
+  ) => {
     assertOpen();
     const auth = existing?.auth ?? create(pointer.scope);
     // Observe expiry during restore too, before the entry has a verified identity.
@@ -277,7 +301,12 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
       if (existing === undefined) emit("expired", pointer.webId);
     });
     try {
-      const identity = await auth.restore({ signal: lifetime.signal });
+      const identity = await auth.restore({
+        signal:
+          timeoutMs === undefined
+            ? lifetime.signal
+            : AbortSignal.any([lifetime.signal, AbortSignal.timeout(timeoutMs)]),
+      });
       assertOpen();
       if (identity === null || identity.webId !== pointer.webId) return null;
       accepted = true;
@@ -382,17 +411,28 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
       }
     },
     remove: (webId) => enqueue(async () => await removeEntry(requireEntry(webId))),
-    restoreAll: () =>
+    restoreAll: (restoreOptions = {}) =>
       enqueue(async () => {
         const remembered = await read();
         assertOpen();
+        const { timeoutMs, onRestored, keepLive } = restoreOptions;
+        const early = new Set<Entry>();
         const restored = await Promise.all(
           remembered.entries.map(async (pointer) => {
             const candidate = entries.get(pointer.webId);
-            return await restorePointer(
-              pointer,
-              candidate?.scope === pointer.scope ? candidate : undefined,
-            );
+            const live = candidate?.scope === pointer.scope ? candidate : undefined;
+            if (live !== undefined && keepLive === true) return live;
+            const entry = await restorePointer(pointer, live, timeoutMs);
+            // Another scope's live core of this WebID is replaced only with all the others, below.
+            if (entry === null || candidate !== undefined || onRestored === undefined) return entry;
+            entries = new Map(entries).set(entry.webId, entry);
+            early.add(entry);
+            try {
+              onRestored(snapshot(entry.identity));
+            } catch {
+              // Observers cannot interrupt account isolation or each other.
+            }
+            return entry;
           }),
         );
         const next = new Map(
@@ -405,7 +445,10 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
         try {
           await persist(remembered.entries, selected);
         } catch (error) {
+          const kept = [...entries].filter(([, entry]) => !early.has(entry));
+          entries = new Map(kept);
           for (const entry of next.values()) if (entries.get(entry.webId) !== entry) release(entry);
+          if (early.size > 0) emit("change", undefined);
           throw error;
         }
         for (const entry of entries.values()) if (next.get(entry.webId) !== entry) release(entry);
@@ -429,7 +472,7 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
         active: remembered.active === pointer.webId,
       }));
     },
-    restore: (webId) =>
+    restore: (webId, restoreOptions) =>
       enqueue(async () => {
         const remembered = await read();
         assertOpen();
@@ -437,7 +480,7 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
         if (pointer === undefined) throw new UnknownAccountError(webId);
         const existing = entries.get(webId);
         if (existing?.scope === pointer.scope) return snapshot(existing.identity);
-        const entry = await restorePointer(pointer, undefined);
+        const entry = await restorePointer(pointer, undefined, restoreOptions?.timeoutMs);
         if (entry === null) return null;
         const selected = active ?? webId;
         if (selected !== active) {
