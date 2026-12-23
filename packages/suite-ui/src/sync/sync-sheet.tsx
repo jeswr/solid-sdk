@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 
+import { useDateLocale } from "@jeswr/suite-i18n/react";
 import { useId, useRef } from "react";
 import { Button } from "../components/ui/button.js";
 import {
@@ -34,7 +35,8 @@ export interface SyncSheetProps {
    * confirms it and offers undo, because a discarded record cannot be recovered.
    */
   onDiscard?: (id: string) => void;
-  locale?: string;
+  /** Defaults to the suite's date locale (`useDateLocale`). */
+  locale?: string | undefined;
   /** A fixed clock is useful for server rendering and deterministic fixtures. */
   now?: Date;
 }
@@ -46,13 +48,15 @@ export function SyncSheet({
   onRetry,
   onResolve,
   onDiscard,
-  locale,
+  locale: localeProp,
   now = new Date(),
 }: SyncSheetProps) {
   const unreadable = snapshot.unreadable ?? [];
   const returnFocus = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const id = useId();
+  const suiteLocale = useDateLocale();
+  const locale = localeProp ?? suiteLocale;
   const retry = useRequiresOnline(snapshot.online && !snapshot.reconnecting, "retry");
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>

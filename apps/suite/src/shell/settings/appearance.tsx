@@ -14,6 +14,7 @@ export function AppearanceSettings() {
   const theme = usePreferences("theme");
   const density = usePreferences("density");
   const font = usePreferences("fontScale");
+  const timeFormat = usePreferences("timeFormat");
   const motion = usePreferences("motion");
   const colours = usePreferences("appColours");
   const start = usePreferences("startPage");
@@ -26,6 +27,17 @@ export function AppearanceSettings() {
           <LanguageSelect id={languageId} aria-describedby={helpId} />
         </label>
         <p id={helpId}>{t("settings.languageHelp")}</p>
+        <label>
+          {t("appearance.timeFormat")}
+          <select
+            value={timeFormat.value}
+            onChange={(event) => timeFormat.update(event.target.value as typeof timeFormat.value)}
+          >
+            <option value="system">{t("appearance.timeSystem")}</option>
+            <option value="12">{t("appearance.time12")}</option>
+            <option value="24">{t("appearance.time24")}</option>
+          </select>
+        </label>
       </fieldset>
       <fieldset>
         <legend>{t("appearance.theme")}</legend>

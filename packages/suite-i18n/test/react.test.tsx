@@ -2,7 +2,14 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { createI18nReact, I18nProvider, useFormatters, useLocale, useT } from "../src/react.js";
+import {
+  createI18nReact,
+  I18nProvider,
+  useDateLocale,
+  useFormatters,
+  useLocale,
+  useT,
+} from "../src/react.js";
 
 afterEach(cleanup);
 function Content() {
@@ -50,4 +57,21 @@ it("provides typed bindings for an app's own catalog", () => {
     </bindings.I18nProvider>,
   );
   expect(screen.getByText("Bonjour Ada")).toBeTruthy();
+});
+it("gives dates their own locale, the language itself when none is set", () => {
+  function When() {
+    return <p>dates: {useDateLocale()}</p>;
+  }
+  const view = render(
+    <I18nProvider locale="fr">
+      <When />
+    </I18nProvider>,
+  );
+  expect(screen.getByText("dates: fr")).toBeTruthy();
+  view.rerender(
+    <I18nProvider locale="fr" dateLocale="fr-CA-u-hc-h12">
+      <When />
+    </I18nProvider>,
+  );
+  expect(screen.getByText("dates: fr-CA-u-hc-h12")).toBeTruthy();
 });
