@@ -125,7 +125,7 @@ test("the tab bar makes room for the keyboard", async ({ phone }) => {
   await openDemo(phone);
   const { page } = phone;
   await page.evaluate(() => window.suiteOpenPath?.("/bookmarks"));
-  const field = page.getByPlaceholder("Search your bookmarks");
+  const field = page.getByLabel("Link to save", { exact: true });
   await field.tap();
   const tabs = page.locator(".suite-bottom-tabs");
   await expect(tabs).toBeVisible();

@@ -4,6 +4,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { HILLS_PNG } from "../src/lib/demo-pod/binaries";
 import { seedDemoSession } from "./demo-session";
+import { searchFor } from "./header-search";
 
 test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
@@ -35,6 +36,16 @@ async function accessible(page: Page) {
   expect(violations).toEqual([]);
 }
 const saved = (page: Page) => expect(page.locator(".jn-saving")).toHaveText("");
+/** The sidebar's links, or the row of buttons that stands in for a closed sidebar. */
+async function show(page: Page, view: "Entries" | "Calendar" | "Moods") {
+  const link = page
+    .getByRole("navigation", { name: "Journal views", exact: true })
+    .getByRole("link", { name: view, exact: true });
+  const button = page
+    .getByRole("group", { name: "Journal view", exact: true })
+    .getByRole("button", { name: view, exact: true });
+  await link.or(button).filter({ visible: true }).click();
+}
 const editor = (page: Page) => page.getByRole("dialog", { name: "New entry", exact: true });
 async function start(page: Page) {
   await page.goto("/journal");
@@ -77,9 +88,11 @@ test("writes, revisits, edits, searches and exports an entry", async ({ page }) 
   await saved(page);
   await expect(page.getByRole("region", { name: "Unsaved draft" })).toHaveCount(0);
   await page.reload();
-  await page.getByLabel("Search your journal").fill("quiet walk");
+  await searchFor(page, "Search your journal", "quiet walk");
+  // What was searched for stays out of the address and so out of the browser's history.
+  await expect(page).toHaveURL(/\/journal$/);
   await expect(page.locator(".jn-excerpt mark").first()).toHaveText(/quiet/i);
-  await page.getByLabel("Search your journal").fill("small win");
+  await searchFor(page, "Search your journal", "small win");
   await expect(page.locator(".jn-entry img")).toHaveCount(1);
   await page.getByRole("button", { name: "A small win in Willowbridge", exact: true }).click();
   // The address names the entry's file, never its words.
@@ -100,6 +113,53 @@ test("writes, revisits, edits, searches and exports an entry", async ({ page }) 
   await page.getByRole("button", { name: "Journal options" }).click();
   await page.getByRole("menuitem", { name: "Export as Markdown" }).click();
   expect((await download).suggestedFilename()).toBe("my-journal.md");
+});
+
+test("deletes an entry at once and brings it back with Undo", async ({ page }) => {
+  await start(page);
+  const entry = page.getByRole("button", { name: "A little room to breathe", exact: true });
+  const remove = async () => {
+    await entry.click();
+    await page.locator(".jn-reader").getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(entry).toHaveCount(0);
+  };
+  await remove();
+  await page
+    .getByRole("listitem")
+    .filter({ hasText: "Deleted 'A little room to breathe'" })
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await expect(entry).toBeVisible();
+  await page.reload();
+  await expect(entry).toBeVisible();
+  await remove();
+  // Undo stays open under the pointer, so move it away and let the time run out.
+  await page.mouse.move(0, 0);
+  await expect(page.getByText("Deleted 'A little room to breathe'")).toHaveCount(0, {
+    timeout: 15_000,
+  });
+  await saved(page);
+  await page.reload();
+  await expect(page.locator(".jn-entry").first()).toBeVisible();
+  await expect(entry).toHaveCount(0);
+});
+
+test("two tabs writing on the same draft keep both versions", async ({ page, context }) => {
+  await start(page);
+  await page.getByRole("button", { name: "New entry", exact: true }).click();
+  await editor(page).getByLabel("Your words").fill("Shared start");
+  await page.keyboard.press("Escape");
+  const other = await context.newPage();
+  await other.clock.setFixedTime(new Date("2026-11-11T12:05:00Z"));
+  await start(other);
+  await other.getByRole("button", { name: "Continue writing" }).click();
+  await editor(other).getByLabel("Your words").fill("Shared start, and the rest of it");
+  await other.keyboard.press("Escape");
+  // The first tab carries on from the newer words instead of its own older ones.
+  await page.getByRole("button", { name: "Continue writing" }).click();
+  await expect(editor(page).getByLabel("Your words")).toHaveValue(
+    "Shared start, and the rest of it",
+  );
 });
 
 test("keeps an unfinished entry through a reload until it is saved or discarded", async ({
@@ -165,7 +225,7 @@ test("turns pages, goes back, and looks through days, moods and tags", async ({ 
   await expect(reader).toBeHidden();
   await expect(page).toHaveURL(/\/journal$/);
 
-  await page.getByRole("button", { name: "Calendar", exact: true }).click();
+  await show(page, "Calendar");
   const calendar = page.getByRole("region", { name: "Writing calendar" });
   await expect(calendar).toBeVisible();
   await page.reload();
@@ -181,14 +241,18 @@ test("turns pages, goes back, and looks through days, moods and tags", async ({ 
   await page.getByRole("button", { name: "Clear filter: #garden" }).click();
   await page.getByRole("button", { name: "Clear filter: Good" }).click();
 
-  await page.keyboard.press("/");
-  await expect(page.getByLabel("Search your journal")).toBeFocused();
-  await page.getByLabel("Search your journal").blur();
+  // Phones have no such key, and keep the box behind a button.
+  if ((page.viewportSize()?.width ?? 1280) >= 768) {
+    await page.keyboard.press("/");
+    const search = page.getByRole("searchbox", { name: "Search your journal", exact: true });
+    await expect(search).toBeFocused();
+    await search.blur();
+  }
   await page.keyboard.press("c");
   await expect(editor(page).getByLabel("Your words")).toBeFocused();
   await page.keyboard.press("Escape");
 
-  await page.getByRole("button", { name: "Moods", exact: true }).click();
+  await show(page, "Moods");
   const moods = page.getByRole("region", { name: "Moods", exact: true });
   await expect(moods.getByRole("img", { name: /moods in this period/ })).toBeVisible();
   await expect(moods.getByRole("row", { name: /November 2026/ })).toBeVisible();

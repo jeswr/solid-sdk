@@ -11,13 +11,14 @@ import {
   type StoredBookmark,
 } from "@jeswr/solid-bookmark/pod";
 import { StorageError } from "@jeswr/storage-client";
-import type { BookmarkItem } from "../lib/library";
+import { type BookmarkItem, cleanTags } from "../lib/library";
+import { createUndoWindow } from "./undo-window";
 
 type Change =
   | { kind: "add"; items: BookmarkItem[]; importing?: boolean }
   | { kind: "edit"; ids: string[]; patch: BookmarkPatch; opening: BookmarkData | undefined }
-  /** Add `tag`, and drop `from` when a tag is renamed, merged or deleted. */
-  | { kind: "tag"; ids: string[]; tag: string | null; from?: string }
+  /** Add `tags`, and drop `from` when a tag is renamed, merged or deleted. */
+  | { kind: "tag"; ids: string[]; tags: readonly string[]; from?: string }
   | { kind: "remove"; ids: string[] };
 export interface LibrarySnapshot {
   items: BookmarkItem[];
@@ -28,11 +29,15 @@ export interface LibrarySnapshot {
   registration: BookmarkRegistrationStatus;
   importRemaining: number;
 }
-export const BOOKMARK_UNDO_MS = 8000;
+/** How much of a change was left undone. */
+export interface Unsaved {
+  left: number;
+  total: number;
+}
 const sameValue = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 const editConflict = () =>
   new Error(
-    "This bookmark changed while you were editing it. Reopen it to review the latest version.",
+    "This bookmark changed while you were editing it. Check it, then save again to keep your version.",
   );
 const matchesOpening = (
   data: BookmarkData | undefined,
@@ -43,6 +48,11 @@ const matchesOpening = (
   (Object.keys(patch) as (keyof BookmarkPatch)[]).every((key) =>
     sameValue(data[key], opening[key]),
   );
+const isConflict = (error: unknown) =>
+  error instanceof StorageError && error.code === "precondition-failed";
+/** One bookmark's content however its pod orders the tags. */
+const content = (data: BookmarkData) =>
+  JSON.stringify({ ...data, tags: [...(data.tags ?? [])].sort() });
 const stopsBatch = (error: unknown) =>
   error instanceof BookmarkPrivacyError ||
   (error instanceof StorageError &&
@@ -50,11 +60,13 @@ const stopsBatch = (error: unknown) =>
 
 export function createLibraryStore(
   repository: BookmarkRepository,
-  onFailure: (error: unknown) => void,
+  onFailure: (error: unknown, unsaved: Unsaved) => void,
+  /** One bookmark as its pod has it now; undefined once it is gone. */
+  read: (url: string) => Promise<StoredBookmark | undefined>,
 ) {
   const confirmed = new Map<string, StoredBookmark>();
   const pending: Change[] = [];
-  const deleteTimers = new Map<ReturnType<typeof setTimeout>, () => void>();
+  const undoWindow = createUndoWindow();
   const remainingImports = new Map<string, BookmarkItem>();
   const listeners = new Set<() => void>();
   let snapshot: LibrarySnapshot = {
@@ -78,10 +90,7 @@ export function createLibraryStore(
       ? change.patch
       : {
           tags: [
-            ...new Set([
-              ...(data.tags ?? []).filter((tag) => tag !== change.from),
-              ...(change.tag ? [change.tag] : []),
-            ]),
+            ...new Set([...(data.tags ?? []).filter((tag) => tag !== change.from), ...change.tags]),
           ].sort(),
         };
   const publish = () => {
@@ -106,6 +115,24 @@ export function createLibraryStore(
       registration: repository.registration,
     };
     for (const listener of listeners) listener();
+  };
+  /** Some pods, such as Community Solid Server, give no version for a write: ask for it before
+   * the next change, and only build on it while the bookmark is still as it was written. */
+  const versioned = async (record: StoredBookmark): Promise<StoredBookmark> => {
+    if (record.etag) return record;
+    const fresh = await read(record.url);
+    if (fresh && content(fresh.data) === content(record.data)) return fresh;
+    throw new StorageError("precondition-failed", {
+      url: record.url,
+      method: "GET",
+      message: "This bookmark changed elsewhere",
+    });
+  };
+  /** After a conflict: without the newer version every retry would meet the same refusal. */
+  const refresh = async (id: string, record: StoredBookmark) => {
+    const fresh = await read(record.url).catch(() => record);
+    if (fresh) confirmed.set(id, fresh);
+    else confirmed.delete(id);
   };
   const load = async () => {
     const read = ++readGeneration;
@@ -151,6 +178,7 @@ export function createLibraryStore(
     // Runs on after `dispose`: the session still sends briefly, and only as this account.
     const run = async () => {
       let failure: unknown;
+      let left = 0;
       const ids = change.kind === "add" ? change.items.map((item) => item.id) : change.ids;
       for (const [position, id] of ids.entries()) {
         const record = confirmed.get(id);
@@ -167,23 +195,30 @@ export function createLibraryStore(
             )
               throw editConflict();
             if (!record) continue;
+            const current = await versioned(record);
             if (change.kind === "remove") {
-              await repository.remove(record);
+              await repository.remove(current);
               confirmed.delete(id);
             } else
-              confirmed.set(id, await repository.update(record, patchFor(change, record.data)));
+              confirmed.set(id, await repository.update(current, patchFor(change, record.data)));
           }
         } catch (error) {
           failure = error;
-          if (stopsBatch(error)) break;
+          left++;
+          if (record && isConflict(error)) await refresh(id, record);
+          if (stopsBatch(error)) {
+            left += ids.length - position - 1;
+            break;
+          }
         }
       }
       finishPending(change);
-      if (failure && !disposed) onFailure(failure);
+      if (failure && !disposed) onFailure(failure, { left, total: ids.length });
       return !failure;
     };
     const task = queue.then(run);
-    queue = task.then(() => {}, onFailure);
+    const done = () => {};
+    queue = task.then(done, done);
     return task;
   };
   const enqueue = (change: Change): Promise<boolean> => {
@@ -226,9 +261,10 @@ export function createLibraryStore(
     },
     edit: (ids: string[], patch: BookmarkPatch, opening?: BookmarkData) =>
       enqueue({ kind: "edit", ids, patch, opening }),
-    tag: (ids: string[], raw: string) => {
-      const tag = raw.trim();
-      return tag ? enqueue({ kind: "tag", ids, tag }) : Promise.resolve(true);
+    /** Every tag in one change, so each bookmark is written once. */
+    tag: (ids: string[], raw: readonly string[]) => {
+      const tags = cleanTags(raw);
+      return tags.length ? enqueue({ kind: "tag", ids, tags }) : Promise.resolve(true);
     },
     /** Rename a tag everywhere; a name already in use merges the two, and null deletes it. */
     retag: (from: string, to: string | null) => {
@@ -237,42 +273,27 @@ export function createLibraryStore(
       const ids = snapshot.items
         .filter((item) => item.data.tags?.includes(from))
         .map((item) => item.id);
-      return enqueue({ kind: "tag", ids, tag, from });
+      return enqueue({ kind: "tag", ids, tags: tag ? [tag] : [], from });
     },
     /** Deletes after the undo window, which stays open while `held`, as when Undo is hovered. */
     remove(ids: string[], onCommit: () => void, held: () => boolean = () => false) {
       if (disposed) return () => {};
       const change: Change = { kind: "remove", ids };
       addPending(change);
-      let timer: ReturnType<typeof setTimeout>;
-      const commit = () => {
-        deleteTimers.delete(timer);
-        void schedule(change);
-        onCommit();
-      };
-      const wait = (ms: number) => {
-        timer = setTimeout(() => {
-          if (!held()) return commit();
-          deleteTimers.delete(timer);
-          wait(1500);
-        }, ms);
-        deleteTimers.set(timer, commit);
-      };
-      wait(BOOKMARK_UNDO_MS);
-      return () => {
-        if (!deleteTimers.delete(timer)) return;
-        clearTimeout(timer);
-        finishPending(change);
-      };
+      return undoWindow.open(
+        () => {
+          void schedule(change);
+          onCommit();
+        },
+        () => finishPending(change),
+        held,
+      );
     },
     settled: () => queue,
     dispose() {
       // Leaving Bookmarks confirms a removal still inside its undo window, and lets changes
       // already queued finish, instead of dropping what the person asked for.
-      for (const [timer, commit] of [...deleteTimers]) {
-        clearTimeout(timer);
-        commit();
-      }
+      undoWindow.flush();
       disposed = true;
       readGeneration++;
       remainingImports.clear();

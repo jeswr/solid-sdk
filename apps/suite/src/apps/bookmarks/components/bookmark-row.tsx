@@ -11,7 +11,8 @@ import {
 } from "@jeswr/suite-ui";
 import { Check, CheckSquare, Ellipsis, Pencil, Trash2, Undo2 } from "lucide-react";
 import type { CSSProperties } from "react";
-import { type BookmarkItem, bookmarkTitle } from "../lib/library";
+import { formatDay } from "@/lib/dates";
+import { type BookmarkItem, bookmarkTitle, localDay } from "../lib/library";
 import { siteName, siteTile } from "../lib/links";
 import { Highlight } from "./highlight";
 
@@ -72,13 +73,7 @@ export function BookmarkRow({
             <Highlight text={siteName(data.url)} terms={terms} />
           </span>
           {data.created && (
-            <time dateTime={data.created.toISOString()}>
-              {data.created.toLocaleDateString("en-GB", {
-                day: "numeric",
-                month: "short",
-                year: "numeric",
-              })}
-            </time>
+            <time dateTime={data.created.toISOString()}>{formatDay(localDay(data.created))}</time>
           )}
           {read && (
             <span className="bkm-read">
@@ -110,38 +105,20 @@ export function BookmarkRow({
         )}
       </div>
       <div className="bkm-actions">
-        <div className="bkm-quick-actions">
-          <IconButton
-            label={`${readLabel}: ${title}`}
-            variant="ghost"
-            disabled={!editable}
-            onClick={() => actions.setRead([id], !read)}
-          >
-            <ReadIcon size={16} aria-hidden="true" />
-          </IconButton>
-          <IconButton
-            label={`Edit ${title}`}
-            variant="ghost"
-            disabled={!editable}
-            onClick={() => actions.edit(item)}
-          >
-            <Pencil size={16} aria-hidden="true" />
-          </IconButton>
-          <IconButton
-            label={`Delete ${title}`}
-            variant="ghost"
-            disabled={!editable}
-            onClick={() => actions.remove([id])}
-          >
-            <Trash2 size={16} aria-hidden="true" />
-          </IconButton>
-        </div>
+        <IconButton
+          label={`${readLabel}: ${title}`}
+          variant="ghost"
+          className="bkm-quick-action"
+          disabled={!editable}
+          onClick={() => actions.setRead([id], !read)}
+        >
+          <ReadIcon size={16} aria-hidden="true" />
+        </IconButton>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <IconButton
               label={`Actions for ${title}`}
               variant="ghost"
-              className="bkm-row-menu"
               data-slot="dropdown-menu-trigger"
             >
               <Ellipsis size={18} aria-hidden="true" />

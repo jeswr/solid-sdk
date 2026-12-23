@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import {
   type EntryData,
   type JournalEntry,
@@ -6,6 +7,7 @@ import {
   type JournalStore,
 } from "@jeswr/solid-journal";
 import { expect, it, vi } from "vitest";
+import { UNDO_MS } from "../src/apps/bookmarks/state/undo-window";
 import { JournalController } from "../src/apps/journal/state/journal-controller";
 
 const data: EntryData = { text: "Today was a good day.", created: new Date("2026-11-11") };
@@ -525,12 +527,12 @@ it("reports an edit settled when saved, discarded or replaced, never on failure 
   await controller.settled();
   controller.save({ ...data, text: "Newer" }, original);
   await controller.settled();
+  // Another save of the entry does not hold these words, so they wait for a choice.
+  expect(replaced).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().failed).toMatchObject([{ data, conflict: true }]);
+  controller.discardFailed(controller.getSnapshot().failed[0]?.id as number);
   expect(replaced).toHaveBeenCalledOnce();
 
-  // A replaced edit that nobody waits for goes just as quietly.
-  vi.mocked(store.save).mockRejectedValueOnce(new Error("offline"));
-  controller.save(data, original);
-  await controller.settled();
   // An unrelated failed entry stays.
   vi.mocked(store.save).mockRejectedValueOnce(new Error("offline"));
   controller.save({ ...data, text: "Another entry" });
@@ -550,4 +552,82 @@ it("reports an edit settled when saved, discarded or replaced, never on failure 
   expect(overwritten).not.toHaveBeenCalled();
   await controller.settled();
   expect(overwritten).toHaveBeenCalledOnce();
+});
+
+it("refuses a stale draft's save even after this page saved a newer version", async () => {
+  const { store, controller } = fixture();
+  await controller.load();
+  controller.save({ ...data, text: "First draft" }, original);
+  await controller.settled();
+  // Two drafts began from version 1; following our own save would silently replace the first.
+  controller.save({ ...data, text: "Second draft" }, original, [], undefined, {
+    exact: true,
+    draft: "two",
+  });
+  await controller.settled();
+  expect(vi.mocked(store.save).mock.calls[1]?.[1]).toEqual(original);
+});
+
+it("gives a failed edit back for more writing without settling its draft", async () => {
+  const { store, controller } = fixture();
+  const settled = vi.fn();
+  vi.mocked(store.save).mockRejectedValueOnce(new Error("offline"));
+  controller.save(data, original, [], settled, { exact: true, draft: "one" });
+  await controller.settled();
+  const failed = controller.getSnapshot().failed[0];
+  expect(failed).toMatchObject({ draft: "one", exact: true });
+  controller.takeBack(failed?.id as number);
+  expect(controller.getSnapshot().failed).toEqual([]);
+  expect(settled).not.toHaveBeenCalled();
+});
+
+it("saves words as a new entry once the entry they belong to was deleted elsewhere", async () => {
+  const { store, controller, server } = fixture();
+  await controller.load();
+  server.delete(original.url);
+  vi.mocked(store.save).mockRejectedValueOnce({ code: "precondition-failed" });
+  controller.save({ ...data, text: "Not lost" }, original);
+  await controller.settled();
+  controller.saveFailedAsNew(-1);
+  controller.saveFailedAsNew(controller.getSnapshot().failed[0]?.id as number);
+  await controller.settled();
+  expect(vi.mocked(store.save).mock.lastCall?.[1]).toBeUndefined();
+  expect(controller.getSnapshot()).toMatchObject({ failed: [], entries: [{ text: "Not lost" }] });
+});
+
+it("drops a failed deletion once the entry was edited instead", async () => {
+  const { store, controller } = fixture();
+  await controller.load();
+  vi.mocked(store.remove).mockRejectedValueOnce(new Error("offline"));
+  controller.remove(original);
+  await controller.settled();
+  controller.save({ ...data, text: "Kept after all" }, original);
+  await controller.settled();
+  expect(controller.getSnapshot().failed).toEqual([]);
+});
+
+it("hides a deleted entry at once, brings it back on Undo and deletes it on leaving", async () => {
+  vi.useFakeTimers();
+  try {
+    const { store, controller } = fixture();
+    await controller.load();
+    const committed = vi.fn();
+    const undo = controller.removeWithUndo(original, committed, () => false);
+    expect(controller.getSnapshot()).toMatchObject({ entries: [], removing: 1 });
+    // A refresh during the window does not bring it back.
+    await controller.load();
+    expect(controller.getSnapshot().entries).toEqual([]);
+    undo();
+    expect(controller.getSnapshot()).toMatchObject({ entries: [original], removing: 0 });
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+    expect(store.remove).not.toHaveBeenCalled();
+    controller.removeWithUndo(original, committed, () => false);
+    controller.dispose();
+    await controller.settled();
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(original);
+    expect(committed).toHaveBeenCalledOnce();
+    expect(controller.getSnapshot()).toMatchObject({ entries: [], removing: 0 });
+  } finally {
+    vi.useRealTimers();
+  }
 });

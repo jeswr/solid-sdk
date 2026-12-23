@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 "use client";
 import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
+import { parseBookmark } from "@jeswr/solid-bookmark";
 import { BookmarkPrivacyError, createBookmarkRepository } from "@jeswr/solid-bookmark/pod";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient, StorageError } from "@jeswr/storage-client";
@@ -16,11 +17,13 @@ import {
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ensureSample } from "../demo/sample";
-import { createLibraryStore, type LibraryStore } from "./library-store";
+import { createLibraryStore, type LibraryStore, type Unsaved } from "./library-store";
 
 const Context = createContext<LibraryStore | null>(null);
 const DISCOVERY_TIMEOUT_MS = 30_000;
-function saveFailureMessage(error: unknown): string {
+/** The same bound as the bookmark package's own reads. */
+const BOOKMARK_MAX_BYTES = 1_048_576;
+function failureReason(error: unknown): string {
   if (error instanceof BookmarkPrivacyError) return error.message;
   if (error instanceof StorageError) {
     switch (error.code) {
@@ -30,9 +33,16 @@ function saveFailureMessage(error: unknown): string {
         return "Your pod denied the change. Check your permissions before retrying.";
       case "rate-limited":
         return "Your pod is receiving too many requests. Wait before retrying.";
+      case "precondition-failed":
+        return "This changed somewhere else first, so your change wasn't saved. The latest version is shown.";
     }
   }
-  return "Couldn't save your bookmark. The failed change was rolled back. Refresh before trying again.";
+  return "Couldn't save your change. Try again.";
+}
+function saveFailureMessage(error: unknown, { left, total }: Unsaved): string {
+  const reason = failureReason(error);
+  // The rest did change: "nothing happened" would be wrong, and doing it again finishes the job.
+  return total > 1 ? `${reason} ${left} of ${total} bookmarks were left as they were.` : reason;
 }
 export function BookmarksProvider({
   session,
@@ -85,7 +95,23 @@ export function BookmarksProvider({
         });
         await ensureSample(session, repository);
         if (!live) return;
-        opened = createLibraryStore(repository, (error) => toast.error(saveFailureMessage(error)));
+        opened = createLibraryStore(
+          repository,
+          (error, unsaved) => toast.error(saveFailureMessage(error, unsaved)),
+          async (url) => {
+            try {
+              const { dataset, etag } = await storage.readRdf(url, {
+                maxBytes: BOOKMARK_MAX_BYTES,
+                revalidate: true,
+              });
+              const data = parseBookmark(url, dataset);
+              return data && { url, etag, data };
+            } catch (error) {
+              if (error instanceof StorageError && error.code === "not-found") return undefined;
+              throw error;
+            }
+          },
+        );
         setStore(opened);
         void opened.load();
         off = session.subscribe(() => {

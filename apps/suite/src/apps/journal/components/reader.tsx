@@ -11,7 +11,7 @@ import {
   SafeMarkdown,
 } from "@jeswr/suite-ui";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { isEditableTarget } from "@/shell/lib/shortcuts";
 import { dayName, entryHeading, timeOfDay } from "../lib/entries";
 import { MoodIcon, moodName } from "./mood";
@@ -40,13 +40,10 @@ export function Reader({
   showTag: (tag: string) => void;
   returnFocus: () => void;
 }) {
-  /** The version on screen when Delete was chosen, so a newer one is not deleted unseen. */
-  const [deleting, setDeleting] = useState<JournalEntry>();
   const page = useRef<HTMLDivElement>(null);
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const turn = (next: JournalEntry | undefined) => {
     if (!next) return;
-    setDeleting(undefined);
     go(next);
     page.current?.scrollTo?.(0, 0);
   };
@@ -104,26 +101,14 @@ export function Reader({
             ))}
           </div>
         )}
-        {deleting ? (
-          <div className="jn-reader-actions">
-            <p role="alert">Delete this entry? This cannot be undone.</p>
-            <Button variant="outline" onClick={() => setDeleting(undefined)}>
-              Keep entry
-            </Button>
-            <Button variant="destructive" onClick={() => remove(deleting)}>
-              Delete permanently
-            </Button>
-          </div>
-        ) : (
-          <div className="jn-reader-actions">
-            <Button variant="ghost" disabled={!entry.etag} onClick={() => setDeleting(entry)}>
-              Delete entry
-            </Button>
-            <Button disabled={!entry.etag} onClick={edit}>
-              Edit entry
-            </Button>
-          </div>
-        )}
+        <div className="jn-reader-actions">
+          <Button variant="ghost" disabled={!entry.etag} onClick={() => remove(entry)}>
+            Delete
+          </Button>
+          <Button disabled={!entry.etag} onClick={edit}>
+            Edit entry
+          </Button>
+        </div>
         {(earlier || later) && (
           <nav className="jn-turn" aria-label="Other entries">
             <Button variant="ghost" disabled={!earlier} onClick={() => turn(earlier)}>

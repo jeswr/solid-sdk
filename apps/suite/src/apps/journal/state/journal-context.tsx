@@ -14,6 +14,7 @@ import {
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
 import type { PodSession } from "@/lib/session/pod-session";
+import { ACCOUNTS_KEY, parseAccounts } from "@/shell/lib/accounts-store";
 import { ensureSample } from "../demo/sample";
 import { openJournalData } from "../lib/data/store";
 import { createJournalDrafts, type JournalDrafts } from "../lib/drafts";
@@ -23,6 +24,21 @@ interface JournalContextValue {
   controller: JournalController;
   store: JournalStore;
   drafts: JournalDrafts;
+}
+/** Whether this browser still lists the account: the other tab that signed it out removed it. */
+function listed({ webId, storageUrl }: PodSession): boolean {
+  try {
+    const accounts = localStorage.getItem(ACCOUNTS_KEY);
+    return (
+      accounts === null ||
+      parseAccounts(accounts).accounts.some(
+        (account) => account.webId === webId && account.storageUrl === storageUrl,
+      )
+    );
+  } catch {
+    // Blocked storage holds no drafts either.
+    return true;
+  }
 }
 const Context = createContext<JournalContextValue | null>(null);
 export function JournalProvider({
@@ -53,6 +69,7 @@ export function JournalProvider({
     setPrivacyMessage(undefined);
     let stop: (() => void) | undefined;
     let opening: JournalStore | undefined;
+    let removals: JournalController | undefined;
     void (async () => {
       const journal = await openJournalData(session);
       const { store, take } = lendFirstLoad(journal, "list");
@@ -63,10 +80,12 @@ export function JournalProvider({
       const controller = new JournalController(journal, () =>
         toast.error("Couldn't save your journal. Your words are kept here for retry."),
       );
+      removals = controller;
       const drafts = createJournalDrafts(
         () => localStorage,
         session,
         () => session.active?.() !== false,
+        () => listed(session),
       );
       setValue({ controller, store: journal, drafts });
       // Registering only helps other apps find the journal, so it never holds up the entries.
@@ -105,6 +124,7 @@ export function JournalProvider({
     return () => {
       live = false;
       stop?.();
+      removals?.dispose();
     };
   }, [session, attempt]);
   return value ? (

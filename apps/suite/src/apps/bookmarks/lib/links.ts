@@ -52,17 +52,19 @@ export function guessTitle(url: string): string {
     : site;
 }
 
-/** Two addresses of the same page: scheme, `www.`, a final slash and tracking tags don't count. */
-function sameLink(url: string): string {
+/** The same for two addresses of one page: scheme, `www.`, a final slash, tracking tags, the order
+ * of the query and `#top` don't count. Other fragments do: they can name a part worth saving. */
+export function linkKey(url: string): string {
   const parsed = new URL(url);
   for (const name of [...parsed.searchParams.keys()])
     if (/^(utm_.+|fbclid|gclid)$/i.test(name)) parsed.searchParams.delete(name);
+  parsed.searchParams.sort();
   const path = parsed.pathname.replace(/\/+$/, "");
-  return `${siteName(url)}${path}?${parsed.searchParams}${parsed.hash}`;
+  return `${siteName(url)}${path}?${parsed.searchParams}${parsed.hash.replace(/^#top$/i, "")}`;
 }
 export function findSaved(items: readonly BookmarkItem[], url: string): BookmarkItem | undefined {
-  const wanted = sameLink(url);
-  return items.find((item) => sameLink(item.data.url) === wanted);
+  const wanted = linkKey(url);
+  return items.find((item) => linkKey(item.data.url) === wanted);
 }
 
 /** One letter and hue for a site, the same every time, made without asking the site for an icon. */

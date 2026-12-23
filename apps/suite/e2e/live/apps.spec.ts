@@ -221,11 +221,8 @@ test("Chat keeps a room and its messages", async ({ page }) => {
 
 test("Bookmarks keeps a link", async ({ page }) => {
   await page.goto("/bookmarks");
-  await button(page, "Add bookmark").click();
-  const editor = page.getByRole("dialog");
-  await editor.getByLabel("URL", { exact: true }).fill("https://example.org/pruning");
-  await editor.getByLabel("Title", { exact: true }).fill("Pruning guide");
-  await editor.getByRole("button", { name: "Save bookmark" }).click();
+  await page.getByLabel("Link to save", { exact: true }).fill("https://example.org/pruning-guide");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(main(page).getByText("Pruning guide").first()).toBeVisible();
   await reload(page);
   await expect(main(page).getByText("Pruning guide").first()).toBeVisible();

@@ -15,25 +15,23 @@ export function entryHeading(entry: Pick<EntryData, "title" | "text">): string {
   return entry.title?.trim() || excerpt(first, 60) || "Untitled entry";
 }
 const noon = (day: string) => new Date(`${day}T12:00:00Z`);
-/** "Wednesday 23 December", with the year once it is not this one. */
-export function dayName(day: string, today: string): string {
-  return noon(day)
-    .toLocaleDateString("en-GB", {
-      weekday: "long",
-      day: "numeric",
-      month: "long",
-      timeZone: "UTC",
-      ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }),
-    })
-    .replace(",", "");
+/** "Wednesday 23 December" as the reader writes it, with the year once it is not this one. */
+export function dayName(day: string, today: string, locale?: string): string {
+  return noon(day).toLocaleDateString(locale, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+    ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }),
+  });
 }
 /** Today and Yesterday by name; other days have none. */
 export function relativeDay(day: string, today: string): string | undefined {
   const days = (noon(today).getTime() - noon(day).getTime()) / 86_400_000;
   return days === 0 ? "Today" : days === 1 ? "Yesterday" : undefined;
 }
-export function timeOfDay(date: Date): string {
-  return date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+export function timeOfDay(date: Date, locale?: string): string {
+  return date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
 }
 
 export interface EntryFilters {
@@ -114,7 +112,7 @@ export function moodHistory(entries: readonly EntryData[], now: Date, days: numb
   return { points, averages };
 }
 /** The same moods as numbers, a month a row, newest first. */
-export function moodMonths(entries: readonly EntryData[], timeZone: string) {
+export function moodMonths(entries: readonly EntryData[], timeZone: string, locale?: string) {
   const months = new Map<string, Record<Mood, number>>();
   for (const { created, mood } of entries) {
     if (!mood) continue;
@@ -127,7 +125,7 @@ export function moodMonths(entries: readonly EntryData[], timeZone: string) {
     .sort(([a], [b]) => b.localeCompare(a))
     .map(([month, counts]) => ({
       month,
-      name: noon(`${month}-01`).toLocaleDateString("en-GB", {
+      name: noon(`${month}-01`).toLocaleDateString(locale, {
         month: "long",
         year: "numeric",
         timeZone: "UTC",

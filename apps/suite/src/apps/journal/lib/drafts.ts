@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { MOODS } from "@jeswr/solid-journal";
+import { type JournalEntry, MOODS } from "@jeswr/solid-journal";
 import { z } from "zod";
 
 /**
@@ -63,11 +63,34 @@ export function purgeDrafts(
   }
 }
 
+const words = (value: string | undefined) => (value ?? "").trim();
+const sameTags = (a: readonly string[] = [], b: readonly string[] = []) =>
+  JSON.stringify([...new Set(a)].sort()) === JSON.stringify([...new Set(b)].sort());
+/** Whether the pod has this draft: saved just before the page closed, or after leaving Journal. */
+export function draftSavedAs(draft: JournalDraft, entry: JournalEntry): boolean {
+  if (!entry.etag) return false;
+  if (draft.entry && (draft.entry.url !== entry.url || draft.entry.etag === entry.etag))
+    return false;
+  return (
+    words(entry.text) === words(draft.text) &&
+    words(entry.title) === words(draft.title) &&
+    words(entry.location) === words(draft.location) &&
+    words(entry.weather) === words(draft.weather) &&
+    entry.mood === draft.mood &&
+    entry.created.getTime() === Date.parse(draft.created) &&
+    sameTags(entry.tags, draft.tags) &&
+    // Photos added in the editor are in the entry only.
+    draft.images.every((image) => entry.images?.includes(image))
+  );
+}
+
 export function createJournalDrafts(
   storage: () => DraftStorage,
   account: DraftAccount,
   /** False once the account was switched away or signed out: nothing may be written then. */
   active: () => boolean = () => true,
+  /** False once this browser no longer lists the account, as after signing out in another tab. */
+  signedIn: () => boolean = () => true,
 ) {
   const listeners = new Set<() => void>();
   /** Drafts handed to the pod: their entry shows in the timeline, so they are not offered. */
@@ -107,10 +130,25 @@ export function createJournalDrafts(
       };
     },
     /** Another tab may have written or finished a draft. */
-    refresh: changed,
+    refresh() {
+      if (!signedIn())
+        purgeDrafts(
+          storage,
+          ({ webId, storageUrl }) => webId !== account.webId || storageUrl !== account.storageUrl,
+        );
+      changed();
+    },
+    /** What storage has now, which another tab may have written. */
+    stored(id: string): JournalDraft | undefined {
+      try {
+        return schema.parse(JSON.parse(storage().getItem(keyFor(account, id)) as string));
+      } catch {
+        return undefined;
+      }
+    },
     /** Synchronous, so the words are kept however the page goes away. False when they are not. */
     put(draft: JournalDraft): boolean {
-      if (!active()) return false;
+      if (!active() || !signedIn()) return false;
       try {
         storage().setItem(keyFor(account, draft.id), JSON.stringify(draft));
       } catch {
@@ -124,8 +162,16 @@ export function createJournalDrafts(
       sending.add(id);
       changed();
     },
-    remove(id: string) {
+    /** The pod did not take the entry and it is being written again. */
+    recall(id: string) {
       sending.delete(id);
+      changed();
+    },
+    /** With `updated`, only that version: another tab may have carried on writing. */
+    remove(id: string, updated?: number) {
+      sending.delete(id);
+      const now = updated === undefined ? undefined : this.stored(id);
+      if (now && now.updated !== updated) return changed();
       try {
         storage().removeItem(keyFor(account, id));
       } catch {

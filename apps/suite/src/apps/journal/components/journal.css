@@ -9,7 +9,6 @@
   min-width: 0;
 }
 .jn-header,
-.jn-toolbar,
 .jn-row {
   display: flex;
   align-items: center;
@@ -46,7 +45,6 @@
 }
 /* Sidebar */
 .jn-sidebar {
-  padding: var(--space-3) var(--space-2) var(--space-5);
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
@@ -98,9 +96,6 @@
   border: 0;
   margin: 0;
   padding: 0;
-}
-.jn-search {
-  flex: 0 1 300px;
 }
 .jn-with-icon {
   position: relative;
@@ -287,6 +282,31 @@
   max-height: 70dvh;
   object-fit: contain;
   border-radius: var(--radius-md);
+}
+/* Shown where the sidebar, which starts with the same action, is not. */
+.jn-fab {
+  position: fixed;
+  z-index: 5;
+  inset: auto 16px 24px auto;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--primary);
+  box-shadow: var(--shadow-2);
+  color: var(--primary-foreground);
+}
+@media (max-width: 1023px) {
+  .jn-page:has(.jn-fab) {
+    padding-bottom: 72px;
+  }
+}
+@media (max-width: 767px) {
+  .jn-fab {
+    bottom: calc(56px + env(safe-area-inset-bottom, 0px) + 16px);
+  }
 }
 .jn-notice {
   padding: var(--space-3) var(--space-4);
@@ -732,14 +752,6 @@
   .jn-page {
     gap: var(--space-3);
   }
-  .jn-toolbar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .jn-search {
-    flex: none;
-    order: -1;
-  }
   .jn-tabs button {
     flex: 1;
     padding-inline: var(--space-2);
@@ -822,6 +834,13 @@
   .jn-mini .jn-calendar .jn-calendar-day {
     height: 40px;
   }
+}
+.jn-sidebar nav {
+  display: grid;
+  gap: 2px;
+}
+.jn-sidebar nav a:hover {
+  background: var(--surface-2);
 }
 .jn-sidebar nav a {
   display: flex;

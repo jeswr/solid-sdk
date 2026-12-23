@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
+import { searchFor } from "./header-search";
 
 test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
@@ -32,27 +34,18 @@ async function view(page: Page, name: "All" | "Unread" | "Read") {
       name: narrow ? "Show" : "Bookmark views",
       exact: true,
     })
-    .getByRole("button", { name: new RegExp(`^${name}`) })
+    .getByRole(narrow ? "button" : "link", { name: new RegExp(`^${name}`) })
     .click();
 }
-/** A row's actions are buttons beside it, or one menu where there is no room or no hover. */
+/** A row's actions are in its menu at every width. */
 async function rowAction(
   page: Page,
   title: string,
   action: "Mark as read" | "Mark as unread" | "Delete" | "Select",
 ) {
   const row = page.locator(".bkm-item", { has: page.getByRole("link", { name: title }) });
-  if ((page.viewportSize()?.width ?? 1280) <= 640) {
-    await row.getByRole("button", { name: `Actions for ${title}` }).click();
-    await page.getByRole("menuitem", { name: action, exact: true }).click();
-  } else if (action === "Select")
-    await row.getByRole("checkbox", { name: `Select ${title}`, exact: true }).check();
-  else
-    await row
-      .getByRole("button", {
-        name: action === "Delete" ? `Delete ${title}` : `${action}: ${title}`,
-      })
-      .click();
+  await row.getByRole("button", { name: `Actions for ${title}` }).click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
 }
 async function option(page: Page, role: "menuitem" | "menuitemradio", name: string) {
   await page.getByRole("button", { name: "Bookmark options" }).click();
@@ -86,10 +79,12 @@ test("saves a pasted link, edits, reads, tags, imports, exports and keeps it all
   await expect(page.getByRole("alert")).toContainText("already saved this link");
   await page.getByRole("button", { name: "Show it", exact: true }).click();
   await expect(page.locator(".bkm-item")).toHaveCount(1);
-  await page.getByLabel("Search bookmarks").fill("remember spring");
+  await searchFor(page, "Search bookmarks", "remember spring");
+  // What was searched for stays out of the address and so out of the browser's history.
+  await expect(page).toHaveURL(/\/bookmarks$/);
   await expect(page.locator(".bkm-item")).toHaveCount(1);
   await expect(page.locator(".bkm-item mark").first()).toHaveText("Remember");
-  await page.getByLabel("Search bookmarks").fill("");
+  await page.getByRole("button", { name: "Clear search: remember spring" }).click();
   await rowAction(page, "The orchard notebook", "Mark as read");
   await saved(page);
   await view(page, "Unread");
@@ -110,7 +105,7 @@ test("saves a pasted link, edits, reads, tags, imports, exports and keeps it all
   await expect(link).toHaveCount(0);
   await page
     .getByRole("listitem")
-    .filter({ hasText: "Bookmark deleted" })
+    .filter({ hasText: "Deleted 'The orchard notebook'" })
     .getByRole("button", { name: "Undo", exact: true })
     .click();
   await saved(page);
@@ -157,9 +152,9 @@ test("tags combine with a view, survive reload and Back, and can be merged", asy
   await expect(page.locator(".bkm-item")).toHaveCount(6);
   await view(page, "Unread");
   const tags = page.getByRole("navigation", { name: "Bookmark tags" });
-  await tags.getByRole("button", { name: /^weekend/ }).click();
+  await tags.getByRole("link", { name: /^weekend/ }).click();
   await expect(page.locator(".bkm-item")).toHaveCount(2);
-  await tags.getByRole("button", { name: /^outdoors/ }).click();
+  await tags.getByRole("link", { name: /^outdoors/ }).click();
   await expect(page.locator(".bkm-item")).toHaveCount(1);
   await page.reload();
   await expect(page.locator(".bkm-item")).toHaveCount(1);
@@ -177,7 +172,7 @@ test("tags combine with a view, survive reload and Back, and can be merged", asy
   await saved(page);
   await page.reload();
   await expect(page.locator(".bkm-item")).toHaveCount(3);
-  await expect(tags.getByRole("button", { name: /^outdoors/ })).toHaveCount(0);
+  await expect(tags.getByRole("link", { name: /^outdoors/ })).toHaveCount(0);
 });
 
 test("works from the keyboard and with a link pasted on the page", async ({ page }) => {
@@ -198,9 +193,13 @@ test("works from the keyboard and with a link pasted on the page", async ({ page
   await page.keyboard.press("e");
   await expect(page.getByRole("dialog", { name: "Edit bookmark" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.keyboard.press("/");
-  await expect(page.getByLabel("Search bookmarks")).toBeFocused();
-  await page.getByLabel("Search bookmarks").blur();
+  // Phones have no such key, and keep the box behind a button.
+  if ((page.viewportSize()?.width ?? 1280) >= 768) {
+    await page.keyboard.press("/");
+    const search = page.getByRole("searchbox", { name: "Search bookmarks", exact: true });
+    await expect(search).toBeFocused();
+    await search.blur();
+  }
   await page.evaluate(() => {
     const data = new DataTransfer();
     data.setData("text/plain", "https://example.net/recipes/lemon-drizzle-cake");
@@ -273,7 +272,7 @@ test("responsive light and dark views, empty search, keyboard controls and offli
       ).toEqual([]);
       await option(page, "menuitemradio", "List");
     }
-  await page.getByRole("searchbox", { name: "Search bookmarks" }).fill("no such bookmark");
+  await searchFor(page, "Search bookmarks", "no such bookmark");
   await expect(page.getByText("No bookmarks match")).toBeVisible();
   await page.getByRole("button", { name: "Clear filters", exact: true }).click();
   await context.setOffline(true);

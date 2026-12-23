@@ -6,6 +6,7 @@ import {
   JournalPrivacyError,
   type JournalStore,
 } from "@jeswr/solid-journal";
+import { createUndoWindow } from "@/apps/bookmarks/state/undo-window";
 
 type Edit = {
   id: number;
@@ -14,15 +15,21 @@ type Edit = {
   photos?: Blob[];
   existing?: JournalEntry;
   overwrite?: boolean;
+  /** Start from exactly the version in `existing`, even if this page has saved a newer one. */
+  exact?: boolean;
+  /** The draft kept in this browser for this edit. */
+  draft?: string;
   /** Called once the pod has this edit or the person discards it: its draft can go. */
   settled?: (() => void) | undefined;
 };
-type FailedEdit = Omit<Edit, "overwrite"> & { conflict: boolean; privacyMessage?: string };
+export type FailedEdit = Omit<Edit, "overwrite"> & { conflict: boolean; privacyMessage?: string };
 export interface JournalSnapshot {
   entries: JournalEntry[];
   loading: boolean;
   error: boolean;
   saving: number;
+  /** Deletions still inside their undo window. */
+  removing: number;
   failed: FailedEdit[];
   skipped: number;
   needsPrivacy: boolean;
@@ -35,6 +42,8 @@ export class JournalController {
   private confirmed = new Map<string, Map<string, JournalEntry>>();
   private edits: Edit[] = [];
   private listeners = new Set<() => void>();
+  private undoWindow = createUndoWindow();
+  private hidden = new Set<string>();
   private queue = Promise.resolve();
   private generation = 0;
   private readGeneration = 0;
@@ -43,6 +52,7 @@ export class JournalController {
     loading: true,
     error: false,
     saving: 0,
+    removing: 0,
     failed: [],
     skipped: 0,
     needsPrivacy: false,
@@ -65,11 +75,13 @@ export class JournalController {
       if (edit.data) visible.set(edit.key, { ...edit.data, url: edit.key, etag: null });
       else visible.delete(edit.key);
     }
+    for (const url of this.hidden) visible.delete(url);
     this.snapshot = {
       ...this.snapshot,
       ...patch,
       entries: [...visible.values()].sort((a, b) => b.created.getTime() - a.created.getTime()),
       saving: this.edits.length,
+      removing: this.hidden.size,
     };
     for (const listener of this.listeners) listener();
   }
@@ -107,18 +119,46 @@ export class JournalController {
       });
     }
   }
-  save(data: EntryData, existing?: JournalEntry, photos: Blob[] = [], settled?: () => void): void {
+  save(
+    data: EntryData,
+    existing?: JournalEntry,
+    photos: Blob[] = [],
+    settled?: () => void,
+    options: Pick<Edit, "exact" | "draft"> = {},
+  ): void {
     this.enqueue({
       id: ++this.generation,
       key: existing?.url ?? `draft:${crypto.randomUUID()}`,
       data,
       photos,
       settled,
+      ...options,
       ...(existing ? { existing } : {}),
     });
   }
   remove(existing: JournalEntry): void {
     this.enqueue({ id: ++this.generation, key: existing.url, data: null, existing });
+  }
+  /** Hides the entry at once and deletes it after the undo window. Returns the undo. */
+  removeWithUndo(existing: JournalEntry, onCommit: () => void, held: () => boolean): () => void {
+    this.hidden.add(existing.url);
+    this.publish();
+    return this.undoWindow.open(
+      () => {
+        this.hidden.delete(existing.url);
+        this.remove(existing);
+        onCommit();
+      },
+      () => {
+        this.hidden.delete(existing.url);
+        this.publish();
+      },
+      held,
+    );
+  }
+  /** Leaving Journal carries out the deletions whose undo window is still open. */
+  dispose(): void {
+    this.undoWindow.flush();
   }
   private enqueue(edit: Edit) {
     this.edits.push(edit);
@@ -133,7 +173,7 @@ export class JournalController {
         } else {
           if (current?.url.startsWith("draft:")) current = undefined;
           const seen = new Set<string>();
-          while (current?.etag && !seen.has(current.etag)) {
+          while (!edit.exact && current?.etag && !seen.has(current.etag)) {
             seen.add(current.etag);
             const next = this.confirmed.get(edit.key)?.get(current.etag);
             if (!next) break;
@@ -166,12 +206,16 @@ export class JournalController {
           edit.settled?.();
           const currentUrl = current?.url;
           if (currentUrl) {
-            const replaced = (failed: FailedEdit) =>
-              !failed.conflict && failed.existing?.url === currentUrl;
-            for (const failed of this.snapshot.failed) if (replaced(failed)) failed.settled?.();
+            // Words that failed earlier were not in this save: they wait for the person's choice.
             this.snapshot = {
               ...this.snapshot,
-              failed: this.snapshot.failed.filter((failed) => !replaced(failed)),
+              failed: this.snapshot.failed.flatMap((failed) =>
+                failed.existing?.url !== currentUrl
+                  ? [failed]
+                  : failed.data || failed.conflict
+                    ? [{ ...failed, conflict: true }]
+                    : [],
+              ),
             };
           }
           // Optimistic entries have no validator (and new ones have a draft URL).
@@ -203,6 +247,8 @@ export class JournalController {
               data: edit.data,
               photos: edit.photos ?? [],
               settled: edit.settled,
+              ...(edit.exact ? { exact: true } : {}),
+              ...(edit.draft ? { draft: edit.draft } : {}),
               ...(current ? { existing: current } : {}),
               ...(error instanceof JournalPrivacyError ? { privacyMessage: error.message } : {}),
               conflict:
@@ -237,6 +283,23 @@ export class JournalController {
     // explicitly starts a fresh create instead of resuming its interrupted URL.
     const data = edit.key.startsWith("draft:") && edit.data ? { ...edit.data } : edit.data;
     this.enqueue({ ...edit, data, id: ++this.generation, overwrite: true });
+  }
+  /** For an entry that was deleted elsewhere: there is nothing left to overwrite. */
+  saveFailedAsNew(id: number): void {
+    const edit = this.snapshot.failed.find((edit) => edit.id === id);
+    if (!edit?.data) return;
+    this.drop(id);
+    const { existing: _gone, conflict: _conflict, ...rest } = edit;
+    this.enqueue({
+      ...rest,
+      key: `draft:${crypto.randomUUID()}`,
+      data: { ...edit.data },
+      id: ++this.generation,
+    });
+  }
+  /** Hands a failed edit back for more writing. Its draft is not settled: it is in use again. */
+  takeBack(id: number): void {
+    this.drop(id);
   }
   discardFailed(id: number): void {
     this.snapshot.failed.find((edit) => edit.id === id)?.settled?.();

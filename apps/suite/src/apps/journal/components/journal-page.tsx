@@ -19,8 +19,8 @@ import {
   EmptyState,
   ErrorState,
   IconButton,
-  Input,
   LoadingSkeleton,
+  toast,
 } from "@jeswr/suite-ui";
 import {
   BookOpen,
@@ -29,18 +29,21 @@ import {
   Ellipsis,
   LockKeyhole,
   Plus,
-  Search,
   Smile,
+  Tag,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type AppShortcut, AppShortcuts } from "@/apps/bookmarks/components/app-shortcuts";
 import { Highlight } from "@/apps/bookmarks/components/highlight";
+import { fromSidebar, SideLink } from "@/apps/bookmarks/components/side-link";
 import { type AddressMode, useUrlQuery } from "@/apps/bookmarks/components/use-url-query";
 import { matchExcerpt, searchTerms } from "@/apps/bookmarks/lib/highlight";
+import { UNDO_MS, undoHovered } from "@/apps/bookmarks/state/undo-window";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import type { JournalDraft } from "../lib/drafts";
+import { draftSavedAs, type JournalDraft } from "../lib/drafts";
 import {
   dayName,
   type EntryFilters,
@@ -52,8 +55,9 @@ import {
   timeOfDay,
 } from "../lib/entries";
 import { useDrafts, useJournal } from "../state/journal-context";
+import type { FailedEdit } from "../state/journal-controller";
 import { JournalCalendar } from "./calendar";
-import { Editor } from "./editor";
+import { Editor, type EditorStart, type Unfinished } from "./editor";
 import { MoodIcon, moodName } from "./mood";
 import { MoodsView } from "./moods-view";
 import { Photo } from "./photo";
@@ -72,11 +76,17 @@ const noFilters: EntryFilters = { search: "" };
 /** An entry's own file name: its address in the page carries nothing about its words. */
 const entryName = (url: string) => url.slice(url.lastIndexOf("/") + 1);
 
+/** An editor. It stays mounted when closed with anything unsaved, which may be all there is. */
 interface Writing {
+  key: string;
+  /** The draft it keeps in this browser. */
   id: string;
-  entry?: JournalEntry;
-  draft?: JournalDraft;
+  entry?: JournalEntry | undefined;
+  start?: EditorStart;
+  photos?: File[];
   day?: string;
+  /** What it held when it was closed. */
+  unfinished?: Unfinished;
   /** The entry has changed in the pod since this draft was started. */
   stale?: boolean;
 }
@@ -87,6 +97,7 @@ export function JournalPage() {
     loading,
     error,
     saving,
+    removing,
     failed,
     skipped,
     needsPrivacy,
@@ -110,15 +121,12 @@ export function JournalPage() {
   const pushed = useRef(false);
   const [filters, setFilters] = useState(noFilters);
   const [limit, setLimit] = useState(PAGE);
-  /** A new entry stays mounted when closed, with its photos, until it is saved or discarded. */
-  const [fresh, setFresh] = useState<Writing>();
-  const [freshOpen, setFreshOpen] = useState(false);
-  const [editing, setEditing] = useState<Writing>();
+  const [writings, setWritings] = useState<Writing[]>([]);
+  const [openKey, setOpenKey] = useState<string>();
   const [discarding, setDiscarding] = useState<string>();
   const focusReturn = useRef<HTMLElement | null>(null);
   const writing = useRef(false);
-  writing.current = freshOpen || editing !== undefined;
-  const search = useRef<HTMLInputElement>(null);
+  writing.current = openKey !== undefined;
   const sentinel = useRef<HTMLDivElement>(null);
 
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -135,34 +143,28 @@ export function JournalPage() {
   // Turn pages through what is listed, or everything when the entry came from elsewhere.
   const order = selected && filtered.includes(selected) ? filtered : entries;
   const place = selected ? order.indexOf(selected) : -1;
-  const linkTarget = saving > 0 || failed.length > 0 || fresh || editing ? "_blank" : "_self";
-  const unsafe = saving > 0 || failed.some((edit) => edit.photos?.length);
-
+  const linkTarget = saving > 0 || failed.length > 0 || writings.length > 0 ? "_blank" : "_self";
+  /** Failed words or photos that only this page has. */
+  const onlyHere = failed.some(
+    (edit) => edit.photos?.length || (edit.data && !(edit.draft && drafts.stored(edit.draft))),
+  );
+  useEffect(() => (onlyHere ? warnBeforeLeaving() : undefined), [onlyHere]);
+  // These finish when the person moves to another app, but not when the page closes.
+  const busy = saving > 0 || removing > 0;
   useEffect(() => {
-    if (!unsafe) return;
+    if (!busy) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     addEventListener("beforeunload", warn);
     return () => removeEventListener("beforeunload", warn);
-  }, [unsafe]);
+  }, [busy]);
   useEffect(() => {
     const refresh = () => drafts.refresh();
     addEventListener("storage", refresh);
     return () => removeEventListener("storage", refresh);
   }, [drafts]);
   useEffect(() => {
-    // Saved just before the page closed: the pod has this entry, so its draft is done.
     for (const draft of stored)
-      if (
-        entries.some(
-          (entry) =>
-            entry.etag &&
-            entry.text === draft.text &&
-            (entry.title ?? "") === draft.title &&
-            entry.created.getTime() === Date.parse(draft.created) &&
-            !draft.entry,
-        )
-      )
-        drafts.remove(draft.id);
+      if (entries.some((entry) => draftSavedAs(draft, entry))) drafts.remove(draft.id);
   }, [entries, stored, drafts]);
   useEffect(() => {
     const element = sentinel.current;
@@ -204,19 +206,29 @@ export function JournalPage() {
     go({ entry: null }, pushed.current ? "back" : "replace");
     pushed.current = false;
   };
+  /** Opens the editor that already holds this draft, or a new one. */
+  const write = (next: Omit<Writing, "key">) => {
+    // From the reader, focus goes back to the entry it was opened from.
+    if (!selected) rememberFocus();
+    const held = writings.find((item) => item.id === next.id);
+    const key = held?.key ?? crypto.randomUUID();
+    if (!held) setWritings((items) => [...items, { ...next, key }]);
+    setOpenKey(key);
+  };
+  const patchWriting = (key: string, patch: Partial<Writing>) =>
+    setWritings((items) => items.map((item) => (item.key === key ? { ...item, ...patch } : item)));
+  const closeWriting = (key: string, unfinished?: Unfinished) => {
+    setOpenKey(undefined);
+    if (unfinished) patchWriting(key, { unfinished });
+    else setWritings((items) => items.filter((item) => item.key !== key));
+  };
   const newEntry = (day?: string) => {
-    rememberFocus();
     // Reopen what was closed unsaved, unless a day was picked for a new entry.
-    if (!fresh || day) setFresh({ id: crypto.randomUUID(), ...(day ? { day } : {}) });
-    setFreshOpen(true);
+    const held = day ? undefined : writings.findLast((item) => !item.entry);
+    write(held ?? { id: crypto.randomUUID(), ...(day ? { day } : {}) });
   };
   const resume = (draft: JournalDraft) => {
-    rememberFocus();
-    if (!draft.entry) {
-      if (fresh?.id !== draft.id) setFresh({ id: draft.id, draft });
-      setFreshOpen(true);
-      return;
-    }
+    if (!draft.entry) return write({ id: draft.id, start: draft });
     const current = entries.find((entry) => entry.url === draft.entry?.url);
     // An entry changed elsewhere since keeps the version the draft started from, so saving
     // reports the conflict instead of overwriting.
@@ -236,17 +248,65 @@ export function JournalPage() {
             created: new Date(draft.created),
             ...(mood ? { mood } : {}),
           };
-    setEditing({ id, entry, draft, stale });
+    write({ id, entry, start: draft, stale });
+  };
+  /** The version the pod did not take, with its photos. It is a draft again until it is saved. */
+  const rewrite = ({ id, data, existing, photos, draft = crypto.randomUUID() }: FailedEdit) => {
+    controller.takeBack(id);
+    drafts.recall(draft);
+    if (data) write({ id: draft, entry: existing, start: data, photos: photos as File[] });
+  };
+  const editEntry = (entry: JournalEntry) => {
+    const held = writings.find((item) => item.entry?.url === entry.url);
+    const refused = failed.findLast((edit) => edit.data && edit.existing?.url === entry.url);
+    const draft = stored.find((item) => item.entry?.url === entry.url);
+    if (held) write(held);
+    else if (refused) rewrite(refused);
+    else if (draft) resume(draft);
+    else write({ id: crypto.randomUUID(), entry });
+  };
+  const remove = (entry: JournalEntry) => {
+    const id = crypto.randomUUID();
+    const undo = controller.removeWithUndo(entry, () => toast.dismiss(id), undoHovered);
+    toast(`Deleted '${entryHeading(entry)}'`, {
+      id,
+      duration: UNDO_MS,
+      action: { label: "Undo", onClick: undo },
+    });
   };
   const discard = (id: string) => {
     drafts.remove(id);
-    if (fresh?.id === id) setFresh(undefined);
+    setWritings((items) => items.filter((item) => item.id !== id));
     setDiscarding(undefined);
   };
-  const shortcuts: AppShortcut[] = [
-    ["c", "New entry", newEntry],
-    ["/", "Search your journal", () => search.current?.focus()],
+  /** Everything unfinished: drafts this browser stored, and words that only this page has. */
+  const unfinished = [
+    ...stored.map((draft) => ({
+      id: draft.id,
+      entry: draft.entry,
+      title: draft.title,
+      text: draft.text,
+      updated: draft.updated as number | undefined,
+      photos: writings.find((item) => item.id === draft.id)?.unfinished?.photos ?? 0,
+      resume: () => resume(draft),
+    })),
+    ...writings.flatMap((item) =>
+      item.unfinished && !stored.some((draft) => draft.id === item.id)
+        ? [
+            {
+              id: item.id,
+              entry: item.entry,
+              ...item.unfinished,
+              updated: undefined,
+              resume: () => write(item),
+            },
+          ]
+        : [],
+    ),
   ];
+  const shortcuts: AppShortcut[] = [["c", "New entry", () => newEntry()]];
+  /** The address of a view, with nothing else kept. */
+  const viewQuery = (next: View) => (next === "timeline" ? "" : `view=${next}`);
 
   const groups = Map.groupBy(filtered.slice(0, limit), (entry) => dayKey(entry.created, timeZone));
   const tags = entryTags(entries);
@@ -258,6 +318,23 @@ export function JournalPage() {
   ));
   const sidebar = (
     <div className="jn-sidebar">
+      <Button onClick={() => fromSidebar(() => newEntry())}>
+        <Plus size={18} aria-hidden="true" />
+        New entry
+      </Button>
+      <nav aria-label="Journal views">
+        {VIEWS.map(({ key, label, icon: Icon }) => (
+          <SideLink
+            key={key}
+            query={viewQuery(key)}
+            current={view === key}
+            onSelect={() => (view !== key || reading) && go({ view: key, entry: null }, "push")}
+          >
+            <Icon size={18} aria-hidden="true" />
+            <span>{label}</span>
+          </SideLink>
+        ))}
+      </nav>
       <JournalCalendar
         mini
         entries={entries}
@@ -301,6 +378,7 @@ export function JournalPage() {
                 aria-pressed={filters.tag === tag}
                 onClick={() => toggle("tag", tag)}
               >
+                <Tag size={18} aria-hidden="true" />
                 <span className="jn-memory-title">{tag}</span>
                 <span className="jn-count">{count}</span>
               </Button>
@@ -311,9 +389,7 @@ export function JournalPage() {
       {entries.length > 0 && (
         <p className="jn-muted jn-totals">
           {entries.length} {entries.length === 1 ? "entry" : "entries"},{" "}
-          {entries
-            .reduce((total, entry) => total + wordCount(entry.text), 0)
-            .toLocaleString("en-GB")}{" "}
+          {entries.reduce((total, entry) => total + wordCount(entry.text), 0).toLocaleString()}{" "}
           words
           {/* Only ever good news: a missed day is not mentioned. */}
           {streak > 1 && <span>{streak} days in a row</span>}
@@ -321,13 +397,25 @@ export function JournalPage() {
       )}
     </div>
   );
-  const chips: { key: "day" | "mood" | "tag"; label: string }[] = [
+  const chips: { key: "search" | "day" | "mood" | "tag"; label: string }[] = [
+    ...(filters.search ? [{ key: "search" as const, label: `“${filters.search}”` }] : []),
     ...(filters.day ? [{ key: "day" as const, label: dayName(filters.day, today) }] : []),
     ...(filters.mood ? [{ key: "mood" as const, label: moodName(filters.mood) }] : []),
     ...(filters.tag ? [{ key: "tag" as const, label: `#${filters.tag}` }] : []),
   ];
   return (
-    <AppFrame app="journal" sidebar={sidebar}>
+    <AppFrame
+      app="journal"
+      sidebar={sidebar}
+      search={{
+        placeholder: "Search your journal",
+        action: "/journal",
+        scopeLabel: "in Journal",
+        query: filters.search,
+        // Kept out of the address, which stays in the browser's history after signing out.
+        onSubmit: (words) => filter({ search: words }),
+      }}
+    >
       <AppShortcuts group="Journal" shortcuts={shortcuts} />
       <div className="jn-page">
         <header className="jn-header">
@@ -339,10 +427,6 @@ export function JournalPage() {
             </p>
           </div>
           <div className="jn-step">
-            <Button onClick={() => newEntry()}>
-              <Plus size={18} aria-hidden="true" />
-              New entry
-            </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <IconButton
@@ -390,21 +474,18 @@ export function JournalPage() {
               ? "Some changes haven't been saved to your pod."
               : ""}
         </div>
-        <UnsavedChanges />
-        {!(freshOpen || editing) &&
-          stored.map((draft) => (
+        <UnsavedChanges edit={rewrite} />
+        {openKey === undefined &&
+          unfinished.map((draft) => (
             <section key={draft.id} className="jn-notice jn-draft" aria-label="Unsaved draft">
               <div>
                 <strong>
                   {draft.entry ? "Unsaved changes to" : "Unsaved draft:"} “{entryHeading(draft)}”
                 </strong>
                 <p className="jn-muted">
-                  Last changed{" "}
-                  {(
-                    relativeDay(dayKey(new Date(draft.updated), timeZone), today) ??
-                    dayName(dayKey(new Date(draft.updated), timeZone), today)
-                  ).replace(/^(Today|Yesterday)$/, (day) => day.toLowerCase())}{" "}
-                  at {timeOfDay(new Date(draft.updated))}. Kept in this browser only.
+                  {draft.updated === undefined
+                    ? "Kept only until you close this tab."
+                    : `Last changed ${changedAt(new Date(draft.updated), timeZone, today)}. Kept in this browser until you sign out.${draft.photos ? " New photos are kept until you close this tab." : ""}`}
                 </p>
               </div>
               {discarding === draft.id ? (
@@ -418,7 +499,7 @@ export function JournalPage() {
                 </div>
               ) : (
                 <div className="jn-step">
-                  <Button onClick={() => resume(draft)}>Continue writing</Button>
+                  <Button onClick={draft.resume}>Continue writing</Button>
                   <Button variant="ghost" onClick={() => setDiscarding(draft.id)}>
                     Discard
                   </Button>
@@ -433,32 +514,19 @@ export function JournalPage() {
             entries are private.
           </div>
         )}
-        <div className="jn-toolbar">
-          <fieldset className="jn-tabs" aria-label="Journal view">
-            {VIEWS.map(({ key, label, icon: Icon }) => (
-              <Button
-                key={key}
-                variant={view === key ? "secondary" : "ghost"}
-                aria-pressed={view === key}
-                onClick={() => view !== key && go({ view: key }, "push")}
-              >
-                <Icon size={16} aria-hidden="true" />
-                {label}
-              </Button>
-            ))}
-          </fieldset>
-          <search className="jn-with-icon jn-search">
-            <Search size={16} aria-hidden="true" />
-            <Input
-              ref={search}
-              type="search"
-              aria-label="Search your journal"
-              placeholder="Search"
-              value={filters.search}
-              onChange={(event) => filter({ search: event.target.value })}
-            />
-          </search>
-        </div>
+        <fieldset className="jn-tabs suite-in-sidebar" aria-label="Journal view">
+          {VIEWS.map(({ key, label, icon: Icon }) => (
+            <Button
+              key={key}
+              variant={view === key ? "secondary" : "ghost"}
+              aria-pressed={view === key}
+              onClick={() => view !== key && go({ view: key }, "push")}
+            >
+              <Icon size={16} aria-hidden="true" />
+              {label}
+            </Button>
+          ))}
+        </fieldset>
         {chips.length > 0 && (
           <fieldset className="jn-chips" aria-label="Filters">
             {chips.map(({ key, label }) => (
@@ -467,7 +535,7 @@ export function JournalPage() {
                 type="button"
                 className="jn-chip"
                 aria-label={`Clear filter: ${label}`}
-                onClick={() => filter({ [key]: undefined })}
+                onClick={() => filter({ [key]: key === "search" ? "" : undefined })}
               >
                 {label}
                 <X size={14} aria-hidden="true" />
@@ -592,28 +660,30 @@ export function JournalPage() {
             </Button>
           )}
         </div>
+        <button
+          type="button"
+          className="jn-fab suite-in-sidebar"
+          aria-label="New entry"
+          onClick={() => newEntry()}
+        >
+          <Plus size={24} aria-hidden="true" />
+        </button>
       </div>
-      {fresh && (
+      {writings.map(({ key, id, entry, start, photos, day, stale }) => (
         <Editor
-          key={fresh.id}
-          {...fresh}
-          returnFocus={() => focusReturn.current?.focus()}
-          open={freshOpen}
-          close={(saved) => {
-            setFreshOpen(false);
-            if (saved) setFresh(undefined);
-          }}
-        />
-      )}
-      {editing && (
-        <Editor
-          key={editing.id}
-          {...editing}
-          open
-          close={() => setEditing(undefined)}
+          key={key}
+          id={id}
+          entry={entry}
+          start={start}
+          startPhotos={photos}
+          day={day}
+          stale={stale}
+          open={openKey === key}
+          close={(rest) => closeWriting(key, rest)}
+          moved={(next) => patchWriting(key, { id: next })}
           returnFocus={() => focusReturn.current?.focus()}
         />
-      )}
+      ))}
       {selected && (
         <Reader
           entry={selected}
@@ -623,13 +693,11 @@ export function JournalPage() {
           go={(entry) => go({ entry: entryName(entry.url) }, "replace")}
           close={closeReader}
           edit={() => {
-            const draft = stored.find((item) => item.entry?.url === selected.url);
-            if (draft) resume(draft);
-            else setEditing({ id: crypto.randomUUID(), entry: selected });
+            editEntry(selected);
             closeReader();
           }}
           remove={(entry) => {
-            controller.remove(entry);
+            remove(entry);
             closeReader();
           }}
           showTag={(tag) => {
@@ -643,6 +711,11 @@ export function JournalPage() {
       )}
     </AppFrame>
   );
+}
+/** "today at 17:47", or the day's name. */
+function changedAt(date: Date, timeZone: string, today: string): string {
+  const day = dayKey(date, timeZone);
+  return `${relativeDay(day, today)?.toLowerCase() ?? dayName(day, today)} at ${timeOfDay(date)}`;
 }
 const cleared = { mood: undefined, tag: undefined, day: undefined };
 

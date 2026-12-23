@@ -9,7 +9,7 @@ const header = (page: Page) => page.locator(".suite-topbar");
 const height = async (page: Page) => (await header(page).boundingBox())?.height ?? 0;
 
 for (const [path, action] of [
-  ["/bookmarks", "Add bookmark"],
+  ["/bookmarks", "Search bookmarks"],
   ["/recipes", "New recipe"],
 ] as const)
   test(`${path} keeps its actions on the header's one line on a phone`, async ({ page }) => {

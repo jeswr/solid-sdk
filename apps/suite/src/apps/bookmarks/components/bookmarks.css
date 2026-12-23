@@ -23,17 +23,30 @@
   font-size: var(--text-sm);
 }
 .bkm-sidebar {
-  padding: var(--space-3) var(--space-2);
   min-width: 0;
+}
+.bkm-sidebar > button {
+  width: 100%;
+  margin-bottom: var(--space-3);
 }
 .bkm-sidebar nav {
   display: grid;
   gap: 2px;
 }
-.bkm-sidebar :where(nav button) {
-  justify-content: space-between;
-  width: 100%;
-  font-weight: 450;
+.bkm-sidebar nav a {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-h);
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-md);
+  min-width: 0;
+}
+.bkm-sidebar nav a:hover {
+  background: var(--surface-2);
+}
+.bkm-sidebar :where(nav a) > :last-child {
+  margin-inline-start: auto;
 }
 .bkm-count {
   color: var(--foreground-muted);
@@ -90,11 +103,6 @@
 .bkm-field input {
   padding-inline-start: 38px;
   background: var(--surface);
-}
-.bkm-toolbar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
 }
 .bkm-views,
 .bkm-active-tags {
@@ -306,19 +314,15 @@
   border-radius: 2px;
 }
 .bkm-actions {
+  display: flex;
   flex: none;
   margin-block: -4px;
 }
-.bkm-quick-actions {
-  display: flex;
+.bkm-quick-action:not(:focus-visible) {
   opacity: 0;
 }
-.bkm-item:hover .bkm-quick-actions,
-.bkm-quick-actions:focus-within {
+.bkm-item:hover .bkm-quick-action {
   opacity: 1;
-}
-.bkm-actions .bkm-row-menu {
-  display: none;
 }
 .bkm-menu [role^="menuitem"] {
   min-height: var(--control-h);
@@ -326,11 +330,8 @@
 }
 /* Touch has no hover: one menu holds the actions, and boxes appear once you start selecting. */
 @media (hover: none), (max-width: 640px) {
-  .bkm-quick-actions {
+  .bkm-item .bkm-actions > .bkm-quick-action {
     display: none;
-  }
-  .bkm-actions .bkm-row-menu {
-    display: inline-flex;
   }
   .bkm-collection:not([data-selecting]) .bkm-check:not(:focus-visible) {
     display: none;
@@ -379,6 +380,35 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   overflow-wrap: anywhere;
+}
+/* Shown where the sidebar, which starts with the same action, is not. */
+.bkm-fab {
+  position: fixed;
+  z-index: 5;
+  inset: auto 16px 24px auto;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--primary);
+  box-shadow: var(--shadow-2);
+  color: var(--primary-foreground);
+}
+@media (max-width: 1023px) {
+  .bkm-page:has(.bkm-fab) {
+    padding-bottom: 72px;
+  }
+}
+/* The box it opens is in use, or a selection has its own actions. */
+.bkm-page:has(.bkm-selection, .bkm-quick:focus-within) .bkm-fab {
+  display: none;
+}
+@media (max-width: 767px) {
+  .bkm-fab {
+    bottom: calc(56px + env(safe-area-inset-bottom, 0px) + 16px);
+  }
 }
 .bkm-more {
   align-self: center;
@@ -442,12 +472,6 @@
   .bkm-heading {
     min-height: 36px;
     margin-block: calc(-1 * var(--space-2));
-  }
-  .bkm-toolbar {
-    flex-wrap: wrap;
-  }
-  .bkm-toolbar .bkm-field {
-    flex-basis: 100%;
   }
   .bkm-item {
     padding: var(--space-3);

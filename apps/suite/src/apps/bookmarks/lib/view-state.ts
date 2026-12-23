@@ -4,23 +4,21 @@ import type { BookmarkSort, BookmarkView } from "./library";
 export interface LibraryFilters {
   view: BookmarkView;
   tags: string[];
-  search: string;
 }
-/** The address names the filters, so a reload, Back or a saved link returns to them. */
+/** The address names the view and tags, so a reload, Back or a saved link returns to them. It
+ * never holds searched words: addresses stay in the browser's history after signing out. */
 export function readFilters(query: string): LibraryFilters {
   const params = new URLSearchParams(query);
   const view = params.get("view");
   return {
     view: view === "unread" ? "unread" : view === "read" ? "archived" : "all",
     tags: [...new Set(params.getAll("tag").filter(Boolean))],
-    search: params.get("q") ?? "",
   };
 }
-export function writeFilters({ view, tags, search }: LibraryFilters): string {
+export function writeFilters({ view, tags }: LibraryFilters): string {
   const params = new URLSearchParams();
   if (view !== "all") params.set("view", view === "archived" ? "read" : view);
   for (const tag of tags) params.append("tag", tag);
-  if (search) params.set("q", search);
   return params.toString();
 }
 

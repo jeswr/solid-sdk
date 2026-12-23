@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
   bookmarkDraft,
@@ -9,6 +10,8 @@ import {
   bookmarkTags,
   bookmarkTitle,
   importSizeMessage,
+  localDay,
+  rebaseDraft,
   visibleBookmarks,
 } from "../src/apps/bookmarks/lib/library";
 
@@ -170,4 +173,18 @@ describe("bookmark presentation", () => {
     ]);
     expect(bookmarkTags([])).toEqual([]);
   });
+});
+
+it("moves a failed edit onto the latest version, keeping only what was changed", () => {
+  const url = "https://example.org/one";
+  const opening = { url, title: "Old", notes: "Old notes", tags: ["a"] };
+  const draft = { ...bookmarkEditorFields(opening), notes: "My notes" };
+  expect(
+    rebaseDraft(draft, opening, { url, title: "Theirs", notes: "Their notes", tags: ["a", "b"] }),
+  ).toMatchObject({ url, title: "Theirs", notes: "My notes", tags: ["a", "b"] });
+});
+
+it("dates a bookmark by the reader's own day", () => {
+  // Just after midnight in a London summer is still the day before in UTC.
+  expect(localDay(new Date("2026-07-01T23:30:00Z"))).toBe("2026-07-02");
 });

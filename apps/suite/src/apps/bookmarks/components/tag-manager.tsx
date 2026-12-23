@@ -23,7 +23,8 @@ export function TagManager({
   onRetag,
 }: {
   onClose(): void;
-  onRetag: (from: string, to: string | null) => void;
+  /** Moves the tag filter along; the returned function puts it back. */
+  onRetag: (from: string, to: string | null) => () => void;
 }) {
   const store = useBookmarks();
   const tags = bookmarkTags(useBookmarkSnapshot().items);
@@ -34,8 +35,9 @@ export function TagManager({
   const to = name.trim();
   const merging = work && to !== work.tag ? counts.get(to) : undefined;
   const finish = (from: string, next: string | null) => {
-    void store?.retag(from, next);
-    onRetag(from, next);
+    const restore = onRetag(from, next);
+    // When some bookmarks kept the old tag, the filter must still find them.
+    void store?.retag(from, next).then((done) => done || restore());
     setWork(undefined);
   };
   return (

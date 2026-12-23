@@ -91,7 +91,7 @@ export function MoodsView({
                   key={`${point.entry.created.getTime()}-${point.at}`}
                   className="jn-point"
                   style={{ left: `${point.at * 100}%`, top: `${height(point.level)}%` }}
-                  title={`${point.entry.created.toLocaleDateString("en-GB", { day: "numeric", month: "long" })}: ${moodName(point.entry.mood ?? "okay")}. ${entryHeading(point.entry)}`}
+                  title={`${point.entry.created.toLocaleDateString(undefined, { day: "numeric", month: "long" })}: ${moodName(point.entry.mood ?? "okay")}. ${entryHeading(point.entry)}`}
                 />
               ))}
             </div>

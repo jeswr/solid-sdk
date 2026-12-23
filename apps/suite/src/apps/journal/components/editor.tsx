@@ -3,6 +3,7 @@
 "use client";
 import {
   dayKey,
+  type EntryData,
   type JournalEntry,
   MOODS,
   type Mood,
@@ -24,8 +25,8 @@ import {
 import { CalendarClock, CloudSun, ImagePlus, Lightbulb, MapPin, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { TagField } from "@/apps/bookmarks/components/tag-field";
-import type { JournalDraft } from "../lib/drafts";
+import { escapeSuggestionsFirst, TagField } from "@/apps/bookmarks/components/tag-field";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { dayName, entryPlaces, entryTags, promptFor, timeOfDay } from "../lib/entries";
 import { useJournal } from "../state/journal-context";
 import { MoodIcon, moodName } from "./mood";
@@ -46,7 +47,19 @@ function dateInput(date: Date) {
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
   return local.toISOString().slice(0, 16);
 }
-function fieldsOf(value: Partial<JournalEntry> | JournalDraft | undefined, date: Date): Fields {
+/** What an editor starts from: a draft's own fields, or a version the pod did not take. */
+export interface EditorStart extends Omit<Partial<EntryData>, "created" | "mood"> {
+  created: Date | string;
+  mood?: EntryData["mood"] | undefined;
+}
+/** What a closed editor still holds. */
+export interface Unfinished {
+  title: string;
+  text: string;
+  /** New photos, which only this page has. */
+  photos: number;
+}
+function fieldsOf(value: Omit<EditorStart, "created"> | undefined, date: Date): Fields {
   return {
     title: value?.title ?? "",
     text: value?.text ?? "",
@@ -63,23 +76,29 @@ const photoKey = (file: File) => `${file.name}-${file.lastModified}-${file.size}
 export function Editor({
   id,
   entry,
-  draft,
+  start,
+  startPhotos = [],
   day,
   stale = false,
   open,
   close,
+  moved,
   returnFocus,
 }: {
   /** The draft this editor keeps while it is unsaved. */
   id: string;
   entry?: JournalEntry | undefined;
-  draft?: JournalDraft | undefined;
+  start?: EditorStart | undefined;
+  startPhotos?: File[] | undefined;
   /** Start a new entry on this day rather than now. */
   day?: string | undefined;
   /** The entry changed elsewhere since the draft: only the draft still has these words. */
   stale?: boolean | undefined;
   open: boolean;
-  close: (saved?: boolean) => void;
+  /** Called with nothing once nothing is unsaved here. */
+  close: (unfinished?: Unfinished) => void;
+  /** Another tab carried on with this draft, so these words are now a draft of their own. */
+  moved: (id: string) => void;
   returnFocus: () => void;
 }) {
   const { controller, drafts, entries } = useJournal();
@@ -87,13 +106,20 @@ export function Editor({
     fieldsOf(entry, entry?.created ?? (day ? new Date(`${day}T12:00`) : new Date())),
   );
   const [fields, setFields] = useState(() =>
-    draft ? fieldsOf(draft, new Date(draft.created)) : opening,
+    start ? fieldsOf(start, new Date(start.created)) : opening,
   );
-  const [photos, setPhotos] = useState<File[]>([]);
+  const [photos, setPhotos] = useState<File[]>(startPhotos);
   const [preview, setPreview] = useState(false);
   const [dating, setDating] = useState(false);
   const [error, setError] = useState("");
-  const [kept, setKept] = useState(draft ? true : undefined);
+  const [found] = useState(() => (start ? drafts.stored(id)?.updated : undefined));
+  const [kept, setKept] = useState(start ? found !== undefined : undefined);
+  /** The version of the stored draft this editor last read or wrote. */
+  const written = useRef(found);
+  const draftId = useRef(id);
+  const [forked, setForked] = useState(false);
+  /** The last whole date: a date field is empty while it is being typed into. */
+  const created = useRef(entry?.created ?? new Date(start?.created ?? opening.date));
   const [prompt, setPrompt] = useState<number>();
   const [suggestions] = useState(() => ({
     tags: entryTags(entries).map(([tag]) => tag),
@@ -116,31 +142,52 @@ export function Editor({
       !next.mood &&
       !next.tags.length &&
       ![next.title, next.text, next.location, next.weather].some((text) => text.trim());
+    const stored = drafts.stored(draftId.current);
+    if (stored && stored.updated !== written.current) {
+      draftId.current = crypto.randomUUID();
+      moved(draftId.current);
+      setForked(true);
+    }
     if (empty || (!stale && JSON.stringify(next) === JSON.stringify(opening))) {
-      drafts.remove(id);
+      drafts.remove(draftId.current);
+      written.current = undefined;
       setKept(undefined);
       return;
     }
     const { date, mood, ...rest } = next;
-    const created = date === opening.date && entry ? entry.created : new Date(date);
+    const chosen = date === opening.date && entry ? entry.created : new Date(date);
+    if (Number.isFinite(chosen.getTime())) created.current = chosen;
     const editing = entry?.etag ? { url: entry.url, etag: entry.etag } : undefined;
-    setKept(
-      drafts.put({
-        ...rest,
-        id,
-        created: (Number.isFinite(created.getTime()) ? created : new Date()).toISOString(),
-        updated: Date.now(),
-        ...(mood ? { mood } : {}),
-        ...(editing ? { entry: editing } : {}),
-      }),
-    );
+    const updated = Date.now();
+    const done = drafts.put({
+      ...rest,
+      id: draftId.current,
+      created: created.current.toISOString(),
+      updated,
+      ...(mood ? { mood } : {}),
+      ...(editing ? { entry: editing } : {}),
+    });
+    if (done) written.current = updated;
+    setKept(done);
   };
   useEffect(() => {
-    if (!photos.length) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    addEventListener("beforeunload", warn);
-    return () => removeEventListener("beforeunload", warn);
-  }, [photos.length]);
+    // Closed here and continued in another tab: show what that tab wrote.
+    const stored = open ? drafts.stored(draftId.current) : undefined;
+    if (!stored || stored.updated === written.current) return;
+    written.current = stored.updated;
+    created.current = new Date(stored.created);
+    latest.current.fields = fieldsOf(stored, created.current);
+    setFields(latest.current.fields);
+    setKept(true);
+  }, [open, drafts]);
+  const onlyHere = photos.length > 0 || kept === false;
+  useEffect(() => (onlyHere ? warnBeforeLeaving() : undefined), [onlyHere]);
+  const leave = () =>
+    close(
+      kept === undefined && !photos.length
+        ? undefined
+        : { title: fields.title, text: fields.text, photos: photos.length },
+    );
   const addPhotos = (chosen: File[]) => {
     try {
       for (const file of chosen) validatePhoto(file);
@@ -166,9 +213,16 @@ export function Editor({
         ...(mood ? { mood } : {}),
       });
       // The draft stays in this browser until the pod has the entry.
-      drafts.send(id);
-      controller.save(data, entry, photos, () => drafts.remove(id));
-      close(true);
+      const draft = draftId.current;
+      const version = written.current;
+      drafts.send(draft);
+      controller.save(data, entry, photos, () => drafts.remove(draft, version), {
+        draft,
+        // Written over an older version than the one shown: the pod must refuse it, so the
+        // person can choose, rather than follow this page's own later save.
+        exact: !!entry && entries.find((item) => item.url === entry.url)?.etag !== entry.etag,
+      });
+      close();
     } catch {
       setError("Write some words and choose a valid date before saving.");
     }
@@ -179,10 +233,11 @@ export function Editor({
   const today = dayKey(new Date(), zone);
   const promptText = prompt === undefined ? "" : promptFor(today, prompt);
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && close()}>
+    <Dialog open={open} onOpenChange={(next) => !next && leave()}>
       <DialogContent
         className="jn-editor"
         showCloseButton={false}
+        onEscapeKeyDown={escapeSuggestionsFirst}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           const field = words.current;
@@ -215,17 +270,19 @@ export function Editor({
           }}
         >
           <header className="jn-editor-bar">
-            <Button type="button" variant="ghost" onClick={() => close()}>
+            <Button type="button" variant="ghost" onClick={leave}>
               Close
             </Button>
             <p role="status" className="jn-muted jn-kept">
               {kept === false
                 ? "This browser can't keep a draft. Save before you leave."
-                : kept
-                  ? photos.length
-                    ? "Draft kept without photos"
-                    : "Draft kept in this browser"
-                  : ""}
+                : forked
+                  ? "Also changed in another tab. Your words here are now a separate draft."
+                  : kept
+                    ? photos.length
+                      ? "Draft kept without photos"
+                      : "Draft kept in this browser until you sign out"
+                    : ""}
             </p>
             <Button
               type="button"

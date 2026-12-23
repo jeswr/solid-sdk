@@ -10,7 +10,8 @@ import type {
 import { BookmarkPrivacyError } from "@jeswr/solid-bookmark/pod";
 import { StorageError } from "@jeswr/storage-client";
 import { describe, expect, it, vi } from "vitest";
-import { BOOKMARK_UNDO_MS, createLibraryStore } from "../src/apps/bookmarks/state/library-store";
+import { createLibraryStore } from "../src/apps/bookmarks/state/library-store";
+import { UNDO_MS } from "../src/apps/bookmarks/state/undo-window";
 
 const record = (id = "one"): StoredBookmark => ({
   url: `https://pod.example/bookmarks/${id}.ttl`,
@@ -36,8 +37,9 @@ function setup() {
     remove: vi.fn(async () => {}),
   };
   const failure = vi.fn();
-  const store = createLibraryStore(repo, failure);
-  return { repo, failure, store, first };
+  const read = vi.fn<(url: string) => Promise<StoredBookmark | undefined>>(async () => first);
+  const store = createLibraryStore(repo, failure, read);
+  return { repo, failure, store, first, read };
 }
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -81,7 +83,7 @@ describe("optimistic bookmark library", () => {
       skipped: [],
     });
     await store.load();
-    await store.tag([first.url], "new");
+    await store.tag([first.url], ["new"]);
     expect(store.getSnapshot().items[0]?.data.tags).toEqual(["new"]);
     const creating = deferred<StoredBookmark>();
     vi.mocked(repo.create).mockReturnValueOnce(creating.promise);
@@ -136,7 +138,7 @@ describe("optimistic bookmark library", () => {
     const { store, repo, first } = setup();
     await store.load();
     await store.edit([first.url], { title: "Original" });
-    await store.tag([first.url], "old");
+    await store.tag([first.url], ["old"]);
     expect(repo.update).not.toHaveBeenCalled();
     await store.add([{ id: "local", data: { url: "https://example.net/", title: "New" } }]);
     const created = await vi.mocked(repo.create).mock.results[0]?.value;
@@ -168,9 +170,9 @@ describe("optimistic bookmark library", () => {
     expect(store.getSnapshot().items[0]?.data.title).toBe("New");
     expect(store.getSnapshot().saving).toBe(1);
     await edit;
-    await store.tag([first.url], " new ");
+    await store.tag([first.url], [" new "]);
     expect(store.getSnapshot().items[0]?.data.tags).toEqual(["new", "old"]);
-    await store.tag([first.url], " ");
+    await store.tag([first.url], [" "]);
     expect(repo.update).toHaveBeenCalledTimes(2);
     const add = store.add([{ id: "local", data: { url: "https://example.net/" } }]);
     expect(store.getSnapshot().items).toHaveLength(2);
@@ -211,7 +213,7 @@ describe("optimistic bookmark library", () => {
     await store.edit([first.url], { title: "Keep me" });
     expect(store.getSnapshot().items[0]?.data).toMatchObject({ title: "Keep me" });
     expect(store.getSnapshot().items[0]?.data.archived).toBeUndefined();
-    await store.tag([first.url], "x");
+    await store.tag([first.url], ["x"]);
     expect(vi.mocked(repo.update).mock.calls[2]?.[0].etag).toBe('"2"');
   });
   it("commits a conditional delete only after the undo window, restoring the item on failure", async () => {
@@ -222,7 +224,7 @@ describe("optimistic bookmark library", () => {
       vi.mocked(repo.remove).mockRejectedValueOnce(new Error("denied"));
       const commit = vi.fn();
       const undo = store.remove([first.url], commit);
-      await vi.advanceTimersByTimeAsync(BOOKMARK_UNDO_MS - 1);
+      await vi.advanceTimersByTimeAsync(UNDO_MS - 1);
       expect(repo.remove).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       await store.settled();
@@ -233,7 +235,7 @@ describe("optimistic bookmark library", () => {
       undo();
       expect(repo.create).not.toHaveBeenCalled();
       store.remove([first.url], commit);
-      await vi.advanceTimersByTimeAsync(BOOKMARK_UNDO_MS);
+      await vi.advanceTimersByTimeAsync(UNDO_MS);
       expect(store.getSnapshot().items).toEqual([]);
     } finally {
       vi.useRealTimers();
@@ -246,12 +248,12 @@ describe("optimistic bookmark library", () => {
       await store.load();
       let hovered = true;
       const undo = store.remove([first.url], vi.fn(), () => hovered);
-      await vi.advanceTimersByTimeAsync(BOOKMARK_UNDO_MS * 3);
+      await vi.advanceTimersByTimeAsync(UNDO_MS * 3);
       expect(repo.remove).not.toHaveBeenCalled();
       undo();
       expect(store.getSnapshot().items).toHaveLength(1);
       store.remove([first.url], vi.fn(), () => hovered);
-      await vi.advanceTimersByTimeAsync(BOOKMARK_UNDO_MS);
+      await vi.advanceTimersByTimeAsync(UNDO_MS);
       hovered = false;
       await vi.advanceTimersByTimeAsync(1500);
       await store.settled();
@@ -269,7 +271,7 @@ describe("optimistic bookmark library", () => {
       store.remove([first.url], commit);
       store.dispose();
       store.remove([first.url], commit)();
-      await vi.advanceTimersByTimeAsync(BOOKMARK_UNDO_MS);
+      await vi.advanceTimersByTimeAsync(UNDO_MS);
       expect(repo.remove).toHaveBeenCalledExactlyOnceWith(first);
       expect(commit).toHaveBeenCalledOnce();
     } finally {
@@ -323,7 +325,7 @@ describe("optimistic bookmark library", () => {
     });
     await importing;
     expect(repo.create).toHaveBeenCalledTimes(2);
-    expect(failure).toHaveBeenCalledWith(error);
+    expect(failure).toHaveBeenCalledWith(error, { left: 2, total: 3 });
     expect(store.getSnapshot().importRemaining).toBe(2);
     expect(store.getSnapshot().items.map(({ data }) => data.url)).toContain(saved.data.url);
     if (initialCreate) vi.mocked(repo.create).mockImplementation(initialCreate);
@@ -404,7 +406,7 @@ describe("optimistic bookmark library", () => {
     await store.load();
     expect(await store.retag("old", " New ")).toBe(true);
     expect(store.getSnapshot().items[0]?.data.tags).toEqual(["New"]);
-    await store.tag([store.getSnapshot().items[0]?.id as string], "b");
+    await store.tag([store.getSnapshot().items[0]?.id as string], ["b"]);
     await store.retag("New", "b");
     expect(store.getSnapshot().items[0]?.data.tags).toEqual(["b"]);
     await store.retag("b", null);
@@ -420,5 +422,51 @@ describe("optimistic bookmark library", () => {
     vi.mocked(repo.create).mockRejectedValueOnce(new Error("offline"));
     expect(await store.add([{ id: "new", data: { url: "https://example.org/new" } }])).toBe(false);
     expect(failure).toHaveBeenCalledOnce();
+  });
+  it("asks for the version a pod left out before the next change", async () => {
+    const { repo, store, first, read, failure } = setup();
+    await store.load();
+    // Community Solid Server answers a PUT without an ETag.
+    vi.mocked(repo.update).mockImplementation(async (record, patch) => {
+      if (!record.etag) throw new Error("This pod did not supply a version for a safe edit");
+      return { ...record, etag: null, data: { ...record.data, ...patch } };
+    });
+    await store.edit([first.url], { archived: true });
+    const written = store.getSnapshot().items[0]?.data;
+    // The pod may give the tags back in another order.
+    read.mockResolvedValue({
+      ...first,
+      etag: '"2"',
+      data: { ...written, tags: ["old"] } as StoredBookmark["data"],
+    });
+    expect(await store.edit([first.url], { archived: false })).toBe(true);
+    expect(vi.mocked(repo.update).mock.calls[1]?.[0].etag).toBe('"2"');
+    expect(failure).not.toHaveBeenCalled();
+    // Somebody else's change in between is a conflict, not something to write over.
+    read.mockResolvedValue({ ...first, etag: '"3"', data: { ...first.data, title: "Theirs" } });
+    expect(await store.edit([first.url], { notes: "Mine" })).toBe(false);
+    expect(repo.update).toHaveBeenCalledTimes(2);
+    expect(store.getSnapshot().items[0]?.data.title).toBe("Theirs");
+  });
+  it("adds several tags to a bookmark in one write", async () => {
+    const { repo, store, first } = setup();
+    await store.load();
+    await store.tag([first.url], ["b", "a", " a "]);
+    expect(repo.update).toHaveBeenCalledExactlyOnceWith(first, { tags: ["a", "b", "old"] });
+  });
+  it("takes the newer version after a conflict, so the next try can be saved", async () => {
+    const { repo, store, first, read } = setup();
+    await store.load();
+    const newer = { ...first, etag: '"9"', data: { ...first.data, notes: "From the phone" } };
+    read.mockResolvedValue(newer);
+    vi.mocked(repo.update).mockRejectedValueOnce(
+      new StorageError("precondition-failed", { url: first.url, method: "PUT" }),
+    );
+    const opening = store.getSnapshot().items[0]?.data;
+    expect(await store.edit([first.url], { title: "Mine" }, opening)).toBe(false);
+    const latest = store.getSnapshot().items[0]?.data;
+    expect(latest?.notes).toBe("From the phone");
+    expect(await store.edit([first.url], { title: "Mine" }, latest)).toBe(true);
+    expect(repo.update).toHaveBeenLastCalledWith(newer, { title: "Mine" });
   });
 });

@@ -48,6 +48,10 @@ describe("links", () => {
     const items = [{ id: "a", data: { url: "https://www.example.org/page/?id=1" } }];
     expect(findSaved(items, "http://example.org/page?utm_source=x&id=1&fbclid=2")?.id).toBe("a");
     expect(findSaved(items, "https://example.org/page?id=2")).toBeUndefined();
+    const [query] = [{ id: "q", data: { url: "https://example.org/s?a=1&b=2#top" } }];
+    expect(findSaved([query], "https://example.org/s?b=2&a=1")?.id).toBe("q");
+    // A part of a page can be worth saving on its own.
+    expect(findSaved([query], "https://example.org/s?a=1&b=2#part")).toBeUndefined();
   });
   it("gives each site a stable tile", () => {
     expect(siteTile("https://www.example.org/a")).toEqual(siteTile("http://example.org/b"));
@@ -81,15 +85,14 @@ describe("highlighting", () => {
 describe("view state", () => {
   it("round-trips filters through the address", () => {
     for (const filters of [
-      { view: "all" as const, tags: [], search: "" },
-      { view: "unread" as const, tags: ["a", "b & c"], search: "two words" },
-      { view: "archived" as const, tags: [], search: "" },
+      { view: "all" as const, tags: [] },
+      { view: "unread" as const, tags: ["a", "b & c"] },
+      { view: "archived" as const, tags: [] },
     ])
       expect(readFilters(writeFilters(filters))).toEqual(filters);
-    expect(readFilters("view=else&tag=&tag=a&tag=a")).toEqual({
+    expect(readFilters("view=else&tag=&tag=a&tag=a&q=private")).toEqual({
       view: "all",
       tags: ["a"],
-      search: "",
     });
   });
   it("remembers sort and layout, and works without storage", () => {

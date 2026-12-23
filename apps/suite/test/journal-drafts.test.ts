@@ -2,6 +2,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   createJournalDrafts,
+  draftSavedAs,
   type JournalDraft,
   purgeDrafts,
 } from "../src/apps/journal/lib/drafts";
@@ -102,4 +103,56 @@ it("says so when the browser keeps nothing", () => {
   expect(() => purgeDrafts(blocked, () => false)).not.toThrow();
   const vanished = () => ({ ...storage(), length: 1, key: () => null });
   expect(createJournalDrafts(vanished, alice).getSnapshot()).toEqual([]);
+});
+
+it("stops storing and removes its drafts once another tab signed the account out", () => {
+  let signedIn = true;
+  const drafts = createJournalDrafts(storage, alice, undefined, () => signedIn);
+  drafts.put(draft("one"));
+  createJournalDrafts(storage, bob).put(draft("two"));
+  signedIn = false;
+  expect(drafts.put(draft("late"))).toBe(false);
+  // The other tab's sign-out reaches this one as a storage event.
+  drafts.refresh();
+  expect(ids(drafts)).toEqual([]);
+  expect([...values.keys()]).toHaveLength(1);
+});
+
+it("leaves a draft that another tab carried on with, and offers one that comes back", () => {
+  const drafts = createJournalDrafts(storage, alice);
+  drafts.put(draft("one", 1));
+  drafts.send("one");
+  createJournalDrafts(storage, alice).put(draft("one", 2));
+  drafts.remove("one", 1);
+  expect(drafts.stored("one")?.updated).toBe(2);
+  expect(ids(drafts)).toEqual(["one"]);
+  drafts.send("one");
+  expect(ids(drafts)).toEqual([]);
+  drafts.recall("one");
+  expect(ids(drafts)).toEqual(["one"]);
+  drafts.remove("one", 2);
+  expect(drafts.stored("one")).toBeUndefined();
+});
+
+it("knows a draft the pod already has, as a new entry or a newer version of one", () => {
+  const url = "https://alice.example/journal/one.ttl";
+  const started = { ...draft("one"), entry: { url, etag: '"1"' }, tags: ["b", "a"], images: ["i"] };
+  const saved = {
+    url,
+    etag: '"2"',
+    text: "Words of one ",
+    created: new Date(started.created),
+    tags: ["a", "b"],
+    images: ["i", "new photo"],
+  };
+  expect(draftSavedAs(started, saved)).toBe(true);
+  expect(draftSavedAs({ ...started, entry: undefined }, saved)).toBe(true);
+  expect(draftSavedAs(started, { ...saved, etag: null })).toBe(false);
+  expect(draftSavedAs(started, { ...saved, etag: '"1"' })).toBe(false);
+  expect(draftSavedAs(started, { ...saved, url: `${url}2` })).toBe(false);
+  expect(draftSavedAs(started, { ...saved, tags: ["a"] })).toBe(false);
+  const { images: _, ...withoutPhotos } = saved;
+  expect(draftSavedAs(started, withoutPhotos)).toBe(false);
+  const { tags: _tags, ...untagged } = saved;
+  expect(draftSavedAs({ ...draft("one"), entry: undefined }, untagged)).toBe(true);
 });

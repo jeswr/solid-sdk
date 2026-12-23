@@ -62,6 +62,25 @@ export function bookmarkEditPatch(draft: BookmarkDraft, opening: BookmarkData): 
       Object.assign(patch, { [key]: value[key] });
   return patch;
 }
+const fieldsEqual = (left: unknown, right: unknown) =>
+  JSON.stringify(left) === JSON.stringify(right);
+/** What was typed over `opening`, moved onto a newer version: untouched fields take its values. */
+export function rebaseDraft(
+  draft: BookmarkDraft,
+  opening: BookmarkData,
+  latest: BookmarkData,
+): BookmarkDraft {
+  const before = bookmarkEditorFields(opening);
+  const after = bookmarkEditorFields(latest);
+  const rebased = { ...draft };
+  for (const key of ["url", "title", "description", "notes", "tags"] as const)
+    if (fieldsEqual(draft[key], before[key])) Object.assign(rebased, { [key]: after[key] });
+  return rebased;
+}
+/** The reader's own calendar day of a moment, as `yyyy-mm-dd`. */
+export function localDay(date: Date): string {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+}
 export function visibleBookmarks(
   items: readonly BookmarkItem[],
   filters: {

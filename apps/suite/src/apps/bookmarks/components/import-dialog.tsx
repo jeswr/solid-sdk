@@ -18,6 +18,7 @@ import {
 import { useState } from "react";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { bookmarkImport, importSizeMessage } from "../lib/library";
+import { linkKey } from "../lib/links";
 import { useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
 
 export function ImportDialog({ onClose }: { onClose(): void }) {
@@ -27,11 +28,11 @@ export function ImportDialog({ onClose }: { onClose(): void }) {
   const [parsed, setParsed] = useState<NetscapeImport | null>(null);
   const [error, setError] = useState("");
   const [reading, setReading] = useState(false);
-  const existing = new Set(snapshot.items.map((item) => item.data.url));
+  const existing = new Set(snapshot.items.map((item) => linkKey(item.data.url)));
   const candidates: BookmarkData[] = [];
   for (const data of parsed?.bookmarks ?? [])
-    if (!existing.has(data.url)) {
-      existing.add(data.url);
+    if (!existing.has(linkKey(data.url))) {
+      existing.add(linkKey(data.url));
       candidates.push(data);
     }
   const duplicates = (parsed?.bookmarks.length ?? 0) - candidates.length;

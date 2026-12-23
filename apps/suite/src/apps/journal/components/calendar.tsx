@@ -29,6 +29,10 @@ export function JournalCalendar({
   const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
   const offset = (month.getDay() + 6) % 7;
   const step = (by: number) => setMonth(new Date(month.getFullYear(), month.getMonth() + by, 1));
+  // 1 January 2024 was a Monday.
+  const weekdays = Array.from({ length: 7 }, (_, index) =>
+    new Date(2024, 0, index + 1).toLocaleDateString(undefined, { weekday: "short" }),
+  );
   const prefix = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, "0")}`;
   return (
     <section
@@ -36,7 +40,7 @@ export function JournalCalendar({
       aria-label={mini ? "Month" : "Writing calendar"}
     >
       <div className="jn-row">
-        <h2>{month.toLocaleDateString("en-GB", { month: "long", year: "numeric" })}</h2>
+        <h2>{month.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</h2>
         <div className="jn-step">
           <IconButton label="Previous month" variant="ghost" onClick={() => step(-1)}>
             <ChevronLeft aria-hidden="true" size={18} />
@@ -52,12 +56,12 @@ export function JournalCalendar({
         </div>
       </div>
       <div className="jn-calendar">
-        {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day) => (
+        {weekdays.map((day) => (
           <span className="jn-weekday" key={day}>
             {mini ? day.charAt(0) : day}
           </span>
         ))}
-        {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].slice(0, offset).map((name) => (
+        {weekdays.slice(0, offset).map((name) => (
           <span key={name} />
         ))}
         {Array.from({ length: days }, (_, index) => {
@@ -73,7 +77,7 @@ export function JournalCalendar({
               disabled={key > today && !count}
               aria-current={key === today ? "date" : undefined}
               aria-pressed={selected === undefined ? undefined : selected === key}
-              aria-label={`${new Date(month.getFullYear(), month.getMonth(), index + 1).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}: ${count} ${count === 1 ? "entry" : "entries"}`}
+              aria-label={`${new Date(month.getFullYear(), month.getMonth(), index + 1).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}: ${count} ${count === 1 ? "entry" : "entries"}`}
               onClick={() => select(key)}
             >
               <span>{index + 1}</span>

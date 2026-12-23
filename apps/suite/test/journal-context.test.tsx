@@ -3,7 +3,7 @@
 // @vitest-environment jsdom
 import { type JournalEntry, JournalPrivacyError, type JournalStore } from "@jeswr/solid-journal";
 import { toast } from "@jeswr/suite-ui";
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -367,11 +367,57 @@ it("keeps drafts for the open account and refuses them once it is signed out", a
     await render(<DraftProbe />);
     await act(async () => host.querySelector("button")?.click());
     expect(host.textContent).toBe("Words 0");
-    active = false;
+    // Signed out in another tab, which this one only learns from the stored accounts.
+    localStorage.setItem("suite.accounts.v1", '{"accounts":[],"activeId":null}');
     await act(async () => host.querySelector("button")?.click());
     expect(host.textContent).toBe("Words 0");
+    const account = {
+      id: "one",
+      webId: session.webId,
+      name: "Alice",
+      storageUrl: session.storageUrl,
+      kind: "demo",
+    };
+    const other = { ...account, id: "two", storageUrl: "https://other.example/" };
+    localStorage.setItem(
+      "suite.accounts.v1",
+      JSON.stringify({ accounts: [other, account], activeId: "one" }),
+    );
+    await act(async () => host.querySelector("button")?.click());
+    expect(host.textContent).toBe("Words 1");
+    active = false;
+    await act(async () => host.querySelector("button")?.click());
+    expect(host.textContent).toBe("Words 1");
   } finally {
     Reflect.deleteProperty(session, "active");
     localStorage.clear();
+  }
+});
+
+it("says a draft is not kept when the browser blocks storage", async () => {
+  function DraftProbe() {
+    const { drafts } = useJournal();
+    const [kept, setKept] = useState<boolean>();
+    const put = () =>
+      setKept(drafts.put({ ...blank, id: "one", updated: 1, created: "2026-12-23T18:00:00.000Z" }));
+    return (
+      <button type="button" onClick={put}>
+        {String(kept)}
+      </button>
+    );
+  }
+  const blank = { title: "", text: "Words", tags: [], location: "", weather: "", images: [] };
+  await render(<DraftProbe />);
+  vi.stubGlobal("localStorage", {
+    getItem() {
+      throw new Error("blocked");
+    },
+  });
+  try {
+    await act(async () => host.querySelector("button")?.click());
+    expect(host.textContent).toBe("false");
+  } finally {
+    vi.unstubAllGlobals();
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   }
 });

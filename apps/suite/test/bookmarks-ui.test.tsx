@@ -36,8 +36,12 @@ vi.mock("../src/lib/session/pod-session", () => ({
 vi.mock("../src/shell/app-frame", () => ({
   AppSessionGuard: ({ children }: { children: ReactNode }) => children,
   AppHeading: ({ children }: { children: ReactNode }) => <h1>{children}</h1>,
-  AppFrame: ({ children, sidebar }: { children: ReactNode; sidebar: ReactNode }) => (
+  AppFrame: ({ children, sidebar, search }: FrameProps) => (
     <div>
+      <button type="button" onClick={() => search.onSubmit(searched)}>
+        Search from the header
+      </button>
+      <output>{search.query}</output>
       {sidebar}
       {children}
     </div>
@@ -45,6 +49,16 @@ vi.mock("../src/shell/app-frame", () => ({
 }));
 vi.mock("../src/shell/sync/connection-state", () => ({ useConnectionState: () => "online" }));
 
+interface FrameProps {
+  children: ReactNode;
+  sidebar: ReactNode;
+  search: { query: string; onSubmit: (words: string) => void };
+}
+let searched = "";
+const searchFor = (words: string) => {
+  searched = words;
+  return click(button("Search from the header"));
+};
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
@@ -94,6 +108,22 @@ const button = (name: string, within: ParentNode = document) => {
   if (!found) throw new Error(`Button missing: ${name}`);
   return found;
 };
+const link = (name: string) => {
+  const found = [...host.querySelectorAll("nav a")].find((node) => node.textContent === name);
+  if (!found) throw new Error(`Link missing: ${name}`);
+  return found;
+};
+/** One bookmark's action, from its menu as on a phone. */
+const rowAction = (title: string, action: string) => menuAction(`Actions for ${title}`, action);
+const menuAction = async (menu: string, action: string) => {
+  await act(async () => {
+    button(menu).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  const item = [...document.querySelectorAll("[role=menuitem]")].find(
+    (node) => node.textContent === action,
+  );
+  await click(item ?? null);
+};
 const type = (input: HTMLInputElement, value: string) =>
   act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
@@ -142,7 +172,7 @@ it("saves a pasted link once, with a title from its address, and warns about a r
     }),
   ]);
   // Pasting into a field is ordinary typing.
-  await paste("https://example.com/another-long-page", field("Search bookmarks"));
+  await paste("https://example.com/another-long-page", field("Link to save"));
   expect(store.add).toHaveBeenCalledOnce();
   await paste("http://www.example.org");
   expect(store.add).toHaveBeenCalledOnce();
@@ -198,7 +228,7 @@ it("combines tags with a view, writes them to the address and follows Back", asy
   history.replaceState(null, "", "/bookmarks?view=unread&tag=x");
   await render();
   expect(titles()).toEqual(["A", "B"]);
-  await click(button("y1", host.querySelector("nav[aria-label='Bookmark tags']") as Element));
+  await click(link("y1"));
   expect(titles()).toEqual(["A"]);
   expect(location.search).toBe("?view=unread&tag=x&tag=y");
   history.replaceState(null, "", "/bookmarks?tag=y");
@@ -208,17 +238,20 @@ it("combines tags with a view, writes them to the address and follows Back", asy
   expect(titles()).toEqual(["A", "C"]);
 });
 
-it("highlights a search and waits for a pause before writing it to the address", async () => {
-  vi.useFakeTimers();
+it("searches from the header, highlights it, and keeps the words out of the address", async () => {
   await render();
-  await type(field("Search bookmarks"), "fir");
+  await searchFor("fir");
   expect(titles()).toEqual(["First"]);
   expect(host.querySelector(".bkm-item mark")?.textContent).toBe("Fir");
   expect(location.search).toBe("");
-  await act(async () => {
-    vi.advanceTimersByTime(300);
-  });
-  expect(location.search).toBe("?q=fir");
+  expect(host.querySelector("output")?.textContent).toBe("fir");
+  // One search box: the header's.
+  expect(host.querySelector("input[type=search]")).toBeNull();
+  await click(link("Unread1"));
+  expect(titles()).toEqual(["First"]);
+  expect(location.search).toBe("?view=unread");
+  await click(button("Clear search: fir"));
+  expect(host.querySelector("output")?.textContent).toBe("");
 });
 
 it("marks as read with an Undo and offers the reverse in the Read view", async () => {
@@ -234,7 +267,7 @@ it("marks as read with an Undo and offers the reverse in the Read view", async (
 
 it("asks before closing an edited bookmark, and reopens the words after a failed save", async () => {
   await render();
-  await click(button("Edit First"));
+  await rowAction("First", "Edit");
   const title = document.querySelector<HTMLInputElement>("#bkm-title") as HTMLInputElement;
   await type(title, "Better title");
   const leave = new Event("beforeunload", { cancelable: true });
@@ -298,7 +331,7 @@ it("announces only debounced user filter count changes, keeping the message stab
   expect(liveCount()).toBe("");
   await click(host.querySelector('[aria-label="Select First"]'));
   expect(liveCount()).toBe("");
-  const unread = Array.from(host.querySelectorAll("nav[aria-label='Bookmark views'] button")).find(
+  const unread = Array.from(host.querySelectorAll("nav[aria-label='Bookmark views'] a")).find(
     (button) => button.textContent?.startsWith("Unread"),
   );
   await click(unread ?? null);
@@ -383,4 +416,201 @@ it("offers to retry only the remaining import after the batch has stopped", asyn
   );
   await click(retry ?? null);
   expect(retryImport).toHaveBeenCalledOnce();
+});
+
+const reply = () => {
+  let answer!: (saved: boolean) => void;
+  return {
+    promise: new Promise<boolean>((resolve) => {
+      answer = resolve;
+    }),
+    answer: (saved: boolean) => act(async () => answer(saved)),
+  };
+};
+const input = (id: string) => document.querySelector<HTMLInputElement>(id) as HTMLInputElement;
+
+it("deletes at once, names the bookmark, and warns if the page closes before it is done", async () => {
+  await render();
+  await rowAction("First", "Delete");
+  expect(store.remove).toHaveBeenCalledWith(["one"], expect.any(Function), expect.any(Function));
+  expect(toast).toHaveBeenLastCalledWith("Deleted 'First'", expect.anything());
+  snapshot = { ...snapshot, saving: 1 };
+  await render();
+  const leave = new Event("beforeunload", { cancelable: true });
+  dispatchEvent(leave);
+  expect(leave.defaultPrevented).toBe(true);
+  snapshot = { ...snapshot, saving: 0 };
+  await render();
+  const later = new Event("beforeunload", { cancelable: true });
+  dispatchEvent(later);
+  expect(later.defaultPrevented).toBe(false);
+});
+
+it("reopens a refused edit over the newer version, keeping what the other device changed", async () => {
+  await render();
+  await rowAction("First", "Edit");
+  await type(input("#bkm-title"), "Mine");
+  const saving = reply();
+  vi.mocked(store.edit).mockReturnValueOnce(saving.promise);
+  await click(button("Save changes"));
+  const theirs = { url: "https://example.org/", title: "First", notes: "From the phone" };
+  snapshot = {
+    ...snapshot,
+    items: snapshot.items.map((item) => (item.id === "one" ? { ...item, data: theirs } : item)),
+  };
+  await saving.answer(false);
+  expect(input("#bkm-title").value).toBe("Mine");
+  expect(input("#bkm-notes").value).toBe("From the phone");
+  await click(button("Save changes"));
+  expect(store.edit).toHaveBeenLastCalledWith(["one"], { title: "Mine" }, theirs);
+});
+
+it("carries on from the newer version when it arrives while the editor is open", async () => {
+  await render();
+  await rowAction("First", "Edit");
+  await type(input("#bkm-title"), "Mine");
+  const theirs = { url: "https://example.org/", title: "Theirs", notes: "From the phone" };
+  const others = snapshot.items.slice(1);
+  snapshot = { ...snapshot, items: [{ id: "one", data: theirs }, ...others] };
+  const refuse = () => {
+    throw new Error("This bookmark changed while you were editing it.");
+  };
+  vi.mocked(store.edit).mockImplementationOnce(refuse);
+  await click(button("Save changes"));
+  expect(document.querySelector("[role=dialog] [role=alert]")?.textContent).toContain("changed");
+  expect(input("#bkm-notes").value).toBe("From the phone");
+  // Deleted elsewhere instead: the words stay to be copied.
+  snapshot = { ...snapshot, items: others };
+  vi.mocked(store.edit).mockImplementationOnce(refuse);
+  await click(button("Save changes"));
+  expect(document.body.textContent).toContain("deleted somewhere else");
+  expect(input("#bkm-title").value).toBe("Mine");
+});
+
+it("keeps a failed edit until the editor that is open closes", async () => {
+  await render();
+  await rowAction("First", "Edit");
+  await type(input("#bkm-title"), "Must come back");
+  const saving = reply();
+  vi.mocked(store.edit).mockReturnValueOnce(saving.promise);
+  await click(button("Save changes"));
+  await rowAction("Second", "Edit");
+  await saving.answer(false);
+  expect(input("#bkm-title").value).toBe("Second");
+  await click(button("Cancel"));
+  expect(input("#bkm-title").value).toBe("Must come back");
+});
+
+it("closes tag suggestions with the first Escape and the dialog with the next", async () => {
+  snapshot.items = [
+    { id: "one", data: { url: "https://example.org/", title: "First" } },
+    { id: "two", data: { url: "https://example.net/", title: "Second", tags: ["garden"] } },
+  ];
+  await render();
+  await rowAction("First", "Edit");
+  const tags = input(".suite-tag-query");
+  const pressEscape = () =>
+    act(async () => {
+      tags.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+  await act(async () => tags.focus());
+  expect(document.querySelector("[role=listbox]")).not.toBeNull();
+  await pressEscape();
+  expect(document.querySelector("[role=listbox]")).toBeNull();
+  expect(document.querySelector("[role=dialog]")).not.toBeNull();
+  await pressEscape();
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+});
+
+it("adds several tags in one change and forgets the tags of a cancelled dialog", async () => {
+  await render();
+  await click(host.querySelector('[aria-label="Select First"]'));
+  const addTag = async (tag: string) => {
+    await act(async () => input(".suite-tag-query").focus());
+    await type(input(".suite-tag-query"), `${tag},`);
+  };
+  await click(button("Add tags"));
+  await addTag("stale");
+  await click(button("Cancel"));
+  await click(button("Add tags"));
+  expect(document.querySelector(".suite-tag")).toBeNull();
+  await addTag("a");
+  await addTag("b");
+  await click(button("Add tags", document.querySelector("[role=dialog]") as Element));
+  expect(store.tag).toHaveBeenCalledExactlyOnceWith(["one"], ["a", "b"]);
+});
+
+it("puts the tag filter back when a rename could not be finished", async () => {
+  snapshot.items = [{ id: "a", data: { url: "https://a.example/", tags: ["old"] } }];
+  address = "tag=old";
+  history.replaceState(null, "", "/bookmarks?tag=old");
+  await render();
+  const saving = reply();
+  vi.mocked(store.retag).mockReturnValueOnce(saving.promise);
+  await click(button("Manage"));
+  await click(button("Rename old"));
+  await type(field("New name for old"), "new");
+  await click(button("Rename"));
+  expect(location.search).toBe("?tag=new");
+  await saving.answer(false);
+  expect(location.search).toBe("?tag=old");
+});
+
+it("shows the title a shared link brings and drops it with the link", async () => {
+  history.replaceState(null, "", "/bookmarks?add=https%3A%2F%2Fexample.com%2F&title=Your%20bank");
+  await render();
+  expect(field("Title").value).toBe("Your bank");
+  await type(field("Link to save"), "https://example.com/other-page-here");
+  expect(document.querySelector('[aria-label="Title"]')).toBeNull();
+  await click(button("Save"));
+  expect(store.add).toHaveBeenCalledExactlyOnceWith([
+    expect.objectContaining({ data: expect.objectContaining({ title: "Other page here" }) }),
+  ]);
+});
+
+it("leaves a half-typed link alone when another is pasted on the page", async () => {
+  await render();
+  await type(field("Link to save"), "example.com/half");
+  await paste("https://example.com/a-whole-link");
+  expect(store.add).toHaveBeenCalledOnce();
+  expect(field("Link to save").value).toBe("example.com/half");
+  // Already saved: "Save again" means the pasted one.
+  await paste("https://example.org/#top");
+  await click(button("Save again"));
+  expect(store.add).toHaveBeenLastCalledWith([
+    expect.objectContaining({ data: expect.objectContaining({ url: "https://example.org/#top" }) }),
+  ]);
+  expect(field("Link to save").value).toBe("example.com/half");
+});
+
+it("starts a bookmark from the sidebar or the phone's button", async () => {
+  await render();
+  const [first, second] = [...host.querySelectorAll("button")].filter(
+    (node) => (node.getAttribute("aria-label") ?? node.textContent) === "New bookmark",
+  );
+  await act(async () => {
+    first?.click();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+  expect(document.activeElement).toBe(field("Link to save"));
+  field("Link to save").blur();
+  await click(second ?? null);
+  expect(document.activeElement).toBe(field("Link to save"));
+});
+
+it("does not import a link that is already saved under another spelling", async () => {
+  await render();
+  await menuAction("Bookmark options", "Import");
+  const html =
+    '<DL><DT><A HREF="http://www.example.org">Same</A><DT><A HREF="https://example.com/new">New</A></DL>';
+  const picker = input("#bkm-import");
+  Object.defineProperty(picker, "files", {
+    value: [{ size: html.length, text: async () => html }],
+  });
+  await act(async () => picker.dispatchEvent(new Event("change", { bubbles: true })));
+  expect(document.querySelector("[role=dialog] [role=status]")?.textContent).toContain(
+    "1 bookmark to import. 1 duplicates",
+  );
 });

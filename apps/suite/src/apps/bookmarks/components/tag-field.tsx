@@ -8,6 +8,13 @@ const reveal = (list: HTMLElement | null) => list?.scrollIntoView?.({ block: "ne
 const same = (a: string, b: string) =>
   a.localeCompare(b, undefined, { sensitivity: "accent" }) === 0;
 
+/** For a dialog's `onEscapeKeyDown`: the first Escape closes the tag suggestions, not the dialog,
+ * which hears the key before the field does. */
+export function escapeSuggestionsFirst(event: KeyboardEvent) {
+  if (document.activeElement?.matches('[role="combobox"][aria-expanded="true"]'))
+    event.preventDefault();
+}
+
 /**
  * Tags as chips, with suggestions from tags already in use. Unlike the shared label picker,
  * anything typed can become a tag: Enter, a comma or leaving the field adds it.
@@ -136,7 +143,6 @@ export function TagField({
               add([chosen ?? query]);
             } else if (event.key === "Escape" && showing) {
               event.preventDefault();
-              event.stopPropagation();
               setOpen(false);
             } else if (event.key === "Backspace" && !query) {
               const last = value.at(-1);

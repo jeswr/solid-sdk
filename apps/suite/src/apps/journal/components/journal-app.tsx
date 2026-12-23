@@ -6,7 +6,6 @@ import { type ReactNode, Suspense, useEffect } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
-import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
 import { purgeDrafts } from "../lib/drafts";
 import { JournalProvider } from "../state/journal-context";
 import { PrivacyRepair } from "./privacy-repair";
@@ -69,19 +68,10 @@ function SessionGate({ children }: { children: ReactNode }) {
     </JournalProvider>
   );
 }
-// Once Journal has been open, signing out from any app on this page removes its drafts first.
-if (typeof window !== "undefined")
-  onBeforeSignOut(async ({ webId, storageUrl }) =>
-    purgeDrafts(
-      () => localStorage,
-      (draft) => draft.webId !== webId || draft.storageUrl !== storageUrl,
-    ),
-  );
-
 export function JournalApp({ children }: { children: ReactNode }) {
   const accounts = useOptionalAccounts();
-  // This sits outside the session guard, which hides its children on sign-out. It also removes
-  // the drafts of accounts that signed out while Journal was closed or in another tab.
+  // Signing out removes the account's drafts from any app (`AppDraftCleanup`). This, outside the
+  // session guard that hides its children on sign-out, catches a sign-out cut short.
   useEffect(() => {
     if (!accounts || accounts.status === "loading") return;
     purgeDrafts(

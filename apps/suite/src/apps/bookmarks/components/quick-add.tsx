@@ -3,8 +3,9 @@
 import { Button, Input, toast } from "@jeswr/suite-ui";
 import { Link2 } from "lucide-react";
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
+import { formatDay } from "@/lib/dates";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { type BookmarkItem, bookmarkTitle, cleanTags } from "../lib/library";
+import { type BookmarkItem, bookmarkTitle, cleanTags, localDay } from "../lib/library";
 import { findSaved, guessTitle, parseQuickAdd } from "../lib/links";
 import { useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
 
@@ -23,9 +24,10 @@ export function QuickAdd({
   const online = useConnectionState() === "online";
   const ready = !!store && snapshot.status === "ready" && online;
   const [text, setText] = useState("");
-  const [title, setTitle] = useState("");
+  /** The title a shared link came with. It is shown, and belongs to that link only. */
+  const [title, setTitle] = useState<string>();
   const [error, setError] = useState("");
-  const [saved, setSaved] = useState<BookmarkItem>();
+  const [saved, setSaved] = useState<{ item: BookmarkItem; raw: string; title: string }>();
   const add = (raw: string, givenTitle = "", again = false) => {
     const link = parseQuickAdd(raw);
     if (!link) {
@@ -34,8 +36,7 @@ export function QuickAdd({
     }
     const duplicate = again ? undefined : findSaved(snapshot.items, link.url);
     if (duplicate) {
-      setText(raw);
-      setSaved(duplicate);
+      setSaved({ item: duplicate, raw, title: givenTitle });
       return;
     }
     const item: BookmarkItem = {
@@ -48,8 +49,11 @@ export function QuickAdd({
         archived: false,
       },
     };
-    setText("");
-    setTitle("");
+    // A link pasted on the page leaves a half-typed one alone.
+    if (raw === text) {
+      setText("");
+      setTitle(undefined);
+    }
     setSaved(undefined);
     setError("");
     const toastId = crypto.randomUUID();
@@ -71,7 +75,7 @@ export function QuickAdd({
     const shared = params.get("add");
     if (!shared) return;
     setText(shared);
-    setTitle(params.get("title") ?? "");
+    setTitle(params.get("title")?.trim() || undefined);
     params.delete("add");
     params.delete("title");
     const rest = params.toString();
@@ -82,7 +86,7 @@ export function QuickAdd({
   paste.current = (pasted) => {
     if (!parseQuickAdd(pasted, { strict: true })) return;
     if (ready) add(pasted);
-    else setText(pasted);
+    else setText((current) => current || pasted);
   };
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
@@ -119,6 +123,7 @@ export function QuickAdd({
           value={text}
           onChange={(event) => {
             setText(event.target.value);
+            setTitle(undefined);
             setError("");
             setSaved(undefined);
           }}
@@ -127,6 +132,14 @@ export function QuickAdd({
       <Button type="submit" disabled={!ready || !text.trim()}>
         Save
       </Button>
+      {title !== undefined && (
+        <Input
+          aria-label="Title"
+          placeholder="Title"
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+        />
+      )}
       <p id="bkm-quick-help" className="bkm-muted bkm-quick-help">
         Add tags after the link if you like: example.com #reading
       </p>
@@ -138,23 +151,22 @@ export function QuickAdd({
       {saved && (
         <div role="alert" className="bkm-notice bkm-duplicate">
           <span>
-            You've already saved this link as “{bookmarkTitle(saved.data)}”
-            {saved.data.created &&
-              ` on ${saved.data.created.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}`}
-            .
+            You've already saved this link as “{bookmarkTitle(saved.item.data)}”
+            {saved.item.data.created && ` on ${formatDay(localDay(saved.item.data.created))}`}.
           </span>
           <Button
             size="sm"
             variant="outline"
             onClick={() => {
-              onShow(saved);
+              onShow(saved.item);
               setSaved(undefined);
-              setText("");
+              setText((current) => (current === saved.raw ? "" : current));
+              setTitle(undefined);
             }}
           >
             Show it
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => add(text, title, true)}>
+          <Button size="sm" variant="ghost" onClick={() => add(saved.raw, saved.title, true)}>
             Save again
           </Button>
         </div>

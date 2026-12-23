@@ -27,12 +27,15 @@ it("names an entry by its title or its opening words", () => {
   expect(entryHeading({ title: " ", text: "---" })).toBe("Untitled entry");
 });
 it("writes days and times as people say them", () => {
-  expect(dayName("2026-12-23", "2026-12-24")).toBe("Wednesday 23 December");
-  expect(dayName("2025-12-23", "2026-12-24")).toBe("Tuesday 23 December 2025");
+  expect(dayName("2026-12-23", "2026-12-24", "en-GB")).toBe("Wednesday 23 December");
+  expect(dayName("2025-12-23", "2026-12-24", "en-GB")).toMatch(/^Tuesday,? 23 December 2025$/);
+  // The reader's own format, not always the British one.
+  expect(dayName("2026-12-23", "2026-12-24", "en-US")).toBe("Wednesday, December 23");
+  expect(timeOfDay(new Date("2026-12-23T17:47:05Z"), "en-US")).toMatch(/^05:47\sPM$/);
   expect(relativeDay("2026-12-24", "2026-12-24")).toBe("Today");
   expect(relativeDay("2026-12-31", "2027-01-01")).toBe("Yesterday");
   expect(relativeDay("2026-12-20", "2026-12-24")).toBeUndefined();
-  expect(timeOfDay(new Date("2026-12-23T17:47:05Z"))).toBe("17:47");
+  expect(timeOfDay(new Date("2026-12-23T17:47:05Z"), "en-GB")).toBe("17:47");
 });
 it("combines day, mood, tag and every searched word", () => {
   const garden = entry("2026-12-01", { mood: "good", tags: ["garden"], location: "Merewick" });

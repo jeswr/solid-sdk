@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import type { BookmarkData } from "@jeswr/solid-bookmark";
 import {
   Button,
   Dialog,
@@ -14,6 +15,7 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { type FormEvent, useEffect, useState } from "react";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import {
   type BookmarkDraft,
@@ -21,9 +23,10 @@ import {
   bookmarkEditorFields,
   bookmarkEditPatch,
   bookmarkTags,
+  rebaseDraft,
 } from "../lib/library";
 import { useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
-import { TagField } from "./tag-field";
+import { escapeSuggestionsFirst, TagField } from "./tag-field";
 
 export function Editor({
   item,
@@ -35,22 +38,18 @@ export function Editor({
   /** What was typed before a save that failed. */
   initial?: BookmarkDraft | undefined;
   onClose(): void;
-  onFailed(draft: BookmarkDraft): void;
+  /** `opening` is the version the draft was typed over. */
+  onFailed(draft: BookmarkDraft, opening: BookmarkData): void;
 }) {
   const store = useBookmarks();
   const snapshot = useBookmarkSnapshot();
   const online = useConnectionState() === "online";
-  const [opening] = useState(() => bookmarkEditorFields(item.data));
-  const [draft, setDraft] = useState(initial ?? opening);
+  const [opening, setOpening] = useState(item.data);
+  const [draft, setDraft] = useState(() => initial ?? bookmarkEditorFields(opening));
   const [error, setError] = useState("");
   const [leaving, setLeaving] = useState(false);
-  const changed = JSON.stringify(draft) !== JSON.stringify(opening);
-  useEffect(() => {
-    if (!changed) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    addEventListener("beforeunload", warn);
-    return () => removeEventListener("beforeunload", warn);
-  }, [changed]);
+  const changed = JSON.stringify(draft) !== JSON.stringify(bookmarkEditorFields(opening));
+  useEffect(() => (changed ? warnBeforeLeaving() : undefined), [changed]);
   const close = () => {
     if (changed) setLeaving(true);
     else onClose();
@@ -60,21 +59,36 @@ export function Editor({
     if (!store || !online) return;
     try {
       void store
-        .edit([item.id], bookmarkEditPatch(draft, item.data), item.data)
-        .then((saved) => !saved && onFailed(draft));
+        .edit([item.id], bookmarkEditPatch(draft, opening), opening)
+        .then((saved) => !saved && onFailed(draft, opening));
       onClose();
     } catch (error) {
-      setError((error as Error).message);
+      // Changed elsewhere since it opened: carry on from the newer version, or no retry could work.
+      const latest = store.getSnapshot().items.find(({ id }) => id === item.id)?.data;
+      if (latest) {
+        setDraft(rebaseDraft(draft, opening, latest));
+        setOpening(latest);
+      }
+      setError(
+        latest
+          ? (error as Error).message
+          : "This bookmark was deleted somewhere else. Copy anything you want to keep.",
+      );
     }
   };
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
-      <DialogContent className="bkm-dialog">
+      <DialogContent className="bkm-dialog" onEscapeKeyDown={escapeSuggestionsFirst}>
         <DialogHeader>
           <DialogTitle>Edit bookmark</DialogTitle>
           <DialogDescription>Only you can see your notes and tags.</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="bkm-form">
+          {initial && (
+            <p role="status" className="bkm-muted">
+              This wasn't saved. Anything you didn't change shows the latest version.
+            </p>
+          )}
           <Label htmlFor="bkm-title">Title</Label>
           <Input
             id="bkm-title"

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import type { BookmarkData } from "@jeswr/solid-bookmark";
 import { serializeNetscapeBookmarks } from "@jeswr/solid-bookmark/netscape";
 import {
   Button,
@@ -22,7 +23,6 @@ import {
   EmptyState,
   ErrorState,
   IconButton,
-  Input,
   LoadingSkeleton,
   toast,
 } from "@jeswr/suite-ui";
@@ -30,10 +30,13 @@ import {
   ArrowDownToLine,
   ArrowUpFromLine,
   Bookmark,
+  BookmarkCheck,
   CheckSquare,
+  Circle,
   Ellipsis,
+  Plus,
   RefreshCw,
-  Search,
+  Tag,
   Tags,
   X,
 } from "lucide-react";
@@ -48,6 +51,8 @@ import {
   type BookmarkSort,
   type BookmarkView,
   bookmarkTags,
+  bookmarkTitle,
+  rebaseDraft,
   visibleBookmarks,
 } from "../lib/library";
 import {
@@ -59,13 +64,14 @@ import {
   writePreferences,
 } from "../lib/view-state";
 import { useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
-import { BOOKMARK_UNDO_MS } from "../state/library-store";
+import { UNDO_MS, undoHovered } from "../state/undo-window";
 import { type AppShortcut, AppShortcuts } from "./app-shortcuts";
 import { BookmarkRow, type RowActions } from "./bookmark-row";
 import { Editor } from "./editor";
 import { ImportDialog } from "./import-dialog";
 import { QuickAdd } from "./quick-add";
-import { TagField } from "./tag-field";
+import { fromSidebar, SideLink } from "./side-link";
+import { escapeSuggestionsFirst, TagField } from "./tag-field";
 import { TagManager } from "./tag-manager";
 import { type AddressMode, useUrlQuery } from "./use-url-query";
 
@@ -76,13 +82,19 @@ export function Library() {
   const snapshot = useBookmarkSnapshot();
   const connection = useConnectionState();
   const [query, setQuery] = useUrlQuery();
-  const filters = useMemo(() => readFilters(query), [query]);
-  const { view, tags: chosen, search } = filters;
+  // Searched words are not in the address, which the browser's history keeps after sign-out.
+  const [search, setSearch] = useState("");
+  const filters = useMemo(() => ({ ...readFilters(query), search }), [query, search]);
+  const { view, tags: chosen } = filters;
   const [preferences, setPreferences] = useState(() => readPreferences(() => localStorage));
   const { sort, layout } = preferences;
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
-  const [editor, setEditor] = useState<{ item: BookmarkItem; initial?: BookmarkDraft }>();
+  /** The first is open. A failed edit waits its turn behind it, so neither text is dropped. */
+  const [editors, setEditors] = useState<
+    { key: string; item: BookmarkItem; initial?: BookmarkDraft }[]
+  >([]);
+  const editor = editors[0];
   const [dialog, setDialog] = useState<"import" | "tag" | "tags">();
   const [bulkTags, setBulkTags] = useState<string[]>([]);
   const [registrationHintDismissed, setRegistrationHintDismissed] = useState(false);
@@ -91,7 +103,6 @@ export function Library() {
   const announcementTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(announcementTimer.current), []);
   const linkInput = useRef<HTMLInputElement>(null);
-  const searchInput = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   /** Where j and k carry on from once the row that had focus has left the list. */
   const cursor = useRef(-1);
@@ -111,27 +122,46 @@ export function Library() {
   ).length;
   const rateLimited = snapshot.skipped.some(({ reason }) => reason === "rate-limited");
   const unread = snapshot.items.filter((item) => !item.data.archived).length;
-  const views: { key: BookmarkView; label: string; count: number }[] = [
-    { key: "all", label: "All bookmarks", count: snapshot.items.length },
-    { key: "unread", label: "Unread", count: unread },
-    { key: "archived", label: "Read", count: snapshot.items.length - unread },
-  ];
+  const views = [
+    { key: "all", label: "All bookmarks", icon: Bookmark, count: snapshot.items.length },
+    { key: "unread", label: "Unread", icon: Circle, count: unread },
+    {
+      key: "archived",
+      label: "Read",
+      icon: BookmarkCheck,
+      count: snapshot.items.length - unread,
+    },
+  ] satisfies { key: BookmarkView; label: string; icon: typeof Bookmark; count: number }[];
+  // Leaving for another app carries out a deletion at once, but closing the page would undo it.
+  const saving = snapshot.saving > 0;
+  useEffect(() => {
+    if (!saving) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [saving]);
 
-  const filter = (patch: Partial<LibraryFilters>, mode: AddressMode = "push") => {
+  const filter = (
+    patch: Partial<LibraryFilters & { search: string }>,
+    mode: AddressMode = "push",
+  ) => {
     const next = { ...filters, ...patch };
     const count = visibleBookmarks(snapshot.items, { ...next, sort }).length;
     if (count !== matching.length) {
       clearTimeout(announcementTimer.current);
       announcementTimer.current = setTimeout(() => setFilterNotice(plural(count)), 300);
     }
+    setSearch(next.search);
     setQuery(writeFilters(next), mode);
     setSelected([]);
     setLimit(PAGE);
   };
-  const toggleTag = (tag: string) =>
-    filter({
-      tags: chosen.includes(tag) ? chosen.filter((item) => item !== tag) : [...chosen, tag],
-    });
+  const withTag = (tag: string) =>
+    chosen.includes(tag) ? chosen.filter((item) => item !== tag) : [...chosen, tag];
+  const toggleTag = (tag: string) => filter({ tags: withTag(tag) });
+  /** What the page shows now, for a tag change that fails later. */
+  const latest = useRef({ query, filter });
+  latest.current = { query, filter };
   const prefer = (patch: Partial<typeof preferences>) => {
     const next = { ...preferences, ...patch };
     setPreferences(next);
@@ -141,19 +171,20 @@ export function Library() {
     setSelecting(false);
     setSelected([]);
   };
+  const closeBulkTags = () => {
+    setDialog(undefined);
+    setBulkTags([]);
+  };
   const remove = (ids: string[]) => {
     if (!store) return;
+    const [only] = snapshot.items.filter((item) => item.id === ids[0]);
     const toastId = crypto.randomUUID();
-    const undo = store.remove(
-      ids,
-      () => toast.dismiss(toastId),
-      // The toasts stay open under the pointer, so Undo has to keep working there too.
-      () => document.querySelector("[data-sonner-toaster]:hover") !== null,
-    );
+    const undo = store.remove(ids, () => toast.dismiss(toastId), undoHovered);
     stopSelecting();
-    toast(ids.length === 1 ? "Bookmark deleted" : `${ids.length} bookmarks deleted`, {
+    const what = ids.length === 1 && only ? `'${bookmarkTitle(only.data)}'` : plural(ids.length);
+    toast(`Deleted ${what}`, {
       id: toastId,
-      duration: BOOKMARK_UNDO_MS,
+      duration: UNDO_MS,
       action: { label: "Undo", onClick: undo },
     });
   };
@@ -176,8 +207,14 @@ export function Library() {
   };
   /** The latest copy of an item, which may have been saved or changed since it was offered. */
   const edit = (item: BookmarkItem) => {
-    const latest = store?.getSnapshot().items.find(({ id }) => id === item.id);
-    if (latest) setEditor({ item: latest });
+    const now = store?.getSnapshot().items.find(({ id }) => id === item.id);
+    if (now) setEditors((open) => [...open, { key: crypto.randomUUID(), item: now }]);
+  };
+  /** After a failed save: the typed words again, over the version the pod has now. */
+  const reopen = (item: BookmarkItem, draft: BookmarkDraft, opening: BookmarkData) => {
+    const now = store?.getSnapshot().items.find(({ id }) => id === item.id) ?? item;
+    const initial = rebaseDraft(draft, opening, now.data);
+    setEditors((open) => [...open, { key: crypto.randomUUID(), item: now, initial }]);
   };
   const actions: RowActions = {
     edit,
@@ -230,8 +267,7 @@ export function Library() {
     else focusRow(cursor.current < 0 ? 0 : cursor.current);
   };
   const shortcuts: AppShortcut[] = [
-    ["/", "Search bookmarks", () => searchInput.current?.focus()],
-    ["a", "Save a link", () => linkInput.current?.focus()],
+    ["a", "New bookmark", () => linkInput.current?.focus()],
     ["j", "Next bookmark", () => step(1)],
     ["k", "Previous bookmark", () => step(-1)],
     [
@@ -272,18 +308,26 @@ export function Library() {
 
   const sidebar = (
     <div className="bkm-sidebar">
+      <Button onClick={() => fromSidebar(() => linkInput.current?.focus())}>
+        <Plus size={18} aria-hidden="true" />
+        New bookmark
+      </Button>
       <nav aria-label="Bookmark views">
-        {views.map(({ key, label, count }) => (
-          <Button
-            key={key}
-            variant={view === key ? "secondary" : "ghost"}
-            aria-pressed={view === key}
-            onClick={() => filter({ view: key, ...(key === "all" ? { tags: [] } : {}) })}
-          >
-            <span>{label}</span>
-            {snapshot.status !== "loading" && <span className="bkm-count">{count}</span>}
-          </Button>
-        ))}
+        {views.map(({ key, label, icon: Icon, count }) => {
+          const next = { view: key, tags: key === "all" ? [] : chosen };
+          return (
+            <SideLink
+              key={key}
+              query={writeFilters(next)}
+              current={view === key}
+              onSelect={() => filter(next)}
+            >
+              <Icon size={18} aria-hidden="true" />
+              <span>{label}</span>
+              {snapshot.status !== "loading" && <span className="bkm-count">{count}</span>}
+            </SideLink>
+          );
+        })}
       </nav>
       <div className="bkm-tag-heading">
         <h2>Tags</h2>
@@ -296,15 +340,16 @@ export function Library() {
       <nav aria-label="Bookmark tags">
         {tagChoices.length
           ? tagChoices.map(([name, count]) => (
-              <Button
+              <SideLink
                 key={name}
-                variant={chosen.includes(name) ? "secondary" : "ghost"}
-                aria-pressed={chosen.includes(name)}
-                onClick={() => toggleTag(name)}
+                query={writeFilters({ view, tags: withTag(name) })}
+                current={chosen.includes(name)}
+                onSelect={() => toggleTag(name)}
               >
+                <Tag size={18} aria-hidden="true" />
                 <span className="bkm-tag-name">{name}</span>
                 <span className="bkm-count">{count}</span>
-              </Button>
+              </SideLink>
             ))
           : snapshot.status !== "loading" && (
               <p className="bkm-muted">
@@ -315,7 +360,17 @@ export function Library() {
     </div>
   );
   return (
-    <AppFrame app="bookmarks" sidebar={sidebar}>
+    <AppFrame
+      app="bookmarks"
+      sidebar={sidebar}
+      search={{
+        placeholder: "Search bookmarks",
+        action: "/bookmarks",
+        scopeLabel: "in Bookmarks",
+        query: search,
+        onSubmit: (words) => filter({ search: words }, "replace"),
+      }}
+    >
       <AppShortcuts group="Bookmarks" shortcuts={shortcuts} />
       <div className="bkm-page">
         <header className="bkm-heading">
@@ -428,44 +483,33 @@ export function Library() {
             </Button>
           </div>
         )}
-        <search className="bkm-toolbar">
-          <div className="bkm-field">
-            <Search size={18} aria-hidden="true" />
-            <Input
-              ref={searchInput}
-              type="search"
-              aria-label="Search bookmarks"
-              placeholder="Search titles, notes and tags"
-              value={search}
-              onChange={(event) => filter({ search: event.target.value }, "type")}
-              onKeyDown={(event) => {
-                if (event.key === "ArrowDown" || event.key === "Enter") {
-                  event.preventDefault();
-                  focusRow(0);
-                } else if (event.key === "Escape") {
-                  if (search) filter({ search: "" }, "replace");
-                  else event.currentTarget.blur();
-                }
-              }}
-            />
-          </div>
-          <fieldset className="bkm-views" aria-label="Show">
-            {views.map(({ key, label, count }) => (
+        <fieldset className="bkm-views" aria-label="Show">
+          {views.map(({ key, label, count }) => (
+            <button
+              key={key}
+              type="button"
+              className="bkm-chip"
+              aria-pressed={view === key}
+              onClick={() => filter({ view: key })}
+            >
+              {key === "all" ? "All" : label}{" "}
+              {snapshot.status !== "loading" && <span className="bkm-count">{count}</span>}
+            </button>
+          ))}
+        </fieldset>
+        {(search || chosen.length > 0) && (
+          <fieldset className="bkm-active-tags" aria-label="Filters">
+            {search && (
               <button
-                key={key}
                 type="button"
                 className="bkm-chip"
-                aria-pressed={view === key}
-                onClick={() => filter({ view: key })}
+                aria-label={`Clear search: ${search}`}
+                onClick={() => filter({ search: "" }, "replace")}
               >
-                {key === "all" ? "All" : label}{" "}
-                {snapshot.status !== "loading" && <span className="bkm-count">{count}</span>}
+                “{search}”
+                <X size={14} aria-hidden="true" />
               </button>
-            ))}
-          </fieldset>
-        </search>
-        {chosen.length > 0 && (
-          <fieldset className="bkm-active-tags" aria-label="Tag filters">
+            )}
             {chosen.map((tag) => (
               <button
                 key={tag}
@@ -611,14 +655,22 @@ export function Library() {
         <p className="bkm-save-status" role="status">
           {snapshot.saving ? "Saving to your pod…" : ""}
         </p>
+        <button
+          type="button"
+          className="bkm-fab suite-in-sidebar"
+          aria-label="New bookmark"
+          onClick={() => linkInput.current?.focus()}
+        >
+          <Plus size={24} aria-hidden="true" />
+        </button>
       </div>
       {editor && (
         <Editor
-          key={editor.item.id}
+          key={editor.key}
           item={editor.item}
           initial={editor.initial}
-          onClose={() => setEditor(undefined)}
-          onFailed={(initial) => setEditor((open) => open ?? { item: editor.item, initial })}
+          onClose={() => setEditors((open) => open.slice(1))}
+          onFailed={(draft, opening) => reopen(editor.item, draft, opening)}
         />
       )}
       {dialog === "import" && <ImportDialog onClose={() => setDialog(undefined)} />}
@@ -626,14 +678,19 @@ export function Library() {
         <TagManager
           onClose={() => setDialog(undefined)}
           onRetag={(from, to) => {
-            if (!chosen.includes(from)) return;
+            if (!chosen.includes(from)) return () => {};
             const rest = chosen.filter((tag) => tag !== from && tag !== to);
-            filter({ tags: to ? [...rest, to] : rest }, "replace");
+            const moved = { view, tags: to ? [...rest, to] : rest };
+            filter(moved, "replace");
+            return () => {
+              const now = latest.current;
+              if (now.query === writeFilters(moved)) now.filter({ tags: chosen }, "replace");
+            };
           }}
         />
       )}
-      <Dialog open={dialog === "tag"} onOpenChange={(open) => !open && setDialog(undefined)}>
-        <DialogContent className="bkm-dialog">
+      <Dialog open={dialog === "tag"} onOpenChange={(open) => !open && closeBulkTags()}>
+        <DialogContent className="bkm-dialog" onEscapeKeyDown={escapeSuggestionsFirst}>
           <DialogHeader>
             <DialogTitle>Add tags</DialogTitle>
             <DialogDescription>These go on {plural(selection.length)}.</DialogDescription>
@@ -643,9 +700,8 @@ export function Library() {
             onSubmit={(event) => {
               event.preventDefault();
               if (!editable || !bulkTags.length) return;
-              for (const tag of bulkTags) void store?.tag(selection, tag);
-              setDialog(undefined);
-              setBulkTags([]);
+              void store?.tag(selection, bulkTags);
+              closeBulkTags();
               stopSelecting();
             }}
           >
@@ -656,7 +712,7 @@ export function Library() {
               onChange={setBulkTags}
             />
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setDialog(undefined)}>
+              <Button type="button" variant="outline" onClick={closeBulkTags}>
                 Cancel
               </Button>
               <Button type="submit" disabled={!editable}>
