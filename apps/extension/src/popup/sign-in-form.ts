@@ -51,10 +51,10 @@ export function providerButtons(doc: Document, choose: (issuer: string) => void)
   return list;
 }
 
-export function sendSignIn(address: string): Promise<ActionResult> {
+export function sendSignIn(address: string, account = false): Promise<ActionResult> {
   return new Promise((resolve) => {
     chrome.runtime.sendMessage(
-      { type: 'SOLID_SIGN_IN', address } satisfies SignInRequest,
+      { type: 'SOLID_SIGN_IN', address, account } satisfies SignInRequest,
       (reply?: ActionResult) =>
         resolve(
           chrome.runtime.lastError || !reply
@@ -69,7 +69,7 @@ export function sendSignIn(address: string): Promise<ActionResult> {
 export function mountSignInForm(
   root: HTMLElement,
   done: () => void,
-  signIn: (address: string) => Promise<ActionResult> = sendSignIn,
+  signIn: (address: string, account: boolean) => Promise<ActionResult> = sendSignIn,
 ): SignInForm {
   const doc = root.ownerDocument;
   // Static markup only; everything variable below is set as text.
@@ -103,13 +103,13 @@ export function mountSignInForm(
     if (message) input.setAttribute('aria-invalid', 'true');
     else input.removeAttribute('aria-invalid');
   };
-  const start = async (address: string, name: string) => {
+  const start = async (address: string, name: string, account = false) => {
     if (busy) return;
     busy = true;
     root.setAttribute('aria-busy', 'true');
     setError('');
     status.textContent = `Signing in with ${name}. Finish in the window that opens.`;
-    const result = await signIn(address);
+    const result = await signIn(address, account);
     busy = false;
     root.removeAttribute('aria-busy');
     status.textContent = '';
@@ -158,7 +158,7 @@ export function mountSignInForm(
           button.append(text);
           button.addEventListener(
             'click',
-            () => void start(account.webId, account.name || host(account.webId)),
+            () => void start(account.webId, account.name || host(account.webId), true),
           );
           const item = doc.createElement('li');
           item.append(button);

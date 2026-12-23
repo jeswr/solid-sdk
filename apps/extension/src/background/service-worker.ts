@@ -1278,7 +1278,8 @@ async function loginRequest(
   message: LoginRequest | SignInRequest,
   sender: MessageSender | undefined,
 ): Promise<InitiateLoginOptions> {
-  if (message.type === 'SOLID_SIGN_IN') return { address: message.address };
+  if (message.type === 'SOLID_SIGN_IN')
+    return message.account === true ? { webId: message.address } : { address: message.address };
   const requestingOrigin = resolveRequestingOrigin(sender, message.origin);
   const clientIds = await loadClientIds();
   const candidate =

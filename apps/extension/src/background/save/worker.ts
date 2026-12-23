@@ -178,16 +178,24 @@ export class SaveWorker {
     const active = profiles.filter((profile) => profile.sessionState === 'active');
     // An account a website added may be someone else's: the person has to pick it themselves.
     const theirs = active.filter(({ addedByPage }) => !addedByPage);
+    // Some providers keep many accounts on one site, so the site alone may not tell two apart.
+    const site = ({ webId }: { webId: string }) => new URL(webId).host;
+    const shown = (profile: (typeof active)[number]) => {
+      const { host, pathname } = new URL(profile.webId);
+      return active.filter((other) => site(other) === host).length > 1 && pathname !== '/'
+        ? line(host + pathname, 120)
+        : host;
+    };
     return {
       ok: true,
       draft: stored.draft,
       defaults,
-      accounts: active.map(({ id, label, webId, addedByPage }) => ({
-        id,
+      accounts: active.map((profile) => ({
+        id: profile.id,
         // The name comes from the account's own profile, so it can claim anything.
-        label: line(label, 60),
-        host: new URL(webId).host,
-        ...(addedByPage ? { addedByPage } : {}),
+        label: line(profile.label, 60),
+        host: shown(profile),
+        ...(profile.addedByPage ? { addedByPage: true } : {}),
       })),
       profileId: (theirs.find(({ id }) => id === defaultProfileId) ?? theirs.at(0))?.id ?? null,
     };

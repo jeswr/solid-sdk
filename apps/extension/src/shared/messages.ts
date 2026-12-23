@@ -94,6 +94,8 @@ export interface LoginDecisionMessage {
 export interface SignInRequest {
   readonly type: 'SOLID_SIGN_IN';
   readonly address: string;
+  /** The address is an account used before: sign in to that one or fail. */
+  readonly account?: boolean;
 }
 
 export interface LogoutRequest {

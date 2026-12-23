@@ -70,6 +70,7 @@ export const MAX_DEFAULT_TAGS = 500;
 export interface SaveAccount {
   readonly id: string;
   readonly label: string;
+  /** The site the account is on, with its path when several accounts share the site. */
   readonly host: string;
   /** A website, not the person, added it. */
   readonly addedByPage?: boolean;

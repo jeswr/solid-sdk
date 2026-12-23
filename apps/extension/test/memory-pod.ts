@@ -117,6 +117,8 @@ ${extra && `<#other> a acl:Authorization; ${extra}; ${target}; acl:mode acl:Read
     const match = request.headers.get('if-match');
     if (match === null && request.headers.get('if-none-match') !== '*')
       return new Response(null, { status: 428 });
+    // Community Solid Server refuses any PUT to an existing folder before it reads the precondition.
+    if (method === 'PUT' && url.endsWith('/') && file) return new Response(null, { status: 409 });
     if (match === null ? file : match !== etag) return new Response(null, { status: 412 });
     if (method === 'DELETE') {
       this.files.delete(url);

@@ -97,7 +97,9 @@ describe('the save form', () => {
     expect(field('title').value).toBe(HTML);
     expect(root.querySelector('img, script')).toBeNull();
     expect(field('tags').value).toBe('later');
-    expect(root.textContent).toContain('Saves to Alex (pod.example). Only you can see it.');
+    expect(root.textContent).toContain(
+      'Saves to the pod of Alex (pod.example). Only you can see it.',
+    );
     expect(commits()).toEqual([]);
     await expectAccessible(document);
     await submit();
@@ -216,6 +218,7 @@ describe('the save form', () => {
     draft = { ...draft, accounts: [evil], profileId: null };
     await show();
     await expectAccessible(document);
+    expect(field('account').textContent).toContain('Alex (evil.example), added by a website');
     await submit();
     expect(commits()).toEqual([]);
     expect(alertText()).toBe('Choose an account.');
@@ -223,7 +226,7 @@ describe('the save form', () => {
     expect(root.textContent).toContain('Alex (evil.example)');
     type('account', '9');
     expect(alertText()).toBe('');
-    expect(root.textContent).toContain('Saves to evil.example.');
+    expect(root.textContent).toContain('Saves to the pod of Alex (evil.example).');
     expect(root.textContent).toContain('A website added this account.');
     await submit();
     expect(commits()).toHaveLength(1);
@@ -232,7 +235,9 @@ describe('the save form', () => {
   it('says who can see it with several accounts too', async () => {
     draft = { ...draft, accounts: [account('1'), account('2', 'Work')] };
     await show();
-    expect(root.textContent).toContain('Saves to pod.example. Only you can see it.');
+    expect(root.textContent).toContain(
+      'Saves to the pod of Alex (pod.example). Only you can see it.',
+    );
     await submit();
     expect(root.textContent).toContain('Alex (pod.example)');
   });
@@ -403,7 +408,7 @@ describe('the sign-in form', () => {
     const { signIn, done } = mount({ ok: true });
     root.querySelector<HTMLButtonElement>('[data-provider="https://solidcommunity.net/"]')?.click();
     await settle();
-    expect(signIn).toHaveBeenCalledWith('https://solidcommunity.net/');
+    expect(signIn).toHaveBeenCalledWith('https://solidcommunity.net/', false);
     expect(done).toHaveBeenCalledOnce();
     await expectAccessible(document);
   });
@@ -416,7 +421,7 @@ describe('the sign-in form', () => {
     expect(document.activeElement).toBe(input);
     input.value = ' pods.example ';
     await submit();
-    expect(signIn).toHaveBeenCalledWith('pods.example');
+    expect(signIn).toHaveBeenCalledWith('pods.example', false);
     expect(root.querySelector('[role=alert]')?.textContent).toBe('No provider there.');
     expect(input.value).toBe(' pods.example ');
     expect(input.getAttribute('aria-invalid')).toBe('true');
@@ -430,6 +435,6 @@ describe('the sign-in form', () => {
     expect(root.querySelector('img')).toBeNull();
     root.querySelector<HTMLButtonElement>('#sign-in-recent button')?.click();
     await settle();
-    expect(signIn).toHaveBeenCalledWith('https://b.example/#me');
+    expect(signIn).toHaveBeenCalledWith('https://b.example/#me', true);
   });
 });

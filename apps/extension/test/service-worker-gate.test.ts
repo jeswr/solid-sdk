@@ -1416,6 +1416,18 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     expect(await list()).toEqual({ added: [], chosen: theirs.session.webId });
   });
 
+  it('holds an account used before to that account, and lets a typed address be either', async () => {
+    const mine = await profileCredentials('mine');
+    const initiateLogin = vi.fn(async () => ({ ...mine, name: null, photoUrl: null }));
+    vi.doMock('../src/background/auth-flow', () => ({ initiateLogin, refreshSession: vi.fn() }));
+    await loadWorker();
+    const { webId } = mine.session;
+    await profileMessage('SOLID_SIGN_IN', { address: webId, account: true });
+    expect(initiateLogin).toHaveBeenLastCalledWith({ webId });
+    await profileMessage('SOLID_SIGN_IN', { address: webId, account: false });
+    expect(initiateLogin).toHaveBeenLastCalledWith({ address: webId });
+  });
+
   // One site's grant running out used to abort every operation on the account.
   it('does not interrupt a save when a site’s grant on the same account expires', async () => {
     await twoProfiles();

@@ -398,10 +398,14 @@ test('an account a website signs in to is never where a save goes by default', a
   await openAccounts(popup);
   await expect(popup.getByText('added by a website')).toHaveCount(1);
   const window = await choose(context, page, 'shortcut');
+  // Both accounts are on one site, so the path tells them apart.
+  const account = `localhost:3000${new URL(TEST_WEBID).pathname}`;
   await expect(window.getByLabel('Save to').locator('option:checked')).toHaveText(
-    'Alex Wilder (localhost:3000)',
+    `Alex Wilder (${account})`,
   );
-  await expect(window.getByText('Saves to localhost:3000. Only you can see it.')).toBeVisible();
+  await expect(
+    window.getByText(`Saves to the pod of Alex Wilder (${account}). Only you can see it.`),
+  ).toBeVisible();
 });
 
 test('explain pages that can’t be saved, and refuse callers that are not the save form', async ({

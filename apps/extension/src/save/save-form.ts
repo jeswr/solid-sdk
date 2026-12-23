@@ -281,7 +281,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       const account = accounts.find(({ id }) => id === profileId);
       accountHint.textContent = account
         ? [
-            `Saves to ${onlyAccount ? accountName(account) : account.host}.`,
+            `Saves to the pod of ${accountName(account)}.`,
             // The bookmark and recipe folders are checked to be private.
             ...(kind === 'event' ? [] : [PRIVATE]),
             ...(account.addedByPage ? ['A website added this account.'] : []),
@@ -603,7 +603,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
           h(
             'option',
             { value: account.id, selected: account.id === profileId },
-            accountName(account),
+            `${accountName(account)}${account.addedByPage ? ', added by a website' : ''}`,
           ),
         ),
       );

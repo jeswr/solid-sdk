@@ -289,7 +289,8 @@ describe('what is saved', () => {
   });
 
   // The storage client reports a folder that is already there as a taken name, which used to
-  // stop every event save on a pod with an empty calendar folder.
+  // stop every event save on a pod with an empty calendar folder. Community Solid Server says so
+  // with 409, which was still an endless "we can't confirm the save".
   it('makes a first calendar in a folder that is already there', async () => {
     pod.put(`${POD}calendar/`, '');
     await saveItem(target, event(), settings);

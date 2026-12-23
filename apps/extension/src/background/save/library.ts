@@ -23,6 +23,7 @@ import {
   calendarHref,
   PALETTE,
 } from '../../../../suite/src/apps/calendar/state/view';
+import { containerExists } from '../../../../suite/src/lib/existing-container';
 import type { CalendarAudience, SaveItem, SaveKind } from '../../shared/save';
 import { SUITE_URL } from '../../shared/suite';
 import { savableAddress } from './address';
@@ -433,8 +434,9 @@ async function createFirstCalendar(pod: SavePod): Promise<void> {
       await storage.create(storage.root, null, { exactUrl: folder, kind: 'container' });
       created = true;
     } catch (error) {
-      // It exists already.
-      if (!(error instanceof StorageError && error.status === 412)) throw error;
+      // It exists already; making the calendar below still checks who can read it.
+      if (!(error instanceof StorageError && containerExists({ status: error.status ?? 0 })))
+        throw error;
     }
   }
   try {

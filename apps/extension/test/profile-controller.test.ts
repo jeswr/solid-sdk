@@ -72,6 +72,11 @@ describe('profile UI controller', () => {
     send.mockResolvedValue(snapshot);
     expect(await controller.add(profile.webId)).toBe(true);
     expect(controller.state.error).toBe('');
+    // The provider's own session can bring back an account that is already in the list.
+    expect(controller.state.status).toContain('already have that account');
+    send.mockResolvedValue({ ...snapshot, profiles: [profile, { ...profile, id: '2' }] });
+    await controller.add('https://other.invalid/me');
+    expect(controller.state.status).toBe('Account added.');
   });
 
   it('refreshes before retrying pending removals in sequence and preserves other profiles', async () => {

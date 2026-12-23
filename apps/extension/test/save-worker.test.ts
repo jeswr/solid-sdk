@@ -187,6 +187,16 @@ describe('drafts', () => {
     accounts = [added];
     expect(await draft()).toMatchObject({ profileId: null, accounts: [{ id: '2' }] });
   });
+  it('tells apart accounts that share a site', async () => {
+    accounts = ['alice', 'bob'].map((name, index) => ({
+      ...profile(String(index + 1)),
+      webId: `https://id.example/${name}#me`,
+    }));
+    expect((await draft()).accounts?.map(({ host }) => host)).toEqual([
+      'id.example/alice',
+      'id.example/bob',
+    ]);
+  });
   it('bounds the name an account gives itself, so its host stays readable', async () => {
     accounts = [{ ...profile('1'), label: `Alex\u202e${'x'.repeat(300)}` }];
     const label = (await draft()).accounts?.[0].label ?? '';
