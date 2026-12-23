@@ -116,8 +116,8 @@ describe("integrations registry", () => {
   });
 
   it("ships a working file-import adapter for every Tier-C catalog entry", () => {
-    // All 15 Tier-C entries plus Spotify, Garmin and WHOOP hybrids.
-    expect(FILE_ADAPTERS).toHaveLength(TIER_C.length + 3);
+    // All 15 Tier-C entries plus the Spotify, Garmin, WHOOP, Strava and Reddit hybrids.
+    expect(FILE_ADAPTERS).toHaveLength(TIER_C.length + 5);
     for (const entry of TIER_C) {
       const adapter = fileAdapterById(entry.id);
       expect(adapter, `missing file adapter for ${entry.id}`).toBeDefined();
@@ -165,6 +165,8 @@ describe("integrations registry", () => {
       garmin: "https://www.garmin.com/account/datamanagement/",
       letterboxd: "https://letterboxd.com/settings/data/",
       spotify: "https://www.spotify.com/account/privacy/",
+      strava: "https://www.strava.com/account",
+      reddit: "https://www.reddit.com/settings/data-request",
     };
     // In-app or institution-specific exports: no URL to send the user to —
     // the field must be ABSENT (the UI renders no link).

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2
+// AUTHORED-BY Claude Opus 5.6
 /**
  * Pocket → Documents (Tier-C file import).
  *
@@ -71,41 +72,30 @@ export const pocketFileAdapter: FileImportAdapter = {
     const seen = new Set<string>();
     let rows = 0;
     let invalid = 0;
-    const admitRow = () => {
-      ctx.signal?.throwIfAborted();
-      return rows++ < ctx.maxRows;
-    };
     const skipInvalid = () => {
       invalid++;
       ctx.skip();
     };
-    const skipInput = () => {
-      if (admitRow()) skipInvalid();
-    };
-    const { html, chunks } = await sniffMarkup(fileText(file));
-    const items = html ? pocketHtmlItems(chunks, skipInput) : pocketCsvItems(chunks, skipInput);
-    for await (const item of items) {
-      if (!admitRow()) continue;
-      const url = httpUrl(item.url);
-      if (!url) {
-        skipInvalid();
-        continue;
-      }
+    const links = pocketLinks(file, {
+      admitRow: () => {
+        ctx.signal?.throwIfAborted();
+        return rows++ < ctx.maxRows;
+      },
+      skip: skipInvalid,
+    });
+    for await (const link of links) {
       // The link is attacker-chosen, so the discriminator is a 128-bit hash, not 32-bit FNV.
-      const fragment = await strongRecordFragment(url.replace(/^https?:\/\//, ""), url);
+      const fragment = await strongRecordFragment(link.url.replace(/^https?:\/\//, ""), link.url);
       const bookmark = new Bookmark(`${doc}#bookmark-${fragment}`, store, DataFactory).mark();
-      const tags = tagList(item.tags, html ? "," : "|");
-      if (seen.has(url)) {
-        // The first occurrence keeps its fields; a duplicate only contributes tags.
-        for (const tag of tags) bookmark.tags.add(tag);
-        continue;
+      if (!seen.has(link.url)) {
+        seen.add(link.url);
+        bookmark.url = link.url;
+        bookmark.title = link.title;
+        bookmark.created = link.created;
+        bookmark.archived = link.archived;
       }
-      seen.add(url);
-      bookmark.url = url;
-      bookmark.title = cappedText(item.title?.replace(/\s+/g, " "), MAX_TITLE_CHARS);
-      bookmark.created = unixSecondsDate(item.timeAdded?.trim());
-      bookmark.archived = item.archived;
-      for (const tag of tags) bookmark.tags.add(tag);
+      // The first occurrence keeps its fields; a duplicate only contributes tags.
+      for (const tag of link.tags) bookmark.tags.add(tag);
     }
 
     // A capped snapshot omits even the staged rows, except invalid rows already counted.
@@ -120,6 +110,50 @@ export const pocketFileAdapter: FileImportAdapter = {
     });
   },
 };
+
+/** One saved link of an export, checked and capped. The same link can appear twice. */
+export interface PocketLink {
+  /** A credential-free http(s) address. */
+  readonly url: string;
+  readonly title: string | undefined;
+  readonly created: Date | undefined;
+  readonly archived: boolean | undefined;
+  readonly tags: readonly string[];
+}
+
+export interface PocketLinkHooks {
+  /** Called for each row; false leaves the row out (a row cap). */
+  admitRow(): boolean;
+  /** Called for each admitted row that is not a usable link. */
+  skip(): void;
+}
+
+/** The links of either export shape, for hosts that keep them in their own bookmark store. */
+export async function* pocketLinks(
+  file: ImportFile,
+  { admitRow, skip }: PocketLinkHooks,
+): AsyncGenerator<PocketLink> {
+  const skipInput = () => {
+    if (admitRow()) skip();
+  };
+  const { html, chunks } = await sniffMarkup(fileText(file));
+  const items = html ? pocketHtmlItems(chunks, skipInput) : pocketCsvItems(chunks, skipInput);
+  for await (const item of items) {
+    if (!admitRow()) continue;
+    const url = httpUrl(item.url);
+    if (!url) {
+      skip();
+      continue;
+    }
+    yield {
+      url,
+      title: cappedText(item.title?.replace(/\s+/g, " "), MAX_TITLE_CHARS),
+      created: unixSecondsDate(item.timeAdded?.trim()),
+      archived: item.archived,
+      tags: tagList(item.tags, html ? "," : "|"),
+    };
+  }
+}
 
 /** CSV rows as items; `status` is `archive` or `unread` (anything else leaves it unset). */
 async function* pocketCsvItems(
