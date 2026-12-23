@@ -134,12 +134,6 @@ export async function ownerStorageVerdict(
   return undefined;
 }
 
-/** The two authoritative files read by openShared. Derived sheets and comments need no grant. */
-export function sharedWorkbookFiles(container: string) {
-  const { index, snapshot } = workbookLayout(container);
-  return [index, snapshot];
-}
-
 export function slug(title: string): string {
   return (
     title

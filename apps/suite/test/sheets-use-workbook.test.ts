@@ -487,106 +487,87 @@ it.each([
   await writable.unmount();
 });
 
-it("keeps a newer grant when an older account read is denied", async () => {
-  const { book, options } = await setup();
-  const recipient = createWorkbookService({
-    ...options,
-    publicFetch: options.fetch,
+/** Bob, who is shown Alice's private workbook. */
+async function guest(fetchAs: (allowed: typeof fetch) => typeof fetch) {
+  const pod = await setup();
+  const grants: { revoke: ReturnType<typeof vi.fn> }[] = [];
+  const grantResource = vi.fn(async (_url: string) => {
+    const grant = { revoke: vi.fn() };
+    grants.push(grant);
+    return grant;
+  });
+  const sessionFetch = vi.fn<typeof fetch>(fetchAs(pod.options.fetch));
+  context.service = createWorkbookService({
+    ...pod.options,
     podRoot: "https://pod.example/bob/",
     webId: "https://pod.example/bob/profile/card#me",
+    fetch: sessionFetch,
+    publicFetch: async () => new Response(null, { status: 401 }),
+    grantResource,
   });
-  const first = { revoke: vi.fn() };
-  const second = { revoke: vi.fn() };
-  recipient.grantShared = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(second);
-  const late = deferred<OpenedWorkbook>();
-  const shared = vi
-    .spyOn(recipient, "openShared")
-    .mockRejectedValueOnce(new PrivateWorkbookError("private"))
-    .mockReturnValueOnce(late.promise)
-    .mockResolvedValueOnce(book);
-  context.service = recipient;
+  return { ...pod, grants, grantResource, sessionFetch };
+}
+
+it("keeps a newer grant when an older account read is denied", async () => {
+  const late = deferred<Response>();
+  let first = true;
+  const { book, grants } = await guest((allowed) => (input, init) => {
+    if (!first) return allowed(input, init);
+    first = false;
+    return late.promise;
+  });
   const editor = await mount(h(Editor, { container: book.container }));
   expect(state.error).toBeInstanceOf(PrivateWorkbookError);
   // The first account read is still in flight when consent is given again.
   await act(() => state.openWithAccount?.());
   await act(() => state.openWithAccount?.());
-  expect(state.workbook?.snapshot).toEqual(book.snapshot);
+  await vi.waitFor(() => expect(state.workbook?.snapshot).toEqual(book.snapshot));
   await act(async () => {
-    late.reject(new PrivateWorkbookError("denied"));
-    await late.promise.catch(() => undefined);
+    late.resolve(new Response(null, { status: 403 }));
+    await vi.waitFor(() => expect(grants[0]?.revoke).toHaveBeenCalled());
   });
-  expect(first.revoke).toHaveBeenCalledOnce();
-  expect(second.revoke).not.toHaveBeenCalled();
-  expect(shared.mock.calls.slice(1).map(([, opts]) => opts)).toEqual([
-    { account: true },
-    { account: true },
-  ]);
-  shared.mockResolvedValueOnce(book);
+  expect(grants[1]?.revoke).not.toHaveBeenCalled();
   await act(async () => {
     await state.reload();
   });
-  expect(shared.mock.lastCall?.[1]).toEqual({ account: true });
+  expect(state.workbook?.account).toBe(true);
+  expect(grants).toHaveLength(2);
   await editor.unmount();
 });
 
 it.each([
-  ["missing (404/410)", () => new WorkbookNotFoundError("https://pod.example/x/", "missing")],
-  ["a network failure", () => new TypeError("Failed to fetch")],
+  ["missing (404/410)", async () => new Response(null, { status: 404 })],
+  [
+    "a network failure",
+    async () => {
+      throw new TypeError("Failed to fetch");
+    },
+  ],
 ])("revokes the grant when the account read fails as %s", async (_label, failure) => {
-  const { book, options } = await setup();
-  const recipient = createWorkbookService({
-    ...options,
-    publicFetch: options.fetch,
-    podRoot: "https://pod.example/bob/",
-    webId: "https://pod.example/bob/profile/card#me",
-  });
-  const handle = { revoke: vi.fn() };
-  recipient.grantShared = vi.fn().mockResolvedValue(handle);
-  const shared = vi
-    .spyOn(recipient, "openShared")
-    .mockRejectedValueOnce(new PrivateWorkbookError("private"))
-    .mockRejectedValueOnce(failure());
-  context.service = recipient;
+  const { book, grants, sessionFetch } = await guest(() => failure);
   const editor = await mount(h(Editor, { container: book.container }));
   await act(() => state.openWithAccount?.());
-  expect(state.error).toEqual(failure());
-  expect(handle.revoke).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(grants[0]?.revoke).toHaveBeenCalledOnce());
+  expect(state.error).not.toBeInstanceOf(PrivateWorkbookError);
   // The revoked grant is forgotten: a retry reads anonymously again.
-  shared.mockRejectedValueOnce(new PrivateWorkbookError("private"));
+  sessionFetch.mockClear();
   await act(async () => state.retryOpen());
-  expect(shared.mock.calls.map(([, opts]) => opts)).toEqual([
-    undefined,
-    { account: true },
-    undefined,
-  ]);
-  expect(handle.revoke).toHaveBeenCalledOnce();
+  expect(state.error).toBeInstanceOf(PrivateWorkbookError);
+  expect(sessionFetch).not.toHaveBeenCalled();
+  expect(grants[0]?.revoke).toHaveBeenCalledOnce();
   await editor.unmount();
 });
 
-it("starts both Sheets grants within the consent click", async () => {
-  const { book, options } = await setup();
-  const grantResource = vi.fn(async (_url: string) => ({ revoke: vi.fn() }));
-  const recipient = createWorkbookService({
-    ...options,
-    publicFetch: options.fetch,
-    podRoot: "https://pod.example/bob/",
-    webId: "https://pod.example/bob/profile/card#me",
-    grantResource,
-  });
-  vi.spyOn(recipient, "openShared")
-    .mockRejectedValueOnce(new PrivateWorkbookError("private"))
-    .mockResolvedValueOnce(book);
-  context.service = recipient;
+it("asks for the workbook's folder, and nothing else, within the consent click", async () => {
+  const { book, grantResource } = await guest((allowed) => allowed);
   const editor = await mount(h(Editor, { container: book.container }));
   await act(async () => {
     const opening = state.openWithAccount?.();
-    // Both grants are dispatched synchronously inside the click, before any await.
-    expect(grantResource.mock.calls).toEqual([
-      [`${book.container}index.ttl`],
-      [`${book.container}workbook.json`],
-    ]);
+    // Dispatched synchronously inside the click, before any await.
+    expect(grantResource.mock.calls).toEqual([[book.container]]);
     await opening;
   });
-  expect(state.workbook?.snapshot).toEqual(book.snapshot);
+  await vi.waitFor(() => expect(state.workbook?.snapshot).toEqual(book.snapshot));
+  expect(state.openWithAccount).toBeUndefined();
   await editor.unmount();
 });

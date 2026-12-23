@@ -63,7 +63,7 @@ describe("shared workbook credential boundary", () => {
       [OWNER, expect.anything()],
     ]);
   });
-  it("reads a granted private workbook through the session, view-only, only when asked", async () => {
+  it("reads a granted private workbook through the session, only when asked", async () => {
     const { book, pod, options } = await setup();
     const publicFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 401 }));
     let allowed = true;
@@ -81,25 +81,27 @@ describe("shared workbook credential boundary", () => {
     await expect(reader.openShared(book.container)).rejects.toMatchObject({ reason: "private" });
     expect(sessionFetch).not.toHaveBeenCalled();
     await reader.grantShared?.(book.container);
-    expect(grantResource.mock.calls).toEqual([
-      [`${book.container}index.ttl`],
-      [`${book.container}workbook.json`],
-    ]);
-    const opened = await reader.openShared(book.container, { account: true });
-    expect(opened.readOnly).toBe(true);
+    // One address: the workbook's own folder, with its edit log and comments.
+    expect(grantResource.mock.calls).toEqual([[book.container]]);
+    const opened = await reader.openShared(book.container);
+    expect(opened.account).toBe(true);
     expect(opened.snapshot).toEqual(book.snapshot);
     expect(sessionFetch.mock.calls.every(([, init]) => init?.redirect === "manual")).toBe(true);
     allowed = false;
-    await expect(reader.openShared(book.container, { account: true })).rejects.toMatchObject({
+    await expect(reader.openShared(book.container)).rejects.toMatchObject({
       name: "PrivateWorkbookError",
       reason: "denied",
       message:
         "Your account doesn't have access to this spreadsheet. Ask its owner to share it with you.",
     });
+    // The failed read ended the permission: the next one is anonymous again.
+    sessionFetch.mockClear();
+    await expect(reader.openShared(book.container)).rejects.toMatchObject({ reason: "private" });
+    expect(sessionFetch).not.toHaveBeenCalled();
     await expect(
       reader.grantShared?.("https://elsewhere.example/sheets/a/"),
     ).rejects.toBeInstanceOf(WorkbookLinkError);
-    expect(grantResource).toHaveBeenCalledTimes(2);
+    expect(grantResource).toHaveBeenCalledOnce();
   });
   it.each([
     "/alice/",
@@ -134,32 +136,31 @@ describe("shared workbook credential boundary", () => {
     expect(grantResource).not.toHaveBeenCalled();
   });
 
-  it.each([
-    "index.ttl",
-    "workbook.json",
-  ])("revokes the other file if granting %s fails", async (failed) => {
-    const { options } = await harness();
-    const revoke = vi.fn();
-    const grantResource = vi.fn(async (url: string) => {
-      if (url.endsWith(failed)) throw new Error("Grant refused");
-      return { revoke };
+  it("forgets a permission that was refused", async () => {
+    const { options, pod } = await harness();
+    const fetch = vi.fn<typeof globalThis.fetch>(pod.fetch);
+    const reader = createWorkbookService({
+      ...options,
+      podRoot: RECIPIENT,
+      fetch,
+      publicFetch: async () => new Response(null, { status: 401 }),
+      grantResource: async () => {
+        throw new Error("Grant refused");
+      },
     });
-    const reader = createWorkbookService({ ...options, podRoot: RECIPIENT, grantResource });
     const container = "https://pod.example/alice/sheets/budget/";
     await expect(reader.grantShared?.(container)).rejects.toThrow("Grant refused");
-    expect(revoke).toHaveBeenCalledOnce();
+    await expect(reader.openShared(container)).rejects.toMatchObject({ reason: "private" });
+    expect(fetch).not.toHaveBeenCalled();
   });
-  it("starts both grants synchronously, within the click's user activation", async () => {
+  it("starts the grant synchronously, within the click's user activation", async () => {
     const { options } = await harness();
     const grantResource = vi.fn(async (_url: string) => ({ revoke: vi.fn() }));
     const reader = createWorkbookService({ ...options, podRoot: RECIPIENT, grantResource });
     const container = "https://pod.example/alice/sheets/budget/";
     const granting = reader.grantShared?.(container);
     // No await yet: pod-auth reads navigator.userActivation before its first await.
-    expect(grantResource.mock.calls).toEqual([
-      [`${container}index.ttl`],
-      [`${container}workbook.json`],
-    ]);
+    expect(grantResource.mock.calls).toEqual([[container]]);
     await granting;
   });
   it("offers no grant without an account that supports it", async () => {
@@ -232,7 +233,7 @@ describe("shared workbook credential boundary", () => {
     });
     if (accepted) {
       await reader.grantShared?.(link);
-      expect(grantResource.mock.calls).toEqual([[`${link}index.ttl`], [`${link}workbook.json`]]);
+      expect(grantResource.mock.calls).toEqual([[link]]);
     } else {
       await expect(reader.openShared(link)).rejects.toBeInstanceOf(WorkbookLinkError);
       await expect(reader.grantShared?.(link)).rejects.toBeInstanceOf(WorkbookLinkError);
@@ -357,7 +358,7 @@ describe("shared workbook owner discovery (sst-57a3)", () => {
     // Past the link check: the workbook itself is private here.
     await expect(service.openShared(link)).rejects.toMatchObject({ name: "PrivateWorkbookError" });
     await service.grantShared?.(link);
-    expect(r.grantResource.mock.calls).toEqual([[`${link}index.ttl`], [`${link}workbook.json`]]);
+    expect(r.grantResource.mock.calls).toEqual([[link]]);
     expect(() => service.versions?.(link)).not.toThrow();
     await service.openShared(link).catch(() => undefined);
     expect(r.publicFetch.mock.calls.filter(([, init]) => init?.method === "HEAD")).toHaveLength(1);

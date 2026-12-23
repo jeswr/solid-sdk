@@ -38,10 +38,13 @@ function CommentHint({ reason, children }: { reason: string; children: ReactNode
 
 export function WorkbookComments({
   container,
+  account = false,
   engine,
   onLoadingChange,
 }: {
   container: string;
+  /** Someone else's workbook, opened with this account: the store's rules decide who comments. */
+  account?: boolean;
   engine: SheetEngine | null;
   onLoadingChange?: (loading: boolean) => void;
 }) {
@@ -55,6 +58,8 @@ export function WorkbookComments({
     } catch {
       local = false;
     }
+    // The store itself keeps every request inside this workbook and follows no redirect.
+    local ||= account;
     const transport: typeof fetch = local
       ? session.fetch
       : (input, init) => {
@@ -66,11 +71,11 @@ export function WorkbookComments({
           });
         };
     return { comments: new CellCommentStore(container, transport), local };
-  }, [session, container]);
+  }, [session, container, account]);
   if (!store || !session) return null;
   return (
     <CellComments
-      key={container + session.webId}
+      key={`${container} ${session.webId} ${account}`}
       store={store.comments}
       engine={engine}
       webId={session.webId}

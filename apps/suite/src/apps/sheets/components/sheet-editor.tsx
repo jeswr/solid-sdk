@@ -54,7 +54,6 @@ import { fileDelimiter, importTitle } from "../lib/csv/import";
 import { loadEngine } from "../lib/engine";
 import { pendingSaves } from "../lib/pending-saves";
 import { csvImportFailure } from "../lib/univer-spike/csv";
-import { sharedWorkbookFiles } from "../lib/workbook/layout";
 import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
 import { useWorkbookService } from "../state/service";
 import { WorkbookComments } from "./cell-comments";
@@ -118,6 +117,7 @@ function Grid({
   snapshot,
   revision,
   onChange,
+  onFollow,
   onSaved,
   engineRef,
   onReady,
@@ -128,17 +128,20 @@ function Grid({
   offlineCopy,
   onMounted,
   onStale,
+  onStored,
 }: {
   container: string;
   snapshot: Snapshot;
   revision: string;
   onChange: (read: () => Snapshot) => void;
+  /** How to read what the grid shows, before anything here has changed it. */
+  onFollow: (read: () => Snapshot) => void;
   onSaved: (listener: SnapshotSaved) => (() => void) | undefined;
   engineRef: { current: SheetEngine | null };
   onReady: (engine: SheetEngine | null) => void;
   /** The workbook's real access. Only this decides how collaboration is built. */
   readOnly: boolean;
-  /** False for an account read: only the index and snapshot are granted, not the cell log. */
+  /** False when the edit log can't be used: unsaved edits kept after losing access. */
   collaborative: boolean;
   /** A UI-only editing lock (version history). It never changes collaboration access. */
   locked: boolean;
@@ -150,6 +153,8 @@ function Grid({
   onMounted: (instanceId: string | undefined, logged: boolean) => void;
   /** This grid's collaboration was retired: the workbook was restored or deleted elsewhere. */
   onStale: () => void;
+  /** The workbook file changed on the pod; `revision` identifies the new one. */
+  onStored: (revision: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const service = useWorkbookService();
@@ -224,6 +229,7 @@ function Grid({
     setSkippedUpdates(0);
     heldRef.current = false;
     setHeld(false);
+    let unsubscribeStored: (() => void) | undefined;
     let unsubscribeStale: (() => void) | undefined;
     let unsubscribeSkipped: (() => void) | undefined;
     void (async () => {
@@ -257,6 +263,7 @@ function Grid({
         latestSnapshot.current.snapshot.id as string | undefined,
         collaboration !== undefined,
       );
+      unsubscribeStored = collaboration?.onStored?.(onStored);
       unsubscribeStale = collaboration?.onRetired?.(() => {
         if (live) staleRef.current();
       });
@@ -292,8 +299,9 @@ function Grid({
       unsubscribeSaved = onSaved((data, savedRevision) =>
         active.setWorkbookRevision?.(savedRevision, data),
       );
-      unsubscribe = engine.onChange(() => {
-        if (!viewOnly.current) onChange(() => active.snapshot());
+      onFollow(() => active.snapshot());
+      unsubscribe = engine.onChange((origin) => {
+        if (!viewOnly.current && origin !== "elsewhere") onChange(() => active.snapshot());
       });
       if (process.env.NEXT_PUBLIC_DEV_FIXTURES === "1") window.__sheetsEngine = engine;
       setReady(true);
@@ -306,6 +314,7 @@ function Grid({
       unsubscribe?.();
       unsubscribeSaved?.();
       unsubscribeStale?.();
+      unsubscribeStored?.();
       unsubscribeSkipped?.();
       if (window.__sheetsEngine === engine) delete window.__sheetsEngine;
       engineRef.current = null;
@@ -313,7 +322,18 @@ function Grid({
       engine?.dispose();
       void collaboration?.destroy().catch(() => {});
     };
-  }, [container, service, engineRef, onChange, onSaved, onReady, attempt, collaborative]);
+  }, [
+    container,
+    service,
+    engineRef,
+    onChange,
+    onSaved,
+    onReady,
+    onFollow,
+    onStored,
+    attempt,
+    collaborative,
+  ]);
   return (
     <section
       className="sht-grid-region"
@@ -452,15 +472,15 @@ export function SheetEditor({ container }: { container: string }) {
   // The grid's collaboration was retired by a restore (or delete) from another client.
   // With nothing unsaved, reload and remount onto the new instance. With unsaved edits,
   // keep them: their save conflicts and the conflict dialog lets the user choose.
-  const statusRef = useRef(state.status);
-  statusRef.current = state.status;
+  const unsavedRef = useRef(state.isUnsaved);
+  unsavedRef.current = state.isUnsaved;
   const reloadRef = useRef(state.reload);
   reloadRef.current = state.reload;
   // The grid stays locked while it reloads: a cell typed meanwhile would be scheduled on
   // the retired log and then dropped by the reload's reset (sst-yb8x D2).
   const [refreshing, setRefreshing] = useState(false);
   const onStale = useCallback(() => {
-    if (statusRef.current !== "saved") return;
+    if (unsavedRef.current()) return;
     setRefreshing(true);
     void reloadRef
       .current()
@@ -475,12 +495,29 @@ export function SheetEditor({ container }: { container: string }) {
     mountedId.current = id;
     mountedLog.current = logged;
   }, []);
+  // Show someone else's sizes, sheets and formats once nothing here is half done.
+  const { behind, catchUp } = state;
+  useEffect(() => {
+    if (!behind || state.status !== "saved" || !chartEngine?.adopt) return;
+    const show = () => {
+      if (chartEngine.isEditing?.()) return;
+      catchUpRef.current((snapshot, revision) => {
+        chartEngine.adopt?.(snapshot, revision);
+        return chartEngine.snapshot();
+      });
+      setChartRevision((value) => value + 1);
+    };
+    show();
+    const timer = setInterval(show, 1000);
+    return () => clearInterval(timer);
+  }, [behind, state.status, chartEngine]);
+  const catchUpRef = useRef(catchUp);
+  catchUpRef.current = catchUp;
   const conflicted = state.status === "conflict" && !state.readOnly;
   useEffect(() => {
     if (!conflicted) return;
     let live = true;
-    void service
-      .open(container)
+    void (service.latest ?? service.open)(container)
       .then((latest) => live && setStoredId(latest.snapshot.id as string | undefined))
       .catch(() => {});
     return () => {
@@ -611,11 +648,7 @@ export function SheetEditor({ container }: { container: string }) {
         {state.error instanceof PrivateWorkbookError &&
           state.error.reason === "private" &&
           state.openWithAccount && (
-            <OpenWithAccount
-              url={sharedWorkbookFiles(container)}
-              kind="spreadsheet"
-              open={state.openWithAccount}
-            />
+            <OpenWithAccount url={container} kind="spreadsheet" open={state.openWithAccount} />
           )}
       </SheetsLoadError>
     );
@@ -711,12 +744,15 @@ export function SheetEditor({ container }: { container: string }) {
                 Version history
               </DropdownMenuItem>
               <DropdownMenuItem
-                disabled={!history || state.readOnly}
+                disabled={!history || state.readOnly || state.shared}
                 onSelect={() => setDialog("name-version")}
               >
                 Name current version
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={state.readOnly} onSelect={() => setDialog("delete")}>
+              <DropdownMenuItem
+                disabled={state.readOnly || state.shared}
+                onSelect={() => setDialog("delete")}
+              >
                 Delete
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -821,16 +857,18 @@ export function SheetEditor({ container }: { container: string }) {
                 snapshot={state.workbook.snapshot}
                 revision={state.workbook.version.snapshotEtag}
                 onChange={state.scheduleSave}
+                onFollow={state.follow}
                 onSaved={state.onSaved}
                 engineRef={engine}
                 onReady={setChartEngine}
                 readOnly={state.readOnly}
-                collaborative={state.workbook.account !== true}
+                collaborative={!state.stranded}
                 locked={viewingHistory || refreshing}
                 preparing={commentsLoading && !state.readOnly && !state.offlineCopy}
                 offlineCopy={state.offlineCopy !== undefined}
                 onMounted={onMounted}
                 onStale={onStale}
+                onStored={state.refresh}
               />
               <Suspense fallback={null}>
                 <ChartWorkspace
@@ -853,7 +891,7 @@ export function SheetEditor({ container }: { container: string }) {
         <Suspense fallback={<p role="status">Loading version history…</p>}>
           <SheetVersionHistory
             history={history}
-            readOnly={state.readOnly}
+            readOnly={state.readOnly || state.shared}
             namingCurrent={dialog === "name-version"}
             close={() => setDialog(undefined)}
             prepare={async () => {
@@ -1040,7 +1078,7 @@ export function SheetEditor({ container }: { container: string }) {
                   event.preventDefault();
                   void action(async () => {
                     // Forcing a save over a restore elsewhere would undo it for everyone.
-                    const latest = await service.open(container);
+                    const latest = await (service.latest ?? service.open)(container);
                     if (
                       mountedId.current !== undefined &&
                       latest.snapshot.id !== mountedId.current

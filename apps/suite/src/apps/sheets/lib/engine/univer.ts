@@ -69,6 +69,7 @@ import { indexToColumn, parseA1 } from "../refs/notation";
 import { workbookToCsv } from "../univer-spike/workbook";
 import { LIMITS } from "../xlsx/common";
 import { renameSheetReferences } from "../xlsx/sheet-refs";
+import { NUMBER_FORMATS, sheetCommand } from "./commands";
 
 /**
  * `formula.*` mutations are background calculation traffic, except these, which
@@ -209,7 +210,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     univerAPI.Event.ActiveSheetChanged,
     selectionChanged,
   );
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(origin: "here" | "elsewhere") => void>();
   const valueListeners = new Set<() => void>();
   const anchors = new WorkbookCommentAnchors(options.snapshot);
   type Identity = { sheetId: string; rowId: string; colId: string };
@@ -333,14 +334,21 @@ export const mountUniver: MountEngine = async (container, options) => {
   let queued = false;
   let generation = 0;
   let editedSinceLoad = false;
-  const notify = () => {
+  // Whether anything since the last notification was done on this screen, and whether the last
+  // edit was: background formula results belong to the edit that caused them.
+  let changedHere = false;
+  let editedHere = true;
+  const notify = (here = true) => {
+    changedHere ||= here;
     if (disposed || queued) return;
     queued = true;
     const current = generation;
     queueMicrotask(() => {
       if (disposed || current !== generation) return;
       queued = false;
-      for (const listener of listeners) listener();
+      const origin = changedHere ? "here" : "elsewhere";
+      changedHere = false;
+      for (const listener of listeners) listener(origin);
       for (const listener of valueListeners) listener();
     });
   };
@@ -588,7 +596,8 @@ export const mountUniver: MountEngine = async (container, options) => {
       for (const listener of structures) listener(edit);
     }
     editedSinceLoad = true;
-    notify();
+    if (!event.options?.fromFormula) editedHere = !event.options?.fromCollab;
+    notify(editedHere);
   });
   const snapshot = (): Snapshot => {
     const data: Snapshot = JSON.parse(JSON.stringify(workbook.save()));
@@ -741,6 +750,28 @@ export const mountUniver: MountEngine = async (container, options) => {
         ? { status: "sorted" }
         : { status: "blocked", reason: "Couldn't sort this range." };
     },
+    async run(action) {
+      if (readOnly || commentsLoading) return false;
+      const [id, params] = sheetCommand(action);
+      return commands.executeCommand(id, params);
+    },
+    async setNumberFormat(format) {
+      const range = workbook.getActiveSheet().getActiveRange();
+      if (readOnly || commentsLoading || !range) return false;
+      const { startRow, endRow, startColumn, endColumn } = range.getRange();
+      const values = [];
+      for (let row = startRow; row <= endRow; row++)
+        for (let col = startColumn; col <= endColumn; col++)
+          values.push({ row, col, pattern: NUMBER_FORMATS[format] || undefined });
+      return commands.executeCommand("sheet.command.numfmt.set.numfmt", { values });
+    },
+    async setZoom(ratio) {
+      return commands.executeCommand("sheet.command.set-zoom-ratio", {
+        unitId: workbook.getId(),
+        subUnitId: workbook.getActiveSheet().getSheetId(),
+        zoomRatio: Math.min(4, Math.max(0.1, ratio)),
+      });
+    },
     hasFilter: () => workbook.getActiveSheet().getFilter() !== null,
     async toggleFilter() {
       return commands.executeCommand("sheet.command.smart-toggle-filter");
@@ -850,6 +881,36 @@ export const mountUniver: MountEngine = async (container, options) => {
     },
     load(data, revision) {
       load(data, true, revision);
+    },
+    isEditing: () => workbook.isCellEditing(),
+    adopt(data, revision) {
+      const id = workbook.getActiveSheet().getSheetId();
+      const range = workbook.getActiveSheet().getActiveRange()?.getA1Notation();
+      const scroll = workbook.getScrollStateBySheetId(id);
+      // Which rows this person hides is their own choice, not the other person's.
+      const filters = (resources: Snapshot[string] | undefined, own: boolean) =>
+        (Array.isArray(resources) ? resources : []).filter(
+          (resource) =>
+            ((resource as { name?: unknown } | null)?.name === SHEET_FILTER_SNAPSHOT_ID) === own,
+        );
+      load(
+        {
+          ...data,
+          resources: [...filters(data.resources, false), ...filters(snapshot().resources, true)],
+        },
+        false,
+      );
+      collaboration?.reset(data);
+      savedCursors.set(revision, structuralLog.length);
+      savedRevision = revision;
+      const sheet = workbook.getSheetBySheetId(id);
+      if (sheet) {
+        workbook.setActiveSheet(id);
+        if (range) sheet.setActiveRange(sheet.getRange(range));
+        if (scroll) sheet.scrollToCell(scroll.sheetViewStartRow, scroll.sheetViewStartColumn);
+      }
+      selectionChanged();
+      for (const listener of valueListeners) listener();
     },
     snapshot,
     selectedCell,

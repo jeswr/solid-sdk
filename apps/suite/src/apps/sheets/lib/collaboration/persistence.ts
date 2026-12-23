@@ -17,7 +17,8 @@ import {
 } from "@jeswr/y-solid/local";
 import * as Y from "yjs";
 import type { Snapshot } from "../contract";
-import { checkpoint, SEED_ORIGIN, seedSheets, sheetStates } from "./model";
+import { type MergedSnapshot, mergeSnapshots } from "./merge";
+import { type Axes, checkpoint, SEED_ORIGIN, seedSheets, sheetStates, snapshotAxes } from "./model";
 
 export function workbookMirrorName(webId: string, workbook: string, instanceId?: string) {
   return `suite.sheets.workbook:${JSON.stringify(instanceId === undefined ? [webId, workbook] : [webId, workbook, instanceId])}`;
@@ -53,6 +54,27 @@ function listingRefused(error: unknown) {
     (error.status === 401 || error.status === 403)
   );
 }
+
+/** The log state a snapshot says it was saved from; a snapshot without one saw none of it. */
+function savedVector(snapshot: Snapshot): Map<number, number> {
+  const saved = snapshot.collaboration as { stateVector?: unknown } | undefined;
+  try {
+    const bytes = atob(String(saved?.stateVector ?? "AA=="));
+    return Y.decodeStateVector(Uint8Array.from(bytes, (character) => character.charCodeAt(0)));
+  } catch {
+    return new Map();
+  }
+}
+/** Whether `state` holds everything `wanted` counts. */
+function covers(state: Map<number, number>, wanted: Map<number, number>) {
+  return [...wanted].every(([client, clock]) => (state.get(client) ?? 0) >= clock);
+}
+
+/** How often an open workbook asks for others' edits, and how often while someone is editing it. */
+const POLL_MS = 30_000;
+const BUSY_POLL_MS = 5_000;
+/** How long after someone else's edit the workbook counts as being edited together. */
+const BUSY_FOR_MS = 120_000;
 
 /** How long a positive currency check lets later appends skip re-reading workbook.json. */
 const CURRENCY_TTL_MS = 2000;
@@ -103,6 +125,8 @@ export class WorkbookCollaboration {
   static compactAfter = 100;
   private readonly retireListeners = new Set<() => void>();
   private readonly skipListeners = new Set<(skipped: number) => void>();
+  private readonly storedListeners = new Set<(revision: string) => void>();
+  private busyUntil = 0;
   localMirrorUnavailable = false;
   /** Log members that could not be read or decoded and were skipped. Non-blocking. */
   skippedUpdates = 0;
@@ -115,7 +139,12 @@ export class WorkbookCollaboration {
     readOnly: boolean,
     store = new SolidUpdateStore({ container, fetch }),
     private readonly webId?: string,
-    private readonly instance?: { workbook: string; currency(): Promise<WorkbookCurrency> },
+    private readonly instance?: {
+      workbook: string;
+      currency(): Promise<WorkbookCurrency>;
+      /** The workbook belongs to someone else: its own folder is never this client's to remove. */
+      foreign?: boolean;
+    },
   ) {
     this.container = store.container;
     this.readOnly = readOnly;
@@ -172,6 +201,9 @@ export class WorkbookCollaboration {
       }
     };
     this.provider = new SolidPersistence({ doc: this.doc, store });
+    this.doc.on("update", (_update: Uint8Array, origin: unknown) => {
+      if (this.unwatch && origin === this.provider) this.busyUntil = Date.now() + BUSY_FOR_MS;
+    });
     this.provider.on("error", (error) => {
       // A corrupt member is skipped by y-solid; it is a warning, not an append failure.
       if (error instanceof CorruptUpdateError) {
@@ -199,6 +231,40 @@ export class WorkbookCollaboration {
   onRetired(listener: () => void) {
     this.retireListeners.add(listener);
     return () => void this.retireListeners.delete(listener);
+  }
+
+  /** Called with its validator when workbook.json was saved again, here or elsewhere. */
+  onStored(listener: (revision: string) => void) {
+    this.storedListeners.add(listener);
+    return () => void this.storedListeners.delete(listener);
+  }
+
+  /** The currency check read a workbook.json it had not seen. */
+  stored(revision: string) {
+    for (const listener of this.storedListeners) listener(revision);
+  }
+
+  /**
+   * Merge another save of this workbook into this screen's snapshot (see `mergeSnapshots`).
+   * Undefined when it can't be done without losing something, so the person has to choose.
+   */
+  merge(base: Snapshot, mine: Snapshot, theirs: Snapshot): MergedSnapshot | undefined {
+    if (this.retired) return undefined;
+    const live = !this.stopped;
+    const saved = savedVector(theirs);
+    // Their cells must already be here, or saving this screen would take them out again.
+    if (live && !covers(Y.decodeStateVector(Y.encodeStateVector(this.doc)), saved))
+      return undefined;
+    const before = savedVector(base);
+    return mergeSnapshots(
+      { base, mine, theirs, live, axesOf: (snapshot, id) => this.axesOf(snapshot, id) },
+      covers(before, saved),
+    );
+  }
+
+  private axesOf(snapshot: Snapshot, id: string): Axes | undefined {
+    const state = sheetStates(this.doc).get(id);
+    return state && snapshotAxes(snapshot, id, state);
   }
 
   get isRetired() {
@@ -255,6 +321,7 @@ export class WorkbookCollaboration {
     const workbook = new URL(this.instance.workbook).href;
     const chain: string[] = [];
     for (let url = this.container; url.startsWith(workbook); url = new URL("../", url).href) {
+      if (url === workbook && this.instance.foreign) break;
       chain.push(url);
       if (url === workbook) break;
     }
@@ -303,7 +370,8 @@ export class WorkbookCollaboration {
   async open(snapshot: Snapshot) {
     await this.load(snapshot);
     const folded = [...this.readMembers].filter((url) => url !== this.seedUrl).length;
-    if (!this.readOnly && folded >= WorkbookCollaboration.compactAfter) {
+    // Compaction deletes log members: in someone else's workbook that is left to its owner.
+    if (!this.readOnly && !this.instance?.foreign && folded >= WorkbookCollaboration.compactAfter) {
       // Compaction heads the sync chain (nothing has queued on it before open), so no sync
       // can read a member that compaction then counts as merged before it is applied. The
       // chain waits only for the merged member: the deletes run beside later syncs.
@@ -556,7 +624,12 @@ export class WorkbookCollaboration {
     window.addEventListener("online", focus);
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", visible);
-    const timer = setInterval(visible, 30_000);
+    let due = Date.now() + POLL_MS;
+    const timer = setInterval(() => {
+      if (Date.now() < due && Date.now() >= this.busyUntil) return;
+      due = Date.now() + POLL_MS;
+      visible();
+    }, BUSY_POLL_MS);
     this.unwatch = () => {
       unsubscribe();
       clearInterval(timer);

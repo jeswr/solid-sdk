@@ -238,11 +238,8 @@ it("opens a private shared workbook with the account after the consent click", a
   const sessionFetch = vi.fn<typeof fetch>(async (input, init) =>
     access ? pod.fetch(input, init) : new Response(null, { status: 403 }),
   );
-  const revokeIndex = vi.fn();
-  const revokeSnapshot = vi.fn();
-  const grantResource = vi.fn(async (url: string) => ({
-    revoke: url.endsWith("index.ttl") ? revokeIndex : revokeSnapshot,
-  }));
+  const revoke = vi.fn();
+  const grantResource = vi.fn(async (_url: string) => ({ revoke }));
   const reader = {
     ...options,
     podRoot: "https://pod.example/bob/",
@@ -258,26 +255,29 @@ it("opens a private shared workbook with the account after the consent click", a
   expect(sessionFetch).not.toHaveBeenCalled();
   await click(button(editor.host, "Open with your account"));
   await vi.waitFor(() => expect(alert()).toContain("Ask its owner to share it with you."));
-  expect(revokeIndex).toHaveBeenCalledOnce();
-  expect(revokeSnapshot).toHaveBeenCalledOnce();
+  expect(revoke).toHaveBeenCalledOnce();
   access = true;
   sessionFetch.mockClear();
   await click(button(editor.host, "Retry"));
   expect(sessionFetch).not.toHaveBeenCalled();
   const address = new URL(book.container);
-  for (const name of ["index.ttl", "workbook.json"])
-    expect(alert()).toContain(`${address.host}${address.pathname}${name}`);
+  expect(alert()).toContain(`${address.host}${address.pathname}`);
+  expect(alert()).toContain("everything inside it");
   await click(button(editor.host, "Open with your account"));
   await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalled());
-  // Only the index and snapshot are granted: the grid shows the snapshot without the cell log,
-  // and nothing under collab/ is read with the account or publicly.
-  expect(mocks.mount.mock.calls[0]?.[1].collaboration).toBeUndefined();
+  // The folder is granted, so the grid opens with the edit log, and only with the account.
+  expect(mocks.mount.mock.calls[0]?.[1].collaboration?.readOnly).toBe(false);
+  expect(mocks.mount.mock.calls[0]?.[1].readOnly).toBe(false);
   const collab = (calls: unknown[][]) =>
     calls.some(([input]) =>
       String(input instanceof Request ? input.url : input).includes("/collab/"),
     );
-  expect(collab(sessionFetch.mock.calls)).toBe(false);
+  expect(collab(sessionFetch.mock.calls)).toBe(true);
   expect(collab(publicFetch.mock.calls)).toBe(false);
+  // Nothing outside the one workbook, and none of the reader's own files.
+  expect(sessionFetch.mock.calls.every(([input]) => String(input).startsWith(book.container))).toBe(
+    true,
+  );
   await editor.unmount();
 });
 
@@ -306,7 +306,7 @@ it("requires fresh consent when the active workbook reader changes", async () =>
   await editor.render(h(SheetEditor, { container: book.container }));
   expect(nextFetch).not.toHaveBeenCalled();
   await click(button(editor.host, "Open with your account"));
-  expect(nextGrant).toHaveBeenCalledTimes(2);
+  expect(nextGrant).toHaveBeenCalledTimes(1);
   await editor.unmount();
 });
 
