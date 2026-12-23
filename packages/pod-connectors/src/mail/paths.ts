@@ -33,6 +33,11 @@ export function isSystemFolderSlug(slug: string): boolean {
   return /\/folders\/system(?::|%3A)/i.test(slug);
 }
 
+/** A system folder's IRI in the current spelling, whichever one it was written with. */
+export function currentFolderIri(iri: string): string {
+  return iri.replace(/\/folders\/system:(?=[^/]*$)/, "/folders/system%3A");
+}
+
 /** Relative layout only; attachmentSlug additionally validates the connector account. */
 export function attachmentPath(account: string, id: string, index: number): string {
   return `mail/attachments/${pathId(account)}/${pathId(id)}-${index}`;

@@ -700,17 +700,24 @@ export async function createRoom(
   const toleratedContainer = (response: Response) =>
     resume && containerExists(response) ? response : checked(response);
   const claim = async (container: string) => {
-    const response = toleratedContainer(
-      await scoped(fetch, base)(container, {
-        method: "PUT",
-        headers: {
-          "content-type": "text/turtle",
-          "if-none-match": "*",
-          link: `<${NS.LDP}BasicContainer>; rel="type"`,
-        },
-        body: "",
-      }),
-    );
+    const answer = await scoped(fetch, base)(container, {
+      method: "PUT",
+      headers: {
+        "content-type": "text/turtle",
+        "if-none-match": "*",
+        link: `<${NS.LDP}BasicContainer>; rel="type"`,
+      },
+      body: "",
+    });
+    // Community Solid Server answers 409, not 412, for a room that is already there. Say 412, so
+    // the caller tries its next name; a 409 that names another conflict still surfaces.
+    if (
+      !resume &&
+      answer.status === 409 &&
+      (await scoped(fetch, base)(container, { method: "HEAD" })).ok
+    )
+      throw new ChatIoError(412, answer.headers.get("etag"));
+    const response = toleratedContainer(answer);
     let aclRef = response.ok ? aclLink(response.headers.get("link")) : undefined;
     if (!aclRef) {
       const discovery = checked(await scoped(fetch, base)(container, { method: "HEAD" }));

@@ -7,6 +7,7 @@ import { SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
+import { containerExists } from "@/lib/existing-container";
 import { ResourceReadError, ResourceWriteError } from "./errors";
 import { readRdf, writeRdf } from "./rdf-io";
 import { assertUpdateIdentities } from "./update-store";
@@ -91,7 +92,7 @@ export class DocumentVersionStore {
     try {
       await writeRdf(this.container, dataset, { fetchImpl: this.http, createOnly: true });
     } catch (error) {
-      if (!(error instanceof ResourceWriteError && error.status === 412)) throw error;
+      if (!(error instanceof ResourceWriteError && containerExists(error))) throw error;
     }
     const response = await this.http(version.snapshot, {
       method: "PUT",

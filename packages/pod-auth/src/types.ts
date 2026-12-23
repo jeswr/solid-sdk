@@ -124,8 +124,9 @@ export interface PodAuthOptions {
    * waiting for a 401 (default `false`). A publicly readable resource never answers 401, so without
    * this the owner is answered as an anonymous visitor: on Community Solid Server, whose pod roots are
    * public, `WAC-Allow` then says the owner cannot write. It also saves a round trip per request.
-   * Only URLs that would receive the same credentials after a 401 are affected. Resource grants, extra
-   * origins, UMA and LWS storages keep the challenge first. It never starts a sign-in: without a
+   * Only the account's own storage is affected; resource grants and extra origins keep the challenge
+   * first. A storage that turns out to use UMA or LWS sees the DPoP-bound Solid-OIDC token once before
+   * its own challenge is handled. It never starts a sign-in: without a
    * usable session, or if the storage rejects the credentials, the request starts unauthenticated.
    */
   preemptive?: boolean;

@@ -506,7 +506,9 @@ describe.each([
     await store.saveForm({ ...form, label: "New" });
     expect((await store.listForms()).forms).toHaveLength(1);
     const response = await store.submit(saved, values);
-    expect(runtime.build).toHaveBeenCalledWith(saved, response.subject, values);
+    // The real runtime refuses a member that is not its own.
+    const { editVersion: _version, ...model } = saved;
+    expect(runtime.build).toHaveBeenCalledWith(model, response.subject, values);
     expect(runtime.parse).toHaveBeenCalled();
     expect(response.values).toEqual(values);
     expect((await storage.read(response.subject.split("#")[0] ?? "")).contentType).toBe(
@@ -560,6 +562,17 @@ describe.each([
     await storage.create(responses.url, "This is not RDF", { contentType: "text/turtle" });
     expect(await store.listResponses(form)).toEqual([first]);
     expect(await store.listResponses(other)).toEqual([second]);
+  });
+  it("reports answers it could not fetch instead of showing a short list as complete", async () => {
+    const { storage, store } = await setup();
+    await store.submit(form, values);
+    const failed = { url: root, method: "GET" };
+    const read = vi.spyOn(storage, "readRdf");
+    read.mockRejectedValueOnce(new StorageError("network", failed));
+    await expect(store.listResponses(form)).rejects.toMatchObject({ code: "network" });
+    read.mockRejectedValueOnce(new StorageError("forbidden", failed));
+    expect(await store.listResponses(form)).toEqual([]);
+    expect(await store.listResponses(form)).toHaveLength(1);
   });
   it("skips empty, invalid and unreadable documents without hiding good forms", async () => {
     const { storage, store, runtime, forms } = await setup();

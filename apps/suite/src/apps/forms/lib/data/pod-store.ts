@@ -224,8 +224,14 @@ export function createPodFormsStore(options: {
           const subject = `${entry.url}#response`;
           if (new Answered(subject, dataset, DataFactory).form !== form.shape) continue;
           found.push({ subject, form: form.shape, values: runtime.parse(form, subject, dataset) });
-        } catch {
-          // One unreadable document must not hide the other answers.
+        } catch (error) {
+          // One unreadable document must not hide the other answers, but a list cut short by a lost
+          // connection or sign-in must not look complete.
+          if (
+            error instanceof StorageError &&
+            ["network", "unauthenticated", "server", "rate-limited"].includes(error.code)
+          )
+            throw error;
         }
       }
       return found;

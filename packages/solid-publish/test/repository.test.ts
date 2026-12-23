@@ -27,7 +27,10 @@ describe("pod source, Type Index and public artifacts", () => {
     const acl = `${root}.acl`;
     const current = await pod.storage.read(acl);
     const body = `${await current.text()} <#public> a <http://www.w3.org/ns/auth/acl#Authorization>; <http://www.w3.org/ns/auth/acl#agentClass> <http://xmlns.com/foaf/0.1/Agent>; <http://www.w3.org/ns/auth/acl#accessTo> <${root}>; <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read>.`;
-    await pod.storage.write(acl, body, { ifMatch: current.etag, contentType: "text/turtle" });
+    await pod.storage.write(acl, body, {
+      ifMatch: current.etag as string,
+      contentType: "text/turtle",
+    });
     const repo = await openPublishRepository(pod.fetch, root, owner, { protocol: "solid" });
     expect((await repo.listSites()).items).toEqual([]);
   });
