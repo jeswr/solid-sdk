@@ -13,4 +13,3 @@ export async function readMusicHistory(session: PodSession, range: { start: Date
   return [...new Map(history.map((play) => [play.iri, play])).values()];
 }
 export { ensureSample as seedMusic } from "@/apps/music/demo/sample";
-export { loadMusic, saveMusic } from "@/apps/music/lib/model/io";

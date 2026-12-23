@@ -13,7 +13,6 @@
       "http://purl.org/dc/terms/modified": "modified",
       "https://jeswr.org/ns/drawing#schemaVersion": {
         "name": "schemaVersion",
-        "severity": "warning",
         "also": ["https://w3id.org/jeswr/drawing#schemaVersion"]
       },
       "https://jeswr.org/ns/drawing#viewBackgroundColor": {
@@ -22,7 +21,6 @@
       },
       "https://jeswr.org/ns/drawing#thumbnail": {
         "name": "thumbnail",
-        "severity": "info",
         "also": ["https://w3id.org/jeswr/drawing#thumbnail"]
       },
       "http://schema.org/about": "about",
@@ -31,10 +29,10 @@
   },
   "release": {
     "ontology": "https://jeswr.org/ns/profiles/drawing",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "sha256": {
-      "ontology.ttl": "11359a2e5578ab2397d3116c8319602b75ac7148b69101174620b33223525f7b",
-      "ontology.shacl.ttl": "e442c6fbc65731cff1fb03c8a31fc68b06f3e14890d7dcc3fe33200ac07a410d"
+      "ontology.ttl": "fcdc2beb492cc7d55d62cd1ef3c35d0af49d79f5075a0d859d07e3eefe8e66da",
+      "ontology.shacl.ttl": "637db0ce81d1f32b838d179ff795d469a7bafda900dbf510d5feb2962a0e0a0a"
     }
   }
 }

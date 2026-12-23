@@ -1,0 +1,68 @@
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+import type { WalletRecord } from "@jeswr/solid-wallet";
+import { Button, ErrorState, LoadingSkeleton, PreviewPane } from "@jeswr/suite-ui";
+import { ZoomIn } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useWallet } from "../state/wallet-context";
+
+/** An object URL for a blob, released when it changes or goes. */
+export function useBlobUrl(blob: Blob | undefined): string | undefined {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    if (!blob) return;
+    const next = URL.createObjectURL(blob);
+    setUrl(next);
+    return () => {
+      setUrl(undefined);
+      URL.revokeObjectURL(next);
+    };
+  }, [blob]);
+  return url;
+}
+export function useAttachment(file: string | undefined) {
+  const { state } = useWallet();
+  const [result, setResult] = useState<{ blob?: Blob; error?: boolean }>({});
+  const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries the authenticated read
+  useEffect(() => {
+    let live = true;
+    setResult({});
+    if (file)
+      state.repository.preview(file).then(
+        (blob) => live && setResult({ blob }),
+        () => live && setResult({ error: true }),
+      );
+    return () => {
+      live = false;
+    };
+  }, [file, state, attempt]);
+  return { ...result, retry: () => setAttempt((value) => value + 1) };
+}
+export function AttachedFile({ item }: { item: WalletRecord }) {
+  const { blob, error, retry } = useAttachment(item.file);
+  const image = blob?.type.startsWith("image/") ? blob : undefined;
+  const url = useBlobUrl(image);
+  const [zoom, setZoom] = useState(false);
+  return (
+    <section aria-label="Attached file" className="wallet-attachment">
+      {error ? (
+        <ErrorState error="unreachable" actions={{ retry }}>
+          <p>Couldn't open the attached file. Check your connection and try again.</p>
+        </ErrorState>
+      ) : !blob || (image && !url) ? (
+        <LoadingSkeleton preset="list" label="Opening the attached file" />
+      ) : image && !zoom ? (
+        <>
+          {/* biome-ignore lint/performance/noImgElement: a private file held in memory, which the image optimiser cannot fetch */}
+          <img src={url} alt={item.name} />
+          <Button variant="outline" onClick={() => setZoom(true)}>
+            <ZoomIn aria-hidden="true" /> Look closer
+          </Button>
+        </>
+      ) : (
+        <PreviewPane source={{ name: item.name, blob, contentType: blob.type }} />
+      )}
+    </section>
+  );
+}

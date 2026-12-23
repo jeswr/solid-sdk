@@ -2,13 +2,10 @@
 import { calendarDay, shiftDay } from "@jeswr/suite-insights";
 import { describe, expect, it, vi } from "vitest";
 import { loadSources, moneySource } from "../../src/apps/insights/lib/sources";
-import {
-  createAccount,
-  readMoneyTransactions,
-  storeOf,
-  type Transaction,
-} from "../../src/apps/insights/sources/adapters/money";
-import { MoneyDocument, putAccount } from "../../src/apps/money/lib/model";
+import { readMoneyTransactions } from "../../src/apps/insights/sources/adapters/money";
+import { createAccount } from "../../src/apps/money/lib/data/accounts";
+import { storeOf } from "../../src/apps/money/lib/data/container";
+import { MoneyDocument, putAccount, type Transaction } from "../../src/apps/money/lib/model";
 import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import type { PodSession } from "../../src/lib/session/pod-session";
 

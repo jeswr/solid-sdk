@@ -38,8 +38,5 @@ export function createHealthDataStore(
     },
   };
 }
-// Demo-only bridges: remove together when the observation store moves to the SDK.
+// Demo only: Health fills its own sample.
 export { ensureSample as seedHealth } from "@/apps/health/demo/sample";
-export { writeSamples } from "@/apps/health/lib/data/import";
-export { loadMeasurements } from "@/apps/health/lib/data/metrics";
-export type { Measurement } from "@/apps/health/lib/model";

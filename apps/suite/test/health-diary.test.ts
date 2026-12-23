@@ -19,6 +19,7 @@ import {
   keepsDiaryTime,
   matchDiaryItems,
 } from "../src/apps/health/lib/data/diary";
+import { strongestPatterns } from "../src/apps/health/lib/data/diary-insights";
 import { createDiaryPreferencesStore } from "../src/apps/health/lib/data/diary-preferences";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { toTurtle } from "../src/apps/health/lib/model";
@@ -844,7 +845,7 @@ describe("private Health diary on the demo pod", () => {
     await diary.remove(entry);
   });
 });
-it("seeds a week of diary meals and symptoms without future entries or duplicate writes", async () => {
+it("seeds twelve days of diary meals and symptoms without future entries or duplicate writes", async () => {
   const pod = createDemoPod({ root: ROOT });
   const session: PodSession = {
     mode: "demo",
@@ -858,17 +859,22 @@ it("seeds a week of diary meals and symptoms without future entries or duplicate
   await ensureSample(session, at);
   const diary = createDiaryStore(pod.fetch, ROOT, OWNER);
   const entries = await diary.list();
-  expect(entries).toHaveLength(23);
-  expect(entries.filter((entry) => entry.kind === "symptom")).toHaveLength(3);
-  expect(new Set(entries.map((entry) => entry.at.toISOString().slice(0, 10))).size).toBe(7);
+  expect(entries).toHaveLength(40);
+  expect(entries.filter((entry) => entry.kind === "symptom")).toHaveLength(6);
+  expect(new Set(entries.map((entry) => entry.at.toISOString().slice(0, 10))).size).toBe(12);
   expect(entries.every((entry) => entry.at <= at)).toBe(true);
-  const patterns = diaryPatterns(entries, 2, 48, at);
-  expect(
-    patterns.find((row) => row.food === "oats" && row.symptomType === "bloating"),
-  ).toMatchObject({ followed: 3, without: 2, symptoms: 2 });
-  expect(
-    patterns.find((row) => row.food === "porridge" && row.symptomType === "headache"),
-  ).toMatchObject({ followed: 2, without: 3, symptoms: 1 });
+  expect(entries.every((entry) => !/sample/i.test(entry.note))).toBe(true);
+  // One real co-occurrence to find, among everyday meals that mean nothing.
+  expect(strongestPatterns(entries, 2, 48, at)).toEqual([
+    {
+      foods: ["lentil soup", "bread"],
+      symptomType: "bloating",
+      followed: 4,
+      meals: 4,
+      otherFollowed: 18,
+      otherMeals: 24,
+    },
+  ]);
   const before = pod.snapshot();
   await ensureSample(session, at);
   expect(pod.snapshot()).toEqual(before);

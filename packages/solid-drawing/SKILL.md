@@ -9,7 +9,7 @@ description: Use when reading or writing scenes through @jeswr/solid-drawing, ch
 The scene model is generated from the Concord release pinned in
 [codegen/concord.json](./codegen/concord.json) and the config beside it.
 Change the model in Concord and pull the release with `pnpm run concord pull <release>`; never edit
-`codegen/concord/` or `codegen/shapes.ttl`. All nine fields build/parse
+`codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`. All nine fields build/parse
 through `entities.Scene` in `src/generated/model.js`, interpreted by
 `@jeswr/model-runtime`. [src/scene.ts](./src/scene.ts) preserves the public function API
 and `SceneData`'s string timestamps. A scene links an opaque byte-exact canvas JSON

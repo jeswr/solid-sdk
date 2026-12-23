@@ -32,6 +32,8 @@ this package owns finite-pair filtering, relative variance guards and interpreta
   lag per unordered pair before applying the limit. Calendar formatters are cached by time zone.
 - Near-constant relative variance yields no coefficient. Scaling measurements into smaller
   units must not change the coefficient. Spearman uses average ranks for ties.
+- A finding must survive removing each series' linear drift, and `chanceBound` (Fisher z with a
+  Bonferroni correction over all pairs and lags) must be at most .05.
 - A finding requires 14 paired days, consistent Pearson/Spearman signs and magnitudes of .3,
   and seven days in each median-split group. Confidence describes volume, never causation
   or statistical significance. Shared trends and repeated comparisons can create spurious patterns.

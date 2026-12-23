@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import type { Transaction } from "@jeswr/solid-money";
 import type { Recurrence } from "../forecast";
 import { formatMoney, minorUnits, parseMoney } from "../reports";
+import { titleOf } from "./figures";
 
 export interface RecurringPayment {
   /** Unique within one result. */
@@ -14,6 +16,8 @@ export interface RecurringPayment {
   readonly amount: string;
   readonly recurrence: Recurrence;
   readonly count: number;
+  /** The transactions on the schedule, latest first. */
+  readonly ids: readonly string[];
   readonly lastDate: string;
   readonly nextDate: string;
   /** The next date (plus a few days' grace) has passed without the payment. */
@@ -333,7 +337,8 @@ export function recurringPayments(
   >();
   for (const row of transactions) {
     if (row.debitAccount || row.creditAccount) continue;
-    const payee = row.payee?.trim() || row.description.trim();
+    // The person's note is below the first line, and says nothing about who was paid.
+    const payee = row.payee?.trim() || titleOf(row);
     const date = row.postingTime.slice(0, 10);
     const day = Date.parse(`${date}T00:00:00Z`) / DAY;
     if (!payee || !DATE.test(date) || !Number.isInteger(day) || dateOf(day) !== date) continue;
@@ -375,6 +380,7 @@ export function recurringPayments(
         }),
         recurrence: run.rule,
         count: run.indexes.length,
+        ids: run.indexes.map((position) => (payments[position] as { id: string }).id),
         lastDate: dateOf(latest.day),
         nextDate: dateOf(next),
         late: next + SHIFT_DAYS < todayDay,
