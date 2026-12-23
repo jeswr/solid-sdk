@@ -276,7 +276,14 @@ describe("results in the account's own storage", () => {
       "slides",
       `/slides?deck=${encodeURIComponent(`${account.storageUrl}slides/deck.ttl`)}`,
     ],
-    ["recipes/soup.ttl#it", "recipes", "/recipes"],
+    [
+      "recipes/soup.ttl#it",
+      "recipes",
+      `/recipes?recipe=${encodeRef(`${account.storageUrl}recipes/soup.ttl`)}`,
+    ],
+    ["recipes/pictures/a.ttl#it", "recipes", "/recipes"],
+    ["places/places/library.ttl#it", "places", "/places?place=library"],
+    ["places/visits/a.ttl#it", "places", "/places"],
     ["drive/data.ttl#it", "drive", `/drive/p/${encodeRef(`${account.storageUrl}drive/data.ttl`)}`],
     [
       "elsewhere/data.ttl#it",
