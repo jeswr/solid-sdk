@@ -9,23 +9,8 @@ description: Use when maintaining source adapters, injected PodWriter/SourceAuth
 
 # Maintain Pod connectors
 
-Spotify file import shares the live `spotify` id: use `fileAdapterById('spotify')`; read README's Spotify section
-and `src/spotify/file-adapter.ts`. Reuse the streaming JSON scanner and Takeout ZIP reader, retaining their
-grammar, byte, CRC/range and inflation checks. Stage only allowlisted history fields before any writes. Never
-persist IP, country, device, raw export or filename, and skip `incognito_mode: true` (Private Session) rows as
-skips. Basic repeats in one minute get a per-file occurrence in their id. Plan every month (reads, part assignment,
-limits) before the first write. Keep merged month documents inside the connector container (`spotifyHistorySlug`:
-`YYYY-MM.ttl`, then contiguous `-part-N` under the `SPOTIFY_FILE_LIMITS` play/byte/part budgets), with SHA-256
-timestamp/track-or-name ids. Read a month's parts before writing: stored plays never move. Write each play through
-`@jeswr/solid-listening`'s `addScrobble` (the generated model) at `#scrobble-<id>`/`-instant`, sharing per-document
-track/artist/album nodes whose hash keys cover every value they describe; never add hand-written media accessors to
-`spotify/vocab.ts`. Canonicalize the built store with `canonicalizeJeswrDataset` before `ctx.write` (the model
-emits legacy w3id media/core terms). Suite Music's `data/spotify-history.ts` mirrors the slug and part limit and
-folds imported duplicates. Keep short plays: the existing scrobble importer has no duration cutoff. All archive
-entries share row, retained-text and month budgets. Count invalid, oversized and duplicate rows. Suite Connect
-reads these shards in Music and saves personal public Spotify client IDs through suite-sdk preferences
-(`connect.spotify-client-id`); the host client id wins. Preserve the existing live adapter, transport isolation and
-PKCE refresh behavior.
+Before changing Spotify's file import (id shared with the live adapter), read
+[references/spotify-file-import.md](references/spotify-file-import.md): grammar, privacy, month parts and stable play ids.
 
 Read README.md and src/core/types.ts before changing the public contract. The package was moved from
 apps/pod-manager/src/lib/integrations; retain registry/types exports and the app's compatibility shims. Hosts
@@ -502,8 +487,5 @@ properties and records attachment names only; never open or resolve an export pa
 one document per independently exported unit (Letterboxd `media/letterboxd/<kind>.ttl`,
 Telegram `social/telegram/<chat key>.ttl`, StoryGraph and Open Library one each): a
 partial export must replace only what it covers, never earlier imports.
-A new file adapter also needs a shape in `src/detect/`, a guide in `src/export-guides.ts` with a
-checked source, and a sample in `test/export-samples.ts`. Detection stays pure and bounded: content
-decides, the name never does alone. An adapter that replaces its document must return without
-writing when it read nothing (`src/wrong-file.test.ts`). Keep every check in `core/sample-data.ts`:
-it is the only code that deletes imports for a person.
+Before adding a file adapter, read [references/file-adapters.md](references/file-adapters.md)
+(detection, export guide, sample, and wrong-file and sample-data rules).
