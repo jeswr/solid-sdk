@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
 import { issueApproval } from "@jeswr/agent-mandate/approval";
 import { issueControlStatement } from "@jeswr/agent-mandate/control";
@@ -28,7 +29,10 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("next/link", () => ({ default: "a" }));
 vi.mock("../src/apps/agent/components/approval-key-setup-sheet", () => ({
-  useApprovalDevice: () => ({ requireKey: vi.fn((action: () => void) => action()) }),
+  useApprovalDevice: () => ({
+    status: "ready",
+    requireKey: vi.fn((action: () => void) => action()),
+  }),
 }));
 
 import { ActivityScreen } from "../src/apps/agent/components/activity";
@@ -261,7 +265,7 @@ it.each([
   });
   const view = await mount(f.tree(h(InboxScreen, { binding: "gmail" })));
   await until(() => Boolean(view.host.textContent?.includes(label)));
-  expect(view.host.querySelector(".agent-list img")).toBeNull();
+  expect(view.host.querySelector(".agent-inbox img")).toBeNull();
   await view.unmount();
 });
 
@@ -274,11 +278,11 @@ it.each([
   const view = await mount(f.tree(h(InboxScreen, { binding: "gmail" })));
   await until(() =>
     [...view.host.querySelectorAll("button")].some(
-      (b) => b.textContent === "Helpers' meeting before the open day",
+      (b) => b.textContent?.includes("Helpers' meeting before the open day"),
     ),
   );
   const opener = [...view.host.querySelectorAll("button")].find(
-    (b) => b.textContent === "Helpers' meeting before the open day",
+    (b) => b.textContent?.includes("Helpers' meeting before the open day"),
   );
   if (!opener) throw new Error("Missing fixture button");
   opener.focus();
@@ -343,7 +347,7 @@ it("moves visible list focus with arrow keys and isolates genuinely malformed ap
   const view = await mount(f.tree(h(ApprovalsScreen)));
   await until(() => view.host.querySelectorAll("[data-agent-approval-link]").length === 3);
   expect(view.host.textContent).not.toContain("couldn't be read");
-  expect(view.host.textContent).toContain("Expires in 1 day");
+  expect(view.host.textContent).toContain("Lapses in 1 day");
   const links = [...view.host.querySelectorAll<HTMLAnchorElement>("[data-agent-approval-link]")];
   const first = links[0];
   if (!first) throw new Error("Missing review link");
@@ -360,7 +364,7 @@ it("moves visible list focus with arrow keys and isolates genuinely malformed ap
     headers: { "content-type": "application/trig" },
   });
   f.emit(`${BASE}approvals/bad.trig`);
-  await until(() => Boolean(view.host.textContent?.includes("1 record couldn't be read.")));
+  await until(() => Boolean(view.host.textContent?.includes("1 item couldn't be read")));
   expect(view.host.querySelectorAll("[data-agent-approval-link]")).toHaveLength(3);
   await view.unmount();
 });
@@ -376,7 +380,7 @@ it("keeps the approvals list mounted, with focus, across workspace clock ticks",
   first.focus();
   let skeletons = 0;
   const observer = new MutationObserver(() => {
-    if (view.host.querySelector('[aria-label="Loading agent records"]')) skeletons++;
+    if (view.host.querySelector('[aria-label="Loading"]')) skeletons++;
   });
   observer.observe(view.host, { childList: true, subtree: true });
   for (let tick = 0; tick < 3; tick++) {
@@ -399,11 +403,11 @@ it("ticks real-session status every five seconds, refreshes on visibility and ac
     return h(StatusPill, { status: useDaemonStatus() });
   }
   const view = await mount(f.tree(h(Probe)));
-  await until(() => Boolean(view.host.textContent?.includes("Agent running")));
+  await until(() => Boolean(view.host.textContent?.includes("Running")));
   await act(() => vi.advanceTimersByTime(90_000));
-  expect(view.host.textContent).toContain("Agent running");
+  expect(view.host.textContent).toContain("Running");
   await act(() => vi.advanceTimersByTime(5000));
-  expect(view.host.textContent).toContain("Agent offline");
+  expect(view.host.textContent).toContain("Offline");
   // The old clock lags this heartbeat by four seconds. The notification render
   // must use the current time, even before the next scheduled tick.
   vi.setSystemTime(Date.now() + 4000);
@@ -415,10 +419,10 @@ it("ticks real-session status every five seconds, refreshes on visibility and ac
     body: body.replace(new Date(NOW - 30_000).toISOString(), new Date(Date.now()).toISOString()),
   });
   f.emit(url);
-  await until(() => Boolean(view.host.textContent?.includes("Agent running")));
+  await until(() => Boolean(view.host.textContent?.includes("Running")));
   vi.setSystemTime(Date.now() + 121_000);
   await act(() => document.dispatchEvent(new Event("visibilitychange")));
-  expect(view.host.textContent).toContain("Agent offline");
+  expect(view.host.textContent).toContain("Offline");
   await view.unmount();
   expect(vi.getTimerCount()).toBe(0);
   vi.useRealTimers();
@@ -461,7 +465,7 @@ it.each([
       ),
     });
   }
-  const view = await mount(f.tree(h(SettingsScreen)));
+  const view = await mount(f.tree(h("div", null, h(AgentSidebar), h(SettingsScreen))));
   await until(() => Boolean(view.host.querySelector('[aria-label="Agent status: Stopped"]')));
   const label = kind === "Halt" ? "Resume" : "Stop the agent";
   expect(
@@ -504,7 +508,7 @@ it("offers a typed-confirmation Resume after a local-only stop and signs it only
       writes.push(String(init.body));
     return f.pod.fetch(input, init);
   });
-  const view = await mount(f.tree(h(SettingsScreen)));
+  const view = await mount(f.tree(h("div", null, h(AgentSidebar), h(SettingsScreen))));
   await until(() => Boolean(view.host.querySelector('[aria-label="Agent status: Stopped"]')));
   const buttons = () => [...view.host.querySelectorAll("button")].map((b) => b.textContent);
   expect(buttons()).toContain("Stop the agent");
@@ -548,8 +552,8 @@ it("announces a pending stop save and returns focus after it completes", async (
       await pending.promise;
     return f.pod.fetch(input, init);
   });
-  const view = await mount(f.tree(h(SettingsScreen)));
-  await until(() => Boolean(view.host.textContent?.includes("Agent offline")));
+  const view = await mount(f.tree(h("div", null, h(AgentSidebar), h(SettingsScreen))));
+  await until(() => Boolean(view.host.textContent?.includes("Offline")));
   const trigger = [...view.host.querySelectorAll("button")].find(
     (button) => button.textContent === "Stop the agent",
   );
@@ -615,7 +619,7 @@ it("recomputes proposal and approval expiry and the sidebar waiting count withou
   await until(
     () =>
       rows.find((r) => r.proposal.id === proposal.id)?.state === "approved" &&
-      Boolean(view.host.querySelector('[aria-label="2 waiting for approval"]')) &&
+      Boolean(view.host.querySelector('[aria-label="1 waiting for approval"]')) &&
       Boolean(
         view.host
           .querySelector(".agent-inline-proposal")
@@ -626,13 +630,13 @@ it("recomputes proposal and approval expiry and the sidebar waiting count withou
   expect(count).toBeGreaterThan(0);
   await act(() => vi.advanceTimersByTime(10_000));
   expect(rows.find((r) => r.proposal.id === proposal.id)?.state).toBe("pending");
-  expect(view.host.querySelector('[aria-label="3 waiting for approval"]')).not.toBeNull();
+  expect(view.host.querySelector('[aria-label="2 waiting for approval"]')).not.toBeNull();
   expect(view.host.querySelector(".agent-inline-proposal")?.textContent).toContain(
     "Awaiting your approval",
   );
   await act(() => vi.advanceTimersByTime(10_000));
   expect(rows.some((r) => r.proposal.id === proposal.id)).toBe(false);
-  expect(view.host.querySelector('[aria-label="2 waiting for approval"]')).not.toBeNull();
+  expect(view.host.querySelector('[aria-label="1 waiting for approval"]')).not.toBeNull();
   expect(view.host.querySelector(".agent-inline-proposal")?.textContent).toContain(
     "This request has expired",
   );
@@ -696,7 +700,7 @@ it("keeps Stopped after 500 unsigned Resumes alongside a verified unexpired Halt
   }
   const view = await mount(f.tree(h(Probe)));
   await until(() => Boolean(view.host.textContent?.includes("Stopped")));
-  expect(view.host.textContent).not.toContain("Agent running");
+  expect(view.host.textContent).not.toContain("Running");
   await view.unmount();
 });
 
@@ -750,13 +754,12 @@ it("retains a new verified denial after 500 older approvals with larger random U
   });
   const view = await mount(f.tree(h(ApprovalsScreen, { id: "send-reply" })));
   // Verifying 501 real signatures takes longer under coverage on shared runners.
-  await until(() => Boolean(view.host.textContent?.includes("Denied")), 20_000);
+  await until(() => Boolean(view.host.textContent?.includes("Declined. Your agent won't do this.")), 20_000);
   expect(view.host.textContent).not.toContain("Too many approval records");
+  // Decided, so there is nothing left to press.
   expect(
-    [...view.host.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent === "Approve",
-    )?.disabled,
-  ).toBe(true);
+    [...view.host.querySelectorAll("button")].some((b) => b.textContent === "Approve"),
+  ).toBe(false);
   await view.unmount();
 });
 
@@ -824,7 +827,7 @@ it.each([
   if (path === "control") {
     await until(() => Boolean(view.host.textContent?.includes("Status unknown")));
     expect(view.host.textContent).toContain(
-      "Too many control records to check. Check the agent's computer.",
+      "There are too many instructions to check here, so look on your agent's computer.",
     );
     const trigger = view.host.querySelector<HTMLButtonElement>(
       '[aria-label="Agent status: Status unknown"]',

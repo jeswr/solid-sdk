@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { issueApproval } from "@jeswr/agent-mandate/approval";
 import { type ActionProposal, digestOf, recordToTurtle } from "@jeswr/agent-model";
 import { afterEach, expect, it, vi } from "vitest";
@@ -99,36 +100,42 @@ it("renders the agent-prepared plain email preview, styles only the footer and c
   const copy = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: copy } });
   const view = await mount(f.tree(h(ApprovalsScreen, { id: "send-reply" })));
-  await until(() => Boolean(view.host.querySelector("pre")));
-  expect(view.host.querySelector("pre")?.textContent).toBe(preview);
-  expect(view.host.textContent).toContain("Preview prepared by the agent");
-  expect(view.host.textContent).toContain("Your approval is tied to this terms digest.");
+  await until(() => Boolean(prepared(view.host)));
+  const shown = prepared(view.host) as HTMLElement;
+  // The headers are laid out as fields and the footer is set apart; the words are all still there.
+  expect(shown.textContent).toContain("Toalice@example.test");
+  expect(view.host.textContent).toContain("Full preview");
+  expect(shown.querySelector(".agent-plaintext")?.textContent).toBe(
+    "  <script>literal</script>\nFull body\n\n",
+  );
+  expect(view.host.textContent).toContain("Your approval only counts for these exact terms.");
   const rule = view.host.querySelector('[aria-label="Permission rule"] pre');
   expect(rule?.querySelector("code")?.textContent).toContain('\n  "policy":');
   expect(view.host.textContent).toContain("Asks you first: send messages");
-  expect(view.host.querySelector("pre script")).toBeNull();
+  expect(view.host.querySelector("script")).toBeNull();
   expect(view.host.querySelector(".agent-preview-footer")?.textContent).toBe(footer);
-  expect(view.host.textContent).toContain("Rule requiring approval:");
+  expect(view.host.textContent).toContain("Permission that applies");
   expect(view.host.textContent).not.toContain(
     "Ask before sending to another person or saving a preference",
   );
-  await act(() => click(button(view.host, "Copy digest")));
+  await act(() => click(button(view.host, "Copy the fingerprint")));
   expect(copy).toHaveBeenCalledWith(f.proposal.intent.termsDigest);
-  expect(view.host.textContent).toContain("Digest copied");
+  expect(view.host.textContent).toContain("Copied");
   copy.mockRejectedValueOnce(new Error("Clipboard unavailable"));
-  await act(() => click(button(view.host, "Copy digest")));
-  expect(view.host.textContent).toContain("Couldn't copy the digest");
+  await act(() => click(button(view.host, "Copy the fingerprint")));
+  expect(view.host.textContent).toContain("Couldn't copy it. Select the text");
 });
 
 it("shows the canonical remember kind with a brain icon", async () => {
   const f = await fixture();
   const view = await mount(f.tree(h(ApprovalsScreen, { id: "remember-preference" })));
-  await until(() => Boolean(view.host.querySelector("pre")));
+  await until(() => Boolean(prepared(view.host)));
   expect(view.host.querySelector(".lucide-brain")).not.toBeNull();
-  expect(view.host.textContent).toContain("remember");
-  expect(view.host.querySelector("pre")?.textContent).toBe(
-    "Remember: I prefer afternoon meetings.",
+  expect(view.host.querySelector("h2")?.textContent).toBe(
+    "Remember that you prefer afternoon meetings",
   );
+  // The heading is this app's wording, so what would be saved is always shown as written.
+  expect(prepared(view.host)?.textContent).toBe("Remember: I prefer afternoon meetings.");
 });
 
 it("shows approved waiting immediately, then rolls back if the signed approval cannot be saved", async () => {
@@ -137,13 +144,13 @@ it("shows approved waiting immediately, then rolls back if the signed approval c
   signing.signApproval.mockReset();
   signing.signApproval.mockImplementation(() => saving.promise);
   const view = await mount(f.tree(h(ApprovalsScreen, { id: "send-reply" })));
-  await until(() => Boolean(view.host.querySelector("pre")));
+  await until(() => Boolean(prepared(view.host)));
   await act(() => click(button(view.host, "Approve")));
   await until(() =>
-    Boolean(view.host.textContent?.includes("Approved — the agent will send within a minute")),
+    Boolean(view.host.textContent?.includes("Approved. Your agent will send it within a minute.")),
   );
-  expect(view.host.querySelector('[role="status"]')?.textContent).toContain(
-    "Approved — the agent will send within a minute",
+  expect(view.host.querySelector('.agent-request [role="status"]')?.textContent).toContain(
+    "Approved. Your agent will send it within a minute.",
   );
   expect(view.host.textContent?.match(/Approved/g)).toHaveLength(1);
   expect(button(view.host, "Stop the agent")).toBeDefined();
@@ -155,10 +162,17 @@ it("shows approved waiting immediately, then rolls back if the signed approval c
       (el) => el.textContent === "Approve" && !el.disabled,
     ),
   );
-  expect(view.host.textContent).not.toContain("Approved — the agent will send within a minute");
+  expect(view.host.textContent).not.toContain("Approved. Your agent will send it within a minute.");
 });
 
-it("moves an expired request to Activity on the clock without writing audit records", async () => {
+const EARLIER = '[aria-label="Earlier requests"]';
+/** How an earlier request ended, by the words that name it. */
+function outcome(host: HTMLElement, words: string) {
+  return [...host.querySelectorAll<HTMLElement>(`${EARLIER} li`)].find((row) =>
+    row.textContent?.includes(words),
+  )?.dataset.outcome;
+}
+it("moves a lapsed request to Earlier on the clock without writing audit records", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   const f = await fixture();
   const previous = await f.client.graph(f.proposal.id);
@@ -168,9 +182,9 @@ it("moves an expired request to Activity on the clock without writing audit reco
     previous.etag as string,
   );
   const writes = vi.spyOn(f.session, "fetch");
-  const view = await mount(f.tree(h("div", null, h(ApprovalsScreen), h(EarlierRequests))));
+  const view = await mount(f.tree(h(ApprovalsScreen)));
   await until(() => Boolean(view.host.querySelector("[data-agent-approval-id]")));
-  expect(view.host.querySelector('[aria-label="Expired approvals"]')).toBeNull();
+  expect(outcome(view.host, "Dana Finch")).toBeUndefined();
   // The demo agent writes its startup heartbeat before the proposal expires.
   const putTargets = () =>
     writes.mock.calls.flatMap(([url, init]) => (init?.method === "PUT" ? [url] : []));
@@ -178,29 +192,43 @@ it("moves an expired request to Activity on the clock without writing audit reco
   expect(putTargets()).toEqual([f.client.paths.heartbeat]);
   writes.mockClear();
   await act(() => vi.advanceTimersByTime(5000));
-  await until(() => Boolean(view.host.querySelector('[aria-label="Expired approvals"]')));
-  expect(view.host.querySelector('[aria-label="Expired approvals"]')?.textContent).toContain(
-    "Reason: expired",
-  );
+  await until(() => outcome(view.host, "Dana Finch") === "lapsed");
+  expect(view.host.querySelector(EARLIER)?.textContent).toContain("Lapsed without an answer");
   expect(view.host.querySelector(`[data-agent-approval-id="${f.proposal.id}"]`)).toBeNull();
   expect(writes.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
   await view.unmount();
 });
 
+/** What would be sent or saved, as the owner reads it. */
+function prepared(host: HTMLElement) {
+  return host.querySelector<HTMLElement>('[aria-label="What your agent prepared"]');
+}
+/** Choosing several requests at once is a separate step, off until it is asked for. */
+async function selectSeveral(host: HTMLElement) {
+  await until(() =>
+    [...host.querySelectorAll("button")].some((el) => el.textContent === "Select several"),
+  );
+  await click(button(host, "Select several"));
+}
 function checkbox(host: HTMLElement, summary: string) {
   const input = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(
-    (el) => el.closest("label")?.textContent?.trim() === `Select ${summary}`,
+    (el) => el.closest("label")?.textContent?.includes(summary),
   );
   if (!input) throw new Error(`Missing selection for ${summary}`);
   return input;
 }
 function requestRow(host: HTMLElement, summary: string) {
-  return checkbox(host, summary).closest("li") as HTMLLIElement;
+  const row = [...host.querySelectorAll<HTMLLIElement>("li.agent-request")].find((el) =>
+    el.textContent?.includes(summary),
+  );
+  if (!row) throw new Error(`Missing request for ${summary}`);
+  return row;
 }
 async function secondSend(f: Awaited<ReturnType<typeof fixture>>) {
   const proposal = {
     ...f.proposal,
     id: `${f.client.paths.proposals}second.ttl`,
+    renderedPreview: f.proposal.renderedPreview.replace(/^Subject: .*$/m, "Subject: Second request"),
     intent: {
       ...f.proposal.intent,
       parameters: { ...f.proposal.intent.parameters, summary: "Second request" },
@@ -215,8 +243,8 @@ it("drops a selected digest that changes and signs only the other reviewed terms
   const second = await secondSend(f);
   signing.signApproval.mockReset().mockResolvedValue(undefined);
   const view = await mount(f.tree(h(ApprovalsScreen)));
-  await until(() => Boolean(view.host.querySelector('[type="checkbox"]')));
-  await click(checkbox(view.host, "Reply to Dana about the helpers' meeting"));
+  await selectSeveral(view.host);
+  await click(checkbox(view.host, "Re: Helpers' meeting before the open day"));
   await click(checkbox(view.host, "Second request"));
   expect(button(view.host, "Approve all").disabled).toBe(false);
   const changed = {
@@ -228,7 +256,7 @@ it("drops a selected digest that changes and signs only the other reviewed terms
   };
   await act(() => f.rewrite(changed));
   await until(() => Boolean(view.host.textContent?.includes("A selected request changed")));
-  expect(checkbox(view.host, "Reply to Dana about the helpers' meeting").checked).toBe(false);
+  expect(checkbox(view.host, "Re: Helpers' meeting before the open day").checked).toBe(false);
   expect(checkbox(view.host, "Second request").checked).toBe(true);
   expect(view.host.querySelector('ul[aria-label="Approval requests"] [role="status"]')).toBeNull();
   expect(view.host.querySelector('ul[aria-label="Approval requests"] [aria-live]')).toBeNull();
@@ -238,12 +266,10 @@ it("drops a selected digest that changes and signs only the other reviewed terms
   await click(button(view.host, "Approve all"));
   await until(() => signing.signApproval.mock.calls.length === 1);
   expect(signing.signApproval).toHaveBeenCalledWith(second, "approve");
-  await until(
-    () =>
-      Boolean(view.host.querySelector('[type="checkbox"]')) &&
-      !checkbox(view.host, "Second request").checked,
-  );
-  await click(checkbox(view.host, "Reply to Dana about the helpers' meeting"));
+  // Approving ends the selection.
+  await selectSeveral(view.host);
+  expect(checkbox(view.host, "Second request").checked).toBe(false);
+  await click(checkbox(view.host, "Re: Helpers' meeting before the open day"));
   await click(button(view.host, "Approve all"));
   await until(() => signing.signApproval.mock.calls.length === 2);
   expect(signing.signApproval).toHaveBeenLastCalledWith(changed, "approve");
@@ -258,8 +284,8 @@ it("rechecks a later bulk row after an earlier signature finishes", async () => 
     .mockImplementationOnce(() => saving.promise)
     .mockResolvedValue(undefined);
   const view = await mount(f.tree(h(ApprovalsScreen)));
-  await until(() => Boolean(view.host.querySelector('[type="checkbox"]')));
-  await click(checkbox(view.host, "Reply to Dana about the helpers' meeting"));
+  await selectSeveral(view.host);
+  await click(checkbox(view.host, "Re: Helpers' meeting before the open day"));
   await click(checkbox(view.host, "Second request"));
   await click(button(view.host, "Approve all"));
   await until(() => signing.signApproval.mock.calls.length === 1);
@@ -299,7 +325,7 @@ it("keeps the previous explanation and labelled rule JSON during a clock re-eval
     );
   await act(() => vi.advanceTimersByTime(5000));
   await until(() => explain.mock.calls.some(([, proposal]) => proposal.id === f.proposal.id));
-  expect(view.host.textContent).toContain("Your permissions require approval for this action");
+  expect(view.host.textContent).toContain("You asked to approve this kind of thing first");
   expect(view.host.textContent).toContain("Asks you first: send messages");
   expect(view.host.querySelector('[aria-label="Permission rule"] pre')?.textContent).toBe(details);
   expect(view.host.textContent).not.toContain("Checking your permissions");
@@ -333,17 +359,14 @@ it("clears a settled optimistic entry before an unrelated request starts saving"
   await secondSend(f);
   signing.signApproval.mockReset().mockResolvedValueOnce(undefined);
   const view = await mount(f.tree(h(ApprovalsScreen)));
-  await until(() => Boolean(view.host.querySelector('[type="checkbox"]')));
-  await click(checkbox(view.host, "Reply to Dana about the helpers' meeting"));
+  await selectSeveral(view.host);
+  await click(checkbox(view.host, "Re: Helpers' meeting before the open day"));
   await click(button(view.host, "Approve all"));
   await until(() => signing.signApproval.mock.calls.length === 1);
-  await until(
-    () =>
-      Boolean(view.host.querySelector('[type="checkbox"]')) &&
-      !checkbox(view.host, "Reply to Dana about the helpers' meeting").checked,
-  );
+  await selectSeveral(view.host);
+  expect(checkbox(view.host, "Re: Helpers' meeting before the open day").checked).toBe(false);
   expect(
-    requestRow(view.host, "Reply to Dana about the helpers' meeting").textContent,
+    requestRow(view.host, "Re: Helpers' meeting before the open day").textContent,
   ).not.toContain("Approved");
   const saving = deferred<void>();
   signing.signApproval.mockImplementationOnce(() => saving.promise);
@@ -353,7 +376,7 @@ it("clears a settled optimistic entry before an unrelated request starts saving"
     Boolean(requestRow(view.host, "Second request").textContent?.includes("Approved")),
   );
   expect(
-    requestRow(view.host, "Reply to Dana about the helpers' meeting").textContent,
+    requestRow(view.host, "Re: Helpers' meeting before the open day").textContent,
   ).not.toContain("Approved");
   expect(view.host.querySelector('[role="status"][aria-live="polite"]')?.textContent).toBe(
     "1 request approved and waiting for the agent.",
@@ -382,19 +405,16 @@ it("shows a verified denial as refused after expiry, even without an outbox reco
     "application/trig",
   );
   const view = await mount(f.tree(h(EarlierRequests)));
-  await until(() => Boolean(view.host.querySelector('[aria-label="Refused approvals"]')));
+  await until(() => outcome(view.host, "Dana Finch") === "declined");
   await act(() => vi.advanceTimersByTime(5000));
-  expect(view.host.querySelector('[aria-label="Refused approvals"]')?.textContent).toContain(
-    "Reply to Dana about the helpers' meeting",
-  );
-  expect(view.host.querySelector('[aria-label="Expired approvals"]')).toBeNull();
+  expect(outcome(view.host, "Dana Finch")).toBe("declined");
+  expect(view.host.querySelector(EARLIER)?.textContent).toContain("You declined");
   expect(
     (await f.client.list(f.client.paths.outbox)).some((row) => row.url.includes("send-reply")),
   ).toBe(false);
   await view.unmount();
   const reopened = await mount(f.tree(h(EarlierRequests)));
-  await until(() => Boolean(reopened.host.querySelector('[aria-label="Refused approvals"]')));
-  expect(reopened.host.querySelector('[aria-label="Expired approvals"]')).toBeNull();
+  await until(() => outcome(reopened.host, "Dana Finch") === "declined");
 });
 
 it("does not show an expired denial from an unregistered key as a refusal", async () => {
@@ -418,11 +438,8 @@ it("does not show an expired denial from an unregistered key as a refusal", asyn
     "application/trig",
   );
   const view = await mount(f.tree(h(EarlierRequests)));
-  await until(() => Boolean(view.host.querySelector('[aria-label="Expired approvals"]')));
-  expect(view.host.querySelector('[aria-label="Expired approvals"]')?.textContent).toContain(
-    "Reply to Dana about the helpers' meeting",
-  );
-  expect(view.host.querySelector('[aria-label="Refused approvals"]')).toBeNull();
+  await until(() => outcome(view.host, "Dana Finch") === "lapsed");
+  expect(view.host.querySelector(EARLIER)?.textContent).not.toContain("You declined");
 });
 
 it("keeps expired approvals invalid in Activity history", async () => {
@@ -447,4 +464,56 @@ it("keeps expired approvals invalid in Activity history", async () => {
   expect(history.find((row) => row.url === id)).toMatchObject({
     record: { decision: "approve", verification: { invalid: "expired" } },
   });
+});
+
+it("sets apart what the permissions never allow, with no way to approve it", async () => {
+  const f = await fixture();
+  const view = await mount(f.tree(h(ApprovalsScreen)));
+  const never = () => view.host.querySelector('ul[aria-label="Requests that aren\'t allowed"]');
+  await until(() => Boolean(never()));
+  expect(never()?.textContent).toContain("Merewick Courier");
+  expect(never()?.textContent).toContain("Your permissions never allow this");
+  expect([...(never()?.querySelectorAll("button") ?? [])].map((b) => b.textContent)).toEqual([
+    "Decline",
+  ]);
+  expect(view.host.querySelector('ul[aria-label="Approval requests"]')?.textContent).not.toContain(
+    "Merewick Courier",
+  );
+  await view.unmount();
+  signing.signApproval.mockReset();
+  const detail = await mount(f.tree(h(ApprovalsScreen, { id: "prohibited-send" })));
+  await until(() => Boolean(prepared(detail.host)));
+  await act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "a" })));
+  expect(detail.host.textContent).toContain("approving isn't possible");
+  expect(signing.signApproval).not.toHaveBeenCalled();
+  await detail.unmount();
+});
+
+it("decides one request on its card and keeps the reader's place there", async () => {
+  const f = await fixture();
+  const saving = deferred<void>();
+  signing.signApproval.mockReset().mockImplementation(() => saving.promise);
+  const view = await mount(f.tree(h(ApprovalsScreen)));
+  await until(() =>
+    Boolean(view.host.querySelector('[aria-label="Approve: Send an email to Dana Finch"]')),
+  );
+  const order = () =>
+    [...view.host.querySelectorAll('ul[aria-label="Approval requests"] h3')].map(
+      (el) => el.textContent,
+    );
+  const before = order();
+  await click(
+    view.host.querySelector('[aria-label="Decline: Send an email to Dana Finch"]') as Element,
+  );
+  await until(() => signing.signApproval.mock.calls.length === 1);
+  expect(signing.signApproval).toHaveBeenCalledWith(f.proposal, "deny");
+  await until(() =>
+    Boolean(requestRow(view.host, "Dana Finch").textContent?.includes("Your agent won't do this")),
+  );
+  expect(order()).toEqual(before);
+  expect(document.activeElement).toBe(
+    requestRow(view.host, "Dana Finch").querySelector(".agent-focus-target"),
+  );
+  await act(() => saving.resolve());
+  await view.unmount();
 });

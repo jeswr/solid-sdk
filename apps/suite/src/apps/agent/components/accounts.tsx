@@ -109,8 +109,8 @@ export function AccountCapabilities({
           : "Some",
     ],
     ["Private from the service itself", descriptor.endToEndEncrypted ? "Yes" : "No"],
-    ["Tells you when a message arrives", descriptor.deliveryReceipts ? "Yes" : "No"],
-    ["Other agents can read the details", descriptor.structuredPayload ? "Yes" : "No"],
+    ["Says when a message has arrived", descriptor.deliveryReceipts ? "Yes" : "No"],
+    ["Can carry event and other details", descriptor.structuredPayload ? "Yes" : "No"],
     ["Most it can send", `${perDay} messages a day, ${perRecipient} to the same person`],
     [
       "Longest message",

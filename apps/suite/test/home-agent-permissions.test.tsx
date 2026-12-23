@@ -229,31 +229,28 @@ it.each([
   const view = render(<PermissionsScreen />);
   vi.mocked(hooks.useAgentQuery).mockReturnValue({ status: "ready", data, reload });
   view.rerender(<PermissionsScreen />);
-  expect((screen.getByRole("checkbox", { name: "Preferences" }) as HTMLInputElement).checked).toBe(
-    false,
-  );
-  expect((screen.getByRole("checkbox", { name: "Health" }) as HTMLInputElement).checked).toBe(
-    memoryScope.length > 0,
-  );
-  for (const template of [
-    "Schedule meetings autonomously under £0",
-    "Reply to people I've emailed before (ask first)",
-    "Tests between my accounts",
-  ]) {
-    await user.click(screen.getByRole("button", { name: template }));
-    expect(
-      (screen.getByRole("checkbox", { name: "Preferences" }) as HTMLInputElement).checked,
-    ).toBe(false);
-    expect((screen.getByRole("checkbox", { name: "Health" }) as HTMLInputElement).checked).toBe(
-      memoryScope.length > 0,
-    );
-    await user.click(screen.getByRole("button", { name: "Preview permissions" }));
+  const chosen = (name: string) =>
+    (screen.getByRole("checkbox", { name }) as HTMLInputElement).checked;
+  // Two of the starting points need no choices, so they go straight to the review.
+  for (const [starter, edits] of [
+    ["Choose for myself", true],
+    ["Book free meetings for me", true],
+    ["Help with my replies", false],
+    ["Try it out", false],
+  ] as const) {
+    await user.click(screen.getByRole("button", { name: starter }));
+    if (edits) {
+      await screen.findByRole("heading", { name: "Choose what it may do" });
+      expect(chosen("Preferences")).toBe(false);
+      expect(chosen("Health")).toBe(memoryScope.length > 0);
+      await user.click(screen.getByRole("button", { name: "Review permissions" }));
+    }
     await screen.findByRole("heading", { name: "Review your permissions" });
     expect(mandates.previewMandate).toHaveBeenLastCalledWith(
       expect.objectContaining({ memoryScope }),
       client,
     );
-    await user.click(screen.getByRole("button", { name: "Back to edit" }));
+    await user.click(screen.getByRole("button", { name: edits ? "Back to edit" : "Cancel" }));
   }
 });
 

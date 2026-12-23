@@ -80,11 +80,9 @@ it("refreshes a stale demo heartbeat through the workspace and stops on session 
   const tree = (session: PodSession) =>
     h(AgentWorkspaceProvider, { session, children: h(Probe), fallback: () => null });
   const view = await mount(tree(f.session));
-  await until(() => Boolean(view.host.textContent?.includes("Agent running")));
-  expect(view.host.textContent).toContain("Demo agent");
-  expect(
-    view.host.querySelector('button[aria-label="Agent status: Agent running (demo)"]'),
-  ).not.toBeNull();
+  await until(() => Boolean(view.host.textContent?.includes("Running")));
+  expect(status?.demo).toBe(true);
+  expect(view.host.querySelector('button[aria-label="Agent status: Running"]')).not.toBeNull();
   for (let tick = 0; tick < 4; tick++) {
     await act(() => vi.advanceTimersByTime(DEMO_HEARTBEAT_MS));
     await until(() => writes(f.io).length === tick + 2);
@@ -94,14 +92,14 @@ it("refreshes a stale demo heartbeat through the workspace and stops on session 
   const realIo = vi.fn(f.pod.fetch);
   const real: PodSession = { ...f.session, mode: "solid", fetch: realIo, publicFetch: realIo };
   await view.render(tree(real));
-  await until(() => Boolean(view.host.textContent?.includes("Agent running")));
-  expect(view.host.textContent).not.toContain("Demo agent");
+  await until(() => Boolean(view.host.textContent?.includes("Running")));
+  expect(status?.demo).toBe(false);
   const before = writes(f.io).length;
   await act(() => vi.advanceTimersByTime(DEMO_HEARTBEAT_MS * 3));
   expect(writes(realIo)).toHaveLength(0);
   expect(writes(f.io)).toHaveLength(before);
   expect(new Set(writes(f.io).map(([url]) => url))).toEqual(new Set([f.client.paths.heartbeat]));
-  expect(view.host.textContent).toContain("Agent offline");
+  expect(view.host.textContent).toContain("Offline");
   await view.unmount();
   expect(vi.getTimerCount()).toBe(0);
 });
