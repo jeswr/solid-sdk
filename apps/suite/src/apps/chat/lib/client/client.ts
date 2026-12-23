@@ -88,6 +88,7 @@ import {
   MAX_REMOTE_NAME,
   MAX_REMOTE_TEXT,
   plainLine,
+  publicHost,
   REMOTE_FILE_TIMEOUT_MS,
   type RemoteFetchOptions,
   RemoteRoomError,
@@ -1223,8 +1224,17 @@ export class ChatClient {
   inviteLink(room: string, origin: string): string {
     return `${new URL(origin).origin}/chat/r/${encodeRef(roomContainer(room))}`;
   }
+  /** Whether a person's own server may be asked for their name (see `publicHost`). */
+  private mayAsk(webId: string): boolean {
+    if (publicHost(webId)) return true;
+    const known = [this.storageUrl, this.webId, ...this.grants.openRooms()];
+    return (
+      URL.canParse(webId) && known.some((url) => new URL(url).origin === new URL(webId).origin)
+    );
+  }
   profile(webId: string): Promise<string> {
     let pending = this.profiles.get(webId);
+    if (!pending && !this.mayAsk(webId)) return Promise.resolve(personLabel(webId));
     if (!pending) {
       pending = loadProfileName(this.fetch, this.publicFetch, this.storageUrl, webId).catch(() =>
         personLabel(webId),

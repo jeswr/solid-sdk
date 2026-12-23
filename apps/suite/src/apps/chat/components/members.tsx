@@ -23,6 +23,7 @@ import { useChatActions } from "../state/chat-context";
 export function canRemoveMember(room: Room, actor: string, member: string): boolean {
   return (
     room.memberContainers !== undefined &&
+    !room.remote &&
     !room.isDirect &&
     room.creator === actor &&
     member !== actor

@@ -30,7 +30,7 @@ import {
   LoadingSkeleton,
   toast,
 } from "@jeswr/suite-ui";
-import { ArrowLeft, Info, Link2, LogOut, MoreHorizontal, UserPlus } from "lucide-react";
+import { ArrowLeft, Info, Link2, LogOut, MoreHorizontal, Unplug, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { notFound, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense, useEffect, useId, useRef, useState } from "react";
@@ -50,6 +50,7 @@ import {
   useReadPreferences,
   useRoom,
   useRooms,
+  useRoomUpdates,
   useSend,
 } from "../state/chat-context";
 import { AddPeopleDialog } from "./add-people";
@@ -57,6 +58,7 @@ import { ChatAvatar, directPartner, RoomAvatar } from "./avatar";
 import { ChatFailure, RoomName, useProfile } from "./chat-app";
 import { Composer } from "./composer";
 import { PersonMenu } from "./person-menu";
+import { RemoteFailure, RoomGate, roomHost } from "./remote-room";
 import { copyRoomLink } from "./share-link";
 import { ThreadPane } from "./thread";
 import { Timeline } from "./timeline";
@@ -215,6 +217,7 @@ export function RoomView({
 }) {
   const router = useRouter();
   const room = useRoom(url);
+  useRoomUpdates(url);
   const joined = useRooms();
   const messages = useMessages(url, room.data?.created);
   const send = useSend(url);
@@ -394,7 +397,7 @@ export function RoomView({
       .then(
         // Leaving needs no confirmation: it only edits the user's room list, and Undo joins
         // again (sst-ndcw F18).
-        () =>
+        () => {
           toast(direct ? "Conversation removed from your list" : "You left this room", {
             action: {
               label: "Undo",
@@ -402,7 +405,10 @@ export function RoomView({
                 void actions.join(url).catch(() => toast.error("Couldn't undo"));
               },
             },
-          }),
+          });
+          // Leaving a room in another pod also closes it, so there is nothing here to stay on.
+          if (!client.canOpen(url)) router.replace("/chat");
+        },
         () => toast.error(direct ? "Couldn't remove it" : "Couldn't leave this room"),
       )
       .finally(() => setBusy(false));
@@ -420,6 +426,12 @@ export function RoomView({
       {side}
     </div>
   );
+  const failure = (error: unknown, retry: () => void) =>
+    client.canOpen(url) ? (
+      <ChatFailure error={error} retry={retry} />
+    ) : (
+      <RemoteFailure url={url} error={error} retry={retry} />
+    );
   if (!room.data && room.status === "loading")
     return split(
       <div className="chat-room">
@@ -431,7 +443,7 @@ export function RoomView({
     return split(
       <div className="chat-state">
         {notice}
-        <ChatFailure error={room.error} retry={room.retry} />
+        {failure(room.error, room.retry)}
         <Composer
           url={url}
           send={send.send}
@@ -443,7 +455,9 @@ export function RoomView({
       </div>,
     );
   const data = room.data;
-  const canModerate = data.memberContainers !== undefined && data.creator === session.webId;
+  // Only what is in one's own pod is one's own to run, whatever a room elsewhere says.
+  const runs = !data.remote && data.creator === session.webId;
+  const canModerate = runs && data.memberContainers !== undefined;
   const canRewrite =
     !data.solidOs &&
     (data.creator === session.webId ||
@@ -518,17 +532,16 @@ export function RoomView({
               {data.members.length > 4 && <li>+{data.members.length - 4}</li>}
             </ul>
           )}
+          {data.remote && <p className="chat-hint">Kept at {roomHost(url)}</p>}
           {!session.subscribe && <p className="chat-hint">Updates every 30 s</p>}
         </div>
-        {data.creator === session.webId &&
-          data.memberContainers !== undefined &&
-          !data.isDirect && (
-            <RequiresOnline>
-              <IconButton label="Add people" variant="ghost" onClick={() => setAdding(true)}>
-                <UserPlus size={18} aria-hidden="true" />
-              </IconButton>
-            </RequiresOnline>
-          )}
+        {runs && data.memberContainers !== undefined && !data.isDirect && (
+          <RequiresOnline>
+            <IconButton label="Add people" variant="ghost" onClick={() => setAdding(true)}>
+              <UserPlus size={18} aria-hidden="true" />
+            </IconButton>
+          </RequiresOnline>
+        )}
         {!inShell && (
           <IconButton
             label={details ? "Hide details" : "Show details"}
@@ -550,6 +563,12 @@ export function RoomView({
               <Link2 size={16} aria-hidden="true" />
               {data.isDirect || data.solidOs ? "Copy link" : "Copy invite link"}
             </DropdownMenuItem>
+            {data.remote && (
+              <DropdownMenuItem onSelect={() => client.grants.close(url)}>
+                <Unplug size={16} aria-hidden="true" />
+                Stop using my account there
+              </DropdownMenuItem>
+            )}
             {isJoined && (
               <DropdownMenuItem disabled={busy} onSelect={() => leave(data.isDirect)}>
                 <LogOut size={16} aria-hidden="true" />
@@ -559,33 +578,33 @@ export function RoomView({
           </DropdownMenuContent>
         </DropdownMenu>
       </header>
-      {accessUnchecked &&
-        !adding &&
-        data.creator === session.webId &&
-        data.memberContainers !== undefined && (
-          <div className="chat-access-check">
-            <p role="status">Couldn't confirm who has access to this room.</p>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={checking}
-              onClick={() => {
-                setChecking(true);
-                void actions
-                  .repairAccess(url)
-                  .then(
-                    () => toast.success("Access now matches the member list"),
-                    () => toast.error("Couldn't confirm access. Try again."),
-                  )
-                  .finally(() => setChecking(false));
-              }}
-            >
-              {checking ? "Checking…" : "Check access"}
-            </Button>
-          </div>
-        )}
-      {room.status === "error" && <ChatFailure error={room.error} retry={room.retry} />}
-      {messages.status === "error" && <ChatFailure error={messages.error} retry={messages.retry} />}
+      {accessUnchecked && !adding && runs && data.memberContainers !== undefined && (
+        <div className="chat-access-check">
+          <p role="status">Couldn't confirm who has access to this room.</p>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={checking}
+            onClick={() => {
+              setChecking(true);
+              void actions
+                .repairAccess(url)
+                .then(
+                  () => toast.success("Access now matches the member list"),
+                  () => toast.error("Couldn't confirm access. Try again."),
+                )
+                .finally(() => setChecking(false));
+            }}
+          >
+            {checking ? "Checking…" : "Check access"}
+          </Button>
+        </div>
+      )}
+      {room.status === "error" && failure(room.error, room.retry)}
+      {messages.status === "error" &&
+        // One pod that doesn't answer is one problem, not two.
+        (!data.remote || room.status !== "error") &&
+        failure(messages.error, messages.retry)}
       {notice}
       {!messages.data && messages.status === "error" ? (
         <div className="chat-timeline" />
@@ -812,12 +831,11 @@ function RoomRouteContent({
   thread?: string | undefined;
 }) {
   const messageReference = useSearchParams().get("message");
-  const { client } = useChat();
   let url: string;
   let messageId: string | undefined;
   try {
-    // Ordinary room links keep the pod-scope check below; only inbox Offers use the stricter
-    // chat/rooms/<slug>/ normaliser, so existing rooms elsewhere in the pod still open.
+    // A room elsewhere in one's own pod still opens; one in another pod has to be in the
+    // chat/rooms/<slug>/ form an invitation uses (see RoomGate).
     url = roomContainer(decodeRef(reference));
   } catch {
     return (
@@ -844,16 +862,9 @@ function RoomRouteContent({
       thread = null;
     }
   }
-  if (!client.canOpen(url))
-    return (
-      <div className="chat-state" role="alert">
-        <AppHeading>This conversation is in another pod</AppHeading>
-        <p>
-          The person who started it keeps it in their own pod, and Chat can't open conversations
-          there yet. Ask them to reach you another way for now.
-        </p>
-        <Link href="/chat">Back to Chat</Link>
-      </div>
-    );
-  return <RoomView key={url} url={url} messageId={messageId} thread={thread} />;
+  return (
+    <RoomGate key={url} url={url}>
+      <RoomView url={url} messageId={messageId} thread={thread} />
+    </RoomGate>
+  );
 }

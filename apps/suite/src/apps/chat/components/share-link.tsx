@@ -13,17 +13,16 @@ export function copyRoomLink(client: ChatClient, room: string): void {
 }
 
 /**
- * Said before someone is added, not after they fail to get in: Chat opens only conversations in
- * the reader's own pod, so an invitation to a person with another pod reaches them but does not
- * open. A demo pod's people are all pretend.
+ * Said before someone is added, so what their pod is asked is no surprise to either side. A demo
+ * pod's people are all pretend.
  */
 export function OtherPodNote({ people }: { people: readonly string[] }) {
   const { client } = useChat();
   if (!client.notifyAgents || people.every((webId) => client.canOpen(webId))) return null;
   return (
     <p className="chat-hint">
-      Chat can only open conversations kept in your own pod for now. People who use a different pod
-      get the invitation, but can't open the conversation yet.
+      This conversation is kept in your pod. People who use a different pod are asked before Chat
+      opens it with their account.
     </p>
   );
 }

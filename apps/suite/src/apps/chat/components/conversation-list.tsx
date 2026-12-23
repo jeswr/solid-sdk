@@ -7,12 +7,19 @@ import { useEffect, useMemo, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { AppHeading } from "@/shell/app-frame";
-import type { JoinedRoom, Room, RoomSummary } from "../lib/client";
+import {
+  classifyChatError,
+  isClosedRoom,
+  type JoinedRoom,
+  type Room,
+  type RoomSummary,
+} from "../lib/client";
 import { messagePreview, shortWhen } from "../lib/text";
 import { useChat, useRoomSummaries, useRooms, useSolidOsChats } from "../state/chat-context";
-import { RoomAvatar } from "./avatar";
+import { ChatAvatar, RoomAvatar } from "./avatar";
 import { ChatFailure, PersonName, RoomName } from "./chat-app";
 import { Invitations } from "./invitations";
+import { ReopenRooms, roomHost } from "./remote-room";
 import { ChatSearchField } from "./search-field";
 
 /** The newest thing said in a room, whether or not the pod has it yet. */
@@ -93,6 +100,46 @@ function ConversationRow({
     </li>
   );
 }
+/** A joined room that shows no messages for now, and why. */
+function UnreadableRow({ room }: { room: Extract<JoinedRoom, { error: unknown }> }) {
+  const { client } = useChat();
+  const own = client.canOpen(room.url);
+  const host = roomHost(room.url);
+  const name = room.known?.name || (own ? "Unavailable room" : `Conversation at ${host}`);
+  const category = classifyChatError(room.error);
+  const state = own
+    ? undefined
+    : isClosedRoom(room)
+      ? `Kept at ${host}`
+      : room.error === undefined
+        ? "Opening…"
+        : category === "unreachable"
+          ? `${host} isn't answering`
+          : category === "reauth" || category === "forbidden"
+            ? `${host} didn't let you in`
+            : "Couldn't be opened";
+  return (
+    <li className={own ? "chat-broken-room" : undefined}>
+      <Link href={`/chat/r/${encodeRef(room.url)}`} className={own ? undefined : "chat-room-link"}>
+        {own ? (
+          name
+        ) : (
+          <>
+            <ChatAvatar
+              id={room.known?.partner ?? room.url}
+              name={name}
+              room={!room.known?.partner}
+            />
+            <span className="chat-room-text">
+              <span className="chat-room-label">{name}</span>
+              <span className="chat-room-preview">{state}</span>
+            </span>
+          </>
+        )}
+      </Link>
+    </li>
+  );
+}
 /** Newest conversation first; one with no known message sorts by when it was made. */
 export function sortConversations(
   rooms: readonly Room[],
@@ -163,7 +210,9 @@ function Conversations({ page }: { page: boolean }) {
       unread: (summaries.data?.[room.url] as RoomSummary | undefined)?.unread ?? 0,
     }));
   }, [joined, summaries.data, outbox]);
-  const broken = (rooms.data ?? []).filter((room) => "error" in room);
+  const unreadable = (rooms.data ?? []).filter((room) => "error" in room);
+  const closed = unreadable.filter(isClosedRoom);
+  const broken = unreadable.filter((room) => !closed.includes(room));
   return (
     <>
       <Button asChild className="chat-new-room">
@@ -204,15 +253,27 @@ function Conversations({ page }: { page: boolean }) {
                   />
                 ))}
                 {broken.map((room) => (
-                  <li key={room.url} className="chat-broken-room">
-                    <Link href={`/chat/r/${encodeRef(room.url)}`}>Unavailable room</Link>
-                  </li>
+                  <UnreadableRow key={room.url} room={room} />
                 ))}
               </ul>
             )}
           </section>
         ),
       })}
+      {closed.length > 0 && (
+        <section className="chat-closed-rooms">
+          <h2>In other pods</h2>
+          <ul>
+            {closed.map((room) => (
+              <UnreadableRow key={room.url} room={room} />
+            ))}
+          </ul>
+          <p className="chat-hint">
+            Chat asks before it opens these with your account, once each time you start it.
+          </p>
+          <ReopenRooms rooms={closed.map((room) => room.url)} />
+        </section>
+      )}
       <SolidOsChats joined={rooms.data} now={now} />
       {summaries.status === "error" && joined.length > 0 && (
         <p className="chat-hint">

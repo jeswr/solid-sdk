@@ -75,12 +75,11 @@ export function NewRoomPage() {
   const existing =
     partner &&
     form !== partner &&
-    rooms.data?.find(
-      (room) =>
-        !("error" in room) &&
-        room.isDirect &&
-        room.members.includes(partner) &&
-        room.members.includes(client.webId),
+    rooms.data?.find((room) =>
+      "error" in room
+        ? // A conversation in their pod that has not been opened yet is still the one to use.
+          room.known?.partner === partner
+        : room.isDirect && room.members.includes(partner) && room.members.includes(client.webId),
     )?.url;
   useEffect(() => {
     if (existing) router.replace(`/chat/r/${encodeRef(existing)}`);
@@ -105,12 +104,16 @@ function NewConversation({
   const router = useRouter();
   const preferences = useReadPreferences();
   const rooms = useRooms();
+  // Only a room that can be shown: one in another pod may not have been opened yet.
+  const readable = rooms.data?.filter((room) => !("error" in room));
   const backgroundRoom =
-    currentRoom ??
+    (currentRoom && (client.canOpen(currentRoom) || client.grants.isOpen(currentRoom))
+      ? currentRoom
+      : undefined) ??
     [...(preferences.data ?? [])]
-      .filter((marker) => rooms.data?.some((room) => room.url === marker.roomId))
+      .filter((marker) => readable?.some((room) => room.url === marker.roomId))
       .sort((a, b) => (b.lastRead ?? -Infinity) - (a.lastRead ?? -Infinity))[0]?.roomId ??
-    rooms.data?.[0]?.url;
+    readable?.[0]?.url;
   const [tab, setTab] = useState(partner ? "dm" : "room");
   const [name, setName] = useState("");
   const [people, setPeople] = useState<SharingPerson[]>(partner ? [{ webId: partner }] : []);

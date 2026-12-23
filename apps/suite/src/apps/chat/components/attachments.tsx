@@ -45,7 +45,7 @@ export function FileRow({ url, gone = false }: { url: string; gone?: boolean }) 
 
 type Loaded = { src: string } | "loading" | "file" | "gone";
 /**
- * Reads an image with the session (only ever inside this pod) once it nears the screen. The
+ * Reads an image with the session (only in this pod, or a room the person opened) once it nears the screen. The
  * server's type decides, not the file's name: a page or an SVG behind a `.png` is never drawn.
  */
 function useInlineImage(url: string) {
@@ -72,7 +72,7 @@ function useInlineImage(url: string) {
     const controller = new AbortController();
     let src: string | undefined;
     const read = async (): Promise<Loaded> => {
-      const response = await client.fetch(url, {
+      const response = await client.openFile(url, {
         signal: controller.signal,
         headers: { accept: [...IMAGE_TYPES].join(", ") },
       });

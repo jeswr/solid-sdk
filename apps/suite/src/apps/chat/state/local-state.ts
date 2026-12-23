@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 import { createAccountIdSet } from "@/lib/account-id-set";
+import type { ChatClient, KnownRoom } from "../lib/client";
 import { INBOX_SCAN_LIMIT } from "../lib/client/invitations";
 
 // AUTHORED-BY Codex GPT-6.1-Sol
@@ -27,7 +28,29 @@ export function dismissRoomInvitations(webId: string, room: string): void {
   const rooms = [...new Set([...store.load(), room])];
   window.dispatchEvent(new CustomEvent(DISMISSALS_CHANGED, { detail: { webId, rooms } }));
 }
-type Kind = "outbox" | "draft" | "access";
+/**
+ * Replace the room URL `dismissRoomInvitations` saved with the inbox items behind it, straight
+ * after leaving. Left as a URL it would also hide the first invitation sent after leaving, which
+ * nothing could then tell from the old one. An inbox read only in part keeps it.
+ */
+export async function settleRoomDismissal(client: ChatClient, room: string): Promise<void> {
+  const scan = await client.invitations();
+  const items = scan.notifications?.[room] ?? [];
+  // Not all of the inbox was read, or a scan that names no items still lists the room.
+  if (
+    !items.length &&
+    (scan.truncated || scan.listingCut || scan.invitations.some((found) => found.room === room))
+  )
+    return;
+  const { webId } = client;
+  const store = invitationDismissals(webId);
+  store.save(new Set(items));
+  store.remove?.(new Set([room]));
+  window.dispatchEvent(
+    new CustomEvent(DISMISSALS_CHANGED, { detail: { webId, rooms: [...store.load()] } }),
+  );
+}
+type Kind = "outbox" | "draft" | "access" | "room" | "blocked";
 const keyFor = (kind: Kind, webId: string, room: string) =>
   `${PREFIX}${kind}:${JSON.stringify([webId, room])}`;
 
@@ -178,6 +201,33 @@ export class ChatLocalState {
     this.unchecked.set(room, unchecked);
     for (const listener of this.listeners) listener();
   };
+  /** What a room in another pod was called when it was last open here, to name it until it is. */
+  knownRoom(room: string): KnownRoom | undefined {
+    const value = this.read("room", room) as KnownRoom | undefined;
+    return typeof value?.name === "string"
+      ? { name: value.name, ...(typeof value.partner === "string" && { partner: value.partner }) }
+      : undefined;
+  }
+  setKnownRoom(room: string, known: KnownRoom | undefined): void {
+    if (known) {
+      if (JSON.stringify(this.knownRoom(room)) !== JSON.stringify(known))
+        this.write("room", room, known);
+      return;
+    }
+    try {
+      localStorage.removeItem(keyFor("room", this.webId, room));
+    } catch {
+      /* Best effort. */
+    }
+  }
+  /** The blocked list as last read, so blocked people never show while it loads. */
+  blocked(storage: string): string[] {
+    const value = this.read("blocked", storage);
+    return Array.isArray(value) ? value.filter((id) => typeof id === "string") : [];
+  }
+  setBlocked(storage: string, people: readonly string[]): void {
+    this.write("blocked", storage, people);
+  }
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

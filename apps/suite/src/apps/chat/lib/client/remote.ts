@@ -55,6 +55,9 @@ export class RoomGrants {
   isOpen(room: string): boolean {
     return this.rooms.has(room);
   }
+  openRooms(): string[] {
+    return [...this.rooms.keys()];
+  }
   /** The open room that holds `url`, if any. */
   holding(url: string): string | undefined {
     for (const room of this.rooms.keys()) if (isWithinPodScope(room, url)) return room;
@@ -211,4 +214,19 @@ export function withinDay(id: string, published: string | undefined): string | u
   return new Date(
     Math.min(Math.max(Date.parse(published), start), start + 86_400_000 - 1),
   ).toISOString();
+}
+
+/**
+ * Whether a person's address may be asked for their name. Member lists and message authors come
+ * from whoever keeps the room, so an address on this machine or a private network is never asked.
+ */
+export function publicHost(address: string): boolean {
+  if (!URL.canParse(address)) return false;
+  const { protocol, hostname } = new URL(address);
+  return (
+    protocol === "https:" &&
+    hostname.includes(".") &&
+    !/^[\d.]+$/.test(hostname) &&
+    !/\.(?:localhost|local|internal|lan|home|arpa)\.?$/.test(hostname)
+  );
 }

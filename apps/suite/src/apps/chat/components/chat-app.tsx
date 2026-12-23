@@ -33,6 +33,7 @@ import { ChatAvatar } from "./avatar";
 import { ConversationsNav, ConversationsPage } from "./conversation-list";
 import { canRemoveMember, DeleteFile, RemoveMember } from "./members";
 import { PersonMenu } from "./person-menu";
+import { RemoteFailure, roomHost } from "./remote-room";
 import { ChatShortcuts } from "./shortcuts";
 
 export function ChatFailure({ error, retry }: { error: unknown; retry: () => void }) {
@@ -133,6 +134,12 @@ function Details({ url }: { url: string }) {
   const inShell = useAppShell();
   const room = useAsync(useCallback(() => client.room(url), [client, url]));
   const files = useAsync(useCallback(() => client.files(url), [client, url]));
+  const failure = (error: unknown, retry: () => void) =>
+    client.canOpen(url) ? (
+      <ChatFailure error={error} retry={retry} />
+    ) : (
+      <RemoteFailure url={url} error={error} retry={retry} />
+    );
   return (
     <div className="chat-details">
       {!inShell && (
@@ -143,9 +150,14 @@ function Details({ url }: { url: string }) {
           </IconButton>
         </div>
       )}
+      {room.data?.remote && (
+        <p className="chat-hint">
+          Kept at {roomHost(url)}. Whoever runs that pod can read and change everything in it.
+        </p>
+      )}
       <h3>Members</h3>
       {room.status === "error" ? (
-        <ChatFailure error={room.error} retry={room.retry} />
+        failure(room.error, room.retry)
       ) : (
         <ul>
           {room.data?.members.map((webId) => (
@@ -155,7 +167,8 @@ function Details({ url }: { url: string }) {
       )}
       <h3>Files</h3>
       {files.status === "error" ? (
-        <ChatFailure error={files.error} retry={files.retry} />
+        // The same pod not answering is said once, above.
+        room.status !== "error" && failure(files.error, files.retry)
       ) : files.status === "loading" && !files.data ? (
         <LoadingSkeleton preset="list" count={2} />
       ) : files.data?.length ? (
@@ -191,7 +204,12 @@ export function useAccountToasts(webId: string, storageUrl: string) {
   }, [webId, storageUrl]);
 }
 function Chrome({ children }: { children: ReactNode }) {
-  const { details, setDetails, currentRoom, session } = useChat();
+  const { client, details, setDetails, currentRoom, session } = useChat();
+  // A room in another pod shows nothing beside it until it is open.
+  const shown =
+    currentRoom && (client.canOpen(currentRoom) || client.grants.isOpen(currentRoom))
+      ? currentRoom
+      : undefined;
   const inShell = useAppShell();
   useAccountToasts(session.webId, session.storageUrl);
   return (
@@ -199,9 +217,9 @@ function Chrome({ children }: { children: ReactNode }) {
       app="chat"
       context={!inShell && <span className="chat-app-title">Chat</span>}
       sidebar={<ConversationsNav />}
-      details={currentRoom && details ? <Details url={currentRoom} /> : undefined}
+      details={shown && details ? <Details url={shown} /> : undefined}
       detailsTitle="Conversation details"
-      {...(currentRoom ? { detailsOpen: details } : {})}
+      {...(shown ? { detailsOpen: details } : {})}
       onDetailsOpenChange={setDetails}
       onDetailsClose={() => setDetails(false)}
     >
@@ -246,7 +264,10 @@ function OpenLatestRoom() {
   const preferences = useReadPreferences();
   const router = useRouter();
   const ready = rooms.status === "ready" && preferences.status === "ready";
-  const joined = rooms.data ?? [];
+  const all = rooms.data ?? [];
+  // Chat opens at a conversation it can show, not at a question about another pod.
+  const readable = all.filter((room) => !("error" in room));
+  const joined = readable.length ? readable : all;
   const mostRecent = [...(preferences.data ?? [])]
     .filter((marker) => joined.some((room) => room.url === marker.roomId))
     .sort((a, b) => (b.lastRead ?? -Infinity) - (a.lastRead ?? -Infinity))[0]?.roomId;

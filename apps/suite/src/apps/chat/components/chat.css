@@ -994,3 +994,30 @@ a.chat-file:hover {
   margin-inline: auto;
   object-fit: contain;
 }
+/* A conversation in another pod: asked about before it opens, and told apart after. */
+.chat-consent {
+  max-width: 44rem;
+  overflow-wrap: anywhere;
+}
+.chat-consent-actions,
+.chat-remote-failure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.chat-remote-failure {
+  padding: var(--space-3) var(--space-6);
+  border-block-end: 1px solid var(--border);
+}
+.chat-remote-failure p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.chat-details .chat-remote-failure {
+  padding-inline: 0;
+}
+.chat-closed-rooms .chat-hint {
+  margin: var(--space-2) 0;
+  padding-inline: var(--space-2);
+}
