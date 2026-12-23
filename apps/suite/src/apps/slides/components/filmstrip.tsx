@@ -67,6 +67,13 @@ function FilmstripItem({
     if (button.closest("ol")?.contains(document.activeElement))
       button.focus({ preventScroll: true });
   }, [selected]);
+  const moving = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once the slide has moved.
+  useEffect(() => {
+    // Moving the element on the page can cost it the focus, and with it the next keystroke.
+    if (moving.current) item.current?.focus();
+    moving.current = false;
+  }, [slide.position]);
   const last = deck.slides.length - 1;
   const onKeyDown = (event: KeyboardEvent) => {
     const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[event.key];
@@ -83,7 +90,10 @@ function FilmstripItem({
       event.preventDefault();
       if (to < 0 || to > last) return;
       if (!event.altKey) actions.select((deck.slides[to] as Slide).id);
-      else if (!readOnly) actions.move(slide.id, to);
+      else if (!readOnly) {
+        moving.current = true;
+        actions.move(slide.id, to);
+      }
       return;
     }
     if (readOnly) return;
@@ -137,7 +147,7 @@ function FilmstripItem({
           <ContextMenuTrigger asChild disabled={coarse}>
             {thumbnail}
           </ContextMenuTrigger>
-          <ContextMenuContent>
+          <ContextMenuContent className="[&_[role=menuitem]]:pl-8">
             <ContextMenuItem onSelect={() => actions.add(slide.id)}>New slide</ContextMenuItem>
             <ContextMenuItem onSelect={() => actions.duplicate(slide.id)}>
               Duplicate

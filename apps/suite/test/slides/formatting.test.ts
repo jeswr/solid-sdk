@@ -9,6 +9,7 @@ import {
   setTextStyle,
   type TextStyle,
   textStyle,
+  typeOverAll,
 } from "../../src/apps/slides/lib/text/formatting";
 import "../drive-ui-dom";
 
@@ -100,4 +101,23 @@ it("shows what the editor can't change as the slide does, sanitised, and never i
   // Pasted HTML can't make one.
   editor.commands.setContent('<div data-sld-verbatim="">x</div>');
   expect(editor.getJSON().content?.[0]?.type).toBe("paragraph");
+});
+it("keeps the style of the text when all of it is typed over", () => {
+  const cases: [string, string | undefined][] = [
+    ["**Old words** and more", "**N**"],
+    ["**Old words**\n\n- one\n- two", "**N**"],
+    // Plain text, a list and an empty slide need nothing special.
+    ["Old words", undefined],
+    ["- **one**", undefined],
+    ["", undefined],
+  ];
+  for (const [before, after] of cases) {
+    const markdown = open(before);
+    expect(typeOverAll(editor.state, "N")).toBeUndefined();
+    editor.commands.selectAll();
+    const change = typeOverAll(editor.state, "N");
+    if (change) editor.view.dispatch(change);
+    expect(change && markdown()).toBe(after);
+    editor.destroy();
+  }
 });

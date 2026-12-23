@@ -1017,7 +1017,7 @@
   gap: 1rem 1.25rem;
   min-height: 0;
 }
-.sld-presenter-grid h2 {
+.sld-presenter-grid > section > h2 {
   margin-bottom: 0.375rem;
   color: var(--foreground-muted);
   font-size: var(--text-sm);
@@ -1146,6 +1146,13 @@
   }
   .sld-wide[data-slot] {
     display: none;
+  }
+  /* The actions have a row of their own here, with Present at the end of it. */
+  .sld-actions {
+    flex: 1;
+  }
+  .sld-actions > :last-child {
+    margin-inline-start: auto;
   }
   .sld-library > header {
     margin-bottom: 1rem;

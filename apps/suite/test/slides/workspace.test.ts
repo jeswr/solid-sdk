@@ -171,7 +171,7 @@ async function open(search = `?deck=${encodeURIComponent(url)}`) {
     ) as HTMLButtonElement;
   const off = (label: string) => labelled(label).disabled;
   const button = (text: string) =>
-    [...view.host.querySelectorAll("button")].find(
+    [...view.host.querySelectorAll("button")].findLast(
       (entry) => entry.textContent === text,
     ) as HTMLButtonElement;
   const fields: Record<string, () => Element | null> = {
@@ -268,7 +268,9 @@ it("opens sharing for a saved deck and pauses the shortcut while it is open", as
   await click(button("Share"));
   await act(async () => {});
   // The menu's entry comes first in the page; the button is the one people see.
-  const share = view.host.querySelector("button.sld-wide") as HTMLButtonElement;
+  const share = [...view.host.querySelectorAll("button")].findLast(
+    (button) => button.textContent === "Share",
+  ) as HTMLButtonElement;
   await click(share);
   expect(fixtures.shared.at(-1)).toMatchObject({ url, deck: { name: "Deck" } });
   expect(await press(document.body, { key: "z", metaKey: true })).toBe(false);
@@ -286,7 +288,10 @@ it("shares a new presentation only once it has saved, and names it in the addres
   // An unnamed presentation takes the name of its first title.
   await type("title", "Open day");
   expect(field("name").value).toBe("Open day");
-  const share = () => view.host.querySelector("button.sld-wide") as HTMLButtonElement;
+  const share = () =>
+    [...view.host.querySelectorAll("button")].findLast(
+      (button) => button.textContent === "Share",
+    ) as HTMLButtonElement;
   await click(share());
   expect(fixtures.shared).toHaveLength(0);
   expect(fixtures.toast.info).toHaveBeenCalledWith(

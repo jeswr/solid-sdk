@@ -618,7 +618,7 @@ export function DeckEditor({
             </DropdownMenuContent>
           </DropdownMenu>
           {own && (
-            <Button variant="outline" size="sm" className="sld-wide" onClick={share}>
+            <Button variant="outline" size="sm" onClick={share}>
               <Share2 aria-hidden="true" size={16} />
               Share
             </Button>

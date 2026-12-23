@@ -5,6 +5,7 @@ import { type Editor, EditorContent, useEditor } from "@tiptap/react";
 import { type KeyboardEvent, useEffect, useRef } from "react";
 import { changedBlocks, SlideText } from "../lib/text/document";
 import { slideTextExtensions } from "../lib/text/extensions";
+import { typeOverAll } from "../lib/text/formatting";
 import { DECK_FIELD, historyShortcut } from "../state/history";
 
 export function SlideTitleField({
@@ -75,6 +76,11 @@ export function SlideTextField({
       handleDOMEvents: {
         // The editor would swallow undo and redo; the deck's own history answers them.
         keydown: (_, event) => historyShortcut(event) !== null,
+      },
+      handleTextInput: (view, _from, _to, typed) => {
+        const change = typeOverAll(view.state, typed);
+        if (change) view.dispatch(change);
+        return change !== undefined;
       },
       handleKeyDown: (_, event) => {
         if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {

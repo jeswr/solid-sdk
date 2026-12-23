@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** What the toolbar can do to the text being typed, and what applies at the cursor. */
+
+import { AllSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
 import { isSlideLink } from "./markdown";
 
@@ -29,6 +31,15 @@ export function setTextStyle(editor: Editor, style: TextStyle) {
   else if (style === "codeBlock") chain.setCodeBlock();
   else chain.setHeading({ level: Number(style.slice(1)) as 1 | 2 | 3 });
   chain.run();
+}
+/** Typing over everything keeps the bold or link the text started with, as typing over a word does. */
+export function typeOverAll(state: EditorState, typed: string): Transaction | undefined {
+  if (!(state.selection instanceof AllSelection)) return;
+  const { firstChild } = state.doc;
+  const marks = firstChild?.isTextblock ? firstChild.firstChild?.marks : undefined;
+  if (!marks?.length) return;
+  const { tr, schema } = state;
+  return tr.deleteSelection().replaceSelectionWith(schema.text(typed, marks), false);
 }
 /** The address someone meant: "example.org" and "sam@example.org" are links too. */
 export function linkAddress(typed: string): string | undefined {
