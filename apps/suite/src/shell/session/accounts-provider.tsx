@@ -24,6 +24,7 @@ import { clearNotesCachesFor, discardQueuedCapturesFor } from "@/apps/notes/lib/
 import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
 import { clearReminderTray, retireReminderSurfaces } from "@/apps/tasks/state/reminder-surfaces";
 import { ownerOf, revokeDrafts } from "@/feedback/draft";
+import { privateSettingsFetch } from "@/lib/private-settings";
 import { purgeAccountDrafts } from "@/lib/session/app-draft-cleanup";
 import { purgeNativePodCache } from "@/lib/session/native-pod-cache";
 import { clearAccountPreferences } from "../lib/account-storage";
@@ -278,6 +279,15 @@ export interface AccountsContextValue {
 }
 
 /** The first backend that keeps a native unlock preference, as Settings' control. */
+/** An account's own transport. Whatever its apps save, the pod's `settings/` folder stays private. */
+function fetchOf(
+  backend: SessionBackend,
+  account: SuiteAccount,
+  options?: FetchForOptions,
+): typeof fetch {
+  const send = options ? backend.fetchFor(account, options) : backend.fetchFor(account);
+  return account.kind === "demo" ? send : privateSettingsFetch(account, send, backend);
+}
 function nativeUnlockOf(backends: readonly SessionBackend[]): NativeUnlockControl | undefined {
   const backend = backends.find((each) => each.nativeUnlock && each.setNativeUnlock);
   return (
@@ -751,7 +761,7 @@ export function AccountsProvider({
       retiring.current.has(account.id)
     )
       throw new Error("Sign in to continue");
-    return backend.fetchFor(account)(input, init);
+    return fetchOf(backend, account)(input, init);
   };
   const activeBackend = active ? sessions.current.get(active.id) : undefined;
   const grantResource = activeBackend?.grantResource
@@ -775,7 +785,7 @@ export function AccountsProvider({
         fetchFor: (account, options) => {
           const backend = sessions.current.get(account.id);
           if (!backend || retiring.current.has(account.id)) throw new Error("Sign in to continue");
-          return backend.fetchFor(account, options);
+          return fetchOf(backend, account, options);
         },
         sessionVersion: sessionVersion.current,
         signIn,
