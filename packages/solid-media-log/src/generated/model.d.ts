@@ -17,7 +17,7 @@ export interface MediaLogData {
   "creator"?: string;
   "year"?: number;
   "title": string;
-  "workType": "http://schema.org/Movie" | "http://schema.org/TVSeries" | "http://schema.org/TVEpisode" | "http://schema.org/Book" | "http://schema.org/VideoGame" | "https://schema.org/Movie" | "https://schema.org/TVSeries" | "https://schema.org/TVEpisode" | "https://schema.org/Book" | "https://schema.org/VideoGame";
+  "workType": "http://schema.org/Book" | "http://schema.org/Movie" | "http://schema.org/TVEpisode" | "http://schema.org/TVSeries" | "http://schema.org/VideoGame" | "https://schema.org/Movie" | "https://schema.org/TVSeries" | "https://schema.org/TVEpisode" | "https://schema.org/Book" | "https://schema.org/VideoGame";
   "cover"?: string;
   "reviewText"?: string;
   "rating"?: 0.5 | 1 | 1.5 | 2 | 2.5 | 3 | 3.5 | 4 | 4.5 | 5;
@@ -84,7 +84,7 @@ export interface MediaLogWorkNodeWrapper extends EntityWrapper {
   "creator"?: string;
   "year"?: number;
   "title"?: string;
-  "workType"?: "http://schema.org/Movie" | "http://schema.org/TVSeries" | "http://schema.org/TVEpisode" | "http://schema.org/Book" | "http://schema.org/VideoGame" | "https://schema.org/Movie" | "https://schema.org/TVSeries" | "https://schema.org/TVEpisode" | "https://schema.org/Book" | "https://schema.org/VideoGame";
+  "workType"?: "http://schema.org/Book" | "http://schema.org/Movie" | "http://schema.org/TVEpisode" | "http://schema.org/TVSeries" | "http://schema.org/VideoGame" | "https://schema.org/Movie" | "https://schema.org/TVSeries" | "https://schema.org/TVEpisode" | "https://schema.org/Book" | "https://schema.org/VideoGame";
   "cover"?: string;
 }
 

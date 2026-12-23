@@ -12,7 +12,7 @@ export interface ClientConnectionData {
   "client": string;
   "expiresAt": Date;
   "lastUsed"?: Date;
-  "personalDataMode": "https://jeswr.org/ns/mcp#OwnerPolicy" | "https://jeswr.org/ns/mcp#Mandate" | "https://jeswr.org/ns/mcp#NoPersonalData";
+  "personalDataMode": "https://jeswr.org/ns/mcp#Mandate" | "https://jeswr.org/ns/mcp#NoPersonalData" | "https://jeswr.org/ns/mcp#OwnerPolicy";
   "redirectOrigin"?: string;
   "resource": string;
   "revokedAt"?: Date;
@@ -27,7 +27,7 @@ export interface ClientConnectionWrapper extends EntityWrapper {
   "client"?: string;
   "expiresAt"?: Date;
   "lastUsed"?: Date;
-  "personalDataMode"?: "https://jeswr.org/ns/mcp#OwnerPolicy" | "https://jeswr.org/ns/mcp#Mandate" | "https://jeswr.org/ns/mcp#NoPersonalData";
+  "personalDataMode"?: "https://jeswr.org/ns/mcp#Mandate" | "https://jeswr.org/ns/mcp#NoPersonalData" | "https://jeswr.org/ns/mcp#OwnerPolicy";
   "redirectOrigin"?: string;
   "resource"?: string;
   "revokedAt"?: Date;

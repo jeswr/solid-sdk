@@ -320,8 +320,7 @@ describe('sector classes the suite uses but the table refuses', () => {
     expect(musts(shape)).toBe(0);
   });
 
-  // What @jeswr/solid-money writes (packages/solid-money/codegen/money.shapes.ttl states each
-  // omission). Each shape compiles, and would drop the suite's own data.
+  // What @jeswr/solid-money writes (packages/solid-money/README.md states each omission). Each shape compiles, and would drop the suite's own data.
   it.each([
     [
       `${FINANCE}Transaction`,

@@ -126,9 +126,9 @@ const manifest = {
           "minCount": 1,
           "maxCount": 1,
           "in": [
-            "https://schema.org/EventScheduled",
             "https://schema.org/EventCancelled",
-            "https://schema.org/EventPostponed"
+            "https://schema.org/EventPostponed",
+            "https://schema.org/EventScheduled"
           ],
           "guards": {
             "iriScheme": "http-https",
@@ -345,9 +345,9 @@ const manifest = {
           "minCount": 1,
           "maxCount": 1,
           "in": [
-            "https://schema.org/RsvpResponseYes",
+            "https://schema.org/RsvpResponseMaybe",
             "https://schema.org/RsvpResponseNo",
-            "https://schema.org/RsvpResponseMaybe"
+            "https://schema.org/RsvpResponseYes"
           ],
           "guards": {
             "iriScheme": "http-https",

@@ -8,9 +8,10 @@ description: Use when reading or writing canonical Solid chat messages or archiv
 # Solid chat interop
 
 The canonical Message (`as:Note`) and stored Conversation (`as:Collection`) models are
-generated from `codegen/chat.ontology.ttl`, `codegen/chat.shapes.ttl` and
-`codegen/codegen.config.json`. Read the federation-codegen and model-runtime package
-skills before changing these inputs. Never edit `src/generated/`; regenerate through
+generated from a Concord release pinned in `codegen/concord.json` and from
+`codegen/codegen.config.json`. Change the model in Concord and pull the release. Read the
+federation-codegen and model-runtime package skills before changing the config. Never edit
+`src/generated/`, `codegen/concord/` or `codegen/shapes.ttl`; regenerate through
 `pnpm run codegen --update-lock` after reviewing input changes. `test/codegen.test.ts`
 regenerates all six artifacts byte for byte. Biome excludes `!!src/generated`.
 
@@ -22,8 +23,8 @@ The esbuild build bundles generated JS and model-runtime; public declarations mu
 remain self-contained, because mirrorPublish marks the runtime inlined.
 
 Keep the existing HTTPS ActivityStreams namespace exactly. The social sector uses
-different IRIs: the generation profile header records mappings and omissions without
-inventing aliases. Published `shapes/message.shacl.ttl` and its Node-only `/shape`
+different IRIs: the README records mappings and omissions without inventing aliases.
+Published `shapes/message.shacl.ttl` and its Node-only `/shape`
 reader retain the task-state qualified warning; only that unsupported property shape
 is omitted from generation. Keep the facade's co-typed `wf:Task` overlay and closed-wins
 state policy. The `pc:` legacy migration stays in `canonical-vocab.ts`.

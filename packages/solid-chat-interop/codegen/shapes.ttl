@@ -1,0 +1,109 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/chat 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/profiles/chat/shapes#CollectionShape> a sh:NodeShape;
+    sh:targetClass <https://www.w3.org/ns/activitystreams#Collection>;
+    sh:property [
+  sh:name "identifier";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://purl.org/dc/terms/identifier>
+], [
+  sh:name "title";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://www.w3.org/ns/activitystreams#name>
+].
+<https://jeswr.org/ns/profiles/chat/shapes#NoteShape> a sh:NodeShape;
+    sh:targetClass <https://www.w3.org/ns/activitystreams#Note>;
+    sh:property [
+  sh:name "identifier";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/identifier>
+], [
+  sh:name "replacedBy";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/isReplacedBy>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "taskTitle";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/title>
+], [
+  sh:name "role";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/type>;
+  sh:in ("system" "user" "assistant" "tool")
+], [
+  sh:name "deletedAt";
+  sh:maxCount 1;
+  sh:path schema:dateDeleted;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "assignee";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/2005/01/wf/flow#assignee>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "provAttributedTo";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasAttributedTo>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "provDerivedFrom";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "provGeneratedBy";
+  sh:maxCount 1;
+  sh:path <http://www.w3.org/ns/prov#wasGeneratedBy>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "author";
+  sh:maxCount 1;
+  sh:path <https://www.w3.org/ns/activitystreams#attributedTo>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "content";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://www.w3.org/ns/activitystreams#content>
+], [
+  sh:name "room";
+  sh:maxCount 1;
+  sh:path <https://www.w3.org/ns/activitystreams#context>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "inReplyTo";
+  sh:maxCount 1;
+  sh:path <https://www.w3.org/ns/activitystreams#inReplyTo>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "mediaType";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://www.w3.org/ns/activitystreams#mediaType>
+], [
+  sh:name "published";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://www.w3.org/ns/activitystreams#published>;
+  sh:datatype xsd:dateTime
+].
