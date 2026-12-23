@@ -46,8 +46,8 @@ it("writes Notes-compatible HTML bodies with Dublin Core metadata and plain-text
     [...dataset].find((q) => q.subject.value === `${url}#it` && q.predicate.value === predicate)
       ?.object.value;
   expect(value(`${NS.POD_DOCS}format`)).toBe("text/html");
-  expect(value(`${NS.POD_DOCS}body`)).toMatch(/^<p>Rowan and I .* plants &amp; I will .*<\/p>$/);
-  expect(value(`${NS.DCT}title`)).toBe("Garden agreement with Rowan");
+  expect(value(`${NS.POD_DOCS}body`)).toMatch(/^<p>Dana and I .* plants &amp; I will .*<\/p>$/);
+  expect(value(`${NS.DCT}title`)).toBe("Garden agreement with Dana");
   expect(value(`${NS.DCT}description`)).toContain("plants & I will");
   expect(value(`${NS.DCT}modified`)).toBe("2026-11-10T10:00:00.000Z");
 });

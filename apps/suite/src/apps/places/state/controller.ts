@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import {
   type PlaceData,
   PlacesPrivacyError,
@@ -69,15 +70,27 @@ export function placesController(
     }
     return { ...confirmed, places: [...byUrl.values()] };
   };
+  // Opening writes folders, and an import writes many records; each write is announced back to
+  // `refresh`. A reload started by those would run before Places is ready, fail, and replace the
+  // open's own result with an error. So while opening, a change is only noted.
+  let opening: number | undefined;
+  let changedWhileOpening = false;
   async function open() {
     const current = ++generation;
+    opening = current;
     publish({ status: "loading", error: null });
     try {
       // Type Index registration is best-effort: surface its warning, but open Places regardless.
       const opened = await repository.initialize();
       if (opened?.registrationWarning) warn(opened.registrationWarning);
-      if (demo) await repository.importTimeline(sampleWeek());
-      const data = await repository.load();
+      changedWhileOpening = false;
+      let data = await repository.load();
+      // The sample is relative to today, so it is only added once: to a demo without any places.
+      if (demo && !data.places.length) {
+        await repository.importTimeline(sampleWeek());
+        changedWhileOpening = false;
+        data = await repository.load();
+      }
       if (alive && current === generation) {
         confirmed = data;
         publish({ status: "ready", snapshot: visible() });
@@ -90,9 +103,21 @@ export function placesController(
           error:
             "We could not confirm private access to your places. Check your connection and storage permissions, then try again.",
         });
+    } finally {
+      if (opening === current) {
+        opening = undefined;
+        // Another operation that overtook the opening left it to this reload to show the places.
+        const overtaken = current !== generation && state.status === "loading";
+        if (alive && (overtaken || (changedWhileOpening && state.status === "ready")))
+          void refresh();
+      }
     }
   }
   async function refresh() {
+    if (opening !== undefined) {
+      changedWhileOpening = true;
+      return;
+    }
     if (state.saving) return;
     const current = ++generation;
     try {
@@ -143,6 +168,8 @@ export function placesController(
       .finally(() => {
         edits.delete(id);
         publish({ snapshot: visible(), saving: Math.max(0, state.saving - 1) });
+        // `refresh` waits for saves, so the last one shows the places an overtaken opening left.
+        if (alive && state.status === "loading" && opening === undefined) void refresh();
       });
   }
   const publishImport = (next: Partial<PlacesState["import"]>) =>

@@ -41,7 +41,7 @@ const passport: AskPassage = {
 const garden: AskPassage = {
   url: "https://pod.example/garden#it",
   title: "Garden",
-  text: "Rowan plants lavender in the garden.",
+  text: "Dana plants lavender in the garden.",
   app: "docs",
   href: "/docs/d/garden",
 };

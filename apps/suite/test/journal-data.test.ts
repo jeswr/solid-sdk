@@ -406,3 +406,12 @@ it.each([
   expect(cancel).toHaveBeenCalledOnce();
   expect(chunks).toBeGreaterThan(megabytes);
 });
+
+it("never dates a sample entry in the future, whatever the time of day", () => {
+  for (const time of ["00:05", "09:00", "18:29", "18:31", "23:59"]) {
+    const now = new Date(`2026-12-23T${time}:00`);
+    const [today] = sampleEntries(now);
+    expect(today?.created.getTime()).toBeLessThanOrEqual(now.getTime());
+    expect(today?.created.toDateString()).toBe(now.toDateString());
+  }
+});

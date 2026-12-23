@@ -32,8 +32,8 @@ import { humanise } from "../../lib/model/recurrence";
 import type { Reminder } from "../../lib/model/reminders";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { labelColour } from "../../lib/views/label-colours";
-import { memberName } from "../../lib/views/member-name";
 import { type PriorityLevel, priorityValue, type TaskView } from "../../lib/views/types";
+import { useMemberNames } from "../../lib/views/use-member-names";
 import { announceAssignment, canAnnounce } from "../../state/assignment-announce";
 import { offerNotificationPermission } from "../../state/reminders";
 import { useTasks } from "../../state/tasks-context";
@@ -288,7 +288,7 @@ function LabelsField({
   );
 }
 function useMemberProfile(webId: string) {
-  return { displayName: memberName(webId), loading: false };
+  return { displayName: useMemberNames([webId])(webId), loading: false };
 }
 
 function AssigneeField({
@@ -305,6 +305,7 @@ function AssigneeField({
   const [error, setError] = useState("");
   // The assignee a notice could not reach: they still see the task in the project.
   const [undelivered, setUndelivered] = useState<string>();
+  const nameOf = useMemberNames([view.assignee]);
   const members = project.tracker.groupMembers;
   if (!members.some((member) => member !== tasks.webId)) return null;
   return (
@@ -354,7 +355,7 @@ function AssigneeField({
           view.assignee !== tasks.webId &&
           (!canAnnounce(tasks.groupSession) || undelivered === view.assignee) && (
             <p className="su-muted">
-              {memberName(view.assignee)} will see this when they open the project
+              {nameOf(view.assignee)} will see this when they open the project
             </p>
           )}
         {error && <p role="alert">{error}</p>}

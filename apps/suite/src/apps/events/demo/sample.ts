@@ -31,8 +31,8 @@ async function seed(session: PodSession, now: Date) {
   const titles = [
     "A little supper club",
     "Sunday by the river",
-    "Winter lantern workshop",
-    "The autumn picnic",
+    "Lantern-making evening",
+    "Harvest picnic",
     "Board games & good company",
   ];
   for (const [index, name] of titles.entries()) {
@@ -51,11 +51,11 @@ async function seed(session: PodSession, now: Date) {
           [
             "The Glasshouse kitchen",
             "Willowbank meadow",
-            "The Paper Moon studio",
-            "Fernwood gardens",
+            "Little Lantern garden",
+            "Little Lantern garden",
             "The cosy corner",
           ][index] ?? "The kitchen",
-        address: "12 Lantern Lane · Sample town",
+        address: "12 Lantern Lane · Merewick",
         organizer: session.webId,
         eventStatus: index === 4 ? EVENT_STATUS.cancelled : EVENT_STATUS.scheduled,
         capacity: 12 + index * 4,

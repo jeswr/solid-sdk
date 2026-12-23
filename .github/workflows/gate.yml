@@ -323,7 +323,8 @@ jobs:
             # A cold production build alone can consume the config's five-minute
             # webServer startup budget. Build once, with the config's fixture env.
             export SUITE_E2E=1 NEXT_PUBLIC_DEV_FIXTURES=1 NEXT_PUBLIC_SUITE_MCP_URL=https://mcp.example/mcp
-            pnpm exec next build --webpack
+            # Next type checks the suite here, which needs more than Node's default 4 GB.
+            NODE_OPTIONS=--max-old-space-size=6144 pnpm exec next build --webpack
             node_modules/.bin/next start --hostname 127.0.0.1 -p 3210 &
             server=$!
             trap 'kill "$server" 2>/dev/null || true' EXIT

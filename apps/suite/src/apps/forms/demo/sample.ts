@@ -9,7 +9,7 @@ export function sampleForms(root: string): DemoSnapshot {
     ...newForm(new URL("forms/book-club.ttl#form", root).href),
     label: "Lantern Lane book club",
     description:
-      "A cosy evening of stories. Tell us if you can join our fictional November gathering.",
+      "A cosy evening of stories. Tell us if you can join our next (fictional) gathering.",
     groups: [{ iri: new URL("forms/book-club.ttl#rsvp", root).href, label: "Your RSVP", order: 0 }],
     fields: [
       { ...newQuestion("name"), label: "Your name", minCount: 1, minLength: 2, maxLength: 80 },

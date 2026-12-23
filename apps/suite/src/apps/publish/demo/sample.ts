@@ -21,11 +21,11 @@ export async function ensureSample(
 }
 async function seed(repository: PublishRepository) {
   if ((await repository.listSites()).items.length) return;
-  const at = new Date("2026-11-08T10:00:00Z");
+  const at = new Date(Date.now() - 30 * 86_400_000);
   const data: SiteData = {
     name: "The little field journal",
-    description: "Small discoveries from a fictional riverside town.",
-    author: "Rowan Fern",
+    description: "Small discoveries from Merewick, a fictional harbour town.",
+    author: "Alice Wilder",
     theme: "journal",
     inLanguage: "en-GB",
     created: at,
@@ -53,15 +53,15 @@ async function seed(repository: PublishRepository) {
       "winter-window-box",
       "A winter window box",
       "A few ideas for keeping a little green through winter.",
-      "## Plans for November\n\nA pot of rosemary, a few hardy flowers and a little patience.\n\nThis is a draft. There is still time to change the plan.",
+      "## What I would like to plant\n\nA pot of rosemary, a few hardy flowers and a little patience.\n\nThis is a draft. There is still time to change the plan.",
       "post",
       "draft",
     ],
     [
       "about",
       "About this journal",
-      "A fictional corner of the web, written by Rowan Fern.",
-      "Hello, I'm **Rowan** — a fictional writer, bread maker and riverside wanderer.\n\nThis sample journal shows how a few words can become a small website. Everything here is made up.\n\nThanks for visiting.",
+      "A fictional corner of the web, written by Alice Wilder.",
+      "Hello, I'm **Alice**. I make maps for a living, help at a community garden, and bake bread that is slowly getting better.\n\nThis sample journal shows how a few words can become a small website. Everything here is made up.\n\nThanks for visiting.",
       "page",
       "published",
     ],

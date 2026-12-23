@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { seedDemoSession } from "./demo-session";
 
+test.beforeEach(({ page }) => seedDemoSession(page));
 test("Forms demo: design, reorder by keyboard, preview, fill, responses, CSV and sharing", async ({
   page,
 }) => {

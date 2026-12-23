@@ -36,7 +36,7 @@ it("connects to the real demo transport, registers the type and seeds exactly tw
   expect(broken).toEqual([]);
   expect(decks.map((entry) => entry.deck.name).sort()).toEqual([
     "A greener neighbourhood",
-    "Paper Moon Studio",
+    "Harbour Map",
   ]);
   const firstDeck = decks[0];
   if (!firstDeck) throw new Error("Expected sample presentation");
@@ -58,7 +58,7 @@ it("repairs a sample an interrupted seed left empty or broken", async () => {
   await seedSlides(session, repo);
   expect((await repo.list()).decks.map((entry) => entry.deck.name).sort()).toEqual([
     "A greener neighbourhood",
-    "Paper Moon Studio",
+    "Harbour Map",
   ]);
   // A broken sample beside a valid deck is repaired too, on the next session.
   const next = { ...session, fetch: session.fetch.bind(null) } as PodSession;
