@@ -696,8 +696,6 @@ export async function createRoom(
   // `resume` finishes a room in the caller's own storage whose creation was interrupted after
   // the container was claimed: existing container, ACL or index are kept, never overwritten.
   const tolerated = (response: Response) =>
-    resume && response.status === 412 ? response : checked(response);
-  const toleratedContainer = (response: Response) =>
     resume && containerExists(response) ? response : checked(response);
   const claim = async (container: string) => {
     const answer = await scoped(fetch, base)(container, {
@@ -717,7 +715,7 @@ export async function createRoom(
       (await scoped(fetch, base)(container, { method: "HEAD" })).ok
     )
       throw new ChatIoError(412, answer.headers.get("etag"));
-    const response = toleratedContainer(answer);
+    const response = tolerated(answer);
     let aclRef = response.ok ? aclLink(response.headers.get("link")) : undefined;
     if (!aclRef) {
       const discovery = checked(await scoped(fetch, base)(container, { method: "HEAD" }));

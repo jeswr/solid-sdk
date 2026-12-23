@@ -1,11 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ACCOUNTS_KEY,
   accountsReducer,
   applyAccountDisplay,
   emptyAccounts,
+  markSignOut,
   parseAccounts,
+  pendingSignOuts,
   serializeAccounts,
 } from "../src/shell/lib/accounts-store";
 import type { SuiteAccount } from "../src/shell/session/types";
@@ -119,5 +121,33 @@ describe("account display changes (sst-6d96)", () => {
     expect(applyAccountDisplay(state, "missing", { name: "X" })).toBe(state);
     expect(applyAccountDisplay(state, "a", { photoUrl: "javascript:alert(1)" })).toBe(state);
     expect(state.accounts[0]?.photoUrl).toBe(first.photoUrl);
+  });
+});
+describe("sign-outs in progress", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("remembers each one until it ends, without credentials", () => {
+    const items = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => void items.set(key, value),
+      removeItem: (key: string) => void items.delete(key),
+    });
+    markSignOut({ ...first, refreshToken: "SECRET" } as SuiteAccount, true);
+    markSignOut(first, true);
+    markSignOut(second, true);
+    expect(pendingSignOuts()).toEqual([first, second]);
+    expect([...items.values()].join()).not.toContain("SECRET");
+    markSignOut(first, false);
+    expect(pendingSignOuts()).toEqual([second]);
+    markSignOut(second, false);
+    expect(items.size).toBe(0);
+  });
+  it("carries on when browser storage is blocked", () => {
+    const blocked = () => {
+      throw new DOMException("Blocked", "SecurityError");
+    };
+    vi.stubGlobal("localStorage", { getItem: blocked, setItem: blocked, removeItem: blocked });
+    expect(() => markSignOut(first, true)).not.toThrow();
+    expect(pendingSignOuts()).toEqual([]);
   });
 });

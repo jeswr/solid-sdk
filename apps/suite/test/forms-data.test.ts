@@ -560,6 +560,7 @@ describe.each([
     const other = { ...form, shape: "https://author.example/forms/other.ttl#form" };
     const second = await store.submit(other, values);
     await storage.create(responses.url, "This is not RDF", { contentType: "text/turtle" });
+    await storage.create(responses.url, null, { kind: "container", name: "attachments" });
     expect(await store.listResponses(form)).toEqual([first]);
     expect(await store.listResponses(other)).toEqual([second]);
   });

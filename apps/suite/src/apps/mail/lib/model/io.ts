@@ -139,8 +139,13 @@ export class MailStore {
     const older = await this.present(url);
     if (!older) return loaded;
     for (const folder of older.mailbox.folders) {
-      const current = loaded.mailbox.findFolder(folder.value);
-      if (current) for (const message of folder.messageIris) current.addMessage(message);
+      // The next save deletes the older document, so nothing in it may be left out here.
+      let current = loaded.mailbox.findFolder(folder.value);
+      if (!current) {
+        current = loaded.mailbox.createFolder(folder.value);
+        current.title = folder.title;
+      }
+      for (const message of folder.messageIris) current.addMessage(message);
     }
     if (older.etag) loaded.older = { url: older.url, etag: older.etag };
     return loaded;
