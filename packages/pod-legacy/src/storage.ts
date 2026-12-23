@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { readWac, scopePolicy } from "@jeswr/pod-access";
 import { readGrants } from "@jeswr/pod-access/roles";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
@@ -155,8 +156,7 @@ export function createLegacyStore(options: {
   };
   /** The plan resource and the settings folder itself (not only its members) must be private. */
   const verify = async () => {
-    await privacy(settings);
-    await privacy();
+    await Promise.all([privacy(settings), privacy()]);
   };
   const load = async (): Promise<LegacySnapshot | null> => {
     let read: Awaited<ReturnType<StorageClient["read"]>>;

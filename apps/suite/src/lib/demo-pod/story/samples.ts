@@ -47,7 +47,8 @@ export async function seedSamples(session: DemoPodSession, now: Date): Promise<v
   await moneySample(session, now);
   await photosSample(session);
 
-  const places = await openPlaces(session);
+  // The app repeats a missed Type Index entry whenever it opens, so there is nobody to warn here.
+  const places = await openPlaces(session, () => undefined);
   await places.initialize();
   await places.importTimeline(sampleWeek(now.getTime()));
 

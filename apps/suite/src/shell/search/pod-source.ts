@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { createRdfEngine, type LocalIndex } from "@jeswr/rdf-engine";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
@@ -47,57 +48,67 @@ function idle(signal: AbortSignal): Promise<void> {
   });
 }
 
-/** Complete listings supply binary names; only small RDF bodies are read. No guessed backend. */
+interface QueueItem {
+  url: string;
+  kind: Entry["kind"];
+  depth: number;
+  contentType: string | null;
+}
+
+/**
+ * Complete listings supply binary names; only small RDF bodies are read. No guessed backend.
+ * A background pass reads one resource at a time, whenever the browser is idle. With
+ * `foreground` (someone is waiting for the index) it reads that many at once without pauses.
+ */
 export async function warmSearchIndex(
   storage: StorageClient,
   index: LocalIndex,
   fetch: typeof globalThis.fetch,
   signal: AbortSignal,
+  { foreground }: { foreground?: number } = {},
 ): Promise<void> {
   const feeder = createSearchFeeder(index);
-  const queue = [
-    { url: storage.root, kind: "container", depth: 0, contentType: null as string | null },
+  const queue: QueueItem[] = [
+    { url: storage.root, kind: "container", depth: 0, contentType: null },
   ];
   const seen = new Set([storage.root]);
   let requests = 0;
-  for (let position = 0; position < queue.length && requests < MAX_REQUESTS; position++) {
-    await idle(signal);
-    const item = queue[position];
-    if (!item) break;
-    try {
-      if (item.kind !== "container") {
-        if (!item.contentType) {
-          requests++;
-          const metadata = await storage.head(item.url, { signal });
-          signal.throwIfAborted();
-          if (!rdfType.test(metadata.contentType ?? "") || requests >= MAX_REQUESTS) continue;
-        }
+  /** Read one item; the result puts it in the index, in queue order. */
+  const read = async (item: QueueItem): Promise<(() => Promise<void>) | undefined> => {
+    if (item.kind !== "container") {
+      if (!item.contentType) {
+        if (requests >= MAX_REQUESTS) return undefined;
         requests++;
-        const { dataset } = await fetchRdf(item.url, { fetch, signal, maxBytes: MAX_BYTES });
+        const metadata = await storage.head(item.url, { signal });
         signal.throwIfAborted();
-        await feeder.resource(item.url, dataset);
-        continue;
+        if (!rdfType.test(metadata.contentType ?? "")) return undefined;
       }
-      const entries: Entry[] = [];
-      let cursor: PageCursor | undefined;
-      const cursors = new Set<string>();
-      do {
-        if (requests >= MAX_REQUESTS) throw new Error("Search warm request budget reached");
-        requests++;
-        const page = await storage.list(item.url, {
-          signal,
-          maxBytes: MAX_BYTES,
-          ...(cursor ? { cursor } : {}),
-        });
-        signal.throwIfAborted();
-        entries.push(...page.items);
-        if (entries.length > MAX_ENTRIES) throw new Error("Search warm listing budget reached");
-        cursor = page.next ?? undefined;
-        if (cursor && cursors.has(cursor.url)) throw new Error("Repeated search warm cursor");
-        if (cursor) cursors.add(cursor.url);
-      } while (cursor);
-      // A failed or budget-truncated listing never replaces a complete graph.
-      const scoped = entries.filter((entry) => storage.isWithinStorage(entry.url));
+      if (requests >= MAX_REQUESTS) return undefined;
+      requests++;
+      const { dataset } = await fetchRdf(item.url, { fetch, signal, maxBytes: MAX_BYTES });
+      return () => feeder.resource(item.url, dataset);
+    }
+    const entries: Entry[] = [];
+    let cursor: PageCursor | undefined;
+    const cursors = new Set<string>();
+    do {
+      if (requests >= MAX_REQUESTS) throw new Error("Search warm request budget reached");
+      requests++;
+      const page = await storage.list(item.url, {
+        signal,
+        maxBytes: MAX_BYTES,
+        ...(cursor ? { cursor } : {}),
+      });
+      signal.throwIfAborted();
+      entries.push(...page.items);
+      if (entries.length > MAX_ENTRIES) throw new Error("Search warm listing budget reached");
+      cursor = page.next ?? undefined;
+      if (cursor && cursors.has(cursor.url)) throw new Error("Repeated search warm cursor");
+      if (cursor) cursors.add(cursor.url);
+    } while (cursor);
+    // A failed or budget-truncated listing never replaces a complete graph.
+    const scoped = entries.filter((entry) => storage.isWithinStorage(entry.url));
+    return async () => {
       await feeder.container(
         item.url,
         scoped.map((entry) =>
@@ -106,7 +117,7 @@ export async function warmSearchIndex(
             : entry,
         ),
       );
-      if (item.depth >= MAX_DEPTH) continue;
+      if (item.depth >= MAX_DEPTH) return;
       for (const entry of scoped) {
         if (queue.length >= MAX_REQUESTS) break;
         if (seen.has(entry.url)) continue;
@@ -124,9 +135,22 @@ export async function warmSearchIndex(
           contentType: entry.contentType,
         });
       }
-    } catch {
+    };
+  };
+  for (let position = 0; position < queue.length && requests < MAX_REQUESTS; ) {
+    if (!foreground) await idle(signal);
+    signal.throwIfAborted();
+    const group = queue.slice(position, position + (foreground ?? 1));
+    position += group.length;
+    for (const result of await Promise.allSettled(group.map(read))) {
       signal.throwIfAborted();
       // An unreadable/oversized subtree does not hide other saved copies.
+      if (result.status === "rejected") continue;
+      try {
+        await result.value?.();
+      } catch {
+        signal.throwIfAborted();
+      }
     }
   }
 }
