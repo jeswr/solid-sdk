@@ -119,5 +119,10 @@ describe("naming and measuring bookings", () => {
       name: "Trip to Lisbon",
       destination: "Lisbon",
     });
+    const hotel = { ...stay, address: "12 Example Square, Lisbon, Portugal" };
+    expect(groupIntoTrips([hotel], [])[0]?.name).toBe("Trip to Lisbon");
+    expect(groupIntoTrips([{ ...stay, address: "The old mill" }], [])[0]?.name).toBe(
+      "Trip to The old mill",
+    );
   });
 });

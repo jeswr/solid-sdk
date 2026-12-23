@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 import { isAllDay } from "./model.js";
-import { airport } from "./places.js";
+import { airport, placeIn } from "./places.js";
 import type { Reservation, ReservationInput, Trip } from "./types.js";
 
 const DAY = 86_400_000;
@@ -260,7 +260,10 @@ export function groupIntoTrips(
     const first = members[0] as Reservation;
     const end = Math.max(...members.map(lastDay));
     // The code stays the thing compared above; people read the city.
-    const where = airport(first.toCode)?.city ?? destination(first);
+    const where =
+      airport(first.toCode)?.city ??
+      (first.toCode || first.to || first.location ? undefined : placeIn(first.address)?.name) ??
+      destination(first);
     return {
       id: `suggestion:${encodeURIComponent(first.id)}`,
       name: `Trip to ${where}`,

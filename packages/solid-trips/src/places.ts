@@ -254,20 +254,29 @@ export function airports(): Airport[] {
   return [...byCode.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 /**
- * The time zone of a place named in free text ("12 Example Square, Lisbon"). The last name that
+ * A known place named in free text, and its zone ("12 Example Square, Lisbon"). The last name that
  * matches wins, because an address goes from the street to the country, and a longer name wins over
  * a shorter one inside it.
  */
-export function zoneOfPlace(text: string | undefined): string | undefined {
+export function placeIn(text: string | undefined): { name: string; zone: string } | undefined {
   if (!text) return undefined;
   tables();
-  const words = plain(text.slice(0, 500)).split(" ");
+  const words =
+    text
+      .slice(0, 500)
+      .normalize("NFC")
+      .match(/[\p{L}\p{N}]+/gu) ?? [];
   for (let end = words.length; end > 0; end--)
     for (let start = Math.max(0, end - 4); start < end; start++) {
-      const zone = byPlace.get(words.slice(start, end).join(" "));
-      if (zone) return zone;
+      const name = words.slice(start, end).join(" ");
+      const zone = byPlace.get(plain(name));
+      if (zone) return { name, zone };
     }
   return undefined;
+}
+/** The time zone of a place named in free text. */
+export function zoneOfPlace(text: string | undefined): string | undefined {
+  return placeIn(text)?.zone;
 }
 const WALL = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2}))?/;
 const formats = new Map<string, Intl.DateTimeFormat>();
