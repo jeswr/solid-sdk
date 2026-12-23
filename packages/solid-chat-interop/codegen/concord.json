@@ -1,0 +1,57 @@
+{
+  "fields": {
+    "https://www.w3.org/ns/activitystreams#Note": {
+      "https://www.w3.org/ns/activitystreams#content": "content",
+      "https://www.w3.org/ns/activitystreams#mediaType": "mediaType",
+      "https://www.w3.org/ns/activitystreams#published": "published",
+      "https://www.w3.org/ns/activitystreams#attributedTo": {
+        "name": "author",
+        "links": "http"
+      },
+      "https://www.w3.org/ns/activitystreams#context": {
+        "name": "room",
+        "links": "http"
+      },
+      "https://www.w3.org/ns/activitystreams#inReplyTo": {
+        "name": "inReplyTo",
+        "links": "http"
+      },
+      "http://purl.org/dc/terms/isReplacedBy": {
+        "name": "replacedBy",
+        "links": "http"
+      },
+      "http://schema.org/dateDeleted": "deletedAt",
+      "http://www.w3.org/ns/prov#wasAttributedTo": {
+        "name": "provAttributedTo",
+        "links": "http"
+      },
+      "http://www.w3.org/ns/prov#wasGeneratedBy": {
+        "name": "provGeneratedBy",
+        "links": "http"
+      },
+      "http://www.w3.org/ns/prov#wasDerivedFrom": {
+        "name": "provDerivedFrom",
+        "links": "http"
+      },
+      "http://purl.org/dc/terms/title": "taskTitle",
+      "http://www.w3.org/2005/01/wf/flow#assignee": {
+        "name": "assignee",
+        "links": "http"
+      },
+      "http://purl.org/dc/terms/identifier": "identifier",
+      "http://purl.org/dc/terms/type": "role"
+    },
+    "https://www.w3.org/ns/activitystreams#Collection": {
+      "https://www.w3.org/ns/activitystreams#name": "title",
+      "http://purl.org/dc/terms/identifier": "identifier"
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/profiles/chat",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "e5c0adb2a0bec4d9534eb08a4cc8276d97de9fc7b28ecad072e9cb0d15dff0e9",
+      "ontology.shacl.ttl": "2b9666b139ab22fcb95c0d0f8d60d40a87ef20f24ceecdeaed68b620cf32fc20"
+    }
+  }
+}
