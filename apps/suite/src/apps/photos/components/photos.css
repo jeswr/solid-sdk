@@ -784,8 +784,12 @@
   display: grid;
   gap: var(--space-1);
 }
+/* The headings that stay in place while the picker scrolls match the dialog's own surface. */
 .pho-picker {
-  --pho-surface: var(--popover);
+  --pho-surface: var(--surface);
+}
+.dark .pho-picker {
+  --pho-surface: var(--surface-3);
 }
 .pho-shared-private {
   max-width: 560px;
