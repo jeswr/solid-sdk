@@ -70,9 +70,11 @@ async function draw(
   source: CanvasImageSource,
   width: number,
   height: number,
+  { enlarge = false } = {},
 ): Promise<Blob | undefined> {
   if (!width || !height) return undefined;
-  const scale = Math.min(1, WIDTH / Math.min(width, height));
+  const fit = WIDTH / Math.min(width, height);
+  const scale = enlarge ? fit : Math.min(1, fit);
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(width * scale));
   canvas.height = Math.max(1, Math.round(height * scale));
@@ -90,6 +92,22 @@ async function shrink(blob: Blob): Promise<Blob | undefined> {
     return await draw(bitmap, bitmap.width, bitmap.height);
   } finally {
     bitmap.close();
+  }
+}
+
+/**
+ * An SVG as plain pixels, so that what a listing shows is never a document that could be opened
+ * on this site. An image element runs no scripts and loads nothing that the drawing links to.
+ */
+async function drawSvg(blob: Blob): Promise<Blob | undefined> {
+  const url = URL.createObjectURL(new Blob([blob], { type: "image/svg+xml" }));
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return await draw(image, image.naturalWidth, image.naturalHeight, { enlarge: true });
+  } finally {
+    URL.revokeObjectURL(url);
   }
 }
 
@@ -161,8 +179,7 @@ export async function makeThumbnail(
     return lines ? { kind: "text", text: lines } : undefined;
   }
   let picture: Blob | undefined;
-  // An image element never runs an SVG's scripts or loads what it links to.
-  if (kind === "svg") picture = new Blob([blob], { type: "image/svg+xml" });
+  if (kind === "svg") picture = await drawSvg(blob);
   else if (kind === "image") picture = await shrink(blob);
   else if (kind === "video") picture = await frame(blob, signal);
   else picture = await cover(blob);

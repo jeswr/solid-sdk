@@ -49,6 +49,7 @@ import { AppHeading } from "@/shell/app-frame";
 import type { DriveClient, DriveItem } from "../lib/client/client";
 import { resolveContentType } from "../lib/files/resolve-content-type";
 import { decodePreviewText } from "../lib/files/text";
+import { indentJson } from "../lib/preview/json";
 import type { ZipEntry } from "../lib/preview/zip";
 import { formatSize, type PreviewKind, parseCsvPreview, previewKind } from "../lib/view/view";
 import { useDrive } from "../state/drive-context";
@@ -439,7 +440,7 @@ export function PreviewBody({
     return (
       <div className="drv-preview-scroll">
         <pre className="drv-preview-text drv-code">
-          {loaded.contentType?.includes("json") ? tidyJson(loaded.text) : loaded.text}
+          {loaded.contentType?.includes("json") ? indentJson(loaded.text) : loaded.text}
         </pre>
         {note}
       </div>
@@ -474,15 +475,6 @@ export function PreviewBody({
 }
 
 const isNumber = (cell: string) => /^[-+£$€]?\d[\d,. ]*%?$/.test(cell.trim());
-
-/** Stored JSON is often one long line. Text that is not whole JSON is shown as it is. */
-function tidyJson(text: string): string {
-  try {
-    return JSON.stringify(JSON.parse(text), null, 2);
-  } catch {
-    return text;
-  }
-}
 
 function AudioCard({ item, src }: { item: DriveItem; src: string }) {
   return (

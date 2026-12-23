@@ -16,9 +16,12 @@ export type ThumbnailView =
 const CONCURRENCY = 4;
 const KEPT = 240;
 interface Entry {
+  /** The picture; undefined when the file has none or its reading failed (see `failed`). */
   readonly result: Promise<ThumbnailView | undefined>;
   view?: ThumbnailView | undefined;
   settled: boolean;
+  /** The file could not be read just now, which says nothing about its picture. */
+  failed: boolean;
   users: number;
   readonly controller: AbortController;
 }
@@ -43,15 +46,38 @@ async function turn<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> 
 const keyOf = (item: DriveItem) =>
   JSON.stringify([item.url, item.etag ?? null, item.size, item.modified?.getTime()]);
 
+const free = (view: ThumbnailView | undefined) => {
+  if (view?.kind === "image") URL.revokeObjectURL(view.url);
+};
+
 /** Forget pictures nobody is looking at, oldest first, and free their memory. */
-function trim(cache: Map<string, Entry>) {
+function trim(cache: Map<string, Entry>, latest: Entry) {
   for (const [key, entry] of cache) {
     if (cache.size <= KEPT) return;
-    if (entry.users > 0) continue;
+    if (entry.users > 0 || entry === latest) continue;
     cache.delete(key);
     entry.controller.abort();
-    if (entry.view?.kind === "image") URL.revokeObjectURL(entry.view.url);
+    free(entry.view);
   }
+}
+
+/** Drop every picture drawn for a client, for example when its account signs out. */
+export function forgetThumbnails(client: DriveClient): void {
+  const cache = caches.get(client);
+  caches.delete(client);
+  for (const entry of cache?.values() ?? []) {
+    entry.controller.abort();
+    free(entry.view);
+  }
+}
+
+/** Nobody is looking any more. A picture still on its way is dropped, and asked for again later. */
+function release(client: DriveClient, item: DriveItem, entry: Entry): void {
+  entry.users -= 1;
+  if (entry.users > 0 || entry.settled) return;
+  entry.controller.abort();
+  const cache = caches.get(client);
+  if (cache?.get(keyOf(item)) === entry) cache.delete(keyOf(item));
 }
 
 function load(client: DriveClient, item: DriveItem, limit: number): Entry {
@@ -68,21 +94,25 @@ function load(client: DriveClient, item: DriveItem, limit: number): Entry {
   const controller = new AbortController();
   const { signal } = controller;
   const result = turn(signal, async (): Promise<ThumbnailView | undefined> => {
-    const blob = await client.readLimited(item.url, limit, { signal });
+    const blob = await client.readLimited(item.url, limit, { signal }).catch((error: unknown) => {
+      entry.failed = true;
+      throw error;
+    });
     const kind = thumbnailKind(item);
     const made = blob && kind ? await makeThumbnail(kind, blob, signal) : undefined;
     signal.throwIfAborted();
     return made?.kind === "image" ? { kind: "image", url: URL.createObjectURL(made.blob) } : made;
   }).catch(() => undefined);
-  const entry: Entry = { result, settled: false, users: 0, controller };
+  const entry: Entry = { result, settled: false, failed: false, users: 0, controller };
   void result.then((view) => {
+    // Given up on while the picture was being handed over: nobody will show or free it.
+    if (signal.aborted) return free(view);
     entry.view = view;
     entry.settled = true;
-    // Scrolled past before its turn: ask again if it comes back.
-    if (signal.aborted && cache.get(key) === entry) cache.delete(key);
+    if (entry.failed && cache.get(key) === entry) cache.delete(key);
   });
   cache.set(key, entry);
-  trim(cache);
+  trim(cache, entry);
   return entry;
 }
 
@@ -107,7 +137,11 @@ export function useThumbnail(
 ): ThumbnailView | undefined {
   const limit = enabled ? thumbnailLimit(item, place) : undefined;
   const key = keyOf(item);
-  const [shown, setShown] = useState<{ key: string; view: ThumbnailView | undefined }>();
+  const [shown, setShown] = useState<{
+    client: DriveClient;
+    key: string;
+    view: ThumbnailView | undefined;
+  }>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: key holds everything that changes an item's bytes
   useEffect(() => {
     const target = element.current;
@@ -120,27 +154,33 @@ export function useThumbnail(
       (entries) => {
         const visible = entries.at(-1)?.isIntersecting === true;
         if (visible && !entry) {
-          entry = load(client, item, limit);
-          entry.users += 1;
-          void entry.result.then((view) => live && setShown({ key, view }));
+          const asked = load(client, item, limit);
+          entry = asked;
+          asked.users += 1;
+          void asked.result.then((view) => {
+            if (!live || entry !== asked) return;
+            // A failed read is tried again the next time this comes on screen.
+            if (asked.failed) letGo();
+            else setShown({ client, key, view });
+          });
         } else if (!visible && entry && !entry.settled) {
-          release();
+          letGo();
         }
       },
       { rootMargin: "200px" },
     );
-    const release = () => {
-      if (!entry) return;
-      entry.users -= 1;
-      if (entry.users === 0 && !entry.settled) entry.controller.abort();
+    const letGo = () => {
+      if (entry) release(client, item, entry);
       entry = undefined;
     };
     observer.observe(target);
     return () => {
       live = false;
       observer.disconnect();
-      release();
+      letGo();
     };
   }, [client, key, limit, element]);
-  return limit !== undefined && shown?.key === key ? shown.view : undefined;
+  return limit !== undefined && shown?.key === key && shown.client === client
+    ? shown.view
+    : undefined;
 }

@@ -44,6 +44,7 @@ import { DRIVE_ROOT_CLASS } from "../lib/constants";
 import { useAccessConfirmation } from "./access-confirmation";
 import { useDriveReplay } from "./outbox";
 import { type DrivePreferences, useDrivePreferences } from "./prefs";
+import { forgetThumbnails } from "./thumbnails";
 import { type UploadQueue, useUploadQueue } from "./uploads";
 import {
   type KeptVersion,
@@ -248,6 +249,8 @@ export function DriveProvider({
     [session, confirmAccess, invalidate, provision],
   );
 
+  // Pictures of private files do not outlive the session they were read with.
+  useEffect(() => () => forgetThumbnails(client), [client]);
   useEffect(() => session.subscribe((url) => invalidate(url)), [session, invalidate]);
   useDriveReplay(session, driveRoot, invalidate);
 
@@ -375,6 +378,7 @@ export function ForeignPreviewScope({ url, children }: { url: string; children: 
           }),
     [own, session],
   );
+  useEffect(() => (client ? () => forgetThumbnails(client) : undefined), [client]);
   const value = useMemo(() => (client ? { ...parent, client } : parent), [parent, client]);
   return <DriveContext value={value}>{children}</DriveContext>;
 }
