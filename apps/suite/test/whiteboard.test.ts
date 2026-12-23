@@ -819,15 +819,16 @@ describe("review regressions", () => {
     expect(reads).toBe(0);
   });
   it("stores a fixed palette regardless of theme", async () => {
-    const { PALETTE, paletteColour } = await import("../src/apps/whiteboard/lib/palette");
+    const { BACKGROUNDS, FILLS, INK, NOTE_FILL, STROKES } = await import(
+      "../src/apps/whiteboard/lib/palette"
+    );
     vi.stubGlobal("getComputedStyle", () => {
       throw new Error("theme read");
     });
-    expect(paletteColour("--foreground")).toBe(DEFAULT_STYLE.strokeColor);
-    for (const c of PALETTE) expect(paletteColour(c.token)).toMatch(/^#[\da-f]{6}$/);
-    expect(paletteColour("none")).toBe("transparent");
-    // A token outside the palette (a stale or tampered control value) paints with Ink.
-    expect(paletteColour("--not-a-palette-token")).toBe(paletteColour("--foreground"));
+    expect(INK).toBe(DEFAULT_STYLE.strokeColor);
+    for (const { hex } of [...STROKES, ...FILLS, ...BACKGROUNDS])
+      expect(hex).toMatch(/^#[\da-f]{6}$|^transparent$/);
+    expect(FILLS.map(({ hex }) => hex)).toContain(NOTE_FILL);
   });
   it("preserves other signed-in drafts and fences late writes", async () => {
     const { activateDraftOwner } = await import("../src/apps/whiteboard/lib/drafts");

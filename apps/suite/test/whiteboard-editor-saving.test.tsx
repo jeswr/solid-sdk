@@ -1,11 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
 import { addElement, emptyScene, rectangle } from "@jeswr/excalidraw-scene";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "./drive-ui-dom";
 import { BoardEditor, type CarriedEditor } from "../src/apps/whiteboard/components/editor";
 import { WhiteboardApp } from "../src/apps/whiteboard/components/whiteboard-app";
-import { activateDraftOwner, writeDrafts } from "../src/apps/whiteboard/lib/drafts";
+import { activateDraftOwner, readDrafts, writeDrafts } from "../src/apps/whiteboard/lib/drafts";
 import type { Board, BoardAccess } from "../src/apps/whiteboard/lib/repository";
 
 const session = vi.hoisted(() => ({
@@ -14,9 +14,10 @@ const session = vi.hoisted(() => ({
   mode: "solid",
 }));
 const pod = vi.hoisted(() => ({
-  list: vi.fn(async () => []),
+  list: vi.fn(async (): Promise<object[]> => []),
   create: vi.fn(),
   save: vi.fn(async (saved: object, scene: object) => ({ ...saved, scene })),
+  rename: vi.fn(),
   unreadable: [],
   truncated: false,
   registration: { state: "registered" },
@@ -46,7 +47,15 @@ const { act, cleanup, fireEvent, render, screen } = createRequire(
 )(
   "@testing-library/react",
 ) as typeof import("../../../packages/suite-ui/node_modules/@testing-library/react");
-afterEach(cleanup);
+// The open board is kept in the address, which the shared DOM harness leaves out.
+beforeEach(() => {
+  vi.stubGlobal("location", window.location);
+  vi.stubGlobal("history", window.history);
+});
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, "", "/");
+});
 
 const board = {
   id: "https://pod.example/whiteboards/plan.ttl",
@@ -107,7 +116,7 @@ it("keeps the selection and undo history when a new board gets its address in th
 
   // Any other board opens as itself.
   rerender(editor({ ...board, id: "https://pod.example/whiteboards/other.ttl" }));
-  expect(screen.getByLabelText("Shape height")).toHaveProperty("disabled", true);
+  expect(screen.queryByLabelText("Shape height")).toBeNull();
 });
 
 const canvas = () => screen.getByRole("application", { name: "Whiteboard canvas" });
@@ -142,14 +151,15 @@ it("keeps the keyboard, the pen and undo in place while a new board is first sav
   fireEvent.change(screen.getByLabelText("Board name"), { target: { value: "Fresh" } });
   fireEvent.click(screen.getByRole("button", { name: "Create board" }));
   canvas().focus();
-  fireEvent.change(screen.getByLabelText("Stroke width"), { target: { value: "8" } });
+  fireEvent.keyDown(canvas(), { key: "r" });
+  fireEvent.click(screen.getByRole("button", { name: "Extra thick" }));
   draw();
   const before = canvas();
   await act(async () => settle(stored("Fresh", emptyScene())));
 
   expect(canvas()).not.toBe(before);
   expect(document.activeElement).toBe(canvas());
-  expect(screen.getByLabelText("Stroke width")).toHaveProperty("value", "8");
+  expect(screen.getByRole("button", { name: "Extra thick" }).ariaPressed).toBe("true");
   await vi.waitFor(
     () => expect((pod.save.mock.lastCall?.[1] as Board["scene"])?.elements).toHaveLength(1),
     { timeout: 3000 },
@@ -178,4 +188,63 @@ it("keeps an open board open while other boards kept in this browser are still b
   await act(async () => settle[1]?.(stored("B", emptyScene())));
   fireEvent.keyDown(canvas(), { key: "z", ctrlKey: true });
   expect(shapes()).toBe(0);
+});
+
+const rename = (title: string) => {
+  fireEvent.click(screen.getByTitle("Rename"));
+  const box = screen.getByLabelText("Board name");
+  fireEvent.change(box, { target: { value: title } });
+  fireEvent.keyDown(box, { key: "Enter" });
+};
+const drafts = () => readDrafts(localStorage, session.webId, session.storageUrl);
+
+it("keeps a board's new name when the drawing is changed after renaming it", async () => {
+  // The draft of the drawing carried the name the board had when it was opened.
+  pod.list.mockResolvedValueOnce([stored("Plan", emptyScene())]);
+  pod.rename.mockImplementationOnce(async (saved: object, title: string) => ({ ...saved, title }));
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Open Plan" }));
+  rename("Harbour plan");
+  await act(async () => {});
+  draw();
+  expect(drafts().map((draft) => draft.title)).toEqual(["Harbour plan"]);
+});
+
+it("renames twice in a row without the second meeting the first as someone else's change", async () => {
+  pod.list.mockResolvedValueOnce([stored("Plan", emptyScene())]);
+  const settle: (() => void)[] = [];
+  pod.rename.mockImplementation(
+    (saved: object, title: string) =>
+      new Promise((resolve) =>
+        settle.push(() => resolve({ ...saved, title, descriptorEtag: `after ${title}` })),
+      ),
+  );
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Open Plan" }));
+  rename("One");
+  await act(async () => {});
+  rename("Two");
+  await act(async () => settle[0]?.());
+  expect(screen.getByTitle("Rename").textContent).toBe("Two");
+  expect(drafts().map((draft) => draft.title)).toEqual(["Two"]);
+  expect(pod.rename.mock.lastCall?.[0]).toMatchObject({ descriptorEtag: "after One" });
+  await act(async () => settle[1]?.());
+  expect(drafts()).toEqual([]);
+});
+
+it("opens the board in the address, follows Back, and says when a board is gone", async () => {
+  pod.list.mockResolvedValue([stored("Plan", emptyScene())]);
+  history.replaceState(null, "", "/?board=https%3A%2F%2Fpod.example%2Fwhiteboards%2FPlan.ttl");
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  expect(canvas()).toBeTruthy();
+  history.replaceState(null, "", "/");
+  await act(async () => void fireEvent.popState(window));
+  expect(screen.getByRole("heading", { name: "Whiteboards" })).toBeTruthy();
+  history.replaceState(null, "", "/?board=https%3A%2F%2Fpod.example%2Fgone.ttl");
+  await act(async () => void fireEvent.popState(window));
+  expect(location.search).toBe("");
+  expect(screen.getByText("That board isn't in your pod any more.")).toBeTruthy();
 });

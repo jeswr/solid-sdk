@@ -25,6 +25,8 @@ import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { seedSamples } from "../demo/sample";
+import { boardHref, boardInAddress, showInAddress } from "../lib/address";
+import { recentBoards } from "../lib/boards";
 import {
   activateDraftOwner,
   draftOwners,
@@ -57,7 +59,7 @@ function SessionGate() {
       <Boards key={`${state.session.webId}:${state.session.storageUrl}`} session={state.session} />
     );
   return (
-    <AppFrame app="whiteboard" sidebar={<div />}>
+    <AppFrame app="whiteboard" flush sidebar={<div />}>
       <div className="wb-page">
         <AppHeading>Whiteboard</AppHeading>
         {state.status === "loading" ? (
@@ -65,7 +67,7 @@ function SessionGate() {
         ) : state.status === "error" ? (
           <ErrorState error="unreachable" actions={{ retry: () => location.reload() }} />
         ) : (
-          <EmptyState title="Sign in to open your boards" body="Your ideas live in your pod." />
+          <EmptyState title="Sign in to open your boards" body="They are kept in your pod." />
         )}
       </div>
     </AppFrame>
@@ -73,10 +75,22 @@ function SessionGate() {
 }
 function Boards({ session }: { session: PodSession }) {
   const [boards, setBoards] = useState<Board[]>([]),
-    [selected, setSelected] = useState<string | null>(null),
+    [selected, setSelected] = useState<string | null>(boardInAddress),
     [repository, setRepository] = useState<WhiteboardRepository | null>(null),
     [boot, setBoot] = useState<"loading" | "error" | "ready">("loading"),
     [attempt, setAttempt] = useState(0);
+  // The open board's name and menus go in the shell's top bar, leaving the page to the canvas.
+  const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
+  const show = useCallback((id: string | null, how: "push" | "replace" = "push") => {
+    setSelected(id);
+    showInAddress(id, how);
+  }, []);
+  useEffect(() => {
+    if (typeof addEventListener === "undefined") return;
+    const back = () => setSelected(boardInAddress());
+    addEventListener("popstate", back);
+    return () => removeEventListener("popstate", back);
+  }, []);
   const [conflicted, setConflicted] = useState<Board | null>(null);
   const [otherVersion, setOtherVersion] = useState<Board | null>(null);
   const [remoteDeleted, setRemoteDeleted] = useState(false);
@@ -92,6 +106,10 @@ function Boards({ session }: { session: PodSession }) {
     };
   }, []);
   const deleting = useRef(new Set<string>());
+  const latest = useRef(boards);
+  latest.current = boards;
+  // The last rename asked for, and the last one the pod took, for each board.
+  const renames = useRef(new Map<string, { title: string; saved?: Board }>());
   // A new board changes id when the pod saves it. The open editor starts again under the new id,
   // and takes its undo history, selection and half-typed text from here.
   const previousIds = useRef(new Map<string, string>());
@@ -155,6 +173,7 @@ function Boards({ session }: { session: PodSession }) {
                 // Together, so an open board never goes missing and closes its editor.
                 setBoards((current) => current.map((b) => (b.id === id ? saved : b)));
                 setSelected((current) => (current === id ? saved.id : current));
+                if (boardInAddress() === id) showInAddress(saved.id, "replace");
               }
             } catch {
               /* Keep the local board for another connection attempt. */
@@ -167,6 +186,7 @@ function Boards({ session }: { session: PodSession }) {
 
         if (!active) return;
         setRepository(opened);
+        for (const asked of renames.current.values()) delete asked.saved;
         const merged = new Map(loaded.map((b) => [b.id, b]));
         for (const b of dirty.current.values()) merged.set(b.id, b);
         setBoards([...merged.values()]);
@@ -190,7 +210,10 @@ function Boards({ session }: { session: PodSession }) {
       dirty.current.set(
         board.id,
         mergeBoardFields(
-          dirty.current.get(board.id) ?? board,
+          // An editor writes the canvas only: the name comes from here, where it may be newer.
+          dirty.current.get(board.id) ??
+            latest.current.find((known) => known.id === board.id) ??
+            board,
           board,
           field === "scene" ? "canvas" : "metadata",
         ),
@@ -206,15 +229,19 @@ function Boards({ session }: { session: PodSession }) {
           ...dirty.current.values(),
         ]) === false
       )
-        toast.error("Local storage is full. Keep this tab open or export your board.");
+        toast.error("Local storage is full. Keep this tab open or export your board.", {
+          id: "whiteboard-storage",
+        });
     } catch {
       toast.error(
         "This browser could not retain your unsaved board. Export a copy before closing.",
+        { id: "whiteboard-storage" },
       );
     }
   };
   const update = (board: Board, replace = false) => {
     if (replace) {
+      renames.current.delete(board.id);
       retain(board, false, "title");
       retain(board, false, "scene");
     }
@@ -235,6 +262,7 @@ function Boards({ session }: { session: PodSession }) {
     writers.current.delete(board.id);
     setBoards((current) => current.filter((b) => b.id !== board.id));
     setSelected((current) => (current === board.id ? null : current));
+    if (boardInAddress() === board.id) showInAddress(null, "replace");
     try {
       writeDrafts(localStorage, session.webId, session.storageUrl, [...dirty.current.values()]);
     } catch {}
@@ -300,7 +328,7 @@ function Boards({ session }: { session: PodSession }) {
     };
     setBoards((current) => [optimistic, ...current]);
     retain(optimistic, true);
-    if (open) setSelected(id);
+    if (open) show(id);
     if (!repository) {
       toast("Board kept in this browser. Reconnect to save it to your pod.");
       return;
@@ -318,6 +346,7 @@ function Boards({ session }: { session: PodSession }) {
       if (live.current) {
         setBoards((current) => current.map((b) => (b.id === id ? saved : b)));
         setSelected((current) => (current === id ? saved.id : current));
+        if (boardInAddress() === id) showInAddress(saved.id, "replace");
       }
     }).catch(() => {});
   };
@@ -328,7 +357,7 @@ function Boards({ session }: { session: PodSession }) {
     // Keep the draft on disk until the pod confirms deletion.
     deleting.current.add(board.id);
     setBoards((current) => current.filter((b) => b.id !== board.id));
-    setSelected(null);
+    show(null, "replace");
     let undone = false;
     toast("Board deleted", {
       action: {
@@ -371,8 +400,18 @@ function Boards({ session }: { session: PodSession }) {
     const optimistic = { ...board, title };
     updateMetadata(optimistic);
     retain(optimistic, true, "title");
+    const asked = { ...renames.current.get(board.id), title };
+    renames.current.set(board.id, asked);
     void task(async () => {
-      const saved = await repository.rename(board, title);
+      // A second rename follows on from the first, whatever was on screen when it was typed.
+      const before = renames.current.get(board.id)?.saved;
+      const saved = await repository.rename(
+        before ? mergeBoardFields(board, before, "metadata") : board,
+        title,
+      );
+      const newest = renames.current.get(board.id);
+      if (newest) newest.saved = saved;
+      if (newest !== asked) return;
       retain(saved, false, "title");
       if (live.current) updateMetadata(saved);
     }).catch((error) => {
@@ -385,15 +424,25 @@ function Boards({ session }: { session: PodSession }) {
   useEffect(() => {
     if (!open) carry.current = null;
   }, [open]);
+  const missing = selected !== null && !open && boot === "ready";
+  useEffect(() => {
+    if (!missing) return;
+    toast.error("That board isn't in your pod any more.");
+    show(null, "replace");
+  }, [missing, show]);
+  const recent = recentBoards(boards);
   const sidebar = (
-    <div className="wb-sidebar">
-      <Button variant="outline" onClick={() => setSelected(null)}>
+    <nav className="wb-sidebar" aria-label="Boards">
+      <BoardLink id={null} current={!open} onOpen={show}>
         All boards
-      </Button>
-      <p className="wb-muted">
-        {session.mode === "demo" ? "A demo pod with fictional projects." : "Saved in your pod."}
-      </p>
-    </div>
+      </BoardLink>
+      {recent.length > 0 && <h2>Recent</h2>}
+      {recent.slice(0, 30).map((item) => (
+        <BoardLink key={item.id} id={item.id} current={item.id === selected} onOpen={show}>
+          {item.title}
+        </BoardLink>
+      ))}
+    </nav>
   );
   let content: ReactNode;
   if (board)
@@ -405,23 +454,27 @@ function Boards({ session }: { session: PodSession }) {
         carry={carry}
         onWriter={registerWriter}
         repository={repository ?? disconnectedBoards}
-        onBack={() => setSelected(null)}
+        headerSlot={headerSlot}
+        onRename={
+          repository && board.descriptor ? (title: string) => rename(board, title) : undefined
+        }
+        onBack={() => show(null)}
         onChange={update}
         retain={retain}
         onCopy={(scene) => create(`${board.title} — recovered copy`, scene)}
         hasDraft={dirty.current.has(board.id)}
       />
     );
+  else if (selected !== null && boot === "loading")
+    content = (
+      <div className="wb-page">
+        <LoadingSkeleton preset="grid" label="Opening board" />
+      </div>
+    );
   else
     content = (
       <div className="wb-page">
-        <div className="wb-page-heading">
-          <div>
-            <p className="wb-eyebrow">A LITTLE ROOM FOR BIG IDEAS</p>
-            <AppHeading>Your whiteboards</AppHeading>
-            <p className="wb-muted">Start with a blank canvas. See where it takes you.</p>
-          </div>
-        </div>
+        <AppHeading>Whiteboards</AppHeading>
         {boot === "loading" && !boards.length ? (
           <LoadingSkeleton preset="grid" label="Loading whiteboards" />
         ) : boot === "error" && !boards.length ? (
@@ -433,7 +486,7 @@ function Boards({ session }: { session: PodSession }) {
             <BoardList
               boards={boards}
               ready={!!repository}
-              onOpen={(b) => setSelected(b.id)}
+              onOpen={(b) => show(b.id)}
               onCreate={create}
               onRename={rename}
               onDelete={remove}
@@ -451,11 +504,21 @@ function Boards({ session }: { session: PodSession }) {
       </div>
     );
   return (
-    <AppFrame app="whiteboard" sidebar={sidebar}>
-      <div className="wb-root">
+    <AppFrame
+      app="whiteboard"
+      sidebar={sidebar}
+      {...(board
+        ? {
+            editor: true,
+            pageTitle: board.title,
+            context: <div className="wb-head-slot" ref={setHeaderSlot} />,
+          }
+        : { flush: true })}
+    >
+      <div className={board ? "wb-root wb-root-editor" : "wb-root"}>
         {connection !== "online" && (
           <p className="wb-offline" role="status">
-            You're offline. Keep sketching; unsaved boards stay in this browser.
+            You're offline. Changes stay in this browser until you reconnect.
           </p>
         )}
         {content}
@@ -498,6 +561,33 @@ function Boards({ session }: { session: PodSession }) {
         </Dialog>
       </div>
     </AppFrame>
+  );
+}
+/** A real link, so it opens in a new tab and closes the drawer on a phone. */
+function BoardLink({
+  id,
+  current,
+  onOpen,
+  children,
+}: {
+  id: string | null;
+  current: boolean;
+  onOpen: (id: string | null) => void;
+  children: ReactNode;
+}) {
+  return (
+    <a
+      href={id === null ? "/whiteboard" : boardHref(id)}
+      aria-current={current ? "page" : undefined}
+      onClick={(event) => {
+        if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+          return;
+        event.preventDefault();
+        if (!current) onOpen(id);
+      }}
+    >
+      {children}
+    </a>
   );
 }
 export function WhiteboardApp() {
