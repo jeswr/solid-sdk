@@ -15,7 +15,7 @@
     owl:versionIRI <https://jeswr.org/ns/profiles/calendar/0.1.0> ;
     owl:versionInfo "0.1.0" ;
     dcterms:title "Calendar and tasks"@en ;
-    dcterms:description "Calendars, events and to-do items kept in a person’s Solid pod. The terms come from the Solid Scheduling vocabulary, schema.org and Dublin Core, except the time zone of an event, which the Suite Calendar app adds. This says which of them a file that follows this profile has, and in what form. It sets no rules for other uses of those terms."@en ;
+    dcterms:description "Calendars, events and to-do items kept in a person’s Solid pod. The terms come from the Solid Scheduling vocabulary and its core, schema.org and Dublin Core, except the time zone of an event, which the Suite Calendar app adds. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:bibliographicCitation "Calendar and tasks. Version 0.1.0. https://jeswr.org/ns/profiles/calendar" ;
     dcterms:issued "2026-12-23"^^xsd:date ;

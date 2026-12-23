@@ -228,7 +228,7 @@
     "ontology": "https://jeswr.org/ns/profiles/music",
     "version": "0.1.0",
     "sha256": {
-      "ontology.ttl": "423b79010ae006c2c5cd7603417ba44a219e009c05273e0597f3d26fc716bd3a",
+      "ontology.ttl": "692988231cb3077a60712b1c989ed757f1079267a5d449da7634454b7c5fe2f9",
       "ontology.shacl.ttl": "64595a759a4d62edde207589e3c6ed779b44dc82895ed2feec89d0f7fd2465ec"
     }
   }

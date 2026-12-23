@@ -237,7 +237,9 @@ export function toCodegenShapes(
     // Concord gives a link to a class no node kind, as the class says enough there.
     if (one(shape, "class") && !one(shape, "nodeKind")) say("nodeKind", namedNode(`${SH}IRI`));
     if (!["nodeKind", "datatype", "or", "class", "in"].some((rule) => one(shape, rule)))
-      throw new Error(`${where} says neither what datatype its values have nor that they are links`);
+      throw new Error(
+        `${where} says neither what datatype its values have nor that they are links`,
+      );
     if (field.alsoValues && !one(shape, "in"))
       throw new Error(`${where} has older values but no list`);
     if (field.nested) {

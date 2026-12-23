@@ -108,7 +108,7 @@
     "ontology": "https://jeswr.org/ns/profiles/calendar",
     "version": "0.1.0",
     "sha256": {
-      "ontology.ttl": "c3774933bc6e03bb16f3352ea4c5e83e28b857a7b79b35e040869fbd6557a80c",
+      "ontology.ttl": "1454501ae8b5da4786cbab2a2b282ec5ee210f94273a5d643707c4f092cc0f36",
       "ontology.shacl.ttl": "61624ec3753688507bf103bd7c376467ccca84b8a192ab36969112a4d751875e"
     }
   }

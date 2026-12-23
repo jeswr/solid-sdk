@@ -256,7 +256,7 @@ the library under the jeswr.org addresses. Compared with the sector's shapes:
   playlists also accept the `byArtist`, `performedByArtist`, `url` and `image` fields.
 - The classes of linked things are not checked, because they are often in other documents.
 - The ISRC pattern is left out and the field is optional advice. `Listen` leaves out `onAccount`,
-  `completionFraction` and `loved`, which the app does not write on a play, and has one
+  `playedVia`, `completionFraction` and `loved`, which the app does not write on a play, and has one
   `core:hadParticipant`.
 - Links are not limited to `http(s)`: the app checks that itself and keeps addresses exactly as given.
   Titles and other text are kept exactly too (`sanitizeText: false`).

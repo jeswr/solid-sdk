@@ -168,7 +168,7 @@ The model is a release of the Calendar and tasks ontology made in
 pinned in `codegen/concord.json` through
 [`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
 class and property comes from the Solid Scheduling
-vocabulary, schema.org or Dublin Core, except `jsched:timeZone`, which the Suite adds and the
+vocabulary, its core, schema.org or Dublin Core, except `jsched:timeZone`, which the Suite adds and the
 sector does not declare. The ontology says only which of them this package's files need, and in
 what form. Rules the sector grades SHOULD or MAY are marked `severity` in `codegen/concord.json`.
 
@@ -178,6 +178,15 @@ Tasks, recurrence rules and calendars follow this package's published `schedulin
   they stay hand-written in `src/task.ts`.
 - `sched:frequency` is a list of its four values where the published profile has the equivalent pattern.
 - `sched:recurrence` has to link to a `sched:RecurrenceRule`. Builds already type the rule.
+
+Compared with the sector's shapes (`sectors/scheduling/scheduling.shacl.ttl`), tasks, recurrence rules
+and these calendars also:
+
+- use the older w3id addresses;
+- take only `xsd:dateTime` for `dueTime` and `until`, where the sector also allows `xsd:date`;
+- have exactly one summary on a task, where the sector sets no maximum;
+- need a `sched:summary` on a calendar, where the sector advises a `dcterms:title`;
+- have no `schema:byDay`, `byMonthDay`, `byMonth` or `exceptDate` on a recurrence rule.
 
 Suite calendar documents and events start from the sector's shapes:
 
@@ -190,7 +199,8 @@ Suite calendar documents and events start from the sector's shapes:
   field has one datatype.
 - `jsched:summary` and `jsched:inCalendar` are left out: their older w3id addresses are current ones for
   tasks, and one address can't be both.
-- Recurrence and reminders are left out: the app writes blank nodes, any number of them.
+- Recurrence and reminders are left out: the app writes blank nodes, any number of them. So are the
+  organiser and attendees.
 
 Moving the w3id part of the package to the sector's current addresses is a decision tracked on
 sst-ild.7.5.
