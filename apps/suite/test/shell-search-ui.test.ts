@@ -396,6 +396,84 @@ it("virtualizes large result sets and filters them without losing relevance orde
   await accessible();
 });
 
+it("keeps the place in the list while fuller answers arrive", async () => {
+  const many = (prefix: string, length: number) =>
+    Array.from(
+      { length },
+      (_, index): SearchResult => ({
+        id: `${prefix}-${index}`,
+        title: `${prefix} ${index}`,
+        type: "file",
+        app: "drive",
+        href: `/drive/${prefix}/${index}`,
+      }),
+    );
+  const items = many("item", 200);
+  const view = render(h(SearchResultsView, { query: "item", results: items }));
+  const viewport = screen.getByRole("region", { name: "Scrollable search results" });
+  const first = () => screen.getAllByRole("listitem")[0];
+  fireEvent.scroll(viewport, { target: { scrollTop: 6410 } });
+  vi.mocked(viewport.scrollTo).mockClear();
+  // The same answer again.
+  view.rerender(h(SearchResultsView, { query: "item", results: [...items] }));
+  expect(viewport.scrollTop).toBe(6410);
+  expect(first()?.getAttribute("aria-posinset")).toBe("98");
+  // Three better matches above: the same rows stay in view, at the same height.
+  view.rerender(h(SearchResultsView, { query: "item", results: [...many("new", 3), ...items] }));
+  expect(viewport.scrollTop).toBe(6410 + 3 * 64);
+  expect(first()?.textContent).toContain("item 97");
+  expect(viewport.scrollTo).not.toHaveBeenCalled();
+  view.rerender(h(SearchResultsView, { query: "other", results: items }));
+  expect(viewport.scrollTo).toHaveBeenCalledWith(0, 0);
+});
+
+it("keeps the same item highlighted while more results arrive above it", async () => {
+  const onOpen = vi.fn();
+  const onSeeAll = vi.fn();
+  const [late, picked, last] = items as [SearchResult, SearchResult, SearchResult];
+  const answers = [
+    [picked, last],
+    [late, picked, last],
+    [late, last],
+  ];
+  let step = 0;
+  const growing: SearchSource = {
+    search: async () => ({
+      results: answers[Math.min(step, 2)] as SearchResult[],
+      source: "local",
+      serverSearch: false,
+      indexing: true,
+    }),
+  };
+  const view = render(h(GlobalSearch, { source: growing, onOpen, onSeeAll }));
+  const input = screen.getByRole("combobox");
+  await act(() => input.focus());
+  fireEvent.change(input, { target: { value: "project" } });
+  await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(3));
+  key("ArrowDown");
+  const selected = () =>
+    screen
+      .queryAllByRole("option")
+      .find((option) => option.getAttribute("aria-selected") === "true");
+  expect(selected()?.textContent).toContain(picked.title);
+  step = 1;
+  await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(4), { timeout: 3000 });
+  expect(selected()?.textContent).toContain(picked.title);
+  expect(input.getAttribute("aria-activedescendant")).toBe(selected()?.id);
+  key("ArrowDown");
+  expect(selected()?.textContent).toContain(last.title);
+  key("ArrowUp");
+  // Gone from the answer: nothing else takes its place.
+  step = 2;
+  await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(3), { timeout: 3000 });
+  expect(selected()).toBeUndefined();
+  step = 1;
+  await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(4), { timeout: 3000 });
+  key("Enter");
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(picked);
+  view.unmount();
+});
+
 it("announces errors and empty results, and lets ArrowUp select See all results", async () => {
   const onSeeAll = vi.fn();
   const failed: SearchSource = {

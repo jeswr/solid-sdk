@@ -3,6 +3,7 @@ import { cssStorage, fixtureFetch } from "@jeswr/storage-capabilities/testing";
 import type { PushClient, PushLaunchRoute, PushRegistrarState } from "@jeswr/suite-native/push";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { warnBeforeLeaving } from "../src/shell/lib/leave-warning";
 import { pushRelayUrl } from "../src/shell/push/config";
 import { NativePushProvider, PushLaunch } from "../src/shell/push/provider";
 import {
@@ -269,6 +270,36 @@ it.each(["cold", "warm"])("switches to Bob before routing his %s notification", 
     await act(() => window.dispatchEvent(new Event("focus")));
   }
   expect(navigation.order).toEqual(["switch:bob", "navigate:/chat/r/Ym9vaw"]);
+  await view.unmount();
+});
+
+it("asks once before a tap switches account, however often the accounts render meanwhile", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const release = warnBeforeLeaving();
+  const test = fixture();
+  test.tap({ registrationId: "bob-registration", route: "/chat/Ym9vaw" });
+  const tree = (active: SuiteAccount) =>
+    h(AccountsContext, {
+      value: shell(active),
+      children: h(PushLaunch, { runtime: test.runtime }),
+    });
+  const view = await mount(tree(alice));
+  await view.render(tree(alice));
+  await view.render(tree(alice));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(navigation.push).not.toHaveBeenCalled();
+  await view.render(tree(bob));
+  expect(navigation.push).toHaveBeenCalledWith("/chat/r/Ym9vaw");
+  // Another tap is another question, and no leaves everything as it is.
+  confirm.mockReturnValue(false);
+  navigation.push.mockClear();
+  test.tap({ registrationId: "bob-registration", route: "/chat/Ym9vaw" });
+  await view.render(tree(alice));
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(navigation.push).not.toHaveBeenCalled();
+  release();
+  confirm.mockRestore();
   await view.unmount();
 });
 

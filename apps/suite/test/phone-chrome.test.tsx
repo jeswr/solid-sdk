@@ -166,10 +166,10 @@ it("asks before going back would lose unsaved work", async () => {
   await press("Leave");
   expect(back).toHaveBeenCalledOnce();
   // The history then reports the move, which the browser's own question must let through.
-  const confirm = vi.fn(() => false);
-  vi.stubGlobal("confirm", confirm);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   window.dispatchEvent(new Event("popstate"));
   expect(confirm).not.toHaveBeenCalled();
+  confirm.mockRestore();
   release();
   await view.unmount();
 });

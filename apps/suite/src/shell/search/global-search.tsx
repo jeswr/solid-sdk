@@ -34,6 +34,9 @@ import { useShortcut } from "../shortcuts/provider";
 import { SearchResultRow } from "./result-row";
 import styles from "./search.module.css";
 
+/** Stands for "See all results" among the options; no result or recent search has this ID. */
+const SEE_ALL = "\u0000all";
+
 export type { SearchResult, SearchSource } from "../lib/search-results";
 export interface GlobalSearchProps {
   source: SearchSource;
@@ -68,7 +71,9 @@ function SearchBox({
   const recentKey = recentSearchesKeyFor(accountId);
   const t = useT();
   const [outcome, setOutcome] = useState<SearchOutcome | null>(null);
-  const [active, setActive] = useState(-1);
+  // The highlighted option by ID: more results may arrive above it while the index is built. Two
+  // options can share an ID, so its position decides while it still holds.
+  const [highlighted, highlight] = useState<{ id: string; position: number }>();
   const root = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
@@ -84,7 +89,17 @@ function SearchBox({
   ];
   const note = found.length && response ? searchCoverageNote(response) : undefined;
   const results = groups.flatMap((group) => group.results);
-  const count = term ? results.length + 1 : recent.length;
+  const options = term ? [...results.map((result) => result.id), SEE_ALL] : recent;
+  const count = options.length;
+  const active = !highlighted
+    ? -1
+    : options[highlighted.position] === highlighted.id
+      ? highlighted.position
+      : options.indexOf(highlighted.id);
+  const setActive = (position: number) => {
+    const option = options[position];
+    highlight(option === undefined ? undefined : { id: option, position });
+  };
   const open = expanded && (!!term || recent.length > 0);
   useEffect(() => {
     try {
@@ -98,7 +113,7 @@ function SearchBox({
   useEffect(() => {
     const controller = new AbortController();
     setOutcome(null);
-    setActive(-1);
+    highlight(undefined);
     // The query a page put in the box is searched there only when someone comes to the box.
     if (!term || !expanded) return;
     const timer = setTimeout(
@@ -125,7 +140,7 @@ function SearchBox({
   };
   const close = () => {
     setExpanded(false);
-    setActive(-1);
+    highlight(undefined);
     onClose?.();
   };
   const seeAll = () => {
@@ -140,7 +155,7 @@ function SearchBox({
   };
   const selectRecent = (value: string) => {
     setQuery(value);
-    setActive(-1);
+    highlight(undefined);
     input.current?.focus();
   };
   const keydown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -153,12 +168,8 @@ function SearchBox({
       event.preventDefault();
       setExpanded(true);
       if (count)
-        setActive((current) =>
-          event.key === "ArrowDown"
-            ? (current + 1) % count
-            : current <= 0
-              ? count - 1
-              : current - 1,
+        setActive(
+          event.key === "ArrowDown" ? (active + 1) % count : active <= 0 ? count - 1 : active - 1,
         );
     } else if (event.key === "Enter" && term) {
       event.preventDefault();
@@ -222,7 +233,7 @@ function SearchBox({
           onChange={(event) => {
             setQuery(event.target.value);
             setExpanded(true);
-            setActive(-1);
+            highlight(undefined);
           }}
           onFocus={() => setExpanded(true)}
           onKeyDown={keydown}

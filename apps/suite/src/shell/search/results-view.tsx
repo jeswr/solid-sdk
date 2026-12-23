@@ -10,7 +10,7 @@ import {
   LoadingSkeleton,
   suiteApps,
 } from "@jeswr/suite-ui";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   defaultSearchFilters,
   filterSearchResults,
@@ -64,12 +64,27 @@ export function SearchResultsView({
   const filtered = filterSearchResults(results, filters, accountId ? { accountId } : {});
   const start = Math.max(0, Math.min(Math.floor(scrollTop / ROW_HEIGHT) - 3, filtered.length - 1));
   const visible = filtered.slice(start, start + 22);
-  // A new query or result set starts at the top; a stale offset would window past the new list.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: query/results identity is the trigger
+  const listed = !error && !loading && filtered.length > 0;
+  // A new query, or a list shown afresh, starts at the top; a stale offset would window past it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: these changes are the trigger
   useEffect(() => {
     setScrollTop(0);
     viewport.current?.scrollTo?.(0, 0);
-  }, [query, results]);
+  }, [query, listed]);
+  // Fuller answers keep arriving while the index is built. The row at the top of the view stays
+  // there when others arrive above it.
+  const order = useRef<readonly SearchResult[]>([]);
+  useLayoutEffect(() => {
+    const before = order.current;
+    order.current = filtered;
+    const view = viewport.current;
+    if (!view?.scrollTop) return;
+    const from = Math.floor(view.scrollTop / ROW_HEIGHT);
+    const to = filtered.findIndex(({ id }) => id === before[from]?.id);
+    if (to < 0 || to === from) return;
+    view.scrollTop += (to - from) * ROW_HEIGHT;
+    setScrollTop(view.scrollTop);
+  });
   const update = <K extends keyof SearchFilters>(key: K, value: SearchFilters[K]) => {
     setFilters((current) => ({ ...current, [key]: value }));
     if (key === "app") onAppChange?.(value === "any" ? undefined : (value as AppSlug));
@@ -182,7 +197,7 @@ export function SearchResultsView({
               aria-label="Scrollable search results"
               // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users need to scroll the virtualized region.
               tabIndex={0}
-              className="max-h-[65dvh] overflow-auto"
+              className="max-h-[65dvh] overflow-auto [overflow-anchor:none]"
               onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
             >
               <ul
@@ -200,7 +215,7 @@ export function SearchResultsView({
                     className={styles.row}
                   >
                     <a
-                      className="block px-2 no-underline"
+                      className={styles.rowLink}
                       href={result.href}
                       onClick={(event) => {
                         if (
