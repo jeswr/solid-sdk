@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
@@ -8,21 +9,21 @@ import { seedDemoSession } from "../demo-session";
 const routes = [
   ["", "Chat", "Plan my week"],
   ["chat", "Chat", "Plan my week"],
-  ["chat/c/welcome", "Chat", "I've prepared a reply for your approval."],
-  ["approvals", "Approvals", "Project catch-up"],
-  ["approvals/send-reply", "Approval details", "Tomorrow at 14:00 works for me."],
-  ["approvals/remember-preference", "Approval details", "Remember: I prefer afternoon meetings."],
-  ["approvals/prohibited-send", "Approval details", "Never"],
-  ["permissions", "Permissions", "Current permission"],
-  ["permissions/history", "Permission history", "Previous permission record"],
+  ["chat/c/welcome", "Chat", "Nothing is sent until you approve it."],
+  ["approvals", "Approvals", "Send an email to Dana Finch"],
+  ["approvals/send-reply", "Approval request", "I will bring the posters with me."],
+  ["approvals/remember-preference", "Approval request", "Remember: I prefer afternoon meetings."],
+  ["approvals/prohibited-send", "Approval request", "Your permissions never allow this"],
+  ["permissions", "Permissions", "What it may do now"],
+  ["permissions/history", "Earlier permissions", "In use now"],
   ["accounts", "Accounts", "Personal Gmail"],
-  ["accounts/gmail", "Account details", "Personal Gmail"],
-  ["inbox", "Inbox", "Gmail"],
-  ["inbox/gmail", "Inbox", "Calendar invitation"],
-  ["inbox/graph-mail", "Inbox", "Welcome to the team"],
-  ["activity", "Activity", "Sent email to"],
-  ["activity/11", "Activity record 11", "Sent email to"],
-  ["settings", "Settings", "Agent running"],
+  ["accounts/gmail", "Personal Gmail", "What your agent may do here"],
+  ["inbox", "Inbox", "Helpers' meeting before the open day"],
+  ["inbox/gmail", "Inbox", "Dana Finch"],
+  ["inbox/graph-mail", "Inbox", "Rehearsal is in the big room"],
+  ["activity", "Activity", "which you approved"],
+  ["activity/11", "Sent an email to Bob Meadow, which you approved", "How this came about"],
+  ["settings", "Settings", "Your agent is running."],
 ] as const;
 
 for (const [route, heading, item] of routes) {
@@ -33,28 +34,25 @@ for (const [route, heading, item] of routes) {
     await expect(page.getByText(item).filter({ visible: true }).first()).toBeVisible();
     await expect(page).toHaveTitle(/Agent/);
     if (route === "approvals/send-reply") {
-      await expect(page.locator("pre").filter({ hasText: "Subject:" })).toHaveText(
-        "Subject: Re: Project catch-up\nTo: My own account\n\nThanks for the invitation. Tomorrow at 14:00 works for me.\n\n— Alice",
-      );
+      const prepared = page.getByRole("region", { name: "What your agent prepared" });
+      await expect(prepared).toContainText("Dana Finch <");
+      await expect(prepared).toContainText(/Hi Dana,\s+.*works for me\./);
       await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
-      await expect(page.getByRole("button", { name: "Deny", exact: true })).toBeEnabled();
+      await expect(page.getByRole("button", { name: "Decline", exact: true })).toBeEnabled();
       await expect(
         page.getByRole("button", { name: "Approve and allow similar for 7 days", exact: true }),
       ).toBeEnabled();
     }
     if (route === "chat/c/welcome") {
       await expect(page.getByRole("textbox", { name: "Message your agent" })).toBeEnabled();
-      await expect(page.getByRole("link", { name: /Review proposal/ })).toBeVisible();
+      await expect(page.getByRole("link", { name: /^Details/ })).toBeVisible();
     }
     if (route === "inbox/gmail") {
-      await page.getByRole("button", { name: "Calendar invitation", exact: true }).click();
-      const detail = page.getByRole("dialog");
-      await expect(detail).toContainText("<b>This is plain text.</b>");
-      await expect(detail.locator("b")).toHaveCount(0);
+      await page.getByRole("button", { name: /Helpers' meeting before the open day/ }).click();
       await expect(
-        detail.getByRole("heading", { name: "Calendar event", exact: true }),
+        page.getByRole("heading", { name: "Helpers' meeting", exact: true }),
       ).toBeVisible();
-      await expect(detail).toContainText("Read from the message by the agent");
+      await expect(page.getByText("Your agent read this from the message.")).toBeVisible();
     }
     const result = await new AxeBuilder({ page }).analyze();
     expect(

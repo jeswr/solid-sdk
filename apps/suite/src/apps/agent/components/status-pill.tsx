@@ -90,7 +90,7 @@ export function StatusPill({ status }: { status: AgentStatus }) {
         stopped={status.ownerHalted === true}
         localStop={status.state === "stopped" && status.ownerHalted !== true}
         unknown={status.controlLimit === true}
-        triggerLabel={`Agent status: ${word}${seen ? `, ${seen}` : ""}`}
+        triggerLabel={`Agent status: ${word}${seen && ` ${seen}`}`}
         trigger={
           <>
             <span aria-live="polite">
@@ -105,7 +105,7 @@ export function StatusPill({ status }: { status: AgentStatus }) {
                 label={word}
               />
             </span>
-            {seen && <small>{seen}</small>}
+            {seen && <small> {seen}</small>}
             <ChevronsUpDown size={14} aria-hidden="true" />
           </>
         }

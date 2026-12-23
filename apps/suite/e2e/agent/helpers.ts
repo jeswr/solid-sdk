@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
@@ -33,5 +34,5 @@ export async function setupAgentKey(page: Page) {
     .getByRole("dialog")
     .getByRole("button", { name: "Set up this device", exact: true })
     .click();
-  await expect(page.getByText("Key ready", { exact: true })).toBeVisible();
+  await expect(page.getByText("This device can approve", { exact: true })).toBeVisible();
 }

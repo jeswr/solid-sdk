@@ -18,7 +18,7 @@ export function Command({ command, label = "Copy command" }: { command: string; 
       <Button
         variant="outline"
         size="sm"
-        aria-label={label}
+        aria-label={copied ? label.replace(/^Copy/, "Copied") : label}
         onClick={() =>
           void navigator.clipboard.writeText(command).then(
             () => {
