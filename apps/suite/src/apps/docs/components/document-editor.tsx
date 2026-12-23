@@ -25,6 +25,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
 import { SuiteFrame } from "@/components/interim-shell/suite-frame";
+import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { TemplatePicker } from "@/components/templates/template-picker";
 import { encodeRef } from "@/lib/refs";
@@ -111,6 +112,7 @@ export function DocumentEditor({
     [session, resource, capabilities],
   );
   if (error) {
+    const grant = resource && sharedLinkGrant(session, resource, error);
     const forbidden = error instanceof Error && "status" in error && error.status === 403;
     const missing =
       error instanceof Error &&
@@ -123,10 +125,22 @@ export function DocumentEditor({
               ? "This document isn't here any more"
               : forbidden
                 ? "You don't have access to this"
-                : "We couldn't open this document"
+                : grant
+                  ? "This document is private"
+                  : "We couldn't open this document"
           }
         >
-          {!missing && !forbidden && <Button onClick={recover}>Open last saved copy</Button>}
+          {grant && (
+            <OpenSharedLink
+              grant={grant}
+              addresses={[resource, docContainerUrls(resource).container]}
+              kind="document"
+              onGranted={recover}
+            />
+          )}
+          {!missing && !forbidden && !grant && (
+            <Button onClick={recover}>Open last saved copy</Button>
+          )}
           {forbidden && request?.caps.accessRequests && <RequestAccess {...request} />}
           <Button asChild variant="outline">
             <Link href="/docs">Go to Documents</Link>

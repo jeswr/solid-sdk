@@ -51,6 +51,14 @@ export interface OwnerOnlyOptions extends Pick<AccessClientOptions, "storage" | 
    * bounded in count (64 resources, 1 MiB per access document) but not in time.
    */
   signal?: AbortSignal | undefined;
+  /**
+   * Judge only what a new member of the container `url` would inherit, leaving out grants on the
+   * container itself: a Community Solid Server pod root is publicly readable by default while
+   * what is created in it is not. It says nothing about the container's own listing, or about
+   * members that already exist with their own access document. A resource that is not a
+   * container refuses, as does a WAC document without member defaults.
+   */
+  membersOnly?: boolean | undefined;
 }
 
 /** Deliberately excludes policy text, identifiers and transport error messages. */
@@ -211,13 +219,13 @@ function assertAgrees(
 }
 
 async function inspect(
-  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId">,
+  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId" | "membersOnly">,
   model: "wac" | "acp",
   acpDialect: "css" | "ess" | undefined,
   explicitModel: boolean,
   audience?: Audience,
 ): Promise<Inspection> {
-  const { storage, url, ownerWebId } = options;
+  const { storage, url, ownerWebId, membersOnly = false } = options;
   const evaluated: string[] = [];
   const done = (result: OwnerOnlyResult, decidedBy?: string): Inspection => ({
     result,
@@ -249,6 +257,7 @@ async function inspect(
       if (current === url) {
         container = head.kind === "container";
         evidence = hasWacEvidence(head);
+        if (membersOnly && !container) return done(refused("unknown"));
       }
       const found = locate(head, storage, root);
       if ("problem" in found) return done(refused("unknown"));
@@ -280,14 +289,14 @@ async function inspect(
       if (!parsed.grants.length) return done(refused("unrepresentable"));
       if (
         model === "wac" &&
-        current !== url &&
+        (current !== url || membersOnly) &&
         !parsed.grants.some((grant) => grant.appliesTo !== "resource")
       )
         return done(refused("unknown"));
       for (const grant of parsed.grants) {
         if (
           !grant.modes.size ||
-          (current !== url && grant.appliesTo === "resource") ||
+          ((current !== url || membersOnly) && grant.appliesTo === "resource") ||
           (current === url && !container && grant.appliesTo === "members")
         )
           continue;
@@ -389,13 +398,13 @@ export async function checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOn
  * the check rejects with its reason.
  */
 export async function checkOwnerOnlyAuto(
-  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId" | "signal">,
+  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId" | "signal" | "membersOnly">,
 ): Promise<OwnerOnlyAutoResult> {
   return withSignal(options.storage, options.signal, (storage) => auto({ ...options, storage }));
 }
 
 async function auto(
-  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId">,
+  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId" | "membersOnly">,
 ): Promise<OwnerOnlyAutoResult> {
   const detected = await detectAccessControl(options);
   const reported = ({ result, decidedBy, evaluated }: Inspection): OwnerOnlyAutoResult => ({

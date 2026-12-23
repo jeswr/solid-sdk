@@ -88,7 +88,11 @@ the run signal throughout policy reads. A failed privacy proof resolves to `fals
 violation, abort, or failure while probing or creating a destination can reject. Use
 `checkOwnerOnly` directly for an existing resource or container. Only `beforeWrite(url, guard)`
 honours a session's refusal; plain `verify(url)` may still create missing empty containers (only
-under a parent proven owner-only). Its single client observes the run signal, so a cancellation
+under a parent proven owner-only, or directly in a pod root whose member defaults are). A pod
+root is judged only by what a new container would inherit (`checkOwnerOnly`'s `membersOnly`),
+because servers commonly publish the root itself, as Community Solid Server does by default; the
+name of a folder created there is then as visible as the root's listing, and the new folder is
+verified in full before anything is written into it. Its single client observes the run signal, so a cancellation
 can interrupt a dispatched container create. Without `acpDialect` (trusted deployment knowledge,
 as for `checkOwnerOnly`) both factories verify WAC pods only: on an ACP pod every check is false.
 `acpDialect: 'detect'` runs every check through `checkOwnerOnlyAuto` instead, which takes the
@@ -111,8 +115,9 @@ HEAD, a create that fails other than with 412 or times out, an owner-only confli
 removes them the same way before the rejection propagates; only a guard refusal removes nothing.
 The clean-up races other writers: a concurrent verifier that met one of these containers (a 412
 on its create) may be about to write into it when this clean-up deletes it, and its write then
-recreates the container implicitly with inherited access. The parent was proven owner-only and
-the after-write confirmation re-checks, so this can cost that write, not privacy.
+recreates the container implicitly with inherited access. The parent was proven owner-only (or
+is a pod root with owner-only member defaults) and the after-write
+confirmation re-checks, so this can cost that write, not privacy.
 
 **Audience comparison for shared documents.** `checkAudienceWithin({ storage, source,
 destination, ownerWebId, acpDialect?, signal? })` resolves `{ within: true }` when everyone the

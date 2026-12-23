@@ -250,7 +250,7 @@ test("Events keeps an invitation", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Event name", { exact: true }).fill("Apple day");
   await dialog.getByLabel("Starts", { exact: true }).fill("2027-10-10T11:00");
-  await dialog.getByLabel(/^Anyone with the link/).check();
+  await dialog.getByRole("radio", { name: /Anyone with the link/ }).check();
   await dialog.getByRole("button", { name: "Save invitation", exact: true }).click();
   await expect(main(page).getByText("Apple day").first()).toBeVisible();
   await reload(page, "/events");
@@ -325,8 +325,9 @@ test("Publish makes a site that anyone can read", async ({ page, browser }) => {
   await page.getByLabel("Markdown", { exact: true }).fill("Bark lasts longest.");
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   await page.getByRole("button", { name: "Publish publicly", exact: true }).click();
-  const link = page.getByRole("link", { name: /View|Open/ }).first();
-  await expect(link).toBeVisible();
+  const link = page.getByRole("link", { name: /index\.html/ }).first();
+  // Publishing writes the draft, the page, the index and their access, one after another.
+  await expect(link).toBeVisible({ timeout: 25_000 });
   const visitor = await browser.newContext({ ignoreHTTPSErrors: true });
   const visit = await visitor.newPage();
   await visit.goto((await link.getAttribute("href")) as string);

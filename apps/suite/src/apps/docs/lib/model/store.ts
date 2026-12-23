@@ -103,6 +103,7 @@ export class DocsStore {
     private readonly podRoot: string,
     private readonly webId: string,
     private readonly fetchImpl: typeof fetch,
+    private readonly opened: () => string | undefined = () => undefined,
   ) {
     // Account requests, including copy adapters and profile reads, must never
     // follow a server-selected destination with the caller's credentials.
@@ -115,7 +116,15 @@ export class DocsStore {
     return docContainerUrls(slug, this.container);
   }
 
+  /**
+   * The user's own document folders, plus the one document they opened from another pod: its
+   * owner's access rules decide what they may do there. Never a second address in this pod.
+   */
   private assertScope(url: string, write = false): void {
+    if (url === this.opened() && !url.startsWith(this.podRoot)) {
+      docContainerUrls(url); // throws unless this names a document
+      return;
+    }
     if (
       !isDirectChild(url, this.container) &&
       (write || !isDirectChild(url, this.legacyContainer))
@@ -517,7 +526,9 @@ export function createDocsStore(options: {
   podRoot: string;
   webId: string;
   fetchImpl: typeof fetch;
+  /** The document the user opened by its address, which may belong to somebody else's pod. */
+  opened?: () => string | undefined;
 }): DocsStore {
-  return new DocsStore(options.podRoot, options.webId, options.fetchImpl);
+  return new DocsStore(options.podRoot, options.webId, options.fetchImpl, options.opened);
 }
 export { DOCS_SLUG, docContainerUrls, nameFromUrl, toSlug };

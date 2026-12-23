@@ -323,7 +323,8 @@ function TasksChrome({ children }: { children: ReactNode }) {
         {quickAdd && inbox && (
           <Composer
             modal
-            project={inbox}
+            // On a project's page a new task belongs to that project; elsewhere, to the Inbox.
+            project={activeProject ?? inbox}
             due={
               pathname === "/tasks/today"
                 ? parseQuickAdd("today", {

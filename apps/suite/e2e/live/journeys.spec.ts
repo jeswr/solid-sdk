@@ -58,10 +58,12 @@ test("sign up, first run, make something, sign out and come back to it", async (
     await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Ring the nursery");
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await expect(note).toBeVisible();
+    await settled(page);
   });
   await test.step("sign out leaves nothing behind", async () => {
-    await page.goto("/settings/account");
-    await page.getByRole("main").getByRole("button", { name: "Sign out", exact: true }).click();
+    await page.goto("/home");
+    await page.getByRole("button", { name: `Account: ${person.name}`, exact: true }).click();
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await page.waitForURL(/\/(signin|welcome)/);
     await page.goto("/notes");
     await expect(page.getByText("Ring the nursery")).toHaveCount(0);
@@ -107,6 +109,13 @@ test.describe("two people", () => {
     await dialog.getByRole("button", { name: "Done", exact: true }).click();
     return link;
   }
+  /** Bob opens the link; his account goes to another person's pod only once he agrees. */
+  async function openShared(link: string): Promise<Page> {
+    const theirs = await bob.context.newPage();
+    await theirs.goto(link);
+    await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+    return theirs;
+  }
 
   test("a document shared for editing carries both people's words", async () => {
     const page = await alice.context.newPage();
@@ -117,8 +126,7 @@ test.describe("two people", () => {
     await page.getByRole("button", { name: "Share", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await shareWithBob(page, dialog, "Editor");
-    const theirs = await bob.context.newPage();
-    await theirs.goto(await copiedLink(page, dialog));
+    const theirs = await openShared(await copiedLink(page, dialog));
     const body = theirs.getByRole("textbox", { name: "Document body" });
     await expect(body).toContainText("Alice: Mondays");
     await body.press("Control+End");
@@ -135,6 +143,8 @@ test.describe("two people", () => {
   test("a file shared from Drive opens for that person, until it is taken back", async () => {
     const page = await alice.context.newPage();
     await page.goto("/drive/my");
+    // The first visit to a new pod creates Drive's folder.
+    await page.getByTestId("drive-upload-input").waitFor({ state: "attached", timeout: 25_000 });
     await page.getByTestId("drive-upload-input").setInputFiles({
       name: "gate-code.txt",
       mimeType: "text/plain",
@@ -143,7 +153,6 @@ test.describe("two people", () => {
     const row = page.locator("tr[data-url]").filter({ hasText: "gate-code.txt" });
     await expect(row).toBeVisible();
     const url = (await row.getAttribute("data-url")) as string;
-    const theirs = await bob.context.newPage();
     const link = async () => {
       await row.focus();
       if ((await row.getAttribute("aria-selected")) !== "true") await row.press("Space");
@@ -156,13 +165,15 @@ test.describe("two people", () => {
     const dialog = await link();
     await shareWithBob(page, dialog, "Viewer");
 
-    await theirs.goto(`/drive/p/${encodeRef(url)}`);
+    const theirs = await openShared(`/drive/p/${encodeRef(url)}`);
     await expect(theirs.getByText("The gate code is 4412")).toBeVisible();
     const person = dialog.getByRole("listitem").filter({ hasText: bob.person.name });
     await person.getByRole("combobox").click();
     await page.getByRole("option", { name: /Remove/ }).click();
     await expect(person).toHaveCount(0);
     await theirs.reload();
+    await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+    await expect(theirs.getByText("You don't have access to this file")).toBeVisible();
     await expect(theirs.getByText("The gate code is 4412")).toHaveCount(0);
     await theirs.close();
     await page.close();
@@ -192,13 +203,48 @@ test.describe("two people", () => {
     await page.getByRole("button", { name: "Share", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Share Plot 12", exact: true });
     await shareWithBob(page, dialog, "Editor");
-    const theirs = await bob.context.newPage();
-    await theirs.goto(await copiedLink(page, dialog));
+    const theirs = await openShared(await copiedLink(page, dialog));
     await expect(theirs.getByRole("main").getByText("Mend the fence").first()).toBeVisible();
     await add(theirs, "Order gravel");
     await settled(theirs);
     await page.reload();
     await expect(page.getByRole("main").getByText("Order gravel").first()).toBeVisible();
+    await theirs.close();
+    await page.close();
+  });
+
+  test("a shared note opens for the other person", async () => {
+    const page = await alice.context.newPage();
+    await page.goto("/notes");
+    await page.getByRole("button", { name: "Create a note", exact: true }).click();
+    await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Water butt");
+    await page.getByRole("textbox", { name: "Note text", exact: true }).fill("Check the tap");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await settled(page);
+    await page.getByRole("main").getByText("Water butt").first().click();
+    await page.getByRole("button", { name: "Collaborator", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: /^Share / });
+    await shareWithBob(page, dialog, "Viewer");
+    const theirs = await openShared(await copiedLink(page, dialog));
+    await expect(theirs.getByText("Check the tap").first()).toBeVisible();
+    await theirs.close();
+    await page.close();
+  });
+
+  test("a shared spreadsheet opens for the other person", async () => {
+    const page = await alice.context.newPage();
+    await page.goto("/sheets/new");
+    const cell = (on: Page) => on.locator('canvas[id^="univer-sheet-main-canvas"]');
+    await cell(page).click({ position: { x: 80, y: 32 } });
+    await page.keyboard.type("Compost");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(/^Saved/).first()).toBeVisible();
+    await page.getByRole("button", { name: "Share", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: /^Share / });
+    await shareWithBob(page, dialog, "Editor");
+    const theirs = await openShared(await copiedLink(page, dialog));
+    await expect(cell(theirs)).toBeVisible();
+    await expect(theirs.getByText("View only").first()).toBeVisible();
     await theirs.close();
     await page.close();
   });

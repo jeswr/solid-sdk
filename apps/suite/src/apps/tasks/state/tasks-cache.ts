@@ -673,7 +673,21 @@ export class TasksCache {
     this.tail = run;
     return run;
   }
+  /** Projects this tab has started to create, by the address each has until it is saved. */
+  private readonly creating = new Map<string, Promise<StoredProject | undefined>>();
+  /**
+   * The project as the pod has it. A new project is on screen before it is saved, under an
+   * address of its own that never exists in the pod, so writes into it wait for the real one.
+   */
+  async savedProject(project: StoredProject): Promise<StoredProject | undefined> {
+    const creating = this.creating.get(project.url);
+    if (!creating) return project;
+    const saved = await creating;
+    return saved && this.project(saved.url);
+  }
   createTask(project: StoredProject, data: NewTask): Promise<StoredTask | undefined> {
+    if (this.creating.has(project.url))
+      return this.savedProject(project).then((saved) => saved && this.createTask(saved, data));
     return this.prepareTaskCreate(project, data)();
   }
   /** One queue reservation protects an import while independent task documents write four at a time.
@@ -1999,6 +2013,7 @@ export class TasksCache {
         .finally(() => {
           running = undefined;
         });
+      this.creating.set(url, running);
       return running;
     };
     return run;

@@ -21,12 +21,14 @@ export type Services = Pick<YSolidOptions, "storage" | "fetch" | "live" | "mode"
   notifications?: Pick<NotificationsClient, "subscribe">;
 };
 
+/** The services of the storage that holds `document`, which may be another person's pod. */
 export async function documentServices(
   session: PodSession,
   caps: SuiteEnv["SUITE_TEST_CAPS"],
+  document = session.storageUrl,
 ): Promise<Services> {
   const { storage, features } = await createPodClient({
-    storage: session.storageUrl,
+    storage: document.startsWith(session.storageUrl) ? session.storageUrl : document,
     fetch: session.fetch,
     capabilities: await sessionCapabilitiesCache(session),
   });
