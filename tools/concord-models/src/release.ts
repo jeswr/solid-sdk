@@ -1,13 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
 /** The release a package is pinned to: copies of Concord's files, with their hashes. */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DataFactory, Parser, Store } from "n3";
+import type { NamedNode, Quad_Object } from "@rdfjs/types";
+import { DataFactory, Parser, Store, Writer } from "n3";
 import { type Bindings, type OlderTypes, toCodegenShapes } from "./shapes.ts";
 
 const OWL = "http://www.w3.org/2002/07/owl#";
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+const TARGET_CLASS = "http://www.w3.org/ns/shacl#targetClass";
 const FILES = ["ontology.ttl", "ontology.shacl.ttl"] as const;
 /** Reads one file of a release, given its ending: `.ttl` or `.shacl.ttl`. */
 export type Source = (ending: string) => Promise<string>;
@@ -29,6 +31,7 @@ const paths = (dir: string) => ({
   config: join(dir, "codegen/concord.json"),
   release: join(dir, "codegen/concord"),
   shapes: join(dir, "codegen/shapes.ttl"),
+  ontology: join(dir, "codegen/ontology.ttl"),
 });
 function readConfig(dir: string): Partial<Concord> {
   const config = JSON.parse(readFileSync(paths(dir).config, "utf8")) as Partial<Concord>;
@@ -59,6 +62,56 @@ function classesOf(turtle: string): Set<string> {
   return new Set(classes.filter((c) => c.termType === "NamedNode").map((c) => c.value));
 }
 
+/**
+ * The ontology without its rule classes, or undefined if it has none. Concord keeps a profile's rules
+ * about borrowed classes, and all advice, on classes made for the purpose. Its shapes show those rules
+ * on the class they are about and leave these out, but the generator would want a shape for each.
+ */
+function withoutRuleClasses(ontology: string, shapes: string): string | undefined {
+  const store = new Store(new Parser({ blankNodePrefix: "" }).parse(ontology));
+  const target = DataFactory.namedNode(TARGET_CLASS);
+  const shaped = new Store(new Parser().parse(shapes));
+  // An ordinary class that happens to have a sh:targetClass has a shape, like every class of the ontology.
+  const held = store
+    .getSubjects(target, null, null)
+    .filter((s) => s.termType === "NamedNode" && !shaped.countQuads(null, target, s, null));
+  if (!held.length) return undefined;
+  const lists = store.extractLists();
+  const writer = new Writer({
+    prefixes: { owl: OWL, rdfs: "http://www.w3.org/2000/01/rdf-schema#" },
+  });
+  // Blank nodes are written where they are used, as their labels differ from one reading to the next.
+  const inline = (object: Quad_Object): Quad_Object => {
+    if (object.termType !== "BlankNode") return object;
+    const items = lists[object.value];
+    if (items)
+      return writer.list(
+        items.map((item) => inline(item as Quad_Object)),
+      ) as unknown as Quad_Object;
+    return writer.blank(
+      store
+        .getQuads(object, null, null, null)
+        .map((quad) => ({ predicate: quad.predicate as NamedNode, object: inline(quad.object) })),
+    );
+  };
+  let loose = 0;
+  const gone = new Set(held.map((s) => s.value));
+  for (const subject of store.getSubjects(null, null, null)) {
+    const used = subject.termType === "BlankNode" && store.countQuads(null, null, subject, null);
+    if (used || gone.has(subject.value)) continue;
+    // Such as "these classes share no members", which nothing points to.
+    const as = subject.termType === "BlankNode" ? DataFactory.blankNode(`b${loose++}`) : subject;
+    for (const quad of store.getQuads(subject, null, null, null))
+      writer.addQuad(as, quad.predicate, inline(quad.object));
+  }
+  let out = "";
+  writer.end((error, result) => {
+    if (error) throw error;
+    out = result;
+  });
+  return out;
+}
+
 /** Concord's shapes name the version they are derived from, so files of two releases can't be mixed. */
 function assertTogether(ontology: string, shapes: string): void {
   const versionIri = new Store(new Parser().parse(ontology)).getObjects(
@@ -75,8 +128,11 @@ function assertTogether(ontology: string, shapes: string): void {
     throw new Error(`The shapes are derived from ${source}, not from ${versionIri}`);
 }
 
-/** The shapes file the generator should read. Fails if a copied file is not the one pinned. */
-export function shapesFor(dir: string): string {
+/**
+ * What the generator should read: the shapes, and the ontology if the release's own won't do. Fails
+ * if a copied file is not the one pinned.
+ */
+export function inputsFor(dir: string): { shapes: string; ontology: string | undefined } {
   const { release, fields = {}, olderTypes } = readConfig(dir);
   if (!release) throw new Error("No release yet: run `concord-models pull <source>`");
   const texts = FILES.map((file) => {
@@ -92,24 +148,35 @@ export function shapesFor(dir: string): string {
     throw new Error(
       `concord.json pins ${release.ontology} ${release.version}, but the file is ${said.ontology} ${said.version}`,
     );
-  return toCodegenShapes(
-    texts[1] ?? "",
-    fields,
-    `# Made by @jeswr/concord-models from ${release.ontology} ${release.version} and concord.json. Do not edit.\n`,
-    olderTypes,
-    classesOf(texts[0] ?? ""),
-  );
+  const made = `# Made by @jeswr/concord-models from ${release.ontology} ${release.version}`;
+  const ontology = withoutRuleClasses(texts[0] ?? "", texts[1] ?? "");
+  return {
+    shapes: toCodegenShapes(
+      texts[1] ?? "",
+      fields,
+      `${made} and concord.json. Do not edit.\n`,
+      olderTypes,
+      classesOf(ontology ?? texts[0] ?? ""),
+    ),
+    ontology: ontology && `${made}, without its rule classes. Do not edit.\n${ontology}`,
+  };
 }
 
 export function sync(dir: string): void {
-  writeFileSync(paths(dir).shapes, shapesFor(dir));
+  const { shapes, ontology } = inputsFor(dir);
+  writeFileSync(paths(dir).shapes, shapes);
+  if (ontology) writeFileSync(paths(dir).ontology, ontology);
+  else rmSync(paths(dir).ontology, { force: true });
 }
 
-/** Throws unless codegen/shapes.ttl is what the pinned release gives. */
+/** Throws unless codegen/shapes.ttl, and codegen/ontology.ttl if needed, are what the pinned release gives. */
 export function check(dir: string): void {
-  const { shapes } = paths(dir);
-  if (!existsSync(shapes) || readFileSync(shapes, "utf8") !== shapesFor(dir))
-    throw new Error("codegen/shapes.ttl is out of date: run `concord-models sync`");
+  const made = inputsFor(dir);
+  for (const name of ["shapes", "ontology"] as const) {
+    const file = paths(dir)[name];
+    if ((existsSync(file) ? readFileSync(file, "utf8") : undefined) !== made[name])
+      throw new Error(`codegen/${name}.ttl is out of date: run \`concord-models sync\``);
+  }
 }
 
 /** JSON as this repository's formatter writes it, so a pull leaves nothing to reformat. */
@@ -136,7 +203,8 @@ export async function pull(dir: string, source: Source): Promise<Pin> {
     throw new Error(`${pin.ontology} ${pin.version} is already pinned with different files`);
   assertTogether(ontology, shapes);
   // Before anything is written, so a release the bindings don't fit leaves the package as it was.
-  toCodegenShapes(shapes, before.fields ?? {}, "", before.olderTypes, classesOf(ontology));
+  const declared = classesOf(withoutRuleClasses(ontology, shapes) ?? ontology);
+  toCodegenShapes(shapes, before.fields ?? {}, "", before.olderTypes, declared);
   mkdirSync(release, { recursive: true });
   writeFileSync(join(release, FILES[0]), ontology);
   writeFileSync(join(release, FILES[1]), shapes);
