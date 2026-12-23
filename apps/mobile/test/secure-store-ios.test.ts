@@ -165,7 +165,10 @@ describe("iOS secure store guardrails", () => {
     expect(proxy).toContain("override func forwardingTarget(for selector: Selector!) -> Any?");
     expect(proxy).toContain("return inner?.responds(to: selector) == true ? inner : nil");
     expect(proxy).toMatch(
-      /func webView\(_ webView: WKWebView, didCommit navigation: WKNavigation!\) \{\s+committed\(\)\s+inner\?\.webView\?\(webView, didCommit: navigation\)/,
+      /func webView\(_ webView: WKWebView, didCommit navigation: WKNavigation!\) \{\s+replaced\(\)\s+inner\?\.webView\?\(webView, didCommit: navigation\)/,
+    );
+    expect(proxy).toMatch(
+      /didStartProvisionalNavigation navigation: WKNavigation!\) \{\s+replaced\(\)\s+inner\?\.webView\?\(webView, didStartProvisionalNavigation: navigation\)/,
     );
     const main = read("App/MainViewController.swift");
     expect(main).toContain("private var navigationGuard: SecureStoreNavigationGuard?");

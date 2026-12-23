@@ -12,6 +12,12 @@ window.__e2e = {
 };
 (() => {
   const state = window.__e2e;
+  if (location.search.startsWith("?silent=")) {
+    addEventListener("load", () => {
+      state.done = true;
+    });
+    return;
+  }
   let reading = true;
   const reader = async (index) => {
     while (reading) {

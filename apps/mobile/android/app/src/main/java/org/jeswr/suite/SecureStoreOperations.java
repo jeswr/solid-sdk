@@ -49,8 +49,8 @@ final class SecureStoreOperations {
     private boolean foreground;
     private long nextId;
     private long generation;
-    /** Which of a new document's two signals has arrived without the other. */
-    private boolean started, spoke;
+    /** Above zero while a new document's own page-started signal may still be queued. */
+    private int settling;
     private final Map<String, Long> keyGenerations = new HashMap<>();
     private final Map<String, ArrayDeque<Ticket>> admittedReads = new HashMap<>();
     private Operation pending;
@@ -62,19 +62,19 @@ final class SecureStoreOperations {
     synchronized void foreground(boolean active) { foreground = active; if (!active) cancel(); }
     synchronized boolean foreground() { return foreground; }
     /**
-     * A new main-frame document sent its first message, so every earlier read belongs to another
-     * document. The page-started signal for the same document may come before or after this.
+     * A new main-frame document sent its first message: every earlier read belongs to another one.
+     * WebView posted this document's page-started signal to the main thread when it committed, so a
+     * signal still to come is already queued ahead of the task that ends the settling here.
      */
     synchronized void document() {
         cancel();
-        if (started) started = false;
-        else spoke = true;
+        settling++;
+        main.execute(this::settled);
     }
+    private synchronized void settled() { settling--; }
     /** WebView reported a new main-frame page: cancel the old page's reads, never the new one's. */
     synchronized void navigation() {
-        if (spoke) { spoke = false; return; } // Its first message already cancelled them.
-        cancel();
-        started = true;
+        if (settling == 0) cancel(); // Otherwise the new page's first message already did.
     }
     synchronized void remove(String key) {
         keyGenerations.put(key, keyGenerations.getOrDefault(key, 0L) + 1);

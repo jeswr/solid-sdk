@@ -435,6 +435,14 @@ async function run() {
   await step("A new page's own secure-store reads are never cancelled by its arrival", async () => {
     report.earlyReads = [];
     for (let round = 0; round < 8; round++) {
+      if (round % 2) {
+        // A page that never uses the bridge, like the offline page, must not upset the next one.
+        const silent = `?silent=${round}`;
+        await cdp.evaluate(`location.assign("/early-read.html${silent}"); true`);
+        await poll(`silent page, round ${round}`, () =>
+          cdp.evaluate(`location.search === "${silent}" && window.__e2e?.done === true`),
+        );
+      }
       const path = `/early-read.html?round=${round}`;
       await cdp.evaluate(`location.assign(${JSON.stringify(path)}); true`);
       report.earlyReads.push(

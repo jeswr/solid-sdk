@@ -270,15 +270,16 @@ enum SecureStoreUnlockPreference {
     static func set(_ enabled: Bool) { UserDefaults.standard.set(enabled, forKey: key) }
 }
 
-/// Cancels reads at every main-frame commit before forwarding to Capacitor. All other optional
-/// callbacks keep Capacitor's selector availability and Objective-C message forwarding intact.
+/// Cancels reads when a main-frame load starts and again when it commits, before forwarding to
+/// Capacitor. All other optional callbacks keep Capacitor's selector availability and Objective-C
+/// message forwarding intact.
 final class SecureStoreNavigationGuard: NSObject, WKNavigationDelegate {
     private weak var inner: (NSObject & WKNavigationDelegate)?
-    private let committed: () -> Void
+    private let replaced: () -> Void
 
-    init(inner: NSObject & WKNavigationDelegate, committed: @escaping () -> Void) {
+    init(inner: NSObject & WKNavigationDelegate, replaced: @escaping () -> Void) {
         self.inner = inner
-        self.committed = committed
+        self.replaced = replaced
     }
 
     override func responds(to selector: Selector!) -> Bool {
@@ -289,8 +290,15 @@ final class SecureStoreNavigationGuard: NSObject, WKNavigationDelegate {
         return inner?.responds(to: selector) == true ? inner : nil
     }
 
+    /// Also when the next page is only requested, and the old one, itself still loading, reads on:
+    /// `isLoading` does not change then. In-page moves never come here.
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        replaced()
+        inner?.webView?(webView, didStartProvisionalNavigation: navigation)
+    }
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        committed()
+        replaced()
         inner?.webView?(webView, didCommit: navigation)
     }
 }

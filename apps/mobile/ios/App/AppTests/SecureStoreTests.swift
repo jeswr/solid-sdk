@@ -209,7 +209,7 @@ private final class SecureStoreNavigationFixture {
             cancellation.documentChanged()
             queue.async { store.cancelInvalidated() }
         }
-        let navigation = SecureStoreNavigationGuard(inner: handler, committed: changed)
+        let navigation = SecureStoreNavigationGuard(inner: handler, replaced: changed)
         webView.navigationDelegate = navigation
         self.queue = queue
         self.cancellation = cancellation
@@ -343,6 +343,16 @@ final class SecureStoreNavigationGuardTests: XCTestCase {
         XCTAssertGreaterThan(fixture.handler.policyCalls, 0)
         XCTAssertEqual(fixture.handler.finishes, 1)
         let delegate: WKNavigationDelegate = fixture.navigation
+        // A page still loading when it is replaced changes no isLoading: this callback cancels.
+        let ticket = fixture.cancellation.ticket(key: "a")
+        var starts = 0
+        fixture.handler.started = {
+            XCTAssertFalse(fixture.cancellation.isCurrent(ticket), "Cancel before Capacitor sees the start")
+            starts += 1
+        }
+        delegate.webView?(fixture.webView, didStartProvisionalNavigation: nil)
+        XCTAssertEqual(starts, 1)
+        fixture.handler.started = nil
         // Capacitor's real termination handler reloads the page; this must reach it through
         // Objective-C optional-selector forwarding just like WebKit's policy/finish callbacks.
         begin(fixture, scheme: scheme) { delegate.webViewWebContentProcessDidTerminate?(fixture.webView) }

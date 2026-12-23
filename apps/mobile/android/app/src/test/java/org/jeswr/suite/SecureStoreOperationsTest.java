@@ -148,7 +148,7 @@ public class SecureStoreOperationsTest {
     /** sst-5rq8: the page-started signal is posted, so a new page may already be reading. */
     @Test public void aNewPagesOwnReadSurvivesItsLatePageStartedSignal() {
         operations.foreground(true);
-        operations.navigation(); operations.document();
+        operations.navigation(); operations.document(); main.run();
         Result outgoing = admitRead("old", "a");
         operations.document();
         Result own = admitRead("new", "a");
@@ -161,6 +161,20 @@ public class SecureStoreOperationsTest {
         Result next = admitRead("next", "a"); dispatch.run(); serial.run(); main.run();
         operations.navigation(); main.run();
         assertEquals(List.of("cancelled"), next.events); assertEquals(1, prompts.get(1).cancels);
+    }
+
+    @Test public void aNewPagesOwnReadSurvivesAfterPagesThatNeverUsedTheBridge() {
+        operations.foreground(true);
+        // The offline page sends no message, and a failed load may add a signal of its own.
+        operations.navigation(); operations.navigation();
+        for (int page = 0; page < 3; page++) {
+            operations.document();
+            Result own = admitRead("read", "a");
+            operations.navigation();
+            dispatch.run(); serial.run(); main.run();
+            prompts.get(page).callback.success("authorized"); serial.run(); main.run();
+            assertEquals(List.of("secret:1"), own.events);
+        }
     }
 
     @Test public void aNewPagesReadsSurviveWhenItsPageStartedSignalComesFirst() {

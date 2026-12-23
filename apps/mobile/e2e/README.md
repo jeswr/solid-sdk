@@ -115,7 +115,8 @@ Checks require explicit evidence and exit nonzero on failure:
   the inbox and listener history must be empty. This cannot pass because the file is missing
   or because an activity disappeared before processing.
 - `/early-read.html` is opened eight times. It reads the secure store from its first script until
-  750 ms after its first drawing, and no read may fail. The app cancels the outgoing page's reads
+  750 ms after its first drawing, and no read may fail. Every other
+  time a page that never uses the bridge comes first. The app cancels the outgoing page's reads
   when a page is replaced; cancelling the new page's own read showed people "Your session ended"
   right after signing in (sst-5rq8).
 - `/navigation.html` tries `location.assign` to the foreign origin. After a bounded two-second
