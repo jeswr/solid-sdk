@@ -1,0 +1,128 @@
+// AUTHORED-BY Claude Opus 5.6
+/** The release a package is pinned to: copies of Concord's files, with their hashes. */
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DataFactory, Parser, Store } from "n3";
+import { type Bindings, toCodegenShapes } from "./shapes.ts";
+
+const OWL = "http://www.w3.org/2002/07/owl#";
+const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+const FILES = ["ontology.ttl", "ontology.shacl.ttl"] as const;
+/** Reads one file of a release, given its ending: `.ttl` or `.shacl.ttl`. */
+export type Source = (ending: string) => Promise<string>;
+
+interface Pin {
+  ontology: string;
+  version: string;
+  sha256: Record<string, string>;
+}
+interface Concord {
+  release: Pin;
+  fields: Bindings;
+}
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+const paths = (dir: string) => ({
+  config: join(dir, "codegen/concord.json"),
+  release: join(dir, "codegen/concord"),
+  shapes: join(dir, "codegen/shapes.ttl"),
+});
+const readConfig = (dir: string) =>
+  JSON.parse(readFileSync(paths(dir).config, "utf8")) as Partial<Concord>;
+
+function identify(turtle: string): Pick<Pin, "ontology" | "version"> {
+  const store = new Store(new Parser().parse(turtle));
+  const [ontology, other] = store.getSubjects(
+    DataFactory.namedNode(RDF_TYPE),
+    DataFactory.namedNode(`${OWL}Ontology`),
+    null,
+  );
+  if (!ontology || other) throw new Error("The release should declare exactly one ontology");
+  const version = store.getObjects(ontology, DataFactory.namedNode(`${OWL}versionInfo`), null)[0];
+  if (!version) throw new Error(`${ontology.value} doesn't say which version it is`);
+  return { ontology: ontology.value, version: version.value };
+}
+
+/** Concord's shapes name the version they are derived from, so files of two releases can't be mixed. */
+function assertTogether(ontology: string, shapes: string): void {
+  const versionIri = new Store(new Parser().parse(ontology)).getObjects(
+    null,
+    DataFactory.namedNode(`${OWL}versionIRI`),
+    null,
+  )[0]?.value;
+  const source = new Store(new Parser().parse(shapes)).getObjects(
+    null,
+    DataFactory.namedNode("http://purl.org/dc/terms/source"),
+    null,
+  )[0]?.value;
+  if (!versionIri || source !== versionIri)
+    throw new Error(`The shapes are derived from ${source}, not from ${versionIri}`);
+}
+
+/** The shapes file the generator should read. Fails if a copied file is not the one pinned. */
+export function shapesFor(dir: string): string {
+  const { release, fields = {} } = readConfig(dir);
+  if (!release) throw new Error("No release yet: run `concord-models pull <source>`");
+  const texts = FILES.map((file) => {
+    const text = readFileSync(join(paths(dir).release, file), "utf8");
+    if (sha256(text) !== release.sha256[file])
+      throw new Error(
+        `codegen/concord/${file} is not the file of ${release.ontology} ${release.version} that concord.json pins. Change the model in Concord and pull the new release.`,
+      );
+    return text;
+  });
+  const said = identify(texts[0] ?? "");
+  if (said.ontology !== release.ontology || said.version !== release.version)
+    throw new Error(
+      `concord.json pins ${release.ontology} ${release.version}, but the file is ${said.ontology} ${said.version}`,
+    );
+  return toCodegenShapes(
+    texts[1] ?? "",
+    fields,
+    `# Made by @jeswr/concord-models from ${release.ontology} ${release.version} and concord.json. Do not edit.\n`,
+  );
+}
+
+export function sync(dir: string): void {
+  writeFileSync(paths(dir).shapes, shapesFor(dir));
+}
+
+/** Throws unless codegen/shapes.ttl is what the pinned release gives. */
+export function check(dir: string): void {
+  const { shapes } = paths(dir);
+  if (!existsSync(shapes) || readFileSync(shapes, "utf8") !== shapesFor(dir))
+    throw new Error("codegen/shapes.ttl is out of date: run `concord-models sync`");
+}
+
+/** Take a release, replacing the one pinned now, and make the shapes from it. */
+export async function pull(dir: string, source: Source): Promise<Pin> {
+  const [ontology, shapes] = await Promise.all([source(".ttl"), source(".shacl.ttl")]);
+  const { config, release } = paths(dir);
+  const before = existsSync(config) ? readConfig(dir) : {};
+  const said = identify(ontology);
+  if (before.release && before.release.ontology !== said.ontology)
+    throw new Error(`This package uses ${before.release.ontology}, not ${said.ontology}`);
+  const pin: Pin = {
+    ...said,
+    sha256: { [FILES[0]]: sha256(ontology), [FILES[1]]: sha256(shapes) },
+  };
+  // A published version never changes, so different files under the same number are a mistake.
+  if (
+    before.release?.version === pin.version &&
+    FILES.some((file) => before.release?.sha256[file] !== pin.sha256[file])
+  )
+    throw new Error(`${pin.ontology} ${pin.version} is already pinned with different files`);
+  assertTogether(ontology, shapes);
+  // Before anything is written, so a release the bindings don't fit leaves the package as it was.
+  toCodegenShapes(shapes, before.fields ?? {}, "");
+  mkdirSync(release, { recursive: true });
+  writeFileSync(join(release, FILES[0]), ontology);
+  writeFileSync(join(release, FILES[1]), shapes);
+  writeFileSync(
+    config,
+    `${JSON.stringify({ release: pin, fields: before.fields ?? {} }, null, 2)}\n`,
+  );
+  sync(dir);
+  return pin;
+}

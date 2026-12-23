@@ -1,0 +1,24 @@
+{
+  "release": {
+    "ontology": "https://jeswr.org/ns/journal",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "8fa5f54832235a33916f840649a75aa3d2bea084eddf2695e4172363ab04bac5",
+      "ontology.shacl.ttl": "41f19ab5a9d8b28a5b011688a7191e537cc9cc6be9c479be58239604a0adcf9b"
+    }
+  },
+  "fields": {
+    "https://jeswr.org/ns/journal#Entry": {
+      "http://schema.org/dateCreated": "created",
+      "http://schema.org/dateModified": "modified",
+      "http://schema.org/headline": "title",
+      "http://schema.org/articleBody": "text",
+      "http://schema.org/keywords": "tags",
+      "http://schema.org/locationCreated": "location",
+      "http://schema.org/image": {
+        "name": "images",
+        "links": "http"
+      }
+    }
+  }
+}

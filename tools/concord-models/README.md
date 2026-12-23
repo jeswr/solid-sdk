@@ -1,0 +1,42 @@
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+# @jeswr/concord-models
+
+Lets a package take its data model from a release published in
+[Concord](https://github.com/standards-concord/standards-concord) instead of hand-written files.
+Concord publishes an ontology and the SHACL it derives from it. This tool pins a release in the
+package and turns its shapes into what `@jeswr/federation-codegen` reads. The generator itself is
+unchanged.
+
+In the package:
+
+| File | What it is |
+| --- | --- |
+| `codegen/concord.json` | The release (ontology, version, SHA-256 of each file) and the field names. Edit `fields` only. |
+| `codegen/concord/` | Copies of the release's files. Never edited: a changed copy fails the check. |
+| `codegen/shapes.ttl` | Made from the two above. |
+
+```sh
+pnpm run concord pull https://<concord>/def/journal/1.0.0   # or a path, without the ending
+pnpm run concord sync     # after changing the field names
+pnpm run concord check    # what the package's test runs
+pnpm run codegen --update-lock
+```
+
+`fields` maps a class, then a property, to the name the app uses. A property left out keeps the name
+Concord gives it. `{ "name": "images", "links": "http" }` also limits links to `http:` and `https:`.
+
+What changes between Concord's shapes and the generator's:
+
+- A list of a datatype and the types derived from it becomes that datatype. Values an app writes use
+  it, but data written elsewhere with a derived type (such as `xsd:dateTimeStamp` for
+  `xsd:dateTime`) is not read.
+- "An IRI or a blank node" becomes an IRI.
+- The whole-value pattern for "has a visible character" becomes `\S`.
+
+Anything else the tool does not know is an error, never dropped. So is a release whose shapes Concord
+marks as unable to check everything the ontology asks for.
+`packages/solid-journal` is the reference.
+
+A copied release is also a complete ontology file, so it can start the same model on another Concord
+server (New ontology, from a file). Until the public server hosts these models, releases are cut on a
+local one and pulled by path.

@@ -1,0 +1,34 @@
+#!/usr/bin/env node
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * Run in a package's folder:
+ *   concord-models pull <source>   take a release: its address or path without the ending, such
+ *                                  as https://<concord>/def/journal/1.0.0 or ./journal
+ *   concord-models sync            remake codegen/shapes.ttl from the pinned release
+ *   concord-models check           fail if codegen/shapes.ttl or the copied release was edited
+ */
+import { readFile } from "node:fs/promises";
+import { check, pull, type Source, sync } from "./release.ts";
+
+function sourceOf(from: string): Source {
+  if (!/^[a-z]+:\/\//i.test(from)) return (ending) => readFile(from + ending, "utf8");
+  if (!from.startsWith("https://")) throw new Error("A release is taken over https");
+  return async (ending) => {
+    const response = await fetch(from + ending);
+    if (!response.ok) throw new Error(`${from + ending} answered ${response.status}`);
+    return response.text();
+  };
+}
+
+const [command, from] = process.argv.slice(2);
+try {
+  if (command === "pull" && from) {
+    const { ontology, version } = await pull(process.cwd(), sourceOf(from));
+    console.log(`Pinned ${ontology} ${version}`);
+  } else if (command === "sync") sync(process.cwd());
+  else if (command === "check") check(process.cwd());
+  else throw new Error("Use: concord-models pull <source> | sync | check");
+} catch (error) {
+  console.error(error instanceof Error ? error.message : error);
+  process.exitCode = 1;
+}
