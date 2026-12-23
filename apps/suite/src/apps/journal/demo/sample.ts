@@ -26,7 +26,7 @@ const RECENT: Record<number, Story> = {
   ],
   2: [
     "Seedlings everywhere",
-    "Dana gave me two trays of lavender for the north border. They are on every windowsill now.\n\n- Water them in the morning\n- Ask Alex about the spare pots",
+    "Dana gave me two trays of peas and marigolds for the children's table. They are on every windowsill now.\n\n- Water them in the morning\n- Ask Alex about the spare pots",
     "good",
     "garden",
   ],

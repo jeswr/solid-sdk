@@ -3,7 +3,7 @@ import type { ChipRef } from "@jeswr/suite-sdk/chips/core";
 import { createNotesStore } from "@/apps/notes/lib/model/store";
 import { type Block, blocksToHtml, bullets, heading, tasks, text } from "./blocks";
 import { daysAgo, type StoryContext } from "./context";
-import { LINKS, longDay, PEOPLE, type Person, shortDay } from "./facts";
+import { daysBetween, LINKS, longDay, PEOPLE, type Person, shortDay } from "./facts";
 
 export const personChip = (person: Person): ChipRef => ({
   iri: person.webId,
@@ -140,7 +140,7 @@ export async function seedNotes(story: StoryContext): Promise<void> {
     },
     {
       title: LINKS.reviewNotes.label,
-      ago: 0.12,
+      ago: 0.3,
       labels: ["Work"],
       body: [
         text("For ", LINKS.review, " on ", { bold: longDay(dates.review) }, "."),
@@ -169,7 +169,7 @@ export async function seedNotes(story: StoryContext): Promise<void> {
     });
   }
   // One finished note in the archive, so Archive is not an empty room.
-  story.setClock(daysAgo(now, 18));
+  story.setClock(daysAgo(now, daysBetween(dates.ghent.start, dates.today) + 1));
   const done = await store.create({
     title: "Packing for Ghent",
     labels: ["Travel"],

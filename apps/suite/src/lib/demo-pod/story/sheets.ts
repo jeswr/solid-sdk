@@ -183,7 +183,7 @@ export async function seedSheets(story: StoryContext): Promise<void> {
       costs.filter((row) => row[1] === name),
       2,
     );
-  await create(1.2, LINKS.tripCosts.label, [
+  await create(3.02, LINKS.tripCosts.label, [
     {
       name: "Costs",
       widths: [190, 110, 110],

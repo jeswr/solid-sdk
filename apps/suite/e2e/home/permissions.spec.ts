@@ -43,7 +43,7 @@ function card(page: Page, id: string) {
     .filter({ has: page.locator(`article[aria-label="Access for ${id}"]`) });
 }
 function bobCard(page: Page) {
-  return card(page, "bob.demo.pod");
+  return card(page, "Bob Meadow");
 }
 async function open(page: Page) {
   await page.goto("/permissions");
@@ -109,7 +109,7 @@ test("People: keyboard toggle, inherited confirmation, saved policy and Undo; Ma
     bob.locator(".hm-permission-lines").getByText("Everything in Work", { exact: true }),
   ).toBeVisible();
   const toggle = bob.getByRole("switch", {
-    name: "Files · Everything in Work for bob.demo.pod",
+    name: "Files · Everything in Work for Bob Meadow",
     exact: true,
   });
   await toggle.focus();
@@ -124,9 +124,7 @@ test("People: keyboard toggle, inherited confirmation, saved policy and Undo; Ma
   // The save keeps the switch focusable (aria-disabled), so focus returns to it.
   await expect(toggle).toBeFocused();
   await expect(toggle).not.toBeChecked();
-  await expect(bob.getByRole("status")).toContainText(
-    "bob.demo.pod will lose access to your Files",
-  );
+  await expect(bob.getByRole("status")).toContainText("Bob Meadow will lose access to your Files");
   await expect.poll(() => podDocument(page, `${ROOT}drive/Work/.acl`)).not.toContain(BOB);
   await expect
     .poll(() => podDocument(page, `${ROOT}drive/Work/.acl`))
@@ -198,11 +196,11 @@ test("Revoke all and r shortcut list data types and remove all former lines", as
   await bob.locator(".su-permission-trigger").focus();
   await page.keyboard.press("r");
   const confirm = page.getByRole("alertdialog", {
-    name: "Remove all access for bob.demo.pod?",
+    name: "Remove all access for Bob Meadow?",
     exact: true,
   });
   await expect(confirm).toContainText(
-    "bob.demo.pod will no longer be able to see or change Files. You can share again later.",
+    "Bob Meadow will no longer be able to see or change Files. You can share again later.",
   );
   await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(bob.locator(".su-permission-trigger")).toBeFocused();
@@ -212,7 +210,7 @@ test("Revoke all and r shortcut list data types and remove all former lines", as
   await expect(bob).toHaveCount(0);
   await expect.poll(() => podDocument(page, `${ROOT}drive/Work/.acl`)).not.toContain(BOB);
   await expect(
-    page.locator("[data-sonner-toast]").filter({ hasText: "bob.demo.pod no longer has access" }),
+    page.locator("[data-sonner-toast]").filter({ hasText: "Bob Meadow no longer has access" }),
   ).toBeVisible();
   await accessible(page);
   await page.reload();
@@ -224,10 +222,10 @@ test("row names deep-link to person and pseudo-agent detail; unknown accounts ar
   page,
 }) => {
   await open(page);
-  await bobCard(page).getByRole("link", { name: "bob.demo.pod", exact: true }).click();
+  await bobCard(page).getByRole("link", { name: "Bob Meadow", exact: true }).click();
   await expect(page).toHaveURL(`/permissions/a/${encodeRef(BOB)}`);
   await expect(
-    page.getByRole("heading", { level: 2, name: "bob.demo.pod", exact: true }),
+    page.getByRole("heading", { level: 2, name: "Bob Meadow", exact: true }),
   ).toBeVisible();
   await expect(page.getByText("Account ID", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy Account ID", exact: true })).toBeVisible();

@@ -53,7 +53,7 @@ export async function seedDocs(story: StoryContext): Promise<void> {
     {
       title: LINKS.ghentDiary.label,
       slug: "three-days-in-ghent",
-      ago: 16,
+      ago: 17,
       body: [
         heading("Three days in Ghent", 1),
         text("With ", personChip(carol), ". The pictures are in ", LINKS.ghentAlbum, "."),
@@ -82,7 +82,7 @@ export async function seedDocs(story: StoryContext): Promise<void> {
     {
       title: LINKS.openDayPlan.label,
       slug: "open-day-plan",
-      ago: 4,
+      ago: 5.25,
       body: [
         heading("Little Lantern open day", 1),
         text(

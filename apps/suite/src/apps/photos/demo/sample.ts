@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
-import { storyDates } from "../../../lib/demo-pod/story/facts";
+import { addDays, storyDates } from "../../../lib/demo-pod/story/facts";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { changeMembers, coverAlbum, createAlbum, saveAlbum } from "../lib/data/albums";
 import { preferenceStore, setFavourites } from "../lib/data/favourites";
@@ -54,10 +54,12 @@ async function seed(session: PodSession) {
   const refs: string[] = [];
   const now = Date.now();
   const { ghent } = storyDates(now);
-  // The Ghent photos were taken on the trip: one each day. The rest are spread out up to today.
+  // The Ghent photos were taken on the trip: one each day, between the trains there and back. The rest are spread out up to today.
   const takenAt = (index: number) =>
     index % 4 === 2
-      ? Date.parse(`${ghent.start}T17:20:00Z`) + ((index - 2) / 4) * 86_400_000
+      ? Date.parse(
+          `${addDays(ghent.start, (index - 2) / 4)}T${["15:20", "12:20", "10:20"][(index - 2) / 4]}:00Z`,
+        )
       : now - index * 3.5 * 86_400_000;
   for (let index = 0; index < names.length; index++) {
     const scene = scenes[index % scenes.length] as readonly [string, string];

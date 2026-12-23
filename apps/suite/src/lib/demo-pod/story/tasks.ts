@@ -77,7 +77,7 @@ export async function seedTasks(story: StoryContext): Promise<void> {
           section: "Design",
           label: "Client",
           done: 30,
-          description: words("Six interviews. The short version is in ", LINKS.brief, "."),
+          description: words("Six interviews. The best quote is in ", LINKS.launchDeck, "."),
         },
         { id: "colours", title: "Choose the map colours", section: "Design", done: 13 },
         {
@@ -270,6 +270,7 @@ export async function seedTasks(story: StoryContext): Promise<void> {
         time: "18:00",
       },
       { id: "library-books", title: "Take the library books back", due: addDays(dates.today, 1) },
+      { id: "umbrella", title: "Give Maya her umbrella back", due: addDays(dates.today, -1) },
       {
         id: "water-seedlings",
         title: "Water the seedlings",

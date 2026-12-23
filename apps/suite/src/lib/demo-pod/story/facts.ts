@@ -58,6 +58,10 @@ export function dayFrom(now: number, days = 0): string {
 export function addDays(day: string, days: number): string {
   return new Date(Date.parse(`${day}T12:00:00Z`) + days * DAY).toISOString().slice(0, 10);
 }
+/** How many days one ISO calendar day is after another. */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(to) - Date.parse(from)) / DAY);
+}
 const weekday = (day: string) => new Date(`${day}T12:00:00Z`).getUTCDay();
 /** The first given weekday (0 is Sunday) on or after a day. */
 const nextWeekday = (day: string, target: number) => addDays(day, (target - weekday(day) + 7) % 7);
