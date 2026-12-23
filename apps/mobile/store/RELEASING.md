@@ -16,8 +16,8 @@ Identifiers, which can't change after the first upload:
 ## 1. Decide before the first upload
 
 - **Privacy policy.** Both stores require one that covers everything in
-  [data-safety.md](data-safety.md). The suite's `/privacy` page explains pods and offline copies, but
-  not feedback, connected services or push, and gives no way to contact us. Add those first.
+  [data-safety.md](data-safety.md). The suite's `/privacy` page does, but it gives no way to contact
+  us: add an address, and have it read by whoever answers for the app legally.
 - **A support contact.** Google Play publishes an email address. The App Store needs a support page.
 - **Chat.** Both stores expect apps where people message each other to have a way to report content
   and block a person (App Store guideline 1.2, Google Play's user-generated content policy).
