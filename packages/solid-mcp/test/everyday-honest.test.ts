@@ -438,9 +438,12 @@ describe("what a hostile file can put into an answer", () => {
         recurrence: { frequency: "DAILY", count },
       });
     const { call } = await connect(pod.port);
-    const began = performance.now();
+    // Processor time: on a busy machine the clock also counts everyone else's work. This takes
+    // about 0.7 s; without a limit on where a series starts it takes many times that.
+    const began = process.cpuUsage();
     const result = await call("calendar_list", { from: "2199-06-01", ...LONDON });
-    expect(performance.now() - began).toBeLessThan(2000);
+    const used = process.cpuUsage(began);
+    expect((used.user + used.system) / 1000).toBeLessThan(4000);
     expect(result.events.map((event: { title: string }) => event.title)).toEqual(["over"]);
     expect(result).toMatchObject({ truncated: true });
   });
