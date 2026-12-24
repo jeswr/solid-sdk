@@ -1473,6 +1473,9 @@ form.pho-date {
     left: var(--space-4);
     bottom: calc(82px + env(safe-area-inset-bottom));
   }
+  .pho-reading progress {
+    width: 48px;
+  }
   /* More can be added while an upload goes on. */
   :root:has(.pho-dock) .pho-upload-mobile {
     bottom: calc(72px + 88px + env(safe-area-inset-bottom));
