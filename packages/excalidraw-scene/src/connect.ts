@@ -72,15 +72,19 @@ export function withMembers(scene: Scene, ids: readonly string[]): string[] {
 }
 /** These ids with each label swapped for the shape that holds it, so a label is never moved alone. */
 export function withoutLabels(scene: Scene, ids: readonly string[]): string[] {
-  const live = new Set(scene.elements.filter((e) => !e.isDeleted).map((e) => e.id));
+  if (!ids.length) return [];
   const chosen = new Set(ids);
-  const found = new Set<string>();
-  for (const e of scene.elements)
-    if (chosen.has(e.id) && live.has(e.id))
-      found.add(
+  const held = scene.elements.filter((e) => chosen.has(e.id) && !e.isDeleted);
+  // Asked for at every move of the pointer, so the whole board is looked at only for a label.
+  if (!held.some((e) => typeof e.containerId === "string")) return held.map((e) => e.id);
+  const live = new Set(scene.elements.filter((e) => !e.isDeleted).map((e) => e.id));
+  return [
+    ...new Set(
+      held.map((e) =>
         typeof e.containerId === "string" && live.has(e.containerId) ? e.containerId : e.id,
-      );
-  return [...found];
+      ),
+    ),
+  ];
 }
 
 /** Breaks text into rows no wider than `width`, between words where it can. */
