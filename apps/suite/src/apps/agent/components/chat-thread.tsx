@@ -121,7 +121,7 @@ export function Thread({
           box.current.scrollTop = row.offsetTop - 12;
         }
       }
-    } else if (newest?.role === "agent") setBehind(true);
+    } else if (arrived && newest?.role === "agent") setBehind(true);
   }, [newest?.id]);
   // Request cards fill in after their message, and the phone's keyboard shrinks the box.
   useEffect(() => {

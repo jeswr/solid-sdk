@@ -43,6 +43,12 @@ test("Agent keeps a conversation, its new name, and nothing of it once it is del
     await expect(list.getByRole("link", { name: words })).toBeVisible();
     await settled(page);
   };
+  // No agent has ever run on this pod. A conversation can start before one does.
+  await page.goto("/agent/chat");
+  await expect(page.getByRole("heading", { name: "Meet your agent" })).toBeVisible({
+    timeout: 30_000,
+  });
+  await page.getByRole("button", { name: "Look around first" }).click();
   await start("Plan the orchard");
   await start("Order seed potatoes");
   await box.fill("Two kilos of Charlotte");

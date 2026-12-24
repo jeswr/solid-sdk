@@ -87,6 +87,8 @@ function HowThisWorks({ onRefresh }: { onRefresh: () => void }) {
   );
 }
 
+const isTouch = () => matchMedia("(pointer: coarse) and (hover: none)").matches;
+
 /** With `retry`, the pod could not be read: a question asked meanwhile stays, and waits for it. */
 export function AskWorkspace({
   retry,
@@ -180,12 +182,17 @@ export function AskWorkspace({
               started ? "Ask a follow-up, or something new" : "Ask about plans or people"
             }
             onChange={(event) => setQuestion(event.target.value)}
+            onFocus={(event) => {
+              if (isTouch() && started) event.currentTarget.select();
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 ask(question);
-                // Typing the next question replaces this one.
-                event.currentTarget.select();
+                // Typing the next question replaces this one. On a phone the keyboard would cover
+                // the answer, so it goes, and the question is selected when the box is next used.
+                if (isTouch()) event.currentTarget.blur();
+                else event.currentTarget.select();
               }
             }}
           />

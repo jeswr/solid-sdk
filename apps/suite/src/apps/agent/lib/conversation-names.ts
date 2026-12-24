@@ -88,7 +88,8 @@ export function snippet(text: string, query: string): string {
     .map((letter) => folded(letter)[0] ?? " ")
     .join("")
     .indexOf(first);
-  const start = at > AROUND ? at - AROUND / 2 : 0;
+  // Begin with a whole word, a little before what was found.
+  const start = at > AROUND ? words.lastIndexOf(" ", at - AROUND / 2) + 1 : 0;
   const part = words.slice(start, start + 160).join("");
   return start ? `…${part}` : part;
 }

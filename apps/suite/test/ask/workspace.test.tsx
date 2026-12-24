@@ -92,7 +92,10 @@ async function ask(question: string) {
   fireEvent.change(box(), { target: { value: question } });
   await act(async () => fireEvent.keyDown(box(), { key: "Enter" }));
 }
+const touch = vi.fn(() => false);
 beforeEach(() => {
+  touch.mockReturnValue(false);
+  vi.stubGlobal("matchMedia", () => ({ matches: touch() }));
   mocks.connection = "online";
   mocks.read.mockReset();
   history.replaceState(null, "", "/ask");
@@ -166,6 +169,15 @@ it("makes room for the next question: selected after Enter, and cleared with a b
   expect(box().value).toBe("");
   expect(document.activeElement).toBe(box());
   expect(screen.getByRole("region", { name: "Answer" }).textContent).toContain("14 August 2028");
+});
+it("puts the phone's keyboard away for the answer, and selects the question after that", async () => {
+  touch.mockReturnValue(true);
+  await open();
+  box().focus();
+  await ask("When does my passport expire?");
+  expect(document.activeElement).not.toBe(box());
+  act(() => box().focus());
+  expect([box().selectionStart, box().selectionEnd]).toEqual([0, box().value.length]);
 });
 it("copies the answer, and says so when it can't", async () => {
   const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("no"));
