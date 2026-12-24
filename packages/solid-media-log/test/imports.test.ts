@@ -13,6 +13,7 @@ import {
   parseGoodreadsCsv,
   parseLetterboxdCsv,
   parseMediaCsv,
+  parseNetflixCsv,
   parseStoryGraphCsv,
   serializeMediaCsv,
 } from "../src/imports.js";
@@ -363,7 +364,9 @@ it("tells a Letterboxd watchlist by its file name and refuses unknown files", ()
     format: "letterboxd",
     entries: [{ status: "finished" }],
   });
-  expect(() => parseMediaCsv("Artist,Track\nA,B")).toThrow(/Letterboxd, Goodreads or StoryGraph/);
+  expect(() => parseMediaCsv("Artist,Track\nA,B")).toThrow(
+    /Letterboxd, Goodreads, StoryGraph or Netflix/,
+  );
 });
 it("joins the files of one Letterboxd export without losing dates, reviews or ratings", () => {
   const file = (name: string, text: string) => parseMediaCsv(text, name);
@@ -506,4 +509,89 @@ it("tells earlier versions of logs on the shelf from rereads and other works", (
   // Another date is another reading, and one log is an earlier version of one entry only.
   expect(mediaImportRevisions([first], [{ ...second, rating: 4 }]).size).toBe(0);
   expect([...mediaImportRevisions([again, first], [{ ...first, rating: 5 }])]).toEqual([first]);
+});
+
+describe("Netflix's viewing history", () => {
+  const history = (...rows: string[]) => parseMediaCsv(["Title,Date", ...rows].join("\n"));
+  it("logs films on their day, and a series once", () => {
+    const { format, entries, issues } = history(
+      '"Signal Station: Season 2: The Mast","12/20/26"',
+      '"Signal Station: Season 2: Low Tide","12/19/26"',
+      '"Signal Station: Season 2: Low Tide","12/18/26"',
+      '"Signal Station: Season 1: Arrival","11/2/26"',
+      '"The Copper Shore: Part Two","10/14/26"',
+      '"The Copper Shore: Part Two","10/13/26"',
+      '"Harbour Days: Limited Series: One","3/9/26"',
+      '"Tide Tables: Season 4","3/8/26"',
+      '"The Copper Shore: Part Two","1/31/25"',
+    );
+    expect(format).toBe("netflix");
+    expect(issues).toEqual([]);
+    expect(entries).toEqual([
+      {
+        title: "Signal Station",
+        kind: "tv",
+        status: "in-progress",
+        started: "2026-11-02",
+        progress: 2,
+        progressUnit: "episode",
+        source: "Netflix",
+      },
+      {
+        title: "The Copper Shore: Part Two",
+        kind: "film",
+        status: "finished",
+        finished: "2026-10-14",
+        source: "Netflix",
+      },
+      expect.objectContaining({
+        title: "Harbour Days",
+        kind: "tv",
+        status: "finished",
+        finished: "2026-03-09",
+      }),
+      expect.objectContaining({ title: "Tide Tables", kind: "tv" }),
+      expect.objectContaining({ title: "The Copper Shore: Part Two", finished: "2025-01-31" }),
+    ]);
+  });
+  it.each([
+    ["the day first", ["31/12/2026", "01/12/2026"], ["2026-12-31", "2026-12-01"]],
+    ["the month first", ["12/31/26", "1/12/26"], ["2026-12-31", "2026-01-12"]],
+    ["the year first", ["2026-12-31", "2026-1-12"], ["2026-12-31", "2026-01-12"]],
+    ["points between them", ["31.12.26", "12.1.26"], ["2026-12-31", "2026-01-12"]],
+    // Either order can be read, and only one of them is latest first.
+    ["the day first, by their order", ["03/12/26", "04/11/26"], ["2026-12-03", "2026-11-04"]],
+    ["nothing to tell by", ["4/11/26"], ["2026-04-11"]],
+  ])("reads dates with %s", (_, dates, days) => {
+    const { entries } = history(...dates.map((day, index) => `Film ${index},${day}`));
+    expect(entries.map(({ finished }) => finished)).toEqual(days);
+  });
+  it("takes several titles that begin alike for a series, and says what it can't read", () => {
+    const { entries, issues } = history(
+      ...["Salt", "Rope", "Bell", "Glass"].map((name) => `Night Ferry: ${name},5/2/26`),
+      "Room: One,5/1/26",
+      ",5/1/26",
+      "No day,soon",
+      "No such day,123/1/12",
+      `${"x".repeat(501)},5/1/26`,
+    );
+    expect(entries.map(({ title, kind, progress }) => [title, kind, progress])).toEqual([
+      ["Night Ferry", "tv", 4],
+      ["Room: One", "film", undefined],
+    ]);
+    expect(issues.map(({ row, message }) => [row, message])).toEqual([
+      [7, "No title"],
+      [8, "Invalid date"],
+      [9, "Invalid date"],
+      [10, "Enter a title of up to 500 characters"],
+    ]);
+    expect(history().entries).toEqual([]);
+  });
+  it("reads a long history, within limits", () => {
+    const rows = Array.from({ length: 5_100 }, (_, index) => `Show: Season 1: ${index},5/1/26`);
+    expect(history(...rows).entries).toMatchObject([{ title: "Show", progress: 5_100 }]);
+    expect(() => parseNetflixCsv("x".repeat(MAX_IMPORT_CHARS + 1))).toThrow("4 MiB");
+    expect(() => parseNetflixCsv("Title,Day\nA,1/1/26")).toThrow("Title, Date");
+    expect(() => history("a,1/1/26\n".repeat(50_001))).toThrow("50,000 rows");
+  });
 });

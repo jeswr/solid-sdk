@@ -12,6 +12,7 @@ import {
   filterMedia,
   filterYears,
   finishedAgain,
+  folded,
   frontPage,
   groupShelf,
   historyOf,
@@ -23,6 +24,8 @@ import {
   progressStep,
   progressUnitFor,
   readFilters,
+  sameTitle,
+  savedMessage,
   shelfHref,
   sortMedia,
   sourceName,
@@ -31,6 +34,7 @@ import {
   timesFinished,
   timesLabel,
 } from "../../src/apps/media/lib/view";
+import { record as item } from "./kit";
 
 const record = (id: string, data: MediaEntry, modified?: string): MediaRecord => ({
   id,
@@ -324,5 +328,40 @@ describe("a long shelf", () => {
       status: "finished",
       finished: "2026-05-05",
     });
+  });
+});
+
+describe("finding and telling", () => {
+  it("finds words without their accents, and what is called that before what mentions it", () => {
+    expect(folded("Straße Inês")).toBe("strasse ines");
+    const shelf = [
+      item({ title: "Tide", review: "Better than Harbour", started: "2026-05-05" }, "1"),
+      item({ title: "Harbour", creator: "Inês" }, "2"),
+    ];
+    const search = (q: string) =>
+      filterMedia(shelf, readFilters(new URLSearchParams(q))).map(({ data }) => data.title);
+    expect(search("q=harbour")).toEqual(["Harbour", "Tide"]);
+    expect(search("q=harbour&sort=title")).toEqual(["Harbour", "Tide"]);
+    expect(search("q=INES")).toEqual(["Harbour"]);
+  });
+  it("carries on what is open under a title, or else the latest of it", () => {
+    const old = item({ title: "Café", status: "finished", finished: "2024-01-01" }, "1");
+    const late = item({ title: "Cafe", status: "finished", finished: "2025-01-01" }, "2");
+    const open = item({ title: "café", status: "want" }, "3");
+    expect(sameTitle([old, late], " CAFE", "film")).toBe(late);
+    expect(sameTitle([old, late, open], "cafe", "film")).toBe(open);
+    expect(sameTitle([old], "cafe", "book")).toBeUndefined();
+    expect(sameTitle([old], " ", "film")).toBeUndefined();
+  });
+  // Saving used to end in silence.
+  it("says what a change came to, except for a review", () => {
+    const { data } = item({ title: "Tide", kind: "book", status: "want" });
+    expect(savedMessage(data, { progress: 106, progressUnit: "page" })).toBe("Tide: page 106");
+    expect(savedMessage(data, { status: "in-progress" })).toBe("Tide: Reading");
+    expect(savedMessage(data, { rating: 1 })).toBe("Tide: 1 star");
+    expect(savedMessage(data, { rating: 4.5 })).toBe("Tide: 4.5 stars");
+    expect(savedMessage(data, { rating: undefined })).toBe("Tide: no rating");
+    expect(savedMessage(data, { title: "Tides" })).toBe("Saved Tides");
+    expect(savedMessage(data, { review: "x" })).toBeUndefined();
   });
 });

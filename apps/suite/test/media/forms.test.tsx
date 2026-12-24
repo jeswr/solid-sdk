@@ -310,7 +310,7 @@ it("says how many rows of an old export match changed items, and skips them unle
   const file = new File([], "media.csv");
   const bytes = new TextEncoder().encode(serializeMediaCsv([old.data, other.data]));
   Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
-  fireEvent.change(screen.getByLabelText("CSV files"), { target: { files: [file] } });
+  fireEvent.change(screen.getByLabelText("Export files"), { target: { files: [file] } });
   expect(
     await screen.findByText(/1 row matches an item on your shelf by title and date/),
   ).toBeTruthy();
@@ -323,4 +323,84 @@ it("says how many rows of an old export match changed items, and skips them unle
   press("Import 2 items");
   expect(onImport.mock.calls[1]?.[0]).toHaveLength(2);
   expect(onImport.mock.calls[1]?.[1]).toBe(0);
+});
+
+describe("adding what is on the shelf already", () => {
+  const add = (item: Parameters<typeof record>[0]) => {
+    const existing = record({ creator: "Rowan Vale", ...item });
+    const value = context(pod(), { records: [existing] });
+    const save = vi.fn(async (_entry: unknown) => {});
+    const added = vi.fn();
+    render(
+      within(
+        value,
+        <AddDialog
+          initialKind="film"
+          initialTitle="the copper shore"
+          onClose={noop}
+          onSave={save}
+          onAdded={added}
+        />,
+      ),
+    );
+    return { existing, value, save, added };
+  };
+  const choose = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
+  // It used to leave the film on the list, beside a second entry for the evening.
+  it("finishes a film that was on the list instead of adding a second one", async () => {
+    const { existing, value, save, added } = add({ status: "want" });
+    expect(screen.getByText(/want to watch\. This updates it\./)).toBeTruthy();
+    choose("Finished");
+    press("Add");
+    await waitFor(() => expect(added).toHaveBeenCalledOnce());
+    expect(value.change).toHaveBeenCalledExactlyOnceWith(
+      existing,
+      expect.objectContaining({ status: "finished", finished: expect.any(String) }),
+    );
+    expect(added.mock.calls[0]?.[1]).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+  });
+  it("doesn't put something under way back on the list", async () => {
+    const { value } = add({ status: "in-progress", started: "2026-01-01" });
+    press("Add");
+    await waitFor(() => expect(value.change).toHaveBeenCalledOnce());
+    expect(vi.mocked(value.change).mock.calls[0]?.[1]).toEqual({ status: "in-progress" });
+  });
+  it("logs another time with what is known of the work, unless the year says it is another", async () => {
+    const { save, added } = add({ status: "finished", finished: "2026-01-01" });
+    choose("Finished");
+    press("Add another");
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0]?.[0]).toMatchObject({
+      title: "The Copper Shore",
+      year: 2025,
+      creator: "Rowan Vale",
+    });
+    expect(added).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "the copper shore" } });
+    fireEvent.change(screen.getByLabelText("Year"), { target: { value: "1984" } });
+    press("Add");
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save.mock.calls[1]?.[0]).toMatchObject({ title: "the copper shore", year: 1984 });
+    expect(save.mock.calls[1]?.[0]).not.toHaveProperty("creator");
+  });
+});
+it("asks whether a series from Netflix that was left a while ago is finished", async () => {
+  const run = vi.fn();
+  render(
+    within(
+      context(),
+      <MediaImportDialog records={[]} offline={false} onClose={noop} onImport={run} />,
+    ),
+  );
+  const text = "Title,Date\nTide,12/20/26\nHarbour Days: Season 1: One,3/9/26";
+  fireEvent.change(screen.getByLabelText("Export files"), {
+    target: { files: [new File([text], "NetflixViewingHistory.csv")] },
+  });
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Count 1 series as finished" }));
+  press("Import 2 items");
+  expect(run.mock.calls[0]?.[0]).toMatchObject([
+    { title: "Tide", status: "finished" },
+    { title: "Harbour Days", status: "in-progress", progress: 1, finished: undefined },
+  ]);
 });

@@ -4,7 +4,15 @@ import { type MediaEntry, type MediaKind, MediaPrivacyError } from "@jeswr/solid
 import { StorageError } from "@jeswr/storage-client";
 import { Input, Label } from "@jeswr/suite-ui";
 import { BookOpen, Clapperboard, Gamepad2, Tv } from "lucide-react";
-import { type ComponentProps, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type ComponentProps,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { creatorLabel, KIND_LABELS, SHELF_KINDS, type ShelfKind } from "../lib/view";
 
 export const KIND_ICONS = { film: Clapperboard, tv: Tv, book: BookOpen, game: Gamepad2 };
@@ -15,10 +23,38 @@ export function Field({
   ...props
 }: { label: string; hint?: string } & Omit<ComponentProps<typeof Input>, "id">) {
   const id = useId();
+  const date = props.type === "date";
+  const [empty, setEmpty] = useState(!props.defaultValue);
   return (
-    <div className="media-field">
-      <Label htmlFor={id}>{label}</Label>
-      <Input id={id} aria-describedby={hint ? `${id}-hint` : undefined} {...props} />
+    <div
+      className={date ? "media-field media-date" : "media-field"}
+      data-empty={(date && empty) || undefined}
+    >
+      {date ? (
+        <div className="media-date-label">
+          <Label htmlFor={id}>{label}</Label>
+          {empty && (
+            <span className="media-small" aria-hidden="true">
+              Not set
+            </span>
+          )}
+        </div>
+      ) : (
+        <Label htmlFor={id}>{label}</Label>
+      )}
+      <Input
+        id={id}
+        aria-describedby={hint ? `${id}-hint` : undefined}
+        {...props}
+        {...(date
+          ? {
+              onChange: (event: ChangeEvent<HTMLInputElement>) => {
+                setEmpty(!event.target.value);
+                props.onChange?.(event);
+              },
+            }
+          : {})}
+      />
       {hint && (
         <p id={`${id}-hint`} className="media-small">
           {hint}

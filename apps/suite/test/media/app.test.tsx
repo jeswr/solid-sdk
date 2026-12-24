@@ -127,7 +127,7 @@ async function importCsv() {
   Object.defineProperty(file, "arrayBuffer", {
     value: async () => new TextEncoder().encode("Name,Year\nA New Film,2025").buffer,
   });
-  fireEvent.change(screen.getByLabelText("CSV files"), {
+  fireEvent.change(screen.getByLabelText("Export files"), {
     target: { files: [file] },
   });
   await screen.findByText(/1 to add from/);

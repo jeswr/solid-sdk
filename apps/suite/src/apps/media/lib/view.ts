@@ -180,7 +180,7 @@ const ORDER: Record<MediaSort, (a: MediaRecord, b: MediaRecord) => number> = {
 export function sortMedia(records: readonly MediaRecord[], sort: MediaSort): MediaRecord[] {
   return [...records].sort((a, b) => ORDER[sort](a, b) || byTitle(a, b));
 }
-const ofKind = (records: readonly MediaRecord[], kind: MediaFilters["kind"]) =>
+export const ofKind = (records: readonly MediaRecord[], kind: MediaFilters["kind"]) =>
   records.filter(({ data }) => kind === "all" || shelfKind(data.kind) === kind);
 
 const hasRating = (rating: number | undefined, wanted: RatingFilter) =>
@@ -252,8 +252,12 @@ export function groupShelf(found: readonly MediaRecord[], filters: MediaFilters)
   return [...groups].map(([label, records]) => ({ label, records }));
 }
 
+/** Without accents and capitals, so that "ines" finds "Inês". */
+export const folded = (text: string) =>
+  text.normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase().replaceAll("ß", "ss");
 export function filterMedia(records: readonly MediaRecord[], filters: MediaFilters): MediaRecord[] {
-  const words = filters.query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const words = folded(filters.query).split(/\s+/).filter(Boolean);
+  const has = (text: string) => words.every((word) => folded(text).includes(word));
   const found = ofKind(records, filters.kind).filter(({ data }) => {
     if (filters.status !== "all" && data.status !== filters.status) return false;
     if (!hasRating(data.rating, filters.rating)) return false;
@@ -271,12 +275,14 @@ export function filterMedia(records: readonly MediaRecord[], filters: MediaFilte
       data.review,
       KIND_LABELS[data.kind],
       sourceName(data),
-    ]
-      .join(" ")
-      .toLocaleLowerCase();
-    return words.every((word) => text.includes(word));
+    ].join(" ");
+    return has(text);
   });
-  return sortMedia(onePerWork(found), filters.sort);
+  const sorted = sortMedia(onePerWork(found), filters.sort);
+  if (!words.length || filters.sort !== "recent") return sorted;
+  // What is called that comes before what only mentions it in a review.
+  const named = ({ data }: MediaRecord) => has(`${data.title} ${data.creator ?? ""}`);
+  return [...sorted.filter(named), ...sorted.filter((record) => !named(record))];
 }
 export interface FrontPage {
   continuing: MediaRecord[];
@@ -318,8 +324,36 @@ export function entryPatch(before: MediaEntry, after: MediaEntry): Partial<Media
   }
   return patch;
 }
-/** Another time through the same work, dated today. */
-export function againEntry(record: MediaRecord, today = localMediaDate()): MediaEntry {
+/** What a saved change came to, for people who can't see it. A review says so where it is typed. */
+export function savedMessage(data: MediaEntry, patch: Partial<MediaEntry>): string | undefined {
+  const after = { ...data, ...patch };
+  if (patch.progress !== undefined)
+    return `${after.title}: ${progressLabel(after)?.toLocaleLowerCase()}`;
+  if (patch.status && patch.status !== data.status)
+    return `${after.title}: ${statusLabel(patch.status, after.kind)}`;
+  if ("rating" in patch && Object.keys(patch).length === 1)
+    return patch.rating
+      ? `${after.title}: ${patch.rating} ${patch.rating === 1 ? "star" : "stars"}`
+      : `${after.title}: no rating`;
+  return Object.keys(patch).every((key) => key === "review") ? undefined : `Saved ${after.title}`;
+}
+/** The log that adding a title is about: one still open is carried on, else the latest of it. */
+export function sameTitle(
+  records: readonly MediaRecord[],
+  title: string,
+  kind: ShelfKind,
+): MediaRecord | undefined {
+  const name = folded(title.trim());
+  if (!name) return undefined;
+  const same = sortMedia(records, "recent").filter(
+    ({ data }) => shelfKind(data.kind) === kind && folded(data.title) === name,
+  );
+  return same.find(({ data }) => isOpen(data)) ?? same[0];
+}
+/** Waiting or under way, so that it has not come to an end yet. */
+export const isOpen = ({ status }: MediaEntry) => status === "want" || status === "in-progress";
+/** What another log of the same work shares with this one. */
+export function knownWork(record: MediaRecord) {
   const { title, kind, creator, year, cover, origin } = record.data;
   return {
     title,
@@ -330,6 +364,13 @@ export function againEntry(record: MediaRecord, today = localMediaDate()): Media
     // The address identifies a book from Goodreads, so without it this would be another work. An
     // entry that belongs to an import keeps its address to itself, which would hide it.
     origin: record.url ? origin : undefined,
+  };
+}
+/** Another time through the same work, dated today. */
+export function againEntry(record: MediaRecord, today = localMediaDate()): MediaEntry {
+  const { kind } = record.data;
+  return {
+    ...knownWork(record),
     source: "Manual",
     ...(oneSitting(kind)
       ? { status: "finished", finished: today }

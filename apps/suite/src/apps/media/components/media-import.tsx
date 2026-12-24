@@ -15,6 +15,7 @@ import {
   parseMediaCsv,
   serializeMediaCsv,
   UnknownMediaExportError,
+  WATCHING_DAYS,
 } from "@jeswr/solid-media-log";
 import {
   Button,
@@ -30,6 +31,7 @@ import { Download } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { saveBlob } from "@/lib/native/save-file";
+import { unpackImports } from "../lib/import-files";
 import { KIND_LABELS, localMediaDate, statusLabel } from "../lib/view";
 import { Stars } from "./stars";
 
@@ -37,16 +39,20 @@ const FORMATS: Record<MediaCsvFormat, string> = {
   letterboxd: "Letterboxd",
   goodreads: "Goodreads",
   storygraph: "StoryGraph",
+  netflix: "Netflix",
   suite: "Media",
 };
 const SHOWN = 8;
+const isEndedSeries = ({ source, kind, status }: MediaEntry) =>
+  source === "Netflix" && kind === "tv" && status === "finished";
 interface Reading extends MediaImport {
   formats: MediaCsvFormat[];
   legacyEncoding: boolean;
   /** Files that could not be used: other parts of an export, or ones that are too large. */
   leftOut: { name: string; reason?: string }[];
 }
-async function readFiles(files: readonly File[]): Promise<Reading> {
+async function readFiles(chosen: readonly File[]): Promise<Reading> {
+  const files = await unpackImports(chosen);
   const results = await Promise.allSettled(
     files.map(async (file) => {
       if (file.size > MAX_IMPORT_CHARS) throw new TypeError("Choose a CSV smaller than 4 MiB");
@@ -103,6 +109,7 @@ export function MediaImportDialog({
   const sequence = useRef(0);
   const known = useMemo(() => mediaImportIndex(records.map((record) => record.data)), [records]);
   const [skipping, setSkipping] = useState(true);
+  const [finishing, setFinishing] = useState(true);
   const fresh = useMemo(
     () => result?.entries.filter((entry) => !known.has(entry, result.own?.has(entry))) ?? [],
     [result, known],
@@ -117,6 +124,15 @@ export function MediaImportDialog({
     [result, records],
   );
   const entries = skipping ? fresh.filter((entry) => !earlier.has(entry)) : fresh;
+  /** Series from Netflix whose end is a guess, as they were last watched a while ago. */
+  const ended = entries.filter(isEndedSeries).length;
+  const importing = finishing
+    ? entries
+    : entries.map((entry) =>
+        isEndedSeries(entry)
+          ? { ...entry, status: "in-progress" as const, finished: undefined }
+          : entry,
+      );
   const already = (result?.entries.length ?? 0) - entries.length;
   const equal = (result?.entries.length ?? 0) - fresh.length;
   return (
@@ -132,17 +148,17 @@ export function MediaImportDialog({
         <DialogHeader>
           <DialogTitle>Import and export</DialogTitle>
           <DialogDescription>
-            Bring your films and books from Letterboxd, Goodreads or StoryGraph. Export your data
-            there, unzip it if it is a ZIP file, and choose the CSV files here.
+            Bring your films, series and books from Letterboxd, Goodreads, StoryGraph or Netflix.
+            Export your data there and choose the file here, as a CSV or the whole ZIP.
           </DialogDescription>
         </DialogHeader>
         <div className="media-field">
-          <Label htmlFor={`${id}-file`}>CSV files</Label>
+          <Label htmlFor={`${id}-file`}>Export files</Label>
           <Input
             type="file"
             id={`${id}-file`}
             multiple
-            accept=".csv,text/csv"
+            accept=".csv,text/csv,.zip,application/zip"
             onChange={(event) => {
               const files = [...(event.target.files ?? [])];
               const token = ++sequence.current;
@@ -207,6 +223,23 @@ export function MediaImportDialog({
                 </p>
               </div>
             )}
+            {ended > 0 && (
+              <div className="media-import-earlier">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={finishing}
+                    onChange={(event) => setFinishing(event.target.checked)}
+                  />
+                  Count {ended === 1 ? "1 series" : `${ended} series`} as finished
+                </label>
+                <p className="media-small">
+                  Netflix doesn't say whether you saw a series to its end.{" "}
+                  {ended === 1 ? "This one was" : "These were"} last watched more than{" "}
+                  {WATCHING_DAYS} days before the file ends.
+                </p>
+              </div>
+            )}
             {result.leftOut.length > 0 && (
               <p>
                 Left out, because they hold no list to import:{" "}
@@ -219,7 +252,7 @@ export function MediaImportDialog({
               <p>This file uses an older text encoding. Check that accented letters look right.</p>
             )}
             <ul hidden={!entries.length}>
-              {entries.slice(0, SHOWN).map((entry, index) => (
+              {importing.slice(0, SHOWN).map((entry, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: the same work can be listed twice
                 <li key={`${mediaImportKey(entry)}:${index}`}>
                   <span>
@@ -258,7 +291,7 @@ export function MediaImportDialog({
         <div className="media-dialog-actions">
           <Button
             disabled={reading || !entries.length || offline}
-            onClick={() => onImport(entries, already, result?.own)}
+            onClick={() => onImport(importing, already, result?.own)}
           >
             Import {entries.length || ""} {entries.length === 1 ? "item" : "items"}
           </Button>

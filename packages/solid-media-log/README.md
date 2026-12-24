@@ -127,7 +127,11 @@ recognises all of these and this package's own export by their columns (a watchl
 name), and `joinMediaImports` puts several files of one export together. In one file or several, dated
 rows go first, then reviewed or rated ones, and a rating or review that only a duplicate has is
 kept on the log of the same date, or else on the latest. An unknown file throws
-`UnknownMediaExportError`. `serializeMediaCsv` writes every field; cells that begin like a formula get a leading
+`UnknownMediaExportError`. `parseNetflixCsv` reads the viewing history that Netflix's account page downloads (Title and
+Date). It works out the order of day and month from the whole file, logs a film once for evenings
+less than a week apart, and makes one item of a series, whose progress counts the episodes seen of its
+last season. The file doesn't say whether a series was seen to its end: one without an episode in the
+file's last 30 days comes out as finished on its last day, which a host should let people change. `serializeMediaCsv` writes every field; cells that begin like a formula get a leading
 apostrophe, which reading back removes.
 Entries read back from this export are listed in `own`: only one that is the same in every field is
 a duplicate (`mediaImportIndex().has(entry, true)`), so rereads and undated logs survive the trip.

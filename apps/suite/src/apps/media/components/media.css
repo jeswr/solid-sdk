@@ -283,7 +283,11 @@
 .media-favourite a:hover {
   text-decoration: underline;
 }
-.media-page .media-continue-place {
+.media-continue-place {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
   margin-top: var(--space-1);
   font-size: var(--text-sm);
   font-weight: 600;
@@ -352,6 +356,9 @@
   width: 100%;
   margin-top: var(--space-1);
 }
+.media-page h1:not(.sr-only) ~ #shelf:not(.media-section ~ #shelf) {
+  margin-top: var(--space-3);
+}
 .media-shelf-tools {
   display: flex;
   flex-wrap: wrap;
@@ -362,12 +369,14 @@
 }
 .media-tabs {
   display: flex;
+  /* A fieldset is otherwise never narrower than its content, which pushed small screens sideways. */
+  min-width: 0;
   gap: var(--space-1);
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
 }
-.media-tabs button,
+.media-tabs :is(button, a),
 .media-kinds a {
   flex: none;
   min-height: 34px;
@@ -377,10 +386,16 @@
   font-size: var(--text-sm);
   font-weight: 600;
 }
-.media-tabs button:hover {
+.media-tabs a {
+  display: grid;
+  place-content: center;
+  text-decoration: none;
+}
+.media-tabs :is(button, a):hover {
   background: var(--surface-2);
 }
 .media-tabs button[aria-pressed="true"],
+.media-tabs a[aria-current],
 .media-kinds a[aria-current] {
   background: var(--primary-soft);
   color: var(--primary-soft-foreground);
@@ -570,22 +585,44 @@
   align-items: center;
   gap: var(--space-2);
 }
-.media-progress input {
-  width: 76px;
-  height: var(--control-h);
+.media-place {
+  width: 60px;
+  height: 32px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   background: var(--surface);
+  text-align: center;
+}
+.media-progress input {
+  width: 76px;
+  height: var(--control-h);
   font-size: var(--text-lg);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
-  text-align: center;
 }
 .media-item-rating .media-star-input {
   margin-left: -5px;
 }
 .media-review textarea {
+  /* The box grows with its text, from room for a few lines. */
+  min-height: 7.5rem;
   line-height: 1.6;
+}
+.media-form textarea {
+  min-height: 5.5rem;
+}
+/* Safari shows today's date, greyed, in an empty date field. */
+.media-date[data-empty] input:not(:focus) {
+  color: var(--foreground-muted);
+}
+.media-date[data-empty] input:not(:focus)::-webkit-datetime-edit {
+  opacity: 0.55;
+}
+.media-date-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 .media-facts {
   display: grid;
@@ -836,6 +873,12 @@
   color: var(--destructive);
   font-size: var(--text-sm);
 }
+/* Pasting and dropping need a keyboard or a mouse. */
+@media (hover: none) {
+  .media-paste-hint {
+    display: none;
+  }
+}
 .media-photo-choices {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -976,6 +1019,97 @@
   color: var(--foreground-muted);
   font-weight: 400;
 }
+.media-goals {
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+}
+.media-goals > button {
+  justify-self: start;
+}
+.media-goal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+/* ------------------------------------------------------------------ diary */
+.media-year-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+.media-diary {
+  max-width: 860px;
+}
+.media-diary-month h2 {
+  scroll-margin-top: var(--space-4);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: var(--space-2);
+}
+.media-diary-month h2 .media-small {
+  margin-inline-start: var(--space-1);
+  font-weight: 400;
+}
+.media-diary-month > ol > li {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.media-diary-month > ol > li + li {
+  border-top: 1px solid var(--border);
+}
+.media-diary-day {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  padding-top: var(--space-3);
+}
+.media-diary-day strong {
+  font-size: var(--text-xl);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.media-page .media-diary-entry {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-4);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-2);
+  color: var(--foreground);
+  text-decoration: none;
+}
+.media-diary-entry:hover {
+  background: var(--surface-2);
+}
+.media-diary-entry .media-cover {
+  border-radius: var(--radius-sm);
+}
+.media-diary-facts,
+.media-diary-facts .media-small {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.media-diary-facts {
+  gap: var(--space-3);
+  margin-top: 2px;
+}
+.media-diary-review {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  max-width: 62ch;
+  margin-top: var(--space-1);
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
 .media-panels {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
@@ -1109,7 +1243,7 @@
     padding: 0;
   }
   /* The last row stays clear of the add button. */
-  .media-page[data-page="shelf"] {
+  .media-page:not([data-page="item"]) {
     padding-bottom: 88px;
   }
   .media-page h1:not(.sr-only) {
@@ -1124,7 +1258,7 @@
     scrollbar-width: none;
   }
   .media-kinds a,
-  .media-tabs button {
+  .media-tabs :is(button, a) {
     display: grid;
     place-content: center;
     min-height: 44px;
@@ -1240,6 +1374,10 @@
   }
   .media-progress > button {
     min-width: 44px;
+  }
+  .media-place {
+    width: 64px;
+    height: 44px;
   }
   .media-item-rating .media-star-input .media-stars {
     width: 250px;

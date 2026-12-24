@@ -375,7 +375,7 @@ describe("the year", () => {
   });
   it("sets, shows and clears a goal", async () => {
     let goals: Record<string, number> = {};
-    const saveGoal = vi.fn(async (year: number, goal?: number) => {
+    const saveGoal = vi.fn(async (year: string, goal?: number) => {
       goals = goal === undefined ? {} : { [year]: goal };
       return goals;
     });
@@ -395,7 +395,7 @@ describe("the year", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Couldn't save your goal");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("button", { name: "Set a goal" })).toBeTruthy();
-    expect(saveGoal).toHaveBeenLastCalledWith(2022, undefined);
+    expect(saveGoal).toHaveBeenLastCalledWith("2022", undefined);
   });
   it("opens on this year with its goal, even before anything is finished in it", async () => {
     const files = vi.fn(async () => ({ canStore: true, goals: async () => ({}) }));
@@ -411,7 +411,7 @@ describe("the year", () => {
 });
 
 function chooseCsv(...files: [name: string, bytes: Uint8Array | string][]) {
-  fireEvent.change(screen.getByLabelText("CSV files"), {
+  fireEvent.change(screen.getByLabelText("Export files"), {
     target: {
       files: files.map(([name, content]) => {
         const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;

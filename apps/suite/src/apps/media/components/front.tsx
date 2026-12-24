@@ -16,6 +16,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
+import { yearHref } from "../lib/diary";
 import { itemHref } from "../lib/links";
 import {
   extraFilters,
@@ -26,7 +27,7 @@ import {
   isNarrowed,
   localMediaDate,
   type MediaFilters,
-  progressLabel,
+  oneSitting,
   progressStep,
   progressUnitFor,
   RATING_LABELS,
@@ -42,6 +43,7 @@ import {
 import { useMediaApp } from "../state/media-context";
 import { MediaCover } from "./cover";
 import { MediaRow, Poster, PosterFact } from "./poster";
+import { ProgressPlace } from "./progress";
 import { Stars } from "./stars";
 
 /** How many posters the front page shows before "See all". */
@@ -83,10 +85,17 @@ function ContinueCard({ record }: { record: MediaRecord }) {
           <Link href={itemHref(record)}>{data.title}</Link>
         </h3>
         {data.creator && <p className="media-small">{data.creator}</p>}
-        <p className="media-continue-place">
-          {progressLabel(data) ?? statusLabel(data.status, data.kind)}
-          {data.started && <span className="media-small"> since {formatDay(data.started)}</span>}
-        </p>
+        <div className="media-continue-place">
+          {unit ? (
+            <ProgressPlace
+              record={record}
+              label={`${unit === "page" ? "Page" : "Episode"} reached in ${data.title}`}
+            />
+          ) : (
+            statusLabel(data.status, data.kind)
+          )}
+          {data.started && <span className="media-small">since {formatDay(data.started)}</span>}
+        </div>
         <div className="media-actions">
           {unit && (
             <Button
@@ -112,6 +121,32 @@ function ContinueCard({ record }: { record: MediaRecord }) {
         </div>
       </div>
     </article>
+  );
+}
+/** What comes next for something on the list: a film is seen in one go, anything else is begun. */
+function NextStep({ record }: { record: MediaRecord }) {
+  const { updateWithUndo, finish, offline } = useMediaApp();
+  const { data } = record;
+  const once = oneSitting(data.kind);
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={offline}
+      aria-label={`${once ? "Watched" : "Start"} ${data.title}`}
+      onClick={() =>
+        once
+          ? finish(record)
+          : updateWithUndo(
+              record,
+              statusPatch(data, "in-progress", localMediaDate()),
+              `Started ${data.title}`,
+            )
+      }
+    >
+      {once ? <Check size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
+      {once ? "Watched" : "Start"}
+    </Button>
   );
 }
 function Choose<T extends string>({
@@ -351,14 +386,8 @@ const withChosen = (years: readonly number[], chosen: number | undefined) =>
  * for part of the shelf shows that part alone.
  */
 export function Front({ filters, onAdd }: { filters: MediaFilters; onAdd: () => void }) {
-  const { records, update, offline } = useMediaApp();
+  const { records } = useMediaApp();
   const { continuing, next, finished } = frontPage(records, filters.kind);
-  const all = <T,>(shown: readonly T[], status: "want" | "finished") =>
-    shown.length > (status === "want" ? NEXT_SHOWN : 0) && (
-      <Link href={shelfHref({ kind: filters.kind, status })} className="media-more">
-        See all{status === "want" ? ` ${shown.length}` : ""}
-      </Link>
-    );
   return (
     <>
       {/* The sidebar holds these where there is room for one. */}
@@ -387,23 +416,24 @@ export function Front({ filters, onAdd }: { filters: MediaFilters; onAdd: () => 
             </Section>
           )}
           {next.length > 0 && (
-            <Section title="Up next" more={all(next, "want")}>
+            <Section
+              title="Up next"
+              more={
+                next.length > NEXT_SHOWN && (
+                  <Link
+                    href={shelfHref({ kind: filters.kind, status: "want" })}
+                    className="media-more"
+                  >
+                    See all {next.length}
+                  </Link>
+                )
+              }
+            >
               <ul className="media-strip">
                 {next.slice(0, NEXT_SHOWN).map((record) => (
                   <li key={record.id}>
                     <Poster record={record}>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={offline}
-                        aria-label={`Start ${record.data.title}`}
-                        onClick={() =>
-                          update(record, statusPatch(record.data, "in-progress", localMediaDate()))
-                        }
-                      >
-                        <Play size={14} aria-hidden="true" />
-                        Start
-                      </Button>
+                      <NextStep record={record} />
                     </Poster>
                   </li>
                 ))}
@@ -411,7 +441,14 @@ export function Front({ filters, onAdd }: { filters: MediaFilters; onAdd: () => 
             </Section>
           )}
           {finished.length > 0 && (
-            <Section title="Recently finished" more={all(finished, "finished")}>
+            <Section
+              title="Recently finished"
+              more={
+                <Link href={yearHref("diary", { kind: filters.kind })} className="media-more">
+                  Open the diary
+                </Link>
+              }
+            >
               <ul className="media-strip">
                 {finished.map((record) => (
                   <li key={record.id}>

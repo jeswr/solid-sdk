@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { strToU8, zipSync } from "fflate";
 import { seedDemoSession } from "./demo-session";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
@@ -9,6 +10,8 @@ test.beforeEach(({ page }) => seedDemoSession(page));
 const PHONE = { width: 390, height: 844 };
 const opened = { timeout: 60_000 };
 const shelf = (page: Page) => page.getByRole("list", { name: "Media items" });
+/** What is said once a change was saved. */
+const said = (page: Page) => page.locator("[data-media-said]");
 const saved = (page: Page) => expect(page.locator(".media-save-status")).toHaveText("", opened);
 /** A year in which the samples, which are dated from today, have something finished. */
 const YEAR_PAGE = `/media/year?year=${new Date(Date.now() - 8 * 86_400_000).getFullYear()}`;
@@ -37,7 +40,13 @@ test("the front page carries on, finishes, sorts and searches", async ({ page })
   await open(page);
   await expect(shelf(page).getByRole("listitem")).toHaveCount(26, opened);
   await page.getByRole("button", { name: "Read 10 more pages of Letters from the Moon" }).click();
-  await expect(page.getByText("Page 106 since")).toBeVisible();
+  const reached = page.getByLabel("Page reached in Letters from the Moon");
+  await expect(reached).toHaveValue("106");
+  // Every save used to end in silence for people who can't see the page.
+  await expect(said(page)).toHaveText("Letters from the Moon: page 106", opened);
+  await reached.fill("131");
+  await reached.press("Enter");
+  await expect(said(page)).toHaveText("Letters from the Moon: page 131", opened);
   await page.getByRole("button", { name: "Finished Night Ferry" }).click();
   const dialog = page.getByRole("dialog", { name: "Finished Night Ferry" });
   await dialog.getByRole("slider", { name: "Rating" }).press("4");
@@ -69,6 +78,7 @@ test("adds by keyboard, then rates, reviews, dates, deletes and undoes on the it
   await page.keyboard.type("Lanterns over the Estuary");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog")).toBeHidden(opened);
+  await expect(page.getByText("Added Lanterns over the Estuary")).toBeVisible(opened);
   await saved(page);
 
   await shelf(page).getByRole("link", { name: "Lanterns over the Estuary" }).click();
@@ -179,7 +189,7 @@ test("gives an item a cover from a file and takes it away again", async ({ page 
 test("imports a list once, and exports the shelf", async ({ page }) => {
   await open(page, "/media?do=import");
   const dialog = page.getByRole("dialog", { name: "Import and export" });
-  await dialog.getByLabel("CSV files").setInputFiles({
+  await dialog.getByLabel("Export files").setInputFiles({
     name: "watched.csv",
     mimeType: "text/csv",
     buffer: Buffer.from("Name,Year,Watched Date,Rating\nThe Copper Shore,2025,2026-10-12,4"),
@@ -192,7 +202,7 @@ test("imports a list once, and exports the shelf", async ({ page }) => {
   await saved(page);
 
   await page.goto("/media?do=import");
-  await dialog.getByLabel("CSV files").setInputFiles({
+  await dialog.getByLabel("Export files").setInputFiles({
     name: "diary.csv",
     mimeType: "text/csv",
     buffer: Buffer.from(
@@ -220,7 +230,7 @@ async function importFile(page: Page, name: string, text: string, items: number)
   await open(page, "/media?do=import");
   const dialog = page.getByRole("dialog", { name: "Import and export" });
   await dialog
-    .getByLabel("CSV files")
+    .getByLabel("Export files")
     .setInputFiles({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
   await dialog.getByRole("button", { name: `Import ${items} items` }).click();
   await expect(page.getByText(`Added ${items} items.`)).toBeVisible({ timeout: 90_000 });
@@ -393,7 +403,7 @@ test("an old export says which rows match changed items, and skips them", async 
   await open(page, "/media?do=import");
   const dialog = page.getByRole("dialog", { name: "Import and export" });
   await dialog
-    .getByLabel("CSV files")
+    .getByLabel("Export files")
     .setInputFiles({ name: "media.csv", mimeType: "text/csv", buffer: Buffer.from(old) });
   await expect(dialog.getByText(/1 row matches an item on your shelf/)).toBeVisible();
   await expect(dialog.getByRole("checkbox", { name: "Skip it" })).toBeChecked();
@@ -415,13 +425,192 @@ test("the year shows its months, ratings, a goal, a table and a picture to save"
   await expect(page.getByRole("progressbar", { name: /Goal for/ })).toBeVisible(opened);
   await page.getByText("Show as a table").click();
   await expect(page.getByRole("table")).toBeVisible();
+  // Books alone, as most reading goals are.
+  await page.getByRole("button", { name: "Add another goal" }).click();
+  await page.getByRole("combobox", { name: "Count" }).click();
+  await page.getByRole("option", { name: "Books" }).click();
+  await page.getByLabel("Books to finish").fill("12");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("progressbar", { name: /Goal for \d{4}, Books/ })).toBeVisible(
+    opened,
+  );
   await accessible(page);
   await page.reload();
-  await expect(page.getByRole("progressbar", { name: /Goal for/ })).toBeVisible(opened);
+  await expect(page.getByRole("progressbar", { name: /Goal for/ })).toHaveCount(2, opened);
+  await page.locator(".media-year").getByRole("link", { name: "Books", exact: true }).click();
+  await expect(page.getByRole("progressbar", { name: /Goal for/ })).toHaveCount(1);
+  await expect(page.locator(".media-year-total")).not.toContainText("film");
+  await page.locator(".media-year").getByRole("link", { name: "All", exact: true }).click();
   await page.getByRole("button", { name: "Save as a picture" }).click();
   const download = page.waitForEvent("download");
   await page.getByRole("dialog").getByRole("button", { name: /Save/ }).click();
   expect((await download).suggestedFilename()).toMatch(/\.png$/);
+});
+
+test("the diary lists what was finished by day, and logs a film from the list as seen", async ({
+  page,
+}) => {
+  await open(page);
+  // A film on the list used to be started, as if it took days.
+  await page.getByRole("button", { name: "Watched After the Rain" }).click();
+  const finish = page.getByRole("dialog", { name: "Finished After the Rain" });
+  await finish.getByRole("slider", { name: "Rating" }).press("4");
+  await finish.getByLabel("Review and notes").fill("Worth the wait.");
+  await finish.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(finish).toBeHidden(opened);
+  await page.getByRole("link", { name: "Open the diary" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /^Diary \d{4}$/ })).toBeVisible(opened);
+  const latest = page.locator(".media-diary-month").first().getByRole("link").first();
+  await expect(latest).toContainText("After the Rain");
+  await expect(latest).toContainText("Worth the wait.");
+  await accessible(page);
+
+  // Something already on the shelf used to be added beside itself, without its director or year.
+  await page.getByRole("button", { name: "Add item" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Add to your shelf" });
+  await expect(dialog.getByRole("radio", { name: "Finished" })).toBeChecked();
+  await dialog.getByLabel("Title", { exact: true }).fill("rua das flores");
+  await expect(dialog.getByText("want to watch. This updates it.")).toBeVisible();
+  await accessible(page);
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(dialog).toBeHidden(opened);
+  await expect(page.getByText("Updated Rua das Flores")).toBeVisible(opened);
+  const film = page.locator(".media-diary").getByRole("link", { name: /Rua das Flores/ });
+  await expect(film).toHaveCount(1);
+  await expect(film).toContainText("Inês Tavares");
+
+  await page.locator(".media-diary").getByRole("link", { name: "Books", exact: true }).click();
+  await expect(film).toHaveCount(0);
+  await expect(page).toHaveURL(/kind=book/);
+  const book = page.locator(".media-diary-entry").last();
+  await book.click();
+  await expect(page.getByRole("button", { name: "Edit details" })).toBeVisible(opened);
+  await page.goBack();
+  await expect(book).toBeFocused(opened);
+});
+
+test("search finds what is on the shelf while typing, without its accents", async ({ page }) => {
+  await open(page);
+  await expect(shelf(page).getByRole("listitem")).toHaveCount(26, opened);
+  const box = page.getByRole("searchbox", { name: "Search Media" });
+  if (!(await box.isVisible()))
+    await page.getByRole("button", { name: "Search Media" }).first().click();
+  await box.pressSequentially("ines tav");
+  await page
+    .getByRole("list", { name: "Matches in Media" })
+    .getByRole("link", { name: /Rua das Flores/ })
+    .click(opened);
+  await expect(page.getByRole("heading", { level: 1, name: "Rua das Flores" })).toBeVisible(opened);
+  await open(page);
+  await searchFor(page, "ines");
+  await expect(shelf(page).getByRole("listitem")).toHaveCount(1);
+});
+
+test("a new item is added and never called a duplicate of itself", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    const heard: string[] = [];
+    Object.assign(window, { heard });
+    new MutationObserver(() => {
+      for (const region of document.querySelectorAll("[role=status]"))
+        if (region.textContent && heard.at(-1) !== region.textContent)
+          heard.push(region.textContent);
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await page.getByRole("button", { name: "Add item" }).first().click();
+  await page.keyboard.type("Zeb film");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Added Zeb film")).toBeVisible(opened);
+  const heard = await page.evaluate(() => (window as unknown as { heard: string[] }).heard);
+  expect(heard.join("\n")).not.toContain("Already on your shelf");
+});
+
+test("a cover is pasted from the clipboard", async ({ page }) => {
+  await open(page);
+  await shelf(page).getByRole("link", { name: "Canal Street" }).click();
+  await page.getByRole("button", { name: "Change cover" }).click(opened);
+  await expect(page.getByRole("button", { name: "Upload a picture" })).toBeEnabled(opened);
+  await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 200;
+    canvas.height = 300;
+    canvas.getContext("2d")?.fillRect(0, 0, 200, 300);
+    const picture = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([picture as Blob], "image.png", { type: "image/png" }));
+    document.activeElement?.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect(page.getByRole("dialog")).toBeHidden(opened);
+  await expect(page.locator(".media-item-cover .media-cover img")).toHaveAttribute(
+    "src",
+    /^blob:/,
+    opened,
+  );
+});
+
+test("a whole ZIP from Letterboxd and a Netflix history are read as they come", async ({
+  page,
+}) => {
+  await open(page, "/media?do=import");
+  const dialog = page.getByRole("dialog", { name: "Import and export" });
+  const zip = zipSync({
+    "letterboxd-aster/diary.csv": strToU8(
+      "Name,Year,Watched Date,Rating\nThe Paper Pier,2020,2026-10-12,4.5",
+    ),
+    "letterboxd-aster/watchlist.csv": strToU8("Name,Year\nNext Winter,2027"),
+    "letterboxd-aster/likes/films.csv": strToU8("Name,Year\nLiked Only,2001"),
+  });
+  await dialog.getByLabel("Export files").setInputFiles({
+    name: "letterboxd-aster.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(zip),
+  });
+  await expect(dialog.getByText("2 to add from Letterboxd")).toBeVisible();
+  await expect(dialog.getByText("Liked Only")).toHaveCount(0);
+  await dialog.getByLabel("Export files").setInputFiles({
+    name: "NetflixViewingHistory.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      [
+        "Title,Date",
+        '"Tide Tables: Season 2: Slack Water","12/20/26"',
+        '"Tide Tables: Season 2: Neap","12/19/26"',
+        '"The Glass Mile","12/1/26"',
+        '"Old Mooring: Season 1: Rope","3/9/26"',
+      ].join("\n"),
+    ),
+  });
+  await expect(dialog.getByText("3 to add from Netflix")).toBeVisible();
+  await expect(dialog.getByRole("checkbox", { name: "Count 1 series as finished" })).toBeChecked();
+  await accessible(page);
+  await dialog.getByRole("button", { name: "Import 3 items" }).click();
+  await expect(page.getByText("Added 3 items.")).toBeVisible(opened);
+  await expect(page.getByLabel("Episode reached in Tide Tables")).toHaveValue("2");
+});
+
+test("an empty date says that it isn't set", async ({ page }) => {
+  await open(page);
+  await shelf(page).getByRole("link", { name: "Canal Street" }).click();
+  // Safari shows today's date in an empty field.
+  const started = page.locator(".media-date").filter({ hasText: "Started" });
+  await expect(started.getByText("Not set")).toBeVisible(opened);
+  await started.getByLabel("Started").fill("2026-01-02");
+  await expect(started.getByText("Not set")).toHaveCount(0);
+});
+
+test.describe("on the smallest screens", () => {
+  test.use({ viewport: { width: 320, height: 640 } });
+  test("nothing is wider than the page", async ({ page }) => {
+    for (const path of ["/media", "/media?status=want", "/media/diary", YEAR_PAGE]) {
+      await open(page, path);
+      // The frame scrolls inside the window, so the window's own width says nothing.
+      expect(
+        await page.locator(".suite-main").evaluate((main) => main.scrollWidth - main.clientWidth),
+      ).toBeLessThanOrEqual(0);
+    }
+  });
 });
 
 test.describe("on a phone", () => {

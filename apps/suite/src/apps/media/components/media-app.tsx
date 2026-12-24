@@ -12,7 +12,7 @@ import {
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient } from "@jeswr/storage-client";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
-import { BarChart3, FileUp, Library, Plus } from "lucide-react";
+import { BarChart3, CalendarDays, FileUp, Library, Plus } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -35,6 +35,7 @@ import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { useOptionalUndo } from "@/shell/undo/provider";
 import { ensureMediaSample } from "../demo/sample";
+import { readKind } from "../lib/diary";
 import { itemFor, itemHref } from "../lib/links";
 import { type MediaFiles, mediaFiles } from "../lib/pod-files";
 import {
@@ -44,13 +45,16 @@ import {
   readFilters,
   SHELF_KINDS,
   SHELF_LABELS,
+  savedMessage,
   shelfHref,
   shelfKind,
 } from "../lib/view";
 import { MediaContext, type MediaContextValue } from "../state/media-context";
 import { MediaStore } from "../state/media-store";
 import { reviewDraftsFor } from "../state/review-drafts";
+import { useMediaSearchItems } from "../state/use-search-items";
 import { AddDialog, DetailsDialog, FinishDialog } from "./dialogs";
+import { DiaryView } from "./diary-view";
 import { KIND_ICONS } from "./fields";
 import { Front } from "./front";
 import { ItemView } from "./item-view";
@@ -143,6 +147,15 @@ function Sidebar({
         </ul>
         <ul>
           <li>
+            <Link
+              href="/media/diary"
+              aria-current={pathname === "/media/diary" ? "page" : undefined}
+            >
+              <CalendarDays size={18} aria-hidden="true" />
+              Diary
+            </Link>
+          </li>
+          <li>
             <Link href="/media/year" aria-current={pathname === "/media/year" ? "page" : undefined}>
               <BarChart3 size={18} aria-hidden="true" />
               Your year
@@ -169,6 +182,8 @@ type OpenDialog =
   | { name: "finish" | "again" | "details" | "cover"; id: string }
   | null;
 
+const PAGES = ["item", "year", "diary"] as const;
+
 function Tracker({ session }: { session: PodSession }) {
   const [attempt, setAttempt] = useState(0);
   // React may begin this render many times before it keeps one, each time with a session of its
@@ -186,7 +201,8 @@ function Tracker({ session }: { session: PodSession }) {
   const phone = usePhone();
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [allowed, setAllowed] = useState<ReadonlySet<string>>(new Set());
-  const page = pathname.endsWith("/item") ? "item" : pathname.endsWith("/year") ? "year" : "shelf";
+  const page = PAGES.find((name) => pathname.endsWith(`/${name}`)) ?? "shelf";
+  const kind = readKind(params.get("kind"));
   const filters = useMemo(() => readFilters(params), [params]);
   const importing = page === "shelf" && params.get("do") === "import";
   const shelfAddress = useRef("/media");
@@ -195,9 +211,9 @@ function Tracker({ session }: { session: PodSession }) {
   usePagePosition(
     page === "item"
       ? itemHref({ id: ref ?? "", url: null })
-      : page === "year"
-        ? "/media/year"
-        : shelfAddress.current,
+      : page === "shelf"
+        ? shelfAddress.current
+        : `${pathname}?${params}`,
     page,
     !state.loading,
   );
@@ -275,9 +291,18 @@ function Tracker({ session }: { session: PodSession }) {
     return opened.current.files;
   }, [session]);
 
+  const [said, setSaid] = useState("");
   const change = useCallback<MediaContextValue["change"]>(
-    (record, patch) => store.change(record.id, patch),
+    async (record, patch) => {
+      setSaid("");
+      await store.change(record.id, patch);
+      setSaid(savedMessage(record.data, patch) ?? "");
+    },
     [store],
+  );
+  useMediaSearchItems(
+    session.webId,
+    state.loading || state.error || state.incomplete ? undefined : state.records,
   );
   const update: MediaContextValue["update"] = (record, patch) => {
     void change(record, patch).catch((error: unknown) =>
@@ -303,6 +328,21 @@ function Tracker({ session }: { session: PodSession }) {
       (error: unknown) =>
         toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`)),
     );
+  };
+  /** Says what was added, with a way to it: it may stand anywhere on the shelf. */
+  const added = ({ title, kind: of }: MediaEntry, updated: boolean) => {
+    const id = `media-added-${crypto.randomUUID()}`;
+    toast.success(`${updated ? "Updated" : "Added"} ${title}`, {
+      id,
+      action: {
+        label: "Open",
+        onClick: () => {
+          const { records } = store.getSnapshot();
+          const item = records.findLast(({ data }) => data.title === title && data.kind === of);
+          if (item) router.push(itemHref(item));
+        },
+      },
+    });
   };
   const shown = page === "item" ? itemFor(state.records, ref) : undefined;
   const chosen =
@@ -352,7 +392,11 @@ function Tracker({ session }: { session: PodSession }) {
       })
       .catch(() => toast.error("Couldn't start this import. Try again."));
   };
-  const add = () => setDialog({ name: "add", ...(filters.query ? { title: filters.query } : {}) });
+  const add = () =>
+    setDialog({
+      name: "add",
+      ...(page === "shelf" && filters.query ? { title: filters.query } : {}),
+    });
   const canAdd = !state.loading && !offline;
   const context: MediaContextValue = {
     records: state.records,
@@ -395,6 +439,7 @@ function Tracker({ session }: { session: PodSession }) {
           action: "/media",
           scopeLabel: "in Media",
           query: page === "shelf" ? filters.query : "",
+          suggest: true,
           onSubmit: (query) =>
             router.push(
               query === "" && page === "shelf"
@@ -487,7 +532,15 @@ function Tracker({ session }: { session: PodSession }) {
                   )
                 ))}
               {page === "year" && (state.records.length > 0 || !state.error) && (
-                <YearView asked={params.get("year")} />
+                <YearView asked={params.get("year")} kind={kind} />
+              )}
+              {page === "diary" && (state.records.length > 0 || !state.error) && (
+                <DiaryView
+                  asked={params.get("year")}
+                  kind={kind}
+                  month={params.get("month")}
+                  onAdd={add}
+                />
               )}
               {page === "shelf" &&
                 (state.records.length > 0 ? (
@@ -509,7 +562,7 @@ function Tracker({ session }: { session: PodSession }) {
                         body={
                           offline
                             ? "Reconnect to load your shelf."
-                            : "Add a film, series, book or game, or bring your list from Letterboxd, Goodreads or StoryGraph."
+                            : "Add a film, series, book or game, or bring your list from Letterboxd, Goodreads, StoryGraph or Netflix."
                         }
                         primaryAction={
                           <Button onClick={add} disabled={offline}>
@@ -536,6 +589,9 @@ function Tracker({ session }: { session: PodSession }) {
           <p className="media-save-status" role="status">
             {state.saving ? "Saving…" : ""}
           </p>
+          <p className="sr-only" role="status" data-media-said>
+            {state.saving ? "" : said}
+          </p>
         </div>
         {phone && page !== "item" && (
           <button type="button" className="media-add" onClick={add} disabled={!canAdd}>
@@ -546,10 +602,15 @@ function Tracker({ session }: { session: PodSession }) {
       </AppFrame>
       {dialog?.name === "add" && (
         <AddDialog
-          initialKind={filters.kind === "all" ? "film" : filters.kind}
+          initialKind={kind === "all" ? "film" : kind}
+          // The diary is of what was finished.
+          initialStatus={
+            page === "diary" ? "finished" : filters.status === "all" ? "want" : filters.status
+          }
           initialTitle={dialog.title ?? ""}
           onClose={() => setDialog(null)}
           onSave={(entry, token) => store.save(entry, undefined, token)}
+          onAdded={added}
         />
       )}
       {dialog?.name === "finish" && chosen && (

@@ -21,13 +21,16 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import Link from "next/link";
-import { type ReactNode, type Ref, useId, useRef, useState } from "react";
+import { type ReactNode, type Ref, useId, useMemo, useRef, useState } from "react";
 import { useBackLayer } from "@/shell/lib/back-layer";
 import { itemHref } from "../lib/links";
 import {
   againEntry,
+  isOpen,
+  knownWork,
   localMediaDate,
   progressUnitFor,
+  sameTitle,
   shelfKind,
   statusLabel,
   statusPatch,
@@ -180,19 +183,25 @@ function ReviewField({
 export function AddDialog({
   initialKind,
   initialTitle = "",
+  initialStatus = "want",
   onClose,
   onSave,
+  onAdded,
 }: {
   initialKind: MediaKind;
   initialTitle?: string;
+  initialStatus?: MediaStatus;
   onClose: () => void;
+  /** The last one was saved, which closes the form. `updated`: it was on the shelf already. */
+  onAdded?: (entry: MediaEntry, updated: boolean) => void;
   /** The same attempt is passed again when a save is retried, so nothing is added twice. */
   onSave: (entry: MediaEntry, attempt: object) => Promise<void>;
 }) {
-  const { records } = useMediaApp();
+  const { records, change } = useMediaApp();
+  const id = useId();
   const [title, setTitle] = useState(initialTitle);
   const [kind, setKind] = useState<MediaKind>(initialKind);
-  const [status, setStatus] = useState<MediaStatus>("want");
+  const [status, setStatus] = useState<MediaStatus>(initialStatus);
   const [rating, setRating] = useState<number>();
   const [added, setAdded] = useState("");
   const [more, setMore] = useState(false);
@@ -203,13 +212,16 @@ export function AddDialog({
   const formElement = useRef<HTMLFormElement>(null);
   const titleField = useRef<HTMLInputElement>(null);
   const [round, setRound] = useState(0);
-  const already = title.trim()
-    ? records.find(
-        ({ data }) =>
-          shelfKind(data.kind) === kind &&
-          data.title.localeCompare(title.trim(), undefined, { sensitivity: "base" }) === 0,
-      )
-    : undefined;
+  const already = sameTitle(records, title, shelfKind(kind));
+  const carriesOn = already && isOpen(already.data);
+  const titles = useMemo(
+    () => [
+      ...new Set(
+        records.filter(({ data }) => shelfKind(data.kind) === kind).map(({ data }) => data.title),
+      ),
+    ],
+    [records, kind],
+  );
   return (
     <FormDialog
       title="Add to your shelf"
@@ -227,28 +239,57 @@ export function AddDialog({
         const today = localMediaDate();
         const started = text("started");
         const finished = status === "finished" ? text("finished") : undefined;
-        await onSave(
-          validateEntry({
+        const typed: Partial<MediaEntry> = {
+          creator: text("creator"),
+          year: number("year"),
+          started: started ?? (status === "in-progress" ? today : undefined),
+          finished,
+          rating: status === "want" ? undefined : rating,
+          review: text("review"),
+          progress: number("progress"),
+          progressUnit: number("progress") === undefined ? undefined : progressUnitFor(kind),
+        };
+        // Another year is another work of the same name, such as a remake.
+        const same =
+          typed.year && already?.data.year && typed.year !== already.data.year
+            ? undefined
+            : already;
+        const updating = same && isOpen(same.data) ? same : undefined;
+        const found = kind === "book" ? await cover.keep(title.trim()) : undefined;
+        const given = Object.fromEntries(
+          Object.entries({
+            ...typed,
+            cover: found,
+            origin: kind === "book" ? origin : undefined,
+          }).filter(([, value]) => value !== undefined),
+        ) as Partial<MediaEntry>;
+        let entry: MediaEntry;
+        if (updating) {
+          const { data } = updating;
+          // What is being read isn't put back on the list by the choice that the form opens with.
+          const next = status === "want" ? data.status : status;
+          if (data.origin) delete given.origin;
+          if (data.started && !started) delete given.started;
+          entry = validateEntry({ ...data, ...given, status: next });
+          await change(updating, { ...given, status: next });
+        } else {
+          entry = validateEntry({
             title,
             kind,
+            // The rest of what is known of it, so that both times stand together on the shelf.
+            ...(same ? knownWork(same) : {}),
+            ...given,
             status,
-            creator: text("creator"),
-            year: number("year"),
-            started: started ?? (status === "in-progress" ? today : undefined),
-            finished,
-            rating: status === "want" ? undefined : rating,
-            review: text("review"),
-            progress: number("progress"),
-            progressUnit: number("progress") === undefined ? undefined : progressUnitFor(kind),
-            cover: kind === "book" ? await cover.keep(title.trim()) : undefined,
-            origin: kind === "book" ? origin : undefined,
             source: "Manual",
-          }),
-          attempt.current,
-        );
+          });
+          await onSave(entry, attempt.current);
+        }
         cover.done();
         attempt.current = {};
-        if (submitter !== "another") return onClose();
+        if (submitter !== "another") {
+          onAdded?.(entry, !!updating);
+          return onClose();
+        }
         setAdded(title.trim());
         setTitle("");
         setRating(undefined);
@@ -272,14 +313,23 @@ export function AddDialog({
             value={title}
             readOnly={saving}
             onChange={(event) => setTitle(event.target.value)}
+            list={`${id}-titles`}
           />
-          {already ? (
+          <datalist id={`${id}-titles`}>
+            {titles.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+          {/* While it is being saved, the item that is found is the one being added. */}
+          {already && !saving ? (
             <p className="media-small" role="status">
               Already on your shelf:{" "}
               <Link href={itemHref(already)} onClick={onClose}>
                 {already.data.title}
               </Link>
-              . Adding it again logs it another time.
+              {carriesOn
+                ? `, ${statusLabel(already.data.status, already.data.kind).toLocaleLowerCase()}. This updates it.`
+                : ". Adding it again logs it another time."}
             </p>
           ) : (
             added && (
@@ -332,6 +382,7 @@ export function AddDialog({
               </div>
             </div>
           )}
+          {status === "finished" && <ReviewField disabled={saving} />}
           {status === "in-progress" && progressUnitFor(kind) && (
             <Field
               label={kind === "book" ? "Page you're on" : "Last episode watched"}
@@ -350,9 +401,15 @@ export function AddDialog({
             <div className="media-form">
               <WorkFields kind={kind} />
               {status !== "want" && (
-                <Field label="Started on" name="started" type="date" max={localMediaDate()} />
+                <Field
+                  key={round}
+                  label="Started on"
+                  name="started"
+                  type="date"
+                  max={localMediaDate()}
+                />
               )}
-              <ReviewField disabled={saving} />
+              {status !== "finished" && <ReviewField disabled={saving} />}
             </div>
           </details>
         </>
