@@ -1,6 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { changeTouches, foldersOf, groupReloads, RELOAD_GAP_MS } from "../src/lib/pod-reloads";
+import {
+  changeTouches,
+  foldersOf,
+  groupReloads,
+  RELOAD_GAP_MS,
+  reloadOnChange,
+} from "../src/lib/pod-reloads";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -85,4 +91,32 @@ it("follows an app's folders and wherever else its items came from", () => {
     `${pod}top.ttl`,
   ]);
   expect([...foldersOf(pod, ["media/"], [])]).toEqual([`${pod}media/`]);
+});
+it("reloads for the changes that are wanted, until it is stopped", async () => {
+  const reload = vi.fn(async () => {});
+  const heard = new Set<(url: string) => void>();
+  const session = {
+    subscribe(listener: (url: string) => void) {
+      heard.add(listener);
+      return () => heard.delete(listener);
+    },
+  };
+  const change = (url: string) => {
+    for (const listener of heard) listener(url);
+  };
+  const stop = reloadOnChange(session, reload, (url) => url.endsWith("yes"));
+  change("no");
+  expect(reload).not.toHaveBeenCalled();
+  for (let i = 0; i < 20; i++) change("yes");
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(reload).toHaveBeenCalledTimes(2);
+  change("yes");
+  change("yes");
+  stop();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(reload).toHaveBeenCalledTimes(3);
+  expect(heard.size).toBe(0);
+  reloadOnChange(session, reload);
+  change("no");
+  expect(reload).toHaveBeenCalledTimes(4);
 });

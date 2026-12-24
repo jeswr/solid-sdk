@@ -42,6 +42,22 @@ export function groupReloads(
   };
 }
 
+/** Reload when the pod changes, in groups. `wanted` leaves out changes that can't matter. */
+export function reloadOnChange(
+  session: { subscribe(listener: (url: string) => void): () => void },
+  reload: () => Promise<unknown>,
+  wanted: (url: string) => boolean = () => true,
+): () => void {
+  const reloads = groupReloads(reload);
+  const stop = session.subscribe((url) => {
+    if (wanted(url)) reloads.request();
+  });
+  return () => {
+    stop();
+    reloads.stop();
+  };
+}
+
 /**
  * Whether a changed address can matter to these folders: something inside one, or a folder that
  * holds one. The session also announces the whole storage when the window gets the focus back.

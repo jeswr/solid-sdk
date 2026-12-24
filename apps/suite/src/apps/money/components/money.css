@@ -840,7 +840,7 @@
   width: 56px;
   height: 56px;
   border: 0;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-full);
   background: var(--primary);
   color: var(--primary-foreground);
   box-shadow: var(--shadow-3);

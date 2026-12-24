@@ -13,6 +13,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { reloadOnChange } from "@/lib/pod-reloads";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { ensureEventsSample } from "../demo/sample";
@@ -100,10 +101,11 @@ export function EventsProvider({
     };
   }, [attempt, session, controller]);
   useEffect(() => {
+    const ready = () => opened.current === controller && !controller.snapshot().saving;
     const refresh = () => {
-      if (opened.current === controller && !controller.snapshot().saving) void controller.refresh();
+      if (ready()) void controller.refresh();
     };
-    const stop = session.subscribe(refresh);
+    const stop = reloadOnChange(session, async () => ready() && controller.refresh(), ready);
     window.addEventListener("online", refresh);
     return () => {
       stop();
