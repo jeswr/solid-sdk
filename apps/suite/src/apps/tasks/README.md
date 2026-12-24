@@ -58,6 +58,10 @@ midnight can move the next occurrence by a day for the other collaborator.
 A timed occurrence whose wall-clock time does not exist on that day (a DST gap) is
 skipped rather than moved; the series keeps its wall-clock time on later days.
 
+Completing a repeat moves it to its next time still to come. Done early, the occurrence it was for
+is the one that is done. Done late, times already past are passed over, so one completion always
+clears an overdue repeat; its days and time keep their pattern.
+
 `count` is measured in closed copies of the series. Skipping an occurrence does not
 use up the count, so a skipped series can run past its RRULE extent. Skipping the
 final counted occurrence ends the series and closes the task, but records no
