@@ -32,7 +32,7 @@ async function newestDay(
       return match ? [{ id, part: match[1] }] : [];
     })
     .filter(({ part }) => limit === undefined || (part as string) <= limit)
-    .sort((a, b) => (a.id < b.id ? 1 : -1));
+    .sort((a, b) => b.id.localeCompare(a.id));
   for (const { id, part } of entries) {
     if (!rest.length) return id;
     const found = await newestDay(read, id, rest, part === limit ? further : []);
