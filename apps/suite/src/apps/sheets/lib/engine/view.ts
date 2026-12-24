@@ -72,7 +72,10 @@ export function gridView(
     },
     { passive: false },
   );
+  let disposed = false;
   const layout = (): GridLayout | undefined => {
+    // A grid being replaced goes before the drawings over it are told.
+    if (disposed) return undefined;
     const workbook = current();
     const area = canvas()?.parentElement;
     const render = injector.get(IRenderManagerService).getRenderUnitById(workbook.getId());
@@ -144,6 +147,7 @@ export function gridView(
     },
     wheel,
     dispose() {
+      disposed = true;
       release();
       stopTouch();
       listeners.clear();

@@ -26,9 +26,15 @@ const editable = (on: Page) =>
 
 async function select(on: Page, range: string) {
   const name = on.locator('[data-u-comp="defined-name"] input');
-  await name.click();
-  await name.fill(range);
-  await name.press("Enter");
+  // A menu that is still closing gives the keyboard back to the grid, and the name is dropped.
+  await expect(async () => {
+    await name.click();
+    await name.fill(range);
+    await name.press("Enter");
+    await on.waitForTimeout(150);
+    expect((await name.inputValue()).split(":")[0]).toBe(range.split(":")[0]);
+    await expect(name).not.toBeFocused({ timeout: 500 });
+  }).toPass({ timeout: 10_000 });
 }
 async function type(on: Page, cell: string, text: string) {
   await select(on, cell);
@@ -36,9 +42,11 @@ async function type(on: Page, cell: string, text: string) {
   await on.keyboard.press("Enter");
 }
 const undo = (on: Page) => on.keyboard.press("Control+z");
+/** A cell that was emptied leaves a comma behind, which says nothing. */
+const said = (csv: string) => csv.replace(/,+(?=\r\n|$)/g, "").trim();
 /** What the open sheet holds, without reloading it. */
 const shows = (on: Page, csv: string, timeout = SOON) =>
-  expect.poll(() => sheetCsv(on), { timeout, intervals: [500] }).toBe(csv);
+  expect.poll(async () => said(await sheetCsv(on)), { timeout, intervals: [500] }).toBe(said(csv));
 async function choose(on: Page, menu: string, ...items: string[]) {
   await on
     .getByRole("navigation", { name: "Spreadsheet menus" })
@@ -112,7 +120,6 @@ test("both write in the same cell, and both screens end up the same", async () =
       { timeout: SOON, intervals: [500] },
     )
     .toBe(true);
-  await type(hers, "C1", "");
   await select(hers, "C1");
   await hers.keyboard.press("Delete");
   await shows(his, "Seeds,4\r\nCompost,16\r\nTotal,20");

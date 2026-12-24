@@ -20,6 +20,7 @@ const FRAGMENT = `${ANNOTATION}FragmentSelector`;
 const VALUE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#value";
 // Reuse Docs' resolved vocabulary; selector provenance is Sheets-specific.
 const DELETED = "https://jeswr.org/ns/sheets#cellDeleted";
+const SIZE = "http://www.w3.org/ns/posix/stat#size";
 const WORKBOOK_REVISION = "https://jeswr.org/ns/sheets#workbookRevision";
 export const MAX_COMMENT_LENGTH = 10_000;
 /** Anyone who can write to a spreadsheet's folder decides how many comments it lists. */
@@ -76,16 +77,6 @@ function boolean(node: SheetResource, predicate: string): boolean {
 }
 function stamp(node: SheetResource, predicate: string, value: string) {
   OptionalAs.object(node, predicate, new Date(value), LiteralFrom.dateTime);
-}
-
-/** Tells two listings apart without reading what they list. */
-function summary(
-  children: { id: string; modified?: Date | undefined; size?: number | undefined }[],
-) {
-  return children
-    .map(({ id, modified, size }) => `${id} ${modified?.getTime()} ${size}`)
-    .sort()
-    .join("\n");
 }
 
 /** Docs' per-annotation layout and I/O, with a cell-specific target and TextualBody. */
@@ -180,26 +171,32 @@ export class CellCommentStore {
     const modes = response.ok ? userModes(response.headers) : { write: false, append: false };
     return { append: modes.append || modes.write, write: modes.write };
   }
-  private async children() {
+  /** The comments the folder lists, and a summary that tells two listings apart. */
+  private async listing() {
     let listing: Awaited<ReturnType<typeof readRdf>>;
     try {
       listing = await readRdf(this.container, this.http);
     } catch (error) {
-      if (error instanceof RdfFetchError && error.status === 404) return [];
+      if (error instanceof RdfFetchError && error.status === 404) return { urls: [], seen: "" };
       throw error;
     }
-    return [...new Container(this.container, listing.dataset, DataFactory).contains].filter(
-      ({ id }) => isDirectChild(id, this.container) && id.endsWith(".ttl"),
-    );
+    const urls = [...new Container(this.container, listing.dataset, DataFactory).contains]
+      .map((child) => child.id)
+      .filter((url) => isDirectChild(url, this.container) && url.endsWith(".ttl"));
+    // As they are written: servers give a size and a date different types.
+    const seen = urls.map((url) => {
+      const child = new SheetResource(url, listing.dataset, DataFactory);
+      return `${url} ${child.text(DCT.modified)} ${child.text(SIZE)}`;
+    });
+    return { urls, seen: seen.sort().join("\n") };
   }
   /** Whether comments were added, changed or deleted since they were last read: one request. */
   async changed(): Promise<boolean> {
-    return summary(await this.children()) !== this.seen;
+    return (await this.listing()).seen !== this.seen;
   }
   async list(): Promise<CellThread[]> {
-    const children = await this.children();
-    this.seen = summary(children);
-    const urls = children.map((child) => child.id);
+    const { urls, seen } = await this.listing();
+    this.seen = seen;
     this.partial = urls.length > MAX_COMMENTS;
     const read = await mapConcurrent(urls.slice(0, MAX_COMMENTS), (url) =>
       this.read(url).then(
