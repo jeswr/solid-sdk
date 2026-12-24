@@ -531,6 +531,14 @@ describe("BarChart", () => {
   });
 });
 describe("ScatterChart", () => {
+  it("labels at least two values along a narrow plot, so that it has a scale", () => {
+    const points = [6000, 8000, 10_500].map((x, i) => ({ id: String(i), x, y: i }));
+    const { container } = render(
+      <ScatterChart title="Narrow" points={points} xLabel="Steps" yLabel="Sleep" />,
+    );
+    const labels = [...container.querySelectorAll("svg text")].map((text) => text.textContent);
+    expect(labels).toEqual(expect.arrayContaining(["6,000", "10,000"]));
+  });
   it("draws the least-squares line and states r and n", () => {
     const { container } = render(
       <ScatterChart
