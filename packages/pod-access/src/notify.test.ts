@@ -787,3 +787,186 @@ test("withAbortSignal keeps a Request's own signal and cancels a response that a
     name: "AbortError",
   });
 });
+
+// AUTHORED-BY Claude Opus 5.6
+const activity = (fields: Partial<InboxNotification>): InboxNotification => ({
+  url: item,
+  type: "Announce",
+  object: "https://pod.example/tasks/projects/plans.ttl",
+  ...fields,
+});
+test("reads the role and name of a share from either of the suite's notices", async () => {
+  const { shareDetails } = await import("./notify.js");
+  expect(shareDetails(activity({ summary: "Shared with you as Editor" }))).toEqual({
+    role: "Editor",
+  });
+  const project = activity({ summary: "Alex shared 'Bob's plans' with you as editor" });
+  expect(shareDetails(project)).toEqual({ role: "editor", name: "Bob's plans" });
+  expect(notificationKind(project)).toBe("share");
+});
+test.each([
+  { type: "Create", summary: "Shared with you as Editor" },
+  {},
+  { summary: "Alex shared 'Plans' with everyone" },
+  { summary: "Plans' with you as editor" },
+  { summary: "Alex shared 'Plans' with you as editor of everything" },
+  { summary: "' with you as x shared 'y" },
+])("does not take %j for a share", async (fields) => {
+  const { shareDetails } = await import("./notify.js");
+  expect(shareDetails(activity(fields))).toBeUndefined();
+});
+test("a task whose title reads like a share is still an assignment", () => {
+  const assigned = activity({
+    summary: "Alex assigned you 'Bo shared 'x' with you as editor",
+    target: "https://pod.example/tasks/projects/plans.ttl",
+  });
+  expect(notificationKind(assigned)).toBe("assignment");
+});
+
+const DAY = 86_400_000;
+const NOW = Date.parse("2026-12-24T12:00:00Z");
+const PREFIXES = `@prefix as: <https://www.w3.org/ns/activitystreams#>. @prefix odrl: <http://www.w3.org/ns/odrl/2/>.`;
+const NEWS = `${PREFIXES} <#it> a as:Update; as:summary "Moved".`;
+const TASK = `${PREFIXES} <#it> a as:Announce; as:object <https://p.example/t>; as:target <https://p.example/p>.`;
+/** An inbox of the given documents, each recorded by the server that many days before NOW. */
+async function inboxOf(
+  documents: Record<string, { body: string; days?: number }>,
+  answer: (url: string, init?: RequestInit) => Response | undefined = () => undefined,
+) {
+  const names = Object.keys(documents);
+  const { box, fetch } = await manager(async (url, init) => {
+    const special = answer(url, init);
+    if (special) return special;
+    if (url === ownInbox)
+      return rdf(
+        names
+          .map((name) => {
+            const { days } = documents[name] as { days?: number };
+            const date = new Date(NOW - (days ?? 0) * DAY).toISOString();
+            return `<${ownInbox}> <http://www.w3.org/ns/ldp#contains> <${ownInbox}${name}>.${
+              days === undefined
+                ? ""
+                : `<${ownInbox}${name}> <http://purl.org/dc/terms/modified> "${date}".`
+            }`;
+          })
+          .join("\n"),
+      );
+    if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    const response = rdf((documents[url.slice(ownInbox.length)] as { body: string }).body);
+    response.headers.set("etag", '"v1"');
+    return response;
+  });
+  expect.assert(box);
+  return { box, fetch };
+}
+const deleted = (fetch: { mock: { calls: Parameters<typeof globalThis.fetch>[] } }) =>
+  fetch.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => String(url));
+
+test("finds only read news older than 90 days, and leaves everything that waits or matters", async () => {
+  const { box, fetch } = await inboxOf({
+    update: { body: NEWS, days: 91 },
+    task: { body: TASK, days: 400 },
+    mention: {
+      body: `${PREFIXES} <#it> a as:Create; as:object <https://p.example/a>; as:target <https://p.example/d>.`,
+      days: 100,
+    },
+    recent: { body: NEWS, days: 89 },
+    undated: { body: NEWS },
+    claimed: { body: `${NEWS} <#it> as:published "2020-01-01T00:00:00Z".`, days: 1 },
+    unread: { body: NEWS, days: 400 },
+    request: { body: `${PREFIXES} <#it> a as:Offer.`, days: 400 },
+    share: {
+      body: `${PREFIXES} <#it> a as:Announce; as:summary "Shared with you as Editor".`,
+      days: 400,
+    },
+    answer: { body: `${PREFIXES} <#it> a as:Accept.`, days: 400 },
+  });
+  const old = await box.findOld({ isRead: (url) => !url.endsWith("/unread"), now: NOW });
+  expect(old).toEqual({
+    urls: ["update", "mention", "task"].map((name) => `${ownInbox}${name}`),
+    truncated: false,
+  });
+  // What the person has not read is not even requested.
+  expect(fetch.mock.calls.map(([url]) => url)).not.toContain(`${ownInbox}unread`);
+  expect(deleted(fetch)).toEqual([]);
+  expect(await box.findOld({ isRead: () => false, signal: new AbortController().signal })).toEqual({
+    urls: [],
+    truncated: false,
+  });
+});
+
+test("clears what was found with the version it read, and keeps what now asks for something", async () => {
+  const gone = `${ownInbox}gone`;
+  const { box, fetch } = await inboxOf(
+    {
+      news: { body: NEWS },
+      policy: { body: `${NEWS} <#p> a odrl:Offer.` },
+      legacy: { body: `${NEWS} <#p> <https://w3id.org/jeswr/accm#status> <#x>.` },
+      both: { body: `${NEWS} <#other> a as:Offer.` },
+      invite: { body: `${PREFIXES} <#it> a as:Offer.` },
+      other: { body: "<#x> <https://example.org/p> 1." },
+      refused: { body: NEWS },
+      raced: { body: NEWS },
+      noversion: { body: NEWS },
+    },
+    (url, init) => {
+      if (url === gone) return new Response(null, { status: 404 });
+      if (url === `${ownInbox}broken`) return new Response(null, { status: 500 });
+      if (url === `${ownInbox}offline`) throw new TypeError("offline");
+      if (url === `${ownInbox}noversion` && init?.method !== "DELETE") return rdf(NEWS);
+      if (init?.method !== "DELETE") return undefined;
+      if (url === `${ownInbox}refused`) return new Response(null, { status: 412 });
+      if (url === `${ownInbox}raced`) return new Response(null, { status: 404 });
+      return undefined;
+    },
+  );
+  const urls = (names: string[]) => names.map((name) => `${ownInbox}${name}`);
+  const result = await box.clear(
+    urls([
+      "news",
+      "news",
+      "policy",
+      "legacy",
+      "both",
+      "invite",
+      "other",
+      "refused",
+      "raced",
+    ]).concat(urls(["noversion", "gone", "broken", "offline"])),
+    { signal: new AbortController().signal },
+  );
+  expect(result.cleared.sort()).toEqual(urls(["gone", "news", "noversion", "raced"]));
+  expect(result.kept.sort()).toEqual(
+    urls(["both", "broken", "invite", "legacy", "offline", "other", "policy", "refused"]),
+  );
+  expect(deleted(fetch).sort()).toEqual(urls(["news", "noversion", "raced", "refused"]));
+  const headers = (name: string) =>
+    new Headers(
+      fetch.mock.calls.find(
+        ([url, init]) => url === `${ownInbox}${name}` && init?.method === "DELETE",
+      )?.[1]?.headers,
+    ).get("if-match");
+  expect(headers("news")).toBe('"v1"');
+  expect(headers("noversion")).toBeNull();
+});
+
+test("clearing refuses anything outside the inbox before it deletes anything", async () => {
+  const { box, fetch } = await inboxOf({ news: { body: NEWS } });
+  await expect(box.clear([`${ownInbox}news`, "https://8.8.8.8/private"])).rejects.toThrow();
+  expect(deleted(fetch)).toEqual([]);
+});
+
+test("a stopped clearing deletes nothing more", async () => {
+  const controller = new AbortController();
+  const { box, fetch } = await inboxOf({ news: { body: NEWS } }, (url) => {
+    if (url === `${ownInbox}news`) controller.abort();
+    return undefined;
+  });
+  await expect(box.clear([`${ownInbox}news`], { signal: controller.signal })).rejects.toMatchObject(
+    { name: "AbortError" },
+  );
+  await expect(box.clear([`${ownInbox}news`], { signal: controller.signal })).rejects.toMatchObject(
+    { name: "AbortError" },
+  );
+  expect(deleted(fetch)).toEqual([]);
+});

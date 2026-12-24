@@ -4,7 +4,7 @@ import type { BlankNode, NamedNode } from "@rdfjs/types";
 import { LiteralAs, OptionalFrom } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { ActivityDoc } from "./activity.js";
-import { AS, LDP_CONTAINS, RDF_TYPE } from "./vocabulary.js";
+import { AS, DCT_MODIFIED, LDP_CONTAINS, RDF_TYPE } from "./vocabulary.js";
 
 export const READ_SUFFIX = ".read.ttl";
 
@@ -65,8 +65,10 @@ export interface InboxNotification {
   content?: string;
   /** Legacy display name, used when summary and content are absent. */
   name?: string;
-  /** `as:published` as an ISO string (serialisable). */
+  /** `as:published` as an ISO string (serialisable): the sender's claim, which may be any date. */
   published?: string;
+  /** When the inbox's own server recorded the resource, as an ISO string, where it says so. */
+  received?: string;
 }
 
 /** Read the `as:type` local names from an AS2.0 activity subject. */
@@ -205,14 +207,57 @@ export function containerMembers(
   return [...out];
 }
 
+/** An ISO string for a date the server states, or undefined for anything that is not one. */
+export function serverDate(value: string | null | undefined): string | undefined {
+  const time = Date.parse(value ?? "");
+  return Number.isNaN(time) ? undefined : new Date(time).toISOString();
+}
+
+/** When the server recorded each member, for the ones its container listing dates. */
+export function memberDates(
+  members: readonly string[],
+  dataset: import("@rdfjs/types").DatasetCore,
+): Map<string, string> {
+  const dates = new Map<string, string>();
+  for (const member of members) {
+    for (const q of dataset.match(
+      DataFactory.namedNode(member),
+      DataFactory.namedNode(DCT_MODIFIED),
+      null,
+    )) {
+      const date = q.object.termType === "Literal" ? serverDate(q.object.value) : undefined;
+      if (date) dates.set(member, date);
+    }
+  }
+  return dates;
+}
+
+/**
+ * The date to order and show a notification by: when the server recorded it, else the date its
+ * sender claims. No date is later than `now`, so a sender cannot keep a notification at the top
+ * by dating it in the future. Undefined when there is neither.
+ */
+export function inboxNotificationDate(
+  notification: Pick<InboxNotification, "published" | "received">,
+  now: number = Date.now(),
+): string | undefined {
+  const date = serverDate(notification.received) ?? serverDate(notification.published);
+  return date && Date.parse(date) > now ? new Date(now).toISOString() : date;
+}
+
 /** Order newest first, with undated items last and URL ties deterministic. */
-export function sortInboxNotifications(notifications: InboxNotification[]): InboxNotification[] {
-  // Newest first; a stable secondary key on url keeps undated items deterministic.
+export function sortInboxNotifications(
+  notifications: InboxNotification[],
+  now: number = Date.now(),
+): InboxNotification[] {
   // ISO-8601 UTC strings are lexicographically ordered, so plain relational compare.
+  const dates = new Map(
+    notifications.map((item) => [item, inboxNotificationDate(item, now) ?? ""] as const),
+  );
   return notifications.sort((a, b) => {
-    const pa = a.published ?? "";
-    const pb = b.published ?? "";
-    if (pa !== pb) return pa < pb ? 1 : -1; // descending (newest first)
+    const da = dates.get(a) as string;
+    const db = dates.get(b) as string;
+    if (da !== db) return da < db ? 1 : -1; // descending (newest first)
     return a.url < b.url ? -1 : a.url > b.url ? 1 : 0;
   });
 }

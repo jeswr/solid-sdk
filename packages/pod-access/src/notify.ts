@@ -1,7 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
+import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { serialize } from "@jeswr/rdf-serialize";
+import type { Quad } from "@rdfjs/types";
 import { LiteralFrom, NamedNodeFrom, OptionalAs, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import {
@@ -11,14 +14,18 @@ import {
   type InboxNotification,
   type InboxReader,
   type InboxReaderOptions,
+  inboxNotificationDate,
   isInboxChild,
   isReadMarker,
   MAX_INBOX_ITEMS,
   type Notify,
   type NotifyActivity,
   type NotifyOptions,
+  parseInboxNotification,
   READ_SUFFIX,
 } from "solid-agent-notify/client";
+import { accmTerm } from "./requests-solid/canonical-vocab.js";
+import { ACCM, ODRL } from "./requests-solid/vocab.js";
 
 export type {
   ClientTransportOptions,
@@ -37,6 +44,8 @@ export type {
 export {
   createInboxDiscovery,
   createNotifyFetch,
+  /** The date to order and show a notification by: the server's, never the sender's future one. */
+  inboxNotificationDate,
   /** The one direct-child rule for inbox members and other LDP container children. */
   isInboxChild,
   isLoopbackHostname,
@@ -172,12 +181,37 @@ export async function projectInbox<T>({
   return [...selected.values()];
 }
 
+const SHARED_AS = "Shared with you as ";
+const SHARED = " shared '";
+const WITH_YOU_AS = "' with you as ";
+
+/**
+ * What a share notice says was given: the role, and the item's name where the notice quotes it.
+ * Reads the two forms the suite sends, "Shared with you as Editor" ({@link shareNotification}) and
+ * the one Tasks gives a project, "Alex shared 'Weekend plans' with you as editor". Undefined for
+ * any other notification. Both parts are the sender's words.
+ */
+export function shareDetails(
+  notification: InboxNotification,
+): { role: string; name?: string } | undefined {
+  const { type, summary, target } = notification;
+  if (type !== "Announce" || summary === undefined) return undefined;
+  if (summary.startsWith(SHARED_AS)) return { role: summary.slice(SHARED_AS.length) };
+  // An assignment has a target, and its task's title may read like a share.
+  if (target) return undefined;
+  const from = summary.indexOf(SHARED);
+  const to = summary.lastIndexOf(WITH_YOU_AS);
+  const role = summary.slice(to + WITH_YOU_AS.length);
+  if (from < 0 || to < from + SHARED.length || !/^\w+$/.test(role)) return undefined;
+  return { role, name: summary.slice(from + SHARED.length, to) };
+}
+
 /** Classify suite activity shapes; unfamiliar activities remain other. */
 export function notificationKind(
   notification: InboxNotification,
 ): "share" | "assignment" | "mention" | "invitation" | "other" {
   if (notification.type === "Announce") {
-    if (notification.summary?.startsWith("Shared with you as ")) return "share";
+    if (shareDetails(notification)) return "share";
     if (notification.target) return "assignment";
   }
   if (notification.type === "Create" && notification.target) return "mention";
@@ -196,6 +230,37 @@ export interface ManagedInbox {
   listPage(): Promise<{ notifications: ReadableNotification[]; truncated: boolean }>;
   markRead(notificationUrl: string): Promise<void>;
   dismiss(notificationUrl: string): Promise<void>;
+  /** The notifications {@link clear} may delete now. Reads only the ones `isRead` accepts. */
+  findOld(options: FindOldOptions): Promise<OldNotifications>;
+  /**
+   * Delete notifications that {@link findOld} returned. Each is read again first, and kept when it
+   * has changed into something that must stay. Deleting can't be undone.
+   */
+  clear(urls: readonly string[], options?: { signal?: AbortSignal }): Promise<ClearedNotifications>;
+}
+
+/** Notifications younger than this are never cleared. */
+export const OLD_NOTIFICATION_DAYS = 90;
+
+export interface FindOldOptions {
+  /**
+   * Whether the owner has read a notification. Give the owner's own record: anyone who may add to
+   * the inbox can also add a read sidecar, so sidecars are not evidence here.
+   */
+  isRead: (notificationUrl: string) => boolean;
+  now?: number;
+  signal?: AbortSignal;
+}
+export interface OldNotifications {
+  urls: string[];
+  /** More may be found once these are cleared: the inbox could not be listed or read in full. */
+  truncated: boolean;
+}
+export interface ClearedNotifications {
+  /** Deleted, or already gone. */
+  cleared: string[];
+  /** Still there: not deleted, or no longer something that may be. */
+  kept: string[];
 }
 
 /** Trusted storage roots come from the active owner's session, never notification RDF. */
@@ -205,6 +270,29 @@ export interface InboxManagerOptions extends InboxReaderOptions {
 }
 
 const AS = "https://www.w3.org/ns/activitystreams#";
+const ASKS = [ODRL.ns, ACCM.ns, `${AS}Offer`, `${AS}Invite`];
+const CLEARS_AT_ONCE = 4;
+
+/**
+ * Whether a notification is only news: a task assigned, a mention, or an update about something.
+ * Everything else stays, whatever its age: access requests and invitations (which wait for an
+ * answer), shares (the only record of where the item is) and any type not known here.
+ */
+function isNews(notification: InboxNotification): boolean {
+  const kind = notificationKind(notification);
+  return (
+    kind === "assignment" ||
+    kind === "mention" ||
+    (kind === "other" && ["Announce", "Create", "Update"].includes(notification.type))
+  );
+}
+/** Whether a document also asks for something, whatever type its first activity has. */
+function asks(dataset: Iterable<Quad>): boolean {
+  for (const quad of dataset)
+    for (const { value } of [quad.predicate, quad.object])
+      if (ASKS.some((term) => accmTerm(value).startsWith(term))) return true;
+  return false;
+}
 
 class ReadMarker extends TermWrapper {
   mark(notificationUrl: string, webId: string): void {
@@ -279,8 +367,68 @@ export async function createInboxManager(
       truncated: page.truncated || page.notifications.length > maxItems,
     };
   }
+  /** The version of a notification that may be deleted, or undefined when it has to stay. */
+  async function clearable(url: string, signal: AbortSignal) {
+    const { dataset, etag } = await fetchRdf(url, {
+      fetch: fetcher,
+      signal,
+    });
+    const parsed = parseInboxNotification(url, dataset);
+    return parsed && isNews(parsed) && !asks(dataset) ? { etag } : undefined;
+  }
   return {
     inboxUrl,
+    async findOld({ isRead, now = Date.now(), signal }) {
+      const before = now - OLD_NOTIFICATION_DAYS * 86_400_000;
+      const page = await createInboxReader({
+        ...transport,
+        webId,
+        ownStorageRoots: roots,
+        maxItems: MAX_INBOX_ITEMS,
+        select: isRead,
+      }).listPage(inboxUrl, signal ? { signal } : {});
+      return {
+        urls: page.notifications
+          .filter((item) => {
+            const date = inboxNotificationDate(item, now);
+            return date !== undefined && Date.parse(date) < before && isNews(item);
+          })
+          .map((item) => item.url),
+        truncated: page.truncated,
+      };
+    },
+    async clear(urls, { signal = new AbortController().signal } = {}) {
+      for (const url of urls) notification(url);
+      const waiting = [...new Set(urls)];
+      const cleared: string[] = [];
+      const kept: string[] = [];
+      const work = async () => {
+        for (let url = waiting.shift(); url !== undefined; url = waiting.shift()) {
+          signal.throwIfAborted();
+          try {
+            const version = await clearable(url, signal);
+            if (!version) {
+              kept.push(url);
+              continue;
+            }
+            const response = await fetcher(url, {
+              method: "DELETE",
+              ...(version.etag ? { headers: { "if-match": version.etag } } : {}),
+              signal,
+            });
+            if (response.status !== 404) requireOk(response);
+            cleared.push(url);
+          } catch (error) {
+            signal.throwIfAborted();
+            const gone =
+              error instanceof RdfFetchError && (error.status === 404 || error.status === 410);
+            (gone ? cleared : kept).push(url);
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: CLEARS_AT_ONCE }, work));
+      return { cleared, kept };
+    },
     list: async () => (await listPage()).notifications,
     listPage,
     async markRead(url) {

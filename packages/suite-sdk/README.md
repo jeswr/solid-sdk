@@ -490,7 +490,7 @@ must be public HTTPS (`isPublicHttpsUrl`: no `http:`, credentials, loopback, pri
 link-local addresses, `.local`/single-label/cloud-internal names; judged by name and IP literal,
 no DNS); anything else is dropped. Every projected item carries `announced: true`, which
 `mergeSharedItems` keeps even when a local "opened" record merges in, so callers keep such items
-preview-only (`previewOnly: item.announced`) however the record was later merged. A `published` claim later than
+preview-only (`previewOnly: item.announced`) however the record was later merged. `sharedAt` is the inbox server's date (`received`), else `published`; one later than
 `now + SHARED_CLOCK_SKEW_MS` (5 minutes) is dropped, so a future date can neither pin an item to
 the top nor outrank a hide. Sender, title and role are unverified assertions. `fromAnotherPod`
 flags an actor that cannot be placed in the resource's pod: different origins always, on
@@ -500,7 +500,7 @@ display the resource origin first and label announcement senders and roles as un
 grants or resource reads occur here.
 
 `isShareNotification(n)` is the share Announce test `sharedItemsFromInbox` applies (summary
-`Shared with you as …` and an http(s) object without credentials), regardless of storage.
+`Shared with you as …`, or Tasks' `… shared '…' with you as …`, and an http(s) object without credentials), regardless of storage.
 `shareNotificationUrls(candidates, { fetch, webId, storageUrl, publicFetch?, inbox?, pinningFetch?, signal?, maxItems? })`
 returns the candidate inbox members that are share Announces, read through the pod-access inbox
 reader. It requests only the profile (skipped when `inbox` is given), the inbox container and

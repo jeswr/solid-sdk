@@ -8,7 +8,9 @@ import {
   type InboxNotification,
   isInboxContainer,
   isReadMarker,
+  memberDates,
   parseInboxNotification,
+  serverDate,
   sortInboxNotifications,
 } from "./inbox.js";
 import {
@@ -28,7 +30,10 @@ export interface InboxReaderOptions extends ClientTransportOptions {
    * reader over the bare global fetch keeps a private discovery cache.
    */
   webId?: string;
-  /** Maximum direct children to read, in listing order (default 50). */
+  /**
+   * Maximum direct children to read (default 50): newest first by the date the server gives each
+   * child in the listing, then the undated ones in listing order.
+   */
   maxItems?: number;
   /**
    * Called when a listing was truncated, so some children were not read: it holds more eligible
@@ -37,16 +42,20 @@ export interface InboxReaderOptions extends ClientTransportOptions {
    * byte cut are never listed, so `remember` cannot reach them on later listings either.
    */
   onTruncated?: (listed: number, read: number, cut: "items" | "bytes") => void;
+  /** Read only the children this accepts. The others count as neither listed nor unread. */
+  select?: (url: string) => boolean;
   /** Preserve readable documents with no identifiable activity subject. */
   includeUnknownActivities?: boolean;
   /**
    * Remember, per inbox, each child this reader has read, so a later listing fetches only
    * children it has not read yet. `maxItems` then bounds new fetches per listing, and an inbox
    * with more unread children than that is read a page at a time over successive listings, in
-   * listing order. Remembered children are returned without a request (LDN receivers create
-   * them once). A child that could not be read is retried with a tenth of the budget (rounded
-   * up) plus whatever new children leave over, and still counts as unread (so `truncated` is set)
-   * until it is retried. Children no longer listed are forgotten.
+   * the order of `maxItems`. Remembered children are returned without a request (LDN receivers
+   * create them once). A child that could not be read is retried, the longest-waiting ones first,
+   * with a tenth of the budget (rounded up) plus whatever new children leave over, and still
+   * counts as unread (so `truncated` is set) until it is retried. After
+   * {@link MAX_CHILD_FAILURES} failures this reader gives up on it, and it no longer counts.
+   * Children no longer listed are forgotten.
    */
   remember?: boolean;
 }
@@ -65,8 +74,18 @@ export interface InboxReader {
   listPage(inboxUrl: string, options?: { signal?: AbortSignal }): Promise<InboxPage>;
 }
 
-/** A remembered child that could not be read. */
-const FAILED = Symbol("unreadable");
+/** How often a remembered reader tries a child that it cannot read. */
+export const MAX_CHILD_FAILURES = 3;
+
+/** A remembered child that could not be read: how often, and which attempt was the last. */
+class Failed {
+  constructor(
+    readonly times: number,
+    readonly attempt: number,
+  ) {}
+}
+/** What a reader remembers of a child: its notification, null (not one) or its failures. */
+type Remembered = InboxNotification | null | Failed;
 
 function checkAbort(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException("The operation was aborted", "AbortError");
@@ -80,8 +99,8 @@ export function createInboxReader(options: InboxReaderOptions): InboxReader {
   }
   const fetcher = clientFetch(options);
   const discover = inboxDiscovery(options);
-  /** Per inbox: each read child's notification, null (not one) or FAILED (unreadable). */
-  const memory = new Map<string, Map<string, InboxNotification | null | typeof FAILED>>();
+  const memory = new Map<string, Map<string, Remembered>>();
+  let attempts = 0;
   async function listPage(
     inboxUrl: string,
     { signal }: { signal?: AbortSignal } = {},
@@ -129,24 +148,36 @@ export function createInboxReader(options: InboxReaderOptions): InboxReader {
     }
     checkAbort(signal);
     const allMembers = containerMembers(inboxUrl, container.dataset);
-    const eligible = allMembers.filter((member) => !isReadMarker(member));
+    const dates = memberDates(allMembers, container.dataset);
+    // Newest first, so a page always holds the latest arrivals. The sort is stable: children that
+    // the server does not date keep their listing order, after the dated ones.
+    const eligible = allMembers
+      .filter((member) => !isReadMarker(member) && options.select?.(member) !== false)
+      .sort((a, b) => {
+        const da = dates.get(a) ?? "";
+        const db = dates.get(b) ?? "";
+        return da === db ? 0 : da < db ? 1 : -1;
+      });
     const items: InboxNotification[] = [];
     let members = eligible.slice(0, maxItems);
     let unread = eligible.length - members.length;
-    let remembered: Map<string, InboxNotification | null | typeof FAILED> | undefined;
+    let remembered: Map<string, Remembered> | undefined;
     if (options.remember) {
       remembered = memory.get(inboxUrl) ?? new Map();
       memory.set(inboxUrl, remembered);
       const listed = new Set(eligible);
       for (const member of remembered.keys()) if (!listed.has(member)) remembered.delete(member);
       const fresh: string[] = [];
-      const failed: string[] = [];
+      const waiting: { member: string; attempt: number }[] = [];
       for (const member of eligible) {
         const known = remembered.get(member);
         if (known === undefined) fresh.push(member);
-        else if (known === FAILED) failed.push(member);
-        else if (known) items.push({ ...known });
+        else if (known instanceof Failed) {
+          if (known.times < MAX_CHILD_FAILURES) waiting.push({ member, attempt: known.attempt });
+        } else if (known) items.push({ ...known });
       }
+      // The child tried longest ago comes first, so each gets its turn.
+      const failed = waiting.sort((a, b) => a.attempt - b.attempt).map(({ member }) => member);
       // New children first, so unreadable ones cannot spend the budget on every listing, but a
       // tenth of it is kept for retries, so a flood of new children cannot starve them either.
       // The reserve never takes the whole budget, so unreadable children cannot block new ones.
@@ -170,24 +201,30 @@ export function createInboxReader(options: InboxReaderOptions): InboxReader {
           checkAbort(signal);
           const member = members[next++];
           try {
-            const { dataset } = await fetchRdf(member, { fetch: fetcher, signal });
+            const { dataset, headers } = await fetchRdf(member, { fetch: fetcher, signal });
             checkAbort(signal);
             let item = parseInboxNotification(member, dataset);
             if (!item && options.includeUnknownActivities && !isInboxContainer(member, dataset))
               item = { url: member, type: "Notification" };
+            const received = dates.get(member) ?? serverDate(headers.get("last-modified"));
+            if (item && received) item = { ...item, received };
             if (item) items.push(item);
             remembered?.set(member, item ? { ...item } : null);
           } catch {
             checkAbort(signal);
             // An unreadable member must not hide other notifications.
-            remembered?.set(member, FAILED);
+            const before = remembered?.get(member);
+            remembered?.set(
+              member,
+              new Failed((before instanceof Failed ? before.times : 0) + 1, ++attempts),
+            );
           }
         }
       }),
     );
     checkAbort(signal);
     return {
-      notifications: sortInboxNotifications(items),
+      notifications: sortInboxNotifications(items, options.clock?.()),
       members: allMembers,
       truncated: budget.truncated || unread > 0,
     };
