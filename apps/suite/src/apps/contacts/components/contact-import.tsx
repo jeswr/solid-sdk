@@ -1,11 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
   Checkbox,
   type DroppedFiles,
   DropZoneOverlay,
-  EmptyState,
   Input,
   LoadingSkeleton,
   Select,
@@ -13,25 +13,51 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  toast,
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { readCardDav } from "../lib/carddav";
 import { phoneRegion } from "../lib/form-schema";
 import {
+  type ContactSource,
+  count,
   fileLabels,
   type ImportLabel,
   type ImportPreview,
   type ImportResult,
   importContacts,
-  previewVcards,
+  previewContacts,
+  readContactFiles,
+  readContacts,
 } from "../lib/import-export";
 import { useAddressBook, useContactMutations } from "../state/contacts-context";
-import { displayPhone, encodeContactRef, homeCountry } from "../state/data";
+import { encodeContactRef, homeCountry } from "../state/data";
+import { ContactExportHelp } from "./contact-import-help";
+import { ContactImportPreview, LeftOut } from "./contact-import-preview";
 import { ContactLoadError } from "./contact-load-error";
+import "./contact-import.css";
 
 /** Up to this many, the new contacts are listed by themselves: the address names each one. */
 const MAX_LISTED = 100;
+const MAX_FILES = 100;
+/** An address book of a few thousand people with a picture each. */
+const MAX_MEGABYTES = 100;
+const CONTACT_FILE = /\.(?:vcf|vcard|csv)$/i;
+
+/** What to tell someone who opened another page of Contacts before the import ended. */
+function tellResult({ imported, failed, labelFailed, withoutPhoto = [] }: ImportResult) {
+  const problems = [
+    failed.length && `Could not import ${failed.map(({ name }) => name).join(", ")}.`,
+    labelFailed.length && `Labels not added: ${labelFailed.join(", ")}.`,
+    withoutPhoto.length && `Saved without a photo: ${withoutPhoto.join(", ")}.`,
+  ].filter(Boolean);
+  const title = `${count(imported.length, "contact")} imported`;
+  if (problems.length)
+    toast.error(title, { description: problems.join(" "), duration: Number.POSITIVE_INFINITY });
+  else toast(title);
+}
 
 /** Failures that share a reason, told together. */
 function byReason(failed: ImportResult["failed"]): [string, string[]][] {
@@ -52,7 +78,10 @@ export function ContactImport() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [{ rows, skipped }, setPreview] = useState<ImportPreview>({ rows: [], skipped: 0 });
+  const [preview, setPreview] = useState<ImportPreview>({ rows: [], skipped: 0, emptyGroups: 0 });
+  const { rows } = preview;
+  const [unreadable, setUnreadable] = useState<string[]>([]);
+  const [dropping, setDropping] = useState(false);
   const [label, setLabel] = useState("none");
   const [keepLabels, setKeepLabels] = useState(true);
   const [completed, setCompleted] = useState(0);
@@ -60,6 +89,13 @@ export function ContactImport() {
   const [unconfirmed, setUnconfirmed] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const running = useRef(false);
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   useEffect(() => {
     const sync = () => setOnline(navigator.onLine);
     sync();
@@ -80,58 +116,93 @@ export function ContactImport() {
     homeCountry(navigator.language),
     Intl.DateTimeFormat().resolvedOptions().timeZone,
   );
-  const preview = (text: string) => {
+  const show = (source: ContactSource, none: string[] = []) => {
     setPreview(
-      previewVcards(
-        text,
+      previewContacts(
+        source,
         state.data.people.map((person) => person.data),
         region,
       ),
     );
+    setUnreadable(none);
     setError("");
     setStep(2);
   };
-  const readFiles = async ({ files }: DroppedFiles) => {
+  const readFiles = async (files: readonly File[]) => {
+    if (!files.length || busy) return;
+    if (
+      files.length > MAX_FILES ||
+      files.reduce((sum, file) => sum + file.size, 0) > MAX_MEGABYTES * 1024 * 1024
+    ) {
+      setError(`Choose up to ${MAX_FILES} files, totalling at most ${MAX_MEGABYTES} MB.`);
+      return;
+    }
+    setSource("files");
     setBusy(true);
     setError("");
     try {
-      if (
-        !files.length ||
-        files.length > 100 ||
-        files.some(({ file }) => !/\.vcf$/i.test(file.name)) ||
-        files.reduce((sum, { file }) => sum + file.size, 0) > 10 * 1024 * 1024
-      )
-        throw new Error("Choose up to 100 .vcf files, totalling at most 10 MB.");
-      const texts = await Promise.all(files.map(({ file }) => file.text()));
-      preview(texts.map((text) => text.replace(/^\uFEFF/, "")).join("\r\n"));
-    } catch {
-      setError(
-        "Could not read these vCards. Choose valid vCard 3.0 or 4.0 .vcf files (up to 100 files and 10 MB in total).",
+      const chosen = files.filter(({ name }) => CONTACT_FILE.test(name));
+      const contents = await Promise.all(
+        chosen.map(async (file) => ({
+          name: file.name,
+          bytes: new Uint8Array(await file.arrayBuffer()),
+        })),
       );
+      const source = readContactFiles(contents, region);
+      const others = files.filter((file) => !chosen.includes(file)).map(({ name }) => name);
+      const none = [...source.unreadable, ...others];
+      if (source.cards.length) show(source, none);
+      else if (source.skipped)
+        setError(
+          `${count(source.skipped, "contact")} couldn't be read. The file may be damaged: try to export it again.`,
+        );
+      else
+        setError(
+          `No contacts were found in ${new Intl.ListFormat("en-GB").format(none)}. Choose a vCard (.vcf) or CSV (.csv) file.`,
+        );
+    } catch {
+      setError("Could not open these files. Choose them again.");
     } finally {
       setBusy(false);
     }
   };
+  // Files can be dropped anywhere on the page, not only in the box.
+  const takeDrop = useRef(readFiles);
+  takeDrop.current = readFiles;
+  const accepts = step === 1 && state.status === "ready";
+  useEffect(() => {
+    if (!accepts) return;
+    const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files");
+    const over = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      setDropping(true);
+    };
+    const end = () => setDropping(false);
+    const leave = (event: DragEvent) => {
+      if (!event.relatedTarget) end();
+    };
+    const drop = (event: DragEvent) => {
+      end();
+      // The box has taken it already.
+      if (event.defaultPrevented || !hasFiles(event)) return;
+      event.preventDefault();
+      void takeDrop.current([...(event.dataTransfer?.files ?? [])]);
+    };
+    addEventListener("dragover", over);
+    addEventListener("dragleave", leave);
+    addEventListener("drop", drop);
+    return () => {
+      end();
+      removeEventListener("dragover", over);
+      removeEventListener("dragleave", leave);
+      removeEventListener("drop", drop);
+    };
+  }, [accepts]);
   if (state.status === "loading")
     return <LoadingSkeleton preset="detail" label="Loading import wizard" />;
   if (state.status === "error")
     return <ContactLoadError error={state.error} onRetry={state.retry} />;
-  if (!state.book)
-    return (
-      <EmptyState
-        title="Create your address book first"
-        primaryAction={
-          <Button
-            onClick={() => {
-              void state.createAddressBook().catch(() => {});
-            }}
-          >
-            Create address book
-          </Button>
-        }
-      />
-    );
-  const book = state.book;
   const selected = rows.filter((row) => row.include).length;
   const named = fileLabels(rows);
   const addLabel = async ({ id, name }: ImportLabel, ids: readonly string[]) => {
@@ -145,7 +216,11 @@ export function ContactImport() {
     );
   };
   return (
-    <section className="con-wizard" aria-label="Import contacts">
+    <section
+      className="con-wizard"
+      aria-label="Import contacts"
+      data-dropping={dropping || undefined}
+    >
       <h1>Import contacts</h1>
       <ol className="con-wizard-steps" aria-label="Import steps">
         {["Source", "Preview", "Import"].map((name, index) => (
@@ -170,7 +245,7 @@ export function ContactImport() {
               }}
               disabled={busy}
             >
-              vCard files
+              Contact files
             </Button>
             <Button
               data-requires-online="true"
@@ -188,19 +263,19 @@ export function ContactImport() {
           </div>
           {!online && (
             <p id="con-dav-offline">
-              Reconnect to import from a CardDAV server. You can still import .vcf files offline.
+              Reconnect to import from a CardDAV server. You can still import files offline.
             </p>
           )}
           {source === "files" ? (
             <DropZoneOverlay
               folderName="Contacts"
-              onFiles={readFiles}
+              onFiles={({ files }: DroppedFiles) => readFiles(files.map(({ file }) => file))}
               disabled={busy}
-              readOptions={{ maxEntries: 100, maxDepth: 0 }}
+              readOptions={{ maxEntries: MAX_FILES, maxDepth: 0 }}
             >
               <p className="con-drop-help">
-                Drop .vcf files here, or choose Upload files. Multiple vCard 3.0 and 4.0 files are
-                supported.
+                Drop vCard (.vcf) or CSV (.csv) files anywhere on this page, or choose Upload files.
+                You see who is in them before anything is saved.
               </p>
             </DropZoneOverlay>
           ) : (
@@ -212,7 +287,11 @@ export function ContactImport() {
                 setBusy(true);
                 setError("");
                 void readCardDav(url.trim(), username, password, globalThis.fetch.bind(globalThis))
-                  .then(preview)
+                  .then((text) => {
+                    const source = readContacts(text, region);
+                    if (!source.cards.length) throw new Error("No contacts");
+                    show(source);
+                  })
                   .catch(() =>
                     setError(
                       "Could not read this CardDAV server. Check the HTTPS address and credentials. The server may block browser access (CORS); export a .vcf file and import it instead.",
@@ -265,6 +344,7 @@ export function ContactImport() {
               </Button>
             </form>
           )}
+          {source === "files" && <ContactExportHelp />}
           <p role="status" aria-live="polite">
             {busy ? "Reading contacts…" : ""}
           </p>
@@ -275,78 +355,17 @@ export function ContactImport() {
       )}
       {step === 2 && (
         <>
-          <p>Choose which contacts to import. Duplicates are unchecked by default.</p>
-          {skipped > 0 && (
-            <p role="alert">
-              {skipped === 1 ? "1 contact" : `${skipped} contacts`} couldn't be read, so{" "}
-              {skipped === 1 ? "it isn't" : "they aren't"} listed. This happens with damaged
-              contacts and with older files (vCard 2.1): export again as vCard 3.0 or 4.0 if you
-              can.
-            </p>
-          )}
-          <p className="con-field-help">
-            {region
-              ? `Phone numbers without a country code are read as ${new Intl.DisplayNames(["en"], { type: "region" }).of(region)} numbers. `
-              : "Phone numbers need a country code, such as +44: others are left out. "}
-            Photos stored inside the file, and details Contacts has no place for, aren't imported.
-            Keep the original file.
-          </p>
-          <div className="con-import-table">
-            <table>
-              <caption>Contacts to import</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Include</th>
-                  <th scope="col">Name</th>
-                  <th scope="col">Email</th>
-                  <th scope="col">Phone</th>
-                  <th scope="col">Warnings</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row, index) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: Preview rows retain their fixed source order; inclusion never reorders or removes them.
-                  <tr key={index}>
-                    <td>
-                      <Checkbox
-                        aria-label={`Include ${row.data.name || "Unnamed contact"}`}
-                        aria-describedby={
-                          row.duplicates.length || row.warnings.length
-                            ? `con-import-warnings-${index}`
-                            : undefined
-                        }
-                        checked={row.include}
-                        disabled={!row.valid}
-                        onCheckedChange={(checked) =>
-                          setPreview((preview) => ({
-                            ...preview,
-                            rows: preview.rows.map((item, at) =>
-                              at === index ? { ...item, include: checked === true } : item,
-                            ),
-                          }))
-                        }
-                      />
-                    </td>
-                    <th scope="row">{row.data.name || "Unnamed contact"}</th>
-                    <td>
-                      {row.data.emails?.map((email) => email.replace(/^mailto:/i, "")).join(", ")}
-                    </td>
-                    <td>{row.data.phones?.map(displayPhone).join(", ")}</td>
-                    <td id={`con-import-warnings-${index}`}>
-                      {row.duplicates.length > 0 && (
-                        <p className="con-duplicate">
-                          Possible duplicate: {row.duplicates.join(", ")}. Matching email or phone.
-                        </p>
-                      )}
-                      {row.warnings.map((warning) => (
-                        <p key={warning}>{warning}</p>
-                      ))}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ContactImportPreview
+            preview={preview}
+            unreadable={unreadable}
+            region={region}
+            onInclude={(index, include) =>
+              setPreview((current) => ({
+                ...current,
+                rows: current.rows.map((item, at) => (at === index ? { ...item, include } : item)),
+              }))
+            }
+          />
           <div className="con-field">
             <label id="con-import-label" htmlFor="con-import-select">
               Add to label (optional)
@@ -378,7 +397,7 @@ export function ContactImport() {
             </div>
           )}
           <p role="status" aria-live="polite">
-            {selected} contacts selected
+            {count(selected, "contact")} selected
           </p>
           <div className="con-form-actions">
             <Button
@@ -388,6 +407,8 @@ export function ContactImport() {
                 running.current = true;
                 setStep(3);
                 setBusy(true);
+                // Contacts keeps saving while its own pages change.
+                const release = warnBeforeLeaving(() => true, { within: "/contacts" });
                 const chosen = state.data.groups.find((group) => `${group.url}#this` === label);
                 void importContacts(
                   rows,
@@ -401,14 +422,28 @@ export function ContactImport() {
                   },
                   setCompleted,
                 )
-                  .then(setResult, () => setUnconfirmed(true))
+                  .then(
+                    (result) => {
+                      setResult(result);
+                      if (!open.current) tellResult(result);
+                    },
+                    () => {
+                      setUnconfirmed(true);
+                      if (!open.current)
+                        toast.error("The import didn't finish", {
+                          description: "Some contacts may have been added. Check your contacts.",
+                          duration: Number.POSITIVE_INFINITY,
+                        });
+                    },
+                  )
                   .finally(() => {
+                    release();
                     setBusy(false);
                     running.current = false;
                   });
               }}
             >
-              Import {selected} contacts
+              Import {count(selected, "contact")}
             </Button>
             <Button variant="outline" onClick={() => setStep(1)}>
               Back to source
@@ -419,9 +454,15 @@ export function ContactImport() {
       {step === 3 && (
         <>
           <p role="status" aria-live="polite" aria-atomic="true">
-            {completed} of {selected} contacts processed{busy ? "…" : "."}
+            {completed.toLocaleString("en-GB")} of {count(selected, "contact")} processed
+            {busy ? "…" : "."}
           </p>
           <progress aria-label="Import progress" value={completed} max={selected} />
+          {busy && (
+            <p className="con-field-help">
+              You can open other pages in Contacts while this goes on. Keep this tab open.
+            </p>
+          )}
           {unconfirmed && (
             <>
               <p role="alert">
@@ -436,13 +477,20 @@ export function ContactImport() {
           {result && (
             <>
               <p>
-                {result.imported.length} contacts imported. {result.failed.length} failed.
+                {count(result.imported.length, "contact")} imported.{" "}
+                {result.failed.length.toLocaleString("en-GB")} failed.
               </p>
+              <LeftOut rows={rows} done />
               {byReason(result.failed).map(([reason, names]) => (
                 <p role="alert" key={reason}>
                   Could not import {names.join(", ")}. {reason}
                 </p>
               ))}
+              {result.withoutPhoto && (
+                <p role="alert">
+                  Saved, but without the photo in the file: {result.withoutPhoto.join(", ")}.
+                </p>
+              )}
               {result.labelFailed.length > 0 && (
                 <p role="alert">
                   The contacts were saved, but not with these labels:{" "}
@@ -454,9 +502,9 @@ export function ContactImport() {
                 <Link
                   href={
                     label !== "none" && !result.labelFailed.length && result.imported.length
-                      ? `/contacts/label/${encodeContactRef(book.url, label)}`
+                      ? `/contacts/label/${encodeContactRef(state.bookUrl, label)}`
                       : result.imported.length && result.imported.length <= MAX_LISTED
-                        ? `/contacts?created=${result.imported.map((id) => encodeContactRef(book.url, id)).join(",")}`
+                        ? `/contacts?created=${result.imported.map((id) => encodeContactRef(state.bookUrl, id)).join(",")}`
                         : "/contacts"
                   }
                 >

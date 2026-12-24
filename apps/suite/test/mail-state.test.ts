@@ -10,7 +10,7 @@ import {
   placesOf,
   type ThreadPage,
 } from "../src/apps/mail/lib/client";
-import { documentOf, MailError, type Place } from "../src/apps/mail/lib/model";
+import { type ChangeResult, documentOf, MailError, type Place } from "../src/apps/mail/lib/model";
 import {
   MailProvider,
   mailAccountKey,
@@ -27,9 +27,13 @@ import { mailboxChunks } from "./fixtures/mail-mbox";
 import { inArchive } from "./mail/helpers";
 
 const notices = vi.hoisted(() => ({ error: vi.fn(), toast: vi.fn(), dismiss: vi.fn() }));
-vi.mock("@jeswr/suite-ui", () => ({
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
   toast: Object.assign(notices.toast, { error: notices.error, dismiss: notices.dismiss }),
 }));
+/** The suite's undo history; standalone Mail has none. */
+const history = vi.hoisted(() => ({ current: null as { push: ReturnType<typeof vi.fn> } | null }));
+vi.mock("../src/shell/undo/provider", () => ({ useOptionalUndo: () => history.current }));
 let context: ReturnType<typeof useMail>;
 let threads: ReturnType<typeof useThreads>;
 let actions: ReturnType<typeof useMailActions>;
@@ -197,10 +201,10 @@ it("keys the mail account by the active suite account and migrates the older Web
 });
 it("keeps a newer star intention visible when an earlier conditional write fails", async () => {
   const { view } = await setup();
-  const firstWrite = deferred<void>();
-  const nextWrite = deferred<void>();
+  const firstWrite = deferred<ChangeResult>();
+  const nextWrite = deferred<ChangeResult>();
   const persist = vi
-    .spyOn(context.client, "star")
+    .spyOn(context.client, "change")
     .mockImplementationOnce(() => firstWrite.promise)
     .mockImplementationOnce(() => nextWrite.promise);
   const row = threads.data!.items[0]!;
@@ -219,7 +223,7 @@ it("keeps a newer star intention visible when an earlier conditional write fails
   await settle(() => persist.mock.calls.length === 2);
   expect(threads.data!.items[0]!.starred).toBe(true);
   await act(async () => {
-    nextWrite.resolve();
+    nextWrite.resolve({ done: [], failed: [] });
     await first;
     await next;
   });
@@ -228,6 +232,27 @@ it("keeps a newer star intention visible when an earlier conditional write fails
   expect(notices.error).toHaveBeenCalledTimes(1);
   await view.unmount();
   vi.restoreAllMocks();
+});
+it("puts a move in the suite's undo history, which Ctrl+Z runs", async () => {
+  const push = vi.fn((_entry: { label: string; undo: () => Promise<void> }) => "entry");
+  history.current = { push };
+  try {
+    const { view } = await setup();
+    const row = threads.data!.items[0]!;
+    await act(async () => {
+      await actions.move([row], "archive");
+    });
+    expect(push).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ label: "Archived" }));
+    // The history shows its own message.
+    expect(notices.toast).not.toHaveBeenCalled();
+    await act(async () => {
+      await push.mock.calls[0]![0].undo();
+    });
+    await settle(() => threads.status === "ready" && threads.data?.items.length === 1);
+    await view.unmount();
+  } finally {
+    history.current = null;
+  }
 });
 it("archives optimistically and Undo restores real Inbox membership", async () => {
   const { view, writer } = await setup();

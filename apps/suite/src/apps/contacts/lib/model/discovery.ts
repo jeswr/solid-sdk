@@ -199,9 +199,13 @@ export async function discoverContacts(
       flat.set(contact.id, { id: contact.id, data: contactData(contact) });
     }
   };
-  const registrations = [...index.data.registrations].filter(
-    ({ classes }) => classes.has(BOOK_CLASS) || classes.has(CONTACT_CLASS),
-  );
+  const listed = [...index.data.registrations];
+  const forBooks = listed.filter(({ classes }) => classes.has(BOOK_CLASS));
+  // Address books first: a folder of many contacts must not use up the limit before they are found.
+  const registrations = [
+    ...forBooks,
+    ...listed.filter(({ classes }) => classes.has(CONTACT_CLASS) && !classes.has(BOOK_CLASS)),
+  ];
   for (const [position, registration] of registrations.entries()) {
     if (position % READ_AHEAD === 0)
       ahead(

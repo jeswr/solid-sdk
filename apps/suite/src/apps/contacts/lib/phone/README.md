@@ -21,6 +21,22 @@ normalisePhoneNumber("  local switchboard  ", "GB");
 // { ok: false, original: "  local switchboard  ", error: PhoneNumberError }
 ```
 
+## What a contact keeps
+
+`keepPhone(input, region?)` is the tolerant counterpart for the form and imports: it returns
+`{ number, extension? }`, or `undefined` for text that can't be stored as a number (letters, `*`,
+`#`, over 20 digits). `number` has its country code when that can be told, else the digits as
+dialled locally, so short codes (`87121`, `999`) and unknown plans are kept. It reads `/` and
+Unicode dashes as separators, `00` (`011` in US/CA, `0011` in AU) as the prefix for calling abroad,
+`(0)` after a country code, `ext`/`x` and phone pauses (`,`, `;`) before an extension, and drops
+invisible direction marks. The stored model has no extension: callers put it in the note.
+
+```ts
+keepPhone("+44 20 7946 0000 ext 5"); // { number: "+442079460000", extension: "5" }
+keepPhone("0207/9460000", "GB"); // { number: "+442079460000" }
+keepPhone("999"); // { number: "999" }
+```
+
 ## Supported subset
 
 | Default region | Calling code | Accepted national numbers | National display | International display |

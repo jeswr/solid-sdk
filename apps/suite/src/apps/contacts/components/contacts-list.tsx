@@ -18,20 +18,25 @@ import {
 import { Plus, Search, Star, Users } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import {
   CONTACT_HUES,
   contactAvatar,
+  type HighlightField,
   type HighlightRange,
+  homeCallingCode,
   type ListContact,
+  matchReason,
   searchContacts,
   sectionContacts,
 } from "../lib/list";
 import { useContacts, useStarred } from "../state/contacts-context";
-import { decodeContactRef, encodeContactRef, filterContacts } from "../state/data";
+import { decodeContactRef, encodeContactRef, filterContacts, homeCountry } from "../state/data";
 import { frequentContacts } from "../state/usage";
+import { useStoredPhoto } from "../state/use-photo";
 import { useUsage } from "../state/use-usage";
 import { ContactLoadError } from "./contact-load-error";
+import { ContactsPrint } from "./contacts-print";
 import { SelectionBar } from "./contacts-selection";
 import { LetterJump } from "./letter-jump";
 import { UpcomingBirthdays } from "./upcoming-birthdays";
@@ -50,10 +55,15 @@ export function ContactAvatar({
 }: {
   contact: ListContact;
   large?: boolean;
-  /** An http(s) image of the contact; the initials show until it loads, or if it fails. */
+  /**
+   * An http(s) image of the contact on another host, once the person asked for it. A photo in
+   * their own storage shows by itself. The initials show until it loads, or if it fails.
+   */
   photo?: string | undefined;
   onPhotoError?(): void;
 }) {
+  const stored = useStoredPhoto(contact.photo);
+  const shown = photo ?? stored;
   const avatar = contactAvatar(contact);
   const hue = CONTACT_HUES[avatar.colourIndex];
   const hueApps: Record<number, string> = {
@@ -76,9 +86,9 @@ export function ContactAvatar({
   const app = hueApps[hue as number];
   return (
     <Avatar className={large ? "con-avatar con-avatar-large" : "con-avatar"} aria-hidden="true">
-      {photo && (
+      {shown && (
         <AvatarImage
-          src={photo}
+          src={shown}
           alt=""
           referrerPolicy="no-referrer"
           onLoadingStatusChange={(status) => {
@@ -97,7 +107,23 @@ export function ContactAvatar({
     </Avatar>
   );
 }
-function Highlight({ text, ranges }: { text: string; ranges: readonly HighlightRange[] }) {
+const REASONS: Partial<Record<HighlightField, string>> = {
+  emails: "Email",
+  phones: "Phone",
+  organization: "Organisation",
+  nickname: "Nickname",
+  labels: "Label",
+  addresses: "Address",
+  birthday: "Birthday",
+  note: "Note",
+};
+function Highlight({
+  text,
+  ranges,
+}: {
+  text: string;
+  ranges: readonly { start: number; end: number }[];
+}) {
   const parts: ReactNode[] = [];
   let cursor = 0;
   for (const range of ranges) {
@@ -114,11 +140,14 @@ export function ContactsList({
   path,
   openId,
   onOpen,
+  bestMatch,
 }: {
   path: string;
   /** The contact shown beside the list, marked in it. */
   openId?: string | undefined;
   onOpen(contact: ListContact): void;
+  /** Kept as the first match of the search, for Enter in the header's box to open. */
+  bestMatch?: RefObject<ListContact | undefined>;
 }) {
   const state = useContacts();
   const { stars, toggle } = useStarred();
@@ -149,8 +178,8 @@ export function ContactsList({
   }, [path]);
   let groupUrl: string | undefined;
   try {
-    if (state.book && path.startsWith("/contacts/label/"))
-      groupUrl = decodeContactRef(state.book.url, path.slice("/contacts/label/".length));
+    if (path.startsWith("/contacts/label/"))
+      groupUrl = decodeContactRef(state.bookUrl, path.slice("/contacts/label/".length));
   } catch {
     /* Invalid references use the same not-found state as a removed label. */
   }
@@ -159,9 +188,9 @@ export function ContactsList({
   // or a scroll.
   const created = params.get("created");
   const { people } = state.data;
-  const bookUrl = state.book?.url;
+  const { bookUrl } = state;
   const imported = useMemo(() => {
-    if (created === null || bookUrl === undefined) return undefined;
+    if (created === null) return undefined;
     const refs = new Set(created.split(","));
     return new Set(
       people
@@ -177,23 +206,38 @@ export function ContactsList({
     );
     return frequent ? frequentContacts(filtered, usage) : filtered;
   }, [contacts, stars, group, onlyStarred, imported, frequent, usage]);
+  const [callingCode] = useState(() =>
+    homeCallingCode(
+      homeCountry(navigator.language),
+      new Intl.DateTimeFormat().resolvedOptions().timeZone,
+    ),
+  );
   const missingLabel = path.startsWith("/contacts/label/") && !group;
   const { hits, invalidQuery } = useMemo(() => {
     try {
-      return { hits: searchContacts(missingLabel ? [] : listed, query), invalidQuery: false };
+      const options = callingCode ? { callingCode } : {};
+      return {
+        hits: searchContacts(missingLabel ? [] : listed, query, options),
+        invalidQuery: false,
+      };
     } catch {
       return { hits: [], invalidQuery: true };
     }
-  }, [listed, missingLabel, query]);
+  }, [listed, missingLabel, query, callingCode]);
   // AUTHORED-BY Claude Opus 5.5
-  // Frequently contacted keeps its most-used-first order, so it has no letter sections.
-  const ranked = frequent
-    ? listed.filter((contact) => hits.some((hit) => hit.contact.id === contact.id))
-    : [];
-  const sections = frequent
-    ? [{ label: "", contacts: ranked }]
-    : sectionContacts(hits.map((hit) => hit.contact));
+  // A search lists the best match first, and Frequently contacted the most used, so neither has
+  // letter sections.
+  const searching = query.trim() !== "";
+  const sections = useMemo(() => {
+    if (searching) return [{ label: "", contacts: hits.map((hit) => hit.contact) }];
+    if (frequent) return [{ label: "", contacts: listed }];
+    return sectionContacts(hits.map((hit) => hit.contact));
+  }, [searching, frequent, hits, listed]);
   const items = sections.flatMap((section) => section.contacts);
+  const best = searching ? items[0] : undefined;
+  useEffect(() => {
+    if (bestMatch) bestMatch.current = best;
+  }, [bestMatch, best]);
   const letters = new Map(
     sections.flatMap((section) =>
       section.contacts.map((contact) => [contact.id, section.label] as const),
@@ -216,6 +260,16 @@ export function ContactsList({
       }
     />
   );
+  const reason = (contact: ListContact) => {
+    const found = matchReason(contact, byId.get(contact.id)?.highlights ?? []);
+    return (
+      found && (
+        <span className="con-match">
+          {REASONS[found.field]}: <Highlight text={found.text} ranges={found.ranges} />
+        </span>
+      )
+    );
+  };
   const columns: DataColumn<ListContact>[] = [
     {
       id: "name",
@@ -238,11 +292,13 @@ export function ContactsList({
             <span className="con-name">
               {high(c, "displayName", c.displayName ?? c.emails?.[0] ?? "Unnamed contact")}
             </span>
-            <span className="con-mobile-point">
-              {c.emails?.[0]
-                ? high(c, "emails", c.emails[0])
-                : high(c, "phones", c.phones?.[0] ?? "")}
-            </span>
+            {reason(c) ?? (
+              <span className="con-mobile-point">
+                {c.emails?.[0]
+                  ? high(c, "emails", c.emails[0])
+                  : high(c, "phones", c.phones?.[0] ?? "")}
+              </span>
+            )}
           </span>
         </div>
       ),
@@ -331,7 +387,7 @@ export function ContactsList({
     setSelecting(false);
     heading.current?.focus();
   };
-  if (state.status === "ready" && state.book && missingLabel)
+  if (state.status === "ready" && missingLabel)
     return (
       <section className="con-list" aria-labelledby="con-missing-label">
         <h1 id="con-missing-label">Label not found</h1>
@@ -361,9 +417,9 @@ export function ContactsList({
           {state.status === "ready" &&
             `${items.length} ${items.length === 1 ? "contact" : "contacts"}${query ? ` matching “${query}”` : ""}`}
         </span>
-        {state.book && state.status === "ready" && (
+        {state.status === "ready" && (
           <div className="con-list-tools">
-            {!frequent && items.length > LONG_LIST && sections.length > 3 && (
+            {!frequent && !searching && items.length > LONG_LIST && sections.length > 3 && (
               <LetterJump letters={sections.map((section) => section.label)} onJump={jumpTo} />
             )}
             {items.length > 0 && !selecting && (
@@ -377,8 +433,13 @@ export function ContactsList({
               </Button>
             )}
             {/* On a phone this floats over the list: it would cover a row's star while selecting. */}
-            {(items.length > 0 || query) && !selecting && !chosen.length && (
-              <Button size="sm" className="con-only-drawer con-new-contact" asChild>
+            {!selecting && !chosen.length && (
+              <Button
+                size="sm"
+                // An empty list says New contact in the middle too, so only phones keep the + there.
+                className={`con-only-drawer con-new-contact${items.length || query ? "" : " con-only-phone"}`}
+                asChild
+              >
                 <Link href="/contacts/new">
                   <Plus size={16} aria-hidden="true" />
                   <span className="con-new-label">
@@ -394,6 +455,7 @@ export function ContactsList({
         <SelectionBar
           people={chosen}
           groups={state.data.groups}
+          allGroups={state.allGroups}
           total={items.length}
           onSelectAll={() => selection.selectAll(items.map((contact) => contact.id))}
           onClear={leaveSelection}
@@ -404,10 +466,13 @@ export function ContactsList({
       )}
       {state.data.incomplete && (
         <p>
-          Some discovery results may be incomplete. Your address book is loaded from its full people
-          index.
+          Your whole address book is here, but contacts that other apps keep outside it may be
+          missing.
         </p>
       )}
+      <ContactsPrint
+        contacts={chosen.length ? items.filter(({ id }) => selectedIds.has(id)) : items}
+      />
       {renderAsync({
         loading: state.status === "loading" && (
           <LoadingSkeleton preset="table" label="Loading contacts" />
@@ -415,22 +480,7 @@ export function ContactsList({
         error: state.status === "error" && (
           <ContactLoadError error={state.error} onRetry={state.retry} />
         ),
-        empty: !state.book ? (
-          <EmptyState
-            title="Create your address book"
-            body="Keep your people and labels together in your pod."
-            icon={<Users aria-hidden="true" />}
-            primaryAction={
-              <Button
-                onClick={() => {
-                  void state.createAddressBook().catch(() => {});
-                }}
-              >
-                Create address book
-              </Button>
-            }
-          />
-        ) : !items.length ? (
+        empty: !items.length ? (
           <EmptyState
             title={
               frequent && !query
@@ -456,7 +506,7 @@ export function ContactsList({
                         ? "When you email, message or call someone from their contact, they appear here, most often first. The count stays in this browser."
                         : imported
                           ? "These imported contacts aren't here any more."
-                          : "Keep contact details together in your pod. Add a contact or import a vCard file."
+                          : "Add the people you know, or import them from Google, iPhone or Outlook."
             }
             icon={query ? <Search aria-hidden="true" /> : <Users aria-hidden="true" />}
             primaryAction={

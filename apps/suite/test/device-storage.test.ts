@@ -151,7 +151,7 @@ describe("purging and counting", () => {
   });
 
   it("lists everything Chat keeps, and removes the people and rooms it names", () => {
-    const kinds = /type Kind = ([^;]+);/.exec(
+    const kinds = /type Kind =([^;]+);/.exec(
       readFileSync(join("src/apps/chat/state/local-state.ts"), "utf8"),
     )?.[1];
     const names = [...(kinds ?? "").matchAll(/"([^"]+)"/g)].map(([, name]) => name as string);

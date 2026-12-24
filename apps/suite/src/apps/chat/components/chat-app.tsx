@@ -16,27 +16,37 @@ import { MessageSquare, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useSearchFocus } from "@/apps/mail/state/search-focus";
 import { encodeRef } from "@/lib/refs";
+import { useRoutePathname } from "@/lib/route-params";
 import { AppFrame, AppHeading, useAppShell } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
+import type { LocalSearchItem } from "@/shell/search/local-source";
+import { useAppSearchItems } from "@/shell/search/search-context";
 import {
+  type ChatClient,
   classifyChatError,
   formerAttachment,
   ownAttachment,
   type Room,
   roomTitle,
 } from "../lib/client";
+import { roomSettings } from "../lib/model";
 import { personLabel } from "../lib/text";
 import {
   ChatProvider,
   useAsync,
   useChat,
   useReadPreferences,
+  useRoom,
   useRooms,
 } from "../state/chat-context";
+import { unreachable } from "../state/remembered";
+import { searchItems } from "../state/search-items";
+import { useChatPreferences } from "../state/settings";
 import { FileRow } from "./attachments";
 import { ChatAvatar } from "./avatar";
-import { ConversationsNav, ConversationsPage } from "./conversation-list";
+import { BackgroundWatch, ConversationsNav, ConversationsPage } from "./conversation-list";
 import { canRemoveMember, DeleteFile, RemoveMember } from "./members";
 import { PersonMenu } from "./person-menu";
 import { RemoteFailure, roomHost } from "./remote-room";
@@ -141,7 +151,7 @@ export function ChatEmpty() {
 function Details({ url }: { url: string }) {
   const { client, setDetails, session } = useChat();
   const inShell = useAppShell();
-  const room = useAsync(useCallback(() => client.room(url), [client, url]));
+  const room = useRoom(url);
   const files = useAsync(useCallback(() => client.files(url), [client, url]));
   const failure = (error: unknown, retry: () => void) =>
     client.canOpen(url) ? (
@@ -165,7 +175,7 @@ function Details({ url }: { url: string }) {
         </p>
       )}
       <h3>Members</h3>
-      {room.status === "error" ? (
+      {room.status === "error" && !room.data ? (
         failure(room.error, room.retry)
       ) : (
         <ul>
@@ -175,9 +185,9 @@ function Details({ url }: { url: string }) {
         </ul>
       )}
       <h3>Files</h3>
-      {files.status === "error" ? (
+      {files.status === "error" && files.data === undefined ? (
         // The same pod not answering is said once, above.
-        room.status !== "error" && failure(files.error, files.retry)
+        !(room.status === "error" && !room.data) && failure(files.error, files.retry)
       ) : files.status === "loading" && !files.data ? (
         <LoadingSkeleton preset="list" count={2} />
       ) : files.data?.length ? (
@@ -212,6 +222,19 @@ export function useAccountToasts(webId: string, storageUrl: string) {
     toastAccount = identity;
   }, [webId, storageUrl]);
 }
+/** Lets the header's box list matching conversations, people and messages while someone types. */
+function HeaderSearch() {
+  const { client, session, remote, blocked } = useChat();
+  const hidden = useHiddenRoom();
+  const [found, setFound] = useState<{ client: ChatClient; items: LocalSearchItem[] }>();
+  useSearchFocus(() => {
+    const items = searchItems(client, remote, hidden, blocked.ids);
+    if (items) setFound({ client, items });
+    return !!items;
+  });
+  useAppSearchItems(session.webId, "chat", found?.client === client ? found.items : undefined);
+  return null;
+}
 function Chrome({ children }: { children: ReactNode }) {
   const { client, details, setDetails, currentRoom, session } = useChat();
   // A room in another pod shows nothing beside it until it is open.
@@ -220,6 +243,9 @@ function Chrome({ children }: { children: ReactNode }) {
       ? currentRoom
       : undefined;
   const inShell = useAppShell();
+  // Below that width the list, which listens for new messages, is a page of its own.
+  const narrow = useNarrow();
+  const pathname = useRoutePathname();
   useAccountToasts(session.webId, session.storageUrl);
   return (
     <AppFrame
@@ -229,6 +255,7 @@ function Chrome({ children }: { children: ReactNode }) {
         action: "/chat/search",
         scopeLabel: "in Chat",
         query: useSearchParams().get("q") ?? "",
+        suggest: true,
       }}
       context={!inShell && <span className="chat-app-title">Chat</span>}
       sidebar={<ConversationsNav />}
@@ -238,8 +265,10 @@ function Chrome({ children }: { children: ReactNode }) {
       onDetailsOpenChange={setDetails}
       onDetailsClose={() => setDetails(false)}
     >
+      <HeaderSearch />
       <ChatShortcuts />
       <SafetyDialogs />
+      {narrow && pathname !== "/chat" && <BackgroundWatch />}
       {children}
     </AppFrame>
   );
@@ -278,13 +307,23 @@ export function ChatLanding() {
 function OpenLatestRoom() {
   const rooms = useRooms();
   const preferences = useReadPreferences();
+  const settings = useChatPreferences()?.settings;
   const router = useRouter();
   const hidden = useHiddenRoom();
-  const ready = rooms.status === "ready" && preferences.status === "ready";
+  // While the pod can't be reached, what is known of the conversations is enough to open one.
+  const known = unreachable(rooms) && !!rooms.data;
+  const ready =
+    (rooms.status === "ready" || known) &&
+    (preferences.status === "ready" || unreachable(preferences));
   const all = rooms.data ?? [];
   // Chat opens at a conversation it can show, not at a question about another pod.
   const readable = all.filter((room) => !("error" in room) && !hidden(room));
-  const joined = readable.length ? readable : all.filter((room) => !hidden(room));
+  const active = readable.filter((room) => !roomSettings(settings, room.url).archived);
+  const joined = active.length
+    ? active
+    : readable.length
+      ? readable
+      : all.filter((room) => !hidden(room));
   const mostRecent = [...(preferences.data ?? [])]
     .filter((marker) => joined.some((room) => room.url === marker.roomId))
     .sort((a, b) => (b.lastRead ?? -Infinity) - (a.lastRead ?? -Infinity))[0]?.roomId;
@@ -292,8 +331,9 @@ function OpenLatestRoom() {
   useEffect(() => {
     if (ready && target) router.replace(`/chat/r/${encodeRef(target)}`);
   }, [router, ready, target]);
-  if (rooms.status === "error") return <ChatFailure error={rooms.error} retry={rooms.retry} />;
-  if (preferences.status === "error")
+  if (rooms.status === "error" && !known)
+    return <ChatFailure error={rooms.error} retry={rooms.retry} />;
+  if (preferences.status === "error" && !ready)
     return <ChatFailure error={preferences.error} retry={preferences.retry} />;
   return ready && !target ? (
     <ChatEmpty />
