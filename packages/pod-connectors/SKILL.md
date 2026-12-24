@@ -21,7 +21,8 @@ access is confined to the Node-only VeSync credential reader and the CLI host's 
 Runners receive PodWriter and SourceAuth explicitly. Every adapter uses ctx.api for source I/O and ctx.write for
 Pod I/O. Keep credentials on their own transport. Fetch-backed and storage-backed writes are confined to the
 adapter container; Type Index documents must be within a `pim:storage` or `solid:storage` root advertised by the
-user's WebID, independently of the import destination. Preserve ETags and conditional PUT semantics. Enforce run
+user's WebID, independently of the import destination, or within the host's `podRoot` when the WebID advertises
+none. Preserve ETags and conditional PUT semantics. Enforce run
 cancellation at the writer boundary (`core/abort.ts`): runImport wraps the PodWriter so each port checks the signal
 immediately before it starts, and createFetchPodWriter's `signal` checks before every request; never rely on a
 check at session entry, which can await a read before its write. Runners allow one run per connector container at a

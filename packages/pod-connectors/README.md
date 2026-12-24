@@ -57,7 +57,8 @@ slugs, so the factory requires a Solid backend.
 
 `webId` is optional for data-only operations. Registration requires it and `typeIndex`;
 `typeIndex.storageFor(url)` can select a separately scoped client for the canonical profile
-or the index validated against the profile's advertised storage. Selection, bootstrap and
+or the index validated against the profile's advertised storage (`podRoot` when it advertises
+none). Selection, bootstrap and
 registration logic are shared with the fetch writer, and these reads also use `readRdf`.
 Pass the run's `signal` to the writer to stop new operations and cancel in-flight reads.
 Hosts own cache policy; the Node transport forces revalidation.
@@ -137,10 +138,10 @@ available for a future connector that imports only such data.
 | `private` | `gmail`, `whatsapp`, `google-contacts`, `google-calendar`, `google-drive`, `google-takeout`, `chatgpt` | Mail, chats, contacts, appointments, file copies, conversations |
 | `private` | `discord`, `dropbox`, `facebook`, `github`, `goodreads`, `google-photos`, `instagram`, `linkedin`, `netflix`, `notion`, `pinterest`, `reddit`, `slack`, `spotify`, `steam`, `tiktok`, `twitch`, `vesync`, `x-twitter`, `youtube` | Account data of the person: file and page names, photo libraries, posts, listening and viewing history, messages, home sensor readings, repositories (including private ones) |
 
-**ACP pods currently fail closed for private writes.** No `acpDialect` is passed to the owner-only
-checks, so on an ACP pod `checkOwnerOnly` cannot represent the policy and every `private` import is
-refused (Gmail, Strava, Calendar, Contacts, Drive and the rest of the table alike). Supplying a
-trusted dialect belongs to later ACP storage integration; nothing falls back to an unverified write.
+**On ACP pods the same owner-only rule holds.** No `acpDialect` is passed, so `checkOwnerOnly` works
+the dialect out from each access document. A `private` import is written only where that proves the
+owner alone has access. A policy it cannot read, or a dialect it cannot tell, refuses the import;
+nothing falls back to an unverified write.
 
 The Garmin note that sends nested FIT archives to `activity-files` therefore lands in an
 equally protected adapter.
@@ -173,7 +174,8 @@ connector container, resolves and reads slugs, writes RDF with `{ ifMatch }` or
 classes from the document, so a custom port need not echo them. The fetch-backed implementation
 confines document reads, writes and every redirect hop to the connector container. Type
 Index operations separately validate the profile-selected index against the WebID's advertised
-`pim:storage` and `solid:storage` roots, independently of the import destination,
+`pim:storage` and `solid:storage` roots, independently of the import destination (a profile that
+advertises none, as Community Solid Server 8 makes them, allows only the host's `podRoot`),
 allow only that document (or the bootstrap target), and refuse redirects. The profile
 read/update is pinned to the host-supplied canonical `profileDocumentUrl`, resolved after
 redirects during the host's existing profile load. The WebID remains the RDF subject.

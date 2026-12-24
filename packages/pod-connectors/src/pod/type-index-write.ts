@@ -81,7 +81,8 @@ export function validatedTypeIndexTarget(webId: string, profile: DatasetCore, po
  * under the pod root — and links it from the profile — when neither exists.
  *
  * Connector hosts supply the Pod transport explicitly. Only the profile document and
- * its selected index within an advertised storage are accessible; redirects are refused.
+ * its selected index within an advertised storage (or `podRoot`, when the profile advertises
+ * none) are accessible; redirects are refused.
  */
 export async function ensureTypeRegistrations(opts: {
   webId: string;
