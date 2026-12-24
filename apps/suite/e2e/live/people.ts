@@ -26,6 +26,8 @@ export interface Person {
 /** Every uncaught exception since a test last emptied this. */
 export const pageErrors: string[] = [];
 const pending = new WeakMap<Page, Set<Request>>();
+/** How many pod requests each page has begun. */
+const begun = new WeakMap<Page, number>();
 /** What each page has asked the pod since `podRequests` was last called for it. */
 const asked = new WeakMap<Page, Sent[]>();
 /** Whether an address is on a server under test, or a pod on its own hostname there. */
@@ -49,11 +51,16 @@ const track = (page: Page) => {
     });
   });
   page.on("request", (request) => {
-    if (onServer(request.url())) active.add(request);
+    if (!onServer(request.url())) return;
+    active.add(request);
+    begun.set(page, (begun.get(page) ?? 0) + 1);
   });
   for (const event of ["requestfinished", "requestfailed"] as const)
     page.on(event as "requestfinished", (request) => active.delete(request));
 };
+
+/** SUITE_LIVE_PHONE=1 runs every journey as on a phone, whose apps have a layout of their own. */
+const PHONE = process.env.SUITE_LIVE_PHONE === "1";
 
 export async function newContext(browser: Browser, options: { width?: number } = {}) {
   const context = await browser.newContext({
@@ -62,7 +69,8 @@ export async function newContext(browser: Browser, options: { width?: number } =
     // This machine's own certificate is self-signed.
     ignoreHTTPSErrors: (HOST?.suite ?? SUITE_ORIGIN) === SUITE_ORIGIN,
     reducedMotion: "reduce",
-    viewport: { width: options.width ?? 1280, height: 900 },
+    viewport: { width: options.width ?? (PHONE ? 390 : 1280), height: PHONE ? 844 : 900 },
+    ...(PHONE && { hasTouch: true, isMobile: true }),
   });
   // Tests that run side by side share the computer's clipboard, so one could paste another's link.
   await context.addInitScript(() => {
@@ -283,6 +291,7 @@ export async function signedIn(browser: Browser, label?: string): Promise<Signed
  */
 export async function settled(page: Page) {
   let quiet = 0;
+  let seen = begun.get(page);
   await expect
     .poll(
       async () => {
@@ -293,7 +302,10 @@ export async function settled(page: Page) {
             // The page was replaced while it was asked: look again.
             () => false,
           );
-        quiet = answered && !pending.get(page)?.size ? quiet + 1 : 0;
+        // One that came and went between two looks counts too.
+        const same = seen === begun.get(page);
+        seen = begun.get(page);
+        quiet = answered && same && !pending.get(page)?.size ? quiet + 1 : 0;
         return quiet;
       },
       { intervals: [100], timeout: 45_000, message: "the page never stopped using the pod" },

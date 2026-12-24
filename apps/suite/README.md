@@ -69,7 +69,7 @@ apps with only private data use `ownerOnlyContainers` (`src/lib/private-containe
 
 `e2e/live` walks a production build beside a real Community Solid Server, both over HTTPS on this
 machine: signing up, making and reopening something in every app that keeps something of yours (not
-Home, Ask, Insights or Agent), two people sharing, and what someone who isn't signed in can read. The demo pod grants its owner everything and answers in memory, so it hides sign-in, access and save bugs.
+Home or Agent), two people sharing and working together, and what someone who isn't signed in can read. The demo pod grants its owner everything and answers in memory, so it hides sign-in, access and save bugs.
 
 ```sh
 pnpm run build:live      # a production build whose own provider is the local server
@@ -86,7 +86,8 @@ storages on one WebID, a WebID away from its pod, a profile that does not name i
 identity providers, and type indexes made by another app.
 
 Three variables choose the server. Pull requests run every journey on the default and the account
-set-ups with ACP; the nightly gate runs every journey on all five combinations below.
+set-ups with ACP; the nightly gate runs every journey on all five combinations below, and once more
+with `SUITE_LIVE_PHONE=1`, which gives each person a phone's touch screen.
 
 | Variable | Values |
 | --- | --- |

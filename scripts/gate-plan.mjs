@@ -120,6 +120,8 @@ export function deliveryJobs({ full, suite, relay, changed }) {
       { name: "suite-live-subdomain", config: live, pods: "subdomain" },
       { name: "suite-live-css8", config: live, css: "8" },
       { name: "suite-live-css8-acp", config: live, css: "8", access: "acp" },
+      // Every app's own layout for a phone.
+      { name: "suite-live-phone", config: live, phone: "1" },
     );
     rows.push({ name: "suite-visual", config: "playwright.visual.config.ts" });
     // The default matrix exercises Home with requests unavailable. These two builds

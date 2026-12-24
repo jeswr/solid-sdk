@@ -80,16 +80,19 @@ describe("delivery plan", () => {
     expect(existsSync(new URL(`../apps/suite/${acp.specs}`, import.meta.url))).toBe(true);
   });
 
-  it("runs every live journey nightly on each kind of server", () => {
+  it("runs every live journey nightly on each kind of server, and on a phone", () => {
     const rows = plan({ full: true }).filter(({ name }) => name.startsWith("suite-live"));
     expect(
-      rows.map(({ css = "7", access = "wac", pods = "suffix" }) => [css, access, pods]),
+      rows.map(({ css = "7", access = "wac", pods = "suffix", phone = "0" }) => [
+        ...[css, access, pods, phone],
+      ]),
     ).toEqual([
-      ["7", "wac", "suffix"],
-      ["7", "acp", "suffix"],
-      ["7", "wac", "subdomain"],
-      ["8", "wac", "suffix"],
-      ["8", "acp", "suffix"],
+      ["7", "wac", "suffix", "0"],
+      ["7", "acp", "suffix", "0"],
+      ["7", "wac", "subdomain", "0"],
+      ["8", "wac", "suffix", "0"],
+      ["8", "acp", "suffix", "0"],
+      ["7", "wac", "suffix", "1"],
     ]);
     for (const row of rows) expect(row.specs).toBeUndefined();
     const browser = gate.jobs.delivery.steps.find(({ run }) => run?.includes("playwright test"));
@@ -97,6 +100,7 @@ describe("delivery plan", () => {
       ["SUITE_CSS_VERSION", "css"],
       ["SUITE_CSS_ACCESS", "access"],
       ["SUITE_CSS_PODS", "pods"],
+      ["SUITE_LIVE_PHONE", "phone"],
     ])
       expect(browser.env[variable]).toBe(`\${{ matrix.${key} }}`);
   });

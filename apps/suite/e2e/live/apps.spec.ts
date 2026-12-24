@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-// Every app that keeps something of yours (Home, Ask, Insights and Agent do not), starting from an empty pod on a real server: create something through the screens,
+// Every app that keeps something of yours (Home and Agent do not), starting from an empty pod on a real server: create something through the screens,
 // reload, and find it again. The demo pod hides most of what a real server does differently, so
 // these are the tests that say an app works for a person with their own pod.
 
@@ -119,6 +119,8 @@ test("Slides opens a PowerPoint file from Drive, and brings it back from Trash",
     mimeType: "",
     buffer: Buffer.from(zip(powerPointFile())),
   });
+  // The row is there before its contents are.
+  await expect(page.getByRole("heading", { name: "1 upload complete" })).toBeVisible();
   const file = page.getByRole("row", { name: /Harbour map\.pptx/ }).first();
   await file.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Open with", exact: true }).press("ArrowRight");
