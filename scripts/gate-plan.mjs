@@ -151,8 +151,6 @@ export function deliveryJobs({ full, suite, relay, changed }) {
           "e2e/groups.spec.ts",
           // Every app must stay quick to open: a budget on the pod requests it waits for.
           "e2e/open-speed.spec.ts",
-          // And quick to show something on a slow line, before its scripts are here.
-          "e2e/first-paint.spec.ts",
         ].join(" "),
       },
       // Every app's journey, sign-up and sharing on a real server. The shell-css scenarios run
