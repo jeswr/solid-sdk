@@ -103,7 +103,9 @@ function SearchBoxWithSuite({ app, search, onLeave }: AppSearchProps & { onLeave
   const open = expanded && !!query;
   const sought = open ? query : "";
   const places = useMatchingPlaces(sought, 3);
-  const suggest = search.suggest !== false;
+  // In the phone sheet the page is covered, so matches are listed there whatever the page does.
+  const filters = onLeave || everywhere ? undefined : search.onChange;
+  const suggest = search.suggest !== false && !filters;
   const { results, settled } = useSuggestions(everywhere ? undefined : app, suggest ? sought : "");
   const options = open ? [...places, ...results].map((match) => match.id).concat(EVERYWHERE) : [];
   const { active, setActive, move } = useActiveOption(id, options);
@@ -200,6 +202,7 @@ function SearchBoxWithSuite({ app, search, onLeave }: AppSearchProps & { onLeave
             value={value}
             onChange={(event) => {
               setValue(event.target.value);
+              filters?.(event.target.value);
               setExpanded(true);
               setActive(-1);
             }}

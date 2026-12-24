@@ -587,9 +587,6 @@
   .tr-page {
     padding-bottom: calc(56px + var(--space-6));
   }
-  .tr-new {
-    display: none;
-  }
   /* "Add bookings", "Add to calendar" and the menu share one line. */
   .tr-trip-actions {
     width: 100%;

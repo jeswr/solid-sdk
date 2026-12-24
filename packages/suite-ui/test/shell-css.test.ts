@@ -41,3 +41,18 @@ it("gives every app's sidebar links one height, corner, gap and text size", () =
   ])
     expect(links).toContain(rule);
 });
+
+it("draws a sidebar's ghost buttons and loose items like its links", () => {
+  const start = css.indexOf(".suite-nav-section a,");
+  const selector = css.slice(start, css.indexOf("{", start));
+  for (const item of ['nav > button[data-variant="ghost"]', '[class*="-nav-item"]'])
+    expect(selector).toContain(item);
+});
+
+it("starts every page's content at one edge, closer on phones", () => {
+  expect(block(".suite-main {")).toContain("padding: var(--page-top) var(--page-inline)");
+  expect(css.match(/--page-inline: var\(--space-\d\)/gu)).toEqual([
+    "--page-inline: var(--space-6)",
+    "--page-inline: var(--space-4)",
+  ]);
+});

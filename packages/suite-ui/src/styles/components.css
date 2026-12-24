@@ -7,7 +7,9 @@
   transition-timing-function: var(--ease-standard);
 }
 [data-slot]:focus-visible,
-[data-slot] :focus-visible {
+[data-slot] :focus-visible,
+/* WebKit does not count a clicked or tabbed date field as :focus-visible. */
+input:is([type="date"], [type="datetime-local"], [type="time"], [type="month"]):focus {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
   box-shadow: none;
@@ -1045,6 +1047,7 @@ button.suite-chip[aria-pressed="true"]:disabled {
 .su-image-viewport img {
   display: block;
   height: auto;
+  -webkit-user-select: none;
   user-select: none;
 }
 .su-pdf {
@@ -2139,5 +2142,11 @@ a.suite-chip[data-unreadable="true"] {
     block-size: 100dvh;
     max-block-size: 100dvh;
     border-radius: 0;
+  }
+}
+/* An iPhone zooms the page into any field with smaller text. Only iOS knows this property. */
+@supports (-webkit-touch-callout: none) {
+  :is([data-slot="input"], [data-slot="textarea"], .suite-input, [data-global-search], select) {
+    font-size: 16px;
   }
 }

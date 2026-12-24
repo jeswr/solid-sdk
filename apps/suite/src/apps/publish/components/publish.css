@@ -789,18 +789,10 @@
   display: grid;
   gap: 0.15rem;
 }
-.pub-fab[data-slot] {
-  display: none;
-}
 .pub-sidebar nav a {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
-  min-height: 2.5rem;
-  padding: 0.4rem 0.7rem;
-  border-radius: 0.5rem;
   color: var(--foreground);
-  font-size: 0.9rem;
   overflow-wrap: anywhere;
 }
 .pub-sidebar nav a svg {
@@ -825,17 +817,6 @@
 @media (max-width: 767px) {
   .pub-workspace:has(~ .pub-fab) {
     padding-bottom: 88px;
-  }
-  .pub-fab[data-slot] {
-    position: fixed;
-    right: 16px;
-    bottom: calc(72px + var(--phone-bottom, 0px));
-    z-index: 10;
-    display: inline-flex;
-    width: 56px;
-    height: 56px;
-    border-radius: 50%;
-    box-shadow: var(--shadow-2);
   }
   /* One header row: back, saved or not, More, Publish. Preview is in the menu, the button's own
      word says whether there is something to publish, and the bell is a tap away elsewhere. */

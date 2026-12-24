@@ -712,6 +712,24 @@ it("lists the app's own matches while typing, and its chip widens the search", a
   expect(screen.getByRole("combobox", { name: "Search bookmarks" })).toBeTruthy();
 });
 
+it("tells a page that filters itself what is typed, and lists no second copy of its matches", async () => {
+  const search = vi.fn(source.search);
+  const onChange = vi.fn();
+  shell.source = { search };
+  const box = { placeholder: "Search", action: "/contacts", scopeLabel: "in Contacts", onChange };
+  render(h(AppSearch, { app: "contacts", search: box }));
+  const input = screen.getByRole("combobox");
+  await act(() => input.focus());
+  fireEvent.change(input, { target: { value: "project" } });
+  expect(onChange).toHaveBeenLastCalledWith("project");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(search).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "in Contacts, remove scope" }));
+  fireEvent.change(input, { target: { value: "projec" } });
+  await screen.findByRole("group", { name: "Matches everywhere" });
+  expect(onChange).not.toHaveBeenCalledWith("projec");
+});
+
 it("follows an app's own search address, and an app can leave out its matches", async () => {
   const search = vi.fn(source.search);
   shell.source = { search };
