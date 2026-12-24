@@ -507,11 +507,7 @@ it("adds reactions from the compact picker and restores focus on Escape", async 
   const actions = view.host.querySelector('[aria-label="Message actions"]') as HTMLButtonElement;
   await act(() => actions.focus());
   await key(actions, "ArrowDown");
-  const add = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
-    item.textContent?.startsWith("Add reaction"),
-  ) as HTMLElement;
-  await act(() => add.focus());
-  await key(add, "ArrowRight");
+  // The same reactions are the first thing in the message's menu, in one step.
   const heart = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
     (choice) => choice.getAttribute("aria-label") === "React with ❤️",
   ) as HTMLElement;
@@ -1016,9 +1012,8 @@ it("opens a room with no invitees immediately instead of showing the invite step
   const input = document.querySelector('input[placeholder="e.g. Book club"]') as HTMLInputElement;
   await fill(input, "Just me");
   await click(document.querySelector('button[type="submit"]') as HTMLButtonElement);
-  expect(routing.replace).toHaveBeenCalledWith(
-    `/chat/r/${encodeRef(`${ROOT}chat/rooms/just-me/`)}`,
-  );
+  // Opened without asking for a page, so it works offline too.
+  expect(window.location.pathname).toBe(`/chat/r/${encodeRef(`${ROOT}chat/rooms/just-me/`)}`);
   expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain("Invite link");
 });
 

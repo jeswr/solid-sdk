@@ -549,7 +549,7 @@ function ContactDraft({
               ) : (
                 <Button type="button" variant="ghost" onClick={() => setLinking(true)}>
                   <Link2 size={16} aria-hidden="true" />
-                  Use a link to a picture
+                  Use a link to a photo
                 </Button>
               ))}
           </ContactPhotoField>

@@ -325,15 +325,18 @@ it("falls back to the room link when a result identifier cannot be encoded", asy
 });
 
 it("keeps server pages independent of search params for native static export", async () => {
-  const [search, room] = await Promise.all([
+  const [search, room, chat] = await Promise.all([
     readFile(new URL("../src/app/(suite)/chat/search/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../src/app/(suite)/chat/r/[ref]/layout.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/apps/chat/components/chat-app.tsx", import.meta.url), "utf8"),
   ]);
   expect(search).not.toContain("searchParams");
   expect(search).toContain("<Suspense>");
   expect(search).toContain("<ChatSearchRoute />");
   expect(room).not.toContain("searchParams");
-  expect(room).toContain("<RoomPageRoute />");
+  // The room is drawn by Chat's own layout, from the address alone.
+  expect(room).not.toContain("RoomPageRoute");
+  expect(chat).toContain("<RoomPageRoute />");
 });
 
 it("names a direct message result after the other person, like the sidebar", async () => {

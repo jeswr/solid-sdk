@@ -21,7 +21,7 @@ export function fold(text: string): string {
     .replace(/[ßæœøłđðþıς]/g, (letter) => PLAIN.get(letter) as string);
 }
 
-const BEFORE = 40;
+const BEFORE = 12;
 const LENGTH = 140;
 /**
  * The part of a text around the first place where one of these words stands, on one line, or

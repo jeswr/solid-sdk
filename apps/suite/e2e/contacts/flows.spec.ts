@@ -115,7 +115,7 @@ test("three-contact vCard warns about a duplicate and an included copy can be me
   await accessible(page);
   await duplicate.check();
   await page.getByRole("button", { name: "Import 3 contacts", exact: true }).click();
-  await expect(page.getByText("3 contacts imported. 0 failed.", { exact: true })).toBeVisible();
+  await expect(page.getByText("3 contacts imported.", { exact: true })).toBeVisible();
   await accessible(page);
   await page.getByRole("link", { name: "Done", exact: true }).click();
   await expect(contactCount(page)).toHaveText("3 contacts");

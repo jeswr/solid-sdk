@@ -73,7 +73,10 @@ function FolderContent({ folderKey }: { folderKey: string }) {
                         refresh={threads.retry}
                       />
                     ) : (
-                      <NoMail title={folder.title} inbox={folderKey === "inbox"} />
+                      <NoMail
+                        title={folder.title}
+                        inbox={folderKey === "inbox" && data.every((each) => !each.total)}
+                      />
                     )
                   }
                 </MailAsync>

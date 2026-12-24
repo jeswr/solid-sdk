@@ -733,10 +733,13 @@ describe("Round two client regressions", () => {
     const reader = new MailClient(pod.fetch, root);
     const sourcePage = await reader.threads(account, inbox);
     const destinationPage = await reader.threads(account, destination);
-    expect(sourcePage.total + destinationPage.total).toBeGreaterThan(0);
     expect(await reader.search(account, "Garden")).toHaveLength(1);
-    if (failing === "archive") expect(sourcePage.total).toBe(1);
-    else expect(destinationPage.total).toBe(1);
+    // It shows in one place, the one the message itself names; it used to show in both, and the
+    // open conversation then had no Archive.
+    const moved = failing === "inbox";
+    expect([sourcePage.total, destinationPage.total]).toEqual(moved ? [0, 1] : [1, 0]);
+    const totals = new Map((await reader.folders(account)).map((f) => [f.key, f.total]));
+    expect([totals.get("inbox"), totals.get("archive")]).toEqual(moved ? [0, 1] : [1, 0]);
     blocked = false;
     expect(await client.file(inArchive([message.iri]))).toEqual({
       done: [message.iri],

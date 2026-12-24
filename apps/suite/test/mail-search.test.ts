@@ -332,14 +332,14 @@ describe("what a search shows", () => {
     const long = `${"Straße naïve words. ".repeat(20)}The boiler\n  code is 4417, says Muñoz. ${"More. ".repeat(50)}`;
     const found = excerpt(long, ["absent", "BOILER code"]) as string;
     expect(found).toMatch(/^…\S.*The boiler code is 4417, says Muñoz\. More\./);
-    expect(found.indexOf("boiler")).toBeLessThan(60);
+    expect(found.indexOf("boiler")).toBeLessThan(20); // In view on a narrow row.
     expect(found.length).toBeLessThanOrEqual(141);
     expect(excerpt(long, ["munoz"])).toContain("says Muñoz");
     expect(excerpt("Short and sweet", ["sweet"])).toBe("Short and sweet");
     expect(excerpt(long, ["absent"])).toBeUndefined();
     expect(excerpt(long, [])).toBeUndefined();
     // One long word has no space to start at.
-    expect(excerpt(`${"x".repeat(200)}needle`, ["needle"])).toBe(`…${"x".repeat(40)}needle`);
+    expect(excerpt(`${"x".repeat(200)}needle`, ["needle"])).toBe(`…${"x".repeat(12)}needle`);
   });
   it("says which words to look for, and whether Trash or Spam is asked for", () => {
     expect(wantedWords(parseQuery('rota -draft from:mira OR "blue folder"'))).toEqual([

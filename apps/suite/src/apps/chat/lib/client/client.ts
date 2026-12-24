@@ -1389,11 +1389,17 @@ export class ChatClient {
             mentionIds: [],
           }));
         const latest = dated.at(-1);
+        // Writing in the room itself means having read what came before, here or on another device.
+        const answered = dated
+          .filter((message) => message.author === this.webId && !message.inReplyTo)
+          .map((message) => Date.parse(message.published as string));
+        const marked = data.find((marker) => marker.roomId === url)?.lastRead;
+        const read = [...answered, ...(marked == null ? [] : [marked])];
         const summary: RoomSummary = {
           unread: countUnread(
             {
               roomId: url,
-              lastRead: data.find((marker) => marker.roomId === url)?.lastRead ?? null,
+              lastRead: read.length ? Math.max(...read) : null,
               messages,
             },
             this.webId,

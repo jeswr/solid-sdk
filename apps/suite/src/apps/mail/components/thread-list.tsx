@@ -89,11 +89,15 @@ export function NoMail({ title, inbox = false }: { title: string; inbox?: boolea
   return (
     <>
       <MailEmptyState
-        title={inbox ? "No mail yet" : `Nothing in ${title}`}
+        title={
+          inbox ? "No mail yet" : title === "Inbox" ? "Your Inbox is empty" : `Nothing in ${title}`
+        }
         body={
           inbox
             ? "Bring a mailbox export into your pod to start reading."
-            : "Messages in this folder will appear here."
+            : title === "Inbox"
+              ? "Everything in it has been filed. Archive and your labels have the rest of your mail."
+              : "Messages in this folder will appear here."
         }
         primaryAction={
           inbox && (
@@ -118,6 +122,24 @@ export function NoMail({ title, inbox = false }: { title: string; inbox?: boolea
     </>
   );
 }
+/** What a row is called: all that the eye sees in it, but for the snippet. */
+function rowName(row: ThreadRow): string {
+  return [
+    row.unread && "Unread",
+    who(row),
+    row.subject,
+    row.count > 1 && `${row.count} messages`,
+    row.undated ? "No date" : dateLabel(row.latest),
+    row.hasAttachment && "has attachment",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+const who = (row: ThreadRow) =>
+  row.recipients
+    ? `To: ${row.recipients.join(", ") || "nobody yet"}`
+    : row.participants.join(", ") || "Unknown sender";
+const LIST_KEYS = ["j", "k", "o", "x", "s", "e", "!", "#", "Delete", "I", "U"];
 /** Keys for the list while no conversation is open. */
 function ListKeys({ away, press }: { away: boolean; press: (key: string) => void }) {
   const keys: [key: string, keys: string, label: string][] = [
@@ -179,7 +201,10 @@ export function ThreadList({
   const [gathering, setGathering] = useState(false);
   const selectedRows = (whole ?? rows).filter((row) => selected.has(row.iri));
   const allShown = rows.length > 0 && rows.every((row) => selected.has(row.iri));
+  /** Said aloud after a change that only shows in the rows. */
+  const [note, setNote] = useState("");
   const select = (iris: string[] = [], from?: ThreadRow[]) => {
+    setNote("");
     setWhole(from);
     setSelected(new Set(iris));
   };
@@ -215,6 +240,7 @@ export function ThreadList({
     const changed =
       from < 0 ? [iri] : rows.slice(Math.min(from, to), Math.max(from, to) + 1).map((r) => r.iri);
     anchor.current = iri;
+    setNote("");
     setSelected((old) => {
       const next = new Set(old);
       for (const each of changed) {
@@ -289,6 +315,11 @@ export function ThreadList({
       ?.closest(".mail-page")
       ?.querySelector<HTMLElement>(".mail-page-title");
     return () => (next ? refs.current.get(next.iri) : heading)?.focus();
+  };
+  const mark = (marking: ThreadRow[], read: boolean) => {
+    const what = marking.length === 1 ? "Marked" : `${marking.length} conversations marked`;
+    setNote(`${what} as ${read ? "read" : "unread"}`);
+    void actions.forRows(marking, "read", read);
   };
   const move = (moving: ThreadRow[], place: Place) => {
     const inRow = document.activeElement?.closest("tr");
@@ -378,18 +409,18 @@ export function ThreadList({
       if (away) askDelete(targets);
       else move(targets, "trash");
     }
-    if (event.shiftKey && (key === "I" || key === "U"))
-      void actions.forRows(targets, "read", key === "I");
+    if (event.shiftKey && (key === "I" || key === "U")) mark(targets, key === "I");
   };
   const active = rows.some((row) => row.iri === focused) ? focused : rows[0]?.iri;
+  /** Mail in Trash and Spam is neither archived nor reported. */
+  const allowed = (key: string) => !away || !["e", "!"].includes(key);
   /** A key pressed outside the rows: for the ticked ones, else it brings the focus to the list. */
   const press = (key: string) => {
     if (selectedRows.length && key === "e") move(selectedRows, "archive");
     else if (selectedRows.length && key === "!") move(selectedRows, "spam");
-    else if (selectedRows.length && key === "#")
+    else if (selectedRows.length && (key === "#" || key === "Delete"))
       away ? askDelete(selectedRows) : move(selectedRows, "trash");
-    else if (selectedRows.length && (key === "I" || key === "U"))
-      void actions.forRows(selectedRows, "read", key === "I");
+    else if (selectedRows.length && (key === "I" || key === "U")) mark(selectedRows, key === "I");
     else if (active) refs.current.get(active)?.focus();
   };
   return (
@@ -404,7 +435,19 @@ export function ThreadList({
             if (node) node.indeterminate = selectedRows.length > 0 && !allShown;
           }}
           onChange={(event) => select(event.target.checked ? rows.map((row) => row.iri) : [])}
+          // The suite's shortcuts leave every input alone, and a checkbox takes only Space.
+          onKeyDown={(event) => {
+            if (event.ctrlKey || event.metaKey || event.altKey) return;
+            const { key } = event;
+            if (reading ? readerKey(key) : LIST_KEYS.includes(key) && allowed(key)) {
+              event.preventDefault();
+              if (!reading) press(key);
+            }
+          }}
         />
+        <span className="sr-only" role="status">
+          {note || (selectedRows.length > 0 ? `${selectedRows.length} selected` : "")}
+        </span>
         {selectedRows.length > 0 ? (
           <>
             <FilingButtons
@@ -412,24 +455,20 @@ export function ThreadList({
               onMove={(place) => move(selectedRows, place)}
               onDeleteForever={() => askDelete(selectedRows)}
             />
-            <IconButton
-              label="Mark read"
-              variant="ghost"
-              onClick={() => void actions.forRows(selectedRows, "read", true)}
-            >
+            <IconButton label="Mark read" variant="ghost" onClick={() => mark(selectedRows, true)}>
               <MailCheck size={18} aria-hidden="true" />
             </IconButton>
             <IconButton
               label="Mark unread"
               variant="ghost"
-              onClick={() => void actions.forRows(selectedRows, "read", false)}
+              onClick={() => mark(selectedRows, false)}
             >
               <MailOpen size={18} aria-hidden="true" />
             </IconButton>
             {!away && (
               <LabelMenu
                 folders={folders.data ?? []}
-                onLabel={(iri) => void actions.label(selectedRows, iri, true)}
+                onLabel={(iri, name) => void actions.label(selectedRows, iri, true, name)}
               />
             )}
             <span className="mail-muted">{selectedRows.length} selected</span>
@@ -439,9 +478,17 @@ export function ThreadList({
             <IconButton label="Refresh" variant="ghost" onClick={refresh}>
               <RefreshCw size={18} aria-hidden="true" />
             </IconButton>
-            <span className="mail-muted">
-              {rows.length < total && `${rows.length} of `}
-              {total === 1 ? "1 conversation" : `${total} conversations`}
+            <span className="mail-muted mail-count">
+              {rows.length < total ? (
+                <>
+                  {`${rows.length} of ${total}`}
+                  <span className="sr-only"> conversations</span>
+                </>
+              ) : total === 1 ? (
+                "1 conversation"
+              ) : (
+                `${total} conversations`
+              )}
             </span>
             {!!unread && (
               <Button variant="ghost" size="sm" onClick={markAll}>
@@ -498,7 +545,7 @@ export function ThreadList({
               key={row.iri}
               data-thread={row.iri}
               data-unread={row.unread}
-              aria-label={row.subject}
+              aria-label={rowName(row)}
               aria-selected={selected.has(row.iri)}
               aria-current={row === openRow || undefined}
               tabIndex={row.iri === active ? 0 : -1}
@@ -524,7 +571,7 @@ export function ThreadList({
               <td className="mail-row-star">
                 <IconButton
                   tabIndex={row.iri === active ? 0 : -1}
-                  label={row.starred ? "Unstar" : "Star"}
+                  label={`${row.starred ? "Unstar" : "Star"} ${row.subject}`}
                   aria-pressed={row.starred}
                   variant="ghost"
                   onClick={() => void actions.forRows([row], "star", !row.starred)}
@@ -534,9 +581,7 @@ export function ThreadList({
               </td>
               <td className="mail-row-content">
                 <div className="mail-row-people">
-                  {row.recipients
-                    ? `To: ${row.recipients.join(", ") || "nobody yet"}`
-                    : row.participants.join(", ") || "Unknown sender"}
+                  {who(row)}
                   {row.count > 1 && <span className="mail-muted"> ({row.count})</span>}
                 </div>
                 <Link
@@ -546,7 +591,7 @@ export function ThreadList({
                   onClick={(event) => open(row, event)}
                 >
                   <span className="mail-row-subject">{row.subject}</span>
-                  {" — "}
+                  <span className="mail-row-dash">{" — "}</span>
                   <span className="mail-row-snippet">{row.snippet}</span>
                 </Link>
               </td>

@@ -58,6 +58,7 @@ beforeEach(() => {
   vi.stubGlobal("DocumentFragment", window.DocumentFragment);
 });
 
+const settled = () => act(async () => new Promise((resolve) => setTimeout(resolve, 40)));
 async function editor(width: number, contactRef?: string) {
   vi.stubGlobal("matchMedia", () => ({
     matches: width >= 1024,
@@ -155,7 +156,9 @@ for (const width of [375, 1280]) {
 // AUTHORED-BY Claude Opus 5.5
 it("adds a contact with a birthday and a photo address, labelled and validated (sst-4b1z)", async () => {
   const view = await editor(1280);
-  await click(view.button("Use a link to a picture"));
+  // Few people have a picture's address, so its box waits to be asked for.
+  expect(view.field("photo")).toBeNull();
+  await click(view.button("Use a link to a photo"));
   expect(document.activeElement).toBe(view.field("photo"));
   expect(view.form.querySelector('label[for="con-photo"]')?.textContent).toBe("Photo address");
   await fill(view.field("name"), "Dated");
@@ -238,7 +241,7 @@ it("takes a number typed the local way, and says how it will be saved", async ()
   await fill(view.field("name"), "Mira");
   await fill(view.field("phones.0.value"), "0161 496 0000");
   const help = document.getElementById("con-phones.0.value-help");
-  expect(help?.textContent).toBe("Will be saved as +441614960000");
+  expect(help?.textContent).toBe("Will be saved as +44 161 496 0000");
   expect(view.field("phones.0.value").getAttribute("aria-describedby")).toBe(help?.id);
   await submit(view.form);
   expect(mutations.create).toHaveBeenCalledWith(
@@ -627,6 +630,9 @@ describe("the photo", () => {
     expect(drawn.at(-1)?.slice(0, 4)).toEqual([110, 0, 200, 200]);
     await click(dialogButton("Use photo"));
     expect(document.querySelector(".con-crop")).toBeNull();
+    // No button in the page opened the dialog, so the keyboard goes back to Change photo.
+    await settled();
+    expect((document.activeElement as HTMLInputElement).type).toBe("file");
     expect(bitmap.close).toHaveBeenCalled();
     expect(mutations.savePhoto).not.toHaveBeenCalled();
     mutations.savePhoto.mockResolvedValue(New);
@@ -661,7 +667,8 @@ describe("the photo", () => {
     await click(view.button("Remove photo"));
     expect((document.activeElement as HTMLInputElement).type).toBe("file");
     expect(text(view)).toContain("Choose a photo");
-    await click(view.button("Use a link to a picture"));
+    expect(view.field("photo")).toBeNull();
+    await click(view.button("Use a link to a photo"));
     expect(view.field("photo").value).toBe("");
     mutations.update.mockResolvedValue(undefined);
     await submit(view.form);

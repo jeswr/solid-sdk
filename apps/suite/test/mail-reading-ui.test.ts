@@ -113,7 +113,8 @@ function Probe() {
 const inShell = (node: ReturnType<typeof h>) =>
   h(ShortcutsProvider, null, h(Probe), h(ComposeKey), node);
 const page = () => inShell(h(FolderPage, { folderKey: "inbox" }));
-const focused = () => document.activeElement?.getAttribute("aria-label");
+/** The subject of the row that has the focus. */
+const focused = () => document.activeElement?.querySelector(".mail-row-subject")?.textContent;
 const openIri = () => decodeRef(mocks.params.get("t") as string);
 type View = Awaited<ReturnType<typeof mount>>;
 /** Follows the last navigation, as the router would. */
@@ -149,7 +150,8 @@ it("lets every key act on the open conversation, wherever the list's focus is", 
   // Pressing j twice used to move only the list's focus, and # then deleted another conversation.
   mocks.params.set("t", encodeRef(thread("A")));
   const view = await mount(page());
-  const row = (name: string) => view.host.querySelector<HTMLElement>(`tr[aria-label="${name}"]`)!;
+  const row = (name: string) =>
+    view.host.querySelector<HTMLElement>(`tr[data-thread="${thread(name)}"]`)!;
   await act(() => row("A").focus());
   await key(document.activeElement!, "j");
   expect(mocks.router.replace).toHaveBeenCalledOnce();
@@ -245,7 +247,7 @@ it("puts a phone's list back where it was, loading as far as it had been", async
   document.body.append(main);
   const view = await mount(page());
   main.scrollTop = 900;
-  const link = view.host.querySelector('tr[aria-label="D"] a')!;
+  const link = view.host.querySelector(`tr[data-thread="${thread("D")}"] a`)!;
   await click(link);
   mocks.pathname = "/mail/t/x";
   mocks.params = new URLSearchParams({ back: "/mail/inbox" });
@@ -268,7 +270,7 @@ it("puts a phone's list back where it was, loading as far as it had been", async
 });
 it("moves on and back by key on a phone's page for one conversation", async () => {
   const view = await mount(page());
-  await click(view.host.querySelector('tr[aria-label="B"] a')!);
+  await click(view.host.querySelector(`tr[data-thread="${thread("B")}"] a`)!);
   mocks.pathname = "/mail/t/x";
   mocks.params = new URLSearchParams({ back: "/mail/inbox" });
   await view.render(inShell(h(ThreadPage, { reference: encodeRef(thread("B")) })));
@@ -372,6 +374,11 @@ it("asks before images from the web, and then changes only where images may come
   );
   const after = frameOf(view);
   expect(policy(view)).toBe("https:");
+  // The pressed button is gone; the reading goes on in the message.
+  await act(() => {
+    after.dispatchEvent(new Event("load"));
+  });
+  expect(document.activeElement).toBe(after);
   expect(after.getAttribute("srcdoc")!.replace("img-src https:", "img-src 'none'")).toBe(source);
   expect(after.getAttribute("sandbox")).toBe(before.getAttribute("sandbox"));
   expect(after.getAttribute("sandbox")).not.toContain("allow-scripts");
@@ -594,6 +601,75 @@ it("goes on to the folder's other mail when all that was shown is moved away", a
   expect(view.host.textContent).toContain("No mail yet");
   // With nothing to choose from there is no invitation to choose.
   expect(view.host.textContent).not.toContain("Choose a conversation");
+  await view.unmount();
+});
+it("names a row by all that shows in it, and its star by the conversation", async () => {
+  // A row was called by its subject alone, so nothing said which conversations were unread.
+  rows = [
+    { ...rows[0]!, unread: true, count: 3, hasAttachment: true },
+    { ...rows[1]!, recipients: ["Ada Fern"], undated: true, starred: true },
+  ];
+  const view = await mount(page());
+  const names = [...view.host.querySelectorAll("tr")].map((row) => row.getAttribute("aria-label"));
+  expect(names[0]).toMatch(/^Unread, Noel Hart, A, 3 messages, .*(?:22|2026).*, has attachment$/);
+  expect(names[1]).toBe("To: Ada Fern, B, No date");
+  const stars = [...view.host.querySelectorAll(".mail-row-star button")];
+  expect(stars.map((star) => star.getAttribute("aria-label"))).toEqual(["Star A", "Unstar B"]);
+  await view.unmount();
+});
+it("says how many are selected, what was marked, and which conversation opened", async () => {
+  const view = await mount(page());
+  const said = () => view.host.querySelector(".mail-toolbar [role=status]")!.textContent;
+  expect(said()).toBe("");
+  const boxes = view.host.querySelectorAll(".mail-row-check input");
+  await click(boxes[0]!);
+  await click(boxes[1]!);
+  expect(said()).toBe("2 selected");
+  await click(view.host.querySelector('[aria-label="Mark unread"]')!);
+  expect(said()).toBe("2 conversations marked as unread");
+  await click(boxes[1]!);
+  expect(said()).toBe("1 selected");
+  mocks.params = new URLSearchParams({ t: encodeRef(thread("A")) });
+  await view.render(page());
+  expect(view.host.querySelector(".mail-thread > [role=status]")?.textContent).toBe(
+    "Opened: Subject",
+  );
+  await view.unmount();
+});
+it("takes the list's keys on the checkbox that selects all", async () => {
+  // The shortcuts leave inputs alone, so after "Select all" none of the keys did anything.
+  const view = await mount(page());
+  const every = view.host.querySelector<HTMLInputElement>(
+    '[aria-label="Select all conversations"]',
+  )!;
+  await click(every);
+  await act(() => every.focus());
+  await key(every, "e");
+  expect(mocks.actions.move).toHaveBeenCalledExactlyOnceWith(rows, "archive", "inbox");
+  await act(() => every.focus());
+  await key(every, "j");
+  expect(focused()).toBe("A");
+  await view.unmount();
+  const trash = await mount(inShell(h(FolderPage, { folderKey: "trash" })));
+  const all = trash.host.querySelector<HTMLInputElement>(
+    '[aria-label="Select all conversations"]',
+  )!;
+  await click(all);
+  await act(() => all.focus());
+  await key(all, "e");
+  expect(mocks.actions.move).toHaveBeenCalledOnce();
+  await trash.unmount();
+});
+it("folds the history out of the line that stands for a closed message", async () => {
+  mocks.params.set("t", encodeRef(thread("A")));
+  messages = [
+    message({
+      text: "Agreed.\n\nOn Tue, 3 Mar 2026, Mira Vale <mira@example.org> wrote:\n> Shall we?",
+    }),
+    message({ iri: thread("last") }),
+  ];
+  const view = await mount(page());
+  expect(view.host.querySelector(".mail-message-to")?.textContent).toBe("Agreed.");
   await view.unmount();
 });
 it("marks a whole folder as read, and only offers it when something is unread", async () => {

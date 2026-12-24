@@ -185,7 +185,7 @@ export function MentionField({
             onChoose={(reference) => {
               setRange(null);
               const node = field.current;
-              if (!node || node.disabled) return;
+              if (!node || node.disabled || node.readOnly) return;
               const rest = shown.slice(range.to);
               const start = `${shown.slice(0, range.from)}${chipText(reference)}${/^\s/.test(rest) ? "" : " "}`;
               node.focus();

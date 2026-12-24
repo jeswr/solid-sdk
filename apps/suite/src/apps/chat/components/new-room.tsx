@@ -18,7 +18,7 @@ import {
   type SharingPerson,
   toast,
 } from "@jeswr/suite-ui";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { nameList } from "@/apps/events/lib/format";
 import { encodeRef } from "@/lib/refs";
@@ -33,6 +33,7 @@ import { ConversationsPage } from "./conversation-list";
 import { emailInstead } from "./email-instead";
 import { keepPickerFocus } from "./picker-focus";
 import { RoomView } from "./room";
+import { openRoom } from "./room-link";
 import { copyRoomLink, OtherPodNote } from "./share-link";
 import { isFolderShared, SharedFolderNotice, useSharedFolder } from "./who-else";
 
@@ -79,7 +80,6 @@ export function NewRoomPage() {
     ),
   ].slice(0, LINKED_PEOPLE);
   const partner = linked.length === 1 ? linked[0] : undefined;
-  const router = useRouter();
   const rooms = useRooms();
   // Once the form is up it stays: the direct message it creates joins the list too, and must not
   // replace the step that shows the link to send.
@@ -94,11 +94,15 @@ export function NewRoomPage() {
         : room.isDirect && room.members.includes(partner) && room.members.includes(client.webId),
     )?.url;
   useEffect(() => {
-    if (existing) router.replace(`/chat/r/${encodeRef(existing)}`);
-  }, [existing, router]);
+    if (existing) openRoom(`/chat/r/${encodeRef(existing)}`, { replace: true });
+  }, [existing]);
   // Wait for the list rather than show a form for a conversation that may already exist.
   if (existing || (partner && !rooms.data && rooms.status === "loading"))
-    return <LoadingSkeleton preset="list" label="Opening conversation" />;
+    return (
+      <div className="chat-state">
+        <LoadingSkeleton preset="list" label="Opening conversation" />
+      </div>
+    );
   return (
     <NewConversation key={linked.join(" ")} linked={linked} partner={partner} onShown={setForm} />
   );
@@ -117,7 +121,6 @@ function NewConversation({
   const narrow = useNarrow();
   const contacts = useContactPeople();
   const accounts = useOptionalAccounts();
-  const router = useRouter();
   const preferences = useReadPreferences();
   const rooms = useRooms();
   // Only a room that can be shown: one in another pod may not have been opened yet.
@@ -178,8 +181,8 @@ function NewConversation({
   const close = () => {
     // Below the sidebar's width the list is the page this form was opened from.
     const room = created?.url ?? (narrow ? undefined : backgroundRoom);
-    if (room) router.replace(`/chat/r/${encodeRef(room)}`);
-    else router.replace("/chat");
+    if (room) openRoom(`/chat/r/${encodeRef(room)}`, { replace: true });
+    else openRoom("/chat", { replace: true });
   };
   const notified = created?.invitations.filter((item) => item.delivered).length ?? 0;
   const unreached = (created?.invitations ?? []).filter((item) => !item.delivered);
@@ -302,7 +305,7 @@ function NewConversation({
                       ) {
                         if (delivered)
                           toast.success(delivered === 1 ? "Invitation sent" : "Invitations sent");
-                        router.replace(`/chat/r/${encodeRef(room.url)}`);
+                        openRoom(`/chat/r/${encodeRef(room.url)}`, { replace: true });
                       } else setCreated(room);
                     },
                     (failure: unknown) => {

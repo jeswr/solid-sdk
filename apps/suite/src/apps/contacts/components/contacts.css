@@ -242,6 +242,7 @@
 .con-birthdays ul {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 4px 16px;
   margin: 0;
   padding: 0;
@@ -304,7 +305,7 @@
 }
 .con-table tr {
   /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-  grid-template-columns: var(--con-tick) minmax(200px, 1.5fr) minmax(150px, 1fr) 140px 120px 56px !important;
+  grid-template-columns: var(--con-tick) minmax(180px, 1.4fr) minmax(150px, 1fr) 160px 120px 56px !important;
 }
 .con-table table {
   /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
@@ -411,12 +412,13 @@
     display: none;
   }
 }
+/* Round, because that is how every list and card shows it. */
 .con-crop-square {
   justify-self: center;
   width: min(320px, 100%);
   height: auto;
   aspect-ratio: 1;
-  border-radius: var(--radius);
+  border-radius: var(--radius-full);
   cursor: grab;
   touch-action: none;
 }
@@ -481,7 +483,7 @@
 .con-quick {
   display: flex;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
   margin-bottom: 16px;
 }
 .con-quick > [data-slot="button"] {
@@ -772,6 +774,49 @@
   .con-section-letter {
     display: none;
   }
+  /* Only letter sections need the band that holds their letter. */
+  .con-table:not([data-sections]) thead {
+    display: none;
+  }
+  .con-table:not([data-sections]) .con-sticky-letter {
+    display: none;
+  }
+  .con-table:not([data-sections]) .suite-table-viewport {
+    /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable's inline height, which counts the band. */
+    height: auto !important;
+  }
+  /* One row, each with its icon over its name, as on a card. */
+  .con-selection-actions > :is(button, a) {
+    flex-direction: column;
+    gap: 2px;
+    height: auto;
+    min-width: 0;
+    min-height: 52px;
+    padding: 6px 2px;
+    font-size: 12px;
+  }
+  .con-selection-actions {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    gap: 4px;
+    width: 100%;
+  }
+  .con-selection-actions > :is(button, a) {
+    border-color: transparent;
+    background: transparent;
+    line-height: 1.2;
+    text-align: center;
+    white-space: normal;
+  }
+  .con-only-roomy {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .con-table tr > :nth-child(3),
   .con-table tr > :nth-child(4),
   .con-table tr > :nth-child(5) {
@@ -846,6 +891,8 @@
   width: min(560px, 100vw);
   max-width: 560px;
   overflow-y: auto;
+  /* Clear of the bar with Save, which stays at the bottom, when the keyboard moves focus. */
+  scroll-padding-bottom: 96px;
   padding: 24px;
 }
 .con-point-row {
@@ -1018,6 +1065,7 @@
 }
 .con-wizard .con-drop-help {
   max-width: 44ch;
+  margin-top: var(--space-2);
   color: var(--muted-foreground);
 }
 .con-import-table {
@@ -1044,6 +1092,31 @@
 }
 .con-wizard progress {
   width: 100%;
+  height: 8px;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--muted);
+}
+.con-wizard progress::-webkit-progress-bar {
+  background: var(--muted);
+}
+.con-wizard progress::-webkit-progress-value {
+  background: var(--primary);
+}
+.con-wizard progress::-moz-progress-bar {
+  background: var(--primary);
+}
+/* Import stays in reach however many people the files hold. */
+.con-import-go {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  background: var(--background);
 }
 .con-form-sheet :focus-visible,
 .con-wizard :focus-visible {
@@ -1157,6 +1230,12 @@
   background: var(--app-contacts-soft);
 }
 .con-dup-option [data-slot="radio-group-item"] {
+  /* The whole option is the target, so the circle needn't grow for a finger. */
+  flex: none;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
   border-color: var(--muted-foreground);
 }
 .con-dup-option [data-slot="radio-group-item"][data-state="checked"] {
@@ -1430,6 +1509,15 @@
   display: none;
 }
 @media print {
+  /* Black on white paper, whatever theme is on the screen. */
+  .con-list,
+  .con-detail {
+    --foreground: black;
+    --muted-foreground: dimgray;
+    --primary-soft-foreground: black;
+    --border: silver;
+    color: black;
+  }
   .con-list :is(.con-table, .con-list-tools, .con-selection, .con-birthdays),
   .con-list .suite-async-state,
   .con-migration,

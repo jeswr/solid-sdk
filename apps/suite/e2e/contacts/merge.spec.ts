@@ -130,8 +130,8 @@ test("Not duplicates is remembered after reload and the last group leaves an emp
 
 test("merges selected contacts, keeping both notes, and writes to the rest", async ({ page }) => {
   for (const [name, note] of [
-    ["Rowan Hale", "Met at the fair"],
-    ["R. Hale", "Likes tea"],
+    ["Rowan Halewood", "Met at the fair"],
+    ["R. Halewood", "Likes tea"],
   ] as const) {
     await page.goto("/contacts/new");
     await page.getByRole("textbox", { name: "Full name", exact: true }).fill(name);
@@ -139,10 +139,12 @@ test("merges selected contacts, keeping both notes, and writes to the rest", asy
     await page.getByRole("button", { name: "Save contact", exact: true }).click();
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   }
-  await page.goto("/contacts?q=Hale");
+  await page.goto("/contacts?q=Halewood");
+  // Phones show the tick boxes once asked.
   if ((page.viewportSize()?.width ?? 1280) < 640)
     await page.getByRole("button", { name: "Select", exact: true }).click();
-  for (const name of ["Rowan Hale", "R. Hale"]) await row(page, name).getByRole("checkbox").check();
+  for (const name of ["Rowan Halewood", "R. Halewood"])
+    await row(page, name).getByRole("checkbox").check();
   const bar = page.getByRole("group", { name: "Selected contacts", exact: true });
   await expect(bar).toContainText("No email addresses");
   await bar.getByRole("button", { name: "Merge", exact: true }).click();

@@ -142,6 +142,8 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
             onPointerDownCapture={keepPickerFocus}
           >
             <PeoplePicker
+              // The list would open over what is said below the field, and its buttons.
+              openOnFocus={false}
               contacts={{
                 people: matchingPeople(contacts, query),
                 withoutAccount,

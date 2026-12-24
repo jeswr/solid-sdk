@@ -182,11 +182,20 @@ export function displayPhone(phone: string): string {
   try {
     return formatPhoneNumber(bare, "international");
   } catch {
+    const british = britishGroups(bare);
+    if (british) return british;
     // A number of a country whose plan isn't known, or a code such as *100#.
     const parts = phoneParts(phone.startsWith("tel:") ? phone : `tel:${phone}`);
     if (!parts) return bare;
     return parts.extension ? `${parts.number} ext. ${parts.extension}` : parts.number;
   }
+}
+/** A British landline or service number, spaced as people there write it. */
+function britishGroups(phone: string): string | undefined {
+  const parts =
+    /^\+44(1\d1|11\d|3\d\d|[89]\d\d)(\d{3})(\d{4})$/.exec(phone) ??
+    /^\+44(1\d{3})(\d{6})$/.exec(phone);
+  return parts ? ["+44", ...parts.slice(1)].join(" ") : undefined;
 }
 
 // AUTHORED-BY Claude Opus 5.5

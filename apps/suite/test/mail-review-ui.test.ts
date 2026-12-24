@@ -588,7 +588,7 @@ it("offers to remove only a sent message's labels, not one on an unsent draft", 
   // The "Add label" select needs these DOM classes.
   for (const name of ["HTMLFormElement", "HTMLSelectElement", "DocumentFragment"] as const)
     vi.stubGlobal(name, window[name]);
-  const labelled = vi.spyOn(client, "label").mockResolvedValue(undefined);
+  const label = vi.spyOn(client, "label").mockResolvedValue(undefined);
   const view = await mount(h(ThreadView, { iri: conversation.iri }));
   const chips = [...view.host.querySelectorAll(".mail-chip")];
   expect(chips.map((chip) => chip.textContent)).toEqual([
@@ -600,8 +600,11 @@ it("offers to remove only a sent message's labels, not one on an unsent draft", 
   expect(chips[0]?.hasAttribute("title")).toBe(false);
   // The draft's label can still be added to the sent messages, where it then applies.
   expect(view.host.querySelector('[aria-label="Add label"]')).not.toBeNull();
-  await click(view.host.querySelector('[aria-label="Remove Work label"]')!);
-  expect(labelled).toHaveBeenCalledExactlyOnceWith(sent.iri, work, false);
+  await act(() => labelled("Remove Work label").focus());
+  await click(labelled("Remove Work label"));
+  // The button goes with its label; the focus used to go with it.
+  expect(document.activeElement).toBe(labelled("Add label"));
+  expect(label).toHaveBeenCalledExactlyOnceWith(sent.iri, work, false);
   await view.unmount();
 });
 
@@ -709,10 +712,22 @@ it("files the selected rows, or the focused one by key, and empties Trash after 
   expect(mocks.actions.empty).toHaveBeenCalledExactlyOnceWith("imported", "trash");
   await trash.unmount();
 });
+it("doesn't ask someone who has mail to import some when the Inbox is empty", async () => {
+  rows = [];
+  const [inbox] = folders;
+  folders = [
+    { ...inbox!, total: 0 },
+    { ...inbox!, key: "archive", title: "Archive", total: 3 },
+  ];
+  const view = await mount(h(FolderPage, { folderKey: "inbox" }));
+  expect(view.host.querySelector("h2")?.textContent).toBe("Your Inbox is empty");
+  expect(view.host.textContent).not.toContain("Import a mailbox");
+  await view.unmount();
+});
 it("keeps the keyboard's place when rows are filed or deleted", async () => {
   rows.push({ ...rows[0]!, iri: `${rows[0]!.iri}-3`, subject: "Seeds" });
   const all = rows;
-  const focused = () => document.activeElement?.getAttribute("aria-label");
+  const focused = () => document.activeElement?.querySelector(".mail-row-subject")?.textContent;
   const page = (key: string) => h(FolderPage, { folderKey: key });
   const row = (view: { host: HTMLElement }, index: number) =>
     view.host.querySelectorAll<HTMLElement>("tr")[index]!;

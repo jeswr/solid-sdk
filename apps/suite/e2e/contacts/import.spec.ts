@@ -71,7 +71,7 @@ test("files from a phone and Outlook keep every detail, their groups and their p
   await noSidewaysScroll(page);
   await accessible(page);
   await page.getByRole("button", { name: "Import 3 contacts", exact: true }).click();
-  await expect(page.getByText("3 contacts imported. 0 failed.", { exact: true })).toBeVisible();
+  await expect(page.getByText("3 contacts imported.", { exact: true })).toBeVisible();
   await expect(page.getByText(/without the photo/)).toBeHidden();
   await accessible(page);
   await page.getByRole("link", { name: "Done", exact: true }).click();
