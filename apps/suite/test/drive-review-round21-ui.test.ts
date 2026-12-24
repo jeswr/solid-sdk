@@ -186,6 +186,36 @@ it.each([
   await vi.waitFor(() => expect(document.activeElement).toBe(upload));
 });
 
+/** What React's own change handler listens for. */
+function type(field: HTMLInputElement, value: string) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, value);
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+}
+it("says beside the name that a folder has it already, and keeps what was typed", async () => {
+  viewport(1280);
+  const view = await setup();
+  const make = async () => {
+    const upload = button("Upload", view.host);
+    await focus(upload);
+    await key(upload, "F", true);
+    const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
+    const field = dialog.querySelector("input") as HTMLInputElement;
+    await act(async () => type(field, "Receipts"));
+    await click(button("Create", dialog));
+    return { dialog, field };
+  };
+  const first = await make();
+  await vi.waitFor(() => expect(first.dialog.isConnected).toBe(false));
+  const { dialog, field } = await make();
+  await vi.waitFor(() =>
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(
+      "There is already a folder named Receipts here",
+    ),
+  );
+  expect(field.value).toBe("Receipts");
+  await closeOverlay(dialog);
+});
+
 function Overlay({ kind }: { kind: "menu" | "popover" }) {
   const [open, setOpen] = useState(false);
   const Root = kind === "menu" ? DropdownMenu : Popover;

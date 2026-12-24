@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -613,4 +614,8 @@ it("does not import a link that is already saved under another spelling", async 
   expect(document.querySelector("[role=dialog] [role=status]")?.textContent).toContain(
     "1 bookmark to import. 1 duplicates",
   );
+});
+it("keeps the help under the link box in place, so the list never jumps from under a click", () => {
+  const css = readFileSync("src/apps/bookmarks/components/bookmarks.css", "utf8");
+  expect(css).not.toMatch(/\.bkm-quick-help\s*\{[^}]*display:/);
 });

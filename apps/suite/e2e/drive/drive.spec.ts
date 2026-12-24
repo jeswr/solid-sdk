@@ -156,9 +156,8 @@ test("uploads two files with live rows, completion dock and Keep both conflict r
   await expect(dock.locator('li[data-status="done"]')).toHaveCount(2);
   await expect(row(page, "meeting.txt")).toBeVisible();
   await expect(row(page, "totals.csv")).toBeVisible();
-  await expect(
-    page.locator("[data-sonner-toast]").filter({ hasText: "Uploaded 2 files" }),
-  ).toBeVisible();
+  // The dock says it; a message as well would cover the files.
+  await expect(page.locator("[data-sonner-toast]").filter({ hasText: "Uploaded" })).toHaveCount(0);
   await page.getByTestId("drive-upload-input").setInputFiles({
     name: "notes.md",
     mimeType: "text/markdown",
