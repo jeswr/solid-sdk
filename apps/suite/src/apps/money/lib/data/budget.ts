@@ -19,6 +19,7 @@ import { ensureContainer, type MoneyClient, moneyRoot, storeOf } from "./contain
 import { allTransactions } from "./ledger";
 import { reconcileMutation } from "./mutations";
 import { storedMoney } from "./reports";
+import { portionsOf } from "./splits";
 
 export interface BudgetFile {
   month: string;
@@ -251,7 +252,7 @@ export function budgetView(
   ]);
   const incomeIds = incomeCategoryIds(categories);
   const before: Money[] = [];
-  const uncategorised: string[] = [];
+  const uncategorised = new Set<string>();
   const filesByMonth = new Map(files.map((file) => [file.month, file]));
   // Group once so the month walk stays linear in months + transactions.
   const byMonth = new Map<string, Transaction[]>();
@@ -267,18 +268,20 @@ export function budgetView(
       const income: BudgetMonthInput["income"][number][] = [];
       const activity: Allocation[] = [];
       for (const row of byMonth.get(key) ?? []) {
-        const amount = storedMoney(row.currency, row.amount);
-        const value = money(amount.currency, amount.minor);
-        if (key < budgeted) before.push(value);
-        else if (row.category && !incomeIds.has(row.category))
-          activity.push({ categoryId: row.category, amount: value });
-        else if (value.minor >= 0 || (row.category && incomeIds.has(row.category)))
-          income.push(value);
-        else {
-          if (key <= month) uncategorised.push(row.id);
-          continue;
+        // Each part of a split payment is its own category's; the payment is looked at once.
+        for (const { amount: stored, category } of portionsOf(row)) {
+          const amount = storedMoney(row.currency, stored);
+          const value = money(amount.currency, amount.minor);
+          if (key < budgeted) before.push(value);
+          else if (category && !incomeIds.has(category))
+            activity.push({ categoryId: category, amount: value });
+          else if (value.minor >= 0 || (category && incomeIds.has(category))) income.push(value);
+          else {
+            if (key <= month) uncategorised.add(row.id);
+            continue;
+          }
+          knownCurrencies.add(value.currency);
         }
-        knownCurrencies.add(value.currency);
       }
       return {
         month: key,
@@ -325,7 +328,7 @@ export function budgetView(
         };
       }),
     },
-    uncategorised: uncategorised.length,
+    uncategorised: uncategorised.size,
   };
 }
 

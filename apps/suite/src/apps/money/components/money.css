@@ -1519,6 +1519,67 @@ button.mon-chip:not(:disabled):hover {
 .mon-merchant [role="option"][aria-selected="true"] {
   background: var(--surface-2);
 }
+.mon-entry-category {
+  display: grid;
+  gap: var(--space-1);
+}
+.mon-entry-category > button {
+  justify-self: start;
+  margin-left: calc(-1 * var(--space-3));
+}
+.mon-parts {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.mon-parts legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  font-size: var(--text-sm);
+}
+.mon-parts ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mon-parts li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6.5rem auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+/* Each line's place says what it is; its name is for a screen reader. */
+.mon-parts li label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.mon-parts li input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.mon-parts-left {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.mon-parts-left[data-state="done"] {
+  color: var(--foreground-muted);
+}
+.mon-parts-left[data-state="over"] {
+  color: var(--destructive);
+}
+.mon-parts-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
 .mon-entry-actions {
   display: flex;
   flex-wrap: wrap;

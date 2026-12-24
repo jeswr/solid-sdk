@@ -18,6 +18,7 @@ import { type MoneyClient, storeOf } from "./container";
 import { daysBetween, isTransfer } from "./figures";
 import { documentOf, isStoredTransfer, sameTransaction, saveDocument } from "./ledger";
 import { outcomeOf } from "./mutations";
+import { isSplit } from "./splits";
 import { findTransfer, holds, openDocuments, relink, setSides } from "./transfers";
 
 const HALF_NAMED =
@@ -54,6 +55,8 @@ export function possibleSides(
       other.currency !== row.currency ||
       isOut(other) === isOut(row) ||
       !isTransactionWritable(other) ||
+      // Money split between categories was spent, not moved.
+      isSplit(other) ||
       compareAmounts(addAmounts(other.amount, row.amount), "0") !== 0 ||
       Math.abs(daysBetween(other.postingTime.slice(0, 10), row.postingTime.slice(0, 10))) >
         ARRIVES_WITHIN

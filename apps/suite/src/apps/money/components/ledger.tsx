@@ -39,6 +39,7 @@ import {
 } from "../lib/data/figures";
 import { type LedgerFilters, ledgerRows, matchesFilters, restoreRecords } from "../lib/data/ledger";
 import { reportCurrencies, reportRows, storedMoney } from "../lib/data/reports";
+import { inCategoryOnly, isSplit } from "../lib/data/splits";
 import { addMoney, formatMoney, money as zero } from "../lib/reports";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { useAddTransaction } from "./add-transaction";
@@ -478,6 +479,7 @@ function LedgerView({
   const ids = [...selection.selectedKeys];
   const chosen = rows.filter((row) => selection.selectedKeys.has(row.id));
   const selectedReadOnly = chosen.some(readOnly);
+  const splits = chosen.filter(isSplit).length;
   const removeChosen = () => {
     const items = deletionItems(money.transactions, chosen);
     const gone = items.flat();
@@ -549,14 +551,19 @@ function LedgerView({
     setSign("all");
     setQuery("");
   };
-  const totals = sums(rows);
+  // Of a split payment, only the parts in the chosen category.
+  const totals = sums(inCategoryOnly(rows, category, money.categories));
   // Every month of the chosen category, whatever period the list shows.
   const inCategory = category
-    ? mine.filter(
-        (row) =>
-          (owner === "all" || row.account === owner) &&
-          !isTransfer(row) &&
-          matchesFilters(row, { category }, money.categories),
+    ? inCategoryOnly(
+        mine.filter(
+          (row) =>
+            (owner === "all" || row.account === owner) &&
+            !isTransfer(row) &&
+            matchesFilters(row, { category }, money.categories),
+        ),
+        category,
+        money.categories,
       )
     : [];
   const historyCurrencies = reportCurrencies([], inCategory);
@@ -743,9 +750,21 @@ function LedgerView({
             <>
               <CategorySelect
                 label="Categorise selected as"
-                disabled={selectedReadOnly}
-                onChange={(value) => void categoriseRows(ids, value)}
+                disabled={selectedReadOnly || splits === chosen.length}
+                onChange={(value) =>
+                  void categoriseRows(
+                    chosen.filter((row) => !isSplit(row)).map((row) => row.id),
+                    value,
+                  )
+                }
               />
+              {splits > 0 && (
+                <span className="mon-hint">
+                  {splits === 1
+                    ? "1 split payment keeps its parts. Open it to change them."
+                    : `${splits.toLocaleString()} split payments keep their parts. Open one to change them.`}
+                </span>
+              )}
               {selectedReadOnly && (
                 <span className="mon-hint">
                   Deselect read-only transactions to categorise the rest.
@@ -774,6 +793,7 @@ function LedgerView({
           <TransactionList
             rows={shown}
             showAccount={!account && owner === "all"}
+            category={category}
             selected={choosing ? selection.selectedKeys : undefined}
             onToggle={selection.toggle}
           />

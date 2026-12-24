@@ -15,7 +15,7 @@ import {
 } from "../lib/data/recurring";
 import { formatMoney, type Money, money as moneyOf, subtractMoney } from "../lib/reports";
 import { useMoney } from "../state/money-context";
-import { CategoryIcon, categoryLook } from "./category-look";
+import { CategoryIcon, paymentLook } from "./category-look";
 import { dayText } from "./format";
 import { Amount, amountText } from "./money-forms";
 
@@ -55,11 +55,11 @@ function PaymentList({
         {payments.map((payment) => (
           <li key={payment.key} className="mon-recurring-row">
             <CategoryIcon
-              look={categoryLook(
+              look={paymentLook(
                 transactions.find(
                   (row) =>
                     row.account === payment.accountId && row.description.includes(payment.payee),
-                )?.category,
+                ),
                 categories,
               )}
             />

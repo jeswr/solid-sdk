@@ -21,6 +21,7 @@ import { incomeCategoryIds } from "./budget";
 import { resolveCategory } from "./categories";
 import type { RecurringPayment } from "./recurring";
 import { presetPeriods, reportRows, storedMoney } from "./reports";
+import { withParts } from "./splits";
 
 const DAY = 86_400_000;
 const utc = (date: string) => new Date(`${date}T00:00:00Z`);
@@ -259,7 +260,13 @@ function cardRepayments(
 ): Set<string> {
   const latest = (payment: RecurringPayment) => payment.ids.slice(0, 3);
   const sent = new Set(payments.flatMap(latest));
-  const amounts = (rows: Transaction[]) => reportRows(rows, [], currency);
+  // The whole payment is what arrives on the card, however it is split.
+  const amounts = (rows: Transaction[]) =>
+    reportRows(
+      rows.map((row) => withParts(row, undefined)),
+      [],
+      currency,
+    );
   const credits = amounts(
     transactions.filter((row) => cards.has(row.account) && !row.amount.startsWith("-")),
   );

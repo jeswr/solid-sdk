@@ -40,7 +40,7 @@ import { formatMoney, type Money, money as moneyOf } from "../lib/reports";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { useAddTransaction } from "./add-transaction";
 import { BudgetSummary } from "./budget";
-import { CategoryIcon, categoryLook } from "./category-look";
+import { CategoryIcon, categoryLook, paymentLook } from "./category-look";
 import { PaceChart, WorthChart } from "./charts";
 import { dayHeading, dayText, monthName, monthTitle, untilText } from "./format";
 import { AccountDialog, Amount, amountText, MoneySelect } from "./money-forms";
@@ -417,7 +417,7 @@ export function OverviewScreen() {
                     );
                     return (
                       <li key={`${payment.key}-${payment.date}`}>
-                        <CategoryIcon look={categoryLook(row?.category, money.categories)} />
+                        <CategoryIcon look={paymentLook(row, money.categories)} />
                         <div>
                           <p className="mon-due-name">{payment.payee}</p>
                           <p className="mon-hint">

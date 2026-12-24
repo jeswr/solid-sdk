@@ -4,6 +4,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { Transaction } from "@jeswr/solid-money";
 import { Button, Input, toast } from "@jeswr/suite-ui";
+import { Split } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -12,12 +13,12 @@ import type { AccountSummary } from "../lib/data/accounts";
 import { isTransfer, matchMerchants, merchants, noteOf, titleOf } from "../lib/data/figures";
 import {
   addTransaction,
-  categorised,
   createTransfer,
   deleteTransaction,
   restoreRecords,
   updateTransaction,
 } from "../lib/data/ledger";
+import { withParts } from "../lib/data/splits";
 import { parseMoney } from "../lib/reports";
 import { useMoney } from "../state/money-context";
 import { useAlwaysFile } from "./always-file";
@@ -32,6 +33,7 @@ import {
   MoneySelect,
   typedAmount,
 } from "./money-forms";
+import { linesOf, newLines, readSplit, SplitEditor, type SplitLine } from "./split-editor";
 import { TransferDialog } from "./transfer-dialog";
 import { useUndoable } from "./undoable";
 import { UnnamedTransferDialog } from "./unnamed-transfer-dialog";
@@ -112,6 +114,10 @@ export function TransactionDialog({
   const chosenCategory = useRef(false);
   const another = useRef(false);
   const asOpened = useRef<Entry | null>(null);
+  const [split, setSplit] = useState<SplitLine[]>();
+  const splitAsOpened = useRef<SplitLine[] | undefined>(undefined);
+  /** Why the parts couldn't be saved, until they change. */
+  const [splitError, setSplitError] = useState("");
   const latest = useRef(money);
   latest.current = money;
   const known = useMemo(
@@ -161,6 +167,9 @@ export function TransactionDialog({
         to: "",
       };
       asOpened.current = start;
+      splitAsOpened.current = linesOf(transaction);
+      setSplit(splitAsOpened.current);
+      setSplitError("");
       reset(start);
     }
     return () => {
@@ -223,6 +232,18 @@ export function TransactionDialog({
       });
     const { value: amount, message } = readAmount(own.currency, input.amount, transaction);
     if (message !== undefined) return setError("amount", { message }, { shouldFocus: true });
+    const signed = (value: string) => (input.kind === "out" ? `-${value}` : value);
+    let parts: Transaction["parts"];
+    if (split && input.kind !== "transfer") {
+      const reading = readSplit(split, amount, own.currency);
+      if (!reading.parts) {
+        setSplitError(reading.problem?.message ?? "");
+        const line = reading.problem?.line;
+        document.getElementById(`${id}-part-${line ?? split.length - 1}`)?.focus();
+        return;
+      }
+      parts = reading.parts.map((part) => ({ ...part, amount: signed(part.amount) }));
+    }
     const request = generation.current;
     operation.current ??= crypto.randomUUID();
     const key = operation.current;
@@ -244,28 +265,23 @@ export function TransactionDialog({
         description: input.note.trim()
           ? `${input.description}\n${input.note.trim()}`
           : input.description,
-        amount: input.kind === "out" ? `-${amount}` : amount,
+        amount: signed(amount),
         currency: own.currency,
-        ...(input.category ? { category: input.category } : {}),
       };
+      const filed = <T extends Omit<Transaction, "id">>(row: T) =>
+        withParts(row as T & { id: string }, parts, input.category || undefined);
       saved = await money.mutate(
         () => {
           parseMoney(own.currency, amount);
           return transaction
-            ? updateTransaction(
-                money.session,
-                transaction,
-                categorised({ ...transaction, ...value }, input.category || undefined),
-              )
-            : addTransaction(money.session, key, value);
+            ? updateTransaction(money.session, transaction, filed({ ...transaction, ...value }))
+            : addTransaction(money.session, key, filed(value));
         },
         transaction
           ? (snapshot) => ({
               ...snapshot,
               transactions: snapshot.transactions.map((row) =>
-                row.id === transaction.id
-                  ? categorised({ ...row, ...value }, input.category || undefined)
-                  : row,
+                row.id === transaction.id ? filed({ ...row, ...value }) : row,
               ),
             })
           : undefined,
@@ -275,7 +291,7 @@ export function TransactionDialog({
     if (transaction) {
       // It may be gone from the list it was opened in.
       if (own.id !== transaction.account && chosen) toast.success(`Moved to ${chosen.label}`);
-      if (input.category) alwaysFile(transaction, input.category);
+      if (input.category && !parts) alwaysFile(transaction, input.category);
     } else {
       lastAccount.set(money.session, own.id);
       toast(
@@ -288,17 +304,28 @@ export function TransactionDialog({
     operation.current = null;
     another.current = false;
     chosenCategory.current = false;
+    setSplit(undefined);
+    setSplitError("");
     reset({ ...input, amount: "", description: "", category: "", note: "" });
     setFocus("amount");
   };
   const errorId = `${id}-errors`;
   const typed = watch();
+  const currency = transaction?.currency ?? from?.currency;
+  const whole =
+    currency && typed.amount ? readAmount(currency, typed.amount, transaction).value : undefined;
+  const reading = split && currency ? readSplit(split, whole, currency) : undefined;
+  const editSplit = (lines: SplitLine[] | undefined) => {
+    setSplitError("");
+    setSplit(lines);
+  };
   // A new one has nothing to lose until something is typed: the rest is chosen again in a moment.
   const unsaved = transaction
-    ? Object.entries(asOpened.current ?? {}).some(
+    ? split !== splitAsOpened.current ||
+      Object.entries(asOpened.current ?? {}).some(
         ([key, value]) => typed[key as keyof Entry] !== value,
       )
-    : Boolean(typed.amount || typed.description || typed.note);
+    : Boolean(typed.amount || typed.description || typed.note || split);
   return (
     <Modal
       open={open}
@@ -379,13 +406,49 @@ export function TransactionDialog({
               errorId={errorId}
               invalid={Boolean(errors.description)}
             />
-            <CategorySelect
-              value={watch("category")}
-              onChange={(value) => {
-                chosenCategory.current = true;
-                setValue("category", value ?? "");
-              }}
-            />
+            {split && reading && currency ? (
+              <SplitEditor
+                id={id}
+                lines={split}
+                onChange={editSplit}
+                onWhole={(category) => {
+                  editSplit(undefined);
+                  chosenCategory.current = Boolean(category);
+                  setValue("category", category);
+                  requestAnimationFrame(() => document.getElementById(`${id}-split`)?.focus());
+                }}
+                reading={reading}
+                total={whole}
+                currency={currency}
+                stored={transaction}
+                invalid={Boolean(splitError)}
+              />
+            ) : (
+              <div className="mon-entry-category">
+                <CategorySelect
+                  value={watch("category")}
+                  onChange={(value) => {
+                    chosenCategory.current = true;
+                    setValue("category", value ?? "");
+                  }}
+                />
+                {currency && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    id={`${id}-split`}
+                    onClick={() => {
+                      editSplit(newLines(typed.category));
+                      requestAnimationFrame(() => document.getElementById(`${id}-part-0`)?.focus());
+                    }}
+                  >
+                    <Split size={16} aria-hidden="true" />
+                    Split between categories
+                  </Button>
+                )}
+              </div>
+            )}
           </>
         )}
         <div className="mon-two-fields">
@@ -409,7 +472,10 @@ export function TransactionDialog({
         {transaction?.derivedFrom && (
           <p className="mon-hint">This came from a statement, so its account can&apos;t change.</p>
         )}
-        <FormErrors errors={errors} id={errorId} />
+        <FormErrors
+          errors={{ ...errors, ...(splitError && { split: { message: splitError } }) }}
+          id={errorId}
+        />
         <div className="mon-entry-actions">
           <Button
             type="submit"

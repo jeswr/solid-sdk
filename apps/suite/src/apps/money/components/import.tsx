@@ -10,9 +10,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
-import { resolveCategory } from "../lib/data/categories";
 import { accountNames } from "../lib/data/download";
-import { isTransfer } from "../lib/data/figures";
 import {
   commitImport,
   detectFormat,
@@ -21,6 +19,7 @@ import {
   recoveryPreview,
   suggestMapping,
 } from "../lib/data/import";
+import { matchesFilters } from "../lib/data/ledger";
 import { importRules } from "../lib/data/rules";
 import { type FinishedImport, type UndoneImport, undoImport } from "../lib/data/undo-import";
 import {
@@ -208,8 +207,7 @@ export function ImportScreen() {
     : money.transactions.filter(
         (row) =>
           imported.has(row.id) &&
-          !isTransfer(row) &&
-          !resolveCategory(row.category, money.categories),
+          matchesFilters(row, { category: "uncategorised" }, money.categories),
       ).length;
   const active = ["choose", "map", "preview", "import", "done"].indexOf(step);
   const columnOptions = (optional: boolean) => [

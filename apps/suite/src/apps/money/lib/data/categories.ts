@@ -17,7 +17,7 @@ import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
 import { assertIncomeKept } from "./budget";
 import { type MoneyClient, storeOf } from "./container";
-import { allTransactions, bulkCategorise } from "./ledger";
+import { allTransactions, bulkCategorise, documentOf } from "./ledger";
 import { reconcileMutation } from "./mutations";
 export async function loadCategories(client: MoneyClient) {
   try {
@@ -93,33 +93,49 @@ async function writeCategories(
     false,
   );
 }
-/** A listed record that also carries the categories its unreadable category link names. */
+/** A listed record that also carries the categories its unreadable category or parts name. */
 export type CategoryLinked = Transaction & { readonly categoryLinks?: readonly string[] };
 /**
  * Lists a record with every category IRI it names when its category link is unreadable (for
- * example two `pm:category` values): it lists as uncategorised but still uses each of them.
+ * example two `pm:category` values): it lists as uncategorised but still uses each of them. So
+ * do parts that don't add up, some of which can't be listed.
  */
 export function withCategoryLinks(document: MoneyDocument, row: Transaction): CategoryLinked {
-  if (!row.unreadableLinks?.includes("category")) return row;
-  return { ...row, categoryLinks: document.linkIris(row.id, "category") };
+  const named = [
+    ...(row.unreadableLinks?.includes("category") ? document.linkIris(row.id, "category") : []),
+    ...(row.brokenParts
+      ? document.partNodes(row.id).flatMap((part) => document.linkIris(part, "category"))
+      : []),
+  ];
+  return named.length ? { ...row, categoryLinks: named } : row;
 }
-/** True when the record files under the category, or its unreadable category link names it. */
+/** True when the record or one of its parts files under the category, or names it unreadably. */
 export function usesCategory(row: CategoryLinked, id: string): boolean {
-  return row.category === id || Boolean(row.categoryLinks?.includes(id));
+  return (
+    row.category === id ||
+    Boolean(row.parts?.some((part) => part.category === id)) ||
+    Boolean(row.categoryLinks?.includes(id))
+  );
 }
 export const CATEGORY_IN_UNREADABLE_RECORD =
   "A transaction that uses this category holds links Money can't read. Repair it in the pod first.";
 export const CATEGORY_IN_USE = "This category is in use. Choose a replacement category.";
 /** Everything filed under the category, or an error when some of it can't be filed elsewhere. */
 export async function assertCategoryMovable(client: MoneyClient, id: string) {
-  const rows = await allTransactions(client);
-  const affected = rows.filter((row) => row.category === id);
+  const store = storeOf(client);
+  const rows: CategoryLinked[] = [];
+  for (const row of await allTransactions(client))
+    rows.push(
+      row.brokenParts
+        ? withCategoryLinks((await store.read(documentOf(row.id))).document, row)
+        : row,
+    );
+  const affected = rows.filter((row) => usesCategory(row, id));
   // A record using this category that Money can't rewrite, or whose category link is
   // unreadable but still names it, would either block the re-file with a selection
   // message or be left pointing at a deleted category (int6 money F1).
   if (affected.some((row) => !isTransactionWritable(row)))
     throw new Error(CATEGORY_IN_UNREADABLE_RECORD);
-  const store = storeOf(client);
   for (const row of rows.filter((row) => row.unreadableLinks?.includes("category"))) {
     const { document } = await store.read(row.id.slice(0, row.id.indexOf("#")));
     if (document.linkIris(row.id, "category").includes(id))
@@ -153,7 +169,7 @@ export async function deleteCategory(client: MoneyClient, id: string, replacemen
           client,
           affected.map((row) => row.id),
           replacement,
-          true,
+          id,
         );
       await writeCategories(client, loaded, next);
     },

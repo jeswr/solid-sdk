@@ -83,11 +83,14 @@ export function CategorySelect({
   value,
   onChange,
   label = "Category",
+  none = "Uncategorised",
   disabled,
 }: {
   value?: string | undefined;
   onChange: (value: string | undefined) => void;
   label?: string;
+  /** What having no category is called. */
+  none?: string;
   disabled?: boolean | undefined;
 }) {
   const { categories } = useMoney();
@@ -98,7 +101,7 @@ export function CategorySelect({
       onChange={(value) => onChange(value === "none" ? undefined : value)}
       disabled={disabled}
       options={[
-        { value: "none", label: "Uncategorised" },
+        { value: "none", label: none },
         ...categories.map((c) => ({
           value: c.id,
           label: c.label,

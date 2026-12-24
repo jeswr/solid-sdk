@@ -16,6 +16,7 @@ import {
   spendingByMonth,
 } from "../reports";
 import { resolveCategory } from "./categories";
+import { portionsOf } from "./splits";
 
 export type ReportPreset = "month" | "last-month" | "90-days" | "year";
 export const REPORT_PRESETS: readonly { id: ReportPreset; label: string; versus: string }[] = [
@@ -114,6 +115,8 @@ export function storedMoney(currency: string, amount: string): Money {
  * (bead MON-F1), transfer legs are transfers and signs classify income and spending.
  * Rows whose amount can't be represented exactly are left out and their IDs
  * pushed to `skipped`, so one malformed row never breaks a whole report.
+ *
+ * A split payment gives one row for each part, with an ID of its own.
  */
 export function reportRows(
   transactions: readonly Transaction[],
@@ -136,7 +139,7 @@ export function reportRows(
   };
   return transactions
     .filter((row) => row.currency === currency)
-    .flatMap((row) => {
+    .flatMap((row): ReportTransaction[] => {
       let amount: Money;
       try {
         amount = storedMoney(currency, row.amount);
@@ -150,16 +153,19 @@ export function reportRows(
           : row.amount.startsWith("-")
             ? ("expense" as const)
             : ("income" as const);
-      const category = kind === "expense" ? resolveCategory(row.category, categories) : undefined;
-      return [
-        {
-          id: row.id,
-          date: row.postingTime.slice(0, 10),
-          amount,
+      const date = row.postingTime.slice(0, 10);
+      // The parts of a transfer or of income say nothing here, so it counts as a whole.
+      if (kind !== "expense") return [{ id: row.id, date, amount, kind, categoryId: null }];
+      return portionsOf(row).map((part, index) => {
+        const category = resolveCategory(part.category, categories);
+        return {
+          id: index ? `${row.id}~${index}` : row.id,
+          date,
+          amount: storedMoney(currency, part.amount),
           kind,
           categoryId: category === undefined ? null : rollUp ? top(category) : category,
-        },
-      ];
+        };
+      });
     });
 }
 
