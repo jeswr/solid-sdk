@@ -25,7 +25,7 @@
     { view: 'layers', title: 'Layers', text: 'The ' + AX.orderedLayers.length + ' questions two agents must agree on, and the choices for each.' },
     { view: 'usecases', title: 'Use cases', text: function (n) { return (n.useCases ? n.useCases + ' situations' : 'Situations') + ', from a mortgage to a hostile counterparty, and how the design copes with each.'; } },
     { view: 'specs', title: 'Specs', text: 'The draft specifications, with numbered clauses you can cite.' },
-    { view: 'conformance', title: 'Conformance', text: 'See which required scenarios have a recorded trace.' },
+    { view: 'conformance', title: 'Conformance', text: 'What the recorded runs show, clause by clause, and what is still missing.' },
     { view: 'tests', title: 'Evaluation', text: 'How the design is being tested, and what the tests show so far.' },
     { view: 'get-an-agent', title: 'Get an agent', text: 'Two routes to an agent of your own, and what is ready today.' },
   ];

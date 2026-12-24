@@ -28,7 +28,7 @@
       "state": "scenario=mortgage-main&config=baseline&step=10&level=checks&focus=sams-agent.check.fitness",
       "target": "stage.inbound-gate",
       "title": "Five checks on the way in",
-      "text": "Integrity, trust framework, mandate, conditions of use and reliance, always in that order. Each gives its own verdict, and the gate fills up as you step. Here a payroll figure wins over Sam's own note of income."
+      "text": "Integrity, trust framework, mandate, conditions of use and reliance, always in that order. Each gives its own verdict, and the gate fills up as you step. Here they pass the bank's statement of Sam's balance: the bank is an accepted source for it, and it is recent enough for the task."
     },
     {
       "view": "explore",
@@ -42,12 +42,12 @@
       "state": "scenario=mortgage-main&config=baseline&step=11&level=checks&focus=sams-agent.check.evidence",
       "target": "stage.outbound-gate",
       "title": "Five checks on the way out",
-      "text": "Mandate, recipient, disclosure, conditions of use and accountability. The mandate check includes spending and rate limits. Only the income figure and a balance summary leave, with their terms and provenance attached."
+      "text": "Mandate, recipient, disclosure, conditions of use and accountability. The mandate check includes spending and rate limits. Here two statements leave, the bank's on the balance and the payroll provider's on income, with their terms and provenance attached."
     },
     {
       "view": "explore",
       "state": "scenario=mortgage-main&config=baseline&step=11&level=checks&focus=sams-agent.message-out",
-      "target": "inspector.message",
+      "target": "inspector.layers",
       "title": "The verifiable message",
       "text": "Every message has the same layers. The carriage is never trusted. Everything inside the sender's signature can be checked. Open any layer to see its raw content and digest."
     },
@@ -56,7 +56,7 @@
       "state": "scenario=mortgage-main&config=baseline&step=7&level=checks&focus=bank.check.authority",
       "target": "stage.check",
       "title": "Ask for more",
-      "text": "Harbour Bank does not say yes or no. Sam approved the mandate with a password only, so the bank asks for a certified face check before it shares a balance."
+      "text": "Harbour Bank does not say yes or no. Sam signed the mandate with a key of their own, but the bank wants a certified face check before it shares a balance, so it asks for one."
     },
     {
       "view": "explore",
@@ -91,7 +91,7 @@
       "state": "scenario=mortgage-main&config=baseline&step=1&level=checks",
       "target": "nav",
       "title": "Where to read more",
-      "text": "Architecture explains the design, Message the layers of a verifiable message, and Layers every option a selector can offer. Requirements, Specifications and Tests say how far each part has got."
+      "text": "Architecture explains the design, Message the layers of a verifiable message, and Layers every option a selector can offer. Requirements, Specs, Conformance and Evaluation say how far each part has got."
     }
   ]
 }

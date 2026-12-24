@@ -21,9 +21,32 @@
     try { el = document.querySelector('[data-anchor="' + target + '"]'); } catch (e) { el = null; }
     if (!el) { try { el = document.querySelector(target); } catch (e2) { el = null; } }
     if (!el) return null;
+    // On a phone the selectors sit in a closed box: open whatever hides the target.
+    for (var box = el.parentElement; box; box = box.parentElement) {
+      if (box.tagName === 'DETAILS' && !box.open) box.open = true;
+    }
     var r = el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) return null;
     return el;
+  }
+
+  // The part of the target on show: a pane that scrolls cuts off the rest.
+  function shown(el) {
+    var r = el.getBoundingClientRect();
+    var box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom, pane: null };
+    for (var p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      if (!/auto|scroll|hidden/.test(getComputedStyle(p).overflow)) continue;
+      var b = p.getBoundingClientRect();
+      if (!box.pane) box.pane = b;
+      box.left = Math.max(box.left, b.left);
+      box.top = Math.max(box.top, b.top);
+      box.right = Math.min(box.right, b.right);
+      box.bottom = Math.min(box.bottom, b.bottom);
+    }
+    box.whole = box.bottom - box.top >= r.height - 1 && box.top >= 60 && box.bottom <= window.innerHeight - 20;
+    // Taller than its pane: show it from the top, not the middle.
+    box.tall = r.height > (box.pane ? box.pane.bottom - box.pane.top : window.innerHeight) - 24;
+    return box;
   }
 
   function place() {
@@ -39,7 +62,7 @@
       card.style.top = Math.max(16, (vh - card.offsetHeight) / 2) + 'px';
       return;
     }
-    var r = el.getBoundingClientRect();
+    var r = shown(el);
     var pad = 6;
     var x = Math.max(4, r.left - pad);
     var y = Math.max(4, r.top - pad);
@@ -86,9 +109,9 @@
       if (!T.tour || version !== showVersion) return;
       var el = resolveTarget(stop.target);
       if (el && el.scrollIntoView) {
-        var r = el.getBoundingClientRect();
+        var r = shown(el);
         if (window.innerWidth <= 760) el.scrollIntoView({ block: 'start' }); // the card is docked at the bottom
-        else if (r.top < 60 || r.bottom > window.innerHeight - 20) el.scrollIntoView({ block: 'center' });
+        else if (!r.whole) el.scrollIntoView({ block: r.tall ? 'start' : 'center' });
       }
       place();
       var nb = card.querySelector('[data-tour="next"]');

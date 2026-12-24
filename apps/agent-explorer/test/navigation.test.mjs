@@ -284,6 +284,16 @@ test("navigation anchors exist in the bundled production views", async (t) => {
         await rendered.ax.go(`#/${stop.view || "explore"}?${stop.state || ""}`);
         const { trace, idx } = rendered.ax.explore.state;
         assert.ok(trace, `${tour.id}: ${stop.title} must load its trace`);
+        const focus = rendered.ax.parseHash(`#/x?${stop.state || ""}`).params.focus;
+        if (focus) {
+          const [agent, kind, check] = focus.split(".");
+          const event = trace.events[idx];
+          assert.deepEqual(
+            [event.agent, event.kind, event.check],
+            [agent, kind, check],
+            `${tour.id}: ${stop.title} opens at the event it describes`,
+          );
+        }
         if (!stop.target) continue; // Deliberately unanchored introductory cards.
         anchored++;
         const anchors = [...rendered.html().matchAll(/\bdata-anchor="([^"]+)"/g)].map(

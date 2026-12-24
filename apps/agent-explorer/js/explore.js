@@ -732,7 +732,7 @@
       h += '<details class="layer present"><summary>Attachments</summary>' + codeBlock(JSON.stringify(p.attachments, null, 2)) + '</details>';
     }
     var carriageSuite = S.trace.local ? p.carriage.suite : AX.suiteName('transport', p.carriage.suite);
-    h += '<div class="layer carriage"><div class="layer-head"><span class="ln">Carriage</span><span class="lstate untrusted">Never trusted</span></div><p>' + esc(carriageSuite + '. ' + displayText(p.carriage.summary)) + '</p></div>';
+    h += '<div data-anchor="inspector.layers"><div class="layer carriage"><div class="layer-head"><span class="ln">Carriage</span><span class="lstate untrusted">Never trusted</span></div><p>' + esc(carriageSuite + '. ' + displayText(p.carriage.summary)) + '</p></div>';
     h += '<div class="signed"><div class="signed-label">Signed by ' + esc(sender) + '</div>';
     AX.model.message.layers.filter(function (l) { return l.signed; }).forEach(function (ml) {
       var lv = (p.layers && p.layers[ml.id]) || { present: false, summary: 'Not in this trace.' };
@@ -747,7 +747,7 @@
         h += '<div class="' + cls + '"><div class="layer-head">' + head + '</div>' + body + '</div>';
       }
     });
-    h += '</div></section>';
+    h += '</div></div></section>';
     return h;
   }
   // A payment event: the chosen protocol's own objects as they were sent, then the terms the
