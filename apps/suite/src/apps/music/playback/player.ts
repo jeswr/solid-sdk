@@ -11,6 +11,7 @@ import {
   type AudioStatus,
   createAudioEngine,
   mediaPlaybackState,
+  mediaPosition,
   mediaSession,
 } from "../lib/browser/audio";
 import { acquireCoverUrl, pixelCover } from "../lib/browser/object-url";
@@ -23,11 +24,17 @@ import {
   createPlayQueue,
   type PlayQueue,
   type QueueAction,
-  type RepeatMode,
   reducePlayQueue,
   withoutEntries,
 } from "../lib/queue";
-import { onSignOutElsewhere, type QueueMemory, type SavedQueue } from "./memory";
+import {
+  DEFAULT_VOLUME,
+  onSignOutElsewhere,
+  type QueueMemory,
+  type SavedQueue,
+  savedVolume,
+  saveVolume,
+} from "./memory";
 
 export interface QueueItem {
   /** One place in the queue: the same song can be queued twice. */
@@ -57,7 +64,7 @@ export interface PlayerState {
 }
 export interface PlayOptions {
   shuffle?: boolean;
-  /** The song in the list to begin with; the rest of the list follows it. */
+  /** The song in the list to begin with; the rest follows, shuffled if the queue was. */
   from?: number;
 }
 export interface PlayerActions {
@@ -74,6 +81,8 @@ export interface PlayerActions {
   setMuted(muted: boolean): void;
   setSleep(sleep: SleepTimer): void;
   clear(): void;
+  /** Leave only the current song in the queue. The answer puts the others back around it. */
+  keepCurrent(): () => void;
   /** Put back a remembered queue, paused where it stopped. Only an unused player takes it. */
   restore(saved: SavedQueue, tracks: readonly MusicTrack[]): void;
 }
@@ -103,7 +112,7 @@ export const EMPTY_STATE: PlayerState = {
   audio: SILENT,
   active: false,
   started: false,
-  volume: 0.8,
+  volume: DEFAULT_VOLUME,
   muted: false,
   lyrics: undefined,
   lyricsError: "",
@@ -115,6 +124,8 @@ const item = (track: MusicTrack): QueueItem => ({ id: crypto.randomUUID(), track
 /** The timer lowers the sound over this long instead of cutting it off. */
 const SLEEP_FADE_MS = 8_000;
 const REMEMBER_EVERY_MS = 5_000;
+/** The system moves its own clock along; it is told again now and then, and after a jump. */
+const TELL_EVERY_S = 5;
 /** The next song is fetched once this one is really being listened to, not just skipped through. */
 const AHEAD_AFTER_S = 3;
 
@@ -147,7 +158,7 @@ export function createPlayer({
   const fetch: typeof globalThis.fetch = (input, init) => session().fetch(input, init);
   const listeners = new Set<() => void>();
   const clocks = new Set<() => void>();
-  let state = EMPTY_STATE;
+  let state: PlayerState = { ...EMPTY_STATE, volume: savedVolume() };
   let elapsed = 0;
   let disposed = false;
   /** The play in progress, recorded at most once however often the audio reports. */
@@ -159,6 +170,7 @@ export function createPlayer({
   let endMedia: (() => void) | undefined;
   let sleeping: ReturnType<typeof setTimeout> | undefined;
   let rememberedAt = 0;
+  let toldAt = 0;
   /** Songs that had to be passed over since one last played, so that a queue of them ends. */
   const passed = new Set<string>();
   /** Whether the queue reached this song by itself, rather than someone asking for it. */
@@ -175,13 +187,16 @@ export function createPlayer({
     const { queue } = state;
     const index = queue.entries.findIndex((entry) => entry.id === queue.currentId);
     if (index < 0) memory.clear();
-    else
+    else {
+      const places = queue.unshuffledOrder && new Map(queue.entries.map(({ id }, i) => [id, i]));
       memory.save({
         tracks: queue.entries.map((entry) => entry.track.id),
         index,
         elapsed: Math.floor(waiting ? waiting.at : elapsed),
         repeat: queue.repeat,
+        order: queue.unshuffledOrder?.map((id) => places?.get(id) as number),
       });
+    }
   };
 
   const engine: AudioEngine = createAudioEngine(
@@ -193,6 +208,15 @@ export function createPlayer({
         elapsed = at;
         for (const listener of clocks) listener();
         if (Date.now() - rememberedAt > REMEMBER_EVERY_MS) remember();
+      }
+      if (
+        audio.duration !== state.audio.duration ||
+        audio.playing !== state.audio.playing ||
+        at < toldAt ||
+        at >= toldAt + TELL_EVERY_S
+      ) {
+        toldAt = at;
+        mediaPosition(at, audio.duration);
       }
       const changed = (Object.keys(audio) as (keyof PlayerAudio)[]).some(
         (key) => audio[key] !== state.audio[key],
@@ -295,6 +319,7 @@ export function createPlayer({
     if (current !== former) announce();
   }
   function apply(action: QueueAction<QueueItem>): void {
+    if (action.type === "shuffle") action = { ...action, apart: ({ track }) => track.artistId };
     if (action.type === "remove") {
       if (state.queue.entries.some((entry) => entry.id === action.id))
         leaveOut(withoutEntries(state.queue, new Set([action.id])));
@@ -455,30 +480,31 @@ export function createPlayer({
       update({ preferences });
       announce();
     },
-    playTracks(tracks, { shuffle = false, from = 0 } = {}) {
+    playTracks(tracks, { shuffle = false, from } = {}) {
       // Songs without a file keep their place in the page but cannot join the queue.
-      const start = tracks[from];
       const playable = tracks.filter((track) => track.contentUrl);
       if (!playable.length) return;
       engine.prime();
-      const index = start?.contentUrl
-        ? tracks.slice(0, from).filter((track) => track.contentUrl).length
-        : 0;
+      const chosen = from !== undefined && tracks[from]?.contentUrl ? from : 0;
+      const index = tracks.slice(0, chosen).filter((track) => track.contentUrl).length;
       const entries = playable.map(item);
       const first = shuffle ? Math.floor(Math.random() * entries.length) : index;
-      let queue: PlayQueue<QueueItem> = {
+      const queue: PlayQueue<QueueItem> = {
         ...createPlayQueue(entries),
         currentId: (entries[first] as QueueItem).id,
         repeat: state.queue.repeat,
       };
-      if (shuffle) {
-        const chosen = entries.splice(first, 1);
-        queue = reducePlayQueue(
-          { ...queue, entries: [...chosen, ...entries] },
-          { type: "shuffle", enabled: true, seed: seed() },
-        );
-      }
-      begin(queue);
+      begin(
+        // Someone listening to shuffled music who picks a song wants the rest shuffled too.
+        shuffle || (from !== undefined && state.queue.unshuffledOrder !== null)
+          ? reducePlayQueue(queue, {
+              type: "shuffle",
+              enabled: true,
+              seed: seed(),
+              apart: ({ track }) => track.artistId,
+            })
+          : queue,
+      );
     },
     enqueue(tracks, next) {
       const added = [tracks].flat().filter((track) => track.contentUrl);
@@ -528,8 +554,11 @@ export function createPlayer({
     setVolume(volume) {
       update({ volume, muted: false });
       engine.volume(volume, false);
+      saveVolume(volume);
     },
     setMuted(muted) {
+      // Turned all the way down, there is nothing to hear without this.
+      if (!muted && state.volume === 0) return player.setVolume(DEFAULT_VOLUME);
       update({ muted });
       engine.volume(state.volume, muted);
     },
@@ -550,21 +579,46 @@ export function createPlayer({
       update({ sleep: { kind: "off" } });
       memory?.clear();
     },
+    keepCurrent() {
+      const { queue } = state;
+      const others = queue.entries.filter((entry) => entry.id !== queue.currentId);
+      show(withoutEntries(queue, new Set(others.map((entry) => entry.id))));
+      remember();
+      return () => {
+        const { queue: now } = state;
+        const known = new Set(queue.entries.map((entry) => entry.id));
+        // Another list has been played since, which is not to be mixed with this one.
+        if (!now.currentId || !now.entries.some((entry) => known.has(entry.id))) return;
+        const added = now.entries.filter((entry) => !known.has(entry.id));
+        show({
+          ...now,
+          entries: [...queue.entries, ...added],
+          unshuffledOrder: queue.unshuffledOrder && [
+            ...queue.unshuffledOrder,
+            ...added.map((entry) => entry.id),
+          ],
+        });
+        remember();
+      };
+    },
     restore(saved, tracks) {
       if (state.started || state.queue.entries.length) return;
       const known = new Map(tracks.map((track) => [track.id, track]));
       const entries: QueueItem[] = [];
+      const places = new Map<number, string>();
       let currentId: string | null = null;
       for (const [index, id] of saved.tracks.entries()) {
         const track = known.get(id);
         if (!track?.contentUrl) continue;
         const entry = item(track);
         if (index === saved.index) currentId = entry.id;
+        places.set(index, entry.id);
         entries.push(entry);
       }
       if (!currentId) return;
       waiting = { at: saved.elapsed };
-      show({ entries, currentId, repeat: saved.repeat as RepeatMode, unshuffledOrder: null });
+      const order = saved.order?.flatMap((place) => places.get(place) ?? []);
+      show({ entries, currentId, repeat: saved.repeat, unshuffledOrder: order ?? null });
       for (const listener of clocks) listener();
     },
     follow({ tracks, albums }) {
@@ -607,6 +661,7 @@ export function createPlayer({
       occurrence = undefined;
       engine.dispose();
       if (state.active) mediaPlaybackState(false);
+      mediaPosition(0, 0);
       listeners.clear();
       clocks.clear();
     },

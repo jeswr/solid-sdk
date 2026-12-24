@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   type AudioStatus,
   createAudioEngine,
+  mediaPosition,
   mediaSession,
 } from "../src/apps/music/lib/browser/audio";
 import { sampleWav } from "./music-wav";
@@ -285,6 +286,26 @@ it("handles missing and partial MediaSession implementations and publishes play/
   expect(navigator.mediaSession.playbackState).toBe("paused");
   cleanup();
   Reflect.deleteProperty(navigator, "mediaSession");
+});
+it("tells the system where the song is, within its length, and nothing while that is unknown", () => {
+  mediaPosition(1, 10);
+  const setPositionState = vi.fn();
+  const define = (value: object) =>
+    Object.defineProperty(navigator, "mediaSession", { configurable: true, value });
+  define({});
+  mediaPosition(1, 10);
+  define({ setPositionState });
+  mediaPosition(4, 120);
+  mediaPosition(130, 120);
+  mediaPosition(-1, 120);
+  mediaPosition(4, 0);
+  Reflect.deleteProperty(navigator, "mediaSession");
+  expect(setPositionState.mock.calls).toEqual([
+    [{ duration: 120, position: 4, playbackRate: 1 }],
+    [{ duration: 120, position: 120, playbackRate: 1 }],
+    [{ duration: 120, position: 0, playbackRate: 1 }],
+    [],
+  ]);
 });
 it("says a file that was not served as audio cannot be played, and publishes no URL for it", async () => {
   const { pod, engine, status } = await fixture();

@@ -498,3 +498,15 @@ export function mediaPlaybackState(playing: boolean) {
   if ("mediaSession" in navigator)
     navigator.mediaSession.playbackState = playing ? "playing" : "paused";
 }
+
+/** Where the song is, for the time and the slider that the system draws itself. */
+export function mediaPosition(position: number, duration: number) {
+  if (!("mediaSession" in navigator) || !navigator.mediaSession.setPositionState) return;
+  if (duration > 0)
+    navigator.mediaSession.setPositionState({
+      duration,
+      position: Math.min(Math.max(0, position), duration),
+      playbackRate: 1,
+    });
+  else navigator.mediaSession.setPositionState();
+}

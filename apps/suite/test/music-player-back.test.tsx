@@ -24,6 +24,7 @@ vi.mock("../src/apps/music/lib/browser/audio", () => ({
   }),
   mediaSession: () => () => {},
   mediaPlaybackState: () => {},
+  mediaPosition: () => {},
 }));
 vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
 let player: ReturnType<typeof usePlayer>;

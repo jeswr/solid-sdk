@@ -39,10 +39,11 @@ vi.mock("../src/apps/music/lib/browser/audio", () => ({
   },
   mediaSession: () => () => {},
   mediaPlaybackState: () => {},
+  mediaPosition: () => {},
 }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
-  toast: { success: vi.fn(), error: vi.fn() },
+  toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
 }));
 let player: ReturnType<typeof usePlayer>;
 let music: ReturnType<typeof useMusic>;

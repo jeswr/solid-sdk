@@ -54,6 +54,8 @@ export function usePlayer(): PlayerState & PlayerActions {
       setMuted: (muted) => store.run((player) => player.setMuted(muted)),
       setSleep: (sleep) => store.run((player) => player.setSleep(sleep)),
       clear: () => store.run((player) => player.clear()),
+      // Asked only of a queue on the screen, so the player is there.
+      keepCurrent: () => store.player?.keepCurrent() ?? (() => {}),
       restore: (...args) => store.run((player) => player.restore(...args)),
     }),
     [store],
