@@ -6522,8 +6522,8 @@ importers:
         specifier: ^1.0.5
         version: 1.0.5
       jsonld-streaming-parser:
-        specifier: ^5.0.0
-        version: 5.0.1
+        specifier: ^5.0.4
+        version: 5.0.4
       n3:
         specifier: ^2.0.3
         version: 2.1.1
