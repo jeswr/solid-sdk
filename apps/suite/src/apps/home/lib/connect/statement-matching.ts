@@ -53,6 +53,8 @@ export async function alreadyStored(
   currency: string,
   format: "csv" | "ofx",
   incoming: readonly IncomingRow[],
+  /** What else a payment is called, such as before a person gave it another name. */
+  otherNames: (row: Transaction) => readonly string[] = () => [],
 ): Promise<boolean[]> {
   const stored = (await allTransactions(client)).filter(
     (row) => row.account === account && row.currency === currency,
@@ -100,11 +102,13 @@ export async function alreadyStored(
   }
 
   const byLooks = new Map<string, Known[]>();
-  for (const known of left) {
-    const { postingTime, amount, description } = known.stored;
-    const key = alike(postingTime, amount, description);
+  const lookFor = (known: Known, name: string) => {
+    const key = alike(known.stored.postingTime, known.stored.amount, name);
     byLooks.set(key, [...(byLooks.get(key) ?? []), known]);
-  }
+  };
+  // One that is called this now goes before one that was.
+  for (const known of left) lookFor(known, known.stored.description);
+  for (const known of left) for (const name of otherNames(known.stored)) lookFor(known, name);
   const match = (index: number, one: IncomingRow, date: string) => {
     const id = idOf(one);
     take(
@@ -112,7 +116,9 @@ export async function alreadyStored(
       byLooks.get(alike(date, one.row.amount, one.row.description))?.find(
         (known) =>
           left.has(known) &&
-          sameWords(known.stored.description, one.row.description) &&
+          [known.stored.description, ...otherNames(known.stored)].some((name) =>
+            sameWords(name, one.row.description),
+          ) &&
           // Two CSV ids that differ are two payments. Some banks number OFX rows afresh in
           // every download, so there a different id says nothing.
           !(format === "csv" && id && known.reference && known.reference !== id),

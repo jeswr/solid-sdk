@@ -77,13 +77,11 @@ export async function allTransactions(client: MoneyClient): Promise<Transaction[
   const store = storeOf(client);
   const listing = await store.read("transactions/");
   const container = new Container(listing.url, listing.document.dataset, DataFactory);
-  const rows: Transaction[] = [];
-  for (const member of container.contains) {
-    const url = store.resolve(member.value);
-    if (/\/transactions\/\d{4}-\d{2}\.ttl$/.test(url))
-      rows.push(...(await store.read(url)).document.transactions());
-  }
-  return rows;
+  const months = [...container.contains]
+    .map((member) => store.resolve(member.value))
+    .filter((url) => /\/transactions\/\d{4}-\d{2}\.ttl$/.test(url));
+  const read = await Promise.all(months.map((url) => store.read(url)));
+  return read.flatMap(({ document }) => document.transactions());
 }
 export interface LedgerFilters {
   category?: string | undefined;

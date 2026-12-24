@@ -124,10 +124,10 @@ function useListed(count: number) {
 function useFiltersInAddress() {
   const params = useSearchParams();
   const address = params.toString();
-  const seen = useRef({ address, own: "", view: 0 });
+  const seen = useRef<{ address: string; own?: string; view: number }>({ address, view: 0 });
   if (seen.current.address !== address) {
     const { own, view } = seen.current;
-    seen.current = { address, own, view: address === own ? view : view + 1 };
+    seen.current = { address, view: address === own ? view : view + 1 };
   }
   return {
     params,

@@ -796,3 +796,12 @@ it("turns money in and out round when the file has them the wrong way", () => {
   expect(read()).toEqual(["12.5", "-3", "0"]);
   expect(read(true)).toEqual(["-12.5", "3", "0"]);
 });
+
+it("refuses an amount that doesn't say whether it is a debit or a credit", () => {
+  const read = (marker: string) =>
+    importCsv(`Date,Payee,Amount,Type\n2026-10-24,Shop,0,${marker}\n`, {
+      columns: { date: "Date", description: "Payee", amount: "Amount", marker: "Type" },
+    }).map(({ amount }) => amount);
+  expect(read("debit")).toEqual(["0"]);
+  expect(() => read("fee")).toThrow("Expected debit or credit beside each amount");
+});

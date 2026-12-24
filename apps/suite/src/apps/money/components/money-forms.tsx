@@ -185,7 +185,17 @@ function NewCategory({
     else setBusy(false);
   };
   return (
-    <div className="mon-field mon-new-category">
+    // biome-ignore lint/a11y/noStaticElementInteractions: Escape in any of its controls gives it up.
+    <div
+      className="mon-field mon-new-category"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        // One that is being saved can't be taken back any more.
+        if (!busy) onDone();
+      }}
+    >
       <label htmlFor={id}>
         <span className="sr-only">{label}: </span>New category
       </label>
@@ -203,10 +213,6 @@ function NewCategory({
               // Not the form around it, which isn't finished.
               event.preventDefault();
               void add();
-            } else if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              onDone();
             }
           }}
         />
@@ -270,7 +276,7 @@ export function Modal({
           // Escape closes an open list of suggestions or a new category first, then the sheet.
           if (
             document.activeElement?.matches(
-              '[role="combobox"][aria-expanded="true"], .mon-new-category input',
+              '[role="combobox"][aria-expanded="true"], .mon-new-category *',
             )
           )
             event.preventDefault();

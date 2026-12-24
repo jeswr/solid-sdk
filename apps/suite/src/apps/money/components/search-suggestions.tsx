@@ -97,7 +97,7 @@ export function AskedTransaction() {
   const asked = useSearchParams().get(OPEN_PARAM);
   const [row, setRow] = useState<Transaction>();
   useEffect(() => {
-    if (!asked || status === "loading") return;
+    if (!asked || status === "loading" || status === "error") return;
     const address = new URLSearchParams(window.location.search);
     address.delete(OPEN_PARAM);
     const rest = address.toString();

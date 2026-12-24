@@ -11,6 +11,7 @@ import {
   type ImportedTransaction,
   importCsv,
   importOfx,
+  isMarker,
   parseCsv,
   sniffDateFormat,
   sniffDelimiter,
@@ -43,6 +44,14 @@ export function suggestMapping(text: string) {
   const balanceColumn = find(/^(balance|running balance)$/i);
   const accountColumn = hasHeader ? find(/^(account|account name)$/i) : -1;
   const transferColumn = hasHeader ? find(/^transfer partner$/i) : -1;
+  // Its name can be anything, "Type" for one, which is also what a kind of payment is called.
+  const marker =
+    hasHeader && amount >= 0
+      ? headers.findIndex((_, at) => {
+          const said = rows.slice(1).map((row) => (row[at] as string).trim());
+          return said.length > 0 && said.every(isMarker);
+        })
+      : -1;
   const columns = !hasHeader
     ? { date: 0, description: 1, amount: 2 }
     : {
@@ -50,7 +59,7 @@ export function suggestMapping(text: string) {
         date: Math.max(0, date),
         description: Math.max(0, description),
         ...(amount >= 0
-          ? { amount }
+          ? { amount, ...(marker >= 0 ? { marker } : {}) }
           : { ...(debit >= 0 ? { debit } : {}), ...(credit >= 0 ? { credit } : {}) }),
       };
   return {
@@ -101,6 +110,18 @@ export interface PreviewRow {
   category?: string | undefined;
   /** The category is a guess from its name, not the person's own rule or choice. */
   suggested?: boolean | undefined;
+}
+/**
+ * What a payment is called besides its description: its title without the note below it, and what
+ * the bank called it.
+ */
+export async function otherNames(client: MoneyClient, account: string) {
+  const stored = (await allTransactions(client)).filter((row) => row.account === account);
+  const originals = await originalDescriptions(client, stored);
+  return (row: Transaction) => {
+    const original = originals.get(row.id);
+    return original === undefined ? [titleOf(row)] : [titleOf(row), original];
+  };
 }
 /**
  * What the bank called each imported payment. A payee that a person has renamed since would

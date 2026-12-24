@@ -22,9 +22,10 @@ import {
   importCsv,
   parseCsv,
 } from "../import";
-import type { MoneyClient } from "./container";
+import { type MoneyClient, readOnce } from "./container";
 import {
   importStatus,
+  otherNames,
   type PreviewRow,
   previewImport,
   readImportPlan,
@@ -79,22 +80,24 @@ async function matchedBefore(
     )
       latest.set(derivedFrom, postingTime);
   const sources = [...latest].sort(([, a], [, b]) => b.localeCompare(a)).slice(0, RECENT);
-  for (const [source] of sources) {
+  const read = async ([source]: readonly [string, string]) => {
     try {
       const key = source.slice(source.lastIndexOf("/") + 1, -".csv".length);
       const { previous } = await readImportPlan(client, key);
       const response = await client.fetch(source, { redirect: "error" });
       if (!response.ok || previous?.format !== "csv" || previous.options.hasHeader === false)
-        continue;
+        return undefined;
       const { only: _only, currency: _currency, ...options } = previous.options;
       const [names = []] = parseCsv(await response.text(), options.delimiter);
-      if (names.length === headers.length && names.every((name, at) => name === headers[at]))
-        return options;
+      const same =
+        names.length === headers.length && names.every((name, at) => name === headers[at]);
+      return same ? options : undefined;
     } catch {
       // What an earlier file says only saves a step.
+      return undefined;
     }
-  }
-  return undefined;
+  };
+  return (await Promise.all(sources.map(read))).find((options) => options);
 }
 
 /** Says what a CSV is; rejects with a sentence a person can act on when it is no statement. */
@@ -106,6 +109,7 @@ export async function readBankFile(
   transactions: readonly Transaction[],
   answers?: StatementAnswers,
 ): Promise<BankFile> {
+  const once = readOnce(client);
   let mapping: Suggested | undefined;
   let named = false;
   try {
@@ -115,34 +119,40 @@ export async function readBankFile(
     // Lines above the table, for instance. The bank readers look past them.
   }
   if (mapping) {
-    const before = await matchedBefore(client, account, transactions, mapping.headers);
+    const before = await matchedBefore(once, account, transactions, mapping.headers);
     // The same names can come with dates written another way, as from another bank.
-    if (before && readable(text, before) === "yes")
+    // Nor can columns from before the debits and credits beside the amounts were read.
+    const { columns }: CsvOptions = mapping.options;
+    const signs = columns.marker === before?.columns.marker;
+    if (before && signs && readable(text, before) === "yes")
       return { kind: "columns", mapping: { ...mapping, options: before }, sure: true };
     // A bank's own file can have these names too, with pending payments and lines without a payee.
     if (named && !isKnownBankCsv(text) && readable(text, mapping.options) !== "no")
       return { kind: "columns", mapping, sure: true };
     // One that was started as it is, is also finished, or known as imported, as it is.
-    if ((await importStatus(client, text)) !== "new")
-      return { kind: "columns", mapping, sure: true };
+    if ((await importStatus(once, text)) !== "new") return { kind: "columns", mapping, sure: true };
   }
   try {
     const statement = await readStatement(file, undefined, answers);
     const [lines = ""] = statement.parts.map((part) => part.text.split("\n", 1)[0]);
     // Money in and out turned round for this account once are turned round again.
-    const before = await matchedBefore(client, account, transactions, lines.split(","));
+    const before = await matchedBefore(once, account, transactions, lines.split(","));
     return {
       kind: "bank",
       statement,
       options: { ...PART_OPTIONS, ...(before?.flip && { flip: true }) },
     };
   } catch (cause) {
-    if (!mapping) throw cause;
+    // Matching columns can't help a file that has nothing in them.
+    if (!mapping || mapping.rows.length < 2) throw cause;
     return { kind: "columns", mapping, sure: false };
   }
 }
 
-/** The preview of one account's part of a bank's file. The bank's own ids settle what is there. */
+/**
+ * The preview of one account's part of a bank's file. The bank's own ids settle what is there,
+ * and what payments look like settles the rest.
+ */
 export async function previewPart(
   client: MoneyClient,
   account: string,
@@ -163,6 +173,7 @@ export async function previewPart(
       reference: part.references?.[index],
       earlierDay: part.earlierDays?.[index],
     })),
+    await otherNames(client, account),
   );
   return rows.map((row, index) => ({
     ...row,
@@ -171,11 +182,22 @@ export async function previewPart(
   }));
 }
 
-/** The part to start with: the one that is called as the account is, or in its currency. */
-export const usualPart = (
+/**
+ * The part to start with: the one that is called as the account is, or the only one in its
+ * currency. Undefined when only the person can tell, or one account's payments could go into
+ * another.
+ */
+export function usualPart(
   parts: readonly StatementPart[],
   account: { readonly label: string; readonly currency: string },
-) =>
-  parts.find(({ suggestedName }) => suggestedName.toLowerCase() === account.label.toLowerCase()) ??
-  parts.find(({ currency }) => currency === account.currency) ??
-  parts[0];
+): StatementPart | undefined {
+  if (parts.length === 1) return parts[0];
+  const label = account.label.trim().toLowerCase();
+  const named = parts.filter((part) =>
+    [part.account, part.suggestedName].some((name) => name?.trim().toLowerCase() === label),
+  );
+  const own = (named.length ? named : parts).filter(
+    ({ currency }) => !currency || currency === account.currency,
+  );
+  return own.length === 1 ? own[0] : undefined;
+}

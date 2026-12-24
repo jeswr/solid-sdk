@@ -8,7 +8,7 @@ import {
   type StatementAnswers,
   usualPart,
 } from "../src/apps/money/lib/data/bank-file";
-import { type MoneyClient, storeOf } from "../src/apps/money/lib/data/container";
+import { type MoneyClient, readOnce, storeOf } from "../src/apps/money/lib/data/container";
 import {
   commitImport,
   type PreviewRow,
@@ -115,6 +115,14 @@ describe("what a chosen file is", () => {
     const found = columns(await read("When?,Who?,How much?,Else\nsoon,Shop,five,x\n"));
     expect(found.sure).toBe(false);
   });
+  it("says so when there are columns and no payments", async () => {
+    // The columns used to be asked for first.
+    await expect(read("Date,Payee,Amount\n")).rejects.toThrow("There are no transactions");
+  });
+  it("doesn't take lines of another length for plain ones", async () => {
+    const found = await read("Date,Payee,Amount,Type\n2026-07-01,Shop,-5\n");
+    expect(found.kind === "columns" && found.sure).toBe(false);
+  });
   it("says what is wrong with a file that has no table at all", async () => {
     await expect(read("")).rejects.toThrow();
   });
@@ -215,6 +223,76 @@ describe("the preview of a bank's file", () => {
       ["Pay", true, false],
     ]);
   });
+  it("knows one that was typed in with a note, or has been renamed, when only the bank has an id", async () => {
+    const typed = { account, currency: "GBP", amount: "-5.25", postingTime: "2026-07-01" };
+    await addTransaction(client, "typed", { ...typed, description: "Shop\nFor the party" });
+    const old = "Date,Payee,Amount\n2026-07-03,Pay,1200\n";
+    await take(old, { columns: { date: 0, description: 1, amount: 2 } });
+    const row = must((await allTransactions(client)).find(({ amount }) => amount === "1200"));
+    await updateTransaction(client, row, { ...row, description: "Salary" });
+    const { statement, options } = bank(await read(MONZO([SHOP, PAY])));
+    const rows = await previewPart(client, account, "GBP", must(statement.parts[0]), options, []);
+    // Both used to be ticked, and would have been counted twice.
+    expect(rows.map(({ include, duplicate }) => [include, duplicate])).toEqual([
+      [false, true],
+      [false, true],
+    ]);
+  });
+  it("still takes two ids for two payments, although they look the same", async () => {
+    const first = bank(await read(MONZO([SHOP])));
+    const part = must(first.statement.parts[0]);
+    await add(
+      part.text,
+      first.options,
+      await previewPart(client, account, "GBP", part, first.options, []),
+    );
+    const next = bank(await read(MONZO([SHOP.replace("tx-1", "tx-9")])));
+    const [row] = await previewPart(
+      client,
+      account,
+      "GBP",
+      must(next.statement.parts[0]),
+      next.options,
+      [],
+    );
+    expect(row).toMatchObject({ include: true, duplicate: false });
+  });
+  it("asks the pod for each document once, however many statements there are", async () => {
+    for (const month of ["01", "02", "03", "04"]) {
+      const { statement, options } = bank(await read(MONZO([SHOP.replace("/07/", `/${month}/`)])));
+      await take(must(statement.parts[0]).text, options);
+    }
+    const { statement, options } = bank(await read(MONZO([PAY])));
+    const asked: string[] = [];
+    const counted = {
+      ...client,
+      fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+        asked.push(String(input));
+        return client.fetch(input, init);
+      },
+    };
+    const once = readOnce(counted);
+    const look = () => previewPart(once, account, "GBP", must(statement.parts[0]), options, []);
+    await look();
+    expect(asked.length).toBeGreaterThan(8);
+    expect(new Set(asked).size).toBe(asked.length);
+    const before = asked.length;
+    await look();
+    expect(asked).toHaveLength(before);
+  });
+  it("asks again for what failed", async () => {
+    let down = true;
+    const once = readOnce({
+      ...client,
+      fetch: async (input, init) => {
+        if (down) throw new TypeError("Failed to fetch");
+        return client.fetch(input, init);
+      },
+    });
+    await expect(allTransactions(once)).rejects.toThrow("Failed to fetch");
+    down = false;
+    expect(await allTransactions(once)).toEqual([]);
+  });
   it("goes by what payments look like when the bank gives no ids", async () => {
     await addTransaction(client, "typed", {
       account,
@@ -230,13 +308,64 @@ describe("the preview of a bank's file", () => {
   });
 });
 
-it("starts with the part that is called as the account, then one in its currency", async () => {
+it("starts with the part that can only be this account's, and leaves any other to the person", async () => {
   const { parts } = bank(await read(REVOLUT)).statement;
-  const usual = (label: string, currency: string) =>
-    usualPart(parts, { label, currency })?.suggestedName;
-  expect(usual("revolut current eur", "GBP")).toBe("Revolut Current EUR");
+  const usual = (label: string, currency: string, from = parts) =>
+    usualPart(from, { label, currency })?.suggestedName;
+  expect(usual("revolut current eur", "EUR")).toBe("Revolut Current EUR");
   expect(usual("Daily", "EUR")).toBe("Revolut Current EUR");
-  expect(usual("Daily", "USD")).toBe("Revolut Current GBP");
+  // Payments of another account used to be taken when nothing matched.
+  expect(usual("Daily", "USD")).toBeUndefined();
+  expect(usual("revolut current eur", "GBP")).toBeUndefined();
+  expect(usual("Daily", "USD", parts.slice(0, 1))).toBe("Revolut Current GBP");
+});
+
+it("goes by the name that the file gives each account", async () => {
+  const text =
+    "Date,Memo,Payee name,Amount,Account\n2026-07-01,x,Shop,-5.00,Main\n2026-07-02,x,Kiosk,-6.00,Second\n";
+  const { parts } = bank(await read(text)).statement;
+  expect(usualPart(parts, { label: "Second", currency: "GBP" })?.account).toBe("Second");
+  expect(usualPart(parts, { label: "Other", currency: "GBP" })).toBeUndefined();
+});
+
+describe("a column that says debit or credit beside each amount", () => {
+  const amounts = async (text: string) => {
+    const { mapping, sure } = columns(await read(text));
+    expect(sure).toBe(true);
+    return (await previewImport(client, account, "GBP", text, "csv", mapping.options)).map(
+      ({ row }) => row.amount,
+    );
+  };
+  it.each([
+    ["Type", "Debit", "Credit"],
+    ["Dr/Cr", "DR", "CR"],
+    ["Direction", "OUT", "IN"],
+    ["Flag", "d.", "c."],
+  ])("gives the amounts their sign when it is called %s", async (name, out, into) => {
+    // They used to come in as money received, one and all.
+    expect(
+      await amounts(
+        `Date,Description,Amount,${name}\n2026-07-01,Shop,5.00,${out}\n2026-07-02,Pay,100.00,${into}\n`,
+      ),
+    ).toEqual(["-5", "100"]);
+  });
+  it("doesn't turn an amount that has its minus already", async () => {
+    expect(await amounts("Date,Description,Amount,Type\n2026-07-01,Shop,-5.00,Debit\n")).toEqual([
+      "-5",
+    ]);
+  });
+  it("isn't a column of kinds of payment", async () => {
+    expect(
+      await amounts(
+        "Date,Description,Amount,Type\n2026-07-01,Shop,-5.00,Card\n2026-07-02,Bill,-6.00,Debit\n",
+      ),
+    ).toEqual(["-5", "-6"]);
+  });
+  it("is read although the columns were matched without it before", async () => {
+    const text = (day: string) => `Date,Description,Amount,Type\n${day},Shop,5.00,Debit\n`;
+    await take(text("2026-07-01"), { columns: { date: 0, description: 1, amount: 2 } });
+    expect(await amounts(text("2026-08-01"))).toEqual(["-5"]);
+  });
 });
 
 describe("a payee that was renamed after the import", () => {
@@ -253,6 +382,13 @@ describe("a payee that was renamed after the import", () => {
   it("is still known by what the bank called it", async () => {
     await take(text, options);
     await rename();
+    expect(await again(`${text}2026-07-03,Bakery,-3\n`)).toEqual([true, true, false]);
+  });
+  it("doesn't trip over one that says it is from a statement it isn't in", async () => {
+    await take(text, options);
+    const [row] = await allTransactions(client);
+    const { id: _id, ...rest } = must(row);
+    await addTransaction(client, "elsewhere", { ...rest, description: "Bakery" });
     expect(await again(`${text}2026-07-03,Bakery,-3\n`)).toEqual([true, true, false]);
   });
   it("is known in an OFX statement too", async () => {

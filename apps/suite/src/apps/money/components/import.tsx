@@ -19,6 +19,7 @@ import {
   type StatementAnswers,
   usualPart,
 } from "../lib/data/bank-file";
+import { type MoneyClient, readOnce } from "../lib/data/container";
 import { accountNames } from "../lib/data/download";
 import {
   commitImport,
@@ -38,6 +39,7 @@ import {
   DateFormatError,
 } from "../lib/import";
 import { MAX_STATEMENT_BYTES, readStatementText } from "../lib/import/statement-text";
+import { MoneyIoError } from "../lib/model";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { BankCheck } from "./bank-check";
 import { AccountDialog, Amount, CategorySelect, MoneySelect } from "./money-forms";
@@ -50,6 +52,13 @@ const STEPS: readonly { id: Step; label: string }[] = [
   { id: "import", label: "Import" },
   { id: "done", label: "Done" },
 ];
+/** A row of the preview, with what the person has settled in it, which another reading keeps. */
+type Row = PreviewRow & { readonly own?: { readonly include?: true; readonly category?: true } };
+/** What went wrong while a file was read, and whether the same file can work another time. */
+const problemOf = (failure: unknown, fallback: string) =>
+  failure instanceof TypeError || failure instanceof MoneyIoError
+    ? { text: "Money couldn't reach your pod. Check your connection and try again.", again: true }
+    : { text: failure instanceof Error ? failure.message : fallback, again: false };
 const list = new Intl.ListFormat("en-GB");
 const transactionsText = (count: number) =>
   `${count.toLocaleString()} ${count === 1 ? "transaction" : "transactions"}`;
@@ -89,8 +98,10 @@ export function ImportScreen() {
   const [options, setOptions] = useState<CsvOptions>({
     columns: { date: 0, description: 1, amount: 2 },
   });
-  const [rows, setRows] = useState<PreviewRow[]>([]);
+  const [rows, setRows] = useState<Row[]>([]);
   const [error, setError] = useState("");
+  /** Does again what failed, when that can help; otherwise another file has to be chosen. */
+  const [retry, setRetry] = useState<() => void>();
   const [dateProblem, setDateProblem] = useState("");
   const [amountProblem, setAmountProblem] = useState("");
   const [busy, setBusy] = useState(false);
@@ -115,12 +126,18 @@ export function ImportScreen() {
     },
     [],
   );
-  const invalidate = () => {
+  /** The file that is being read, for as long as it isn't shown. */
+  const reading = useRef<File | undefined>(undefined);
+  /** The pod as the preview read it, so that turning money round doesn't read it all again. */
+  const looked = useRef<MoneyClient>(money.session);
+  const invalidate = (keepRows = false) => {
     generation.current++;
     reviewed.current = null;
-    setRows([]);
+    reading.current = undefined;
+    if (!keepRows) setRows([]);
     setRecover(false);
     setError("");
+    setRetry(undefined);
     setDateProblem("");
     setAmountProblem("");
     setBusy(false);
@@ -136,7 +153,11 @@ export function ImportScreen() {
   const part =
     bank &&
     account &&
-    (bank.parts.find(({ key }) => key === partKey) ?? usualPart(bank.parts, account));
+    (bank.parts.find(({ key }) => key === partKey) ??
+      usualPart(bank.parts, {
+        label: names.get(account.id) ?? account.label,
+        currency: account.currency,
+      }));
   const text = part?.text ?? file?.text ?? "";
   /** Works out what a file is; what it leaves open is asked on this step or at the columns. */
   const identify = async (source: File, contents: string, id: string, given: StatementAnswers) => {
@@ -166,6 +187,13 @@ export function ImportScreen() {
       setBalanceColumn(suggested.balanceColumn >= 0 ? String(suggested.balanceColumn) : "none");
     };
   };
+  const cantRead = (failure: unknown, source: File, id: string) => {
+    const { text: problem, again } = problemOf(failure, "Couldn't read this statement");
+    setError(problem);
+    setRetry(again ? () => () => void readFile(source, id) : undefined);
+    // Choosing the same file once more has to count as a choice.
+    if (fileInput.current) fileInput.current.value = "";
+  };
   /** Reads the chosen file again, for another account or with an answer it needed. */
   const reread = async (id: string, given: StatementAnswers) => {
     if (file?.format !== "csv") return;
@@ -175,16 +203,22 @@ export function ImportScreen() {
       const show = await identify(file.source, file.text, id, given);
       if (request === generation.current) show();
     } catch (failure) {
-      if (request === generation.current)
-        setError(failure instanceof Error ? failure.message : "Couldn't read this statement");
+      if (request !== generation.current) return;
+      // What was read for the account before says nothing about this one.
+      setFile(undefined);
+      setMapping(undefined);
+      setBank(undefined);
+      cantRead(failure, file.source, id);
     } finally {
       if (request === generation.current) setBusy(false);
     }
   };
   const chooseAccount = (id: string) => {
+    const unread = reading.current;
     invalidate();
     setAccountId(id);
-    void reread(id, answers);
+    if (unread) void readFile(unread, id);
+    else void reread(id, answers);
   };
   const answer = (change: StatementAnswers) => {
     invalidate();
@@ -198,9 +232,10 @@ export function ImportScreen() {
     invalidate();
     setStep(next);
   };
-  const readFile = async (chosen?: File) => {
+  const readFile = async (chosen: File | undefined, id = accountId) => {
     if (!chosen) return;
     invalidate();
+    reading.current = chosen;
     const request = generation.current;
     setStep("choose");
     setFile(undefined);
@@ -215,34 +250,37 @@ export function ImportScreen() {
       const text = await readStatementText(chosen);
       if (request !== generation.current) return;
       const format = detectFormat(chosen.name, text);
-      const show = format === "csv" && (await identify(chosen, text, accountId, {}));
+      const show = format === "csv" && (await identify(chosen, text, id, {}));
       if (request !== generation.current) return;
+      reading.current = undefined;
       setRecover(false);
       setFile({ source: chosen, name: chosen.name, text, format });
       if (show) show();
     } catch (failure) {
       if (request !== generation.current) return;
       setFile(undefined);
-      setError(failure instanceof Error ? failure.message : "Couldn't read this statement");
+      cantRead(failure, chosen, id);
     } finally {
       if (request === generation.current) setBusy(false);
     }
   };
-  const preview = async (chosen: CsvOptions = options) => {
-    if (!account || !file) return;
+  const preview = async (chosen: CsvOptions = options, before?: readonly Row[]) => {
+    if (!account || !file || (bank && !part)) return;
     if (part?.currency && part.currency !== account.currency) {
       setError(
         `These payments are in ${part.currency} and ${account.label} is in ${account.currency}. Choose or create an account in ${part.currency}.`,
       );
       return;
     }
-    invalidate();
+    invalidate(before !== undefined);
     const request = generation.current;
     setBusy(true);
+    if (!before) looked.current = readOnce(money.session);
+    const client = looked.current;
     try {
       const rules = importRules(money.rules, money.categories);
       const saved = await recoveryPreview(
-        money.session,
+        client,
         account.id,
         account.currency,
         text,
@@ -253,9 +291,9 @@ export function ImportScreen() {
       const result =
         saved ??
         (part
-          ? await previewPart(money.session, account.id, account.currency, part, chosen, rules)
+          ? await previewPart(client, account.id, account.currency, part, chosen, rules)
           : await previewImport(
-              money.session,
+              client,
               account.id,
               account.currency,
               text,
@@ -267,7 +305,17 @@ export function ImportScreen() {
       setRecover(saved !== undefined);
       if (!result.length)
         throw new Error("This statement has no transactions. Choose another file.");
-      setRows(result);
+      setRows(
+        result.map((row, index) => {
+          const { own, include, category } = before?.[index] ?? {};
+          return {
+            ...row,
+            ...(own && { own }),
+            ...(own?.include && include !== undefined && { include }),
+            ...(own?.category && { category, suggested: false }),
+          };
+        }),
+      );
       reviewed.current = request;
       setStep("preview");
     } catch (failure) {
@@ -278,7 +326,11 @@ export function ImportScreen() {
         setStep("map");
         if (failure instanceof DateFormatError) setDateProblem(dateQuestion(failure));
         else setAmountProblem(amountQuestion(failure));
-      } else setError(failure instanceof Error ? failure.message : "Couldn't parse this statement");
+      } else {
+        const { text: problem, again } = problemOf(failure, "Couldn't parse this statement");
+        setError(problem);
+        setRetry(again ? () => () => void preview(chosen, before) : undefined);
+      }
     } finally {
       if (request === generation.current) setBusy(false);
     }
@@ -316,6 +368,7 @@ export function ImportScreen() {
               options.columns.date,
               options.columns.description,
               options.columns.amount,
+              options.columns.marker,
               options.columns.debit,
               options.columns.credit,
             ].flatMap((column) =>
@@ -328,7 +381,7 @@ export function ImportScreen() {
     const { flip: _flip, ...rest } = options;
     const next = turned ? { ...rest, flip: true } : rest;
     setOptions(next);
-    void preview(next);
+    void preview(next, rows);
   };
   const columnOptions = (optional: boolean) => [
     ...(optional ? [{ value: "none", label: "Not mapped" }] : []),
@@ -345,7 +398,11 @@ export function ImportScreen() {
       delete columns.debit;
       delete columns.credit;
     }
-    if ((key === "debit" || key === "credit") && value !== "none") delete columns.amount;
+    if (key === "amount" && value === "none") delete columns.marker;
+    if ((key === "debit" || key === "credit") && value !== "none") {
+      delete columns.amount;
+      delete columns.marker;
+    }
     changeOptions({ ...options, columns });
   };
   return (
@@ -382,11 +439,12 @@ export function ImportScreen() {
               variant="outline"
               onClick={() => {
                 setError("");
-                if (step === "map" || step === "preview") void preview();
+                if (retry) retry();
+                else if (step === "map" || step === "preview") void preview();
                 else fileInput.current?.click();
               }}
             >
-              Retry
+              {retry || step !== "choose" ? "Retry" : "Choose another file"}
             </Button>
           </div>
         )}
@@ -472,19 +530,22 @@ export function ImportScreen() {
                   }))}
                 />
               )}
-              {bank && bank.parts.length > 1 && part && (
+              {bank && bank.parts.length > 1 && (
                 <>
                   <MoneySelect
                     label="Rows to import"
-                    value={part.key}
+                    value={part?.key ?? ""}
+                    placeholder="Choose the account"
                     onChange={(key) => {
                       invalidate();
                       setPartKey(key);
                     }}
-                    options={bank.parts.map(({ key, suggestedName, rows: count }) => ({
-                      value: key,
-                      label: `${suggestedName} · ${transactionsText(count)}`,
-                    }))}
+                    options={bank.parts.map(
+                      ({ key, account: own, suggestedName, rows: count }) => ({
+                        value: key,
+                        label: `${own ?? suggestedName} · ${transactionsText(count)}`,
+                      }),
+                    )}
                   />
                   <p className="mon-hint">
                     This file covers {bank.parts.length} accounts. Import it again for each of the
@@ -495,7 +556,7 @@ export function ImportScreen() {
               {busy && <LoadingSkeleton preset="list" label="Reading statement" />}
               <div className="mon-wizard-actions">
                 <Button
-                  disabled={!file || !account || busy || Boolean(bank?.unanswered)}
+                  disabled={!file || !account || busy || Boolean(bank && !part)}
                   onClick={() => {
                     if (matching) setStep("map");
                     else void preview();
@@ -522,28 +583,27 @@ export function ImportScreen() {
               First row contains column names
             </label>
             <div className="mon-mapping-grid">
-              {(["date", "description", "amount", "debit", "credit", "currency"] as const).map(
-                (key) => (
-                  <MoneySelect
-                    key={key}
-                    label={
-                      {
-                        date: "Date column",
-                        description: "Description / payee column",
-                        amount: "Amount column",
-                        debit: "Debit column",
-                        credit: "Credit column",
-                        currency: "Currency column",
-                      }[key]
-                    }
-                    value={
-                      options.columns[key] === undefined ? "none" : String(options.columns[key])
-                    }
-                    onChange={(value) => mapColumn(key, value)}
-                    options={columnOptions(key !== "date" && key !== "description")}
-                  />
-                ),
-              )}
+              {(
+                ["date", "description", "amount", "marker", "debit", "credit", "currency"] as const
+              ).map((key) => (
+                <MoneySelect
+                  key={key}
+                  label={
+                    {
+                      date: "Date column",
+                      description: "Description / payee column",
+                      amount: "Amount column",
+                      marker: "Column that says debit or credit",
+                      debit: "Debit column",
+                      credit: "Credit column",
+                      currency: "Currency column",
+                    }[key]
+                  }
+                  value={options.columns[key] === undefined ? "none" : String(options.columns[key])}
+                  onChange={(value) => mapColumn(key, value)}
+                  options={columnOptions(key !== "date" && key !== "description")}
+                />
+              ))}
               <MoneySelect
                 label="Balance column (optional)"
                 value={balanceColumn}
@@ -700,8 +760,11 @@ export function ImportScreen() {
                 <input
                   type="checkbox"
                   checked={options.flip ?? false}
-                  disabled={busy}
-                  onChange={(event) => flip(event.target.checked)}
+                  aria-disabled={busy}
+                  onChange={(event) => {
+                    // Not disabled meanwhile, as that would leave the keyboard nowhere.
+                    if (!busy) flip(event.target.checked);
+                  }}
                 />
                 Money in and money out are the wrong way round
               </label>
@@ -753,7 +816,13 @@ export function ImportScreen() {
                           onChange={(e) =>
                             setRows((current) =>
                               current.map((row, i) =>
-                                i === index ? { ...row, include: e.target.checked } : row,
+                                i === index
+                                  ? {
+                                      ...row,
+                                      include: e.target.checked,
+                                      own: { ...row.own, include: true },
+                                    }
+                                  : row,
                               ),
                             )
                           }
@@ -775,7 +844,14 @@ export function ImportScreen() {
                           onChange={(value) =>
                             setRows((current) =>
                               current.map((row, i) =>
-                                i === index ? { ...row, category: value, suggested: false } : row,
+                                i === index
+                                  ? {
+                                      ...row,
+                                      category: value,
+                                      suggested: false,
+                                      own: { ...row.own, category: true },
+                                    }
+                                  : row,
                               ),
                             )
                           }
@@ -799,7 +875,7 @@ export function ImportScreen() {
                 Back
               </Button>
               <Button
-                disabled={(!recover && !rows.some((row) => row.include)) || money.saving}
+                disabled={(!recover && !rows.some((row) => row.include)) || money.saving || busy}
                 onClick={async () => {
                   if (!file || !account || reviewed.current !== generation.current) return;
                   setStep("import");

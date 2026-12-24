@@ -75,7 +75,14 @@ export function finder(
       )
       .sort((a, b) => b.postingTime.localeCompare(a.postingTime) || b.id.localeCompare(a.id)),
   });
+  // The search box asks again whenever it is drawn, with what it asked before.
+  let last: { query: string; limit: number; found: Found[] } | undefined;
   return (query, limit = 6) => {
+    if (last?.query !== query || last.limit !== limit)
+      last = { query, limit, found: search(query, limit) };
+    return last.found;
+  };
+  function search(query: string, limit: number): Found[] {
     const typed = fold(query).trim();
     if (!typed) return [];
     ready ??= prepare();
@@ -96,5 +103,5 @@ export function finder(
         rows.push({ kind: "transaction", row });
     }
     return [...places.slice(0, limit - rows.length), ...rows];
-  };
+  }
 }

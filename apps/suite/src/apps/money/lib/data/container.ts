@@ -46,3 +46,24 @@ export async function provision(client: MoneyClient) {
   for (const path of ["", "accounts/", "transactions/", "statements/"])
     await ensureContainer(client, path);
 }
+/**
+ * The same client, asking for each address once. For work that goes over the same documents a few
+ * times, such as the preview of a statement. Not for anything that writes.
+ */
+export function readOnce(client: MoneyClient): MoneyClient {
+  const answers = new Map<string, Promise<Response>>();
+  return {
+    ...client,
+    fetch: async (input, init) => {
+      const url = String(input);
+      const asked = answers.get(url) ?? client.fetch(input, init);
+      answers.set(url, asked);
+      try {
+        return (await asked).clone();
+      } catch (cause) {
+        answers.delete(url);
+        throw cause;
+      }
+    },
+  };
+}

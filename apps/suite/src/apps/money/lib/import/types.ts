@@ -26,6 +26,8 @@ export interface CsvMapping {
   readonly debit?: Column;
   readonly credit?: Column;
   readonly currency?: Column;
+  /** Says for each amount whether it is a debit or a credit, in a word or a letter. */
+  readonly marker?: Column;
 }
 export interface CsvOptions {
   readonly columns: CsvMapping;
