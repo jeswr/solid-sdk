@@ -67,6 +67,12 @@ function byReason(failed: ImportResult["failed"]): [string, string[]][] {
   return [...reasons];
 }
 
+function undoText(moved: number, left: number): string {
+  if (left)
+    return `${count(moved, "contact")} moved to Trash. ${count(left, "contact")} could not be moved yet. Try again.`;
+  if (!moved) return "Import undone. None of its contacts are left.";
+  return `Import undone. ${count(moved, "contact")} moved to Trash, where you can restore ${moved === 1 ? "it" : "them"} for 30 days.`;
+}
 export function ContactImport() {
   const state = useAddressBook();
   const mutations = useContactMutations();
@@ -88,7 +94,11 @@ export function ContactImport() {
   const [result, setResult] = useState<ImportResult>();
   const [unconfirmed, setUnconfirmed] = useState(false);
   /** Taking the import back: under way, or how many went to Trash. */
-  const [undone, setUndone] = useState<"busy" | number>();
+  const [undone, setUndone] = useState<{ moved: number; left: string[] }>();
+  const [undoing, setUndoing] = useState(false);
+  // Everything this import added, or may still add, that Undo hasn't taken back.
+  const added = result ? [...result.imported, ...(result.pending ?? [])] : [];
+  const toUndo = undone ? undone.left : added;
   const heading = useRef<HTMLHeadingElement>(null);
   const running = useRef(false);
   const open = useRef(true);
@@ -456,8 +466,8 @@ export function ContactImport() {
       {step === 3 && (
         <>
           <p role="status" aria-live="polite" aria-atomic="true">
-            {typeof undone === "number"
-              ? `Import undone. ${count(undone, "contact")} moved to Trash, where you can restore ${undone === 1 ? "it" : "them"} for 30 days.`
+            {undone
+              ? undoText(undone.moved, toUndo.length)
               : result
                 ? [
                     `${count(result.imported.length, "contact")} imported.`,
@@ -508,7 +518,7 @@ export function ContactImport() {
                 <Button asChild>
                   <Link
                     href={
-                      typeof undone === "number"
+                      undone && !toUndo.length
                         ? "/contacts"
                         : label !== "none" && !result.labelFailed.length && result.imported.length
                           ? `/contacts/label/${encodeContactRef(state.bookUrl, label)}`
@@ -520,24 +530,31 @@ export function ContactImport() {
                     Done
                   </Link>
                 </Button>
-                {result.imported.length > 0 && typeof undone !== "number" && (
+                {toUndo.length > 0 && (
                   <Button
                     variant="outline"
-                    aria-disabled={undone === "busy"}
+                    aria-disabled={undoing}
                     onClick={() => {
-                      if (undone === "busy") return;
-                      setUndone("busy");
-                      void mutations.deleteMany(result.imported).then(
-                        (tokens) => {
-                          setUndone(tokens.length);
-                          heading.current?.focus();
-                        },
-                        // The controller says what went wrong.
-                        () => setUndone(undefined),
-                      );
+                      if (undoing) return;
+                      setUndoing(true);
+                      const release = warnBeforeLeaving(() => true, { within: "/contacts" });
+                      void mutations
+                        .undoImport(toUndo)
+                        .then(
+                          ({ moved, left }) => {
+                            setUndone({ moved: (undone?.moved ?? 0) + moved, left });
+                            if (!left.length) heading.current?.focus();
+                          },
+                          // The controller says what went wrong.
+                          () => {},
+                        )
+                        .finally(() => {
+                          release();
+                          setUndoing(false);
+                        });
                     }}
                   >
-                    {undone === "busy" ? "Undoing…" : "Undo import"}
+                    {undoing ? "Undoing…" : undone ? "Undo the rest" : "Undo import"}
                   </Button>
                 )}
               </div>

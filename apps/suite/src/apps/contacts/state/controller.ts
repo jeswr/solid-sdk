@@ -1541,6 +1541,8 @@ export class ContactsController {
     } = {},
   ): Promise<{
     created: string[];
+    /** Failed for now, but recorded: the next load may still add them. */
+    pending?: string[];
     failed: { index: number; reason: string }[];
     withoutPhoto?: number[];
   }> {
@@ -1632,22 +1634,27 @@ export class ContactsController {
     // The reload may have finished one whose write was cut short.
     const saved = new Set(this.baseline.people.map((person) => person.url));
     const created: string[] = [];
+    const pending: string[] = [];
     for (const { url, id, index } of items) {
       const reason = reasons.get(url);
       if (reason === undefined || saved.has(url)) created.push(id);
-      else
+      else {
+        // What was begun is finished the next time contacts load.
+        const begun = this.journaled(url);
+        if (begun) pending.push(id);
         failed.push({
           index,
-          // What was begun is finished the next time contacts load.
-          reason: this.journaled(url)
+          reason: begun
             ? "It may still be added. Look for it in a while before importing it again."
             : reason,
         });
+      }
     }
     const lost = items.filter(({ url }) => withoutPhoto.has(url)).map(({ index }) => index);
     return {
       created,
       failed: failed.sort((a, b) => a.index - b.index),
+      ...(pending.length ? { pending } : {}),
       ...(lost.length ? { withoutPhoto: lost } : {}),
     };
   }
@@ -1946,6 +1953,25 @@ export class ContactsController {
       if (!tokens.length) throw error;
     }
     return tokens;
+  }
+  /**
+   * Move the contacts an import added to the trash. `ids` includes those it may still add: they are
+   * finished first, so that none appears afterwards. Resolves with how many went and which are
+   * `left` to try again; rejects when none could be moved. Those already gone are neither.
+   */
+  async undoImport(ids: readonly string[]): Promise<{ moved: number; left: string[] }> {
+    const waiting = () => ids.filter((id) => this.journaled(id.replace(/#this$/, "")));
+    // One that can't be finished now is `left`; the others can still go.
+    if (!this.queues() && waiting().length) await this.reread("all").catch(() => {});
+    const listed = () => {
+      const shown = new Set(this.current.data.people.map(({ url }) => `${url}#this`));
+      return ids.filter((id) => shown.has(id));
+    };
+    const present = listed();
+    const tokens = present.length ? await this.deleteMany(present) : [];
+    const gone = new Set(tokens.map((token) => `${"queued" in token ? token.url : token.person.url}#this`));
+    const left = new Set([...listed(), ...waiting()].filter((id) => !gone.has(id)));
+    return { moved: tokens.length, left: [...left] };
   }
   /** Undo a bulk delete: contacts already in the trash come back together. */
   async undoMany(tokens: readonly ContactDeleteToken[]): Promise<void> {

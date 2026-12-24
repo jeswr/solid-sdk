@@ -164,5 +164,5 @@ test("a photo goes back to its own button, and prints in black", async ({ page }
   const name = card(page).getByRole("heading", { name: "Photo Person", exact: true });
   await expect(name).toBeVisible();
   await page.emulateMedia({ media: "print" });
-  await expect(name).toHaveCSS("color", "rgb(0, 0, 0)");
+  await expect(name).toHaveCSS("color", "black");
 });

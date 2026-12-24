@@ -41,6 +41,8 @@
   `setLabel(contactId, labelId, add)`; `createLabel` resolves with the new label's ID. `migrate()` returns `{ moved, failed }`.
 - Several at once: `deleteMany(ids)` deletes one after another and resolves with a token for each
   that went, so `undoMany(tokens)` brings back exactly those; it rejects only when none went.
+  `undoImport(ids)` takes an import back: it first finishes any batch that was cut short (the
+  `pending` of `createMany`), skips contacts already gone, and says how many `moved` and what is `left`.
   `setLabels(ids, labelId, add)` changes a label's members in one write and resolves with the
   contacts it changed: the same call with those and `!add` undoes it.
 - `useStarred()` supplies the `stars` set, `toggle(id)` and `merge(kept, others)`. Stars are the

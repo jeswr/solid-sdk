@@ -587,6 +587,8 @@ export interface ImportTarget {
     },
   ): Promise<{
     created: string[];
+    /** Failed ones that may still be added, because the server had begun. */
+    pending?: string[];
     failed: { index: number; reason: string }[];
     /** Contacts that were saved, but without their picture. */
     withoutPhoto?: number[];
@@ -595,6 +597,8 @@ export interface ImportTarget {
 }
 export interface ImportResult {
   imported: string[];
+  /** Contacts that failed for now but may still be added: Undo takes these back too. */
+  pending?: string[];
   failed: { name: string; reason: string }[];
   /** The names of labels that could not be added. */
   labelFailed: string[];
@@ -632,7 +636,7 @@ export async function importContacts(
       photo ? [[index, () => pictureBytes(photo)] as const] : [],
     ),
   );
-  const { created, failed, withoutPhoto } = await target.createMany(
+  const { created, failed, pending, withoutPhoto } = await target.createMany(
     selected.map((row) => row.data),
     { onProgress, ...(photos.size ? { photos } : {}) },
   );
@@ -647,6 +651,7 @@ export async function importContacts(
       reason,
     })),
     labelFailed: [],
+    ...(pending ? { pending } : {}),
     ...(withoutPhoto?.length
       ? { withoutPhoto: withoutPhoto.map((index) => (selected[index] as ImportRow).data.name) }
       : {}),
