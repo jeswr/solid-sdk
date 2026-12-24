@@ -406,6 +406,104 @@ it("turns to the earlier and later entry while reading", async () => {
   expect(title()).toBe("A good day");
 });
 
+it("saves an entry of only a photo", async () => {
+  await render();
+  await click("New entry");
+  await click("Save entry");
+  expect(document.querySelector(".jn-error")?.textContent).toContain("a photo or a mood");
+  const photo = new File(["photo"], "only.png", { type: "image/png" });
+  const film = new File(["film"], "waves.mov", { type: "video/quicktime" });
+  const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+  await act(async () => {
+    Object.defineProperty(input, "files", { value: [film, photo] });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  // One that can't be kept is named, and doesn't hold up the others.
+  expect(document.querySelector(".jn-error")?.textContent).toContain("Not added: waves.mov.");
+  await click("Save entry");
+  expect(state.controller.save).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ text: "" }),
+    undefined,
+    [photo],
+    expect.any(Function),
+    expect.anything(),
+  );
+  expect(document.querySelector(".jn-editor")).toBeNull();
+});
+
+it("goes on in the writing box after suggesting something to write about", async () => {
+  await render();
+  await click("New entry");
+  await click("Suggest something to write about");
+  expect(document.querySelector('.jn-prompt [role="status"]')?.textContent).toBeTruthy();
+  expect(document.activeElement).toBe(words());
+});
+
+it("shows one photo at a time over the whole screen, and goes back to the one last seen", async () => {
+  const images = ["a", "b", "c"].map((name) => `https://pod.example/journal/${name}.jpg`);
+  const photo = vi.fn(async (_url: string) => new Blob(["x"], { type: "image/jpeg" }));
+  Object.assign(state, { photo });
+  state.entries = [
+    { ...entry, images },
+    { ...entry, url: `${entry.url}2`, title: "The day before", created: new Date("2026-11-10") },
+  ];
+  await render();
+  await click("A good day");
+  await click("Open photo 1");
+  const title = () => document.querySelector(".jn-viewer-title")?.textContent;
+  const viewer = () => document.querySelector(".jn-viewer") as HTMLElement;
+  expect(title()).toBe("Photo 1 of 3");
+  expect(button("Previous photo").getAttribute("aria-disabled")).toBe("true");
+  // The next one is read before it is asked for.
+  expect(photo).toHaveBeenCalledWith(images[1]);
+  const key = (name: string) =>
+    act(async () => {
+      viewer().dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
+    });
+  await key("ArrowRight");
+  expect(title()).toBe("Photo 2 of 3");
+  await key("ArrowLeft");
+  await key("ArrowLeft");
+  // The entry behind it has not been turned as well.
+  expect(title()).toBe("Photo 1 of 3");
+  expect(document.querySelector(".jn-reader-title")?.textContent).toBe("A good day");
+  const swipe = (from: [number, number], to: [number, number], fingers = 1) =>
+    act(async () => {
+      const touch = ([clientX, clientY]: [number, number]) => ({ clientX, clientY });
+      for (const [type, touches, changedTouches] of [
+        ["touchstart", Array.from({ length: fingers }, () => touch(from)), [touch(from)]],
+        ["touchend", [], [touch(to)]],
+      ] as const)
+        viewer().dispatchEvent(
+          Object.assign(new Event(type, { bubbles: true }), { touches, changedTouches }),
+        );
+    });
+  await swipe([300, 400], [100, 420]);
+  expect(title()).toBe("Photo 2 of 3");
+  await swipe([300, 400], [280, 400]);
+  await swipe([300, 100], [230, 400]);
+  await swipe([300, 400], [100, 400], 2);
+  expect(title()).toBe("Photo 2 of 3");
+  await swipe([100, 400], [300, 400]);
+  expect(title()).toBe("Photo 1 of 3");
+  await click("Next photo");
+  expect(location.search).toContain("photo=2");
+  history.replaceState(null, "", "/journal");
+  await act(async () => dispatchEvent(new PopStateEvent("popstate")));
+  expect(viewer()).toBeNull();
+});
+
+it("says so when a day in a row was written, where a phone shows it too", async () => {
+  const day = (ago: number): JournalEntry => ({
+    ...entry,
+    url: `${entry.url}${ago}`,
+    created: new Date(Date.now() - ago * 86_400_000),
+  });
+  state.entries = [day(0), day(1), day(2)];
+  await render();
+  expect(document.querySelector(".jn-header")?.textContent).toContain("3 days in a row");
+});
+
 it("offers to write about an empty day chosen in the calendar", async () => {
   await render();
   await click("Previous month");

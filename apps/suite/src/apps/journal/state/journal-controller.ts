@@ -37,7 +37,14 @@ export interface JournalSnapshot {
   needsPrivacy: boolean;
   privacyMessage: string | null;
   /** An import under way, or one that ended with entries left out, until it is dismissed. */
-  importing: { done: number; failed: number; total: number; running: boolean } | null;
+  importing: {
+    done: number;
+    failed: number;
+    total: number;
+    running: boolean;
+    /** Why it stopped, when that is about who can see the journal. */
+    privacyMessage?: string;
+  } | null;
 }
 
 /** An entry from another app's file. Its photos are only taken out of the file when it is saved. */
@@ -171,9 +178,10 @@ export class JournalController {
     let failed = 0;
     let stopped = false;
     let shown = Date.now();
+    let privacy = {};
     const show = (running: boolean) => {
       shown = Date.now();
-      this.publish({ importing: { done, failed, total, running } });
+      this.publish({ importing: { done, failed, total, running, ...privacy } });
     };
     show(true);
     const queue = items.values();
@@ -190,6 +198,7 @@ export class JournalController {
         } catch (error) {
           failed++;
           stopped ||= stopsImport(error);
+          if (error instanceof JournalPrivacyError) privacy = { privacyMessage: error.message };
         }
         if (Date.now() - shown >= SHOW_EVERY_MS) show(true);
       }

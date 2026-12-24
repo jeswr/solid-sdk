@@ -232,15 +232,24 @@ export function Editor({
     if (field) applyEdit(applyStyle(field.value, field.selectionStart, field.selectionEnd, chosen));
   };
   const addPhotos = (chosen: File[]) => {
-    try {
-      for (const file of chosen) validatePhoto(file);
-    } catch {
-      setError("Choose JPG, PNG, WebP or GIF photos up to 10 MB each.");
-      return;
-    }
-    setError("");
+    // One that can't be kept doesn't hold up the others.
+    const refused: File[] = [];
+    const added = chosen.filter((file) => {
+      try {
+        validatePhoto(file);
+        return true;
+      } catch {
+        refused.push(file);
+        return false;
+      }
+    });
+    setError(
+      refused.length
+        ? `Not added: ${refused.map((file) => file.name).join(", ")}. Choose JPG, PNG, WebP or GIF photos up to 10 MB each.`
+        : "",
+    );
     setPhotos((current) => [
-      ...new Map([...current, ...chosen].map((file) => [photoKey(file), file])).values(),
+      ...new Map([...current, ...added].map((file) => [photoKey(file), file])).values(),
     ]);
   };
   const save = () => {
@@ -249,12 +258,15 @@ export function Editor({
     const { fields, photos } = latest.current;
     try {
       const { date, mood, ...rest } = fields;
-      const data = validateEntry({
-        ...rest,
-        created: date === opening.date && entry ? entry.created : new Date(date),
-        modified: new Date(),
-        ...(mood ? { mood } : {}),
-      });
+      const data = validateEntry(
+        {
+          ...rest,
+          created: date === opening.date && entry ? entry.created : new Date(date),
+          modified: new Date(),
+          ...(mood ? { mood } : {}),
+        },
+        photos.length,
+      );
       // The draft stays in this browser until the pod has the entry.
       const draft = draftId.current;
       const version = written.current;
@@ -268,7 +280,7 @@ export function Editor({
       });
       close();
     } catch {
-      setError("Write some words and choose a valid date before saving.");
+      setError("Add some words, a photo or a mood, and choose a valid date, before saving.");
     }
   };
   const when = new Date(fields.date);
@@ -451,7 +463,16 @@ export function Editor({
             {!fields.text && !preview ? (
               <div className="jn-prompt">
                 {prompt === undefined ? (
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setPrompt(0)}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setPrompt(0);
+                      // This button goes away: carry on where the answer is written.
+                      words.current?.focus();
+                    }}
+                  >
                     <Lightbulb size={16} aria-hidden="true" />
                     Suggest something to write about
                   </Button>

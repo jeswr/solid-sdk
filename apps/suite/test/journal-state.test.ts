@@ -734,6 +734,10 @@ describe("importing entries", () => {
     await controller.importEntries(items(40));
     expect(vi.mocked(store.save).mock.calls.length).toBeLessThanOrEqual(5);
     expect(controller.getSnapshot().importing).toMatchObject({ done: 0, failed: 40 });
+    // A photo left in the pod where others may see it must be named.
+    expect(controller.getSnapshot().importing?.privacyMessage).toBe(
+      error instanceof JournalPrivacyError ? "shared" : undefined,
+    );
   });
   it("stops when Journal closes, and leaves reading again to a save under way", async () => {
     const { store, controller } = importing();

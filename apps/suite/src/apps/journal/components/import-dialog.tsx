@@ -83,7 +83,8 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
             </p>
             {file.skipped > 0 && (
               <p className="jn-muted">
-                {counted(file.skipped, "entry has", "entries have")} no words and can't be imported.
+                {counted(file.skipped, "entry has", "entries have")} nothing that can be imported:
+                no words, and no photo that Journal can keep.
               </p>
             )}
             {missing > 0 && (

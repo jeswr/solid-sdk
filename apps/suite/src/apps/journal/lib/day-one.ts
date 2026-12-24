@@ -47,7 +47,7 @@ export interface DayOneEntry {
 }
 export interface DayOneFile {
   entries: DayOneEntry[];
-  /** Entries without words, which a journal entry needs. */
+  /** Entries without a valid date, or with neither words, a title nor a photo we can keep. */
   skipped: number;
 }
 export class DayOneError extends Error {}
@@ -112,7 +112,7 @@ export async function readDayOne(file: Blob): Promise<DayOneFile> {
       const item = entry.safeParse(raw).data;
       const created = new Date(item?.creationDate ?? "");
       const text = plain(item?.text ?? "");
-      if (!item || Number.isNaN(created.getTime()) || !text) {
+      if (!item || Number.isNaN(created.getTime())) {
         result.skipped++;
         continue;
       }
@@ -132,6 +132,10 @@ export async function readDayOne(file: Blob): Promise<DayOneFile> {
           names.get(`${identifier}.${type}`.toLowerCase());
         return mime && at && at.size <= 10 * 1024 * 1024 ? [{ path: at.path, mime }] : [];
       });
+      if (!text && !pictures.length && !title?.trim()) {
+        result.skipped++;
+        continue;
+      }
       result.entries.push({
         data: {
           ...(title ? { title, text } : titled(text)),
