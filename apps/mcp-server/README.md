@@ -170,6 +170,9 @@ refusing redirects with a three-second deadline and a 64 KiB cap. Missing, malfo
 resource/client-mismatched records retire the verified grant and return generic 401, including
 when revocation cleanup fails. Pod/network/timeout/401/403/redirect/5xx failures return 503 with
 Retry-After: 5 without retiring the grant. Restoring a record cannot revive a retired session.
+A server that allows changes also needs an approval of its present list of changes (or a later
+one). Without it the connection's record is marked disconnected where possible, the grant is retired
+and the answer is 401; if the vault can't say, the answer is 503 and nothing ends.
 No migration exists for older grants without records. Last-used updates use a strong If-Match
 validator, a separate two-second deadline and a UTC day; conflicts/failures are best effort.
 The consent completion hook runs only after the browser's explicit approval, never at callback.

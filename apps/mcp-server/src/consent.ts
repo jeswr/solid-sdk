@@ -16,7 +16,7 @@ const facts = (readOnly: boolean) =>
  */
 export const CHANGES_VERSION = 2;
 const CHANGES = [
-  "Add, change and remove calendar events, tasks, contacts, notes and saved links",
+  "Add, change and remove calendar events, tasks, contacts, notes and saved links. Notes and contacts it removes go to the Trash, but removed events, tasks and links can't be brought back",
   "Create files in your pod, and replace what is in an existing file",
   "Save conversations, and remember or forget facts about you",
   "Put text where other people can see it, if you share the place it saves to",
