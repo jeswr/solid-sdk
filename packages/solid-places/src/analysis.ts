@@ -143,7 +143,19 @@ export function mapLinks(latitude: number, longitude: number) {
     Math.abs(longitude) > 180
   )
     throw new TypeError("Invalid map coordinates");
+  const params = new URLSearchParams({
+    bbox: [
+      Math.max(-180, longitude - 0.01),
+      Math.max(-90, latitude - 0.01),
+      Math.min(180, longitude + 0.01),
+      Math.min(90, latitude + 0.01),
+    ].join(","),
+    layer: "mapnik",
+    marker: `${latitude},${longitude}`,
+  });
   return {
     open: `https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=16/${latitude}/${longitude}`,
+    /** For Photos; Places draws its own map. Ask before loading it: it sends the coordinates. */
+    embed: `https://www.openstreetmap.org/export/embed.html?${params}`,
   };
 }
