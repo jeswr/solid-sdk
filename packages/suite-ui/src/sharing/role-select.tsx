@@ -8,6 +8,7 @@ import { Check, ChevronDown } from "lucide-react";
 import { Select } from "radix-ui";
 import { useId, useState } from "react";
 import { InertOutside } from "../lib/inert-outside.js";
+import { screenEdges } from "../lib/screen-edges.js";
 
 export type SharingRole = "viewer" | "commenter" | "editor" | "manager";
 export const sharingRoles = [
@@ -66,7 +67,12 @@ export function RoleSelect({
           </Select.Icon>
         </Select.Trigger>
         <Select.Portal>
-          <Select.Content className="su-role-menu" position="popper" sideOffset={4}>
+          <Select.Content
+            className="su-role-menu"
+            position="popper"
+            sideOffset={4}
+            collisionPadding={screenEdges()}
+          >
             <InertOutside />
             <Select.Viewport>
               {sharingRoles

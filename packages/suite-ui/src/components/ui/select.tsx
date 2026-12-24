@@ -7,7 +7,7 @@ import { Select as SelectPrimitive } from "radix-ui";
 import type * as React from "react";
 import { DensityProvider, useDensity } from "../../lib/density.js";
 import { InertOutside } from "../../lib/inert-outside.js";
-import { screenEdges } from "../../lib/screen-edges.js";
+import { screenEdges, underSystemBars } from "../../lib/screen-edges.js";
 import { cn } from "../../lib/utils.js";
 
 function Select({ ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
@@ -55,7 +55,8 @@ function SelectTrigger({
 function SelectContent({
   className,
   children,
-  position = "item-aligned",
+  // Lying over its trigger, a list takes no notice of the system bars.
+  position = underSystemBars() ? "popper" : "item-aligned",
   align = "center",
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {

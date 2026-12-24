@@ -159,6 +159,37 @@ test("a phone's menus leave out what only a keyboard can use", async ({ phone })
   await expect(page.getByText(/desktop/i).filter({ visible: true })).toHaveCount(0);
 });
 
+test("on iPhone a swipe from the edge closes what is open, then goes back", async ({ browser }) => {
+  const phone = await openPhone(browser, { platform: "ios" });
+  try {
+    await openDemo(phone);
+    const { page } = phone;
+    const touches = await phone.context.newCDPSession(page);
+    const swipe = async () => {
+      const touch = (type: "touchStart" | "touchMove" | "touchEnd", x?: number) =>
+        touches.send("Input.dispatchTouchEvent", {
+          type,
+          touchPoints: x === undefined ? [] : [{ x, y: 400 }],
+        });
+      await touch("touchStart", 8);
+      for (const x of [40, 90, 160]) await touch("touchMove", x);
+      await touch("touchEnd");
+    };
+    await page.locator(".suite-bottom-tabs").getByRole("link", { name: "Drive" }).click();
+    await page.waitForURL(`${APP}/drive/my/`);
+    await page.locator(".suite-bottom-tabs").getByRole("button").last().click();
+    const sheet = page.getByRole("dialog");
+    await expect(sheet).toBeVisible();
+    await swipe();
+    await expect(sheet).toBeHidden();
+    expect(page.url()).toBe(`${APP}/drive/my/`);
+    await swipe();
+    await page.waitForURL(HOME);
+  } finally {
+    await phone.close();
+  }
+});
+
 test("going back asks before it loses unsaved work", async ({ phone }) => {
   await openDemo(phone);
   const { page } = phone;

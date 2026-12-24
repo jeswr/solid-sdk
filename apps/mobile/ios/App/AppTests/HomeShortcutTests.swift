@@ -27,12 +27,6 @@ final class HomeShortcutTests: XCTestCase {
         XCTAssertNil(HomeShortcut.target(type: task, serverURL: URL(string: "file:///tmp"), localURL: local))
     }
 
-    /// Notifications, search results and an open item had no way back but the tab bar.
-    func testASwipeFromTheEdgeGoesBack() {
-        let view = SuiteWebView(frame: .zero, configuration: WKWebViewConfiguration())
-        XCTAssertTrue(view.allowsBackForwardNavigationGestures)
-    }
-
     /// The deep-link vectors Android runs, as paths: iOS must refuse everything Android refuses.
     func testRefusesEveryPathAndroidRefuses() throws {
         let file = URL(fileURLWithPath: #filePath)

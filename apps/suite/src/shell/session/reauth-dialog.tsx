@@ -77,11 +77,17 @@ export function ReauthDialog({ opened = true }: { opened?: boolean }) {
   const act = async (action: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
+    // Whoever presses a button has taken over from the page trying again by itself: loading it
+    // afresh now would end the sign-in that the button started.
+    waited.current = false;
     try {
       await action();
     } catch (cause) {
       setError(
-        locked && cause instanceof SignInError && cause.code === "cancelled"
+        active &&
+          isLockedAccount?.(active.id) &&
+          cause instanceof SignInError &&
+          cause.code === "cancelled"
           ? "It wasn't unlocked. Try again when you're ready."
           : cause instanceof Error
             ? cause.message

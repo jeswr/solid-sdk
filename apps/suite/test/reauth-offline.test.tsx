@@ -163,3 +163,25 @@ it("opens a locked account without a network when asked, and not by itself once 
   expect(reload).toHaveBeenCalledOnce();
   await view.unmount();
 });
+
+// Reading the sign-in unlocks the account before the provider has answered.
+it("does not reload the page under the sign-in that Unlock started", async () => {
+  session("expired");
+  let locked = true;
+  fixture.accounts.isLockedAccount = () => locked;
+  const view = await mount(tree());
+  await connect("online");
+  reauth.mockImplementationOnce(async () => {
+    locked = false;
+    await view.render(tree());
+    throw new SignInError("cancelled");
+  });
+  await press("Unlock");
+  expect(reload).not.toHaveBeenCalled();
+  expect(title()).toMatch(/^Your session ended/);
+  // It is unlocked by now, so this is about the sign-in.
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    new SignInError("cancelled").message,
+  );
+  await view.unmount();
+});

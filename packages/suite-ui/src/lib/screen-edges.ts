@@ -29,3 +29,9 @@ export function screenEdges(): NonNullable<typeof edges> | number {
   }
   return edges;
 }
+
+/** Whether the app draws under the system bars, as only the phone app does. */
+export function underSystemBars(): boolean {
+  const at = screenEdges();
+  return typeof at === "object" && (at.top > GAP || at.bottom > GAP);
+}

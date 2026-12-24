@@ -33,8 +33,10 @@ function Tooltip({ ...props }: React.ComponentProps<typeof TooltipPrimitive.Root
 let pointerLast = false;
 if (typeof window !== "undefined") {
   const note = (event: Event) => {
-    // A touch screen's own keyboard also sends keys, but nobody moves the focus with them.
-    pointerLast = event.type === "pointerdown" || !!window.matchMedia?.("(hover: none)").matches;
+    // A touch screen's own keyboard also sends keys, but has none that moves the focus.
+    pointerLast =
+      event.type === "pointerdown" ||
+      ((event as KeyboardEvent).key !== "Tab" && !!window.matchMedia?.("(hover: none)").matches);
   };
   window.addEventListener("pointerdown", note, true);
   window.addEventListener("keydown", note, true);
