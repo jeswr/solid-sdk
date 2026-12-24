@@ -2099,6 +2099,46 @@ describe("a recorded sign-out", () => {
     }
   });
 
+  // This tab once stored the list it still read, moments after the other tab had taken the account
+  // off it: the account was listed again, and Discard kept the unsaved work it was pressed for.
+  it("is heard here without writing the list that the tab signing out is changing", async () => {
+    const { solid } = recorded(one, three);
+    await start(solid);
+    const list = localStorage.getItem("suite.accounts.v1");
+    const write = vi.spyOn(localStorage, "setItem");
+    try {
+      await act(async () => elsewhere(one));
+      expect(accounts.accounts.map(({ id }) => id)).toEqual([three.id]);
+      expect(accounts.active?.id).toBe(three.id);
+      expect(write.mock.calls.filter(([key]) => key === "suite.accounts.v1")).toEqual([]);
+      expect(localStorage.getItem("suite.accounts.v1")).toBe(list);
+    } finally {
+      write.mockRestore();
+    }
+    // The other tab finishes; signing in here again is an ordinary sign-in.
+    localStorage.setItem(
+      "suite.accounts.v1",
+      JSON.stringify({ activeId: three.id, accounts: [three] }),
+    );
+    markSignedOut([one], false);
+    await act(async () => void (await accounts.signIn({ webId: one.webId })));
+    expect(accounts.active?.id).toBe(one.id);
+    expect(localStorage.getItem("suite.accounts.v1")).toContain(one.id);
+  });
+
+  it("is not undone by this tab storing something else before the other has finished", async () => {
+    const { solid } = recorded(one, two, three);
+    await start(solid);
+    await act(async () => elsewhere(one));
+    // What this tab reads of the stored list still names the account.
+    expect(localStorage.getItem("suite.accounts.v1")).toContain(`"${one.id}"`);
+    await act(async () => accounts.switchTo(two.id));
+    const stored = JSON.parse(localStorage.getItem("suite.accounts.v1") ?? "") as {
+      accounts: SuiteAccount[];
+    };
+    expect(stored.accounts.map(({ id }) => id).sort()).toEqual([three.id, two.id].sort());
+  });
+
   it("is kept when ending the session fails, and is finished on the next start", async () => {
     const { solid, land } = recorded(one, three);
     solid.signOut.mockRejectedValueOnce(new Error("storage unavailable"));

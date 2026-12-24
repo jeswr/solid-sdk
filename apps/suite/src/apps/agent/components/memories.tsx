@@ -16,6 +16,7 @@ import {
   type MemoryRequest,
   memoryConversation,
   missingMemoryScope,
+  type StagedMemory,
   type StoredMemory,
 } from "../lib/memory";
 import { createAgentSigner } from "../lib/sign";
@@ -129,6 +130,29 @@ function MemoryHeading({
   );
 }
 
+/** Declining ends what is kept at the same address too, so say what that is before it is pressed. */
+function MemoryReplaces({ replaces, state }: Pick<MemoryRequest, "replaces"> & { state: string }) {
+  if (state !== "pending" || !replaces) return null;
+  return (
+    <p className="agent-notice" data-tone="warn">
+      {replaces === "unknown" ? (
+        <>
+          Something is already kept in the place where this would go, and it couldn't be checked. If
+          your agent remembers it, declining this makes it forget that too.
+        </>
+      ) : (
+        <>
+          Another app may have put this here, in the place of something your agent already
+          remembers: {replaces.memory ? <q>{replaces.memory.fact}</q> : UNREADABLE_MEMORY}. If you
+          decline this, your agent forgets that too. Your agent can't save this in the same place,
+          so approving it changes nothing.
+        </>
+      )}{" "}
+      See <Link href="/agent/memory">what it remembers</Link>.
+    </p>
+  );
+}
+
 function MemoryWords({ stored }: { stored: StoredMemory }) {
   if (!stored.memory)
     return (
@@ -193,6 +217,7 @@ export function MemoryRequestCard({
     <li className="agent-card agent-request">
       <MemoryHeading stored={request} />
       <MemoryWords stored={request} />
+      <MemoryReplaces replaces={request.replaces} state={request.state} />
       <div ref={kept.place} tabIndex={-1} className="agent-focus-target">
         <MemoryDecided request={request} outlook={outlook} />
       </div>
@@ -251,6 +276,7 @@ export function MemoryRequestDetail({
     <article className="agent-card agent-request">
       <MemoryHeading stored={request} heading="h2" />
       <MemoryWords stored={request} />
+      <MemoryReplaces replaces={request.replaces} state={request.state} />
       <p className="agent-muted">
         Your approval lasts until you make your agent forget this. It covers these exact words and
         nothing else.
@@ -311,7 +337,7 @@ export function MemoryInlineCard({
   busy,
   decide,
 }: {
-  stored: StoredMemory & { approved?: boolean };
+  stored: StagedMemory & { approved?: boolean };
   state: InlineMemoryState;
   outlook: Outlook;
   busy: boolean;
@@ -344,6 +370,7 @@ export function MemoryInlineCard({
       ) : (
         <p>This app can't show it in full, so you can't approve it here.</p>
       )}
+      <MemoryReplaces replaces={stored.replaces} state={state} />
       {state === "pending" && (
         <div className="agent-proposal-actions">
           {stored.memory && (

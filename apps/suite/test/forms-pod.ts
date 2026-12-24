@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { parseRdf } from "@jeswr/fetch-rdf";
-import { readWac } from "@jeswr/pod-access";
+import { readAcp, readWac, writeAcp, writeWac } from "@jeswr/pod-access";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 
@@ -105,4 +105,31 @@ export function createWacPod() {
       subscribe: () => () => {},
     }) as PodSession;
   return { pod, as, requests, ready, session };
+}
+
+/** The same pod as a server with ACP shows it: its access documents are ACRs. */
+export function overAcp(transport: typeof fetch): typeof fetch {
+  const wacAt = (acr: string) => acr.replace(/\.acr$/, ".acl");
+  return async (input, init) => {
+    const url = String(input);
+    const resource = url.replace(/\.acr$/, "");
+    const document = resource !== url;
+    let sent = init;
+    if (document && init?.method === "PUT") {
+      const rules = await parseRdf(String(init.body), "text/turtle", { baseIRI: url });
+      const policy = readAcp(rules, resource, url, "css");
+      sent = { ...init, body: await writeWac(policy, resource, wacAt(url)) };
+    }
+    const response = await transport(document ? wacAt(url) : url, sent);
+    const headers = new Headers(response.headers);
+    headers.delete("wac-allow");
+    const link = headers.get("link");
+    if (link) headers.set("link", link.replace(/\.acl>/g, ".acr>"));
+    let body: BodyInit | null = [204, 205, 304].includes(response.status) ? null : response.body;
+    if (document && response.ok && (init?.method ?? "GET") === "GET") {
+      const rules = await parseRdf(await response.text(), "text/turtle", { baseIRI: wacAt(url) });
+      body = await writeAcp(readWac(rules, resource, wacAt(url)), resource, url, "css");
+    }
+    return new Response(body, { status: response.status, headers });
+  };
 }

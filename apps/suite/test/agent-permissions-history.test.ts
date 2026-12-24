@@ -13,7 +13,7 @@ const { PermissionsScreen } = await import("../src/apps/agent/components/permiss
 
 afterEach(() => vi.restoreAllMocks());
 /** Shows the screen over what its two reads would have given. */
-async function screen(data: object, requireKey = vi.fn()) {
+async function screen(data: object, requireKey = vi.fn(), earlier: unknown = []) {
   const session = {
     mode: "demo" as const,
     displayName: "Owner",
@@ -35,7 +35,12 @@ async function screen(data: object, requireKey = vi.fn()) {
     requireKey,
   });
   const latest = { status: "ready" as const, data, reload: vi.fn() };
-  const history = { status: "ready" as const, data: [], reload: vi.fn() };
+  const history = {
+    ...(earlier
+      ? { status: "ready" as const, data: earlier }
+      : { status: "error" as const, error: 0 }),
+    reload: vi.fn(),
+  } as hooks.Query<unknown>;
   vi.spyOn(hooks, "useAgentQuery").mockImplementation((key) =>
     key === client.paths.mandates ? history : latest,
   );
@@ -89,7 +94,28 @@ it("offers nothing to sign when the pod says the agent is somebody else", async 
   expect(view.host.textContent).not.toContain("hasn't checked in yet");
   for (const name of ["Try it out", "Book free meetings for me", "Choose for myself"])
     expect(button(name, view.host)?.disabled).toBe(true);
+  // There is nothing to stop.
+  expect(button("Stop using these permissions", view.host)).toBeUndefined();
   await view.unmount();
+});
+
+// The whole card used to be replaced, so whoever could write that file could take Stop away.
+it("can still stop the permissions when the pod says the agent is somebody else", async () => {
+  const revoke = vi.spyOn(mandates, "revokeMandate").mockResolvedValue(undefined as never);
+  const stranger = "https://pod.example/agent/descriptors/agent.ttl";
+  for (const earlier of [[{ id: "urn:mandate", status: "active", key: "one" }], undefined]) {
+    const view = await screen(
+      { accounts: [], stranger },
+      vi.fn(async (run: () => void) => run()),
+      earlier ?? null,
+    );
+    await act(() => button("Stop using these permissions", view.host)?.click());
+    await until(() => button("Stop using them") !== undefined);
+    await act(() => button("Stop using them")?.click());
+    await until(() => Boolean(view.host.textContent?.includes("no permissions now")));
+    await view.unmount();
+  }
+  expect(revoke).toHaveBeenCalledTimes(2);
 });
 
 it("keeps current permissions and the Stop control usable when history cannot load", async () => {

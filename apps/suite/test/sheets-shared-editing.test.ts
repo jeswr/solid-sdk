@@ -134,6 +134,7 @@ async function household() {
   const book = await alice.service.create({ title: "Budget", snapshot: base });
   let role: Role = "editor";
   let write: string | undefined;
+  let silent = false;
   /** What Alice's server answers Bob: her own files stay closed whatever his role. */
   const asBob = vi.fn<typeof fetch>(async (input, init = {}) => {
     const url = String(input);
@@ -143,9 +144,17 @@ async function household() {
     if (init.redirect !== "manual") throw new Error("A redirect could have been followed");
     if (role === "none" || (!reading && role === "viewer"))
       return new Response(null, { status: 403 });
+    // The question asked of a silent server: a statement to delete that is not there.
+    if (method === "PATCH") return new Response(null, { status: 409 });
     const response = await alice.pod.fetch(input, init);
     const headers = new Headers(response.headers);
-    headers.set("wac-allow", write ?? `user="${role === "viewer" ? "read" : "read write append"}"`);
+    headers.delete("wac-allow");
+    if (silent) headers.set("accept-patch", "text/n3");
+    else
+      headers.set(
+        "wac-allow",
+        write ?? `user="${role === "viewer" ? "read" : "read write append"}"`,
+      );
     return new Response(reading ? response.body : null, { status: response.status, headers });
   });
   const grantResource = vi.fn(async (_url: string) => ({ revoke: vi.fn() }));
@@ -165,6 +174,10 @@ async function household() {
     grantResource,
     setRole: (next: Role) => {
       role = next;
+    },
+    /** Alice's server stops saying what the requester may do, as one with ACP does. */
+    setSilent: () => {
+      silent = true;
     },
     setAllow: (next: string) => {
       write = next;
@@ -401,6 +414,15 @@ describe.each([
       ),
     ).toEqual([]);
     expect(at(await stored(home), 0, 1)).toBe(900);
+  });
+
+  it("asks a server that doesn't say whether the account may edit", async () => {
+    const home = await household();
+    home.setSilent();
+    await home.guest.grantShared?.(home.book.container);
+    expect(await home.guest.openShared(home.book.container)).not.toHaveProperty("readOnly");
+    home.setRole("viewer");
+    expect(await home.guest.openShared(home.book.container)).toMatchObject({ readOnly: true });
   });
 
   it("keeps an Editor's unsaved edits when they are made a Viewer, and lets them copy", async () => {

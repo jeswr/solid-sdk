@@ -95,8 +95,9 @@ explanation.
 
 With the account, a person who may write gets the full editor. Every request stays inside the
 validated workbook folder, refuses redirects and is capped at 64 MiB. A `WAC-Allow` answer that
-proves there is no Write opens the workbook view-only; without an answer the first refused save
-decides. Edits go through the same `collab/<id>/` log as the owner's and through the same
+proves there is no Write opens the workbook view-only. A server that sends no such header (Community
+Solid Server with ACP) is asked with a patch that changes nothing (`withWriteAccess`); without an
+answer to that either, the first refused save decides. Edits go through the same `collab/<id>/` log as the owner's and through the same
 guarded save, so both people's changes merge. An editor of someone else's workbook:
 
 - never captures or prunes versions. Capture must prove that the versions are not readable more

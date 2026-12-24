@@ -58,7 +58,7 @@ async function fixture() {
   const verifier = createAgentVerifier(session);
   const sign: SignMemory = async (claims) =>
     issueApproval(claims, await demoApprovalKey(), new Date());
-  const waiting = async () => loadedRecords(await readMemoryRequests(client, DEMO_WEBID));
+  const waiting = async () => loadedRecords(await readMemoryRequests(client, DEMO_WEBID, verifier));
   const kept = async () => loadedRecords(await readMemories(client, DEMO_WEBID, verifier));
   const states = async () => {
     const approvals = await readApprovals(client, verifier);
@@ -168,14 +168,14 @@ describe("what waits for an answer", () => {
       });
     await put("notes.txt", "text/plain");
     await put("wrong.trig", "text/plain");
-    const rows = await readMemoryRequests(f.client, DEMO_WEBID);
+    const rows = await readMemoryRequests(f.client, DEMO_WEBID, f.verifier);
     expect(rows).toHaveLength(2);
     expect(rows.filter((row) => "error" in row).map((row) => row.url)).toEqual([
       `${container}wrong.trig`,
     ]);
     // Settled between the listing and the read.
     vi.spyOn(f.client, "stored").mockRejectedValue(new AgentReadError(410));
-    expect(await readMemoryRequests(f.client, DEMO_WEBID)).toHaveLength(0);
+    expect(await readMemoryRequests(f.client, DEMO_WEBID, f.verifier)).toHaveLength(0);
     // A pod whose agent never asked has no folder at all.
     const empty = createDemoPod({ root: DEMO_ROOT });
     const client = createAgentClient({
@@ -183,7 +183,67 @@ describe("what waits for an answer", () => {
       storage: DEMO_ROOT,
       workspace: `${DEMO_ROOT}agent/`,
     });
-    expect(await readMemoryRequests(client, DEMO_WEBID)).toHaveLength(0);
+    expect(await readMemoryRequests(client, DEMO_WEBID, f.verifier)).toHaveLength(0);
+  });
+  it("says which memory declining would end too, when another app put the request in its place", async () => {
+    const f = await fixture();
+    const kept = await only(f.kept());
+    const { trig } = await f.prepare("I like tea");
+    await f.client.create(kept.terms.pending, trig, TRIG);
+    const planted = async () => (await f.waiting()).find(({ id }) => id === kept.terms.pending);
+    expect((await planted())?.replaces).toMatchObject({
+      memory: { fact: "I travel by train where I can" },
+    });
+    expect((await f.waiting()).filter(({ replaces }) => replaces)).toHaveLength(1);
+    // Another app breaks the check with a file that isn't a decision. That is never silence.
+    const junk = `${f.client.paths.approvals}zz.trig`;
+    await f.pod.fetch(junk, {
+      method: "PUT",
+      headers: { "content-type": "text/plain" },
+      body: "x",
+    });
+    expect((await planted())?.replaces).toBe("unknown");
+    await f.pod.fetch(junk, { method: "DELETE" });
+    const read = f.client.list;
+    const list = vi.spyOn(f.client, "list").mockImplementation(async (url) => {
+      if (url === f.client.paths.memory) throw new AgentReadError(503);
+      return read(url);
+    });
+    expect((await planted())?.replaces).toBe("unknown");
+    list.mockRestore();
+    // So does a refusal that some other key signed.
+    const answer = vi
+      .spyOn(f.verifier, "verifyApproval")
+      .mockImplementation(async () => ({ invalid: "key" }));
+    const forged = `${f.client.paths.approvals}forged.trig`;
+    await f.client.create(
+      forged,
+      await f.sign({
+        id: forged,
+        approves: kept.terms.pending,
+        termsDigest: kept.termsDigest,
+        decision: "deny",
+        expires: new Date(Date.now() + 60_000).toISOString(),
+      }),
+      TRIG,
+    );
+    expect((await planted())?.replaces).toBe("unknown");
+    answer.mockRestore();
+    await f.pod.fetch(forged, { method: "DELETE" });
+    // So does putting the memory aside, while its signature is still there.
+    await f.pod.fetch(kept.id, { method: "DELETE" });
+    expect((await planted())?.replaces).toBe("unknown");
+    await f.client.create(kept.id, kept.terms.trig, TRIG);
+    // And so does hiding the signature for a while.
+    const evidence = approvalEvidenceUrl(kept.id);
+    await f.client.remove(evidence, await etagOf(f, evidence, "application/json"));
+    expect((await planted())?.replaces).toBe("unknown");
+    // What the owner already made the agent forget is not lost again.
+    await forgetMemory(f.client, await only(f.kept()), f.verifier, f.sign);
+    await f.client.create(kept.id, kept.terms.trig, TRIG);
+    await f.client.create(kept.terms.pending, trig, TRIG);
+    expect(await planted()).toBeDefined();
+    expect((await planted())?.replaces).toBeUndefined();
   });
   it("counts only current, verified decisions about exactly these words", async () => {
     const f = await fixture();

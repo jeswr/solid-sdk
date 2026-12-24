@@ -44,10 +44,10 @@ const KIND_WORDS: readonly (readonly [RegExp, KindWord])[] = [
   [/\btrips?\b|\bholidays?\b|\bvacations?\b/u, kind(["trip"], "trip")],
   [/\bpurchases?\b|\btransactions?\b|\bpayments?\b/u, kind(["transaction"], "payment")],
   [/\bplaces?\b/u, kind(["place"], "place")],
-  [
-    /\bphotos?\b|\balbums?\b|\bpictures?\b/u,
-    kind(["media"], "photo or album", "photos and albums"),
-  ],
+  [/\b(?:photo )?albums?\b/u, kind(["media"], "album", "albums", "album")],
+  [/\bphotos?\b|\bpictures?\b/u, kind(["media"], "photo", "photos", "photo")],
+  [/\bvideos?\b/u, kind(["media"], "video", "videos", "video")],
+  [/\bsongs?\b/u, kind(["media"], "song", "songs", "song")],
 ];
 
 export interface Reading {
@@ -80,6 +80,9 @@ export interface Reading {
 
 const PAST =
   /\b(?:did|was|were|had|went|ago|yesterday|spent|bought|paid|said|wrote|finished|completed|flew|happened|stayed|visited|last time)\b|\bhow (?:long|many \w+)\b.*\bsince\b|\b(?:when|where) (?:have|has) (?:i|we)\b|\b(?:have|has) (?:i|we) (?:ever |already |just |not )*(?:been|gone|seen|met|stayed|visited|flown|taken|travelled|eaten)\b/u;
+const SPENDING =
+  /\b(?:spend|spending|spent|payments?|purchases?|expenses|outgoings|income|earn|earned|received|mood|feeling|salary|wages|average)\b|\bhow much do i\b.*\b(?:each|every|a|per) (?:week|month)\b|\bhow much (?:\w+ )?have i (?:saved|put|moved|transferred)\b/u;
+const COMING = /\b(?:next|will|going to|plan(?:ned|ning)?|coming|due|can|should|budget)\b/u;
 /** "My last flight" is one that is over, but "the last train leaves at ten" is not. */
 const LAST = /\b(?:last|previous|most recent)\b/u;
 const PRESENT = /\b(?:is|are|does|do|will|next)\b/u;
@@ -131,7 +134,9 @@ export function read(question: string, corpus: Corpus): Reading {
   const all = corpus.mentions(question);
   const masked = withoutNames(full, all);
   const spokenPast = PAST.test(full) && !/\bhad better\b/u.test(full);
-  const { period, rest: left, taken, impossible } = readPeriod(masked, corpus.calendar, spokenPast);
+  // "My spending in October" is about the one that is over, though no verb says so.
+  const looksBack = spokenPast || (SPENDING.test(full) && !COMING.test(full));
+  const { period, rest: left, taken, impossible } = readPeriod(masked, corpus.calendar, looksBack);
   // "In April" is the month, whoever else has that name.
   const mentions = all.filter(
     ({ stems }) =>

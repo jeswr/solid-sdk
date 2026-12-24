@@ -16,7 +16,7 @@ vi.mock("@jeswr/storage-client", async (original) => ({
 }));
 
 /** A server holding Alice's one presentation, answering with the given access. */
-async function alice(allow?: string) {
+async function alice(allow?: string, patched?: number) {
   const url = `${theirs}plan.ttl`;
   let body = await serializeDeck(url, newDeck("Plan", new Date(0)));
   let version = 1;
@@ -27,6 +27,7 @@ async function alice(allow?: string) {
       etag: `"${version}"`,
       link: '<http://www.w3.org/ns/ldp#Resource>; rel="type"',
       ...(allow ? { "wac-allow": allow } : {}),
+      ...(patched ? { "accept-patch": "text/n3" } : {}),
     };
     if (request.url !== url) return new Response(null, { status: 404 });
     if (request.method === "PUT") {
@@ -36,6 +37,7 @@ async function alice(allow?: string) {
       version++;
       return new Response(null, { status: 205, headers: { etag: `"${version}"` } });
     }
+    if (request.method === "PATCH") return new Response(null, { status: patched });
     if (request.method === "DELETE") return new Response(null, { status: 205 });
     return new Response(request.method === "HEAD" ? null : body, { headers });
   }) as unknown as typeof globalThis.fetch;
@@ -67,6 +69,12 @@ it("says when a presentation can only be read, and nothing when the server doesn
   expect((await viewer.repo.read(viewer.url)).canWrite).toBe(false);
   const silent = await alice();
   expect(await silent.repo.read(silent.url)).not.toHaveProperty("canWrite");
+});
+it("asks a server that doesn't say whether the reader may change it", async () => {
+  const viewer = await alice(undefined, 403);
+  expect((await viewer.repo.read(viewer.url)).canWrite).toBe(false);
+  const editor = await alice(undefined, 409);
+  expect((await editor.repo.read(editor.url)).canWrite).toBe(true);
 });
 it("says nothing of a file anyone may read, whose answer isn't about the reader's account", async () => {
   const anyone = await alice('user="read", public="read"');

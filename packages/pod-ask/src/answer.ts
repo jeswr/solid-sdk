@@ -4,12 +4,15 @@
  * network, no clock but the one it is given. Whatever a sentence states comes from its sources.
  */
 
-import { type Answerer, about, occurrence, type Question } from "./answers/common.js";
-import { compared, comparison } from "./answers/compare.js";
-import { attribute, missingAttribute, owned, reachable, who } from "./answers/facts.js";
+import { type Answerer, about, having, occurrence, type Question } from "./answers/common.js";
+import { compared, comparison, difference, versus, without } from "./answers/compare.js";
+import { busiest, lastTime } from "./answers/days.js";
+import { mood } from "./answers/diary.js";
+import { attribute, covered, missingAttribute, owned, reachable, who } from "./answers/facts.js";
 import { done, list, tasks, topic } from "./answers/lists.js";
-import { messages } from "./answers/messages.js";
+import { messages, unanswered } from "./answers/messages.js";
 import { balances, payer, spending } from "./answers/money.js";
+import { averages, billDay, moved, owing, regulars, topDay, topPayees } from "./answers/rates.js";
 import { contents, excerpt, guide } from "./answers/text.js";
 import {
   agenda,
@@ -41,14 +44,24 @@ const MAX_QUESTION = 2000;
 const ANSWERERS: readonly Answerer[] = [
   arrival,
   balances,
+  covered,
   attribute,
   missingAttribute,
   reachable,
   payer,
+  owing,
+  moved,
+  topDay,
+  topPayees,
+  averages,
+  regulars,
   spending,
   howLong,
   howOften,
+  busiest,
+  mood,
   who,
+  unanswered,
   messages,
   next,
   done,
@@ -59,6 +72,8 @@ const ANSWERERS: readonly Answerer[] = [
   venue,
   company,
   when,
+  lastTime,
+  billDay,
   where,
   missingAttribute,
   contents,
@@ -108,7 +123,34 @@ function solve(question: string, corpus: Corpus): PodAnswer {
     .trim();
   const limit = comparison(asked);
   const against = limit && compared(limit, solveOne(limit.question, corpus));
-  return against ?? both(asked, corpus) ?? solveOne(asked, corpus);
+  if (against) return against;
+  const two = versus(asked);
+  const between = two && difference(two, ...two.questions.map((one) => solveOne(one, corpus)));
+  if (between) return between;
+  const answer = both(asked, corpus) ?? solveOne(asked, corpus);
+  return answer.unchecked || answer.kind === "not-found"
+    ? (except(asked, corpus) ?? answer)
+    : answer;
+}
+
+/** "Which tasks are due this week except the ones for the launch?" */
+function except(asked: string, corpus: Corpus): PodAnswer | undefined {
+  const parts = without(asked);
+  if (!parts) return undefined;
+  const terms = read(parts.rest, corpus).subject;
+  if (!terms.length) return undefined;
+  const unwanted = new Set(having(corpus, terms).map(({ entry }) => entry.item));
+  if (!unwanted.size) return undefined;
+  const others = corpus.entries.flatMap(({ item }) => (unwanted.has(item) ? [] : [item]));
+  if (!others.length) return undefined;
+  const answer = solveOne(parts.question, new Corpus(others, corpus.calendar, corpus.owner));
+  if (answer.unchecked || !answer.understood) return undefined;
+  const left = quote(parts.rest, 60);
+  return {
+    ...answer,
+    text: `${answer.text} That leaves out anything that mentions ${left}.`,
+    understood: `${answer.understood}, leaving out ${left}`,
+  };
 }
 
 /** "Did Maya email me or did I email Maya?" is two questions, when each has an answer. */
@@ -273,7 +315,7 @@ function notFound(reading: Reading, corpus: Corpus): PodAnswer {
       ? isThing(reading, missing.term, first)
         ? `Nothing in your pod mentions ${quote(first, 60)}.`
         : `I didn't understand ${quote(first, 60)}, so I can't answer that.`
-      : "Nothing in your pod answers that.",
+      : "I couldn't find an answer to that in your pod.",
     sources: [],
     ...(understood ? { understood } : {}),
   };

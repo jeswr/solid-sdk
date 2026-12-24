@@ -63,6 +63,9 @@ const DAY_WORDS = `${WEEKDAYS.join("|")}|mon|tues?|weds?|thurs?|thu|fri|sat|sun`
 const MONTH_WORDS = `${MONTHS.join("|")}|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec`;
 const monthIndex = (word: string) => MONTHS.findIndex((name) => name.startsWith(word.slice(0, 3)));
 const dayIndex = (word: string) => WEEKDAYS.findIndex((name) => name.startsWith(word.slice(0, 3)));
+/** Where summer is in December. */
+const SOUTH =
+  /^(?:Australia|Antarctica)\/|Auckland|Johannesburg|Sao_Paulo|Buenos_Aires|Argentina|Santiago|Punta_Arenas|Coyhaique|Montevideo|Asuncion|La_Paz|Lima|Harare|Maputo|Lusaka|Blantyre|Windhoek|Gaborone|Maseru|Mbabane|Antananarivo|Mauritius|Reunion|Chatham|Noumea|Fiji|Tongatapu|Rarotonga|Tahiti|Pacific\/Easter|Stanley|South_Georgia|Bahia|Campo_Grande|Cuiaba|Porto_Velho|Rio_Branco|Araguaina|Recife|Maceio/u;
 const PART: Record<string, [from: string, to: string]> = {
   morning: ["00:00", "11:59"],
   afternoon: ["12:00", "17:59"],
@@ -76,7 +79,11 @@ interface Found extends Period {
 }
 type Rule = readonly [
   RegExp,
-  (match: RegExpExecArray) => Omit<Period, "label"> & { label?: string },
+  (
+    match: RegExpExecArray,
+    before: string,
+    after: string,
+  ) => Omit<Period, "label"> & { label?: string },
 ];
 
 /** Named days and spans, longest wording first. `past` decides an unqualified weekday or month. */
@@ -323,6 +330,63 @@ function rules(calendar: Calendar, past: boolean): Rule[] {
     [/\b(?:on )?(this |next |last )?new year'?s eve\b/gu, ([, which]) => feast("31", 11, which)],
     [/\b(?:on )?(this |next |last )?new year'?s day\b/gu, ([, which]) => feast("1", 0, which)],
     [
+      /\b(?:in |over |during )?(?:the days )?between christmas and (?:the )?new year(?:'?s(?: day| eve)?)?\b/gu,
+      () => {
+        const from = feast("26", 11).from as string;
+        return { from, to: `${from.slice(0, 5)}12-31` };
+      },
+    ],
+    ...(SOUTH.test(calendar.zone)
+      ? []
+      : [
+          [
+            /\b(?:(in|over|during) )?(?:the )?(?:(this|next|last) )?(summer|autumn|winter)\b(?: (?:of )?(20\d{2}|(last|this|next) year)\b)?/gu,
+            (
+              [, prefix, which, season, year, yearly]: RegExpExecArray,
+              before: string,
+              after: string,
+            ) => {
+              // "My winter reading note" and "the summer house" are names of things.
+              if (
+                !(
+                  prefix ||
+                  which ||
+                  year ||
+                  /\b(?:since|until|till|before|after|by|from|and|or|than|to|with) (?:the )?$/u.test(
+                    before,
+                  )
+                ) ||
+                !/^(?:\W*$|[,;]| (?:on|at|for|from|to|with|and|or|than|compared|versus|did|do|have|was|were|is|are|i|we|by)\b)/u.test(
+                  after,
+                )
+              )
+                return {};
+              const first = { summer: "06", autumn: "09", winter: "12" }[season as "summer"];
+              const begin = (offset: number) => `${Number(today.slice(0, 4)) + offset}-${first}-01`;
+              const last = (from: string) => endOfMonth(startOfMonth(from, 2));
+              const years = [-2, -1, 0, 1, 2].map(begin);
+              const now = years.find((from) => from <= today && last(from) >= today);
+              const said = yearly
+                ? begin(yearly === "last" ? -1 : yearly === "next" ? 1 : 0)
+                : year && `${year}-${first}-01`;
+              const from =
+                said ||
+                (which !== "last" && which !== "next" && now
+                  ? now
+                  : past || which === "last"
+                    ? years.findLast((from) => last(from) < today)
+                    : years.find((from) => from > today));
+              // "Until summer" ends where summer begins.
+              if (from && /\b(?:until|till|by|up to) (?:the )?$/u.test(before))
+                return { from, to: from };
+              return from
+                ? { from, to: last(from), label: `from ${daySpan(from, last(from), today)}` }
+                : {};
+            },
+          ] as Rule,
+        ]),
+    [/\b(?:at|over|for) (?:the )?new year\b(?!'?s)/gu, () => feast("1", 0)],
+    [
       new RegExp(
         `\\b(?:on )?(this |next |last )?(${WEEKDAYS.join("|")})s?(?: (morning|afternoon|evening|night))?\\b`,
         "gu",
@@ -355,7 +419,11 @@ function find(text: string, calendar: Calendar, past: boolean): Found | undefine
   let best: Found | undefined;
   for (const [pattern, read] of rules(calendar, past)) {
     for (const match of text.matchAll(pattern)) {
-      const span = read(match);
+      const span = read(
+        match,
+        text.slice(0, match.index),
+        text.slice(match.index + match[0].length),
+      );
       if (!span.from || !span.to) continue;
       const start = match.index;
       const end = start + match[0].length;
@@ -514,9 +582,31 @@ export function readPeriod(text: string, calendar: Calendar, past: boolean): Per
   const found = readDays(text, calendar, past);
   // A second date is not a part of the subject, and no answer takes it into account.
   const another = found.period && find(found.rest, calendar, past);
+  if (found.period && another) found.period = narrowed(found, another, text, calendar.today);
   if (another)
     found.rest = `${found.rest.slice(0, another.start)} ${found.rest.slice(another.end)}`.trim();
   return atTime(text, calendar.today, found);
+}
+/** "After Christmas this week" is the part of the week that comes after it. */
+function narrowed(found: PeriodReading, other: Found, text: string, today: string): Period {
+  const period = found.period as Period;
+  const said = found.rest
+    .slice(other.start, other.end)
+    .trim()
+    .replace(/^(?:on|in|at|over|during|for) /u, "");
+  const at = text.lastIndexOf(said);
+  const from = [period.from ?? "", other.from ?? ""].sort().at(-1) as string;
+  const to = [period.to ?? "9999", other.to ?? "9999"].sort()[0] as string;
+  if (
+    at < 0 ||
+    from > to ||
+    period.fromTime ||
+    other.fromTime ||
+    /\b(?:than|and|or|to|compared|versus|vs|not|except)\b/u.test(text)
+  )
+    return period;
+  found.taken = [...found.taken, [at, at + said.length]];
+  return { from, to, label: from === to ? `on ${longDay(from, today)}` : daySpan(from, to, today) };
 }
 function readDays(text: string, calendar: Calendar, past: boolean): PeriodReading {
   const first = find(text, calendar, past);

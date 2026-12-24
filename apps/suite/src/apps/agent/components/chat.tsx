@@ -153,7 +153,11 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
     client.paths.accounts,
   );
   const staged = useSteady(
-    useAgentQuery(client.paths.memoryPending, (c) => readMemoryRequests(c, session.webId), 300),
+    useAgentQuery(
+      client.paths.memoryPending,
+      (c) => readMemoryRequests(c, session.webId, createAgentVerifier(session)),
+      300,
+    ),
     client.paths.memoryPending,
   );
 

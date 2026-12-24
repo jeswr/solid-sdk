@@ -66,9 +66,12 @@ export function briefly(entry: Entry, span: Span, singleDay: boolean, today: str
   const title = quote(titleOf(entry.item), 80);
   if (lastDay !== start.day) return `${title} (${daySpan(start.day, lastDay, today)})`;
   if (!start.time) return title;
+  // Tickets show the time where it leaves from.
+  const elsewhere = start.elsewhere && entry.item.kind === "booking";
+  const zone = elsewhere ? " (your time)" : "";
   return singleDay
-    ? `${title} at ${start.time}`
-    : `${title} (${longDay(start.day, today)}, ${start.time})`;
+    ? `${title} at ${start.time}${zone}`
+    : `${title} (${longDay(start.day, today)}, ${start.time}${elsewhere ? ", your time" : ""})`;
 }
 
 export function titleOf(item: PodItem): string {

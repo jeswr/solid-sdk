@@ -29,8 +29,11 @@ its own names, say) has no answers folder and cannot be opened.
 
 ## Opening and closing (`lib/data/access.ts`)
 
-Only Web Access Control can let people add without reading, so other storages are refused with an
-explanation. Opening a form:
+Letting people add without reading takes a permission of its own (Append). Web Access Control has
+one, and a pod with ACP is read and written as if it had Web Access Control (`lib/wac-view.ts`);
+rules that can't be shown that way, pods that a folder above opens to everyone, and other storages
+are refused with an explanation. What a server's folders above an ACP pod give to everyone who is
+signed in can't be seen from the pod, so that is not noticed. Opening a form:
 
 1. makes the answers folder, then seals it and the form so that only the owner has access;
 2. gives the audience Append on the folder itself (never on what is inside it), then Read on the form;

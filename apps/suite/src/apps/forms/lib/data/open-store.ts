@@ -5,6 +5,7 @@ import { containerExists } from "@/lib/existing-container";
 import { ownerOnlyContainers } from "@/lib/private-container";
 import { sessionCapabilitiesCache } from "@/lib/session/capabilities-cache";
 import type { PodSession } from "@/lib/session/pod-session";
+import { wacView } from "@/lib/wac-view";
 import { createFormAccess, type FormAccessControl } from "./access";
 import { createFormsStore, type FormsStore } from "./store";
 
@@ -61,13 +62,15 @@ export function openForms(session: PodSession): Promise<FormsLibrary> {
 async function openLibrary(session: PodSession): Promise<FormsLibrary> {
   const ensure = privateFolders(session);
   const { url: formsFolder, created } = await ensure("forms/");
-  const storage = await openStorage(session);
+  // On a pod with ACP, its access rules are read and written as Web Access Control.
+  const viewed = { ...session, fetch: wacView(session.fetch, session.storageUrl) };
+  const storage = await openStorage(viewed);
   const store = createFormsStore({
     storage,
     formsFolder,
     copiesFolder: async () => (await ensure("forms/responses/")).url,
   });
-  const access = createFormAccess(storage, session);
+  const access = createFormAccess(storage, viewed);
   if (session.mode === "demo") {
     const { seedForms } = await import("../../demo/sample");
     await seedForms({ storage, store, access, fresh: created });

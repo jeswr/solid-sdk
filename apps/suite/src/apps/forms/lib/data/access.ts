@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { refuseRedirects } from "@jeswr/guarded-fetch";
-import { createAccessClient } from "@jeswr/pod-access";
+import { createAccessClient, wacViewRefusal } from "@jeswr/pod-access";
 import {
   type AgentRef,
   isRoleError,
@@ -31,7 +31,8 @@ export type FormAccessProblem =
   | "custom"
   | "not-private"
   | "failed"
-  | "stuck-open";
+  | "stuck-open"
+  | "folder-shared";
 export class FormAccessError extends Error {
   constructor(
     readonly problem: FormAccessProblem,
@@ -48,6 +49,8 @@ export class FormAccessError extends Error {
         failed: "Couldn't change who can answer. Below is how the form is shared now. Try again.",
         "stuck-open":
           "We couldn't close this form, so people may still be able to answer. Close it again, or check its sharing in Files.",
+        "folder-shared":
+          "Your Forms folder is shared, and this form with it. Stop sharing that folder in Files.",
       }[problem],
       options,
     );
@@ -95,8 +98,9 @@ export interface FormAccessControl {
 /**
  * Opens a form for answers: its audience can read the form's own document, and can add documents
  * to its answers folder. They cannot list that folder, or read, change or remove what is in it:
- * what is inside inherits access for the owner alone. Only Web Access Control, where adding is a
- * permission of its own (Append), is supported; every other storage is refused.
+ * what is inside inherits access for the owner alone. This is written as Web Access Control, where
+ * adding is a permission of its own (Append). `session` and `storage` show a pod with ACP that way
+ * too (`wacView`); every other storage is refused.
  */
 export function createFormAccess(
   storage: StorageClient,
@@ -211,11 +215,22 @@ export function createFormAccess(
     if ((await read(shape)).status !== "closed") throw new FormAccessError("stuck-open");
   }
 
+  /**
+   * The pod's rules have become ones that can't be shown here, and a form opened before that still
+   * is. Without an answers folder it never was.
+   */
+  async function mayBeOpen(shape: string, cause: unknown): Promise<boolean> {
+    const refused = refusalUnder(cause);
+    if (refused !== "open" && refused !== "unsupported") return false;
+    return await exists(places(shape).folder).catch(() => true);
+  }
+
   return {
     async read(shape) {
       try {
         return await read(shape);
       } catch (cause) {
+        if (await mayBeOpen(shape, cause)) throw new FormAccessError("unknown", { cause });
         throw refusal(cause, "unknown");
       }
     },
@@ -223,6 +238,7 @@ export function createFormAccess(
       try {
         await close(shape);
       } catch (cause) {
+        if (await mayBeOpen(shape, cause)) throw new FormAccessError("stuck-open", { cause });
         throw refusal(cause, "stuck-open");
       }
     },
@@ -289,9 +305,22 @@ async function settle(work: Promise<void>): Promise<PromiseSettledResult<void>> 
   const [result] = await Promise.allSettled([work]);
   return result;
 }
+/** Why the pod's rules could not be shown as Web Access Control, under what the caller made of it. */
+function refusalUnder(cause: unknown): ReturnType<typeof wacViewRefusal> {
+  for (let error = cause; error instanceof Error; error = error.cause) {
+    const refused = wacViewRefusal(error);
+    if (refused) return refused;
+  }
+  return undefined;
+}
 function refusal(cause: unknown, otherwise: FormAccessProblem): FormAccessError {
   if (cause instanceof FormAccessError) return cause;
-  if (isRoleError(cause) && cause.code === "unsupported")
+  const refused = refusalUnder(cause);
+  if (
+    (isRoleError(cause) && cause.code === "unsupported") ||
+    refused === "unsupported" ||
+    refused === "open"
+  )
     return new FormAccessError("unsupported", { cause });
-  return new FormAccessError(otherwise, { cause });
+  return new FormAccessError(refused === "inherited" ? "folder-shared" : otherwise, { cause });
 }

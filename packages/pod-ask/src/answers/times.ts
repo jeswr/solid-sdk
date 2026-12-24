@@ -22,7 +22,7 @@ import {
   titleOf,
   whenOf,
 } from "../phrases.js";
-import { stemmed, stems } from "../words.js";
+import { stem, stemmed, stems } from "../words.js";
 import {
   type Answerer,
   about,
@@ -36,6 +36,7 @@ import {
   type Question,
   typed,
 } from "./common.js";
+import { lastTime } from "./days.js";
 import { attending } from "./facts.js";
 import { spent } from "./money.js";
 
@@ -316,6 +317,7 @@ export const howOften: Answerer = (context) => {
   const found = places.length ? places : named("event");
   const [first] = found;
   // Without a period, a repeating event has no number of times.
+  if (!first && past) return visitsPaid(context, terms);
   if (!first || new Set(found.map(({ item }) => titleOf(item).toLowerCase())).size > 1)
     return undefined;
   if (!period && found.some(({ item }) => item.repeats)) return undefined;
@@ -345,6 +347,27 @@ export const howOften: Answerer = (context) => {
     `Events called ${name}${during(period)}`,
   );
 };
+
+/** Somewhere that is in no calendar, but was paid: "How many times did I go to the cafe?" */
+function visitsPaid({ corpus, reading }: Context, terms: readonly string[]) {
+  const { period } = reading;
+  const paid = corpus.entries.filter(
+    ({ item, title, date }) =>
+      item.kind === "transaction" &&
+      (item.amount?.value ?? 0) < 0 &&
+      terms.every((term) => title.has(term)) &&
+      (!period || inPeriod(date, period)),
+  );
+  const names = new Set(paid.map(({ item }) => titleOf(item)));
+  const [name] = names;
+  if (!name || names.size > 1) return undefined;
+  return result(
+    "total",
+    `You paid ${quote(name, 80)} ${["", "once", "twice"][paid.length] ?? amountOf(paid.length, "time")}${period ? ` ${period.label}` : " so far"}.`,
+    paid,
+    `Payments to ${quote(name, 80)}${during(period)}`,
+  );
+}
 
 /** "What is my first meeting on Monday?" */
 export const edge: Answerer = (context) => {
@@ -446,7 +469,10 @@ export const when: Answerer = (context) => {
       ? item.kind === "transaction" && (item.amount?.value ?? 0) < 0
       : named && !DUE.test(full)
         ? item.kind !== "task"
-        : !(past && WENT.test(full)) || !["task", "transaction", "journal"].includes(item.kind);
+        : // A task to take the books back does not say when the library closes.
+          (item.kind !== "task" ||
+            !/^(?:when|what time) (?:do|does) .+ (?:close|open|shut)\b/u.test(full)) &&
+          (!(past && WENT.test(full)) || !["task", "transaction", "journal"].includes(item.kind));
   // "Holiday" names a kind of thing, and it is also what people call a day off.
   const titled = having(corpus, [...terms, ...reading.kindStems], ["event"]).some(({ entry }) =>
     [...reading.kindStems].every((term) => entry.title.has(term)),
@@ -493,8 +519,36 @@ export const when: Answerer = (context) => {
     ending = true;
   }
   if (back) claims.says(/\b(?:back|home|return(?:ing)?)\b/gu);
+  // "When did my train leave Ghent?" is the one that starts there.
+  const [, origin = ""] =
+    /\b(?:leaves?|left|depart(?:s|ed)?(?: from)?|from) (?:the )?(\p{L}+)/u.exec(full) ?? [];
+  const starting = hits.filter(({ entry }) =>
+    stems(fact(entry.item, "from")?.value ?? "").includes(stem(origin)),
+  );
+  if (origin && starting.length) hits = starting;
+  else if (origin) {
+    const left = corpus.entries
+      .filter(
+        ({ item }) =>
+          item.kind === "booking" &&
+          stems(fact(item, "from")?.value ?? "").includes(stem(origin)) &&
+          terms.every((term) => term === stem(origin) || bookingType(item) === term),
+      )
+      .flatMap((entry) => {
+        const span = occurrence(entry, corpus, past, period);
+        return span && span.start.at <= corpus.calendar.now.at === past
+          ? [{ entry, span, score: 1 }]
+          : [];
+      })
+      .sort((a, b) => (a.span.start.at - b.span.start.at) * (past ? -1 : 1));
+    if (left.length) hits = left;
+  }
   const [first] = hits;
   if (!first) return undefined;
+  if (past && first.span.start.at > corpus.calendar.now.at && /\blast\b/u.test(full)) {
+    const seen = lastTime(context);
+    if (seen) return seen;
+  }
   const { item } = first.entry;
   const twinned = twins(first, hits);
   const same = [
@@ -512,7 +566,7 @@ export const when: Answerer = (context) => {
     const time = end?.time ? (end.day > lastDay ? " at midnight" : ` at ${end.time}`) : "";
     const arrives = ["flight", "train"].includes(bookingType(item));
     const text = arrives
-      ? `Your ${bookingType(item)}${fact(item, "to") ? ` to ${clean(fact(item, "to")?.value ?? "", 80)}` : ""} ${over ? "arrived" : "arrives"} ${onDay(end?.day ?? lastDay, today)}${time}.`
+      ? `Your ${bookingType(item)}${fact(item, "to") ? ` to ${clean(fact(item, "to")?.value ?? "", 80)}` : ""} ${over ? "arrived" : "arrives"} ${onDay(end?.day ?? lastDay, today)}${time}${end?.elsewhere ? " (your time)" : ""}.`
       : `${item.kind === "trip" ? "Your trip " : ""}${quote(titleOf(item))} ${over ? "ended" : "ends"} ${onDay(lastDay, today)}${time}.`;
     return result("fact", text, [first.entry, ...same.map(({ entry }) => entry)], understood, [
       first,

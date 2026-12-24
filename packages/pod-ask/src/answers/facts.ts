@@ -20,7 +20,17 @@ import {
   titleOf,
 } from "../phrases.js";
 import { stem, stemmed, stems } from "../words.js";
-import { type Answerer, about, type Context, during, having, occurrence, typed } from "./common.js";
+import {
+  type Answerer,
+  about,
+  type Context,
+  during,
+  having,
+  inPeriod,
+  nameWords,
+  occurrence,
+  typed,
+} from "./common.js";
 
 interface Attribute {
   labels: readonly string[];
@@ -29,6 +39,8 @@ interface Attribute {
   /** Question words that name the attribute, not its owner. */
   words: readonly string[];
   person?: boolean;
+  /** Words for the kind of paper it is on, which the thing itself may not say. */
+  generic?: readonly string[];
 }
 const ATTRIBUTES: readonly (readonly [RegExp, Attribute])[] = [
   [
@@ -41,15 +53,16 @@ const ATTRIBUTES: readonly (readonly [RegExp, Attribute])[] = [
   ],
   [/\bflight number\b/u, { labels: ["flight number"], noun: "flight number", words: ["number"] }],
   [
-    /\bexpir\w*\b|\brun(?:s|ning)? out\b|\bvalid (?:until|till)\b|\bstill valid\b|\bneed (?:to )?renew(?:ing)?\b/u,
+    /\bexpir\w*\b|\brun(?:s|ning)? out\b|\bvalid (?:until|till|for)\b|\b(?:still|is|be) valid\b|\bvalid\W*$|\bneed (?:to )?renew(?:ing)?\b/u,
     {
       labels: ["expires"],
       noun: "expiry date",
       words: ["expir", "expiry", "expiration", "run", "out", "valid", "until", "till", "renew"],
+      generic: ["trip", "travel", "holiday", "journey"],
     },
   ],
   [
-    /\bemail address(?:es)?\b|'s? email\b|\bemail (?:for|of)\b/u,
+    /\bemail address(?:es)?\b|'s? email\b|\bwhat is \p{L}+s email\b|\bemail (?:for|of)\b/u,
     {
       labels: ["email"],
       noun: "email address",
@@ -80,11 +93,22 @@ const ATTRIBUTES: readonly (readonly [RegExp, Attribute])[] = [
     },
   ],
   [
-    /\bwhere (?:do|does) .+ work\b|\bwho (?:do|does) .+ work (?:for|with)\b|\bwhat (?:company|organisation|organization)\b/u,
+    /\bwhere (?:do|does) .+ work\b|\bwho (?:do|does) .+ work (?:for|with)\b|\b(?:what|which) (?:company|organi[sz]ation|firm|employer|business)\b|\bemployer\b|'s (?:job|occupation|profession)\b/u,
     {
       labels: ["organisation"],
       noun: "organisation",
-      words: ["work", "company", "organisation", "organization"],
+      words: [
+        "work",
+        "company",
+        "organisation",
+        "organization",
+        "firm",
+        "employer",
+        "business",
+        "job",
+        "occupation",
+        "profession",
+      ],
       person: true,
     },
   ],
@@ -94,7 +118,12 @@ const ATTRIBUTES: readonly (readonly [RegExp, Attribute])[] = [
   ],
   [
     /\b(?:passport|policy|membership|licen[cs]e|document|card|account|insurance)(?: \w+)? number\b/u,
-    { labels: ["number"], noun: "number", words: ["number"] },
+    {
+      labels: ["number"],
+      noun: "number",
+      words: ["number"],
+      generic: ["policy", "membership", "document", "card", "account"],
+    },
   ],
 ];
 
@@ -166,10 +195,15 @@ export const attribute: Answerer = (context) => {
   const { labels, noun, words } = wanted;
   const own = new Set(words.map(stem));
   claims.terms([...own, ...words]);
+  if (labels[0] === "weather") claims.says(/\blike\b/gu);
   claims.says(
     /\bstill(?= valid)|\b(?:now|currently|renew|need|or|and|soon|due|issued|insured|insurance)\b/gu,
   );
-  const soonest = labels[0] === "expires" && claims.says(/\b(?:first|next|soonest)\b/gu);
+  // "First aid" is a name, and "what expires first" is an order.
+  const soonest =
+    labels[0] === "expires" &&
+    !nameWords(corpus, reading).has("first") &&
+    claims.says(/\b(?:first|next|soonest)\b/gu);
   const terms = reading.terms.filter(
     (term) => !own.has(term) && !words.includes(term) && !(soonest && term === "first"),
   );
@@ -190,7 +224,14 @@ export const attribute: Answerer = (context) => {
     if (!people.length) {
       if (labels[0] === "birthday" && (period || !terms.length)) {
         claims.period();
-        return dateList(context, wanted, understood);
+        claims.says(/\b(?:coming up|next|soon)\b/gu);
+        const none =
+          !terms.length &&
+          !corpus.entries.some(({ item }) => fact(item, "birthday")) &&
+          !having(corpus, ["birthday"], ["event"]).length;
+        return none
+          ? result("not-found", "No birthday is saved in your pod.", [], understood)
+          : dateList(context, wanted, understood);
       }
       return labels[0] === "address" && !mention ? addressOf(terms, corpus, understood) : undefined;
     }
@@ -234,9 +275,17 @@ export const attribute: Answerer = (context) => {
   const subject = [...terms, ...mentions.flatMap(({ stems }) => stems)];
   if (!subject.length) {
     claims.period();
-    return labels[0] === "expires" ? dateList(context, wanted, understood) : undefined;
+    return labels[0] === "expires"
+      ? dateList(context, wanted, understood)
+      : period && ofDay(context, wanted, understood);
   }
-  const hits = having(corpus, subject).filter(({ entry }) => holds(entry));
+  const generic = new Set(wanted.generic?.map(stem));
+  claims.terms(generic);
+  let hits = having(corpus, subject).filter(({ entry }) => holds(entry));
+  const specific = subject.filter((term) => !generic.has(term));
+  if (!hits.length && specific.length && specific.length < subject.length) {
+    hits = having(corpus, specific).filter(({ entry }) => holds(entry));
+  }
   if (!hits.length) return undefined;
   if (labels[0] === "booking reference" || labels[0] === "flight number") {
     const spans = hits
@@ -294,10 +343,110 @@ export const attribute: Answerer = (context) => {
   const text = values
     .slice(0, 4)
     .map(({ entry, value }) => statement(entry, value, wanted, corpus));
+  // "Is my passport still valid?" is a question about today.
+  if (values.length === 1 && /^(?:is|are) .*\bvalid\W*$/u.test(full) && !period)
+    text.unshift(
+      (corpus.calendar.read(fact(first.entry.item, "expires")?.value)?.day ?? "") >=
+        corpus.calendar.today
+        ? "Yes."
+        : "No.",
+    );
   if (disagree.length)
     text.unshift(`Your pod gives different answers for ${quote(titleOf(first.entry.item))}.`);
   return result(near.length > 1 ? "list" : "fact", text.join(" "), near, understood);
 };
+
+const JOURNEY =
+  /\b(?:trips?|holidays?|travel(?:ling)?|fly|flying|flights?|(?:get|come|are|be) (?:back|home)|away)\b/u;
+/** "Is my insurance still valid when we fly home?" compares two dates, and says both. */
+export const covered: Answerer = ({ corpus, reading, claims }) => {
+  const { full, period } = reading;
+  const [said, before = ""] =
+    /^(.*?)\b(?:valid|expires?|run out|last|cover(?:ed|s)?)\b(?= (?:for|when|while|during|until|till|before|after|on|by|the)\b)/u.exec(
+      full,
+    ) ?? [];
+  if (said === undefined) {
+    // "Is my licence valid next summer?" has the time itself.
+    const [short, start = ""] = /^(.*?)\b(?:valid|cover(?:ed|s)?)\b/u.exec(full) ?? [];
+    const until = period?.to ?? period?.from;
+    const terms = reading.subject.filter((term) => stems(start).includes(term));
+    const [paper, ...more] = having(corpus, terms).filter(({ entry }) =>
+      fact(entry.item, "expires"),
+    );
+    const day = corpus.calendar.read(paper && fact(paper.entry.item, "expires")?.value)?.day;
+    if (!short || !until || !terms.length || !paper || more.length || !day) return undefined;
+    claims.period();
+    claims.terms(terms);
+    claims.says(/\b(?:still|valid|last|until|till|cover(?:ed|s)?)\b/gu);
+    const verdict =
+      day >= until
+        ? "Yes"
+        : period?.from && day >= period.from
+          ? "Only for part of that time"
+          : "No";
+    return result(
+      "fact",
+      `${verdict}. ${quote(titleOf(paper.entry.item))} ${day < corpus.calendar.today ? "expired" : "expires"} on ${longDay(day, corpus.calendar.today)}.`,
+      [paper.entry],
+      `Whether ${quote(typed(reading, terms), 80)} is valid${during(period)}`,
+    );
+  }
+  if (period || !JOURNEY.test(full.slice(said.length))) return undefined;
+  const own = new Set(stems(before));
+  const names = nameWords(corpus, reading);
+  const terms = reading.subject.filter((term) => own.has(term));
+  // "Will my insurance last for the trip?" names the paper first, and then the journey.
+  const papers = having(corpus, terms).filter(
+    ({ entry }) => fact(entry.item, "expires") && terms.some((term) => entry.title.has(term)),
+  );
+  const tail = stems(full.slice(said.length)).filter(
+    (term) =>
+      reading.subject.includes(term) && !own.has(term) && !WAY.has(term) && !names.has(term),
+  );
+  const trips = having(corpus, tail, ["trip"]).flatMap(({ entry }) => {
+    const span = occurrence(entry, corpus, false);
+    return span && !isOver(span, corpus) ? [{ entry, span }] : [];
+  });
+  const [trip] = trips.sort((a, b) => a.span.start.at - b.span.start.at);
+  const [paper] = papers;
+  const day = paper && corpus.calendar.read(fact(paper.entry.item, "expires")?.value)?.day;
+  if (!terms.length || papers.length !== 1 || !paper || !trip || !day) return undefined;
+  claims.says(
+    /\b(?:still|valid|expires?|run out|last|cover(?:ed|s)?|before|after|until|till|during|while|for|when)\b/gu,
+  );
+  claims.terms([...terms, ...tail, ...WAY, ...reading.kindStems]);
+  const { today } = corpus.calendar;
+  const asks = /\b(?:valid|last|cover(?:ed|s)?)\b/u.test(said) && !/\bnot\b/u.test(full);
+  const lasts = day >= trip.span.lastDay;
+  return result(
+    "fact",
+    `${asks ? (lasts ? "Yes. " : "No. ") : ""}${quote(titleOf(paper.entry.item))} ${day < today ? "expired" : "expires"} on ${longDay(day, today)}, and ${quote(titleOf(trip.entry.item))} ends on ${longDay(trip.span.lastDay, today)}.`,
+    [paper.entry, trip.entry],
+    `The expiry date of ${quote(typed(reading, terms), 80)} and the end of your next trip`,
+  );
+};
+const WAY = stemmed(
+  "trip holiday travel travelling fly flying flight home back away return get come",
+);
+
+/** "What was the weather on 5 December?": the value on the one thing of that day that has it. */
+function ofDay({ corpus, reading }: Context, { labels }: Attribute, understood: string) {
+  const { period } = reading;
+  const found = corpus.entries.filter(
+    ({ item, date }) => period && fact(item, ...labels) && inPeriod(date, period),
+  );
+  if (!found.length || found.length > 8) return undefined;
+  const parts = found.map(
+    ({ item, date }) =>
+      `${clean(fact(item, ...labels)?.value ?? "", 120)}, in ${quote(titleOf(item), 80)} on ${longDay(date?.day ?? "", corpus.calendar.today)}`,
+  );
+  return result(
+    found.length > 1 ? "list" : "fact",
+    `${capital(labels[0] as string)}: ${parts.join("; ")}.`,
+    found,
+    understood,
+  );
+}
 
 function statement(
   entry: Entry,
@@ -520,13 +669,14 @@ export const who: Answerer = (context) => {
   const [mention] = mentions;
   if (
     mention &&
-    (/\bwho (?:is|are|was)\b|\btell me about\b/u.test(full) ||
+    (/\bwho (?:is|are|was)\b|\btell me about\b|\bhow do i know\b/u.test(full) ||
       !/\b(?:what|when|where|which|how|do|did|does|is|are|have|has|list|show|find)\b/u.test(
         full,
       )) &&
     !reading.terms.length &&
     !reading.period
   ) {
+    claims.says(/\bknow\b/gu);
     const found = contacts(mention, corpus);
     const [first] = found;
     if (!first) return undefined;
@@ -577,8 +727,31 @@ export const who: Answerer = (context) => {
       );
     return undefined;
   }
+  // "Who is in the book club?" is a label that some contacts have.
+  if (/\bwho is in\b/u.test(full) && !mentions.length) {
+    const members = corpus.entries.filter(
+      ({ item }) =>
+        item.kind === "contact" &&
+        item.facts?.some(({ label, value }) => {
+          const parts = stems(value);
+          return (
+            /^(?:label|group|tag)s?$/iu.test(label) && terms.every((term) => parts.includes(term))
+          );
+        }),
+    );
+    if (members.length)
+      return result(
+        "list",
+        `${capital(amountOf(members.length, "contact"))} ${members.length === 1 ? "has" : "have"} that label: ${listed(
+          members.map(({ item }) => clean(item.title, 80)),
+          12,
+        )}.`,
+        members,
+        `Contacts with the label ${quote(typed(reading, terms), 80)}`,
+      );
+  }
   // Who a task is for.
-  const verbs = stemmed("do bring tak take look after care responsibl charg assign handl");
+  const verbs = stemmed("do bring tak take look after care suppos responsibl charg assign handl");
   const work = terms.filter((term) => !verbs.has(term));
   const travel =
     /\b(?:coming|going|goes|come|go|travell?ing|with me|with us|invited|attending|attend|there|in)\b/u.test(

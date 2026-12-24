@@ -148,7 +148,7 @@ const WALLET_KINDS: Partial<Record<ItemKind, string>> = {
   "identity-card": "identity card",
   "driving-licence": "driving licence",
   "residence-permit": "residence permit",
-  "verifiable-credential": "credential",
+  "verifiable-credential": "certificate",
   other: "",
 };
 export const walletCard: ItemReader = ({ url, dataset }) => {

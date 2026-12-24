@@ -11,6 +11,7 @@ import type { ProposalProgress } from "./proposal-state";
 import { type PendingApproval, pendingApprovals } from "./queue";
 import { loadedRecords } from "./readers";
 import { type RequestRecords, useRequestRecords } from "./use-requests";
+import { createAgentVerifier } from "./verify";
 
 export interface ApprovalWork {
   queue: Query<Row<PendingApproval>[]>;
@@ -35,7 +36,11 @@ export function useApprovalWork({ follow = false } = {}): ApprovalWork {
   // What is on screen stays there while any of it is read again.
   const { proposals, approvals, outbox, progress, hold, reload } = useRequestRecords({ follow });
   const staged = useSteady(
-    useAgentQuery(client.paths.memoryPending, (c) => readMemoryRequests(c, session.webId), 300),
+    useAgentQuery(
+      client.paths.memoryPending,
+      (c) => readMemoryRequests(c, session.webId, createAgentVerifier(session)),
+      300,
+    ),
     client.paths.memoryPending,
   );
   // Memoised so consumers can key effects on the result without re-running every render.
