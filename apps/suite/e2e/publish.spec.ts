@@ -2,10 +2,12 @@
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { fadedIn } from "./axe-results";
 import { seedDemoSession } from "./demo-session";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
 async function audit(page: Page) {
+  await fadedIn(page);
   const result = await new AxeBuilder({ page }).analyze();
   expect(
     result.violations.filter((v) => v.impact === "serious" || v.impact === "critical"),
