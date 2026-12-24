@@ -377,6 +377,18 @@ describe("sections that depend on an answer", () => {
     });
     const passing = letters(start(["No"], "Yes", "No"), 1, "Yes");
     expect(storable(passing).groups[0]?.when).not.toHaveProperty("following");
+    // One that is removed leaves nothing for the next new choice to take over.
+    const options = (model: FormModel, ...values: string[]) => {
+      const field = model.fields[0] as FieldDescriptor;
+      return replaceQuestion(model, { ...field, ...literal(...values) });
+    };
+    const without = options(start(["Yes", "No"], "Yes", "No"), "Yes");
+    expect(shown(without)).toEqual(["Yes"]);
+    const cleared = options(options(start(["No"], "Yes", "No"), "Yes", ""), "Yes");
+    expect(shown(options(options(cleared, "Yes", ""), "Yes", "Maybe"))).toEqual([]);
+    const same = options(passing, "Yes", "Yes", "");
+    expect(same.groups[0]?.when).not.toHaveProperty("following");
+    expect(options(added, "Yes", "No").groups[0]).toBe(added.groups[0]);
     // Both choices decide, and each keeps its place.
     expect(shown(letters(start(["Yes", "No"], "Yes", "No"), 1, "Yes", "Yes!"))?.sort()).toEqual([
       "Yes",

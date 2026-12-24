@@ -66,7 +66,8 @@ function Over({ form }: { form: FormModel }) {
   );
 }
 
-type Opened = OpenedForm & { closed: boolean };
+/** `over`: the last day had passed when it was opened. Someone who was in time can finish. */
+type Opened = OpenedForm & { closed: boolean; over: boolean };
 function Fill({ shape, session }: { shape: string; session: PodSession | undefined }) {
   const [opened, setOpened] = useState<Opened>();
   const [error, setError] = useState<FillError>();
@@ -83,7 +84,7 @@ function Fill({ shape, session }: { shape: string; session: PodSession | undefin
         form.route === "own" && session
           ? (await (await openForms(session)).access.read(shape)).status !== "open"
           : false;
-      if (live) setOpened({ ...form, closed });
+      if (live) setOpened({ ...form, closed, over: hasClosed(form.model) });
     };
     open().catch((cause) => {
       if (live) setError(cause instanceof FillError ? cause : new FillError("unreachable"));
@@ -107,7 +108,7 @@ function Fill({ shape, session }: { shape: string; session: PodSession | undefin
       />
     );
   if (!opened) return <LoadingSkeleton preset="document" label="Opening form…" />;
-  if (opened.route !== "own" && hasClosed(opened.model)) return <Over form={opened.model} />;
+  if (opened.route !== "own" && opened.over) return <Over form={opened.model} />;
   return <Answering shape={shape} session={session} opened={opened} />;
 }
 

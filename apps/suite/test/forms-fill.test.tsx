@@ -227,8 +227,11 @@ it("lets someone who opened the form in time finish after its last day has ended
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(2027, 4, 1, 23, 59) });
   try {
     opening.mockResolvedValue({ model: { ...form, closes: "2027-05-01" }, route: "visitor" });
-    await answer("Rob");
+    const page = render(<FillView />);
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "Rob" } });
     vi.setSystemTime(new Date(2027, 4, 2, 0, 1));
+    // Also when the whole page is drawn again, as it is when the tab comes back.
+    page.rerender(<FillView />);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Robin" } });
     fireEvent.click(send());
     await sent();

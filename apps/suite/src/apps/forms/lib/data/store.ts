@@ -17,7 +17,6 @@ import type { Answer } from "../answers";
 import { answersFolder } from "../form-url";
 import {
   atAddress,
-  type FieldDescriptor,
   type FormModel,
   type FormValues,
   formFrom,
@@ -104,14 +103,7 @@ const interrupted = (error: unknown) =>
  * not make their answers disappear, so only each question's kind of value is held to.
  */
 export function readingModel(form: FormModel) {
-  // Words written beside "Other" are read whether or not the question still offers it.
-  const couldBeOwn = ({ kind, other }: FieldDescriptor) =>
-    !other && ["choice", "text", "multiline"].includes(kind);
-  const now = shapeOf(form);
-  const shape = {
-    ...now,
-    fields: [...now.fields, ...form.fields.filter(couldBeOwn).map(otherField)],
-  };
+  const shape = shapeOf(form);
   const loose = {
     ...shape,
     fields: shape.fields
@@ -136,6 +128,20 @@ export function readingModel(form: FormModel) {
       }),
   };
   return compileForm(formToShapes(loose), form.shape);
+}
+
+/**
+ * What else to read: words written beside "Other" while a question offered that, which it no longer
+ * does. Apart from the form, so that a long form stays within what one shape can hold.
+ */
+function onceOther(form: FormModel) {
+  const taken = new Set(form.fields.map(({ path }) => path));
+  const fields = form.fields
+    .filter(({ kind, other }) => !other && ["choice", "text", "multiline"].includes(kind))
+    .map(otherField)
+    .filter(({ path }) => !taken.has(path));
+  if (!fields.length) return undefined;
+  return compileForm(formToShapes({ ...shapeOf(form), fields }), form.shape);
 }
 
 /** Put one answer into words the author's app can read back, addressed to one form. */
@@ -306,6 +312,7 @@ export function createFormsStore(options: {
     async answers(form, asked = 0) {
       const listed = await listAnswers(form);
       const model = readingModel(form);
+      const once = onceOther(form);
       const tooLarge = ({ size }: { size: number }) => size > MAX_ANSWER_BYTES;
       // Things too large to be answers are known without reading them, and take no answer's place.
       const unreadable = listed.filter(tooLarge).map(({ url }) => url);
@@ -323,7 +330,11 @@ export function createFormsStore(options: {
               read.set(url, { dataset, stamp });
             }
             const { subject, sender } = readEnvelope(dataset, form.shape);
-            const answer = { urls: [url], sent, sender, values: parse(model, subject, dataset) };
+            const values = {
+              ...(once && parse(once, subject, dataset)),
+              ...parse(model, subject, dataset),
+            };
+            const answer = { urls: [url], sent, sender, values };
             return { subject, answer };
           } catch (error) {
             // One document that makes the storage fail must not hide the other answers.

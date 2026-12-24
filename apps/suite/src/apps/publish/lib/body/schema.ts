@@ -73,10 +73,13 @@ function oneParagraph(cell: Node): HTMLElement {
 /** A pasted table with an empty cell for each place that a wide or tall cell covered. */
 function oneByOne(pasted: Node): HTMLElement {
   const table = pasted.cloneNode(true) as HTMLTableElement;
-  const rows = [...table.rows];
   /** For each column, how many of the next rows a cell above reaches into. */
   const covered: number[] = [];
-  rows.forEach((row, at) => {
+  for (const row of table.rows) {
+    const part = [...(row.parentElement as HTMLElement).children];
+    const below = part.length - part.indexOf(row);
+    // A cell never reaches out of the head or the body it is in.
+    if (below === part.length) covered.fill(0);
     const empty = () => table.ownerDocument.createElement("td");
     let column = 0;
     for (const cell of [...row.cells]) {
@@ -86,7 +89,7 @@ function oneByOne(pasted: Node): HTMLElement {
       }
       const wide = Math.min(cell.colSpan, MAX_COLUMNS);
       // A height of 0 means all the way down.
-      const tall = Math.min(cell.rowSpan || rows.length, rows.length - at);
+      const tall = Math.min(cell.rowSpan || below, below);
       for (let extra = 1; extra < wide; extra++) cell.after(empty());
       covered.splice(column, wide, ...Array(wide).fill(tall - 1));
       column += wide;
@@ -95,7 +98,7 @@ function oneByOne(pasted: Node): HTMLElement {
       covered[column] = Math.max(0, (covered[column] as number) - 1);
       row.append(empty());
     }
-  });
+  }
   return table;
 }
 const MAX_COLUMNS = 50;

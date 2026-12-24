@@ -84,6 +84,10 @@ describe("the editor", () => {
         "<tr><td rowspan=2>Mon<td>Ann<td>R1<tr><td>Bob<td>R2<tr><td>Tue<td>Cy<td rowspan=9>R3<tr><td>Wed<td>Di",
       ),
     ).toEqual(["| Mon | Ann | R1 |", "|  | Bob | R2 |", "| Tue | Cy | R3 |", "| Wed | Di |  |"]);
+    // Never out of the headings into the rows below.
+    edit("<table><thead><tr><th rowspan=2>Day<th>Who</thead><tbody><tr><td>Mon<td>Ann</table>");
+    editor.commands.insertContentAt(editor.state.doc.content.size, "<p>End</p>");
+    expect(markdown()).toContain("| Mon | Ann |\n");
     // Wide and tall at once, and all the way down.
     expect(pasted("<tr><td>1<td colspan=2 rowspan=0>x<tr><td>2<tr><td>3")).toEqual([
       "| 1 | x |  |",

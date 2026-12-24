@@ -241,8 +241,19 @@ export function replaceQuestion(form: FormModel, field: FieldDescriptor): FormMo
 function reworded(groups: GroupDescriptor[], old: FieldDescriptor, field: FieldDescriptor) {
   const before = old.options?.map(({ value }) => value) ?? [];
   const after = field.options?.map(({ value }) => value) ?? [];
+  if (field.options && before.length !== after.length) {
+    // A choice that is gone decides nothing, so that the next new one can't take over from it.
+    const gone = new Set(before.filter((value) => !after.includes(value)));
+    return groups.map((group) => {
+      if (group.when?.question !== old.path) return group;
+      const { question, answers, following } = group.when;
+      const left = answers.filter((answer) => !gone.has(answer));
+      if (left.length === answers.length && following === undefined) return group;
+      return { ...group, when: { question, answers: left } };
+    });
+  }
   const at = before.findIndex((value, index) => value !== after[index]);
-  if (at < 0 || before.length !== after.length) return groups;
+  if (at < 0 || !field.options) return groups;
   const [from, to] = [before[at], after[at]] as [string, string];
   const shared = (all: string[], value: string) => all.filter((one) => one === value).length > 1;
   return groups.map((group) => {

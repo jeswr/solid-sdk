@@ -517,3 +517,31 @@ it("counts nothing as new once it was looked at, even what can't be read", async
   await screen.findByText(/^\d answers?$/);
   expect(screen.queryByText(/ new$/)).toBeNull();
 });
+
+it("leaves a form open while its last day still runs somewhere", async () => {
+  const { session, access, store, form } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await store.save(form, { ...form.model, closes: "2027-05-01" });
+  at.query = "";
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-05-02T11:00:00Z") });
+  try {
+    // By this clock the day is over, but not yet at 12 hours behind UTC.
+    const page = show(session);
+    await screen.findByText(/^(Closed after|Open to anyone until) .*2027$/);
+    expect((await access.read(form.model.shape)).status).toBe("open");
+    page.unmount();
+    vi.setSystemTime(new Date("2027-05-02T12:00:00Z"));
+    show(session);
+    await screen.findByText("Closed");
+    expect((await access.read(form.model.shape)).status).toBe("closed");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("takes no more thanks than people will be shown", async () => {
+  const { session, store, form } = await setup();
+  at.query = addressOf(form.url, store.formsFolder, "questions");
+  show(session);
+  const thanks = (await screen.findByLabelText(/^Thank-you message/)) as HTMLTextAreaElement;
+  expect(thanks.maxLength).toBe(2000);
+});

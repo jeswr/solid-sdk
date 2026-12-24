@@ -94,6 +94,28 @@ const values = (form: FormModel, name = "Robin"): FormValues => {
 const firstOf = (form: FormModel) => asked(form)[0]?.key as string;
 
 describe("keeping forms", () => {
+  it("reads the answers of a long form, and of one with a question named like own words", async () => {
+    const { store, pod } = await setup();
+    const long = buildForm(
+      "https://x.example/new.ttl#form",
+      { label: "Long" },
+      Array.from({ length: 200 }, (_, at) => ["text", `Question ${at}`] as const),
+    );
+    const [size, own] = [newQuestion("size", "choice"), newQuestion("size-other", "text")];
+    const named = { ...long, fields: [size, { ...own, label: "Which other?" }] };
+    const count = { ...long, fields: [{ ...newQuestion("n", "integer"), label: "How many?" }] };
+    for (const form of [long, named, count]) {
+      const made = await store.create(form);
+      const last = asked(made.model).at(-1)?.key as string;
+      const url = `${answersFolder(made.model.shape)}one.ttl`;
+      const { body } = await writeAnswer(made.model, `${url}#it`, {
+        [last]: form === count ? 3 : "Ash",
+      });
+      await pod.fetch(url, { method: "PUT", headers: TTL, body });
+      const { answers } = await store.answers(made.model);
+      expect(answers[0]?.values[last]).toEqual([form === count ? 3 : "Ash"]);
+    }
+  });
   it("keeps every template as written, in a folder only the owner can open", async () => {
     const { store, as } = await setup();
     for (const template of templates) {
