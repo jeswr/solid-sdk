@@ -283,7 +283,10 @@ test.describe("two people", () => {
     await form.getByRole("combobox", { name: /Guests/ }).fill(bob.person.webId);
     await form.getByRole("combobox", { name: /Guests/ }).press("Enter");
     await form.getByRole("button", { name: "Publish", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "1 person invited" })).toBeVisible();
+    // On ACP publishing reads the rules of every folder above, for each of its documents.
+    await expect(page.getByRole("heading", { name: "1 person invited" })).toBeVisible({
+      timeout: 45_000,
+    });
     await page.getByRole("button", { name: "More actions", exact: true }).click();
     await page.getByRole("menuitem", { name: "Copy invite link", exact: true }).click();
     const link = await page.evaluate(() => navigator.clipboard.readText());

@@ -306,7 +306,8 @@ test("Events publishes an event that a visitor with the link can answer", async 
   await dialog.getByLabel("Start time", { exact: true }).fill("11:00");
   await dialog.getByRole("radio", { name: /Anyone with the link/ }).check();
   await dialog.getByRole("button", { name: "Publish", exact: true }).click();
-  await button(page, "Copy invite link").click();
+  // On ACP publishing reads the rules of every folder above, for each of its documents.
+  await button(page, "Copy invite link").click({ timeout: 45_000 });
   const link = await page.evaluate(() => navigator.clipboard.readText());
   const visitor = await browser.newContext({ ignoreHTTPSErrors: true });
   const visit = await visitor.newPage();
