@@ -73,13 +73,15 @@ const KINDS: readonly { label: string; folder?: string; classes: readonly string
   },
   { label: "passports, cards and memberships", folder: "wallet/", classes: [] },
   { label: "saved places", folder: "places/", classes: [] },
-  { label: "photo albums", folder: "photos/", classes: [`${NS.SCHEMA}ImageGallery`] },
+  { label: "photos and albums", folder: "photos/", classes: [`${NS.SCHEMA}ImageGallery`] },
   {
     label: "films, series and books, and when they were finished",
     folder: "media/",
     classes: ["https://jeswr.org/ns/media-log#LogEntry"],
   },
   { label: "music", folder: "music/", classes: [] },
+  { label: "whiteboards", folder: "whiteboards/", classes: [] },
+  { label: "published pages", folder: "publish/", classes: [] },
   { label: "forms and their answers", folder: "forms/", classes: [] },
   { label: "books", folder: "media/books/", classes: [`${NS.SCHEMA}Book`] },
   { label: "work and education", folder: "work/", classes: [`${NS.SCHEMA}OrganizationRole`] },
@@ -149,22 +151,23 @@ export async function appPlaces(
     }),
   );
   for (const key of found.flat()) places.delete(key);
-  const known = new Set([...places.values()].map(({ label }) => label));
+  const known = new Set([...places.values()].map(({ url }) => url));
   const folders = new Set<string>();
   for await (const entry of storage.listAll(root, { maxBytes: MAX_INDEX_BYTES }))
     if (entry.kind === "container") folders.add(entry.url);
   const usual = await Promise.all(
     KINDS.map(async ({ label, folder }) => {
-      if (!folder || known.has(label)) return undefined;
+      if (!folder) return undefined;
       const url = new URL(folder, root).href;
+      if (known.has(url)) return undefined;
       const app = new URL(`${folder.split("/")[0]}/`, root).href;
       if (!folders.has(app)) return undefined;
       // The root lists only the app's own folder.
       return url === app || (await exists(url)) ? { label, url } : undefined;
     }),
   );
-  for (const place of usual) if (place) add(place.label, place.url);
-  return [...places.values()];
+  // The limit is for what the index lists: an app's own folder is always named.
+  return [...places.values(), ...usual.filter((place) => place !== undefined)];
 }
 
 /** The facts the model needs for one answer. The date changes daily, so it comes last. */

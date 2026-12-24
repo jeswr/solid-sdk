@@ -184,6 +184,8 @@ export class ReactiveAuthenticationClient {
 
     const providerGeneration = await provider.fence?.generation();
     let challenge: ChallengeContext | undefined;
+    let nonceRetries = 0;
+    let renewals = 0;
     while (true) {
       await this.#assertCurrent(session);
       let upgraded: Request;
@@ -211,10 +213,16 @@ export class ReactiveAuthenticationClient {
         return undefined;
       }
       if (result.status !== 401) return result;
-      const retry = challenge === undefined;
       challenge = { ...challengeContext(result), request: upgraded };
       await discard(result);
-      if (!retry || !isNonceChallenge(challenge)) return undefined;
+      if (isNonceChallenge(challenge) && nonceRetries++ < 1) continue;
+      // Public data is readable without a token, so nothing later would replace one that the server
+      // says it no longer accepts.
+      if (provider.invalidate !== undefined && isInvalidToken(challenge) && renewals++ < 1) {
+        await provider.invalidate(upgraded, challenge);
+        continue;
+      }
+      return undefined;
     }
   }
 
@@ -573,6 +581,13 @@ function isNonceChallenge(challenge: ChallengeContext): boolean {
   return (
     challenge.response.headers.has("DPoP-Nonce") &&
     challenge.challenges.some((c) => c.scheme === "dpop" && c.params["error"] === "use_dpop_nonce")
+  );
+}
+
+/** The server says that the token itself was not accepted (RFC 6750, section 3.1; RFC 9449, section 7.1). */
+function isInvalidToken(challenge: ChallengeContext): boolean {
+  return challenge.challenges.some(
+    (c) => (c.scheme === "dpop" || c.scheme === "bearer") && c.params["error"] === "invalid_token",
   );
 }
 

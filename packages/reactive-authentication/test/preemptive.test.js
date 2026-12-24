@@ -121,6 +121,35 @@ test("a nonce challenge is answered once, inside the pre-emptive attempt", async
   assert.equal(calls[1][1].response.headers.get("DPoP-Nonce"), "n1");
 });
 
+test("a token the server calls invalid is renewed once before a public resource is read without one", async () => {
+  const invalid = (scheme = "DPoP") =>
+    challenged({ "www-authenticate": `${scheme} error="invalid_token"` });
+  const auths = (sent) => sent.map(({ auth }) => auth);
+  let renewed = 0;
+  const provider = { invalidate: async () => void renewed++ };
+  const once = setup(
+    ({ auth }) => (auth && renewed === 0 ? invalid() : new Response(auth ? "mine" : "public")),
+    { provider },
+  );
+  assert.equal(await (await once.client.fetch(`${pod}public`)).text(), "mine");
+  assert.equal(await (await once.client.fetch(`${pod}public`)).text(), "mine");
+  assert.deepEqual(auths(once.sent), [true, true, true]);
+  assert.equal(renewed, 1);
+
+  renewed = 0;
+  const always = setup(({ auth }) => (auth ? invalid("Bearer") : new Response("public")), {
+    provider,
+  });
+  assert.equal(await (await always.client.fetch(`${pod}public`)).text(), "public");
+  assert.deepEqual(auths(always.sent), [true, true, false]);
+  assert.equal(renewed, 1);
+
+  renewed = 0;
+  const other = setup(({ auth }) => (auth ? challenged() : new Response("public")), { provider });
+  await other.client.fetch(`${pod}public`);
+  assert.equal(renewed, 0, "a challenge that says nothing about the token keeps it");
+});
+
 test("a redirected read is repeated without credentials; a redirected write is not repeated", async () => {
   const answer = ({ auth, url }) =>
     url === `${pod}old` && auth

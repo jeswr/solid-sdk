@@ -378,6 +378,23 @@ it("tells the model the time, the owner's name and where things are", async () =
   expect(summer).not.toContain("my-notes");
 });
 
+it("names an app's own folder whatever imports or how many entries the index lists", async () => {
+  const h = podAt();
+  const imports = Array.from({ length: 45 }, (_, i) => `integrations/mail-${i}/`);
+  for (const folder of [...imports, "mail/", "bookmarks/"]) await h.put(`${folder}one.ttl`, "");
+  await h.put(
+    "settings/privateTypeIndex.ttl",
+    `@prefix solid: <http://www.w3.org/ns/solid/terms#> .
+     <#m> a solid:TypeRegistration ; solid:forClass <https://schema.org/EmailMessage> ;
+       solid:instanceContainer ${imports.map((f) => `<${ROOT}${f}>`).join(", ")} .`,
+  );
+  const places = await appPlaces(h.workspace, INDEX);
+  expect(places).toHaveLength(42);
+  expect(places).toContainEqual({ label: "email", url: `${ROOT}integrations/mail-0/` });
+  expect(places).toContainEqual({ label: "email", url: `${ROOT}mail/` });
+  expect(places).toContainEqual({ label: "bookmarks", url: `${ROOT}bookmarks/` });
+});
+
 it("still gives instructions when the list of places can't be read, and tries again", async () => {
   const h = podAt();
   const instructions = createInstructions(h.workspace, settings, () => new Date());
