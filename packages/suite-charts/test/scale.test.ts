@@ -1,6 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
-import { leastSquares, linearScale, niceTicks, pearson, timeScale, toTime } from "../src/scale.js";
+import {
+  leastSquares,
+  linearScale,
+  niceDomain,
+  niceTicks,
+  pearson,
+  timeScale,
+  toTime,
+} from "../src/scale.js";
 
 describe("linearScale", () => {
   it("maps endpoints, interpolates and extrapolates", () => {
@@ -161,5 +170,35 @@ describe("leastSquares", () => {
         { x: 2, y: Infinity },
       ]),
     ).toBeUndefined();
+  });
+});
+
+describe("niceDomain", () => {
+  it.each([
+    [
+      [7050, 9100],
+      [7000, 8000, 9000, 10000],
+    ],
+    [
+      [0, 4],
+      [0, 1, 2, 3, 4],
+    ],
+    [
+      [-3, 12],
+      [-5, 0, 5, 10, 15],
+    ],
+    [
+      [6.1, 7.9],
+      [6, 6.5, 7, 7.5, 8],
+    ],
+  ] as const)("widens %j to round, labelled ends", ([min, max], ticks) => {
+    expect(niceDomain([min, max])).toEqual({ domain: [ticks[0], ticks.at(-1)], ticks });
+  });
+  it("leaves a domain that can't be rounded as it is", () => {
+    expect(niceDomain([5, 5])).toEqual({ domain: [5, 5], ticks: [5] });
+    expect(niceDomain([-Number.MAX_VALUE, Number.MAX_VALUE]).domain).toEqual([
+      -Number.MAX_VALUE,
+      Number.MAX_VALUE,
+    ]);
   });
 });

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import type { XValue } from "./types.js";
 
 export type { XValue } from "./types.js";
@@ -78,6 +79,32 @@ export function niceTicks(min: number, max: number, count = 5): number[] {
     if (ticks.at(-1) !== tick) ticks.push(tick);
   }
   return ticks.length ? ticks : [min, max];
+}
+
+/** A domain widened to round numbers, so that both ends of the axis carry a label. */
+export function niceDomain(
+  [min, max]: readonly [number, number],
+  count = 5,
+): { domain: [number, number]; ticks: number[] } {
+  const inner = niceTicks(min, max, count);
+  const [first, second] = inner;
+  const last = inner.at(-1);
+  if (first === undefined || second === undefined || last === undefined)
+    return { domain: [min, max], ticks: inner };
+  const step = second - first;
+  const round = (value: number) => {
+    const tick = Number(value.toPrecision(14));
+    return Object.is(tick, -0) ? 0 : tick;
+  };
+  const ticks = [...inner];
+  const slack = step * 1e-9;
+  if (first - min > slack) ticks.unshift(round(first - step));
+  if (max - last > slack) ticks.push(round(last + step));
+  const domain: [number, number] = [ticks[0] as number, ticks.at(-1) as number];
+  // Ticks that fell back to the bare ends, or steps lost to rounding, leave the domain as it was.
+  if (!domain.every(Number.isFinite) || domain[0] > min || domain[1] < max || step <= 0)
+    return { domain: [min, max], ticks: inner };
+  return { domain, ticks };
 }
 
 function moments(xs: readonly number[], ys: readonly number[]) {

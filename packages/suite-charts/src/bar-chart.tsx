@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { linearScale, niceTicks } from "./scale.js";
 import {
@@ -26,8 +27,11 @@ export function BarChart(props: BarChartProps) {
       table={
         <DataTable
           title={props.title}
-          headers={["Label", withUnit("Value", props.unit)]}
-          rows={props.data.map((d) => [d.label, (props.formatY ?? numberText)(d.value)])}
+          headers={props.columns ?? ["Label", withUnit("Value", props.unit)]}
+          rows={props.data.map((d) => [
+            d.label,
+            (props.formatValue ?? props.formatY ?? numberText)(d.value),
+          ])}
         />
       }
     >
@@ -40,6 +44,7 @@ function BarPlot({
   data,
   orientation = "vertical",
   formatY = numberText,
+  formatValue = formatY,
   unit,
   width,
   height,
@@ -59,7 +64,7 @@ function BarPlot({
     key: d.id,
     px: horizontal ? scale(d.value) : left + slot * (i + 0.5),
     py: horizontal ? top + slot * (i + 0.5) : scale(d.value),
-    text: `${d.label}: ${withUnit(formatY(d.value), unit)}`,
+    text: `${d.label}: ${withUnit(formatValue(d.value), unit)}`,
   }));
   const interaction = usePoints(marks);
   return (

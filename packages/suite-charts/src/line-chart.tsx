@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useId } from "react";
-import { linearScale, toTime } from "./scale.js";
+import { linearScale, niceDomain, niceTicks, toTime } from "./scale.js";
 import {
   checkSeries,
   DASHES,
@@ -47,7 +47,7 @@ function prepare({ series, events = [], formatX }: LineChartProps) {
           skipped++;
           return [];
         }
-        return [{ ...p, x, key: `point:${s.id}:${index}` }];
+        return [{ ...p, x, index, key: `point:${s.id}:${index}` }];
       })
       .sort((a, b) => a.x - b.x),
   }));
@@ -68,15 +68,32 @@ function prepare({ series, events = [], formatX }: LineChartProps) {
   return { groups, markers, skipped, kind, clock };
 }
 type Prepared = ReturnType<typeof prepare>;
+/** The caller's range as it is, or one that ends on round values, so that its lowest is labelled. */
+function verticalAxis({ groups }: Prepared, { yDomain, band }: LineChartProps) {
+  if (yDomain) return { domain: yDomain, ticks: niceTicks(...yDomain, 5) };
+  const edges = band && Number.isFinite(band.from) && Number.isFinite(band.to);
+  return niceDomain(
+    extent([
+      ...groups.flatMap((s) => s.points.map((p) => p.y)),
+      ...(edges ? [band.from, band.to] : []),
+    ]),
+  );
+}
 export function LineChart(props: LineChartProps) {
   const prepared = prepare(props);
   const formatX = props.formatX ?? (prepared.kind === "time" ? timeText : numberText);
   const formatY = props.formatY ?? numberText;
+  const formatValue = props.formatValue ?? formatY;
   const displayX = (value: XValue) => {
     const x = value instanceof Date ? value.getTime() : toTime(value);
     return Number.isFinite(x) ? formatX(x) : rawX(value);
   };
   const domain = props.yDomain;
+  const vertical = verticalAxis(prepared, props);
+  // A caller who sets the range knows where it starts.
+  const from = props.yDomain ? 0 : Math.min(...vertical.domain);
+  // With headings of its own, a table of one series needn't name it on every row.
+  const named = !props.columns || props.series.length > 1;
   const outside = domain
     ? prepared.groups
         .flatMap((s) => s.points)
@@ -87,6 +104,9 @@ export function LineChart(props: LineChartProps) {
       {...props}
       note={[
         skippedNote(prepared.skipped),
+        from > 0 && prepared.groups.some((s) => s.points.length)
+          ? `The scale starts at ${withUnit(formatY(from), props.unit)}, not at zero.`
+          : "",
         outside
           ? `${outside} ${outside === 1 ? "value is" : "values are"} outside the shown range.`
           : "",
@@ -97,9 +117,17 @@ export function LineChart(props: LineChartProps) {
         <>
           <DataTable
             title={props.title}
-            headers={["Series", "X", withUnit("Value", props.unit), "Label"]}
+            headers={[
+              ...(named ? ["Series"] : []),
+              ...(props.columns ?? ["X", withUnit("Value", props.unit), "Label"]),
+            ]}
             rows={props.series.flatMap((s) =>
-              s.points.map((p) => [s.label, displayX(p.x), formatY(p.y), p.label ?? ""]),
+              s.points.map((p) => [
+                ...(named ? [s.label] : []),
+                displayX(p.x),
+                formatValue(p.y),
+                p.label ?? "",
+              ]),
             )}
           />
           {props.band && Number.isFinite(props.band.from) && Number.isFinite(props.band.to) && (
@@ -128,6 +156,8 @@ export function LineChart(props: LineChartProps) {
             height={height}
             formatX={formatX}
             formatY={formatY}
+            formatValue={formatValue}
+            vertical={vertical}
             axisFormatX={
               props.formatX ??
               (prepared.kind === "time" ? (n) => timeText(n).slice(0, 10) : numberText)
@@ -148,9 +178,11 @@ function LinePlot({
   height,
   unit,
   title,
-  yDomain,
+  vertical,
   formatX,
   formatY,
+  formatValue,
+  onSelect,
   band,
   axisFormatX,
 }: LineChartProps &
@@ -159,6 +191,8 @@ function LinePlot({
     height: number;
     formatX: (n: number) => string;
     formatY: (n: number) => string;
+    formatValue: (n: number) => string;
+    vertical: ReturnType<typeof verticalAxis>;
     axisFormatX: (n: number) => string;
   }) {
   const left = 62,
@@ -168,19 +202,19 @@ function LinePlot({
   const all = groups.flatMap((s) => s.points);
   const xd = extent([...all.map((p) => p.x), ...markers.map((e) => e.x)], false, kind === "time");
   const bandValid = band && Number.isFinite(band.from) && Number.isFinite(band.to);
-  const yd =
-    yDomain ?? extent([...all.map((p) => p.y), ...(bandValid ? [band.from, band.to] : [])]);
+  const yd = vertical.domain;
   const x = linearScale(xd, [left, right]),
     y = linearScale(yd, [bottom, top]);
-  const pointMarks: (Mark & { slot: number })[] = groups.flatMap((s) =>
+  const pointMarks: (Mark & { slot: number; choose: () => void })[] = groups.flatMap((s) =>
     s.points
       .filter((p) => p.y >= Math.min(...yd) && p.y <= Math.max(...yd))
       .map((p) => ({
         slot: s.slot,
+        choose: () => onSelect?.(s.id, p.index),
         key: p.key,
         px: x(p.x),
         py: y(p.y),
-        text: `${s.label}, ${formatX(p.x)}: ${withUnit(formatY(p.y), unit)}${p.label ? `, ${p.label}` : ""}`,
+        text: `${s.label}, ${formatX(p.x)}: ${withUnit(formatValue(p.y), unit)}${p.label ? `, ${p.label}` : ""}`,
       })),
   );
   const eventMarks: Mark[] = markers.map((event) => ({
@@ -190,7 +224,9 @@ function LinePlot({
     text: `${formatX(event.x)}: ${event.label}`,
   }));
   const marks = [...pointMarks, ...eventMarks];
-  const interaction = usePoints(marks);
+  const interaction = usePoints(marks, (mark) =>
+    pointMarks.find((point) => point.key === mark.key)?.choose(),
+  );
   const clip = useId();
   const tickValues = [...new Set(all.map((p) => p.x))].sort((a, b) => a - b);
   const ticks = [
@@ -212,25 +248,12 @@ function LinePlot({
         role="group"
         aria-label={`${title} plot`}
         className="sc-svg"
-        onMouseLeave={() => interaction.hover(undefined)}
-        onMouseMove={(event) => {
-          const bounds = event.currentTarget.getBoundingClientRect();
-          const px = event.clientX - bounds.left,
-            py = event.clientY - bounds.top;
-          if (px < left || px > right || py < top || py > bottom) {
-            interaction.hover(undefined);
-            return;
-          }
-          let closest: Mark | undefined;
-          for (const mark of marks)
-            if (
-              !closest ||
-              Math.abs(mark.px - px) < Math.abs(closest.px - px) ||
-              (mark.px === closest.px && Math.abs(mark.py - py) < Math.abs(closest.py - py))
-            )
-              closest = mark;
-          interaction.hover(closest?.key);
-        }}
+        {...interaction.plot((dx, dy) => Math.abs(dx) + Math.abs(dy) * 1e-6, {
+          left,
+          right,
+          top,
+          bottom,
+        })}
       >
         <defs>
           <clipPath id={clip}>
@@ -244,6 +267,7 @@ function LinePlot({
         </defs>
         <YAxis
           domain={yd}
+          ticks={vertical.ticks}
           scale={y}
           left={left}
           right={right}
@@ -321,7 +345,7 @@ function LinePlot({
             <g
               key={mark.key}
               {...interaction.props(mark, i)}
-              className={`sc-point sc-series-${slot + 1}${pointMarks.length * 12 > right - left ? " sc-dense" : ""}`}
+              className={`sc-point sc-series-${slot + 1}${pointMarks.length * 12 > right - left ? " sc-dense" : ""}${interaction.activeClass(mark)}`}
             >
               <circle className="sc-hit" cx={mark.px} cy={mark.py} r="12" />
               <circle className="sc-mark" cx={mark.px} cy={mark.py} r="4" />
