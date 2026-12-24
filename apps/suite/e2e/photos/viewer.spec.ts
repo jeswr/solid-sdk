@@ -104,3 +104,41 @@ test("the round upload button is as large as in the other apps", async ({ page }
   const box = await page.getByRole("button", { name: "Upload", exact: true }).boundingBox();
   expect([box?.width, box?.height]).toEqual([56, 56]);
 });
+
+test("a finger swipes to the next photo and down to close, and two zoom", async ({ page }) => {
+  test.skip((page.viewportSize()?.width ?? 0) >= 700, "Touch screens only");
+  await open(page);
+  await page
+    .getByRole("link", { name: /^Open / })
+    .first()
+    .click();
+  const name = viewer(page).locator(".pho-bar-title h1");
+  const first = (await name.textContent()) as string;
+  const client = await page.context().newCDPSession(page);
+  const touch = (
+    type: "touchStart" | "touchMove" | "touchEnd",
+    ...touchPoints: { x: number; y: number; id?: number }[]
+  ) => client.send("Input.dispatchTouchEvent", { type, touchPoints });
+  await touch("touchStart", { x: 320, y: 400 });
+  for (const x of [260, 180, 60]) await touch("touchMove", { x, y: 400 });
+  await touch("touchEnd");
+  await expect(name).not.toHaveText(first);
+  const second = (await name.textContent()) as string;
+  const fingers = (apart: number) =>
+    [
+      { x: 187 - apart, y: 400, id: 1 },
+      { x: 187 + apart, y: 400, id: 2 },
+    ] as const;
+  await touch("touchStart", ...fingers(30));
+  for (const apart of [50, 80, 110]) await touch("touchMove", ...fingers(apart));
+  await touch("touchEnd");
+  const zoom = viewer(page).getByRole("button", { name: "Reset zoom", exact: true });
+  await expect(zoom).toHaveText(/^[23]\d\d%$/);
+  await expect(name).toHaveText(second);
+  await zoom.click();
+  await expect(zoom).toHaveCount(0);
+  await touch("touchStart", { x: 187, y: 300 });
+  for (const y of [360, 450, 560]) await touch("touchMove", { x: 187, y });
+  await touch("touchEnd");
+  await expect(viewer(page)).toHaveCount(0);
+});

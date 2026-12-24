@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 
 // The box used to offer nothing from Photos: only pressing Enter found anything.
-test("the search box offers places, keywords and albums while someone types", async ({ page }) => {
+test("the search box finds places, albums and photos while someone types", async ({ page }) => {
   await seedDemoSession(page);
   await page.goto("/photos");
   await expect(page.locator(".pho-page .pho-grid")).toHaveAttribute("data-count", "30", {
@@ -16,6 +16,9 @@ test("the search box offers places, keywords and albums while someone types", as
   await box.pressSequentially("ghe");
   const matches = page.getByRole("list", { name: "Matches in Photos", exact: true });
   await expect(matches.getByRole("link", { name: /^Ghent trip.*Album/ })).toBeVisible();
+  await box.fill("cat on");
+  await expect(matches.getByRole("link", { name: /^Cat on the bed.*Photo$/ })).toBeVisible();
+  await box.fill("ghe");
   await matches.getByRole("link", { name: /^Ghent.*Place/ }).click();
   await expect(page).toHaveURL(/\/photos\/search\?q=Ghent$/);
   await expect(page.locator(".pho-page .pho-grid")).toHaveAttribute("data-count", "8");

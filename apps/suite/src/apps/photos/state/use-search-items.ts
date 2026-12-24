@@ -3,11 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { useAppSearchItems } from "@/shell/search/search-context";
+import { photoHref } from "../components/photo-grid";
 import { searchOffers } from "../lib/data/search";
 import type { usePhotos } from "./photos-context";
 import { usePlaceNames } from "./places";
 
-/** Lets the header's box offer places, keywords, months and albums while someone types. */
+/** Lets the header's box find albums, places, keywords, months and photos while someone types. */
 export function usePhotosSearchItems(state: ReturnType<typeof usePhotos>) {
   const { photos, albums, favourites, session, status } = state;
   // The names of places are loaded only for someone who searches.
@@ -38,8 +39,16 @@ export function usePhotosSearchItems(state: ReturnType<typeof usePhotos>) {
         parent: kind,
         href: `/photos/search?q=${encodeURIComponent(query)}`,
       })),
+      ...photos.map((photo) => ({
+        ...about,
+        id: photo.ref,
+        title: photo.name,
+        body: [photo.description, ...photo.keywords].join(" "),
+        parent: photo.kind === "video" ? "Video" : "Photo",
+        href: photoHref(photo.ref, "/photos"),
+      })),
     ];
   }, [searching, status, photos, albums, favourites, places]);
-  // Photos themselves are found in the storage, by the shell.
-  useAppSearchItems(session.webId, "photos", items, true);
+  // With everything here, the shell need not read the whole storage to search in Photos.
+  useAppSearchItems(session.webId, "photos", items);
 }

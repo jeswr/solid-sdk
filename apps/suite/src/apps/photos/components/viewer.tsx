@@ -267,7 +267,7 @@ export function Viewer({
                 <IconButton
                   label="Previous photo"
                   variant="ghost"
-                  aria-disabled={!previous}
+                  disabled={!previous}
                   onClick={() => step(-1)}
                 >
                   <ChevronLeft size={28} />
@@ -277,7 +277,7 @@ export function Viewer({
                 <IconButton
                   label="Next photo"
                   variant="ghost"
-                  aria-disabled={!next}
+                  disabled={!next}
                   onClick={() => step(1)}
                 >
                   <ChevronRight size={28} />
