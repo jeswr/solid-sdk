@@ -6,6 +6,7 @@ export type {
   AnswerOptions,
   PodAnswer,
   PodDose,
+  PodDue,
   PodFact,
   PodItem,
   PodItemKind,

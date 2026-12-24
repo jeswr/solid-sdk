@@ -51,18 +51,21 @@ describe("medications", () => {
     ],
     ["Do I take any strong aspirin?", "Nothing in your pod mentions “strong”."],
     ["Do I take the train?", "I couldn't find an answer to that in your pod."],
-    ["Have I taken my iron today?", "Marked as taken today, Wednesday 23 December: Iron at 08:02."],
+    [
+      "Have I taken my iron today?",
+      "Marked as taken today, Wednesday 23 December: Iron at 08:02. Still to come: Iron at 20:00.",
+    ],
     [
       "Have I taken my tablets today?",
-      "Marked as taken today, Wednesday 23 December: Iron at 08:02. Health has no dose of Vitamin D marked for then.",
+      "Marked as taken today, Wednesday 23 December: Iron at 08:02. Not marked yet: Vitamin D at 08:00. Still to come: Iron at 20:00.",
     ],
     [
       "Did I take my tablets yesterday?",
-      "Marked as taken yesterday, Tuesday 22 December: Iron at 08:10. Marked as skipped: Iron at 20:15. Health has no dose of Vitamin D marked for then.",
+      "Marked as taken yesterday, Tuesday 22 December: Iron at 08:10. Marked as skipped: Iron at 20:00. Health has no dose of Vitamin D marked for then.",
     ],
     [
       "Did I skip my iron yesterday?",
-      "Marked as taken yesterday, Tuesday 22 December: Iron at 08:10. Marked as skipped: Iron at 20:15.",
+      "Marked as taken yesterday, Tuesday 22 December: Iron at 08:10. Marked as skipped: Iron at 20:00.",
     ],
     [
       "Did I take loratadine today?",
@@ -74,23 +77,23 @@ describe("medications", () => {
     ],
     [
       "Did I take my iron this week?",
-      "Marked as taken this week (Monday 21 to Sunday 27 December): Iron today, Wednesday 23 December at 08:02, Iron yesterday, Tuesday 22 December at 08:10, Iron on Monday 21 December at 20:05 and Iron on Monday 21 December at 08:05. Marked as skipped: Iron yesterday, Tuesday 22 December at 20:15.",
+      "Marked as taken this week (Monday 21 to Sunday 27 December): Iron, 4 of 5 doses due. Marked as skipped: Iron yesterday, Tuesday 22 December at 20:00.",
     ],
     [
       "Did I miss any doses this week?",
-      "Not every daily dose is marked in Health this week (Monday 21 to Sunday 27 December): Vitamin D on Monday 21 December and Tuesday 22 December. Marked as skipped: Iron yesterday, Tuesday 22 December at 20:15.",
+      "Marked as taken this week (Monday 21 to Sunday 27 December): Iron, 4 of 5 doses due. Marked as skipped: Iron yesterday, Tuesday 22 December at 20:00. Not marked yet today: Vitamin D at 08:00. No dose of Vitamin D or Vitamin B12 has been marked in Health so far.",
     ],
     [
       "Did I miss any iron last week?",
-      "Not every daily dose is marked in Health last week (Monday 14 to Sunday 20 December): Iron on Monday 14 December, Tuesday 15 December, Wednesday 16 December and Thursday 17 December.",
+      "Marked as taken last week (Monday 14 to Sunday 20 December): Iron, all 6 doses due. Health can only say which doses were missed for Iron from Friday 18 December.",
     ],
     [
       "Did I miss any vitamin D this month?",
-      "Not every daily dose is marked in Health in December: Vitamin D on Tuesday 1 December, Wednesday 2 December, Thursday 3 December, Friday 4 December, Saturday 5 December, Sunday 6 December, Monday 7 December and 15 more.",
+      "Not marked yet today: Vitamin D at 08:00. No dose of Vitamin D has been marked in Health so far.",
     ],
     [
       "Did I miss a dose of loratadine this week?",
-      "Loratadine is not for every day, so Health can't say that a dose was missed.",
+      "Health has no dose of Loratadine marked this week (Monday 21 to Sunday 27 December).",
     ],
     ["How often did I take loratadine?", "Loratadine is marked as taken once."],
     [
@@ -111,11 +114,11 @@ describe("medications", () => {
     ],
     [
       "What's my next dose?",
-      "Your next dose is Iron (1 tablet), today, Wednesday 23 December at 20:00.",
+      "Your next dose is Iron (1 tablet), today, Wednesday 23 December at 20:00. Not marked yet today: Vitamin D at 08:00.",
     ],
     [
       "Which tablets are due today?",
-      "Your next dose is Iron (1 tablet), today, Wednesday 23 December at 20:00.",
+      "Due today, Wednesday 23 December: Iron at 08:00 (1 tablet, marked as taken), Vitamin D at 08:00 (2 drops, not marked yet) and Iron at 20:00 (1 tablet).",
     ],
     ["What medicine did Bob mention?", "Nothing in your pod mentions “Bob”."],
     ["Which tablets are for the moon?", "Nothing in your pod mentions “moon”."],
@@ -131,7 +134,10 @@ describe("medications", () => {
       "How often do I take iron?",
       "Health has Iron: 1 tablet, every day at 08:00 and 20:00. Your note: “With orange juice.”",
     ],
-    ["How many tablets have I taken?", "“Loratadine” says: “For hay fever.”"],
+    [
+      "How many tablets have I taken?",
+      "Iron is marked as taken 10 times and Loratadine is marked as taken once.",
+    ],
     [
       "Am I on aspirin?",
       "Health has no medication called “aspirin”. It has Iron, Vitamin D, Vitamin B12, Loratadine and Amoxicillin.",
@@ -391,11 +397,232 @@ describe("readings", () => {
   ]);
 });
 
+describe("questions that a reviewer got wrong answers to", () => {
+  answers([
+    [
+      "Have I taken all my medication this week?",
+      "Marked as taken this week (Monday 21 to Sunday 27 December): Iron, 4 of 5 doses due. Marked as skipped: Iron yesterday, Tuesday 22 December at 20:00. Not marked yet today: Vitamin D at 08:00. No dose of Vitamin D or Vitamin B12 has been marked in Health so far.",
+    ],
+    [
+      "Did I take my iron at 7pm yesterday?",
+      "Marked as taken yesterday, Tuesday 22 December: Iron at 08:10. Marked as skipped: Iron at 20:00.",
+    ],
+    ["Did I take my iron yesterday evening?", "Marked as skipped: Iron at 20:00."],
+    [
+      "How many iron tablets did I take last week?",
+      "Iron is marked as taken six times last week (Monday 14 to Sunday 20 December).",
+    ],
+    [
+      "What pills are due tomorrow?",
+      "Due tomorrow, Thursday 24 December: Iron at 08:00 (1 tablet), Vitamin D at 08:00 (2 drops) and Iron at 20:00 (1 tablet).",
+    ],
+    ["What do I take on Sundays?", "Due on Sunday 27 December: Vitamin B12 at 09:30."],
+    [
+      "What do I take on Thursdays?",
+      "Due on Thursday 24 December: Iron at 08:00 (1 tablet), Vitamin D at 08:00 (2 drops) and Iron at 20:00 (1 tablet).",
+    ],
+    [
+      "What medication do I take tomorrow morning?",
+      "Due tomorrow morning: Iron at 08:00 (1 tablet) and Vitamin D at 08:00 (2 drops).",
+    ],
+    [
+      "Can I take loratadine?",
+      "Health can't say what is safe to take. Health has Loratadine: 10 mg, as needed. Your note: “For hay fever.”",
+    ],
+    [
+      "Do I take vitamin C?",
+      "Health has no medication called “vitamin C”. It has Iron, Vitamin D, Vitamin B12, Loratadine and Amoxicillin.",
+    ],
+    [
+      "Do I take vitamin K and iron?",
+      "Health has no medication called “vitamin K”. It has Iron, Vitamin D, Vitamin B12, Loratadine and Amoxicillin.",
+    ],
+    ["Should I take vitamin D?", "Health has Vitamin D: 2 drops, every day at 08:00."],
+    [
+      "Do I take iron a day?",
+      "Health has Iron: 1 tablet, every day at 08:00 and 20:00. Your note: “With orange juice.”",
+    ],
+    [
+      "Did I have a hepatitis B jab?",
+      "Health has no immunisation called “hepatitis B”. It has Flu, Hepatitis A and Typhoid.",
+    ],
+    ["Did I have a hepatitis A jab?", "Health has Hepatitis A, Thursday 8 February 2024."],
+    ["How many times have I had low iron?", "I couldn't find an answer to that in your pod."],
+    ["Did I give it a shot?", "Nothing in your pod mentions “shot”."],
+    ["Did I get shot?", "I didn't understand “shot”, so I can't answer that."],
+    [
+      "What shots have I had?",
+      "Health has three immunisations: Flu, Monday 12 October; Hepatitis A, Thursday 8 February 2024; Typhoid.",
+    ],
+    ["When was my last flu shot?", "The latest in Health is Flu, Monday 12 October."],
+    [
+      "I worked out the total, did I send it?",
+      "I didn't understand “worked”, so I can't answer that.",
+    ],
+    ["What should I take with me?", "I didn't understand “take”, so I can't answer that."],
+    ["How much does my suitcase weigh?", "Nothing in your pod mentions “suitcase”."],
+    ["How did I sleep at the hotel?", "I couldn't find an answer to that in your pod."],
+    [
+      "How many steps to renew my passport?",
+      "I didn't understand “renew”, so I can't answer that.",
+    ],
+    ["What did my pulse survey say?", "Nothing in your pod mentions “pulse”."],
+    ["Where is my sleep playlist?", "I didn't understand “playlist”, so I can't answer that."],
+    ["How is my new tablet?", "“Loratadine” says: “For hay fever.”"],
+    ["When did I go to sleep last night?", "I didn't understand “night”, so I can't answer that."],
+    ["How many readings of my weight are there?", "“Weight” is the closest match."],
+    ["How many times did I weigh myself?", "I couldn't find an answer to that in your pod."],
+    ["How long have I been running?", "“Common” is the closest match."],
+    ["How many steps today?", "You took 1,500 steps today, Wednesday 23 December, so far."],
+    ["Steps last week", "You took 12,000 steps on Sunday 20 December."],
+    [
+      "Average weight in November",
+      "Health has no weight reading for November. The latest is 73.4 kg, today, Wednesday 23 December at 07:08.",
+    ],
+    [
+      "How many runs this week?",
+      "Health has no run this week (Monday 21 to Sunday 27 December). The latest was “Harbour loop”, 5 km in 30 minutes, on Sunday 20 December.",
+    ],
+    [
+      "How many km did I run this month?",
+      "Health has two runs in December, 8 km in 45 minutes in all. The latest: “Harbour loop”, 5 km in 30 minutes, on Sunday 20 December.",
+    ],
+    [
+      "How many runs this month?",
+      "Health has two runs in December, 8 km in 45 minutes in all. The latest: “Harbour loop”, 5 km in 30 minutes, on Sunday 20 December.",
+    ],
+    [
+      "Did I do yoga in November?",
+      "Health has one yoga workout in November: “Stretching”, on Tuesday 10 November.",
+    ],
+    ["Did I swim this month?", "I didn't understand “swim”, so I can't answer that."],
+    ["Which arm was my flu jab in?", "Nothing in your pod mentions “arm”."],
+    [
+      "Is my weight ok?",
+      "Your weight was 73.4 kg today, Wednesday 23 December at 07:08, the latest in Health.",
+    ],
+    [
+      "When is my iron due tomorrow?",
+      "Due tomorrow, Thursday 24 December: Iron at 08:00 (1 tablet) and Iron at 20:00 (1 tablet).",
+    ],
+    [
+      "Do I take iron every day?",
+      "Health has Iron: 1 tablet, every day at 08:00 and 20:00. Your note: “With orange juice.”",
+    ],
+    [
+      "What medication am I on?",
+      "Health has four current medications: Iron, 1 tablet, every day at 08:00 and 20:00; Vitamin D, 2 drops, every day at 08:00; Vitamin B12, every Sunday at 09:30; Loratadine, 10 mg, as needed.",
+    ],
+    [
+      "Did I take my iron on Christmas Day?",
+      "Health has no dose marked on Thursday 25 December 2025.",
+    ],
+    [
+      "How much sleep last night?",
+      "You slept 7 hours 1 minute in the night to Wednesday 23 December.",
+    ],
+    [
+      "What was my sleep last week?",
+      "Health has no sleep reading for last week (Monday 14 to Sunday 20 December). The latest is 7 hours 1 minute, the night to Wednesday 23 December.",
+    ],
+  ]);
+});
+
+describe("what has not happened yet, and what nobody marked", () => {
+  const medicine = (title: string, rest: Partial<PodItem>, also: Record<string, string> = {}) =>
+    make("health", title, { also: { type: "medication", repeats: "every day", ...also }, ...rest });
+  const later = medicine("Zinc", {}, { times: "08:00", started: "2027-01-04" });
+  it("does not count a medication that starts later as one that is taken", () => {
+    expect(ask("What medication do I take?", [...medications, later]).text).toMatch(
+      /^Health has four current .*\. Not started yet: Zinc, from Monday 4 January\.$/u,
+    );
+    expect(ask("Do I take zinc?", [later]).text).toBe(
+      "Health has Zinc starting on Monday 4 January: every day at 08:00.",
+    );
+    expect(ask("When did I start taking zinc?", [later]).text).toBe(
+      "Health has no start date for Zinc that has passed.",
+    );
+  });
+  it("names the doses of a finished day that were not marked", () => {
+    const zinc = medicine("Zinc", {
+      doses: [{ at: "2026-12-21T08:01:00Z", taken: true, due: "2026-12-21T08:00:00Z" }],
+      schedule: [
+        { at: "2026-12-21T08:00:00Z", state: "taken" },
+        { at: "2026-12-21T20:00:00Z", state: "missed" },
+        { at: "2026-12-22T08:00:00Z", state: "missed" },
+      ],
+    });
+    expect(ask("Did I take my zinc on Monday?", [zinc]).text).toBe(
+      "Marked as taken on Monday 21 December: Zinc at 08:01. Not marked: Zinc at 20:00.",
+    );
+    expect(ask("Did I miss any zinc this week?", [zinc]).text).toBe(
+      "Marked as taken this week (Monday 21 to Sunday 27 December): Zinc, 1 of 3 doses due. Not marked: Zinc on Monday 21 December at 20:00 and Zinc yesterday, Tuesday 22 December at 08:00.",
+    );
+  });
+  it("offers the next dose that is still open, not one taken early", () => {
+    const zinc = medicine("Zinc", {
+      schedule: [
+        { at: "2026-12-23T20:00:00Z", state: "taken" },
+        { at: "2026-12-24T08:00:00Z", state: "later" },
+      ],
+    });
+    expect(ask("What's my next dose?", [zinc]).text).toBe(
+      "Your next dose is Zinc, tomorrow, Thursday 24 December at 08:00.",
+    );
+  });
+  it("says so when it can't tell when something is due", () => {
+    const own = medicine("Cream", {}, { repeats: "on a schedule of its own" });
+    expect(ask("What tablets are due today?", [...medications, own]).text).toMatch(
+      /\. Health can't say when Cream is due\.$/u,
+    );
+    expect(ask("What tablets are due today?", [medications[2] as PodItem]).text).toBe(
+      "Health has no dose of Vitamin B12 due today, Wednesday 23 December.",
+    );
+    expect(ask("What do I take every Monday?", [medications[2] as PodItem]).text).toContain(
+      "Vitamin B12",
+    );
+  });
+  it("leaves out jabs, runs and readings that are dated in the future", () => {
+    const future = [
+      make("health", "Flu", { date: "2027-10-12", also: { type: "immunisation" } }),
+      make("health", "Race", {
+        date: "2026-12-27T09:00:00Z",
+        group: "Run",
+        also: { type: "workout" },
+      }),
+      make("health", "Weight", {
+        also: { type: "reading" },
+        readings: {
+          unit: "kg",
+          values: [
+            { at: "2026-12-20", value: 70 },
+            { at: "2027-12-20", value: 60 },
+          ],
+        },
+      }),
+    ];
+    expect(ask("When was my last flu jab?", future).text).not.toContain("2027");
+    expect(ask("What was my last run?", future).text).not.toContain("Your last run");
+    expect(ask("What is my latest weight?", future).text).toBe(
+      "Your weight was 70 kg on Sunday 20 December, the latest in Health.",
+    );
+  });
+});
+
 describe("what an answer leaves out or leaves to others", () => {
   it.each([
     ["Is my blood pressure normal?", "normal"],
     ["What's my resting heart rate?", "resting"],
     ["When is my next loratadine tablet?", "next"],
+    ["Can I take loratadine and ibuprofen together?", "ibuprofen"],
+    ["Am I on warfarin and iron?", "on warfarin"],
+    ["What is the maximum dose of iron?", "maximum"],
+    ["Is it safe to take two iron tablets?", "two"],
+    ["Do I take iron twice a day?", "twice"],
+    ["Do I have hay fever and asthma?", "asthma"],
+    ["Did I develop hay fever in June?", "in June"],
+    ["steps before 9am yesterday", "before 9am yesterday"],
+    ["How many steps did I do yesterday morning?", "yesterday morning"],
   ])("says that %s was not fully answered", (question, word) => {
     const answer = ask(question);
     expect(answer.unchecked).toEqual([word]);
@@ -452,6 +679,10 @@ describe("how dates and times are written", () => {
     expect(ask("What is my latest weight?", series, "not a locale!").text).toBe(
       "Your weight was 73.4 kg today, Wednesday 23 December at 07:08, the latest in Health.",
     );
+  });
+  it("ends a sentence once after a Canadian time, and keeps to these digits", () => {
+    expect(ask("What's my next dose?", medications, "en-CA").text).toMatch(/8:00\spm\. Not/u);
+    expect(ask("What's my next dose?", medications, "en-u-nu-arab").text).toMatch(/8:00|20:00/u);
   });
   it("keeps English words beside the reader's own clock", () => {
     expect(wordsLocale(undefined)).toBe("en-GB");

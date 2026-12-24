@@ -7,7 +7,7 @@
 import { checkRememberFact, MAX_REMEMBER_FACT_LENGTH } from "@jeswr/agent-memory/contract";
 import type { ActionProposal } from "@jeswr/agent-model";
 import { plainText } from "./chips";
-import { type Addition, additionIn, type Unclear } from "./demo-additions";
+import { type Addition, additionIn, asksReminder, type Unclear } from "./demo-additions";
 import {
   type DemoPerson,
   emailPreview,
@@ -68,6 +68,10 @@ const ADDITIONS: Record<Addition["kind"] | Unclear, string> = {
   task: "Here is the task. Check it, then press Add to Tasks. I can't add it myself.",
   event: "Here is the event. Check it, then press Add to calendar. I can't add it myself.",
   title: "What should it say? For example: Add a task to buy milk tomorrow.",
+  month:
+    "Is that a day or a month first? Ask me again with the month as a word. For example: Add a task to pay rent on 1 February.",
+  time: "I couldn't read the time, so I haven't guessed. Give me a start, and an end or a length. For example: Create an event for lunch with Bob on Monday from 1pm to 2:30pm.",
+  days: "In this demo I can only put together an event on one day. Calendar can do longer ones: open it and choose New event.",
   date: "Which day is it? For example: Create an event for lunch with Bob on Monday at 1pm.",
   repeats:
     "I can't set up something that repeats in this demo. Tasks and Calendar can: open one of them and choose how often.",
@@ -468,6 +472,8 @@ async function summary(k: DemoKnowledge): Promise<DemoReply> {
     )}\n\nI can answer any of them. Nothing is sent until you approve it.`,
   };
 }
+const HEALTH =
+  /\b(?:doses?|medic(?:ation|ations|ines?)|meds|tablets?|pills?|vitamins?|sleep|slept|weigh\w*|(?:my|many) steps|workouts?|heart rate|blood pressure|vaccin\w*|jabs?)\b|\b(?:i|i've) (?:miss(?:ed)?|skip(?:ped)?|taken?) (?:my|any) (?!(?:messages?|emails?|mail|calls?|meetings?|tasks?|deadlines?|appointments?|events?|news|train|flight|bus|turn|chance)\b)\w+/i;
 const WHO_WROTE =
   /^(?:who|has any(?:one|body)|did any(?:one|body))\b.*\b(?:e?mail(?:ed)?|messaged?|writ(?:e|ten)|wrote|contact(?:ed)?)\b/i;
 /** Who wrote, on the day asked about or at any time. */
@@ -520,7 +526,7 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
   if (addition) {
     const kind = typeof addition === "string" ? addition : addition.kind;
     return {
-      text: kind === "task" && /\bremind(?:er)?\b/i.test(text) ? NO_REMINDERS : ADDITIONS[kind],
+      text: kind === "task" && asksReminder(plainText(text)) ? NO_REMINDERS : ADDITIONS[kind],
     };
   }
   const request = REQUEST.exec(text);
@@ -572,13 +578,17 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
         : "Nothing yet. Tell me something with /remember and I will keep it once you approve it.",
     };
   if (WHO_WROTE.test(text)) return whoWrote(text, k);
+  // "Did I miss any doses?" and "What does my sleep look like this week?" are about Health.
+  const health = HEALTH.test(text);
   if (
+    !health &&
     /\b(?:attention|urgent|(?:do|start with|look at|deal with|tackle) first|waiting for me|missed?|priorit(?:y|ies|ise))\b/i.test(
       text,
     )
   )
     return attention(k);
   if (
+    !health &&
     /\b(?:plan|schedule|agenda|what's on|what is on|whats on|look like|busy)\b/i.test(text) &&
     /\b(?:week|day|today|tomorrow|tonight|on\??$)\b/i.test(text)
   )

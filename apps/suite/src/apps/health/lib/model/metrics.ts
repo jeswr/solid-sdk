@@ -136,6 +136,8 @@ export function measurements(
   document: HealthDocument,
   kind: MetricKind,
   range: Range,
+  /** Told of a reading in a unit that is not Health's own, and the rest is returned without it. */
+  foreign?: (iri: string) => void,
 ): Measurement[] {
   validateRange(range);
   const metric = METRICS[kind];
@@ -167,7 +169,9 @@ export function measurements(
       observation.unit !== `${NS.UNIT}${metric.unit}` ||
       observation.unitCode !== metric.unitCode
     ) {
-      throw new TypeError("Measurement unit needs normalization");
+      if (!foreign) throw new TypeError("Measurement unit needs normalization");
+      foreign(observation.value);
+      continue;
     }
     const details = new Details(observation as Term, document, documentFactory);
     const entry: Measurement = {

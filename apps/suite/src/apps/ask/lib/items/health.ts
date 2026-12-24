@@ -1,16 +1,17 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Health's records, readings, workouts and doses, as Health itself reads them. */
-import type { PodFact, PodItem } from "@jeswr/pod-ask";
+import type { PodDue, PodFact, PodItem } from "@jeswr/pod-ask";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
+import { scheduledDoses } from "@/apps/health/lib/data/doses";
 import { CATALOGUE, type MetricId, sleepDays } from "@/apps/health/lib/data/metrics";
 import {
   type ClinicalKind,
   type ClinicalRecord,
   clinicalRecord,
-  nextDose,
 } from "@/apps/health/lib/data/records";
 import { metresOf, secondsOf } from "@/apps/health/lib/data/workout-stats";
+import { shift } from "@/apps/health/lib/diary-time";
 import { type DoseRecord, doses } from "@/apps/health/lib/model/doses";
 import { METRICS, type MetricKind, measurements } from "@/apps/health/lib/model/metrics";
 import { HealthDocument } from "@/apps/health/lib/model/model";
@@ -55,6 +56,30 @@ function repeats(record: ClinicalRecord, timeZone: string): PodFact[] {
     : fact("repeats", `${often} at ${times.join(" and ")} (${record.timeZone} time)`);
 }
 
+/** How far back it is said which doses were marked, and how many days ahead what is due. */
+const BACK = 400;
+const AHEAD = 9;
+/**
+ * What became of each dose, as Health counts it: from the first day that one was marked, or that
+ * the schedule changed. Days before anybody kept track are not days that were missed.
+ */
+function dueTimes(record: ClinicalRecord, logged: readonly DoseRecord[], now: Date): PodDue[] {
+  const today = shift(now, 0);
+  const first = logged.reduce(
+    (day, { scheduledAt, at }) => Math.min(day, (scheduledAt ?? at).getTime()),
+    today.getTime(),
+  );
+  const start = Math.max(
+    shift(new Date(first), 0).getTime(),
+    record.scheduleChanged ? shift(record.scheduleChanged, 0).getTime() : 0,
+    shift(now, -BACK).getTime(),
+  );
+  const from = new Date(Math.min(start, today.getTime()));
+  return scheduledDoses(record, logged, from, shift(now, AHEAD), now).map(
+    ({ scheduledAt, state }) => ({ at: scheduledAt.toISOString(), state }),
+  );
+}
+
 /** One item for each record and workout, and one for each thing that is measured. */
 export function health(source: PodSource): PodItem[] {
   const { now, timeZone } = source;
@@ -84,7 +109,7 @@ export function health(source: PodSource): PodItem[] {
         .map(({ value }) => {
           const record = clinicalRecord(value, document, kind);
           const medication = kind === "medications";
-          const next = medication && !ended(record, now) ? nextDose(record, now) : null;
+          const logged = taken.get(value) ?? [];
           return item({
             url: value,
             kind: "health",
@@ -101,13 +126,17 @@ export function health(source: PodSource): PodItem[] {
                     ...repeats(record, timeZone),
                     ...dated("started", record.date),
                     ...dated("ends", record.endDate),
-                    ...fact("next dose", isoOf(next ?? undefined), "date"),
                   ]
                 : []),
             ],
-            doses: (taken.get(value) ?? [])
+            doses: logged
               .toSorted((a, b) => a.at.getTime() - b.at.getTime())
-              .map(({ at, outcome }) => ({ at: at.toISOString(), taken: outcome === "taken" })),
+              .map(({ at, outcome, scheduledAt }) => ({
+                at: at.toISOString(),
+                taken: outcome === "taken",
+                ...(scheduledAt ? { due: scheduledAt.toISOString() } : {}),
+              })),
+            ...(medication ? { schedule: dueTimes(record, logged, now) } : {}),
             modified,
           });
         }),
@@ -134,7 +163,7 @@ export function health(source: PodSource): PodItem[] {
   });
 
   const all = (kind: MetricKind) =>
-    read((document) => measurements(document, kind, EVER)).sort(
+    read((document) => measurements(document, kind, EVER, () => {})).sort(
       (a, b) => a.at.getTime() - b.at.getTime() || a.iri.localeCompare(b.iri),
     );
   const measured = CATALOGUE.flatMap(({ id, label, kinds }) => {
@@ -182,5 +211,3 @@ const isHealth = (type: string) =>
   type.startsWith(NS.POD_HEALTH) ||
   type === `${NS.SCHEMA}ExerciseAction` ||
   type === `${NS.SCHEMA}ConsumeAction`;
-const ended = ({ endDate }: ClinicalRecord, now: Date) =>
-  !!endDate && endDate < now.toISOString().slice(0, 10);

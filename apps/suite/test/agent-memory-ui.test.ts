@@ -5,7 +5,7 @@ import {
   prepareOwnerMemory,
   writeMemoryEvidence,
 } from "@jeswr/agent-memory/contract";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentWorkspaceProvider } from "../src/apps/agent/lib/hooks";
 import * as mandates from "../src/apps/agent/lib/mandates";
 import * as memories from "../src/apps/agent/lib/memory";
@@ -13,6 +13,7 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, h, mount } from "./drive-ui-dom";
+import { clearMessages, messages, shown } from "./unsaved-toasts";
 
 const device = vi.hoisted(() => ({ status: "ready" }));
 vi.mock("next/navigation", () => ({
@@ -38,6 +39,7 @@ vi.mock("../src/apps/agent/lib/keys", async (original) => ({
 
 import { ApprovalsScreen } from "../src/apps/agent/components/approvals";
 import { ChatScreen } from "../src/apps/agent/components/chat";
+import { lostPermissions } from "../src/apps/agent/components/memories";
 import { MemoryScreen } from "../src/apps/agent/components/memory";
 import { AgentSidebar } from "../src/apps/agent/components/sidebar";
 import { createAgentClient } from "../src/apps/agent/lib/client";
@@ -50,6 +52,7 @@ const seed = buildDemoSeed(Date.now());
 const ASKED = "Remember that you prefer afternoon meetings";
 const KEPT = "I travel by train where I can";
 afterEach(() => {
+  clearMessages();
   vi.restoreAllMocks();
   device.status = "ready";
 });
@@ -78,16 +81,18 @@ async function fixture() {
     createAgentVerifier(session),
   );
   if (!request || !("record" in request)) throw new Error("Missing seeded request");
-  const show = async (...screens: ReturnType<typeof h>[]) =>
-    (
-      await mount(
-        h(AgentWorkspaceProvider, {
-          session,
-          children: h("div", null, ...screens),
-          fallback: () => null,
-        }),
-      )
-    ).host;
+  let leave = async () => {};
+  const show = async (...screens: ReturnType<typeof h>[]) => {
+    const view = await mount(
+      h(AgentWorkspaceProvider, {
+        session,
+        children: h("div", null, ...screens),
+        fallback: () => null,
+      }),
+    );
+    leave = view.unmount;
+    return view.host;
+  };
   /** The owner's signature on the seeded request, where the agent keeps it. */
   const approve = async () => {
     const { pending, target } = request.record.terms;
@@ -105,7 +110,7 @@ async function fixture() {
     );
     await client.create(id, writeMemoryEvidence({ id, document }), "application/json");
   };
-  return { pod, io, client, request: request.record, show, approve };
+  return { pod, io, client, request: request.record, show, approve, leave: () => leave() };
 }
 async function until(condition: () => boolean) {
   const deadline = performance.now() + 8000;
@@ -530,4 +535,75 @@ it("signs with the key on this device", async () => {
   const signed = await createAgentSigner(session, f.client, () => now).signMemory(claims);
   expect(signed).toContain(f.request.termsDigest);
   expect(await issueApproval(claims, await demoApprovalKey(), now)).toContain(claims.approves);
+});
+
+// These failures were said only on the screen that made the change, and nobody was there to read it.
+describe("a change that fails after its screen has closed", () => {
+  /** Holds the answer back until the owner has gone somewhere else. */
+  const slow = () => {
+    let fail = () => {};
+    const answer = new Promise<never>((_, reject) => {
+      fail = () => reject(new Error("offline"));
+    });
+    answer.catch(() => {});
+    return { answer, fail: () => act(async () => fail()) };
+  };
+  it("is reported for an answer about a memory", async () => {
+    const f = await fixture();
+    const { answer, fail } = slow();
+    vi.spyOn(memories, "decideMemory").mockReturnValue(answer);
+    const host = await f.show(h(ApprovalsScreen, {}));
+    await press(host, `Approve: ${ASKED}`);
+    await f.leave();
+    expect(messages()).toEqual([]);
+    await fail();
+    expect(messages()).toEqual([
+      "We couldn't save your answer about what your agent may remember.",
+    ]);
+    // An answer is a signature, so it is given again where it can be read, not from a message.
+    expect(shown("what your agent may remember")?.action).toBeUndefined();
+  });
+  it("is reported for an answer to another request", async () => {
+    const f = await fixture();
+    const { answer, fail } = slow();
+    const host = await f.show(h(ApprovalsScreen, {}));
+    await until(() => Boolean(host.querySelector('[aria-label^="Decline: Send"]')));
+    vi.spyOn(mandates, "loadVerifiedMandate").mockReturnValue(answer);
+    await act(() => click(host.querySelector('[aria-label^="Decline: Send"]') as HTMLElement));
+    await f.leave();
+    await fail();
+    expect(messages()).toEqual(["We couldn't save your answer to your agent."]);
+  });
+  it("is reported for a new memory, and for one to forget", async () => {
+    const f = await fixture();
+    const adding = slow();
+    vi.spyOn(memories, "addMemory").mockReturnValue(adding.answer);
+    const host = await f.show(h(MemoryScreen));
+    await says(host, KEPT);
+    await type(host, "I like tea");
+    await submit(host);
+    await until(() => vi.mocked(memories.addMemory).mock.calls.length > 0);
+    await f.leave();
+    await adding.fail();
+    expect(messages()).toEqual(["We couldn't save your agent's memory."]);
+    clearMessages();
+
+    const forgetting = slow();
+    vi.spyOn(memories, "forgetMemory").mockReturnValue(forgetting.answer);
+    const again = await f.show(h(MemoryScreen));
+    await press(again, `Forget: ${KEPT}`);
+    await press(document.querySelector('[role="alertdialog"]') as HTMLElement, "Forget it");
+    await f.leave();
+    await forgetting.fail();
+    expect(messages()).toEqual(["We couldn't delete your agent's memory."]);
+    expect(shown("agent's memory")?.description).toContain("Your agent may still use it.");
+  });
+  it("is reported for permissions, with what still applies", () => {
+    expect(lostPermissions(new Error("offline")).detail).toContain(
+      "The previous ones still apply.",
+    );
+    expect(
+      lostPermissions(new mandates.PendingRevocation("Both may be in use.", async () => {})).detail,
+    ).toBe("Both may be in use. Open Permissions in Agent.");
+  });
 });

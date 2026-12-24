@@ -22,7 +22,7 @@ and owns retrieval, consent and the `AnswerModel` implementation.
   An item that repeats says in `repeats` which days its `occurrences` were written out for, so
   that an answer about a later day can say what it did not see.
   Health facts (`kind: "health"`) answer what medication, conditions, jabs, readings and
-  workouts are recorded, with doses and averages worked out from `readings` and `doses`. An
+  workouts are recorded, with doses and averages worked out from `readings`, `doses` and `schedule`. An
   answer says what is recorded and when. It never says whether a reading is good, or what to
   take. `locale` sets how dates and times are written: an English one as it is, and any other
   as English on the same 12 or 24-hour clock (`wordsLocale`).

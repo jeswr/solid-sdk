@@ -87,6 +87,16 @@ async function entryDocuments(
   );
 }
 
+/** The event that was made for this source before, wherever the person has moved it since. */
+export async function findAdded(
+  account: CalendarAccount,
+  calendars: readonly CalendarInfo[],
+  source: string,
+): Promise<{ url: string; calendar: CalendarInfo } | undefined> {
+  const io = calendarIO(account.fetch, account.storageUrl);
+  return (await entryDocuments(io, calendars)).get(entryDocumentName(source));
+}
+
 export interface AddResult {
   entries: AddedEntry[];
   /** Names of the entries that could not be saved; adding again retries them. */

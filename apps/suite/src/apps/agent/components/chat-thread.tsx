@@ -187,7 +187,7 @@ export function Thread({
                         addition && (
                           <AdditionCard
                             key={asked.id}
-                            id={asked.id}
+                            turn={asked}
                             addition={addition}
                             session={session}
                           />

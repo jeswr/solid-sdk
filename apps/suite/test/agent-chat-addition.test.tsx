@@ -11,6 +11,8 @@ import {
   waitFor,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { Thread, type ThreadRequests } from "../src/apps/agent/components/chat-thread";
+import { addEntries } from "../src/apps/calendar/state/add-to-calendar";
+import { discoverCalendars } from "../src/apps/calendar/state/repository";
 import { TaskStore } from "../src/apps/tasks/lib/model/store";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
@@ -71,7 +73,12 @@ const tasks = async () => {
   const inbox = await store.bootstrapInbox();
   return (await store.listTasks(inbox.tracker.stateStore as string)).map(({ task }) => task);
 };
-const button = (name: string) => screen.findByRole("button", { name });
+/** Once the card has looked whether it was added before. */
+const button = async (name: string) => {
+  const found = await screen.findByRole<HTMLButtonElement>("button", { name });
+  await waitFor(() => expect(found.disabled).toBe(false), { timeout: 20_000 });
+  return found;
+};
 
 it("adds the task when the owner presses, once however often it is asked", async () => {
   const conversation = asked("Add a task to buy milk tomorrow");
@@ -88,8 +95,9 @@ it("adds the task when the owner presses, once however often it is asked", async
   );
   cleanup();
   show(conversation);
-  fireEvent.click(await button("Add to Tasks"));
-  await screen.findByText("Already in Tasks");
+  // It is found without a press, and takes no focus.
+  expect(document.activeElement).not.toBe(await screen.findByText("Already in Tasks"));
+  expect(screen.queryByRole("button", { name: "Add to Tasks" })).toBeNull();
   const added = (await tasks()).filter(({ title }) => title === "Buy milk");
   expect(added).toHaveLength(1);
   expect(added[0]).toMatchObject({ allDay: "2026-12-25", state: "open" });
@@ -111,9 +119,27 @@ it("says when the task may not have been added, and lets the owner try again", a
 it("offers an event through the calendar's own button", async () => {
   show(asked("Create an event for lunch with Bob on Monday at 1pm"));
   await screen.findByRole("heading", { name: "Lunch with Bob" });
-  await button("Add to calendar");
+  const add = await button("Add to calendar");
+  await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
   expect(screen.getByText(/^Event, Mon 28 Dec, \d\d:00 to \d\d:00$/)).toBeTruthy();
 });
+it("does not offer an event again that is in the calendar, which would undo later edits", async () => {
+  const conversation = asked("Create an event for lunch with Bob on Monday at 1pm");
+  const { calendars } = await discoverCalendars(session);
+  const [target] = calendars;
+  if (!target) throw new Error("The demo has a calendar");
+  await addEntries(session, calendars, target, [
+    { source: conversation[0]?.id as string, name: "Lunch", start: "2026-12-28" },
+  ]);
+  show(conversation);
+  expect(
+    await screen.findByText(`Already in ${target.title}`, {}, { timeout: 20_000 }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Add to calendar" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Open in Calendar" }).getAttribute("href")).toMatch(
+    /^\/calendar\/week\?d=2026-12-28&event=/,
+  );
+}, 60_000);
 it("offers nothing before the agent has answered, for other messages, or for a real agent", async () => {
   const conversation = asked("Add a task to buy milk tomorrow");
   show(conversation.slice(0, 1));

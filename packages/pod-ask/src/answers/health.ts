@@ -3,9 +3,9 @@
  * What Health has: medications, conditions, immunisations, readings and workouts. An answer says
  * what is recorded and when. It never says whether a reading is good, or what to take.
  */
-import { addDays, clockText, dateText, longDay, onDay } from "../calendar.js";
+import { addDays, clockText, dateText, longDay, type Moment, onDay } from "../calendar.js";
 import { type Entry, fact } from "../corpus.js";
-import type { PodAnswer, PodReadings } from "../items.js";
+import type { PodAnswer, PodDue, PodReadings } from "../items.js";
 import { measured } from "../measures.js";
 import type { Period } from "../period.js";
 import {
@@ -34,20 +34,48 @@ const ELSEWHERE =
 const OWN = /\b(?:i|my|me|am i)\b/u;
 const nameOf = ({ item }: Entry) => clean(item.title, 80);
 
-/** The words of the subject that are not among `drop`, and the entries whose name has any. */
+/**
+ * The words of the subject that are not among `drop`, and the entries whose name has any.
+ * `lacking` is a name that Health has nothing for although it has one like it: "vitamin C", next
+ * to a Vitamin D. A letter on its own is no word to search for, so it has to be looked at here.
+ */
 function named(context: Context, entries: readonly Entry[], drop: ReadonlySet<string>) {
-  const terms = context.reading.subject.filter((term) => !drop.has(term));
+  const { reading } = context;
+  const terms = reading.subject.filter((term) => !drop.has(term));
   const best = Math.max(0, ...entries.map(({ title }) => terms.filter((t) => title.has(t)).length));
   const called = best
     ? entries.filter(({ title }) => terms.filter((term) => title.has(term)).length === best)
     : [];
-  // "Vitamin D" and not "Vitamin B12", though a letter on its own is no word to search for.
-  const said = ` ${words(context.reading.full).join(" ")} `;
-  const exact = called.filter(({ item }) =>
-    said.includes(` ${words(normalise(item.title)).join(" ")} `),
-  );
-  return { terms, called: exact.length ? exact : called };
+  const spoken = words(reading.full);
+  const said = ` ${spoken.join(" ")} `;
+  const titles = called.map(({ item }) => words(normalise(item.title)));
+  const lacking = spoken.flatMap((word, at) => {
+    const letter = spoken[at + 1] ?? "";
+    const after = spoken[at + 2] ?? "";
+    const alike = titles.filter((title) => title.includes(word));
+    // "Iron a day" has an article, and "hepatitis a jab" has a name.
+    const isName =
+      /^[b-hj-z]\d{0,2}$/u.test(letter) ||
+      (letter === "a" &&
+        !/^(?:day|night|week|month|year|lot)$/u.test(after) &&
+        alike.some((title) => title.some((part) => /^[a-z]\d{0,2}$/u.test(part))));
+    return isName && alike.length && !alike.some((title) => title.includes(letter))
+      ? [`${reading.spelled(word)} ${letter.toUpperCase()}`]
+      : [];
+  })[0];
+  const exact = called.filter((_, at) => said.includes(` ${titles[at]?.join(" ")} `));
+  return { terms, called: exact.length ? exact : called, lacking };
 }
+/** Marks the words that are in what the answer is about. What isn't there was not found. */
+function found({ claims }: Context, terms: readonly string[], entries: readonly Entry[]) {
+  claims.terms(
+    terms.filter((term) =>
+      entries.some(({ title, side, body }) => title.has(term) || side.has(term) || body.has(term)),
+    ),
+  );
+}
+const startOf = ({ corpus }: Context, entry: Entry) =>
+  corpus.calendar.read(fact(entry.item, "started")?.value)?.day;
 /** Those that have every word somewhere: "for hay fever" is in the note of a medication. */
 const mentioning = ({ corpus }: Context, entries: readonly Entry[], terms: readonly string[]) =>
   terms.length ? entries.filter((entry) => corpus.relevance(entry, terms).all) : [];
@@ -91,12 +119,35 @@ const timesOf = ({ item }: Entry) =>
     .split(",")
     .map((time) => time.trim())
     .filter((time) => /^\d\d:\d\d$/u.test(time));
+/** Says that Health has nothing of this name, and what it does have. */
+function absent(
+  { reading, claims }: Context,
+  all: readonly Entry[],
+  terms: readonly string[],
+  name: string,
+  type: "medication" | "immunisation",
+): PodAnswer {
+  claims.terms(terms);
+  claims.says(type === "medication" ? MEDICINE : JAB);
+  claims.says(
+    /\b(?:still|take|taking|taken|took|on|any|had|have|get|got|against|ever|when|last|today)\b/gu,
+  );
+  claims.period();
+  const others = all.length ? ` It has ${listed(all.map(nameOf), 6)}.` : "";
+  return result(
+    "fact",
+    `Health has no ${type} called ${quote(name, 60)}.${others}`,
+    all,
+    `${capital(type)} in Health${during(reading.period)}`,
+  );
+}
 /** "Do I take aspirin?", when nothing in the pod is called that. */
 function unknown(
-  { reading, corpus, claims }: Context,
+  context: Context,
   all: readonly Entry[],
   terms: readonly string[],
 ): PodAnswer | undefined {
+  const { reading, corpus } = context;
   const [term] = terms;
   if (
     !term ||
@@ -108,14 +159,165 @@ function unknown(
     )
   )
     return undefined;
-  claims.terms(terms);
-  claims.says(MEDICINE);
-  claims.says(/\b(?:still|take|taking|any)\b/gu);
+  return absent(context, all, terms, typed(reading, terms), "medication");
+}
+/** A time at which a dose was due, and what Health says became of it. */
+interface Slot {
+  readonly entry: Entry;
+  readonly moment: Moment;
+  readonly state: PodDue["state"];
+}
+/** A dose that was marked. It counts for the time it was due, whenever it was taken. */
+interface Mark {
+  readonly entry: Entry;
+  readonly taken: boolean;
+  readonly moment: Moment;
+  readonly due?: Moment;
+}
+/** What was marked in a period, what was not, and how far back that can be said. */
+function marked(
+  context: Context,
+  chosen: readonly Entry[],
+  slots: readonly Slot[],
+  doses: readonly Mark[],
+  understood: string,
+): PodAnswer {
+  const { claims } = context;
+  const { today } = context.corpus.calendar;
+  let span: Period = context.reading.period ?? { from: today, to: today, label: "today" };
+  // "At 7pm" names the dose of 19:00, which may be marked at 19:10: the whole day is shown.
+  if (span.fromTime && span.fromTime === span.toTime && span.from)
+    span = { from: span.from, to: span.from, label: onDay(span.from, today) };
+  claims.period();
+  const single = span.from === span.to;
+  const due = slots.filter(({ moment }) => inPeriod(moment, span));
+  const marks = doses.filter((dose) => inPeriod(dose.due ?? dose.moment, span));
+  const say = ({ entry, moment }: Pick<Slot, "entry" | "moment">, dayless = single) =>
+    `${nameOf(entry)}${dayless ? "" : ` ${onDay(moment.day, today)}`}${moment.time ? ` at ${clockText(moment.time)}` : ""}`;
+  const put = (
+    label: string,
+    found: readonly Pick<Slot, "entry" | "moment">[],
+    dayless = single,
+  ) =>
+    found.length
+      ? [
+          `${label}: ${listed(
+            found.map((slot) => say(slot, dayless)),
+            8,
+          )}.`,
+        ]
+      : [];
+  const of = (...states: Slot["state"][]) => due.filter(({ state }) => states.includes(state));
+  const taken = marks.filter((mark) => mark.taken);
+  const skipped = marks
+    .filter((mark) => !mark.taken)
+    .map((mark) => ({ ...mark, moment: mark.due ?? mark.moment }));
+  // Nothing is known of these: not one dose that was due, and none that was marked.
+  const silent = chosen.filter(
+    (entry) =>
+      !due.some((slot) => slot.entry === entry) &&
+      !marks.some((mark) => mark.entry === entry) &&
+      (startOf(context, entry) ?? "") <= (span.to ?? today) &&
+      (chosen.length === 1 || frequency(entry) === 0),
+  );
+  const counted = single
+    ? []
+    : chosen.flatMap((entry) => {
+        const own = due.filter(
+          (slot) => slot.entry === entry && slot.state !== "later" && slot.state !== "due",
+        );
+        const times = taken.filter((mark) => mark.entry === entry).length;
+        if (!own.length) return times ? [`${nameOf(entry)}, ${timesText(times)}`] : [];
+        const done = own.filter(({ state }) => state === "taken").length;
+        return [
+          `${nameOf(entry)}, ${done === own.length ? `all ${done}` : `${done || "none"} of ${own.length}`} ${own.length === 1 ? "dose" : "doses"} due`,
+        ];
+      });
+  // Days before anybody kept track are not days on which something was missed.
+  const never = single
+    ? []
+    : chosen.filter(
+        (entry) =>
+          due.some((slot) => slot.entry === entry) && !doses.some((dose) => dose.entry === entry),
+      );
+  const later = single
+    ? []
+    : chosen.flatMap((entry) => {
+        const [first] = slots.filter((slot) => slot.entry === entry);
+        const from = [span.from ?? "", startOf(context, entry) ?? ""].sort().at(-1) as string;
+        return first &&
+          !never.includes(entry) &&
+          first.moment.day > from &&
+          first.moment.day <= today
+          ? [`${nameOf(entry)} from ${longDay(first.moment.day, today)}`]
+          : [];
+      });
+  const text = [
+    ...(single
+      ? put(`Marked as taken ${span.label}`, taken)
+      : counted.length
+        ? [`Marked as taken ${span.label}: ${counted.join("; ")}.`]
+        : []),
+    ...put("Marked as skipped", skipped),
+    ...put("Not marked", of("missed")),
+    ...put(single ? "Not marked yet" : "Not marked yet today", of("due"), true),
+    ...(single ? put("Still to come", of("later")) : []),
+    ...(silent.length
+      ? [
+          `Health has no dose of ${either(silent.map(nameOf))} marked ${due.length || marks.length ? "for then" : span.label}.`,
+        ]
+      : []),
+    ...(never.length
+      ? [`No dose of ${either(never.map(nameOf))} has been marked in Health so far.`]
+      : []),
+    ...(later.length ? [`Health can only say which doses were missed for ${join(later)}.`] : []),
+  ];
   return result(
-    "fact",
-    `Health has no medication called ${quote(typed(reading, terms), 60)}. It has ${listed(all.map(nameOf), 6)}.`,
-    all,
-    "Medication in Health",
+    "list",
+    text.join(" ") || `Health has no dose marked ${span.label}.`,
+    chosen.filter(
+      (entry) =>
+        silent.includes(entry) ||
+        [...due, ...marks].some((known) => known.entry === entry) ||
+        !(due.length || marks.length),
+    ),
+    understood,
+  );
+}
+/** What is due on one day, with what became of it so far. */
+function dueOn(
+  { corpus }: Context,
+  chosen: readonly Entry[],
+  slots: readonly Slot[],
+  period: Period,
+  understood: string,
+): PodAnswer {
+  const { today } = corpus.calendar;
+  const due = slots
+    .filter(({ moment }) => inPeriod(moment, period))
+    .sort((a, b) => a.moment.at - b.moment.at);
+  const states: Partial<Record<Slot["state"], string>> = {
+    taken: "marked as taken",
+    skipped: "marked as skipped",
+    due: "not marked yet",
+  };
+  const lines = due.map(({ entry, moment, state }) => {
+    const dose = clean(fact(entry.item, "dose")?.value ?? "", 60);
+    const notes = [dose, period.from === today ? states[state] : ""].filter(Boolean).join(", ");
+    return `${nameOf(entry)} at ${clockText(moment.time as string)}${notes ? ` (${notes})` : ""}`;
+  });
+  const own = chosen.filter(
+    ({ item }) => fact(item, "repeats")?.value === "on a schedule of its own",
+  );
+  return result(
+    "list",
+    `${
+      lines.length
+        ? `Due ${period.label}: ${listed(lines, 12)}.`
+        : `Health has no dose${chosen.length === 1 ? ` of ${nameOf(chosen[0] as Entry)}` : ""} due ${period.label}.`
+    }${own.length ? ` Health can't say when ${either(own.map(nameOf))} is due.` : ""}`,
+    due.length ? [...new Set([...due.map(({ entry }) => entry), ...own])] : chosen,
+    understood,
   );
 }
 export const medicines: Answerer = (context) => {
@@ -123,14 +325,19 @@ export const medicines: Answerer = (context) => {
   const { full, period } = reading;
   const all = ofType(context, "medication");
   if (!all.length || ELSEWHERE.test(full)) return undefined;
-  const generic = full.search(MEDICINE) >= 0;
-  const { terms, called } = named(context, all, MEDICINE_WORDS);
+  // "How is the new tablet?" is about a screen.
+  const generic =
+    full.search(MEDICINE) >= 0 &&
+    !(/\bnew tablet\b/u.test(full) && !/\btak(?:e|ing)\b/u.test(full));
+  const { terms, called, lacking } = named(context, all, MEDICINE_WORDS);
+  if (lacking && (generic || TAKING.test(full)))
+    return absent(context, all, terms, lacking, "medication");
   const noted = mentioning(context, all, terms);
   if (
     !generic &&
     !(
       !terms.length &&
-      /\bwhat (?:do|should) i (?:need to |have to )?take (?:at|before|in|with|every|each|today|tonight)\b/u.test(
+      /\bwhat (?:do|should) i (?:need to |have to )?take (?:at|before|in|with(?! (?:me|us)\b)|on (?!holiday)|every|each|today|tonight|tomorrow)\b/u.test(
         full,
       )
     ) &&
@@ -142,28 +349,34 @@ export const medicines: Answerer = (context) => {
   const { today } = calendar;
   const day = (entry: Entry, label: string) => calendar.read(fact(entry.item, label)?.value)?.day;
   const ended = (entry: Entry) => (day(entry, "ends") ?? "9999") < today;
+  const future = (entry: Entry) => (startOf(context, entry) ?? "") > today;
   const about = called.length ? called : noted;
   if (terms.length && !about.length) return unknown(context, all, terms);
-  const current = all.filter((entry) => !ended(entry));
+  const current = all.filter((entry) => !ended(entry) && !future(entry));
   const chosen = about.length ? about : current;
   claims.says(MEDICINE);
   claims.says(
-    /\b(?:tak(?:e|es|en|ing)|took|had|have|having|each|every|day|daily|regularly|currently|already|still|now|yet|due|need)\b/gu,
+    /\b(?:tak(?:e|es|en|ing)|took|had|have|having|each|every|day|daily|regularly|currently|already|still|now|yet|need)\b/gu,
   );
-  claims.terms(terms);
+  found(context, terms, chosen);
   const understood = `Medication in Health${terms.length ? `: ${join(about.map(nameOf))}` : ""}${during(period)}`;
   const one = chosen.length === 1 ? (chosen[0] as Entry) : undefined;
 
+  const slots = chosen.flatMap((entry) =>
+    (entry.item.schedule ?? []).flatMap(({ at, state }): Slot[] => {
+      const moment = calendar.read(at);
+      return moment?.time ? [{ entry, moment, state }] : [];
+    }),
+  );
   const doses = chosen
     .flatMap((entry) =>
-      (entry.item.doses ?? []).flatMap(({ at, taken }) => {
+      (entry.item.doses ?? []).flatMap(({ at, taken, due }): Mark[] => {
         const moment = calendar.read(at);
-        return moment ? [{ entry, taken, moment }] : [];
+        const was = calendar.read(due);
+        return moment ? [{ entry, taken, moment, ...(was ? { due: was } : {}) }] : [];
       }),
     )
     .sort((a, b) => b.moment.at - a.moment.at);
-  const said = ({ moment }: (typeof doses)[number]) =>
-    `${onDay(moment.day, today)}${moment.time ? ` at ${clockText(moment.time)}` : ""}`;
   if (/\bwhen\b.*\blast\b|\blast\b.*\bdoses?\b/u.test(reading.text)) {
     claims.says(/\b(?:last|latest)\b/gu);
     const last = doses.find(({ taken, moment }) => taken && (!period || inPeriod(moment, period)));
@@ -175,133 +388,93 @@ export const medicines: Answerer = (context) => {
         chosen,
         understood,
       );
+    const { moment } = last;
     return result(
       "fact",
-      `You last marked ${nameOf(last.entry)} as taken ${said(last)}.`,
+      `You last marked ${nameOf(last.entry)} as taken ${onDay(moment.day, today)}${moment.time ? ` at ${clockText(moment.time)}` : ""}.`,
       [last.entry],
       understood,
     );
   }
   if (/\b(?:have|did) i\b.*\b(?:tak(?:e|en)|took|had|miss|missed|skip|skipped)\b/u.test(full)) {
-    if (/\bhow (?:many times|often)\b/u.test(full)) {
-      claims.says(/\b(?:how (?:many times|often))\b/gu);
+    if (claims.says(/\bhow (?:many(?: times)?|often)\b/gu)) {
+      if (/\bmiss|\bskip/u.test(full)) return marked(context, chosen, slots, doses, understood);
       claims.period();
-      const count = doses.filter(
-        ({ taken, moment }) => taken && (!period || inPeriod(moment, period)),
-      );
+      const counts = chosen.map((entry) => ({
+        entry,
+        count: doses.filter(
+          (dose) =>
+            dose.entry === entry && dose.taken && (!period || inPeriod(dose.moment, period)),
+        ).length,
+      }));
+      const some = counts.filter(({ count }) => count);
+      if (!some.length)
+        return result(
+          "fact",
+          `Health has no dose of ${either(chosen.map(nameOf))} marked as taken${period ? ` ${period.label}` : ""}.`,
+          chosen,
+          understood,
+        );
       return result(
         "total",
-        `${join(chosen.map(nameOf))} ${chosen.length === 1 ? "is" : "are"} marked as taken ${timesText(count.length)}${period ? ` ${period.label}` : ""}.`,
+        `${join(some.map(({ entry, count }) => `${nameOf(entry)} is marked as taken ${timesText(count)}`))}${period ? ` ${period.label}` : ""}.`,
         chosen,
         understood,
       );
     }
-    if (/\bhow many\b|\bwhen\b|\bever\b/u.test(full)) return undefined;
+    if (/\bwhen\b|\bever\b/u.test(full)) return undefined;
     claims.says(/\b(?:miss|missed|skip|skipped|today)\b/gu);
-    claims.period();
-    const span: Period = period ?? { from: today, to: today, label: "today" };
-    const found = doses.filter(({ moment }) => inPeriod(moment, span));
-    const taken = found.filter((dose) => dose.taken);
-    const skipped = found.filter((dose) => !dose.taken);
-    const marked = new Set(found.map(({ entry }) => entry));
-    const single = span.from === span.to;
-    // As needed, or once a week: nothing says that a day without it was missed.
-    const missing = single
-      ? chosen.filter(
-          (entry) =>
-            !marked.has(entry) &&
-            (day(entry, "started") ?? "") <= (span.to ?? today) &&
-            (entry === one || fact(entry.item, "repeats")?.value === "every day"),
-        )
-      : [];
-    if (/\bmiss(?:ed)?\b/u.test(full) && !single) {
-      const daily = chosen.filter((entry) => frequency(entry) === 0);
-      const gaps = daily.flatMap((entry) => {
-        const from = [span.from ?? "", day(entry, "started") ?? "", addDays(today, -59)]
-          .sort()
-          .at(-1) as string;
-        const until = [span.to ?? today, addDays(today, -1)].sort()[0] as string;
-        const days: string[] = [];
-        for (let at = from; at <= until; at = addDays(at, 1)) {
-          const marks = found.filter((dose) => dose.entry === entry && dose.moment.day === at);
-          if (marks.length < Math.max(1, timesOf(entry).length)) days.push(at);
-        }
-        return days.length
-          ? [
-              `${nameOf(entry)} on ${listed(
-                days.map((at) => longDay(at, today)),
-                7,
-              )}`,
-            ]
-          : [];
-      });
-      const left = skipped.length
-        ? ` Marked as skipped: ${listed(
-            skipped.map((dose) => `${nameOf(dose.entry)} ${said(dose)}`),
-            6,
-          )}.`
-        : "";
-      return result(
-        "list",
-        `${
-          gaps.length
-            ? `Not every daily dose is marked in Health ${span.label}: ${gaps.join("; ")}.`
-            : !daily.length
-              ? `${join(chosen.map(nameOf))} ${chosen.length === 1 ? "is" : "are"} not for every day, so Health can't say that a dose was missed.`
-              : `Every daily dose up to yesterday is marked in Health ${span.label}.`
-        }${left}`,
-        chosen,
-        understood,
-      );
-    }
-    const line = (dose: (typeof doses)[number]) =>
-      single && dose.moment.time
-        ? `${nameOf(dose.entry)} at ${clockText(dose.moment.time)}`
-        : `${nameOf(dose.entry)} ${said(dose)}`;
-    const text = [
-      ...(taken.length ? [`Marked as taken ${span.label}: ${listed(taken.map(line), 6)}.`] : []),
-      ...(skipped.length ? [`Marked as skipped: ${listed(skipped.map(line), 6)}.`] : []),
-      ...(missing.length
-        ? [
-            `Health has no dose of ${either(missing.map(nameOf))} marked ${found.length ? "for then" : span.label}.`,
-          ]
-        : []),
-    ];
-    if (!text.length) text.push(`Health has no dose marked ${span.label}.`);
-    return result(
-      "list",
-      text.join(" "),
-      [...new Set([...taken, ...skipped].map(({ entry }) => entry)), ...missing].concat(
-        found.length || missing.length ? [] : chosen,
-      ),
-      understood,
-    );
+    return marked(context, chosen, slots, doses, understood);
   }
   if (/\bwhen did i (?:start|begin|stop|finish)\b|\bhow long have i been\b/u.test(full)) {
     const stop = /\b(?:stop|finish)\b/u.test(full);
     claims.says(/\b(?:start|begin|stop|finish|been|how long)\b/gu);
     const lines = chosen.flatMap((entry) => {
       const on = day(entry, stop ? "ends" : "started");
-      return on && !(stop && on > today)
+      return on && on <= today
         ? [`You ${stop ? "stopped" : "started"} ${nameOf(entry)} ${onDay(on, today)}.`]
         : [];
     });
     return result(
       lines.length > 1 ? "list" : "fact",
       lines.slice(0, 6).join(" ") ||
-        `Health has no ${stop ? "end" : "start"} date for ${either(chosen.map(nameOf))}.`,
+        `Health has no ${stop ? "end" : "start"} date for ${either(chosen.map(nameOf))}${one && future(one) ? " that has passed" : ""}.`,
       chosen,
       understood,
     );
   }
   let due = chosen;
+  let then = "";
   const [part] = full.match(TIME_OF_DAY) ?? [];
+  const [weekday] =
+    full.match(/\b(?:mon|tues|wednes|thurs|fri|satur|sun)days\b|\b(?<=every )\p{L}+day\b/gu) ?? [];
+  // The times that are due are known for a week from now.
+  const soon =
+    period?.from !== undefined &&
+    period.from === period.to &&
+    period.from >= today &&
+    period.from <= addDays(today, 7);
+  if (soon && slots.length) {
+    claims.period();
+    claims.says(/\b(?:due|when|times?)\b/gu);
+    return dueOn(context, chosen, slots, period, understood);
+  }
+  if (weekday) {
+    const name = weekday.replace(/s$/u, "");
+    claims.says(new RegExp(`\\b(?:on |every )?${weekday}\\b`, "gu"));
+    then = ` for a ${capital(name)}`;
+    due = chosen.filter(({ item }) => {
+      const repeats = fact(item, "repeats")?.value.toLowerCase() ?? "";
+      return repeats.startsWith("every day") || repeats.startsWith(`every ${name}`);
+    });
+  }
   if (part) {
     const [from, to] = TIMES_OF_DAY[part] as readonly [string, string];
     claims.says(TIME_OF_DAY);
     claims.says(/\bbefore\b/gu);
-    claims.period();
-    due = chosen.filter((entry) => timesOf(entry).some((time) => time >= from && time <= to));
+    if (!period || period.from === today) claims.period();
+    then = then || " due then";
+    due = due.filter((entry) => timesOf(entry).some((time) => time >= from && time <= to));
     if (!due.length)
       return result(
         "fact",
@@ -309,17 +482,14 @@ export const medicines: Answerer = (context) => {
         chosen,
         understood,
       );
-  } else if (period?.from === today || full.search(/\bnext\b|\bdue\b/u) >= 0) {
-    if (period?.from === today && period.to === today) claims.period();
-    const next = chosen
-      .flatMap((entry) => {
-        const moment = calendar.read(fact(entry.item, "next dose")?.value);
-        return moment && moment.at >= calendar.now.at ? [{ entry, moment }] : [];
-      })
+  } else if (!period && /\bnext\b|\bdue\b/u.test(full)) {
+    const next = slots
+      .filter(({ state }) => state === "later")
       .sort((a, b) => a.moment.at - b.moment.at);
     const [first] = next;
     if (first && claims.says(/\bnext\b|\bdue\b/gu)) {
       const same = next.filter(({ moment }) => moment.at === first.moment.at);
+      const open = slots.filter(({ state }) => state === "due");
       return result(
         "fact",
         `Your next dose is ${join(
@@ -327,41 +497,72 @@ export const medicines: Answerer = (context) => {
             const dose = clean(fact(entry.item, "dose")?.value ?? "", 60);
             return `${nameOf(entry)}${dose ? ` (${dose})` : ""}`;
           }),
-        )}, ${onDay(first.moment.day, today)} at ${clockText(first.moment.time as string)}.`,
-        same.map(({ entry }) => entry),
+        )}, ${onDay(first.moment.day, today)} at ${clockText(first.moment.time as string)}.${
+          open.length
+            ? ` Not marked yet today: ${listed(
+                open.map(
+                  ({ entry, moment }) => `${nameOf(entry)} at ${clockText(moment.time as string)}`,
+                ),
+                6,
+              )}.`
+            : ""
+        }`,
+        [...new Set([...same, ...open].map(({ entry }) => entry))],
         understood,
       );
     }
   }
+  const starting = about.length ? [] : all.filter(future);
+  const soonText = starting.length
+    ? ` Not started yet: ${listed(
+        starting.map(
+          (entry) => `${nameOf(entry)}, from ${longDay(startOf(context, entry) as string, today)}`,
+        ),
+        6,
+      )}.`
+    : "";
   if (!due.length)
     return result(
       "list",
-      `None of the medications in Health is current. The last one was ${nameOf(all[0] as Entry)}.`,
-      all,
+      weekday && chosen.length
+        ? `Health has no ${one ? `dose of ${nameOf(one)}` : "medication"}${then}.`
+        : `None of the medications in Health is current.${soonText || ` The last one was ${nameOf(all[0] as Entry)}.`}`,
+      weekday && chosen.length ? chosen : all,
       understood,
     );
-  claims.says(/\b(?:how (?:many|much|often)|dosage|when|times?)\b/gu);
+  // Health records what somebody takes. Whether it is safe is not for this answer to suggest.
+  const advice = claims.says(
+    /\b(?:can|could|may) i (?:\p{L}+ )?take\b|\b(?:safe(?:ly)?|together)\b/gu,
+  )
+    ? "Health can't say what is safe to take. "
+    : "";
+  claims.says(/\b(?:how (?:much|often)|dosage|when|times?)\b/gu);
+  if (!about.length) claims.says(/\bhow many\b/gu);
   const single = due.length === 1 ? (due[0] as Entry) : undefined;
   if (single) {
     const how = howTaken(single);
     const over = ended(single) ? day(single, "ends") : undefined;
     const note = clean(single.item.text ?? "", 160);
+    const from = future(single) ? startOf(context, single) : undefined;
     return result(
       "fact",
-      over
-        ? `You took ${nameOf(single)} until ${longDay(over, today)}${how ? `: ${how}` : ""}.`
-        : `Health has ${nameOf(single)}${how ? `: ${how}` : ""}.${note ? ` Your note: ${quote(note)}` : ""}`,
+      advice +
+        (over
+          ? `You took ${nameOf(single)} until ${longDay(over, today)}${how ? `: ${how}` : ""}.`
+          : from
+            ? `Health has ${nameOf(single)} starting ${onDay(from, today)}${how ? `: ${how}` : ""}.`
+            : `Health has ${nameOf(single)}${how ? `: ${how}` : ""}.${note ? ` Your note: ${quote(note)}` : ""}${soonText}`),
       due,
       understood,
     );
   }
   return result(
     "list",
-    `Health has ${amountOf(due.length, about.length ? "medication" : "current medication")}${part ? " due then" : ""}: ${due
+    `${advice}Health has ${amountOf(due.length, about.length ? "medication" : "current medication")}${then}: ${due
       .toSorted((a, b) => frequency(a) - frequency(b))
       .slice(0, 12)
       .map((entry) => [nameOf(entry), howTaken(entry)].filter(Boolean).join(", "))
-      .join("; ")}.`,
+      .join("; ")}.${soonText}`,
     due,
     understood,
   );
@@ -376,7 +577,12 @@ export const conditions: Answerer = (context) => {
   const { corpus, reading, claims } = context;
   const { full } = reading;
   const all = ofType(context, "condition");
-  if (!all.length || ELSEWHERE.test(full) || !/\b(?:i|my|me|medical|health)\b/u.test(full))
+  if (
+    !all.length ||
+    ELSEWHERE.test(full) ||
+    !/\b(?:i|my|me|medical|health)\b/u.test(full) ||
+    /\bhow (?:often|many times)\b/u.test(full)
+  )
     return undefined;
   const generic = full.search(CONDITION) >= 0;
   if (
@@ -412,7 +618,7 @@ export const conditions: Answerer = (context) => {
   claims.says(
     /\b(?:when was|when did|how long|how many|since|have|had|get|develop|start|still)\b/gu,
   );
-  claims.terms(terms);
+  found(context, terms, chosen);
   const since = (entry: Entry) => (entry.date ? dateText(entry.date.day, today) : "");
   const understood = `Conditions in Health${terms.length ? `: ${join(chosen.map(nameOf))}` : ""}`;
   const [first] = chosen;
@@ -454,9 +660,21 @@ export const jabs: Answerer = (context) => {
     !OWN.test(full)
   )
     return undefined;
-  const { terms } = named(context, all, JAB_WORDS);
+  const { terms, lacking } = named(context, all, JAB_WORDS);
   const { today } = corpus.calendar;
-  const chosen = (terms.length ? mentioning(context, all, terms) : all)
+  const had = all.filter(({ date }) => !date || date.day <= today);
+  if (lacking) return absent(context, had, terms, lacking, "immunisation");
+  // "Did I give it a shot?" is not about a vaccine, and neither is "Did I get shot?".
+  if (
+    full
+      .replace(/\bflu shots?\b/gu, "jab")
+      .replace(/\bshots?\b/gu, "")
+      .search(JAB) < 0 &&
+    !terms.length &&
+    !/\bmy (?:last |latest )?shots?\b|\b(?:what|which) shots\b/u.test(full)
+  )
+    return undefined;
+  const chosen = (terms.length ? mentioning(context, had, terms) : had)
     .filter(({ date }) => !period || inPeriod(date, period))
     .sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0));
   const [first] = chosen;
@@ -497,8 +715,15 @@ const METRICS: readonly (readonly [title: string, pattern: RegExp])[] = [
   ["sleep", /\b(?:sleep|sleeping|slept|asleep)\b/gu],
   ["steps", /\b(?:steps?)\b/gu],
 ];
+/** "Steps last week", "average weight": too short to be about anything else. */
+const brief = ({ text, subject }: Context["reading"]) =>
+  words(text).length <= 5 &&
+  /^(?:(?:how (?:many|much|far|often)|(?:what (?:is|was) )?(?:the )?(?:latest|last|average|current|total|longest|shortest|fastest|highest|lowest)) )?[\p{L} ]+\W*$/u.test(
+    text.trim(),
+  ) &&
+  subject.length <= 3;
 const READING_WORDS = stemmed(
-  "weight weigh weighed weighing heavy heavier heaviest light lighter lightest blood pressure bp systolic diastolic heart rate heartrate heartbeat pulse bpm sleep sleeping slept asleep step steps reading readings measurement measurements vitals health stats number numbers average typical typically usual usually mean normally walk walked do did take took taken day days night nights week month hour hours daily highest lowest most least best worst longest shortest heaviest maximum minimum max min lose lost gain gained put on change changed go going gone down up trend total long record recorded",
+  "kg kilo kilos kilogram kilograms weight weigh weighed weighing heavy heavier heaviest light lighter lightest blood pressure bp systolic diastolic heart rate heartrate heartbeat pulse bpm sleep sleeping slept asleep step steps reading readings measurement measurements vitals health stats number numbers average typical typically usual usually mean normally walk walked do did take took taken day days night nights week month hour hours daily highest lowest most least best worst longest shortest heaviest maximum minimum max min lose lost gain gained put on change changed go going gone down up trend total long record recorded",
 );
 interface Value {
   readonly day: string;
@@ -507,6 +732,11 @@ interface Value {
   readonly value: number;
   readonly second?: number;
 }
+/** Words that ask what a reading means. Health does not say, and the answer has to say so. */
+const JUDGED = stemmed(
+  "resting normal healthy unhealthy good bad fine high low higher lower ideal target goal safe dangerous deep rem light fasting enough okay right",
+);
+const seriesOf = new WeakMap<Entry, readonly Value[]>();
 const mean = (values: readonly number[]) =>
   values.reduce((sum, value) => sum + value, 0) / values.length;
 export const readings: Answerer = (context) => {
@@ -522,11 +752,17 @@ export const readings: Answerer = (context) => {
     ([title, pattern]) =>
       full.search(pattern) >= 0 && all.some(({ item }) => item.title.toLowerCase() === title),
   );
-  const valuesOf = ({ item }: Entry): Value[] =>
-    (item.readings?.values ?? []).flatMap(({ at, ...rest }) => {
+  const valuesOf = (entry: Entry): readonly Value[] => {
+    const known = seriesOf.get(entry);
+    if (known) return known;
+    const values = (entry.item.readings?.values ?? []).flatMap(({ at, ...rest }) => {
       const moment = calendar.read(at);
-      return moment ? [{ ...moment, ...rest }] : [];
+      // A reading dated in the future was not measured yet.
+      return moment && moment.day <= today ? [{ ...moment, ...rest }] : [];
     });
+    seriesOf.set(entry, values);
+    return values;
+  };
   const put = ({ unit }: PodReadings, { value, second }: Pick<Value, "value" | "second">) =>
     measureText(unit, value, second);
   const nightly = (title: string) => title.toLowerCase() === "sleep";
@@ -565,17 +801,20 @@ export const readings: Answerer = (context) => {
       : undefined;
   }
   const [title, pattern] = metric;
-  // "How much does the parcel weigh?", "the next steps for the launch", "a light lunch".
-  if (
-    !OWN.test(full) &&
-    (terms.length || !/^(?:(?:latest|last|average) )?[\w ]{2,16}\W*$/u.test(full))
-  )
-    return undefined;
+  // "How much does my suitcase weigh?", "How did I sleep at the hotel?", "the steps to renew my passport".
+  if (terms.some((term) => !JUDGED.has(term) && !/^[\d.,]+k?$/u.test(term))) return undefined;
+  const short = brief(reading);
+  if (!OWN.test(full) && !short) return undefined;
   if (
     title === "steps" &&
-    !/\bhow many\b|\bmy\b.*\bsteps\b|\bsteps\b.*\bi\b|\bbest day\b|^(?:(?:latest|average) )?steps\W*$/u.test(
-      full,
-    )
+    !short &&
+    !/\bhow many\b|\bmy\b.*\bsteps\b|\bsteps\b.*\bi\b|\bbest day\b/u.test(full)
+  )
+    return undefined;
+  // Neither when sleep began nor how often something was measured is in the answers below.
+  if (
+    (nightly(title) && /\b(?:when|what time)\b(?!.*(?:est|most|least)\b)/u.test(full)) ||
+    /\bhow (?:often|many (?!steps|hours|kg|kilos?\b))/u.test(full)
   )
     return undefined;
   const entry = all.find(({ item }) => item.title.toLowerCase() === title) as Entry;
@@ -585,9 +824,11 @@ export const readings: Answerer = (context) => {
   if (!series || !last) return undefined;
   claims.says(pattern);
   claims.says(
-    /\b(?:how (?:much|many|long|well)|do|did|take|took|walk|walked|have|had|get|got|recorded|days?|nights?|hours?|in all|altogether)\b/gu,
+    /\b(?:how (?:much|many|long|well)|kg|kilos?|do|did|take|took|walk|walked|have|had|get|got|recorded|days?|nights?|hours?|in all|altogether)\b/gu,
   );
-  claims.period();
+  // A total of a whole day says nothing about a part of it.
+  const part = reading.period?.fromTime ?? reading.period?.toTime;
+  if (!(series.daily && part) || /\blast night\b/u.test(full)) claims.period();
   // The night just gone ends on the morning of the day that is now.
   const lastNight = nightly(title) && /\blast night\b/u.test(full);
   const period: Period | undefined = lastNight
@@ -602,11 +843,13 @@ export const readings: Answerer = (context) => {
   const number = (found: PodAnswer, value: number) =>
     measured(found, { amount: series.unit === "s" ? value / 3600 : value, exact: true });
   const latest = `The latest is ${put(series, last)}, ${dated(entry, last)}.`;
-  if (!inside.length)
+  if (!inside.length) {
+    claims.says(/\b(?:averages?|highest|lowest|most|least|longest|shortest)\b/gu);
     return answer(
       "fact",
       `Health has no ${title === "steps" ? "steps" : `${title} reading`} for ${(period?.label ?? "").replace(/^(?:in|on|for) /u, "")}. ${latest}`,
     );
+  }
   const final = inside.at(-1) as Value;
   const first = inside[0] as Value;
   const when = period ? ` ${period.label}` : "";
@@ -708,28 +951,48 @@ const ACTIVITIES: readonly (readonly [activity: string, pattern: RegExp])[] = [
   ["ride", /\b(?:rides?|rode|riding|cycl\w*|bike)\b/gu],
   ["walk", /\b(?:walks?|walked|walking)\b/gu],
   ["hike", /\b(?:hikes?|hiked|hiking)\b/gu],
+  ["swim", /\b(?:swims?|swam|swum|swimming)\b/gu],
 ];
-const WORKOUT = /\b(?:workouts?|work(?:ed|ing)? out|exercis\w*)\b/gu;
+/** Whatever else Health has a workout of: "yoga". */
+function activityIn(full: string, entries: readonly Entry[]) {
+  const known = ACTIVITIES.find(([, pattern]) => full.search(pattern) >= 0);
+  if (known) return known;
+  const groups = new Set(entries.map(({ item }) => item.group?.toLowerCase() ?? ""));
+  for (const group of groups) {
+    if (!/^\p{L}{3,}(?: \p{L}+)*$/u.test(group)) continue;
+    const pattern = new RegExp(`\\b${group}(?:s|ing)?\\b`, "gu");
+    if (full.search(pattern) >= 0) return [group, pattern] as const;
+  }
+  return undefined;
+}
+// "I worked out the total" is not exercise.
+const WORKOUT =
+  /\b(?:workouts?|work(?:ed|ing)? out(?! (?:the|a|an|how|what|why|who|where|when|if|that|my|our|which)\b)|exercis\w*)\b/gu;
 const WORKOUT_WORDS = stemmed(
-  "run runs ran running jog jogs jogged jogging ride rides rode riding cycle cycled cycling bike walk walks walked walking hike hikes hiked hiking workout workouts work worked working exercise exercised exercises exercising out go went far long distance time total longest furthest farthest fastest quickest slowest shortest average pace speed km kilometres miles day week month times often",
+  "swim swims swam swum swimming run runs ran running jog jogs jogged jogging ride rides rode riding cycle cycled cycling bike walk walks walked walking hike hikes hiked hiking workout workouts work worked working exercise exercised exercises exercising out go went far long distance time total longest furthest farthest fastest quickest slowest shortest average pace speed km kilometres miles day week month times often",
 );
 const kilometres = (metres: number) => measureText("km", metres / 1000);
 export const workouts: Answerer = (context) => {
   const { corpus, reading, claims } = context;
   const { full, period } = reading;
-  const every = ofType(context, "workout").filter(({ date }) => date);
+  const { today, now } = corpus.calendar;
+  const every = ofType(context, "workout").filter(({ date }) => date && date.at <= now.at);
   if (
     !every.length ||
     ELSEWHERE.test(full) ||
-    !OWN.test(full) ||
+    !(OWN.test(full) || brief(reading)) ||
+    /\bhow long have i been\b/u.test(full) ||
     /\b(?:next|will|should|tomorrow|plan\w*|run(?:ning|s)? (?:out|late|by|into|the|a)\b|ran (?:out|late|into|the|a)\b)/u.test(
       full,
     )
   )
     return undefined;
-  const activity = ACTIVITIES.find(([, pattern]) => full.search(pattern) >= 0);
-  const { today } = corpus.calendar;
-  const { terms, called } = named(context, every, WORKOUT_WORDS);
+  const activity = activityIn(full, every);
+  const { terms, called } = named(
+    context,
+    every,
+    new Set([...WORKOUT_WORDS, ...stemmed(activity?.[0] ?? "")]),
+  );
   // "When did I last do the harbour loop?" names one.
   const byName =
     /\b(?:did|have) i\b.*\b(?:do|done)\b/u.test(full) &&
@@ -740,7 +1003,12 @@ export const workouts: Answerer = (context) => {
     .filter((entry) => corpus.relevance(entry, terms).all)
     .sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0));
   if (!all.length) return undefined;
-  const noun = activity?.[0] ?? "workout";
+  const [kind] = activity ?? [];
+  const noun = !kind
+    ? "workout"
+    : ACTIVITIES.some(([name]) => name === kind)
+      ? kind
+      : `${kind} workout`;
   if (activity) claims.says(activity[1]);
   claims.says(WORKOUT);
   claims.says(/\b(?:did|do|have|go|going|went|for a|how(?: often| many times)?|when|been)\b/gu);
@@ -798,7 +1066,9 @@ export const workouts: Answerer = (context) => {
   const only = /\b(?:last|latest|most recent)\b/u.test(reading.text);
   claims.says(/\b(?:last|latest|most recent)\b/gu);
   const counts = claims.says(/\bhow (?:many(?: times)?|often)\b/gu);
-  const total = claims.says(/\b(?:how (?:far|long|much)|distance|total)\b/gu);
+  const total = claims.says(
+    /\b(?:how (?:far|long|much)|how many (?:km|kilomet(?:er|re)s)|km|distance|total)\b/gu,
+  );
   if (
     (found.length === 1 && !!period) ||
     only ||

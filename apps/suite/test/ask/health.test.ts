@@ -2,13 +2,15 @@
 /** Health's files as Ask reads them: the demo's own, then the kinds of record that it has none of. */
 import { answerQuestion, type PodItem } from "@jeswr/pod-ask";
 import { NS } from "@jeswr/suite-vocab";
-import { Parser, Store } from "n3";
+import { DataFactory, Parser, Store } from "n3";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { fillDemoHealth } from "../../src/apps/ask/lib/demo-health";
 import { podItems } from "../../src/apps/ask/lib/items";
 import { readPodItems } from "../../src/apps/ask/lib/pod-items";
+import { logDoses } from "../../src/apps/health/lib/data/doses";
 import {
   type ClinicalKind,
+  loadRecords,
   type RecordDraft,
   saveRecord,
 } from "../../src/apps/health/lib/data/records";
@@ -122,12 +124,18 @@ describe("records that the demo has none of", () => {
     return items[0] as PodItem;
   };
   it("says when a medicine is taken, on the clock it was written for", async () => {
-    expect(facts(await saved("medications", { times: ["20:00", "08:00"] }))).toMatchObject({
+    const twice = await saved("medications", { times: ["20:00", "08:00"] });
+    // Nobody has marked a dose, so nothing is said about the days before today.
+    expect(twice.schedule?.slice(0, 3)).toEqual([
+      { at: "2026-12-23T08:00:00.000Z", state: "due" },
+      { at: "2026-12-23T20:00:00.000Z", state: "later" },
+      { at: "2026-12-24T08:00:00.000Z", state: "later" },
+    ]);
+    expect(facts(twice)).toMatchObject({
       type: "medication",
       repeats: "every day",
       times: "08:00, 20:00",
       started: "2026-12-01",
-      "next dose": "2026-12-23T20:00:00.000Z",
     });
     const abroad = facts(await saved("medications", { timeZone: "Asia/Tokyo" }));
     expect(abroad).toMatchObject({ repeats: "every day at 08:00 (Asia/Tokyo time)" });
@@ -140,12 +148,70 @@ describe("records that the demo has none of", () => {
     });
     const needed = facts(await saved("medications", { frequency: "none" }));
     expect(needed).toMatchObject({ repeats: "as needed" });
-    expect(needed).not.toHaveProperty("next dose");
   });
-  it("has no next dose of a medicine that has ended", async () => {
-    const over = facts(await saved("medications", { endDate: "2026-12-10" }));
-    expect(over).toMatchObject({ ends: "2026-12-10" });
-    expect(over).not.toHaveProperty("next dose");
+  it("has nothing due of a medicine that has ended", async () => {
+    const over = await saved("medications", { endDate: "2026-12-10" });
+    expect(facts(over)).toMatchObject({ ends: "2026-12-10" });
+    expect(over.schedule ?? []).toEqual([]);
+  });
+  it("counts doses from the first that was marked, and one taken early for its own time", async () => {
+    const session = await sessionOver();
+    const store = createHealthDataStore(session.fetch, session.storageUrl, session.webId);
+    await store.initialize();
+    const change = { ...draft, times: ["08:00", "20:00"] };
+    await saveRecord(store, DEMO_WEBID, "medications", "one", change, { create: true }, now);
+    const [record] = await loadRecords(store, "medications");
+    if (!record) throw new Error("The record was not saved");
+    await logDoses(store, DEMO_WEBID, [
+      {
+        id: "a",
+        statement: record.iri,
+        outcome: "taken",
+        scheduledAt: new Date("2026-12-22T08:00:00Z"),
+        at: new Date("2026-12-22T08:05:00Z"),
+      },
+      {
+        id: "b",
+        statement: record.iri,
+        outcome: "taken",
+        scheduledAt: new Date("2026-12-23T20:00:00Z"),
+        at: new Date("2026-12-23T11:00:00Z"),
+      },
+    ]);
+    const [item] = await itemsOf(session);
+    expect(item?.schedule?.slice(0, 5).map(({ state }) => state)).toEqual([
+      "taken",
+      "missed",
+      "due",
+      "taken",
+      "later",
+    ]);
+    expect(item?.doses?.[1]).toEqual({
+      at: "2026-12-23T11:00:00.000Z",
+      taken: true,
+      due: "2026-12-23T20:00:00.000Z",
+    });
+  });
+  it("says nothing about the days before a schedule was changed", async () => {
+    const session = await sessionOver();
+    const store = createHealthDataStore(session.fetch, session.storageUrl, session.webId);
+    await store.initialize();
+    await saveRecord(store, DEMO_WEBID, "medications", "one", draft, { create: true }, now);
+    const [record] = await loadRecords(store, "medications");
+    if (!record) throw new Error("The record was not saved");
+    const [scheduledAt, at] = [
+      new Date("2026-12-10T08:00:00Z"),
+      new Date("2026-12-10T08:05:00Z"),
+    ] as const;
+    await logDoses(store, DEMO_WEBID, [
+      { id: "a", statement: record.iri, outcome: "taken", scheduledAt, at },
+    ]);
+    const changed = new Date("2026-12-22T07:00:00Z");
+    const twice = { ...draft, times: ["08:00", "20:00"] };
+    const etag = { etag: record.etag as string };
+    await saveRecord(store, DEMO_WEBID, "medications", "one", twice, etag, changed);
+    const [item] = await itemsOf(session);
+    expect(item?.schedule?.[0]).toEqual({ at: "2026-12-22T08:00:00.000Z", state: "missed" });
   });
   it("dates a condition by when it began", async () => {
     const item = await saved("conditions", { name: "Hay fever", note: "In May." });
@@ -179,6 +245,33 @@ describe("what other apps wrote", () => {
     );
     expect(facts(weekly)).toMatchObject({ repeats: "every week" });
   });
+  it("answers from the other files when Health can't read one at all", async () => {
+    const files = ["one", "two"].map((name) => {
+      const url = `${DEMO_ROOT}health/${name}.ttl`;
+      const document = emptyHealthDocument();
+      addMeasurement(document, {
+        iri: `${url}#it`,
+        kind: "weight",
+        value: 70,
+        at: now,
+        source: "Scales",
+      });
+      return { url, dataset: new Store([...document]) };
+    });
+    const [broken] = files;
+    // An address where there should be a number.
+    for (const quad of broken?.dataset.getQuads(null, null, null, null) ?? [])
+      if (quad.object.value === "70") {
+        broken?.dataset.removeQuad(quad);
+        broken?.dataset.addQuad(quad.subject, quad.predicate, DataFactory.namedNode("urn:x"));
+      }
+    const items = await podItems(
+      files,
+      { storageUrl: DEMO_ROOT, webId: DEMO_WEBID, name: "Alice Wilder" },
+      { now, timeZone },
+    );
+    expect(items[0]?.readings?.values).toHaveLength(1);
+  });
   it("leaves out only what it can't read", async () => {
     const url = `${DEMO_ROOT}health/other.ttl`;
     const document = emptyHealthDocument();
@@ -190,6 +283,14 @@ describe("what other apps wrote", () => {
         at: now,
         source: "Scales",
       });
+    // One weight in another unit hides only itself.
+    addMeasurement(document, {
+      iri: `${url}#other-weight`,
+      kind: "weight",
+      value: 71,
+      at: now,
+      source: "Scales",
+    });
     // Two at one moment keep one order.
     for (const name of ["b", "a"])
       addMeasurement(document, {
@@ -208,7 +309,8 @@ describe("what other apps wrote", () => {
       { storageUrl: DEMO_ROOT, webId: DEMO_WEBID, name: "Alice Wilder" },
       { now, timeZone },
     );
-    expect(items.map(({ title }) => title)).toEqual(["Heart rate"]);
+    expect(items.map(({ title }) => title)).toEqual(["Heart rate", "Weight"]);
+    expect(items[1]?.readings?.values.map(({ value }) => value)).toEqual([71]);
     expect(items[0]?.readings?.values.map(({ value }) => value)).toEqual([70, 60, 80]);
   });
 });

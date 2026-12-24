@@ -3,11 +3,14 @@
  * "Add a task to buy milk tomorrow": a task or an event that the owner asked the demo agent for.
  * The agent has no permission to write either, so it only reads the words. The conversation then
  * shows what they come to, and the owner adds it with a button.
+ *
+ * The card must say what was asked. Words that name a day, a time or a length that can't be read
+ * are reported as such: they are never dropped, and nothing is guessed in their place.
  */
-import { wordsLocale } from "@jeswr/pod-ask";
-import { dateLocale } from "../../../lib/dates";
 import { parseQuickAdd } from "../../tasks/lib/quickadd";
+import { localCalendar, toInstant } from "../../tasks/lib/quickadd/time";
 import { priorityValue } from "../../tasks/lib/views/types";
+import { type Clock, dayPart, durationIn, takeTimes } from "./demo-times";
 
 export interface Addition {
   readonly kind: "task" | "event";
@@ -18,39 +21,70 @@ export interface Addition {
   readonly end?: string;
   readonly priority?: "high" | "medium" | "low" | undefined;
 }
-/** What is missing from a request that names a task or an event. */
-export type Unclear = "title" | "date" | "repeats" | "several";
+/** What is missing from a request that names a task or an event, or could not be read in it. */
+export type Unclear = "title" | "date" | "month" | "time" | "days" | "repeats" | "several";
 
+/** A longer message is a story, not a request for one task. */
+const LONGEST = 500;
 const ASKING =
-  /^(?:(?:please|can you|could you|would you|will you|i need(?: you)? to|i want(?: you)? to|i'd like(?: you)? to|let's)\s+)*/i;
+  /^(?:(?:hi|hello|hey|ok|okay|please|can you|could you|would you|will you|i need(?: you)? to|i want(?: you)? to|i'd like(?: you)? to|let's)(?:\s+agent\b)?[,!.]?\s+)*/i;
 const COMMAND =
   /^(?:add|create|make|set up|schedule|put|enter|new(?!\s+\w+s\b)|note down|pencil in|book in)\b\s*(?:(?:me|for me|us)\s+)?/i;
 const REMIND =
-  /^(?:remind me|(?:set|give) (?:me )?a reminder)\b(?!\s+(?:what|when|where|who|which|how|why)\b)\s*(?:to\s+|about\s+|for\s+)?/i;
+  /^(?:remind me|(?:set|give) (?:me )?a reminder)\b(?!\s+(?:what|when|where|who|which|how|why|if|of|again)\b)\s*(?:to\s+|about\s+|for\s+)?/i;
 /** "... and an event for lunch": a second thing in one message. */
 const ANOTHER =
   /\band\s+(?:also\s+)?(?:(?:add|create|make|schedule)\s+)?(?:an?|another)\s+(?:new\s+)?(?:task|to-?do|reminder|event|appointment|meeting)\b/i;
 const TASK = "(?:task|to-?do(?: item)?|reminder|chore)";
 const EVENT = "(?:event|calendar (?:event|entry)|appointment|meeting)";
+/** What is made for a meeting or out of tasks is neither: "meeting notes", "a task list". */
+const OF_IT =
+  "(?!\\s+(?:lists?|boards?|templates?|planners?|managers?|apps?|category|projects?|notes?|agendas?|minutes|invitations?|invites?|rooms?|links?|requests?|summary|reports?|series|cards?|calendars?)\\b)";
 /** "a task to", "an event called", "a new task:". */
 const NOUN = new RegExp(
-  `^(?:(?:an?|the|another|this|new)\\s+)*(${TASK}|${EVENT})s?\\b\\s*(?:(?:to|for|called|named|about|titled|with the title)\\b|[:,-])?\\s*`,
+  `^(?:(?:an?|the|another|this|new)\\s+)*(${TASK}|${EVENT})(s?)\\b${OF_IT}\\s*(?:(?:to|for|called|named|about|titled|with the title)\\b|[:,-])?\\s*`,
   "i",
 );
-/** "... to my tasks", "... in my calendar". Without "my" it has to be the end: "a task to calendar the visits". */
-const LISTS = "tasks?(?: list)?|to-?dos?(?: list)?|to-?do list|calendar|diary|agenda";
+/** "a dentist appointment", "a team meeting": all of it is what the event is called. */
+const NAMED = new RegExp(
+  `^(?:(?:an?|another|my|our)\\s+)?(?:(?!(?:to|for|in|on|at|from|with|about|of|the|my|and)\\b)[\\p{L}\\p{N}'’-]+\\s+){1,3}(?:appointment|meeting|event)\\b${OF_IT}`,
+  "iu",
+);
+const URGENCY =
+  /^((?:(?:an?|the|new)\s+)*)(?:(high|low|medium)[- ]priority|(urgent|important))\s+(?=\S)/i;
+const LISTS = "tasks|tasks? list|to-?dos|to-?do list|calendar|diary|agenda";
+/** "... to my tasks for tomorrow", "... in my calendar". Not "to my calendar app". */
 const PLACE = new RegExp(
-  `\\s*\\b(?:to|in|into|on|onto)\\s+(?:(?:my|the)\\s+(${LISTS})\\b|(${LISTS})(?=\\W*$))`,
+  `\\s*\\b(?:to|in|into|on|onto)\\s+(?:(?:my|the)\\s+(${LISTS})\\b(?=\\s*(?:[.,:;!?-]|$|(?:for|on|at|from|by|in|today|tonight|tomorrow|next|this|please|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b))|(${LISTS})(?=\\W*$))|^(?:to|in|into|on|onto)\\s+(?:my|the)\\s+(${LISTS})\\b`,
   "i",
 );
-const LENGTH = /\s*\bfor\s+(\d{1,3}|an?|half an)\s*(hours?|hrs?|minutes?|mins?)\b/i;
-const UNTIL =
-  /\b(?:from\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*(?:to|until|till|-|–)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})\b/i;
+/** These ask about, or change, what is already there. */
+const ELSE =
+  /^(?:(?:an?|the|some)\s+)?(?:comment|description|note|link|file|tag|label|due date|date|deadline|sub-?task|attachment|title|priority|location|guest)s?\b.*\b(?:to|on|for)\s+(?:my|the|this|that)\b|^(?:an?\s+)?reminder to (?:my|this|that)\b|\b(?:back|forward|off)\s+(?:to|by|until|till)\b|^(?:my|the|these|those|this|next)\s+(?:day|week|weekend|month|morning|afternoon|evening|year)\b|^(?:the|my|these|those|all)(?: \w+)? (?:tasks|to-?dos|events|appointments|meetings)\b/i;
+/** Days that people name and a date parser does not. */
+const FEASTS: readonly (readonly [RegExp, string])[] = [
+  [/\bchristmas eve\b/gi, "24 December"],
+  [/\bchristmas day\b|\b(?<=\bon )christmas\b/gi, "25 December"],
+  [/\bboxing day\b/gi, "26 December"],
+  [/\bnew year'?s eve\b/gi, "31 December"],
+  [/\bnew year'?s day\b/gi, "1 January"],
+];
+const WEEKDAY = "(?:mon|tues|wednes|thurs|fri|satur|sun)day";
+const MONTH =
+  "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+const DAY = `(?:${WEEKDAY}|today|tomorrow|\\d{1,2}(?:st|nd|rd|th)(?: ${MONTH})?|\\d{1,2} ${MONTH}|${MONTH} \\d{1,2})`;
+/** "From Monday to Wednesday", "28 to 30 December", "for three days". */
+const DAYS = new RegExp(
+  `\\b(?:(?:${WEEKDAY}|today|tomorrow)\\s*(?:to|until|till|through|-|–)\\s*${DAY}|\\d{1,2}(?:st|nd|rd|th)?(?: ${MONTH})?\\s*(?:to|until|till|through|-|–)\\s*\\d{1,2}(?:st|nd|rd|th)? ${MONTH}|(?:this|next|the|at the) weekend|for\\s+(?:\\d+|an?|two|three|four|five|six|seven|the)\\s+(?:days?|weeks?|nights?|weekend)|${WEEKDAY} (?:and|or) ${WEEKDAY})\\b`,
+  "i",
+);
+/** Words of a day that nothing above could read. */
+const UNREAD = new RegExp(
+  `\\b(?:${WEEKDAY}|weekend|christmas|easter|new year|\\d{1,2}(?:st|nd|rd|th)|(?:next|this|the|every) (?:week|month|year)|(?:in|by|at|before|after) (?:${MONTH})|\\d{1,2} ${MONTH}|${MONTH} \\d{1,2})\\b`,
+  "i",
+);
 const HOUR = 3_600_000;
 
-const minutesOf = (count: string, unit: string) =>
-  (/^half/i.test(count) ? 0.5 : /^an?$/i.test(count) ? 1 : Number(count)) *
-  (/^h/i.test(unit) ? 60 : 1);
 const tidy = (text: string) => {
   const title = text
     .replace(/\s+/g, " ")
@@ -59,6 +93,19 @@ const tidy = (text: string) => {
     .replace(/^["'“‘]([^"“”]*)["'”’]$/, "$1");
   return title.charAt(0).toUpperCase() + title.slice(1);
 };
+const begin = (text: string) =>
+  text
+    .trim()
+    .replace(ASKING, "")
+    .replace(/[\s,]*\b(?:please|thanks|thank you)[\s.!]*$/i, "");
+
+/** Whether a message asks to be reminded, which a task does not do. */
+export function asksReminder(text: string): boolean {
+  const asked = begin(text);
+  return (
+    REMIND.test(asked) || /^reminder\b/i.test(NOUN.exec(asked.replace(COMMAND, ""))?.[1] as string)
+  );
+}
 
 /** What the owner asked to have added, or what is missing. Undefined for any other message. */
 export function additionIn(
@@ -66,76 +113,206 @@ export function additionIn(
   now: Date,
   tz = Intl.DateTimeFormat().resolvedOptions().timeZone,
 ): Addition | Unclear | undefined {
-  const asked = text.trim().replace(ASKING, "");
+  if (text.length > LONGEST) return undefined;
+  const asked = begin(text);
   const remind = REMIND.test(asked);
   if (!remind && !COMMAND.test(asked)) return undefined;
+  // "New appointment on Friday?" asks whether there is one.
+  if (/^new\b.*\?$/i.test(asked)) return undefined;
   const scheduling = /^(?:schedule|pencil in|book in)\b/i.test(asked);
   let rest = asked.replace(remind ? REMIND : COMMAND, "");
-  const place = remind ? undefined : PLACE.exec(rest);
-  if (place) rest = rest.replace(PLACE, "");
-  const noun = remind ? undefined : NOUN.exec(rest);
-  if (!remind && !noun && !place && !scheduling) return undefined;
+  if (!remind && ELSE.test(rest)) return undefined;
+  let priority: Addition["priority"];
+  let allDay = false;
+  if (!remind) {
+    const urgency = URGENCY.exec(rest);
+    if (urgency) {
+      priority = (urgency[2]?.toLowerCase() ?? "high") as "high";
+      rest = `${urgency[1]}${rest.slice(urgency[0].length)}`;
+    }
+    rest = rest.replace(/\b(?:an? )?all[- ]day\b\s*/i, () => {
+      allDay = true;
+      return "";
+    });
+  }
+  // "Create a 30 minute meeting with Dana": the length stands before the noun.
+  const early = remind ? undefined : durationIn(rest, true);
+  const bare = early ? early.rest : rest;
+  const noun = remind ? null : NOUN.exec(bare);
+  const name = remind || noun ? null : NAMED.exec(bare);
+  const place = remind ? null : PLACE.exec(bare);
+  const isTask = !!noun && new RegExp(`^${TASK}$`, "i").test(noun[1] as string);
+  if (!remind && !noun && !name && !place && !scheduling) return undefined;
   if (ANOTHER.test(rest)) return "several";
-  const event = remind
-    ? false
-    : noun
-      ? new RegExp(`^${EVENT}$`, "i").test(noun[1] as string)
-      : place
-        ? /calendar|diary|agenda/i.test(place[0])
-        : true;
+  const inTasks = !!place && !/calendar|diary|agenda/i.test(place[0]);
+  const event = remind ? false : noun ? !isTask : name ? true : place ? !inTasks : true;
+  // "Add a task to copy the dates to my calendar" is about the calendar.
+  rest = place && (!noun || isTask === inTasks) ? bare.replace(PLACE, "") : bare;
   // "A meeting with Bob" is what the event is called.
   if (noun)
     rest = /^(?:appointment|meeting)$/i.test(noun[1] as string)
       ? rest
           .replace(/^(?:(?:an?|the|another|this|new)\s+)+/i, "")
           .replace(/^(\w+)\s+(?:called|named|titled)\s+/i, "")
-      : rest.slice(noun[0].length);
+      : rest.replace(NOUN, "");
+  else if (event) rest = rest.replace(/^(?:an?|another|my|our)\s+/i, "");
 
-  const length = event ? LENGTH.exec(rest) : null;
-  if (length) rest = rest.replace(LENGTH, "");
-  const range = event ? UNTIL.exec(rest) : null;
-  if (range) {
-    const [, from = "", to = ""] = range;
-    // "From 1 to 2pm" starts in the half of the day that it ends in, and "from 9 to 5pm" in the other.
-    let half = /[ap]m$/i.exec(to)?.[0].toLowerCase() ?? "";
-    if (half && Number.parseInt(from, 10) % 12 > Number.parseInt(to, 10) % 12)
-      half = half === "pm" ? "am" : "pm";
-    rest = rest.replace(UNTIL, `at ${/[ap]m$|:/i.test(from) ? from : `${from}${half}`}`);
+  // A task has no length of its own, so it goes in the title.
+  if (!event && early) rest = `${rest} for ${early.minutes} minutes`;
+
+  const read = words(rest, {
+    event,
+    now,
+    tz,
+    ...(event && early ? { length: early.minutes } : {}),
+  });
+  if (typeof read === "string") {
+    // "Schedule for tomorrow" asks what is on.
+    if (read === "title") return remind || noun || name || place ? "title" : undefined;
+    return read;
   }
-  const locale = wordsLocale(dateLocale()) === "en-US" ? "en-US" : "en-GB";
-  const read = (words: string) => parseQuickAdd(words.replace(/[#@]/g, ""), { now, tz, locale });
-  let found: ReturnType<typeof read>;
+  const { title, start, end } = read;
+  if (!event) {
+    const level = priority ?? read.priority;
+    return { kind: "task", title, ...(start ? { start } : {}), priority: level };
+  }
+  if (!start) return "date";
+  if (allDay) return end ? "time" : { kind: "event", title, start };
+  return { kind: "event", title, start, ...(end ? { end } : {}) };
+}
+
+interface Asked {
+  readonly event: boolean;
+  readonly now: Date;
+  readonly tz: string;
+  /** Minutes, when the length was already read. */
+  readonly length?: number;
+}
+type Read = Pick<Addition, "title" | "start" | "end" | "priority">;
+/** The title, and when it is. */
+function words(text: string, { event, now, tz, length }: Asked): Read | Unclear {
+  const kept: string[] = [];
+  /** Text that is a part of the title, whatever it looks like to a parser of dates. */
+  const keep = (part: string) => `\uE000${String.fromCharCode(0xe100 + kept.push(part) - 1)}`;
+  const restore = (part: string) =>
+    part.replace(
+      /\uE000([\uE100-\uF8FF])/g,
+      (_, at: string) => kept[at.charCodeAt(0) - 0xe100] as string,
+    );
+  let rest = text
+    .replace(/[\uE000-\uF8FF]/g, "")
+    .replace(/[#@]/g, keep)
+    .replace(/\b24\/7\b/g, keep)
+    // "Friday's meeting" and "by the end of the month" name no day to put it on.
+    .replace(new RegExp(`\\b(?:${WEEKDAY}|today|tomorrow)['’]s\\b`, "gi"), keep)
+    .replace(
+      /\b(?:by |at |before )?the (?:end|start|beginning) of (?:the|this|next) (?:week|month|year)\b/gi,
+      keep,
+    );
+  for (const [name, date] of FEASTS) rest = rest.replace(name, date);
+  if (event && DAYS.test(rest)) return "days";
+  if (!event)
+    rest = rest
+      .replace(new RegExp(DAYS.source.replace("|(?:this|next|the|at the) weekend", ""), "gi"), keep)
+      // "Read pages 9-15".
+      .replace(/\b\d+\s*[-–]\s*\d+\b(?!\s*[ap]m\b)/gi, keep);
+
+  let minutes = length;
+  if (event) {
+    const found = durationIn(rest);
+    if (found && minutes !== undefined) return "time";
+    if (found) {
+      minutes = found.minutes;
+      rest = found.rest;
+    }
+    if (minutes !== undefined && (minutes <= 0 || durationIn(rest))) return "time";
+  } else {
+    // "Exercise for 30 minutes" says how long, not when.
+    for (let found = durationIn(rest); found; found = durationIn(rest))
+      rest = `${rest.slice(0, found.start)}${keep(rest.slice(found.start, found.end))}${rest.slice(found.end)}`;
+  }
+  const part = dayPart(rest);
+  if (part) rest = part.rest;
+  const times = takeTimes(rest, { event, part: part?.name });
+  if (times === "unread") return "time";
+  let from: Clock | undefined;
+  let to: Clock | undefined;
+  if (times) {
+    ({ from, to } = times);
+    rest = times.rest;
+  }
+  // "The quiz night on Friday".
+  rest = rest.replace(/\b(?:morning|afternoon|evening|night)\b/gi, keep);
+  // "At 1pm" has a time, "this evening" only a part of a day.
+  if (event && part && !from) return "time";
+
+  // "1/2" is another day in London than in New York, and the reader's settings may change.
+  const [, one, two] = /\b(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?\b/.exec(rest) ?? [];
+  if (one !== two && Number(one) <= 12 && Number(two) <= 12) return "month";
+  rest = rest.replace(
+    new RegExp(`\\bthe (\\d{1,2})(?:st|nd|rd|th)\\b(?! (?:of\\b|${MONTH}\\b))`, "i"),
+    (all, day: string) => dayAhead(Number(day), localCalendar(now, tz)) ?? all,
+  );
+  let found: ReturnType<typeof parseQuickAdd>;
   try {
-    found = read(rest);
+    found = parseQuickAdd(rest, { now, tz, locale: Number(two) > 12 ? "en-US" : "en-GB" });
   } catch {
     // Words such as "this week next Friday", which name no one day.
     return "date";
   }
-  const title = tidy(found.title);
-  // "Schedule for tomorrow" asks what is on.
-  if (!/[\p{L}\p{N}]/u.test(title)) return remind || noun || place ? "title" : undefined;
+  const title = tidy(restore(found.title));
+  if (!/[\p{L}\p{N}]/u.test(title)) return "title";
   if (found.recurrence) return "repeats";
-  const { due, priority } = found;
-  if (!event)
+  const { due } = found;
+  const priority = priorityValue(found.priority);
+  const unread = UNREAD.test(found.title);
+  // A second day in the title of a task is about something else. An event is on one of them.
+  if (event && unread) return due ? "days" : "date";
+  const untilThen = (start: Date) => {
+    if (!event) return {};
     return {
-      kind: "task",
-      title,
-      ...(due ? { start: due.kind === "date" ? due.date : due.dateTime } : {}),
-      priority: priorityValue(priority),
+      end: new Date(+start + (minutes === undefined ? HOUR : minutes * 60_000)).toISOString(),
     };
-  if (!due) return "date";
-  if (due.kind === "date") return { kind: "event", title, start: due.date };
-  const begin = Date.parse(due.dateTime);
-  let end = begin + HOUR;
-  if (length) end = begin + minutesOf(length[1] as string, length[2] as string) * 60_000;
-  else if (range) {
-    const day = new Date(begin).toLocaleDateString("en-CA", { timeZone: tz });
-    const until = read(`Until ${day} at ${range[2]}`).due;
-    if (until?.kind === "dateTime") {
-      end = Date.parse(until.dateTime);
-      // "From 10pm to 1am" ends the next day.
-      if (end <= begin) end += 24 * HOUR;
-    }
+  };
+  if (due?.kind === "dateTime") {
+    // "In two hours" is the only time left to read here.
+    if (from || !/\b(?:in|from now|now)\b/i.test(rest)) return "time";
+    return { title, start: due.dateTime, priority, ...untilThen(new Date(due.dateTime)) };
   }
-  return { kind: "event", title, start: due.dateTime, end: new Date(end).toISOString() };
+  if (!from) {
+    if (minutes !== undefined && due) return "time";
+    return { title, priority, ...(due ? { start: due.date } : {}) };
+  }
+  if (!due && unread) return "date";
+  const wall = (clock: Clock, later: number) => {
+    const day = due ? new Date(`${due.date}T00:00:00Z`) : localCalendar(now, tz);
+    day.setUTCDate(day.getUTCDate() + later);
+    day.setUTCHours(clock.hour, clock.minute, 0, 0);
+    return toInstant(day, tz);
+  };
+  let ahead = 0;
+  let start = wall(from, 0);
+  // With no day, it is the next time that the clock says so.
+  if (!due && start && start < now) {
+    ahead = 1;
+    start = wall(from, ahead);
+  }
+  // An hour that the clocks skip.
+  if (!start) return "time";
+  if (!to) return { title, priority, start: start.toISOString(), ...untilThen(start) };
+  if (minutes !== undefined) return "time";
+  const next = to.hour * 60 + to.minute <= from.hour * 60 + from.minute ? 1 : 0;
+  const end = wall(to, ahead + next);
+  return end && end > start
+    ? { title, priority, start: start.toISOString(), end: end.toISOString() }
+    : "time";
+}
+/** The next day with this number: "the 28th". */
+function dayAhead(day: number, today: Date): string | undefined {
+  for (let month = 0; month < 3; month++) {
+    const date = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + month, day));
+    if (date.getUTCDate() === day && +date + 24 * HOUR > +today)
+      return date.toISOString().slice(0, 10);
+  }
+  return undefined;
 }

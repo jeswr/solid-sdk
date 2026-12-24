@@ -4,6 +4,8 @@ import { Button } from "@jeswr/suite-ui";
 import { Brain, Check, Clock, X } from "lucide-react";
 import Link from "next/link";
 import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
+import type { Unsaved } from "../../../shell/lib/unsaved";
+import { useLeftUnsaved } from "../../../shell/unsaved/use-left-unsaved";
 import { type Outlook, rememberSentence } from "../lib/approval-details";
 import { formatWhen } from "../lib/format";
 import { useAgentQuery, useAgentWorkspace } from "../lib/hooks";
@@ -24,6 +26,15 @@ import { useApprovalDevice } from "./approval-key-setup-sheet";
 import { ApprovedNote, useKeptPlace } from "./approved-note";
 import { useAgentClock } from "./use-agent-clock";
 
+/** For the shell's message, when the screen that made the change is gone. A signature is made again there, never from a message. */
+export const lostPermissions = (failure: unknown): Unsaved => ({
+  app: "Agent",
+  what: "agent's permissions",
+  detail:
+    failure instanceof PendingRevocation
+      ? `${failure.message} Open Permissions in Agent.`
+      : "The previous ones still apply. Open Permissions in Agent to change them again.",
+});
 export const UNREADABLE_MEMORY = "Something this app can't show you";
 export const memoryTitle = (stored: StoredMemory) =>
   stored.memory
@@ -37,6 +48,7 @@ export const memoryTitle = (stored: StoredMemory) =>
 export function useMemoryDecisions(requests: readonly MemoryRequest[]) {
   const { client, session } = useAgentWorkspace();
   const device = useApprovalDevice();
+  const leftUnsaved = useLeftUnsaved(session);
   const [decided, setDecided] = useState<ReadonlyMap<string, MemoryRequest>>(new Map());
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -57,7 +69,14 @@ export function useMemoryDecisions(requests: readonly MemoryRequest[]) {
                 state: decision === "approve" ? "approved" : "denied",
               }),
             ),
-          () => setFailed(true),
+          () => {
+            setFailed(true);
+            leftUnsaved({
+              app: "Agent",
+              what: "answer about what your agent may remember",
+              detail: "Open Approvals in Agent to see it, and answer again.",
+            });
+          },
         )
         .finally(() => {
           working.current = false;
@@ -423,6 +442,7 @@ export function MemoryPermission({
   const { client, session } = useAgentWorkspace();
   const device = useApprovalDevice();
   const mandate = useAgentQuery(client.paths.mandates, (c) => loadVerifiedMandate(c, session));
+  const leftUnsaved = useLeftUnsaved(session);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [unfinished, setUnfinished] = useState<PendingRevocation>();
@@ -438,6 +458,7 @@ export function MemoryPermission({
         (failure) => {
           if (failure instanceof PendingRevocation) setUnfinished(failure);
           else setError("Couldn't change your permissions. Try again.");
+          leftUnsaved(lostPermissions(failure));
         },
       )
       .finally(() => {

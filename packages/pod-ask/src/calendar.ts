@@ -150,7 +150,11 @@ function styleOf(locale: string): Style {
       .map(({ type }) => type);
     style = {
       monthFirst: order.indexOf("month") < order.indexOf("day"),
-      clock: new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone: "UTC" }),
+      clock: new Intl.DateTimeFormat(locale, {
+        timeStyle: "short",
+        timeZone: "UTC",
+        numberingSystem: "latn",
+      }),
     };
   } catch {
     // An unknown language tag must not stop an answer.
@@ -186,7 +190,10 @@ export function writingIn<T>(locale: string | undefined, work: () => T): T {
 }
 /** "09:30" or "9:30 AM", from a local "HH:MM". */
 export const clockText = (time: string): string =>
-  current.clock.format(Date.parse(`1970-01-01T${time}:00Z`));
+  current.clock
+    .format(Date.parse(`1970-01-01T${time}:00Z`))
+    // Canada's "a.m." would end a sentence with two full stops.
+    .replace(/\b([ap])\.\s?m\./iu, "$1m");
 
 /** The year is only worth saying when a reader could take the date for another year's. */
 function yearSuffix(day: string, today: string): string {

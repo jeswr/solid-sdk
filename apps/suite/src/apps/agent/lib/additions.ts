@@ -36,6 +36,41 @@ export function additionDetail({ kind, start, end, priority }: Addition, now: nu
   return parts.join(", ");
 }
 
+/** The part of the Tasks store that finding an added task needs. */
+export interface AddedTasks {
+  listProjects(): Promise<readonly { tracker: { stateStore?: string | undefined } }[]>;
+  listTasks(stateStore: string): Promise<
+    readonly {
+      url: string;
+      task: { title?: string | undefined; created?: Date | undefined };
+    }[]
+  >;
+}
+const taskId = (turn: string) => `agent-${bytesToHex(sha256(utf8ToBytes(turn))).slice(0, 32)}`;
+/**
+ * Whether the task from this message is in Tasks. Moving a task to another project gives it a new
+ * address, so there it is known by its title and by being newer than the message.
+ */
+export async function taskAdded(
+  store: AddedTasks,
+  { title }: Addition,
+  turn: Pick<ConversationTurn, "id" | "createdAt">,
+): Promise<boolean> {
+  const asked = Date.parse(turn.createdAt);
+  for (const { tracker } of await store.listProjects()) {
+    const tasks = tracker.stateStore ? await store.listTasks(tracker.stateStore) : [];
+    if (
+      tasks.some(
+        ({ url, task }) =>
+          url.endsWith(`/${taskId(turn.id)}.ttl`) ||
+          (task.title === title && (task.created?.getTime() ?? 0) >= asked),
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
 /** The part of the Tasks store that adding one task needs. */
 export interface AdditionSink<Project extends { tracker: { stateStore?: string | undefined } }> {
   bootstrapInbox(): Promise<Project>;
@@ -81,7 +116,7 @@ export async function addTask<Project extends { tracker: { stateStore?: string |
         ...(start && isDay(start) ? { allDay: start } : {}),
         ...(priority ? { priority } : {}),
       },
-      `agent-${bytesToHex(sha256(utf8ToBytes(turn))).slice(0, 32)}`,
+      taskId(turn),
     );
   } catch (error) {
     if ((error as { status?: number }).status === 412) return "existing";

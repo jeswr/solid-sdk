@@ -537,3 +537,29 @@ describe("answers", () => {
     expect((await say("Pay the electricity bill")).text).toContain("I can't do that in this demo.");
   });
 });
+
+describe("what is about Health, or can't be read", () => {
+  const answer = () => ({ kind: "fact" as const, text: "From Health.", sources: [] });
+  it.each([
+    "Have I missed any iron doses this week?",
+    "Did I miss my iron yesterday?",
+    "What does my sleep look like this week?",
+    "Which tablets are on the plan for today?",
+  ])("answers “%s” from the pod", async (question) => {
+    expect((await say(question, { answer })).text).toContain("From Health.");
+  });
+  it.each([
+    "Did I miss any messages?",
+    "What does my week look like?",
+  ])("still plans and sums up for “%s”", async (question) => {
+    expect((await say(question, { answer })).text).not.toContain("From Health.");
+  });
+  it.each([
+    ["Add a task to pay rent on 1/2", "month as a word"],
+    ["Create an event called Gig tomorrow at 8pm until late", "couldn't read the time"],
+    ["Create an event called Trip on Monday for 3 days", "an event on one day"],
+    ["Add a task to read the reminder leaflet", "Here is the task."],
+  ])("says what to do about “%s”", async (message, part) => {
+    expect((await say(message)).text).toContain(part);
+  });
+});

@@ -49,6 +49,16 @@ export interface PodReadings {
 export interface PodDose {
   at: string;
   taken: boolean;
+  /** The time it was due, if it had one. */
+  due?: string;
+}
+/**
+ * A time at which a dose of a medication is due: marked as taken or skipped, "missed" on a day that
+ * is over, "due" earlier today with no mark yet, or "later".
+ */
+export interface PodDue {
+  at: string;
+  state: "taken" | "skipped" | "missed" | "due" | "later";
 }
 
 /**
@@ -60,7 +70,7 @@ export interface PodDose {
  *
  * An item of the kind "health" has the type "medication", "condition", "immunisation", "reading"
  * or "workout". A medication can also have "dose", "repeats" ("every day", "as needed"), "times"
- * ("08:00, 20:00"), "started", "ends" and "next dose"; `date` is the day of an immunisation, the
+ * ("08:00, 20:00"), "started" and "ends"; `date` is the day of an immunisation, the
  * day a condition began or the moment a workout did. The `group` of a workout is its activity.
  */
 
@@ -117,6 +127,11 @@ export interface PodItem {
   readings?: PodReadings;
   /** The doses of a medication that were recorded, oldest first. */
   doses?: readonly PodDose[];
+  /**
+   * Its times, oldest first: from the day that somebody began to mark them to a week from now.
+   * Nothing is said about earlier days.
+   */
+  schedule?: readonly PodDue[];
   /** How far a workout went and how long it took. */
   effort?: { metres?: number; seconds?: number };
   modified?: string;

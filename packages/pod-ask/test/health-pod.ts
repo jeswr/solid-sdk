@@ -1,12 +1,21 @@
 // AUTHORED-BY Claude Opus 5.6
 /** What an invented Health app has recorded, with sums that are easy to check. "Now" is Wednesday 23 December 2026, 18:30. */
-import type { PodItem } from "../src/index.js";
+import type { PodDue, PodItem } from "../src/index.js";
 import { make } from "./pod.js";
 
 const medication = (title: string, also: Record<string, string>, rest: Partial<PodItem> = {}) =>
   make("health", title, { also: { type: "medication", ...also }, ...rest });
 const marks = (...at: string[]) =>
-  at.map((mark) => ({ at: mark.replace("!", ""), taken: !mark.startsWith("!") }));
+  at.map((mark) => {
+    const [when = "", due] = mark.replace("!", "").split(" for ");
+    return { at: when, taken: !mark.startsWith("!"), ...(due ? { due } : {}) };
+  });
+/** "21T08 taken": a time of this December and what became of it. */
+const due = (...times: string[]) =>
+  times.map((time) => {
+    const [at = "", state] = time.split(" ");
+    return { at: `2026-12-${at}:00:00Z`, state: state as PodDue["state"] };
+  });
 
 export const medications: readonly PodItem[] = [
   medication(
@@ -16,25 +25,32 @@ export const medications: readonly PodItem[] = [
       text: "With orange juice.",
       doses: marks(
         ...["18", "19", "20", "21"].flatMap((day) => [
-          `2026-12-${day}T08:05:00Z`,
-          `2026-12-${day}T20:05:00Z`,
+          `2026-12-${day}T08:05:00Z for 2026-12-${day}T08:00:00Z`,
+          `2026-12-${day}T20:05:00Z for 2026-12-${day}T20:00:00Z`,
         ]),
-        "2026-12-22T08:10:00Z",
-        "!2026-12-22T20:15:00Z",
-        "2026-12-23T08:02:00Z",
+        "2026-12-22T08:10:00Z for 2026-12-22T08:00:00Z",
+        "!2026-12-22T20:15:00Z for 2026-12-22T20:00:00Z",
+        "2026-12-23T08:02:00Z for 2026-12-23T08:00:00Z",
         "not a moment",
       ),
-      facts: [{ label: "next dose", value: "2026-12-23T20:00:00Z", kind: "date" }],
+      schedule: [
+        ...["18", "19", "20", "21"].flatMap((day) => due(`${day}T08 taken`, `${day}T20 taken`)),
+        ...due("22T08 taken", "22T20 skipped", "23T08 taken", "23T20 later"),
+        ...due("24T08 later", "24T20 later"),
+        { at: "2026-12-25", state: "later" },
+      ],
     },
   ),
-  medication("Vitamin D", {
-    dose: "2 drops",
-    repeats: "every day",
-    times: "08:00",
-    started: "2026-11-01",
-    "next dose": "2026-12-24T08:00:00Z",
-  }),
-  medication("Vitamin B12", { repeats: "every Sunday", times: "09:30" }),
+  medication(
+    "Vitamin D",
+    { dose: "2 drops", repeats: "every day", times: "08:00", started: "2026-11-01" },
+    { schedule: due("23T08 due", "24T08 later") },
+  ),
+  medication(
+    "Vitamin B12",
+    { repeats: "every Sunday", times: "09:30" },
+    { schedule: [{ at: "2026-12-27T09:30:00Z", state: "later" }] },
+  ),
   medication(
     "Loratadine",
     { dose: "10 mg", repeats: "as needed" },
