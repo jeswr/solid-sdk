@@ -689,6 +689,36 @@ it("makes a first calendar only once the calendars are known, and only where the
   });
   expect(titles(held.context)).toEqual(before);
 });
+it.each([
+  ["before", ["Band"]],
+  ["after", ["Band", "My calendar"]],
+])("lists the first calendar once when the list is read again %s it is written", async (when, seen) => {
+  await withoutCalendars();
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  const gate = deferred<void>();
+  (account as { fetch: typeof fetch }).fetch = async (input, init) => {
+    const first = init?.method === "PUT" && String(input).endsWith("/calendar/my-calendar.ttl");
+    if (first && when === "before") await gate.promise;
+    const response = await original(input, init);
+    if (first) await gate.promise;
+    return response;
+  };
+  const held = await calendarContext();
+  await settle();
+  let making: Promise<unknown> = Promise.resolve();
+  await act(async () => {
+    making = held.context.createFirst();
+    await held.context.create("Band", "blue");
+  });
+  await settle();
+  expect(titles(held.context)).toEqual(seen);
+  await act(async () => {
+    gate.resolve();
+    await making;
+  });
+  expect(titles(held.context)).toEqual(["Band", "My calendar"]);
+});
 it("says why the first calendar can't be made where it might not stay private", async () => {
   await withoutCalendars();
   const account = mocks.session as PodSession;

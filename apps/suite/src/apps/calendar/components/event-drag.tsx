@@ -192,7 +192,6 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
         recurrence: editorRecurrence(source.data.recurrence, next.start, zone),
       };
       const plan = planSeriesEdit(source.data, occurrence.data.start, edited, mode, zone);
-      setAnnouncement(dropAnnouncement(occurrence.data.name, next, kind, zone));
       let createdUrl: string | undefined;
       const { compound } = mutations;
       await applySeriesPlan({
@@ -223,8 +222,11 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
         plan,
         createdUrl,
       });
+      const said = dropAnnouncement(occurrence.data.name, next, kind, zone);
+      // Said once: a screen reader hears the message with Undo too.
+      setAnnouncement(undo ? "" : said);
       if (undo)
-        toast(`${kind === "move" ? "Moved" : "Changed the end of"} '${occurrence.data.name}'`, {
+        toast(said, {
           // One at a time: Undo is for the last change.
           id: "calendar-moved",
           duration: 10_000,

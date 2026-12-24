@@ -155,7 +155,7 @@ test("partial load failures keep a warning and Retry instead of an empty agenda"
     { path: "calendar/work/stand-up.ttl", body: "invalid Turtle" },
   ]);
   const warning = page.locator(".cal-warning");
-  await expect(warning).toContainText("Could not load events from Work");
+  await expect(warning).toContainText("Some events in Work could not be read");
   await expect(warning).toContainText(
     "Some events may be missing. Check your connection and try again.",
   );

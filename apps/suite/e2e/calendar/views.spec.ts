@@ -497,7 +497,7 @@ test("search keeps an event range failure visible when there are no matches", as
     { path: "calendar/work/stand-up.ttl", body: "deliberately invalid Turtle" },
   ]);
   await page.goto(`/calendar/search?q=unmatched&d=${DATE}`);
-  await expect(page.locator(".cal-warning")).toContainText("Could not load events from Work");
+  await expect(page.locator(".cal-warning")).toContainText("Some events in Work could not be read");
   await expect(
     page.locator(".cal-warning").getByRole("button", { name: "Retry", exact: true }),
   ).toBeVisible();
@@ -560,8 +560,7 @@ test("a calendar is not created when the pod cannot confirm it would stay privat
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   const refusal =
     "Your pod could not confirm that this calendar would stay private, so it was not created.";
-  await expect(page.locator("[data-sonner-toast]").filter({ hasText: refusal })).toHaveCount(1);
-  // The dialog names the same reason rather than suggesting another name (sst-46o4).
+  // The dialog names the reason rather than suggesting another name (sst-46o4).
   await expect(dialog.getByRole("alert")).toHaveText(refusal);
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");

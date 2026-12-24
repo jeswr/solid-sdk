@@ -60,7 +60,7 @@ test("an event typed in one line lands on the day and time it names, once", asyn
   const title = quick.getByLabel("Title", { exact: true });
   await title.fill("Lunch with Sam Friday 1-2pm");
   // Shown before anything is saved.
-  await expect(quick).toContainText("Fri 6 Nov");
+  await expect(quick).toContainText("Friday, 6 November");
   await expect(quick).toContainText("13:00");
   await accessible(page);
   const save = quick.getByRole("button", { name: "Save", exact: true });
@@ -202,7 +202,10 @@ test("settings and hidden calendars are there on another device, and unrelated o
   });
   await open(page, "/calendar/week?d=2026-11-01");
   await expect(page.locator(".cal-two-zones")).toBeVisible();
-  await expect(page.locator("[data-slot]").first()).toHaveAttribute("data-slot", /^2026-10-31:/);
+  await expect(page.locator(".cal-slots [data-slot]").first()).toHaveAttribute(
+    "data-slot",
+    /^2026-10-31:/,
+  );
   await expect(event(page, "Team stand-up")).toHaveCount(0);
   await expect(event(page, "Dinner with friends")).toHaveCount(1);
   await page.goto("/calendar");
@@ -333,6 +336,8 @@ test("every view and the details read well in the dark", async ({ page }) => {
   await expect(details).toBeVisible();
   await accessible(page);
   const remove = details.getByRole("button", { name: "Delete", exact: true });
-  await remove.scrollIntoViewIfNeeded();
   await inside(page, remove);
+  // What can be done with an event stands on one line, also on a phone.
+  const edit = await details.getByRole("button", { name: "Edit", exact: true }).boundingBox();
+  expect((await remove.boundingBox())?.y).toBe(edit?.y);
 });

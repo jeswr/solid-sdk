@@ -36,7 +36,15 @@ describe("undoing a change", () => {
   it("makes a series whole before the event that left it goes", async () => {
     const { calls, ...given } = setup({ [url]: '"8"', [createdUrl]: '"9"' });
     const plan = { original: data, created: moved };
-    await undoChange({ ...given, source, plan, createdUrl })?.();
+    const preview = (write: unknown) => {
+      calls.push(["preview", write]);
+      return () => void calls.push(["release"]);
+    };
+    const mutations = { ...given.mutations, preview };
+    await undoChange({ ...given, mutations, source, plan, createdUrl })?.();
+    // The event that left is out of sight from the start, so it never stands beside the series.
+    expect(calls.shift()).toEqual(["preview", { kind: "delete", url: createdUrl, etag: '"9"' }]);
+    expect(calls.pop()).toEqual(["release"]);
     expect(calls).toEqual([
       ["update", url, data, '"8"', true],
       ["delete", createdUrl, '"9"', true],
@@ -52,6 +60,11 @@ describe("undoing a change", () => {
     const undo = undoChange({ ...given, source, plan: { original: data }, createdUrl });
     await expect(undo?.()).rejects.toThrow("can't be put back");
     expect(calls).toEqual([]);
+  });
+  it("works where nothing can be shown ahead", async () => {
+    const { calls, ...given } = setup({ [url]: '"8"', [createdUrl]: '"9"' });
+    await undoChange({ ...given, source, plan: { original: data }, createdUrl })?.();
+    expect(calls.map(([kind]) => kind)).toEqual(["update", "delete"]);
   });
   it("reports a failed look at what was written only when it is asked to undo", async () => {
     const { calls, ...given } = setup();

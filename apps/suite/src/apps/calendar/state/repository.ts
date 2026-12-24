@@ -449,26 +449,25 @@ export async function loadRange(
       try {
         const { shared } = calendar;
         const io = shared ? calendarIO(shared.reader.fetch, shared.reader.storageUrl) : own;
-        const unreadable = (title: string, error: unknown) =>
+        const warn = (title: string, error: unknown) =>
           warnings.push({ calendarUrl: calendar.url, title, error });
+        // The screen says this once however many there are: an address would tell nobody which.
+        const unreadable = (_url: string, error: unknown) =>
+          warn(`Some events in ${calendar.title} could not be read`, error);
         // Both expand each series exactly once with expandEvent, retaining source identity/ETag.
         const items = calendar.imported
-          ? importedEventsInRange(account, calendar, from, to, timeZone, (_url, error) =>
-              // One line however many there are: nobody can mend them here.
-              unreadable(`Some events in ${calendar.title} could not be read`, error),
-            )
+          ? importedEventsInRange(account, calendar, from, to, timeZone, unreadable)
           : io.eventsInRange(
               calendar.container,
               from,
               to,
               timeZone,
-              (url, error) =>
-                unreadable(`An event in ${calendar.title} could not be read (${url})`, error),
+              unreadable,
               shared ? SHARED_LIMITS : {},
             );
         const found = await items;
         if (shared && found.length > MAX_SHARED_DATES) {
-          unreadable(`${calendar.title} has too many events`, new RangeError("Too many events"));
+          warn(`${calendar.title} has too many events`, new RangeError("Too many events"));
           found.length = MAX_SHARED_DATES;
         }
         for (const item of found)

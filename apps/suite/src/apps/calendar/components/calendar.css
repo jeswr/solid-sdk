@@ -119,6 +119,10 @@
   width: min(308px, calc(100vw - 24px));
   padding: 8px;
 }
+/* Undo can be pressed while the drawer, which holds the rest of the page still, is open. */
+[data-sonner-toast][data-visible="true"] {
+  pointer-events: auto;
+}
 .cal-jump {
   display: flex;
   align-items: center;
@@ -780,6 +784,17 @@
   .cal-overflow .cal-task,
   .cal-details-actions button {
     min-height: 44px;
+  }
+  /* Edit, Duplicate and Delete stay on one line. */
+  .cal-details-actions {
+    gap: 4px;
+  }
+  .cal-details-actions button {
+    padding-inline: 10px;
+  }
+  .cal-colour-options {
+    display: grid;
+    grid-template-columns: repeat(4, auto);
   }
   .cal-month-agenda .cal-event {
     justify-content: center;

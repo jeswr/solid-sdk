@@ -387,7 +387,12 @@ function CalendarChrome({ children }: { children: ReactNode }) {
                   <CalendarDays size={20} aria-hidden="true" />
                 </IconButton>
               </PopoverTrigger>
-              <PopoverContent className="cal-picker" aria-label="Choose date" role="dialog">
+              <PopoverContent
+                className="cal-picker"
+                aria-label="Choose date"
+                role="dialog"
+                collisionPadding={8}
+              >
                 <JumpToDate
                   date={date}
                   jump={(day) => {
@@ -399,6 +404,7 @@ function CalendarChrome({ children }: { children: ReactNode }) {
                   mode="single"
                   selected={localDate(date)}
                   defaultMonth={localDate(date)}
+                  labels={{ labelNav: () => "Choose a month" }}
                   weekStartsOn={weekStart as 0 | 1 | 2 | 3 | 4 | 5 | 6}
                   onSelect={(day) => {
                     if (day) {

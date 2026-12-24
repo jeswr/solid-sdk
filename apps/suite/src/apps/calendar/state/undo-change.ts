@@ -14,7 +14,7 @@ export function undoChange({
   plan,
   createdUrl,
 }: {
-  mutations: Pick<SeriesMutations, "resolve" | "update" | "delete">;
+  mutations: Pick<SeriesMutations, "resolve" | "update" | "delete" | "preview">;
   load: (url: string) => Promise<StoredItem<CalendarEvent> | null | undefined>;
   source: StoredItem<CalendarEvent>;
   plan: SeriesPlan;
@@ -31,7 +31,13 @@ export function undoChange({
   return async () => {
     const [series, created] = await written;
     if (!series?.etag || !created?.etag) throw new Error("The event can't be put back");
-    await mutations.update(url, data, series.etag, true);
-    await mutations.delete(createdUrl, created.etag, true);
+    // Not shown beside the series while the two writes are under way.
+    const release = mutations.preview?.({ kind: "delete", url: createdUrl, etag: created.etag });
+    try {
+      await mutations.update(url, data, series.etag, true);
+      await mutations.delete(createdUrl, created.etag, true);
+    } finally {
+      release?.();
+    }
   };
 }

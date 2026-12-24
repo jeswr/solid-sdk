@@ -118,6 +118,6 @@ it("lists calendars, events and warnings in order whichever answer comes first",
   const loaded = await loadRange(jumbled, personal, ...range);
   expect(loaded.events.length).toBeGreaterThan(0);
   expect(loaded.warnings.map(({ title }) => title)).toEqual(
-    broken.map((url) => `An event in Personal could not be read (${url})`),
+    broken.map(() => "Some events in Personal could not be read"),
   );
 });
