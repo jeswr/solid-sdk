@@ -189,6 +189,22 @@ describe("the table", () => {
     ).toEqual(["", "Smallest", "Largest"]);
   });
 
+  it("leaves out the name of a column whose heading is an error", () => {
+    const source = SALES.map((row, at) => (at ? row : [{ error: "#REF!" }, "Who", "Amount"]));
+    expect(plain(table([[0], [], [2]], {}, source))[0]).toEqual(["", "Sum of Amount"]);
+  });
+  it("orders the columns by what they add up to", () => {
+    const wide = table([[0], [1], [2]], { columnOrder: [-2] });
+    expect(plain(wide)[1]?.slice(1)).toEqual(["Alice", "Maya", "Grand total"]);
+    expect(plain(table([[0], [1], [2]], { columnOrder: [2] }))[1]?.[1]).toBe("Maya");
+  });
+  it("has one line for a table with nothing left in it", () => {
+    expect(plain(table([[0], [], [2]], { keep: () => false }))).toEqual([
+      ["What", "Sum of Amount"],
+      ["Grand total", null],
+    ]);
+  });
+
   it("shows sums as the source shows its amounts, and counts plainly", () => {
     const priced = (summary: "sum" | "count") => {
       const values = SALES.map(([, , value], row): PivotCell[] => [
@@ -196,7 +212,7 @@ describe("the table", () => {
       ]);
       return pivotTable({
         rows: SALES.map(([name]) => [cell(name ?? null)]),
-        columns: [],
+        columns: SALES.map(() => []),
         values,
         summaries: [summary],
         header: true,
@@ -308,6 +324,8 @@ describe("the formula", () => {
     expect(readPivot("=PIVOTBY('S'!A1:B3,,'S'!B1:B3,SUM)")).toBeUndefined();
     expect(readPivot("=PIVOTBY('S'!A:A,,'S'!B:B,SUM)")).toBeUndefined();
     expect(readPivot("=PIVOTBY()")).toBeUndefined();
+    const filtered = `=PIVOTBY('S'!$A$1:$A$3,,'S'!$B$1:$B$3,SUM,3,1,,1,,ISNUMBER(XMATCH(x&"",{"a"})))`;
+    expect(readPivot(filtered)).toBeUndefined();
     expect(readPivot("=PIVOTBY('S'!$A$1:$A$3,,'S'!$B$1:$B$3,SUM,3,1,,1,,1)")).toBeUndefined();
     expect(isPivot(undefined)).toBe(false);
   });

@@ -362,7 +362,7 @@ export function readValidations(doc: Document, context: RuleContext) {
       return Number.isFinite(Number(value)) ? value : `=${value}`;
     };
     const [formula1, formula2] = [formula("formula1"), formula("formula2")];
-    if (type === "list" && TICKS.test(formula1 ?? "")) {
+    if (type === "list" && TICKS.test(String(formula1))) {
       rules.push({ uid: `${context.id}-v${rules.length}`, type: "checkbox", ranges } as never);
       continue;
     }

@@ -272,6 +272,28 @@ policy. This implementation does not add signatures.
 Comments refresh when the window gains focus or via Refresh comments. Cutting
 rectangular cell ranges remains outside the row/column mutation bridge.
 
+## Data tools
+
+`lib/data/adapter.ts` puts these on the engine as `engine.data`; what each works out is in plain
+functions beside it, and `components/data-tools.tsx` holds the menus, dialogs and panels. Each is
+one undo step, takes the same table as sorting does, and reaches other editors through the edit log.
+View-only users get Column stats and Named ranges, which write nothing for them.
+
+- **Checkbox and drop-down** (Insert) are data validation rules. Space ticks the selected boxes.
+  A drop-down starts from the values in the column.
+- **Remove duplicates** takes out whole rows, or only the table's part when other cells stand
+  beside it, and refuses filtered or merged rows. **Trim whitespace** and **Split text to columns**
+  leave formulas alone; a split asks before it replaces filled cells.
+- **Pivot tables** are one `PIVOTBY` formula on a new sheet, with the arguments of Excel's function
+  (`lib/pivot`). There is no other record of them: the panel reads its settings back from the
+  formula, and leaves one that it couldn't have written to the formula bar. Months are the first
+  day of the month, quarters are text and years are numbers.
+- **Named ranges** are the engine's defined names.
+
+A formula that fills several cells saves only its own cell. `forgetSpillResults` has the engine work
+such formulas out again on opening, without a save, and `withSpills` fills the cells in for
+downloads and charts.
+
 ## Collaboration
 
 Cell values, formulas and styles, and whole-row/column insertions, removals and moves

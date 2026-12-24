@@ -150,7 +150,10 @@ afterEach(() => {
 const settle = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The app's engine on a real edit log, with its tools. */
-async function open(snapshot: Snapshot, options: { readOnly?: boolean; doc?: Y.Doc } = {}) {
+async function open(
+  snapshot: Snapshot,
+  options: { readOnly?: boolean; commentsLoading?: boolean; doc?: Y.Doc } = {},
+) {
   const doc = options.doc ?? new Y.Doc();
   if (!options.doc) doc.transact(() => seedSheets(doc, snapshot), LOCAL_ORIGIN);
   const container = document.createElement("div");
@@ -161,6 +164,7 @@ async function open(snapshot: Snapshot, options: { readOnly?: boolean; doc?: Y.D
     dark: false,
     compact: false,
     readOnly: options.readOnly ?? false,
+    commentsLoading: options.commentsLoading ?? false,
     collaboration: { doc } as WorkbookCollaboration,
   });
   engines.push(engine);
@@ -437,6 +441,158 @@ const pivotOf = (tools: DataTools, more: Partial<PivotSettings> = {}): PivotSett
   if (!found) throw new Error("No table");
   return { ...suggestPivot(found.source, found.header, found.columns), ...more };
 };
+describe("what the tools refuse, and what they say", () => {
+  it("keeps to cells it can change safely", async () => {
+    const snapshot = book([...TABLE, [null, null, null, "note"]]) as unknown as IWorkbookData;
+    Object.assign(snapshot.sheets.data as object, {
+      mergeData: [{ startRow: 1, endRow: 1, startColumn: 4, endColumn: 5 }],
+    });
+    const { tools, select, changes } = await open(snapshot as unknown as Snapshot);
+    select("A2");
+    expect(tools.removeDuplicates(ALL)).toEqual({
+      status: "blocked",
+      reason: "Unmerge the merged cells in these rows first.",
+    });
+    expect(tools.setChoiceList({ choices: [{ value: " ", color: "" }], strict: false })).toEqual({
+      status: "blocked",
+      reason: "Add at least one choice.",
+    });
+    expect(tools.removeChoiceList()).toMatchObject({ status: "blocked" });
+    expect(tools.saveName({ name: "costs", range: "nowhere" })).toEqual({
+      status: "blocked",
+      reason: "Enter a range, such as A2:A20.",
+    });
+    expect(tools.saveName({ name: "costs", range: "Missing!A1:A2" })).toMatchObject({
+      status: "blocked",
+    });
+    expect(tools.pivotData("nowhere")).toBeUndefined();
+    expect(tools.pivotData("Missing!A1:B4")).toBeUndefined();
+    expect(tools.pivotData("A1:C1")).toBeUndefined();
+    expect(changes).not.toHaveBeenCalled();
+  });
+  it("says how it went when no row repeats another, and changes nothing", async () => {
+    const { tools, select, changes } = await open(book([["Name"], ["x"], ["y"]]));
+    select("A2");
+    expect(tools.removeDuplicates(ALL)).toEqual({ ...done, removed: 0, remaining: 2 });
+    expect(changes).not.toHaveBeenCalled();
+  });
+  it("waits for the comments, which hold on to their cells", async () => {
+    const { tools, select, changes } = await open(book(TABLE), { commentsLoading: true });
+    select("A2");
+    expect(tools.trimSpaces()).toEqual({
+      status: "blocked",
+      reason: "Wait for comments to finish loading.",
+    });
+    expect(changes).not.toHaveBeenCalled();
+  });
+  it("has nothing to do in an empty sheet", async () => {
+    const { tools, select, changes } = await open(book([]));
+    select("C3");
+    expect(tools.pivotData()).toBeUndefined();
+    expect(tools.splitSource()).toBeUndefined();
+    for (const refused of [
+      tools.removeDuplicates(ALL),
+      tools.trimSpaces(),
+      tools.splitText("auto"),
+    ])
+      expect(refused).toMatchObject({ status: "blocked" });
+    expect(changes).not.toHaveBeenCalled();
+  });
+  it("offers the whole table again when only some of its columns are in the formula", async () => {
+    const { tools, select } = await open(book(TABLE));
+    select("A2");
+    const { source } = tools.pivotData() as NonNullable<ReturnType<DataTools["pivotData"]>>;
+    const used = { ...source, startColumn: 1, endColumn: 1 };
+    expect(tools.pivotData(used)?.source).toEqual(source);
+    expect(tools.pivotData("B1:B6")?.columns.map(({ heading }) => heading)).toEqual(["Kind"]);
+  });
+  it("leaves Space alone in a field, with other keys, and on a box that a formula ticks", async () => {
+    const { tools, select, container, at, changes } = await open(
+      book([["Done"], [{ v: 0, t: 3 }], [{ f: "=1=1" }]]),
+    );
+    select("A2:A3");
+    tools.addCheckboxes();
+    await settle();
+    changes.mockClear();
+    const press = (target: Element, more: KeyboardEventInit = {}) =>
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true, ...more }),
+      );
+    const field = document.createElement("input");
+    container.append(field);
+    expect(press(field)).toBe(true);
+    expect(press(container.firstElementChild as Element, { ctrlKey: true })).toBe(true);
+    expect(press(document.body)).toBe(true);
+    select("A3");
+    press(container.firstElementChild as Element);
+    expect(at(2, 0)?.f).toBe("=1=1");
+    expect(changes).not.toHaveBeenCalled();
+  });
+});
+
+/** Formulas as a person would type them, or as they come from Excel. */
+describe("the PIVOTBY function", () => {
+  it.each<[string, string, string[]]>([
+    ["no columns or headers", "A2:A6,,C2:C6,SUM", ["North,25", "South,21", "Grand total,46"]],
+    ["only columns", ",B1:B6,C1:C6,SUM,3,,,0", ["Sum of Cost,Kind,", ",a,b", "Total,40,6"]],
+    [
+      "several functions of one column",
+      "A1:A6,,C1:C6,HSTACK(SUM,COUNTA),3,0",
+      ["Region,Sum of Cost,Count of Cost", "North,25,3", "South,21,2"],
+    ],
+    [
+      "several columns with one function",
+      "A2:A6,,HSTACK(C2:C6,C2:C6),MAX,0,0",
+      [",Largest,Largest", "North,10,10", "South,20,20"],
+    ],
+    [
+      "columns ordered by size, the largest first",
+      ",B1:B6,C1:C6,SUM,1,,,0,-2",
+      [",a,b", "Total,40,6"],
+    ],
+    [
+      "truth and errors as groups",
+      "D2:D6,,C2:C6,SUM,0,0",
+      ["false,20", "true,15", "#DIV/0!,10", "(blank),1"],
+    ],
+    ["an error among the values", "A2:A6,,D2:D6,SUM,0,0", ["North,#DIV/0!", "South,0"]],
+    ["its order when that is empty", "A2:A6,,C2:C6,SUM,0,0,H1", ["North,25", "South,21"]],
+    [
+      "months beside another field",
+      'HSTACK(A2:A6,IF(ISNUMBER(C2:C6),INT(C2:C6)-DAY(C2:C6)+1,C2:C6&"")),,C2:C6,SUM,0,0',
+      ["North,1,25", "South,1,21"],
+    ],
+    ["one cell", "A2,,C2,SUM,0,0", ["North,10"]],
+    ["a filter", "A2:A6,,C2:C6,SUM,0,0,,,,C2:C6>5", ["North,20", "South,20"]],
+    ["a condition that fails", "A2:A6,,C2:C6,SUM,0,0,,,,1/0", ["#DIV/0!"]],
+    ["a column that is wrong as a whole", "1/0,,C2:C6,SUM", ["#DIV/0!"]],
+    ["nothing to group by", ",,C2:C6,SUM", ["#VALUE!"]],
+    ["a function it doesn't know", "A2:A6,,C2:C6,MEDIAN", ["#VALUE!"]],
+    ["a list with a function it doesn't know", "A2:A6,,C2:C6,HSTACK(SUM,MEDIAN)", ["#VALUE!"]],
+    ["more functions than values", "A2:A6,,B2:C6,HSTACK(SUM,MAX,MIN)", ["#VALUE!"]],
+    ["columns of different lengths", "A2:A5,,C2:C6,SUM", ["#VALUE!"]],
+  ])("works out %s", async (_, args, shown) => {
+    const errors: Value[] = [
+      "Flag",
+      { v: 1, t: 3 },
+      { v: 0, t: 3 },
+      { v: 1, t: 3 },
+      { f: "=1/0" },
+      null,
+    ];
+    const rows = TABLE.map((row, at) => [...row, errors[at] as Value]);
+    rows[0]?.push(null, { f: `=PIVOTBY(${args})` } as Value);
+    const { engine } = await open(book(rows));
+    await settle();
+    const lines = engine
+      .exportCsv()
+      .trimEnd()
+      .split("\r\n")
+      .map((line) => line.split(",").slice(5).join(",").replace(/,+$/, ""))
+      .filter(Boolean);
+    expect(lines).toEqual(shown.map((line) => line.replace(/,+$/, "")));
+  });
+});
 describe("pivot tables", () => {
   const grid = (engine: SheetEngine) => engine.exportCsv(undefined).trim().split("\r\n");
   it("is a formula on a new sheet that follows its data, and one undo takes it away", async () => {
@@ -656,4 +812,33 @@ it("undoes a tool's change for everyone, and leaves what someone else typed mean
   expect([0, 1, 2].map(mine.down)).toEqual(before);
   expect([0, 1, 2].map(theirs.down)).toEqual(before);
   expect(theirs.at(1, 5)?.v).toBe(1);
+});
+it("undoes every part of a tool's change where its rows are now", async () => {
+  const mine = await open(book([["Name"], ["x"], ["x"], ["y"], ["x"], ["z"], ["y"]]));
+  const theirDoc = new Y.Doc();
+  Y.applyUpdate(theirDoc, Y.encodeStateAsUpdate(mine.doc));
+  const theirs = await open(mine.engine.snapshot(), { doc: theirDoc });
+  const commands = (headless.made.current as import("@univerjs/core").Univer)
+    .__getInjector()
+    .get(headless.core.ICommandService);
+  mine.doc.on("update", (update: Uint8Array) => Y.applyUpdate(theirDoc, update));
+  theirDoc.on("update", (update: Uint8Array) => Y.applyUpdate(mine.doc, update));
+  mine.select("A2");
+  const before = [0].map(mine.down);
+  mine.tools.removeDuplicates({ ...ALL, columns: [0] });
+  await settle();
+  // Only the first of the tool's commands used to be undone by cell, and the rest by row number.
+  await commands.executeCommand("sheet.command.insert-row", {
+    unitId: theirs.engine.snapshot().id,
+    subUnitId: theirs.engine.activeSheet().id,
+    range: { startRow: 0, endRow: 0, startColumn: 0, endColumn: 9 },
+    direction: 0,
+  });
+  await settle();
+  mine.focus();
+  await mine.undo();
+  await settle();
+  const after = before.map((column) => [null, ...column]);
+  expect([0].map(mine.down)).toEqual(after);
+  expect([0].map(theirs.down)).toEqual(after);
 });

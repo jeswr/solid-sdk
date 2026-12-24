@@ -47,7 +47,8 @@ const field = (source: PivotSource, { column, group }: PivotField) => {
   const ref = columnRef(source, column);
   return group ? `IF(ISNUMBER(${ref}),${GROUPS[group](ref)},${ref}&"")` : ref;
 };
-const beside = (parts: string[]) => (parts.length > 1 ? `HSTACK(${parts.join(",")})` : parts[0]);
+const beside = (parts: string[]) =>
+  parts.length > 1 ? `HSTACK(${parts.join(",")})` : parts.join();
 const quoted = (value: string) => `"${value.replaceAll('"', '""')}"`;
 const filter = (source: PivotSource, { column, values }: PivotFilter) =>
   `ISNUMBER(XMATCH(${columnRef(source, column)}&"",{${values.map(quoted).join(",")}}))`;
@@ -60,13 +61,13 @@ const orderOf = ({ by, descending }: PivotOrder, fields: number) => {
 
 export function writePivot(settings: PivotSettings): string {
   const { source, rows, columns, values, filters, totals } = settings;
-  const part = (fields: PivotField[]) => beside(fields.map((each) => field(source, each))) ?? "";
+  const part = (fields: PivotField[]) => beside(fields.map((each) => field(source, each)));
   const total = totals === "none" ? 0 : 1;
   const args = [
     part(rows),
     part(columns),
-    beside(values.map(({ column }) => columnRef(source, column))) ?? "",
-    beside(values.map(({ summary }) => FUNCTIONS[summary])) ?? "",
+    beside(values.map(({ column }) => columnRef(source, column))),
+    beside(values.map(({ summary }) => FUNCTIONS[summary])),
     settings.header ? "3" : "0",
     String(totals === "all" ? 2 : total),
     rows.length ? orderOf(settings.rowOrder, rows.length) : "",
@@ -185,8 +186,8 @@ export function readPivot(formula: string): PivotSettings | undefined {
     header: at(4) === "3",
     rows: rowFields,
     columns: columnFields,
-    values: (columns[2] ?? []).map((each, index) => ({
-      column: (each as typeof first).column,
+    values: (columns[2] as (typeof first)[]).map(({ column }, index) => ({
+      column,
       summary: summaries[index] ?? "sum",
     })),
     filters,

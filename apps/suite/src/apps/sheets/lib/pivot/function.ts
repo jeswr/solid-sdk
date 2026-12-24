@@ -75,9 +75,7 @@ function cellsOf(variant: Variant | null): PivotCell[][] | undefined | ErrorValu
   if (!value.isArray()) return [[cellOf(value)]];
   const array = value as ArrayValueObject;
   return Array.from({ length: array.getRowCount() }, (_, row) =>
-    Array.from({ length: array.getColumnCount() }, (__, column) =>
-      cellOf(array.get(row, column) ?? null),
-    ),
+    Array.from({ length: array.getColumnCount() }, (__, column) => cellOf(array.get(row, column))),
   );
 }
 function cellOf(value: BaseValueObject | null | undefined): PivotCell {
@@ -208,12 +206,11 @@ export function pivotFunction(layouts: PivotLayouts) {
 
 /** How a cell of a pivot table is drawn: its headings and totals stand out. */
 export function pivotLook(
-  { row, column, rows, columns, headerRows, totalRows, totalColumns }: PlacedPivot,
+  { row, column, headerRows, totalRows, totalColumns }: PlacedPivot,
   atRow: number,
   atColumn: number,
 ): "heading" | "total" | undefined {
   const [down, across] = [atRow - row, atColumn - column];
-  if (down < 0 || across < 0 || down >= rows || across >= columns) return undefined;
   if (down < headerRows) return "heading";
   return totalRows.includes(down) || totalColumns.includes(across) ? "total" : undefined;
 }

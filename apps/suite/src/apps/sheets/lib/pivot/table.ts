@@ -208,16 +208,16 @@ function patternOf(cells: readonly PivotCell[]): string | undefined {
 export function pivotTable(input: PivotInput): PivotResult {
   const { summaries } = input;
   const first = Number(input.header);
-  const rowFields = input.rows[0]?.length ?? 0;
-  const columnFields = input.columns[0]?.length ?? 0;
+  const rowFields = (input.rows[0] as PivotCell[]).length;
+  const columnFields = (input.columns[0] as PivotCell[]).length;
   const rowGroups = new Groups();
   const columnGroups = new Groups();
   // The source rows behind each cell of the table, totals included.
   const members = new Map<string, number[]>();
   for (let row = first; row < input.values.length; row++) {
     if (input.keep && !input.keep(row)) continue;
-    const rows = input.rows[row] ?? [];
-    const columns = input.columns[row] ?? [];
+    const rows = input.rows[row] as PivotCell[];
+    const columns = input.columns[row] as PivotCell[];
     const values = input.values[row] as PivotCell[];
     // Empty rows at the end of a range that leaves room for more.
     if ([rows, columns, values].every((cells) => cells.every(({ value }) => isEmpty(value))))

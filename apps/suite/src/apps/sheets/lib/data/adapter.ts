@@ -331,9 +331,10 @@ export function dataTools(host: DataToolsHost): DataTools & Wiring {
       row++
     )
       for (let column = range.startColumn; column <= range.endColumn; column++)
-        if (ruleAt(row, column)?.type === CHECKBOX)
+        // One that a formula ticks stays with its formula.
+        if (ruleAt(row, column)?.type === CHECKBOX && !raw().getCellRaw(row, column)?.f)
           value[row] = { ...value[row], [column]: { v: tick, t: 3, p: null } };
-    setValues(value);
+    if (Object.keys(value).length) setValues(value);
   };
   globalThis.document?.addEventListener("keydown", space, true);
 
