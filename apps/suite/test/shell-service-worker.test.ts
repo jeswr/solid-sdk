@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
 import { describe, expect, it, vi } from "vitest";
@@ -199,7 +200,7 @@ describe("install and activate", () => {
   it("precaches the launch and shortcut routes so an installed app opens offline", async () => {
     const { stores } = await installed();
     const shell = stores.get("app-shell-v2") as FakeCache;
-    for (const route of ["/home", "/docs", "/mail", "/calendar", "/tasks", "/drive/my"])
+    for (const route of ["/home", "/docs", "/mail", "/calendar", "/tasks", "/drive/my", "/wallet"])
       expect(shell.entries.has(`${origin}${route}`), route).toBe(true);
     // Launched offline, /home and a shortcut open their own precached page, not /offline.
     let online = true;

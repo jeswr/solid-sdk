@@ -23,6 +23,7 @@ import {
   purgeCacheKey,
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
 } from "@/apps/tasks/state/offline-cache-key";
+import { WALLET_CACHE_PREFIX } from "@/apps/wallet/state/offline-cache-key";
 import type { SuiteAccount } from "@/shell/session/types";
 
 export type DeviceAccount = Pick<SuiteAccount, "id" | "webId" | "storageUrl" | "kind">;
@@ -153,6 +154,13 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   },
   {
     prefix: CALENDAR_CACHE_PREFIX,
+    owns: byWebId,
+    shared: true,
+    atSignOut: "delete",
+    copy: true,
+  },
+  {
+    prefix: WALLET_CACHE_PREFIX,
     owns: byWebId,
     shared: true,
     atSignOut: "delete",

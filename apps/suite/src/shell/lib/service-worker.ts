@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 /**
  * The suite's offline service worker (02-suite-shell §10), served from `/service-worker`.
  *
@@ -41,6 +42,8 @@ export const SHELL_ROUTES = [
   "/calendar/day",
   "/calendar/agenda",
   "/tasks/inbox",
+  // Cards are shown where there is no signal.
+  "/wallet",
   "/search",
   "/notifications",
   "/settings/account",

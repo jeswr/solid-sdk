@@ -16,10 +16,11 @@ import {
   LoadingSkeleton,
   toast,
 } from "@jeswr/suite-ui";
+import { OnlineGate } from "@jeswr/suite-ui/sync";
 import { ChevronRight, Plus, ScanBarcode, Star, TriangleAlert } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useDateFormat } from "@/lib/use-date-format";
 import { AppHeading } from "@/shell/app-frame";
-import { useConnectionState } from "@/shell/sync/connection-state";
 import {
   CARD_TYPES,
   type CardGroup,
@@ -39,6 +40,7 @@ import { ItemDetail } from "./item-detail";
 import { ItemForm } from "./item-form";
 import { ShowMode } from "./show-mode";
 import { cardRef, useOpenCard } from "./use-open-card";
+import { usePodAccess } from "./use-pod-access";
 import { WalletUnsupported } from "./wallet-unsupported";
 
 /** Until a credential is checked, its dates are only what it says about itself. */
@@ -52,8 +54,10 @@ const expiryLine = (item: WalletRecord, now: Date) => {
 const STARTERS = ["passport", "driving-licence", "insurance", "health", "membership", "loyalty"];
 
 export function WalletHome() {
-  const { state, session, snapshot } = useWallet();
-  const connection = useConnectionState();
+  const { state, snapshot } = useWallet();
+  const { online, offline, reason } = usePodAccess();
+  const { formatDateTime } = useDateFormat();
+  const noticeId = useId();
   const selection = useOpenCard();
   const query = selection.words;
   const [group, setGroup] = useState<CardGroup | "all">("all");
@@ -74,7 +78,6 @@ export function WalletHome() {
   const editing = useRef<WalletRecord>(undefined);
   editing.current = view === "edit" ? (editing.current ?? detail) : undefined;
   const adding = view === "new" ? CARD_TYPES.find((type) => type.id === selection.type) : undefined;
-  const online = connection === "online" || session.mode === "demo";
   const focusCard = (item: WalletRecord) => () =>
     [...document.querySelectorAll<HTMLElement>("[data-card]")]
       .find((element) => element.dataset.card === cardRef(item))
@@ -137,14 +140,25 @@ export function WalletHome() {
     <>
       <header className="wallet-header">
         <AppHeading>Wallet</AppHeading>
-        <Button onClick={() => selection.open({ view: "new" })} disabled={!online}>
-          <Plus aria-hidden="true" /> Add
-        </Button>
+        <OnlineGate online={online} reason={reason}>
+          <Button onClick={() => selection.open({ view: "new" })}>
+            <Plus aria-hidden="true" /> Add
+          </Button>
+        </OnlineGate>
       </header>
-      {!online && (
-        <p role="status" className="wallet-notice">
-          You're offline. The cards you see still open. Reconnect to add, change or delete one.
-        </p>
+      {!online && snapshot.loadedAt && (
+        <div role="status" id={noticeId} className="wallet-notice wallet-row">
+          <p>
+            {offline ? "You're offline." : "Couldn't reach your pod."} These are the cards saved on
+            this device on {formatDateTime(snapshot.loadedAt)}. You need a connection to add, change
+            or delete one.
+          </p>
+          {!offline && (
+            <Button variant="outline" size="sm" onClick={() => void state.refresh()}>
+              Try again
+            </Button>
+          )}
+        </div>
       )}
       {!!snapshot.skippedRecords && (
         <p role="status" className="wallet-notice">
@@ -238,6 +252,7 @@ export function WalletHome() {
                   data-slot="wallet"
                   style={cardColour(type)}
                   disabled={!online}
+                  aria-describedby={online ? undefined : noticeId}
                   onClick={() => selection.open({ view: "new", type: type.id })}
                 >
                   <span className="wallet-picker-icon">
@@ -286,6 +301,7 @@ export function WalletHome() {
                       variant="ghost"
                       aria-pressed={!!item.favourite}
                       disabled={busy || !online}
+                      aria-describedby={online ? undefined : noticeId}
                       onClick={() => {
                         void state
                           .save({ ...item, favourite: !item.favourite, modified: new Date() }, item)

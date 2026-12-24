@@ -10,16 +10,19 @@ import {
   DialogTitle,
   toast,
 } from "@jeswr/suite-ui";
+import { OnlineGate } from "@jeswr/suite-ui/sync";
 import { Copy, Eye, EyeOff, Pencil, ScanBarcode, Trash2, TriangleAlert } from "lucide-react";
 import { useState } from "react";
-import { useConnectionState } from "@/shell/sync/connection-state";
+import { type CodedItem, showsCode } from "../lib/card-code";
 import { cardType, issuerText, numberTail, ownTags } from "../lib/card-types";
 import { expiryAlert, expiryText, longDate } from "../lib/dates";
 import { useWallet } from "../state/wallet-context";
 import { AttachedFile } from "./attached-file";
 import { CardFace } from "./card-face";
+import { useCodesOffline } from "./code-symbol";
 import { CredentialSection } from "./credential-check";
 import { RenewalReminder } from "./renewal-reminder";
+import { usePodAccess } from "./use-pod-access";
 
 /** One card opened large: its number to read, copy or hold up, then everything else about it. */
 export function ItemDetail({
@@ -31,7 +34,7 @@ export function ItemDetail({
   onChecked,
   focusCard,
 }: {
-  item: WalletRecord;
+  item: WalletRecord & CodedItem;
   close: () => void;
   edit: () => void;
   remove: () => void;
@@ -39,12 +42,12 @@ export function ItemDetail({
   onChecked: (state: CredentialCheck["state"]) => void;
   focusCard: () => void;
 }) {
-  const { session, snapshot } = useWallet();
-  const connection = useConnectionState();
-  const online = session.mode === "demo" || connection === "online";
+  const { snapshot } = useWallet();
+  const { online, reason } = usePodAccess();
   const type = cardType(item);
+  useCodesOffline(!!item.code);
   const [visible, setVisible] = useState(!type.secret);
-  const locked = !online || snapshot.busy.includes(item.url);
+  const locked = snapshot.busy.includes(item.url);
   const now = new Date();
   const alert = expiryAlert(item, now);
   const expiry = expiryText(item, now);
@@ -87,10 +90,14 @@ export function ItemDetail({
             </div>
           </CardFace>
           <div className="wallet-row wallet-card-actions">
-            {(item.identifier || item.file) && (
+            {(item.identifier || item.file || item.code) && (
               <Button onClick={show}>
                 <ScanBarcode aria-hidden="true" />
-                {type.scannable && item.identifier ? "Show barcode" : "Show full screen"}
+                {item.code && showsCode(item)
+                  ? "Show code"
+                  : showsCode(item)
+                    ? "Show barcode"
+                    : "Show full screen"}
               </Button>
             )}
             {item.identifier && (
@@ -146,17 +153,19 @@ export function ItemDetail({
             </dl>
           )}
           {item.file && <AttachedFile item={item} />}
-          <div className="wallet-row wallet-detail-foot">
-            <Button variant="outline" onClick={edit} disabled={locked}>
-              <Pencil aria-hidden="true" /> Edit
-            </Button>
-            {item.expires && !type.dated && (
-              <RenewalReminder item={{ ...item, expires: item.expires }} />
-            )}
-            <Button variant="ghost" className="wallet-delete" onClick={remove} disabled={locked}>
-              <Trash2 aria-hidden="true" /> Delete
-            </Button>
-          </div>
+          <OnlineGate online={online} reason={reason}>
+            <fieldset className="wallet-row wallet-detail-foot">
+              <Button variant="outline" onClick={edit} disabled={locked}>
+                <Pencil aria-hidden="true" /> Edit
+              </Button>
+              {item.expires && !type.dated && (
+                <RenewalReminder item={{ ...item, expires: item.expires }} />
+              )}
+              <Button variant="ghost" className="wallet-delete" onClick={remove} disabled={locked}>
+                <Trash2 aria-hidden="true" /> Delete
+              </Button>
+            </fieldset>
+          </OnlineGate>
           {(item.file || item.credential) && (
             <p className="wallet-muted">
               Deleting removes the card. The attached {item.credential ? "credential" : "file"}{" "}

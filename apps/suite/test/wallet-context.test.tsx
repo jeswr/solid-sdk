@@ -20,7 +20,8 @@ const seams = vi.hoisted(() => ({
 }));
 vi.mock("@/apps/wallet/lib/data/client", () => ({ openWallet: seams.open }));
 vi.mock("@/apps/wallet/demo/sample", () => ({ ensureWalletSample: seams.seed }));
-vi.mock("@jeswr/suite-ui", () => ({
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast: { error: seams.failure, warning: seams.warning },
   LoadingSkeleton: () => createElement("p", { role: "status" }, "Loading"),
   ErrorState: ({
