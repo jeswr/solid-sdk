@@ -432,6 +432,10 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
     };
   }, [proposals, progress, lookup, records.reload, outlook, accounts, deciding, decide, work]);
 
+  const again = (turn: ConversationTurn) => {
+    work.set((current) => ({ text: backInBox(turn.text, current.text) }));
+    composer.current?.focus();
+  };
   const waiting = latest?.role === "owner" && unsent.length === 0;
   const stopped = status.state === "stopped";
   const quiet = stopped || status.state === "paused";
@@ -590,6 +594,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
               }));
               composer.current?.focus();
             }}
+            again={again}
           />
         ) : (
           <div className="agent-chat-scroller agent-chat-welcome">
@@ -621,6 +626,10 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
               composer.current?.focus();
             }}
             send={() => send()}
+            recall={() => {
+              const last = turns.findLast(({ role }) => role === "owner");
+              if (last) again(last);
+            }}
             stop={() => setStopRequest((count) => count + 1)}
           />
         )}

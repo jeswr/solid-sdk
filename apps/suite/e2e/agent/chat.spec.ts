@@ -285,6 +285,21 @@ for (const [device, viewport] of [
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
       "Book the ferry to Barreiro",
     );
+    // A sent message can be changed and asked again; the first one stays as it was.
+    await message.hover();
+    await message.getByRole("button", { name: "Edit and send again" }).click();
+    const box = page.getByRole("textbox", { name: "Message your agent" });
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue("Book the ferry to Barreiro");
+    await box.press("Control+End");
+    await box.pressSequentially(" tomorrow");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByRole("log")).toContainText("Book the ferry to Barreiro tomorrow");
+    await expect(message).toBeAttached();
+    await expect(box).toHaveValue("");
+    await box.press("ArrowUp");
+    await expect(box).toHaveValue("Book the ferry to Barreiro tomorrow");
+    await box.fill("");
     await showList(page);
     await search.fill("submarine");
     await expect(list.getByRole("status")).toHaveText("No conversation has “submarine”");

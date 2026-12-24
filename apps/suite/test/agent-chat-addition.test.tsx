@@ -59,6 +59,7 @@ const show = (turns: ConversationTurn[], over: Partial<PodSession> = {}) =>
       notice={null}
       retry={() => {}}
       discard={() => {}}
+      again={() => {}}
     />,
   );
 const asked = (text: string) => [turn("1", "owner", text), turn("2", "agent", "Here it is.")];
