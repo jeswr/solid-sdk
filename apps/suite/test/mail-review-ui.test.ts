@@ -13,7 +13,7 @@ import { folderIriFromKey, MailClient } from "../src/apps/mail/lib/client";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import { AccountsContext } from "../src/shell/session/accounts-context";
-import { act, click, deferred, h, key, mount as mountBare } from "./drive-ui-dom";
+import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 import { shellTestAccounts } from "./shell-test-accounts";
 
 const mocks = vi.hoisted(() => ({
@@ -64,7 +64,6 @@ vi.mock("../src/apps/mail/state/mail-context", () => ({
 }));
 
 // Loaded after the DOM above: the dialogs look for it once, when their module loads.
-import { TooltipProvider } from "@jeswr/suite-ui";
 import { ImportWizard } from "../src/apps/mail/components/import-wizard";
 import { NoMail, ThreadList } from "../src/apps/mail/components/thread-list";
 import { ThreadView } from "../src/apps/mail/components/thread-view";
@@ -74,12 +73,6 @@ let client: MailClient;
 let conversation: Conversation;
 let folders: FolderView[];
 let rows: ThreadRow[];
-/** The suite's frame provides the tooltips; a page on its own needs the provider too. */
-async function mount(node: ReactNode) {
-  const provided = (child: ReactNode) => h(TooltipProvider, null, child);
-  const view = await mountBare(provided(node));
-  return { ...view, render: (next: ReactNode) => view.render(provided(next)) };
-}
 function ready<T>(data: T) {
   return { status: "ready", data, loadedVersion: 0, retry: vi.fn(), loadMore: vi.fn() };
 }

@@ -382,6 +382,27 @@ it("takes back each of two quick blocks that both fail", async () => {
   expect(ids()).toEqual([CAROL]);
 });
 
+it("keeps a block whose page closes before the pod has it", async () => {
+  // The pod's list, read again on the next visit, used to undo it without a word.
+  let blocked: ReturnType<typeof useBlockedPeople> | undefined;
+  const Probe = ({ local }: { local: ChatLocalState }) => {
+    blocked = useBlockedPeople(me, local);
+    return null;
+  };
+  vi.spyOn(me, "saveBlocked").mockReturnValueOnce(new Promise(() => {}));
+  const first = await mount(h(Probe, { local: new ChatLocalState(ME) }));
+  await act(async () => void blocked?.set(BOB, true));
+  // On its way, so not described as kept on this device only.
+  expect([...(blocked?.ids ?? [])]).toEqual([BOB]);
+  expect(blocked?.here.size).toBe(0);
+  await first.unmount();
+  const read = vi.spyOn(me, "blockedPeople");
+  await mount(h(Probe, { local: new ChatLocalState(ME) }));
+  await act(async () => void (await read.mock.results[0]?.value));
+  expect([...(blocked?.ids ?? [])]).toEqual([BOB]);
+  expect([...(blocked?.here ?? [])]).toEqual([BOB]);
+});
+
 it("moves people blocked on this device to the pod with the next block it can keep", async () => {
   let blocked: ReturnType<typeof useBlockedPeople> | undefined;
   const local = new ChatLocalState(ME);

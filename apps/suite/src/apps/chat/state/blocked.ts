@@ -115,10 +115,18 @@ export function useBlockedPeople(client: ChatClient, local: ChatLocalState): Blo
       writes.current++;
       const change = { webId, blocked, at: new Date().toISOString() };
       const settled = () => latest.current.changes.filter((other) => other !== change);
-      update({ changes: [...latest.current.changes, change] });
+      // Kept on this device until the pod has it, so closing the page at once doesn't undo it.
+      const kept = latest.current.here;
+      update({
+        changes: [...latest.current.changes, change],
+        ...(blocked && !kept.includes(webId) && { here: [...kept, webId] }),
+      });
       const save = async (): Promise<"pod" | "device"> => {
         // From this account's own record: another account may be on screen by now.
-        const others = local.blockedHere(storageUrl).filter((id) => id !== webId);
+        const except = (...gone: string[]) =>
+          local.blockedHere(storageUrl).filter((id) => !gone.includes(id));
+        // Changes still waiting are written, or taken back, by themselves.
+        const others = except(webId, ...latest.current.changes.map((other) => other.webId));
         try {
           const { people, former } = await client.saveBlocked(
             webId,
@@ -128,7 +136,7 @@ export function useBlockedPeople(client: ChatClient, local: ChatLocalState): Blo
           writes.current++;
           update({
             saved: people,
-            here: blocked ? [] : others,
+            here: blocked ? except(webId, ...others) : except(webId),
             changes: settled(),
             former,
             unknown: false,
@@ -137,7 +145,10 @@ export function useBlockedPeople(client: ChatClient, local: ChatLocalState): Blo
         } catch (error) {
           writes.current++;
           const keptHere = blocked && error instanceof PrivateContainerError;
-          update({ changes: settled(), ...(keptHere && { here: [...others, webId] }) });
+          update({
+            changes: settled(),
+            ...(blocked && { here: keptHere ? [...except(webId), webId] : except(webId) }),
+          });
           if (keptHere) return "device";
           throw error;
         }
@@ -152,7 +163,11 @@ export function useBlockedPeople(client: ChatClient, local: ChatLocalState): Blo
   const people = useMemo(() => shown(current), [current]);
   const key = JSON.stringify(people.map(({ webId }) => webId));
   const ids = useMemo(() => new Set(JSON.parse(key) as string[]), [key]);
-  const here = useMemo(() => new Set(current.here), [current.here]);
+  // One still on its way isn't "on this device only" yet.
+  const here = useMemo(() => {
+    const moving = new Set(current.changes.map(({ webId }) => webId));
+    return new Set(current.here.filter((webId) => !moving.has(webId)));
+  }, [current.here, current.changes]);
   const { former, unknown } = current;
   return useMemo(
     () => ({ people, ids, here, former, unknown, set, reread }),
