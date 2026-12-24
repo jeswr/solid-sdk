@@ -260,6 +260,9 @@ test("a table is made, filled in, kept and presented", async ({ page }) => {
     // The closing menu gives the text its cursor back, which would undo a click made meanwhile.
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(text(page)).toBeFocused();
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
   };
   await act("Delete row");
   await expect(table.getByRole("row")).toHaveCount(2);
@@ -433,6 +436,7 @@ test("several slides are chosen and moved, copied, skipped and deleted together"
     slides.evaluateAll((all) =>
       all.map((slide) => slide.getAttribute("aria-label")?.replace(/^Slide \d+: /, "")),
     );
+  await expect(slides).toHaveCount(4);
   const [first, second, third, fourth] = await names();
   const options = (name: string) => choose(page, "Slide options", name);
   if (isMobile) {

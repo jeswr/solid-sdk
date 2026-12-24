@@ -103,6 +103,7 @@ function Choices({
   setOpen,
   children,
   compact,
+  wide,
 }: {
   label: string;
   icon: LucideIcon;
@@ -111,6 +112,7 @@ function Choices({
   setOpen: (open: boolean) => void;
   children: ReactNode;
   compact?: boolean;
+  wide?: boolean;
 }) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -121,7 +123,12 @@ function Choices({
           {compact ? null : <span className="sld-tool-label">{label}</span>}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="sld-popover" aria-label={label}>
+      <PopoverContent
+        align="start"
+        className="sld-popover"
+        data-wide={wide || undefined}
+        aria-label={label}
+      >
         {children}
       </PopoverContent>
     </Popover>
@@ -482,7 +489,7 @@ export function EditorToolbar({
           }}
         />
       </Choices>
-      <Choices label="Theme" icon={Palette} open={open === "theme"} setOpen={toggle("theme")}>
+      <Choices label="Theme" wide icon={Palette} open={open === "theme"} setOpen={toggle("theme")}>
         <ThemeChoices deck={deck} onLook={onLook} />
         <FontChoices deck={deck} onLook={onLook} />
         <AccentChoices deck={deck} onLook={onLook} />
