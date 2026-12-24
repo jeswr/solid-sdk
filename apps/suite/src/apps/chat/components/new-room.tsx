@@ -245,6 +245,7 @@ function NewConversation({
             </div>
           ) : (
             <form
+              onPointerDownCapture={keepPickerFocus}
               onSubmit={(event) => {
                 event.preventDefault();
                 setError("");
@@ -351,7 +352,7 @@ function NewConversation({
                   });
               }}
             >
-              <div onPointerDownCapture={keepPickerFocus}>
+              <div>
                 <PeoplePicker
                   label="To"
                   openOnFocus={false}

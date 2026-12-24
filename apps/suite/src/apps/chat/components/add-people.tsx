@@ -81,6 +81,7 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
           </DialogDescription>
         </DialogHeader>
         <form
+          onPointerDownCapture={keepPickerFocus}
           onSubmit={(event) => {
             event.preventDefault();
             setError("");
@@ -136,11 +137,7 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
           }}
         >
           {/* During the check nothing can be chosen, so nothing chosen is dropped. */}
-          <fieldset
-            className="chat-fieldset"
-            disabled={check}
-            onPointerDownCapture={keepPickerFocus}
-          >
+          <fieldset className="chat-fieldset" disabled={check}>
             <PeoplePicker
               openOnFocus={false}
               contacts={contacts}

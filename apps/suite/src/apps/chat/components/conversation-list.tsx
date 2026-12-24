@@ -2,7 +2,6 @@
 "use client";
 import { Button, EmptyState, LoadingSkeleton, renderAsync } from "@jeswr/suite-ui";
 import { ChevronRight, MessageSquare, Plus } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { CreateButton } from "@/components/create-button";
 import { useRoutePathname } from "@/lib/route-params";

@@ -10,9 +10,11 @@ import { ChatLocalState } from "../src/apps/chat/state/local-state";
 import { AddressSet } from "../src/lib/chat-blocked";
 import {
   ACL,
+  ACP,
   alice,
   bob,
   carol,
+  giving,
   owns,
   pod,
   reads,
@@ -110,6 +112,21 @@ it("tries a room it couldn't put right again on the next visit, not in this one"
   await next.room(url);
   await next.mendRooms();
   expect([...done]).toEqual([url]);
+});
+
+it("notes a room that others could read, and leaves its rules alone", async () => {
+  const { p, urls } = await withRooms(["One"]);
+  const [url] = urls as [string];
+  const chat = `${storage}chat/`;
+  await p.add(chat, giving(chat, `${ACP}PublicAgent`));
+  const { kept, done } = notes();
+  const unsure = vi.spyOn(kept, "unsure");
+  const client = open(p, kept);
+  await client.room(url);
+  await client.mendRooms();
+  expect(unsure).toHaveBeenCalledExactlyOnceWith(url, true);
+  expect(done.size).toBe(0);
+  expect(Object.keys(await p.access(url))).not.toContain(bob);
 });
 
 it("leaves a room to its owner when its list and its old rules name different people", async () => {
