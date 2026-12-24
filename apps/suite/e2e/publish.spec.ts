@@ -554,6 +554,21 @@ test("puts words side by side, one under the other on a phone, and takes them ap
   await button(page, "Change columns").click();
   await page.getByRole("menuitem", { name: "Delete this column", exact: true }).click();
   await expect(columns).toHaveText(["Building", "Mending"]);
+  // Deleting from the text on either side goes into the columns and takes no words along.
+  await text(page).locator(":scope > p").last().click();
+  await page.keyboard.type("Come and see.");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("!");
+  await expect(columns).toHaveText(["Building", "Mending!"]);
+  await page.keyboard.press("Backspace");
+  await text(page).getByText("We do two things.").click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Delete");
+  await page.keyboard.type("A");
+  await expect(columns).toHaveText(["ABuilding", "Mending"]);
+  await page.keyboard.press("Backspace");
+  await expect(text(page).locator(":scope > p").last()).toHaveText("Come and see.");
   await saved(page);
   await audit(page);
   await open(page);

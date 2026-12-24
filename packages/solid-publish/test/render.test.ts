@@ -358,6 +358,21 @@ describe("a site worth reading", () => {
     expect(homePage([...pages, post])).toBeUndefined();
     expect(renderIndex(site, [...pages, post], [...pages, post])).toContain(">About us</a>");
   });
+  it("writes captions and links beside pictures as they were meant", () => {
+    const html = renderMarkdown(
+      '![a](a.png?x=1&copy=2 "Fish &amp; <chips> & \\"peas\\"")  \n![b](<b c.png>)\\\n![c](http://x.example/c.png)',
+      site.publicUrl,
+    );
+    expect(html.match(/<figure>/g)).toHaveLength(3);
+    expect(html).toContain(
+      '<figcaption>Fish &amp; &lt;chips&gt; &amp; "peas"</figcaption>'.replaceAll("'", '"'),
+    );
+    const [, link] = /<a href="([^"]*)"[^>]*><img src="\1"/.exec(html) ?? [];
+    expect(link).toBe("a.png?x=1&amp;copy=2");
+    expect(html).toContain('<a href="b%20c.png"');
+    // A picture that may not be shown has no way to it either.
+    expect(html).not.toContain("x.example");
+  });
   it("keeps columns as columns, with ordinary Markdown in each", () => {
     const html = renderMarkdown(
       '<div class="columns">\n<div>\n\n## Left\n\n</div>\n<div onclick="x" class="y">\n\n- right\n\n</div>\n</div>\n\nAfter.',

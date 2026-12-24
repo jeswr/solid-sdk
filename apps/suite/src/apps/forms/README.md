@@ -56,12 +56,13 @@ opened again in Share after a later day is chosen, and the page says so.
 
 ## Quizzes (`lib/quiz.ts`)
 
-The right answers and their marks are kept in `forms/marks/`, which nobody else can open. A copy goes
-into the form's own document only while "Show people their marks" is on, because the page that shows
-somebody their marks works them out itself: anyone who looks into such a form can find the answers,
-and the switch says so. Marks are never stored. They are worked out from the answers whenever they
-are shown, so correcting a right answer corrects everyone's marks. Long answers, grids, dates with a
-time, links and files are not marked.
+The right answers and their marks are kept in `forms/marks/`, which nobody else can open. A copy
+goes into the form's own document only while "Show people their marks" is on, because the page that
+shows somebody their marks works them out itself: anyone who looks into such a form can find the
+answers, and the switch says so. Marks are never stored. They are worked out from the answers
+whenever they are shown, so correcting a right answer corrects everyone's marks. Long answers,
+grids, dates with a time, links and files are not marked. Questions in sections that somebody was
+never shown don't count for or against them.
 
 ## Files that people send (`lib/files.ts`)
 
@@ -71,7 +72,9 @@ day. People can send up to 10 files of 10 MB for a question. What a stranger sen
 handed over as bytes: only PNG, JPEG, GIF, WebP and PDF keep their type (going by the name), and
 only pictures are shown on the page. A file is asked for only when its author looks at the answer,
 and only from the form's own answers folder. Files chosen but not sent are not kept when the page
-closes.
+closes. Only the author can delete a file that has arrived. The sender is told so when sending fails
+halfway, and a file that was taken out afterwards is listed below the answer it came with. At most
+ten pictures of an answer show themselves; anything more is a download.
 
 ## Opening and closing (`lib/data/access.ts`)
 

@@ -227,9 +227,19 @@ function Answering({
   opened: Opened;
 }) {
   const person = session?.webId;
-  const [draft, setDraft] = useState(
-    () => loadDraft(person, shape) ?? { id: crypto.randomUUID(), inputs: {} as Inputs },
-  );
+  const asksFiles = model.fields.filter(({ files }) => files);
+  /** A file can't be kept on the device, so neither is the answer that names it. */
+  const words = (inputs: Inputs): Inputs =>
+    Object.fromEntries(
+      Object.entries(inputs).filter(([key]) => !asksFiles.some((field) => field.key === key)),
+    );
+  const [draft, setDraft] = useState(() => {
+    const kept = loadDraft(person, shape);
+    // A question that asks for a file now may have asked for words when they were typed.
+    return kept
+      ? { ...kept, inputs: words(kept.inputs) }
+      : { id: crypto.randomUUID(), inputs: {} as Inputs };
+  });
   const [restored, setRestored] = useState(() => Object.keys(draft.inputs).length > 0);
   const [named, setNamed] = useState(false);
   const [copying, setCopying] = useState(false);
@@ -240,12 +250,6 @@ function Answering({
   /** Files wait here until they are sent. `arrived` says where each one went. */
   const [chosen] = useState<ChosenFiles>(() => new Map());
   const [arrived] = useState(() => new Map<string, string>());
-  const asksFiles = model.fields.filter(({ files }) => files);
-  /** A file can't be kept on the device, so neither is the answer that names it. */
-  const words = (inputs: Inputs): Inputs =>
-    Object.fromEntries(
-      Object.entries(inputs).filter(([key]) => !asksFiles.some((field) => field.key === key)),
-    );
   const [copyFailed, setCopyFailed] = useState<{ values: FormValues; form: FormModel }>();
   /** State arrives a render later than a second press; this does not. */
   const sending = useRef(false);
@@ -309,7 +313,13 @@ function Answering({
       if (copying) await keepCopy(stored, form);
     } catch (error) {
       setStatus("writing");
-      setProblem((error instanceof FillError && sendProblems[error.problem]) || notSent);
+      const why = (error instanceof FillError && sendProblems[error.problem]) || notSent;
+      // Only the author can delete what has arrived, so nobody should think it can be taken back.
+      setProblem(
+        arrived.size
+          ? `${why} ${arrived.size === 1 ? "One file has" : `${arrived.size} files have`} arrived already, and can't be taken back.`
+          : why,
+      );
     } finally {
       setProgress(undefined);
       sending.current = false;

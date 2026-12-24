@@ -254,11 +254,15 @@ const KIND: Partial<Record<QuestionType, ShapeField["kind"]>> = {
   scale: "integer",
   file: "iri",
 };
+/** Where the questions made here have their addresses. */
+export const ANSWERS = "https://jeswr.org/ns/forms/answer/";
+/** Never the id of a row that was there before: its answers would count for this one. */
+export const newRowId = () => crypto.randomUUID().slice(0, 8);
 export function newQuestion(id: string, type: QuestionType = "text"): FieldDescriptor {
   const kind = KIND[type] ?? (type as ShapeField["kind"]);
   const grid = type === "grid" || type === "ticks";
   return {
-    path: `https://jeswr.org/ns/forms/answer/${id}`,
+    path: `${ANSWERS}${id}`,
     key: `q_${id}`,
     kind,
     minCount: 0,
@@ -266,7 +270,7 @@ export function newQuestion(id: string, type: QuestionType = "text"): FieldDescr
     severity: "violation",
     ...(type === "iri" || type === "file" ? {} : { datatype: XSD + DATATYPE[type] }),
     ...(kind === "choice" ? { options: [literal("Option 1")] } : {}),
-    ...(grid ? { rows: [{ id: "1", label: "Row 1" }] } : {}),
+    ...(grid ? { rows: [{ id: newRowId(), label: "Row 1" }] } : {}),
     ...(type === "scale" ? { minInclusive: 1, maxInclusive: 5 } : {}),
     ...(type === "file" ? { files: "any" as const } : {}),
   };
@@ -293,7 +297,7 @@ export function formFrom(dataset: DatasetCore, shape: string): FormModel {
       const marks = extras.quiz ? extras.marks.get(stored.path) : undefined;
       const right = extras.quiz ? extras.right.get(stored.path) : undefined;
       const field = withRight(
-        { ...stored, ...(files ? { files } : {}), ...(marks ? { marks } : {}) },
+        { ...stored, ...(files ? { files } : {}), ...(marks !== undefined ? { marks } : {}) },
         right,
       );
       const { label, ...wordless } = field;
@@ -323,7 +327,12 @@ export function withRight(
 export const rightAnswers = (field: FieldDescriptor): string[] =>
   field.options
     ? field.options.flatMap(({ value, right }) => (right && value.trim() ? [value.trim()] : []))
-    : (field.right ?? []);
+    : questionType(field) === "scale"
+      ? // A scale made shorter no longer offers some of them.
+        (field.right ?? []).filter((right) =>
+          offered(field).some(({ value }) => value === right.trim()),
+        )
+      : (field.right ?? []);
 /** The kinds of question that can be marked by comparing an answer with the right one. */
 export function markable(field: FieldDescriptor): boolean {
   const type = questionType(field);
@@ -641,8 +650,10 @@ export function storable(form: FormModel): FormModel {
               }),
             }
           : {}),
-        ...(lines ? { rows: lines.length ? lines : [{ id: "1", label: "Row 1" }] } : {}),
-        ...(quiz && worthOf(field) ? { marks: worthOf(field) } : {}),
+        ...(lines
+          ? { rows: lines.length ? lines : [{ id: rows?.[0]?.id ?? newRowId(), label: "Row 1" }] }
+          : {}),
+        ...(quiz && rightAnswers(field).length ? { marks: worthOf(field) } : {}),
         ...(rightOnes?.length ? { right: rightOnes } : {}),
         ...(number(low) ? { minInclusive: low } : {}),
         ...(number(high) ? { maxInclusive: high } : {}),

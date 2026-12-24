@@ -261,6 +261,19 @@ describe("text side by side", () => {
       expect(closeBody([...opened.content, p("More.")], opened)).toBe(`${markdown}\n\nMore.`);
     }
   });
+  it("keeps two lists apart in one column when another is written anew", () => {
+    for (const lists of ["* a\n\n- [ ] x", "1) a\n\n1. [ ] x", "- [ ] x\n\n* a\n\n- b"]) {
+      const opened = openBody(side(lists, "words"));
+      const [columns] = opened.content as [JSONContent];
+      const [one, two] = columns.content as [JSONContent, JSONContent];
+      const changed = { ...columns, content: [one, { ...two, content: [p("other words")] }] };
+      const again = openBody(closeBody([changed], opened)).content[0]?.content?.[0]?.content;
+      expect(
+        again?.map(({ type }) => type),
+        lists,
+      ).toEqual(one.content?.map(({ type }) => type));
+    }
+  });
   it("goes when every column is empty", () => {
     const empty = { type: "column", content: [{ type: "paragraph" }] };
     expect(tidy([{ type: "columns", content: [empty, empty] }])).toEqual([]);

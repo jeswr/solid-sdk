@@ -263,7 +263,7 @@ test("a quiz keeps its right answers, and the files people send, from everyone b
     await visitor.goto(link);
     const read = await visitor.evaluate(async (url) => (await fetch(url)).text(), form);
     expect(read).toContain("Mercury");
-    expect(read).not.toMatch(/bestRating|AssessAction/);
+    expect(read).not.toMatch(/acceptedAnswer|AssessAction|"120"/);
     const theirs = await bob.context.newPage();
     await theirs.goto(link);
     for (const person of [visitor, theirs])

@@ -30,6 +30,7 @@ export function FileAnswer({
 }) {
   const picker = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const last = useRef<HTMLButtonElement>(null);
   const [refused, setRefused] = useState<string[]>([]);
   const [over, setOver] = useState(false);
   const kind = field.files ?? "any";
@@ -49,7 +50,10 @@ export function FileAnswer({
       else next.push(chooseFile(chosen, file));
     }
     setRefused(problems);
-    if (next.length > tokens.length) change(next);
+    if (next.length === tokens.length) return;
+    change(next);
+    // The button is switched off now, and would take the keyboard's place on the page with it.
+    if (next.length >= most) requestAnimationFrame(() => last.current?.focus());
   };
   const drop = (event: DragEvent) => {
     event.preventDefault();
@@ -84,7 +88,7 @@ export function FileAnswer({
       />
       {tokens.length > 0 && (
         <ul aria-label="Files to send">
-          {tokens.map((token) => {
+          {tokens.map((token, index) => {
             const file = chosen.get(token);
             const name = fileName(file?.name ?? "");
             return (
@@ -94,6 +98,7 @@ export function FileAnswer({
                   <bdi>{name}</bdi> <span className="fm-muted">{formatBytes(file?.size ?? 0)}</span>
                 </span>
                 <IconButton
+                  ref={index === tokens.length - 1 ? last : undefined}
                   type="button"
                   variant="ghost"
                   size="icon-sm"

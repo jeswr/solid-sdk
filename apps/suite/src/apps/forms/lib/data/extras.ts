@@ -15,6 +15,7 @@ import {
 import { DataFactory } from "n3";
 import { type FileKind, fileKinds } from "../files";
 import {
+  ANSWERS,
   type Condition,
   type FieldDescriptor,
   type FormModel,
@@ -172,7 +173,9 @@ const documentOf = (shape: string) => shape.split("#")[0] as string;
 const replyOf = (shape: string) => `${documentOf(shape)}#sent`;
 const optionsOf = (section: string) => `${section}-when`;
 
-const pathId = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+/** Questions made here have an id of their own. Another tool's may differ only in what comes before. */
+const pathId = (path: string) =>
+  path.startsWith(ANSWERS) ? path.slice(ANSWERS.length) : encodeURIComponent(path);
 /** Something said in `document` about the question at `path`. */
 const besides = (document: string, path: string, what: "grid" | "files" | "marks" | "right") =>
   `${document}#${pathId(path)}-${what}`;
@@ -333,7 +336,8 @@ export function readExtras(
     const worth = attempt(
       () => new Worth(besides(document, path, "marks"), dataset, DataFactory).marks,
     );
-    if (worth && Number.isInteger(worth) && worth > 0 && worth <= MAX_MARKS) marks.set(path, worth);
+    if (worth !== undefined && Number.isInteger(worth) && worth >= 0 && worth <= MAX_MARKS)
+      marks.set(path, worth);
   }
   const quiz = typed(quizOf(shape), "Quiz")
     ? { shown: typed(markingOf(shape), "AssessAction") }

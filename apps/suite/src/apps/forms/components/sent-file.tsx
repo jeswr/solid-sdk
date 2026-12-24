@@ -4,7 +4,7 @@ import { Button, toast } from "@jeswr/suite-ui";
 import { Download } from "lucide-react";
 import { useEffect, useState } from "react";
 import { saveBlob } from "@/lib/native/save-file";
-import { pictureType } from "../lib/files";
+import { MAX_FILE_BYTES, pictureType } from "../lib/files";
 import type { FormModel } from "../lib/questions";
 import { useLibrary } from "./forms-context";
 
@@ -12,18 +12,29 @@ import { useLibrary } from "./forms-context";
  * A file that came with an answer. Anyone can send one, so it is never opened as a page: it is
  * saved to the device, and only what the browser itself takes for a picture is shown.
  */
-export function SentFile({ form, url, name }: { form: FormModel; url: string; name: string }) {
+export function SentFile({
+  form,
+  url,
+  name,
+  show,
+}: {
+  form: FormModel;
+  url: string;
+  name: string;
+  /** Whether a picture shows itself. If not, it can still be downloaded. */
+  show: boolean;
+}) {
   const { store } = useLibrary();
   const [picture, setPicture] = useState<string>();
   const [saving, setSaving] = useState(false);
-  const type = pictureType(name);
+  const type = show ? pictureType(name) : undefined;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a file never changes, so its address is enough
   useEffect(() => {
     if (!type) return;
     let live = true;
     let shown: string | undefined;
     store
-      .file(url, form)
+      .file(url, form, { maxBytes: MAX_FILE_BYTES })
       .then((blob) => {
         if (!live) return;
         shown = URL.createObjectURL(new Blob([blob], { type }));

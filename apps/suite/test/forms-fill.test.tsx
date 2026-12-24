@@ -313,6 +313,7 @@ describe("grids, files and marks", () => {
       .mockRejectedValueOnce(new TypeError("offline"));
     fireEvent.click(send());
     await screen.findByText(/A file didn't arrive/);
+    screen.getByText(/One file has arrived already, and can't be taken back\./);
     expect(sending).not.toHaveBeenCalled();
     fireEvent.click(send());
     await sent();
@@ -349,6 +350,24 @@ describe("grids, files and marks", () => {
     fireEvent.drop(zone, { dataTransfer: over });
     await screen.findByText("“b.txt” wasn't added: one file is the most.");
     expect(screen.getByRole("list", { name: "Files to send" }).textContent).toContain("a.txt");
+    // There is no room for another, so the keyboard goes to what can be done now.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Remove a.txt" })),
+    );
+  });
+
+  it("forgets words that were typed when the question didn't ask for a file yet", async () => {
+    const model = buildForm(SHAPE, { label: "Tea" }, [["iri", "Your work"]]);
+    opening.mockResolvedValue({ model, route: "own" });
+    render(<FillView />);
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "example.org" } });
+    cleanup();
+    const files = model.fields.map((field) => ({ ...field, files: "any" as const }));
+    opening.mockResolvedValue({ model: { ...model, fields: files }, route: "own" });
+    render(<FillView />);
+    fireEvent.click(await screen.findByRole("button", { name: "Send answers" }));
+    await sent();
+    expect(sending.mock.calls[0]?.[1]).toEqual({});
   });
 
   it("shows marks only when the author lets people see them", async () => {

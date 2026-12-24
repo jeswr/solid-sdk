@@ -111,6 +111,16 @@ const interrupted = (error: unknown) =>
   error instanceof StorageError &&
   ["network", "unauthenticated", "server", "rate-limited"].includes(error.code);
 
+/** The name of a document in the answers folder. Anyone chose it, so it may not even decode. */
+function nameOf(url: string): string {
+  const name = url.slice(url.lastIndexOf("/") + 1).replace(/\.ttl$/, "");
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
+
 /**
  * The form as it reads answers. A choice reworded, or a limit tightened, after people answered must
  * not make their answers disappear, so only each question's kind of value is held to.
@@ -187,7 +197,7 @@ export interface FormsStore {
   answers(form: FormModel, page?: number): Promise<ReceivedAnswers>;
   deleteAnswers(urls: readonly string[], form: FormModel): Promise<void>;
   /** A file that came with an answer. It can be anything, whatever its name says. */
-  file(url: string, form: FormModel): Promise<Blob>;
+  file(url: string, form: FormModel, options?: { maxBytes?: number }): Promise<Blob>;
   /** Keep the person's own copy of an answer they sent, in a folder only they can open. */
   keepCopy(form: FormModel, values: FormValues): Promise<void>;
 }
@@ -218,8 +228,10 @@ export function createFormsStore(options: {
       });
       return { etag, graph: dataset };
     } catch (error) {
-      if (missing(error)) return undefined;
-      throw error;
+      // Right answers that can't be read must not take the form away with them. They are never
+      // written over: saving asks for a place where there is nothing yet.
+      if (interrupted(error)) throw error;
+      return undefined;
     }
   };
   const readForm = async (url: string) => {
@@ -409,8 +421,6 @@ export function createFormsStore(options: {
     arrivals: async (form) => (await listAnswers(form)).answers.map(({ sent }) => sent),
     async answers(form, asked = 0) {
       const { answers: listed, files } = await listAnswers(form);
-      const nameOf = (url: string) =>
-        decodeURIComponent(url.slice(url.lastIndexOf("/") + 1)).replace(/\.ttl$/, "");
       const filesOf = Map.groupBy(files, ({ url }) => fileOwner(url));
       const model = readingModel(form);
       const once = onceOther(form);
@@ -491,11 +501,11 @@ export function createFormsStore(options: {
         read.delete(url);
       });
     },
-    async file(url, form) {
+    async file(url, form, { maxBytes = 5 * MAX_FILE_BYTES } = {}) {
       if (!url.startsWith(answersFolder(form.shape)))
         throw new Error("Not a file sent to this form");
       // The answer page sends less than this, but anyone can send more in some other way.
-      return (await storage.read(url, { maxBytes: 5 * MAX_FILE_BYTES })).blob();
+      return (await storage.read(url, { maxBytes })).blob();
     },
     async keepCopy(form, values) {
       const folder = await options.copiesFolder();

@@ -127,7 +127,12 @@ describe("grids", () => {
     const { model } = await store.create({ ...form(), fields: [wordless] });
     expect(model.fields).toHaveLength(1);
     expect(model.fields[0]).not.toHaveProperty("label");
-    expect(model.fields[0]?.rows).toEqual([{ id: "1", label: "Row 1" }]);
+    expect(model.fields[0]?.rows).toEqual([
+      { id: expect.stringMatching(/^[\da-f]{8}$/), label: "Row 1" },
+    ]);
+    // A row that was there before has answers of its own.
+    const back = changeType(changeType(first(form(grid())), "text"), "grid");
+    expect(back.rows?.[0]?.id).toHaveLength(8);
   });
   it("read as separate questions where a form says something else about their rows", () => {
     const model = form(grid());
@@ -270,6 +275,59 @@ describe("quizzes", () => {
     expect(scores(quiz(), [])).toBeUndefined();
     expect([marksText(1), marksText(2)]).toEqual(["1 mark", "2 marks"]);
   });
+  it("don't count what somebody was never asked", () => {
+    const base = form(
+      ["boolean", "Do you cook?", { right: ["true"] }],
+      ["text", "What is roux?", { right: ["flour"], marks: 5, group: `${SHAPE}-cooks` }],
+    );
+    const model: FormModel = {
+      ...base,
+      quiz: { shown: true },
+      groups: [
+        {
+          iri: `${SHAPE}-cooks`,
+          label: "Cooks",
+          order: 1,
+          when: { question: first(base).path, answers: ["true"] },
+        } as FormModel["groups"][number],
+      ],
+    };
+    expect(score(model, { q_1: true, q_2: "flour" })).toMatchObject({ got: 6, of: 6 });
+    expect(score(model, { q_1: false })).toMatchObject({ got: 0, of: 1 });
+    const all = scores(model, [answered({ q_1: false }), answered({ q_1: true, q_2: "flour" })]);
+    expect(all).toMatchObject({ of: 6, low: 0, high: 6 });
+    expect([...(all?.right ?? [])]).toEqual([
+      ["q_1", 1],
+      ["q_2", 1],
+    ]);
+    // Somebody who was asked nothing that is marked has no marks, not "undefined".
+    const [q1, q2] = model.fields as [FieldDescriptor, FieldDescriptor];
+    const odd = { ...model, fields: [withRight(q1, []), q2] };
+    expect(score(odd, { q_1: false })).toBeUndefined();
+    const lines = answersCsv(odd, [answered({ q_1: true }), answered({ q_1: false })]);
+    expect(lines.split("\r\n")[2]).toContain('"","","No"');
+  });
+  it("keep a question that is worth nothing at nothing", async () => {
+    const { store } = await setup();
+    const made = { ...form(["text", "Who?", { right: ["Ada"], marks: 0 }]), quiz: { shown: true } };
+    const { model } = await store.create(made);
+    expect(rightAnswers(first(model))).toEqual(["Ada"]);
+    expect(worthOf(first(model))).toBe(0);
+  });
+  it("drop a right answer that a shorter scale no longer offers", () => {
+    const scale = first(form(["scale", "How many?", { right: ["5"] }]));
+    expect(worthOf(scale)).toBe(1);
+    expect(worthOf({ ...scale, maxInclusive: 3 })).toBe(0);
+    expect(worthOf(withRight(scale, []))).toBe(0);
+  });
+  it("tell apart questions of another tool whose addresses end the same", async () => {
+    const { store } = await setup();
+    const base = form(["text", "A", { right: ["a"], marks: 3 }], ["text", "B", { right: ["b"] }]);
+    const fields = base.fields.map((field, at) => ({ ...field, path: `http://e.org/${at}/name` }));
+    const { model } = await store.create({ ...base, fields, quiz: { shown: false } });
+    expect(model.fields.map(rightAnswers)).toEqual([["a"], ["b"]]);
+    expect(model.fields.map(worthOf)).toEqual([3, 1]);
+  });
   it("put the marks in the spreadsheet", () => {
     const [head, line] = answersCsv(quiz(), [answered(allRight)]).split("\r\n");
     expect(head).toContain('"Marks","Out of","Capital?"');
@@ -369,6 +427,9 @@ describe("quizzes", () => {
     await expect(store.save(made, turned)).rejects.toThrow(StorageError);
     const { key: _key, ...unread } = made;
     await expect(store.save(unread, turned)).rejects.toThrow();
+    // Refused for good: the form is still there, and what can't be read is never written over.
+    status = 403;
+    expect((await store.read(made.url)).model.label).toBe("Tea");
     // Something is there, and then it isn't.
     status = 412;
     const seen = vi.spyOn(pod, "fetch").mockImplementation(async (input, init) => {
@@ -566,6 +627,33 @@ describe("files", () => {
     options.chosen.clear();
     await expect(sendFiles(model, values, options)).rejects.toMatchObject({ problem: "refused" });
   });
+  it("that were taken out after they arrived are still shown to the author", async () => {
+    const { store, model, values, options, some } = await sending(1);
+    const ready = await sendFiles(model, values, options);
+    const { [some]: _out, ...rest } = ready.values;
+    await sendAnswer(model, rest, { ...options, files: ready.files });
+    expect((await store.answers(model)).answers[0]?.files?.size).toBe(2);
+  });
+  it("and answers with a name that can't be decoded don't hide the others", async () => {
+    const { store, model, options, pod } = await sending(1);
+    await sendAnswer(model, { [first(model).key]: "Robin" }, options);
+    const folder = answersFolder(model.shape);
+    const real = pod.fetch;
+    // Some servers list a name just as it was sent.
+    vi.spyOn(pod, "fetch").mockImplementation(async (input, init) => {
+      const response = await real(input, init);
+      if (String(input) !== folder || !response.ok) return response;
+      const text = `${await response.text()}\n<${folder}> <http://www.w3.org/ns/ldp#contains> <${folder}%ff.ttl>.`;
+      return new Response(text, { status: response.status, headers: response.headers });
+    });
+    expect((await store.answers(model)).answers).toHaveLength(1);
+  });
+  it("are known by their owner also when a server adds an ending", () => {
+    const name = `https://pod.example/x-answers/abc-file-${crypto.randomUUID()}`;
+    expect(fileOwner(name)).toBe("abc");
+    expect(fileOwner(`${name}.pdf`)).toBe("abc");
+    expect(fileOwner(`${name}.ttl`)).toBeUndefined();
+  });
   it("say why they couldn't be sent", async () => {
     const { model, values, options, pod, name } = await sending(1);
     const real = pod.fetch;
@@ -630,7 +718,7 @@ describe("files", () => {
   });
 });
 it("makes every kind of question with what it needs", () => {
-  expect(newQuestion("1", "ticks")).toMatchObject({ kind: "choice", rows: [{ id: "1" }] });
+  expect(newQuestion("1", "ticks")).toMatchObject({ kind: "choice", rows: [{ label: "Row 1" }] });
   expect(newQuestion("1", "ticks")).not.toHaveProperty("maxCount");
   expect(newQuestion("1", "file")).toMatchObject({ kind: "iri", files: "any", maxCount: 1 });
 });

@@ -5,12 +5,14 @@
  */
 
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
-import { Plugin } from "@tiptap/pm/state";
+import { Plugin, Selection } from "@tiptap/pm/state";
 import {
   type AnyExtension,
   Node as Block,
+  type Editor,
   Extension,
   getSchema,
+  type KeyboardShortcutCommand,
   mergeAttributes,
 } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -162,6 +164,24 @@ const tables = [
   HeadingRow,
 ];
 
+/**
+ * Deleting towards columns from the text beside them goes into them, and takes nothing: the caret
+ * moves to the nearest words, or an empty line that was there goes.
+ */
+function stops(editor: Editor, way: 1 | -1): boolean {
+  const { doc, selection, tr } = editor.state;
+  const { $from } = selection;
+  if ($from.depth !== 1) return false;
+  const [at, edge] = way < 0 ? [$from.before(1), $from.start(1)] : [$from.after(1), $from.end(1)];
+  const { nodeBefore, nodeAfter } = doc.resolve(at);
+  if ($from.pos !== edge || (way < 0 ? nodeBefore : nodeAfter)?.type.name !== "columns")
+    return false;
+  const line = $from.parent.type.name === "paragraph" && !$from.parent.content.size;
+  if (line) tr.delete($from.before(1), $from.after(1));
+  tr.setSelection(Selection.near(tr.doc.resolve(line && way > 0 ? $from.before(1) : at), way));
+  editor.view.dispatch(tr.scrollIntoView());
+  return true;
+}
 /** The most columns that still leave room for words in each. */
 export const MAX_SIDE_BY_SIDE = 3;
 /**
@@ -176,13 +196,14 @@ const Columns = Block.create({
   parseHTML: () => [{ tag: "div[data-columns]" }],
   renderHTML: () => ["div", { "data-columns": "" }, 0],
   addKeyboardShortcuts() {
-    return {
+    const keys: Record<"Backspace" | "Delete", KeyboardShortcutCommand> = {
       // Columns with nothing in them go the way they came. Otherwise the start and the end of a
       // column are as far as deleting goes: left to itself, a browser joins it to the next one.
       Backspace: ({ editor }) => {
         const { $from, empty } = editor.state.selection;
+        if (!empty) return false;
         const layout = $from.node(1);
-        if (!empty || layout?.type.name !== "columns") return false;
+        if (layout?.type.name !== "columns") return stops(editor, -1);
         let bare = !layout.textContent;
         layout.descendants((node) => {
           if (!["column", "paragraph"].includes(node.type.name)) bare = false;
@@ -193,10 +214,17 @@ const Columns = Block.create({
       },
       Delete: ({ editor }) => {
         const { $from, empty } = editor.state.selection;
-        if (!empty || $from.node(1)?.type.name !== "columns") return false;
+        if (!empty) return false;
+        if ($from.node(1)?.type.name !== "columns") return stops(editor, 1);
         return $from.pos + $from.depth - 2 === $from.end(2);
       },
     };
+    // Deleting a word or a line at a time stops there as well.
+    return Object.fromEntries(
+      Object.entries(keys).flatMap(([key, command]) =>
+        ["", "Shift-", "Alt-", "Mod-"].map((held) => [held + key, command]),
+      ),
+    );
   },
 });
 const Column = Block.create({

@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 /**
  * The editor's blocks back to Markdown. Blocks nobody touched keep their own source, byte for
- * byte, so editing one paragraph changes one paragraph of the stored text.
+ * byte, so editing one paragraph changes one paragraph of the stored text. Columns are one block:
+ * a change in one of them writes the others anew too, with the same meaning.
  */
 import type { JSONContent } from "@tiptap/react";
 import { type OpenedBody, openBody, type SourcePiece } from "./parse";
@@ -174,12 +175,16 @@ function write(node: JSONContent, tags: boolean, otherMarker = false): string {
   }
 }
 function blocks(nodes: readonly JSONContent[], tags: boolean, gap = "\n\n"): string {
-  let alternate = false;
+  let marker: string | undefined;
   return nodes
-    .map((node, index) => {
-      // Two lists of a kind in a row would become one, so every other one changes its marker.
-      alternate = isList(node) && nodes[index - 1]?.type === node.type && !alternate;
-      return write(node, tags, alternate);
+    .map((node) => {
+      // Two lists of a kind in a row would become one, so every other one changes its marker. A
+      // list kept as source counts as well.
+      const text = write(node, tags);
+      const kept = marker !== undefined && ".-".includes(marker) && markerOf(text) === marker;
+      const written = kept ? write(node, tags, true) : text;
+      marker = isList(node) || node.type === "source" ? markerOf(written) : undefined;
+      return written;
     })
     .map((text, index) => {
       if (!index) return text;

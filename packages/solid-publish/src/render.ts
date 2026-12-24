@@ -13,7 +13,9 @@ const marked = new Marked({
     // A picture on a line of its own is a figure, and its Markdown title is the caption. Several in
     // one paragraph stand side by side.
     paragraph(token: Tokens.Paragraph) {
-      const parts = token.tokens.filter((part) => part.type !== "text" || part.raw.trim());
+      const parts = token.tokens.filter(
+        (part) => part.type !== "br" && (part.type !== "text" || part.raw.trim()),
+      );
       if (!parts.length || parts.some((part) => part.type !== "image")) return false;
       const images = parts as Tokens.Image[];
       const beside = images.length > 1;
@@ -21,10 +23,12 @@ const marked = new Marked({
         .map((image) => {
           const picture = this.parser.parseInline([{ ...image, title: null }]);
           // Pictures side by side are cut to one height, so each opens to be seen whole.
-          const shown = beside
-            ? `<a href="${escapeHtml(image.href)}" title="Open the whole picture">${picture}</a>`
-            : picture;
-          return `<figure>${shown}${image.title ? `<figcaption>${escapeHtml(image.title)}</figcaption>` : ""}</figure>`;
+          const address = /^<img src="([^"]*)"/.exec(picture)?.[1];
+          const shown =
+            beside && address
+              ? `<a data-picture href="${address}" title="Open the whole picture">${picture}</a>`
+              : picture;
+          return `<figure>${shown}${image.title ? `<figcaption>${escapeOnce(image.title)}</figcaption>` : ""}</figure>`;
         })
         .join("");
       // Four look better as two and two than as three and one.
@@ -56,6 +60,9 @@ export function escapeHtml(value: string): string {
       ] as string,
   );
 }
+/** For words that Markdown may have written with entities already. */
+const escapeOnce = (value: string) =>
+  escapeHtml(value).replace(/&amp;(?=(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z][a-z\d]*);)/gi, "&");
 export function escapeXml(value: string): string {
   return escapeHtml(
     [...value]
@@ -174,7 +181,11 @@ export function renderMarkdown(
     transformTags: {
       h1: "h2",
       a: (_tag, attributes) => {
-        const href = safeContentUrl(attributes.href ?? "");
+        // The way to a whole picture goes with the picture, when that isn't one to show.
+        const href =
+          "data-picture" in attributes
+            ? pictureUrl(attributes.href, publicUrl)
+            : safeContentUrl(attributes.href ?? "");
         const external = href && new URL(href, publicUrl).origin !== new URL(publicUrl).origin;
         return {
           tagName: "a",

@@ -133,6 +133,64 @@ describe("the editor", () => {
     press("Backspace");
     expect(editor.isActive("heading")).toBe(false);
   });
+  it("goes into columns from the text around them, and takes nothing out", () => {
+    const press = (key: string, more: KeyboardEventInit = {}) =>
+      editor.view.someProp("handleKeyDown", (handle) =>
+        handle(editor.view, new KeyboardEvent("keydown", { key, ...more })),
+      );
+    const page = `Before\n\n<div class="columns">\n<div>\n\nLeft\n\n</div>\n<div>\n\nRight\n\n</div>\n</div>\n\nAfter`;
+    const open = (at: (doc: Editor["state"]["doc"]) => number) => {
+      editor?.destroy();
+      edit({ type: "doc", content: openBody(page).content });
+      editor.commands.setTextSelection(at(editor.state.doc));
+    };
+    const where = () => editor.state.selection.$from.parent.textContent;
+    const lastLine = (doc: Editor["state"]["doc"]) => doc.content.size - "After".length - 1;
+    for (const held of [{}, { altKey: true }, { ctrlKey: true }, { shiftKey: true }]) {
+      open(lastLine);
+      expect(press("Backspace", held)).toBe(true);
+      expect(where()).toBe("Right");
+      open(() => "Before".length + 1);
+      expect(press("Delete", held)).toBe(true);
+      expect(where()).toBe("Left");
+      expect(markdown()).toBe(page);
+    }
+    // Inside a list the list comes first, and a chosen picture is simply deleted.
+    open(lastLine);
+    editor.commands.toggleBulletList();
+    press("Backspace");
+    expect(where()).toBe("After");
+    // Anywhere else in those lines the keys do what they always do.
+    open((doc) => lastLine(doc) + 1);
+    expect(press("Backspace")).toBeFalsy();
+    open(() => 2);
+    expect(press("Delete")).toBeFalsy();
+    open(() => 1);
+    expect(press("Backspace")).toBeFalsy();
+    editor.commands.setTextSelection({ from: 1, to: 3 });
+    press("Delete");
+    expect(markdown()).toMatch(/^fore/);
+    // An empty line beside columns goes.
+    open(lastLine);
+    editor.commands.insertContent("<p></p>");
+    editor.commands.setTextSelection({
+      from: lastLine(editor.state.doc),
+      to: editor.state.doc.content.size - 1,
+    });
+    editor.commands.deleteSelection();
+    const lines = editor.state.doc.childCount;
+    press("Backspace");
+    expect(editor.state.doc.childCount).toBeLessThanOrEqual(lines);
+    open(() => 1);
+    editor.commands.setTextSelection({ from: 1, to: 7 });
+    editor.commands.deleteSelection();
+    press("Delete");
+    expect(where()).toBe("Left");
+    expect(markdown()).toMatch(/^<div class="columns">/);
+    editor.commands.setTextSelection({ from: 3, to: 5 });
+    press("Backspace");
+    expect(markdown()).toContain("ft");
+  });
   it("takes empty columns away with Backspace, but never what somebody wrote", () => {
     const back = () => {
       const press = new KeyboardEvent("keydown", { key: "Backspace" });

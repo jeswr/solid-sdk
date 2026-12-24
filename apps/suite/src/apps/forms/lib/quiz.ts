@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import type { Answer } from "./answers";
+import { type Answer, askedOf } from "./answers";
 import {
   asked,
   type FieldDescriptor,
@@ -47,10 +47,13 @@ export interface Score {
   of: number;
   questions: Marked[];
 }
-/** The marks for one set of answers, or undefined for a form that isn't marked. */
+/**
+ * The marks for one set of answers, or undefined when nothing in them is marked. Sections that the
+ * person was never shown don't count against them.
+ */
 export function score(form: FormModel, values: FormValues): Score | undefined {
   if (!form.quiz) return undefined;
-  const questions = asked(form)
+  const questions = asked(askedOf(form, values))
     .filter(worthOf)
     .map((field) => mark(field, values));
   if (!questions.length) return undefined;
@@ -63,6 +66,7 @@ export function score(form: FormModel, values: FormValues): Score | undefined {
 }
 
 export interface Scores {
+  /** The most that anyone could get: people can be asked different questions. */
   of: number;
   average: number;
   low: number;
@@ -72,20 +76,17 @@ export interface Scores {
 }
 export function scores(form: FormModel, answers: readonly Answer[]): Scores | undefined {
   const all = answers.flatMap(({ values }) => score(form, values) ?? []);
-  const [first] = all;
-  if (!first) return undefined;
+  if (!all.length) return undefined;
+  const right = new Map<string, number>();
+  for (const { field, right: is } of all.flatMap(({ questions }) => questions))
+    right.set(field.key, (right.get(field.key) ?? 0) + (is ? 1 : 0));
   const got = all.map((one) => one.got);
   return {
-    of: first.of,
+    of: all.reduce((most, one) => Math.max(most, one.of), 0),
     average: got.reduce((a, b) => a + b, 0) / got.length,
     low: got.reduce((a, b) => Math.min(a, b)),
     high: got.reduce((a, b) => Math.max(a, b)),
-    right: new Map(
-      first.questions.map(({ field }, at) => [
-        field.key,
-        all.filter(({ questions }) => questions[at]?.right).length,
-      ]),
-    ),
+    right,
   };
 }
 export const marksText = (marks: number) => `${marks} ${marks === 1 ? "mark" : "marks"}`;

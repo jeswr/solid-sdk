@@ -67,6 +67,7 @@ import {
   markable,
   moveQuestion,
   newQuestion,
+  newRowId,
   OTHER,
   offered,
   placeQuestion,
@@ -250,7 +251,7 @@ function Rows({ rows, change }: { rows: readonly Row[]; change: (rows: Row[]) =>
             count,
             ...words.map((label, index) => ({
               // A row keeps its answers when it is reworded. A new one never gets those of an old one.
-              id: (index < count && rows[at + index]?.id) || crypto.randomUUID().slice(0, 8),
+              id: (index < count && rows[at + index]?.id) || newRowId(),
               label,
             })),
           ),

@@ -28,6 +28,7 @@ import { saveBlob } from "@/lib/native/save-file";
 import {
   type Answer,
   answerTexts,
+  askedOf,
   type Bar,
   MAX_OWN,
   type Summary,
@@ -419,6 +420,14 @@ function Sender({ sender }: { sender: string | undefined }) {
 
 function OneAnswer({ form, answer }: { form: FormModel; answer: Answer }) {
   const marks = score(form, answer.values);
+  const shown = new Set(askedOf(form, answer.values).fields.map(({ key }) => key));
+  const named = new Set(
+    form.fields.flatMap(({ files, key }) => (files ? [answer.values[key] ?? []].flat() : [])),
+  );
+  // Someone can take a file out after it was sent, and anyone can send one without a word.
+  const others = [...(answer.files ?? [])].filter(([url]) => !named.has(url));
+  // Pictures come by themselves, so there is a limit to how many a stranger can make this load.
+  let pictures = 0;
   return (
     <dl className="fm-one">
       {marks && (
@@ -433,10 +442,13 @@ function OneAnswer({ form, answer }: { form: FormModel; answer: Answer }) {
         const texts = answerTexts(field, answer.values, answer.files);
         const marked = marks?.questions.find((one) => one.field === field);
         const files = field.files
-          ? [answer.values[field.key] ?? []].flat().flatMap((value) => {
-              const name = answer.files?.get(String(value));
-              return name === undefined ? [] : [{ url: String(value), name }];
-            })
+          ? [answer.values[field.key] ?? []]
+              .flat()
+              .flatMap((value) => {
+                const name = answer.files?.get(String(value));
+                return name === undefined ? [] : [{ url: String(value), name }];
+              })
+              .slice(0, MAX_FILES)
           : [];
         return (
           <div key={field.key}>
@@ -444,7 +456,7 @@ function OneAnswer({ form, answer }: { form: FormModel; answer: Answer }) {
             {files.length ? (
               files.map(({ url, name }) => (
                 <dd key={url}>
-                  <SentFile form={form} url={url} name={name} />
+                  <SentFile form={form} url={url} name={name} show={pictures++ < MAX_PICTURES} />
                 </dd>
               ))
             ) : texts.length ? (
@@ -455,7 +467,7 @@ function OneAnswer({ form, answer }: { form: FormModel; answer: Answer }) {
                 </dd>
               ))
             ) : (
-              <dd className="fm-muted">No answer</dd>
+              <dd className="fm-muted">{shown.has(field.key) ? "No answer" : "Not asked"}</dd>
             )}
             {marked && (
               <dd>
@@ -465,9 +477,25 @@ function OneAnswer({ form, answer }: { form: FormModel; answer: Answer }) {
           </div>
         );
       })}
+      {others.length > 0 && (
+        <div>
+          <dt>Files that the answer doesn't mention</dt>
+          <dd className="fm-muted">
+            They arrived with it, but were taken out before it was sent. Deleting the answer deletes
+            them too.
+          </dd>
+          {others.slice(0, MAX_FILES).map(([url, name]) => (
+            <dd key={url}>
+              <SentFile form={form} url={url} name={name} show={false} />
+            </dd>
+          ))}
+        </div>
+      )}
     </dl>
   );
 }
+const MAX_FILES = 50;
+const MAX_PICTURES = 10;
 
 function Bars({ bars, total }: { bars: readonly Bar[]; total: number }) {
   return (
@@ -691,7 +719,7 @@ function AnswersTable({
                 />
               </th>
               <th scope="col">Arrived</th>
-              {marks[0] && <th scope="col">Marks</th>}
+              {marks.some(Boolean) && <th scope="col">Marks</th>}
               {fields.map((field) => (
                 <th scope="col" key={field.key}>
                   {field.label ?? "Question"}
@@ -714,10 +742,8 @@ function AnswersTable({
                   />
                 </td>
                 <th scope="row">{sentText(answer.sent)}</th>
-                {marks[index] && (
-                  <td>
-                    {marks[index].got} of {marks[index].of}
-                  </td>
+                {marks.some(Boolean) && (
+                  <td>{marks[index] && `${marks[index].got} of ${marks[index].of}`}</td>
                 )}
                 {fields.map((field) => {
                   const texts = answerTexts(field, answer.values, answer.files);

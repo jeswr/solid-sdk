@@ -44,7 +44,10 @@ export function answersCsv(
       cell(sent ? (forSheets ? localTime(sent) : sent.toISOString()) : ""),
       cell(sender ?? ""),
       ...(marked
-        ? [score(form, values)].flatMap((all) => [cell(`${all?.got}`), cell(`${all?.of}`)])
+        ? [score(form, values)].flatMap((all) => [
+            cell(`${all?.got ?? ""}`),
+            cell(`${all?.of ?? ""}`),
+          ])
         : []),
       ...fields.map((field) => cell(answerTexts(field, values, files).join("; "))),
     ]),
