@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 // Everyday file work in Drive on a real server, where each change is checked and written over
-// HTTP: bring files in, rename, move into a new folder, delete and take it back, look around
-// without a connection, and delete for good.
+// HTTP: bring files in, rename, move into a new folder, delete and take it back, copy, restore from
+// the Trash, and look around without a connection.
+import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { expect, settled, test } from "./people";
 
@@ -62,6 +63,81 @@ test("Drive brings files in, files them away, and takes a deletion back", async 
   await row(page, "Allotment").press("Enter");
   await expect(row(page, "spring plan.txt")).toBeVisible();
 });
+
+// Community Solid Server names neither the version nor the access document of a file it was just
+// sent, and answers a conditional read of any type with a hyphen as if the file had not changed.
+for (const { name, copy, mimeType } of [
+  { name: "harvest.txt", copy: "Copy of harvest.txt", mimeType: "text/plain" },
+  {
+    name: "harvest.docx",
+    copy: "Copy of harvest.docx",
+    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  },
+  { name: "harvest.rdf", copy: "Copy of harvest.rdf", mimeType: "application/rdf+xml" },
+])
+  test(`Drive copies ${name}, moves the copy, and restores it from the Trash with every byte`, async ({
+    page,
+  }) => {
+    test.slow();
+    // One person makes all of these, so each has a folder of its own.
+    const folder = `Beans ${name.split(".")[1]}`;
+    const contents = Buffer.from(`Twelve kilos of beans, in ${name}`);
+    const same = async (item: string) => {
+      const download = page.waitForEvent("download");
+      await menu(page, item, /^Download$/);
+      const path = await (await download).path();
+      expect(await readFile(path)).toEqual(contents);
+    };
+    await page.goto("/drive/my");
+    const input = page.getByTestId("drive-upload-input");
+    await input.waitFor({ state: "attached", timeout: 25_000 });
+    await input.setInputFiles({ name, mimeType, buffer: contents });
+    await expect(page.getByRole("heading", { name: "1 upload complete" })).toBeVisible();
+    await expect(row(page, name)).toBeVisible();
+    await expect(page.locator("[data-uploading]")).toHaveCount(0);
+
+    await menu(page, name, /^Make a copy/);
+    await expect(row(page, copy)).toBeVisible({ timeout: 30_000 });
+    await expect(row(page, name)).toBeVisible();
+
+    await menu(page, copy, /^Move/);
+    const move = page.getByRole("dialog", { name: /^Move/ });
+    await move.getByRole("button", { name: "New folder", exact: true }).click();
+    await move.getByRole("textbox").fill(folder);
+    await move.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(move.getByRole("treeitem", { name: folder })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await move.getByRole("button", { name: "Move", exact: true }).click();
+    await expect(move).toBeHidden({ timeout: 30_000 });
+    await expect(row(page, copy)).toHaveCount(0);
+
+    await row(page, folder).press("Enter");
+    await expect(row(page, copy)).toBeVisible();
+    await same(copy);
+    await row(page, copy).focus();
+    await page.keyboard.press("Delete");
+    await expect(said(page, `Deleted '${copy}'`)).toBeVisible({ timeout: 30_000 });
+    await expect(row(page, copy)).toHaveCount(0);
+    await settled(page);
+
+    await page.goto("/drive/trash");
+    await row(page, copy)
+      .getByRole("button", { name: /^Restore/ })
+      .click();
+    await expect(said(page, `Restored ${copy}`)).toBeVisible({ timeout: 30_000 });
+    await expect(row(page, copy)).toHaveCount(0);
+    await settled(page);
+
+    // Back where it was deleted from, and the original never moved.
+    await page.goto("/drive/my");
+    await expect(row(page, name)).toBeVisible();
+    await same(name);
+    await row(page, folder).press("Enter");
+    await expect(row(page, copy)).toHaveCount(1);
+    await same(copy);
+  });
 
 test("Drive shows its folders as they were without a connection", async ({ page, context }) => {
   test.slow();
