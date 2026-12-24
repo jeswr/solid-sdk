@@ -125,7 +125,7 @@
     h += '<div class="chain"><ol class="chain-levels" aria-label="Where a lookup goes, top to bottom">' + (T.levels || []).map(function (l) {
       return '<li><b>' + esc(l.name) + '</b><span>' + esc(l.text) + '</span></li>';
     }).join('') + '</ol>';
-    if (T.example) h += AX.resolutionHtml(T.example, 'Worked example');
+    if (T.example) h += AX.resolutionHtml(T.example, 'Worked example').replace(/<(\/?)h4>/g, '<$1h3>');
     return h + '</div>';
   }
   function variants() {
@@ -138,12 +138,12 @@
       'The pod is where Sam and the agent meet. The agent\'s memory is a personal knowledge graph kept in sync with Sam\'s pod. What Sam writes there is ground truth from Sam, with metadata saying in which contexts it may be used.',
       'When another party will need data more than once, the outbound gate grants that party read access in the pod and sends a pointer with the terms, instead of a copy. The same five checks run on "change who can read this" as on "send this". Reading someone else\'s pod is an inbound message.',
     ], mini(540, 210, 'Sam writes to the pod; the agent keeps memory in sync; North Bank gets a pointer and reads with a grant.',
-      box(10, 20, 110, 44, 'Sam') + box(205, 14, 130, 58, 'Sam\'s pod', 'ground truth', 'accent-box') +
+      box(10, 20, 100, 44, 'Sam') + box(245, 14, 130, 58, 'Sam\'s pod', 'ground truth', 'accent-box') +
       box(10, 140, 160, 50, 'Sam\'s agent', 'memory, outbound gate') + box(385, 140, 145, 50, 'North Bank', 'inbound gate') +
-      edge('M120 42 H203', 'writes, with context', 162, 34) +
-      edge('M95 140 C95 105 200 95 238 74', 'kept in sync', 118, 108, '', 'start') +
+      edge('M110 42 H243', 'writes, with context', 177, 34) +
+      edge('M95 140 C95 105 230 100 270 74', 'kept in sync', 120, 92) +
       edge('M170 165 H383', 'pointer and terms, no copy', 277, 157, 'accent') +
-      edge('M455 140 C455 105 340 95 306 74', 'reads with the grant', 420, 108, 'dash', 'end')),
+      edge('M455 140 C455 105 370 100 340 74', 'reads with the grant', 422, 94, 'dash', 'start')),
       'One copy, in the pod. Withdrawing the grant ends the sharing.');
     v('A knowledge-graph core', [
       'This opens the black box. Memory is a knowledge graph. Rules derive new facts, such as affordability, and each derived fact keeps a proof of which facts and rules produced it. The model handles language and planning. Ordinary code runs the routine steps.',
@@ -152,8 +152,8 @@
       D.rect(6, 10, 380, 180, 'box', 12, ' style="stroke-dasharray:5 4"') + D.text(18, 30, 'Agent core, opened', 'elbl') +
       box(20, 46, 120, 48, 'Memory graph', 'facts with labels') + box(20, 128, 120, 44, 'Rules') +
       box(200, 82, 170, 52, 'Affordability', 'derived, with its proof', 'accent-box') +
-      box(170, 148, 90, 30, 'Model') + box(272, 148, 100, 30, 'Code') +
-      edge('M140 70 C165 70 175 95 198 100', 'inputs', 168, 72) + edge('M140 150 C165 150 175 125 198 118', 'derive', 168, 156) +
+      box(200, 148, 80, 30, 'Model') + box(290, 148, 80, 30, 'Code') +
+      edge('M140 70 C165 70 175 95 198 100', 'inputs', 180, 66) + edge('M140 150 C165 150 175 125 198 118', 'derive', 160, 126) +
       box(410, 82, 120, 52, 'Outbound gate', 'terms from inputs') + edge('M370 108 H408', '', 0, 0, 'accent')),
       'The model talks and plans; facts and rules decide what is true, and say why.');
     v('Asking for more', [
@@ -170,7 +170,7 @@
       edge('M332 56 H478', 'request, password approval', 405, 50) +
       edge('M478 96 H332', 'challenge: face check', 405, 90, 'accent') +
       edge('M332 136 H478', 'request and attestation', 405, 130) +
-      D.text(480, 170, 'Admit', 'lbl ok', 'middle')),
+      D.text(472, 170, 'Admit', 'lbl ok', 'end')),
       'Left: what the outbound gate does with a proposal. Right: a challenge for a stronger approval.');
     // Ways to establish trust: four questions, several answers each.
     var qs = [
@@ -185,18 +185,18 @@
       'Nobody should have to ask every lender in turn. Lenders publish signed product records. An index gathers them and keeps each record\'s provenance.',
       'The agent asks the index a question that carries no personal data, checks each record against the lender that signed it, and filters on its own side. The index is trusted only for coverage and freshness.',
     ], mini(540, 210, 'Lenders sign records; the index gathers them; the agent asks with no personal data and checks each record against its lender.',
-      box(10, 20, 130, 40, 'North Bank') + box(10, 84, 130, 40, 'Lakeside Lending') + box(10, 148, 130, 40, 'Granite Mutual') +
-      box(210, 74, 130, 60, 'Product index', 'keeps provenance', 'accent-box') + box(410, 74, 120, 60, 'Sam\'s agent', 'filters itself') +
-      edge('M140 40 C175 40 180 90 208 96', '', 0, 0) + edge('M140 104 H208', 'signed records', 174, 98) + edge('M140 168 C175 168 180 118 208 112', '', 0, 0) +
-      edge('M408 94 H342', 'no personal data', 375, 88) + edge('M342 116 H408', 'records', 375, 130, 'accent') +
-      edge('M470 74 C470 8 120 0 80 18', 'checks each signature against its lender', 300, 14, 'dash')),
+      box(10, 28, 120, 40, 'North Bank') + box(10, 88, 120, 40, 'Lakeside Lending') + box(10, 148, 120, 40, 'Granite Mutual') +
+      box(215, 78, 115, 60, 'Product index', 'keeps provenance', 'accent-box') + box(440, 78, 92, 60, 'Sam\'s agent', 'filters itself') +
+      edge('M130 48 C165 48 175 94 213 100', '', 0, 0) + edge('M130 108 H213', 'signed', 154, 102) + edge('M130 168 C165 168 175 122 213 116', '', 0, 0) +
+      edge('M438 98 H332', 'no personal data', 385, 91) + edge('M332 120 H438', 'records', 385, 134, 'accent') +
+      edge('M486 78 C486 8 120 2 78 26', 'checks each signature against its lender', 262, 40, 'dash')),
       'Trust the index for coverage and freshness; trust each record because its lender signed it.');
     v('Data quality and confidence', [
       'Trust is not only about who signed something. Each fact in memory carries how sure its source was, how fresh it is and how it was produced.',
       'The reliance check asks whether that is good enough for the task in hand, and which source wins when two disagree. Sam can share a health record marked "probably right, but take the doctor\'s word over mine".',
     ], mini(540, 180, 'Two income facts disagree; the reliance check picks the payroll figure.',
       box(10, 18, 190, 56, 'Income 52,000', 'self-reported, confidence low') + box(10, 104, 190, 56, 'Income 54,000', 'payroll, confidence high, 3 days old') +
-      box(250, 60, 120, 56, 'Reliance check', 'which source wins?', 'accent-box') + box(410, 60, 120, 56, 'Uses 54,000', 'Sam\'s note kept, outranked') +
+      box(250, 60, 120, 56, 'Reliance check', 'which source wins?', 'accent-box') + box(410, 60, 120, 56, 'Uses 54,000', 'Sam\'s note outranked') +
       edge('M200 46 C225 46 225 78 248 80', '', 0, 0) + edge('M200 132 C225 132 225 100 248 98', '', 0, 0) + edge('M370 88 H408', '', 0, 0, 'accent')),
       'Payroll outranks a self-reported income. The note stays in memory, marked as outranked.');
     return out;
@@ -224,7 +224,7 @@
       stack += '<a class="layer present' + (sel === l.id ? ' sel' : '') + '" href="' + AX.buildHash('message', { select: l.id }) + '"><div class="layer-head"><span class="ln">' + esc(l.name) + '</span><span class="lstate">Read by ' + esc(l.readBy) + '</span></div><p>' + esc(l.summary) + '</p></a>';
     });
     stack += '</div></div>';
-    var paras = '<div class="layer-paras">' + L.map(function (l) {
+    var paras = '<div class="layer-paras"><h2 class="sr-only">What each layer holds</h2>' + L.map(function (l) {
       return '<article id="layer-' + l.id + '" class="' + (sel === l.id ? 'sel' : '') + '"><h3>' + esc(l.name) + '<span class="readby">' + (l.signed ? 'Read by ' + esc(l.readBy) : 'Never trusted') + '</span></h3><p>' + esc(LAYER_TEXT[l.id] || l.summary) + '</p>' + (AX.checkById[l.id] || AX.partById[l.id] ? '' : riskChips(l.id)) + '</article>';
     }).join('') + '</div>';
     var h = '<div class="page">';
@@ -275,9 +275,9 @@
     h += '<header><p class="eyebrow">Specification layers</p><h1>' + AX.orderedLayers.length + ' layers, one profile each</h1>';
     h += '<p class="lede">Each layer answers one question. A profile selects and constrains the standards for that layer. A configuration picks one profile per layer, and the Explore view shows what changes when you switch one.</p></header>';
     h += '<p class="small muted prose">The numbers give the order of the paper’s properties. Provenance (4) travels with the message and is shared across layers.</p>';
-    h += '<p class="status-legend"><span><span class="suite runs" style="display:inline;padding:0 6px">Runs</span> a real trace uses it</span><span><span class="suite fixture" style="display:inline;padding:0 6px">Fixture only</span> only a development fixture uses it</span><span><span class="suite planned" style="display:inline;padding:0 6px">Planned</span> no trace yet</span></p>';
+    h += '<p class="status-legend"><span><span class="suite runs" style="display:inline;padding:0 6px">Runs</span> a real trace uses it</span>' + (AX.traces.some(function (t) { return t.isFixture; }) ? '<span><span class="suite fixture" style="display:inline;padding:0 6px">Fixture only</span> only a development fixture uses it</span>' : '') + '<span><span class="suite planned" style="display:inline;padding:0 6px">Planned</span> no trace yet</span></p>';
     if (M.maturityNote) h += '<p class="small muted prose">' + esc(M.maturityNote) + '</p>';
-    h += '<div class="table-wrap"><table class="data"><thead><tr><th>Layer</th><th>Question</th><th>Profiles</th></tr></thead><tbody>';
+    h += '<div class="table-wrap"><table class="data layers-table"><thead><tr><th>Layer</th><th>Question</th><th>Profiles</th></tr></thead><tbody>';
     var rows = [];
     AX.orderedLayers.forEach(function (l) {
       rows.push(l);
@@ -290,7 +290,7 @@
       var parent = l.partOf && AX.layerById[l.partOf];
       if (parent) doc = AX.specDocFor(parent.id);
       h += '<td><span class="layer-name">' + (parent ? '' : '<span class="layer-n">' + esc(AX.layerLabel(l)) + '</span>') + esc(l.name) + '</span>' + (parent ? '<div class="small muted">Part of ' + esc(parent.name.toLowerCase()) + ', chosen at the point of payment</div>' : '') + (doc ? '<div class="small"><a href="' + AX.buildHash('specs', { doc: doc }) + '">Read the spec</a></div>' : '') + '</td>';
-      h += '<td style="min-width:200px;max-width:300px">' + esc(l.question) + (l.note ? '<div class="small muted" style="margin-top:6px">' + esc(l.note) + '</div>' : '') + '</td><td><div class="suites">';
+      h += '<td class="layer-q">' + esc(l.question) + (l.note ? '<div class="small muted" style="margin-top:6px">' + esc(l.note) + '</div>' : '') + '</td><td><div class="suites">';
       l.suites.forEach(function (s) {
         var st = suiteStatus(l.id, s.id);
         var isSel = sel === l.id + '/' + s.id || sel === s.id;

@@ -139,7 +139,7 @@
   }
 
   function struggles() {
-    var h = '<p class="lede" style="margin-bottom:18px">Messages in agreed terms are easy to check and cannot say everything. These are the ' + D.strains.length + ' ways the catalogue found them falling short, what the design does about each, and what it leaves unsolved. The rules are in <a href="' + AX.buildHash('specs', { doc: '04-unstructured-content' }) + '">Content that does not fit</a>.</p>';
+    var h = '<p class="lede" style="margin-bottom:18px">Messages in agreed terms are easy to check and cannot say everything. These are the ' + D.strains.length + ' ways the catalogue found them falling short, what the design does about each, and what it leaves unsolved. The rules are in <a href="' + AX.buildHash('specs', { doc: '04-unstructured-content' }) + '">Content that does not fit</a>.</p><h2 class="sr-only">The classes</h2>';
     D.strains.forEach(function (s) {
       h += '<section class="card strain" id="strain-' + esc(s.id) + '"><h3>' + esc(s.name) + '</h3>';
       h += '<p>' + esc(s.problem) + '</p>';

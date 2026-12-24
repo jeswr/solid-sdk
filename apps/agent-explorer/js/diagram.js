@@ -56,7 +56,7 @@
       var rowLit = o.lit && o.lit.part === kind && c.traceIds.includes(o.lit.check);
       var vc = v ? (AX.verdicts[v] || {}).cls : '';
       var rcls = 'row' + (rowLit ? ' lit' : '') + (v ? ' has-v v-' + vc : '') + (o.selected === c.id ? ' selected' : '');
-      s += '<g class="' + rcls + '"' + attrSel(o, c.id, c.name) + (rowLit && o.anchors ? ' data-anchor="' + o.anchors + '.check"' : '') + '>';
+      s += '<g class="' + rcls + '"' + attrSel(o, c.id, c.n + ' ' + c.name + ' ' + (c.short || '')) + (rowLit && o.anchors ? ' data-anchor="' + o.anchors + '.check"' : '') + '>';
       s += '<title>' + esc([c.n + '. ' + c.name + ': ' + c.question].concat(result.details).join('\n')) + '</title>';
       s += rect(x + 4, ry + 1, GATE_W - 8, rowH - 2, 'row-bg', 6);
       s += '<circle cx="' + (x + 18) + '" cy="' + (ry + rowH / 2) + '" r="9" class="num-bg"/>' + text(x + 18, ry + rowH / 2 + 4, String(c.n), 'num', 'middle');

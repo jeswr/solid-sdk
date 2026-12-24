@@ -637,6 +637,7 @@ figcaption { font-size: 12.5px; color: var(--ink-3); margin-top: 8px; max-width:
 .sel-panel { margin-top: 18px; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); display: grid; gap: 6px; max-width: 860px; }
 .sel-panel p { margin: 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+:is(.card, .layer-paras article, .sel-panel) p + .chips { margin-top: 8px; }
 .risk-chip { display: inline-flex; gap: 6px; align-items: center; padding: 2px 9px; border-radius: 6px; font-size: 12px; background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line); }
 .risk-chip b { font-family: var(--mono); font-weight: 600; font-size: 11.5px; color: var(--ink); }
 a.risk-chip:hover { text-decoration: none; border-color: var(--accent); color: var(--accent); }
@@ -687,7 +688,7 @@ a.risk-chip:hover { text-decoration: none; border-color: var(--accent); color: v
 .stack .layer .ln { font-size: 13.5px; }
 .stack .layer.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .layer-paras article { padding: 14px 0; border-top: 1px solid var(--line); scroll-margin-top: 12px; }
-.layer-paras article:first-child { border-top: 0; padding-top: 0; }
+.layer-paras article:first-of-type { border-top: 0; padding-top: 0; }
 .layer-paras h3 { display: flex; gap: 10px; align-items: baseline; }
 .layer-paras .readby { font-size: 12px; color: var(--ink-3); font-weight: 500; }
 .layer-paras p { margin: 4px 0 0; color: var(--ink-2); max-width: 68ch; }
@@ -700,6 +701,7 @@ table.data th, table.data td { text-align: left; vertical-align: top; padding: 1
 table.data thead th { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-3); background: var(--surface-2); white-space: nowrap; }
 table.data tr:last-child td { border-bottom: 0; }
 table.data tr.sel td { background: var(--accent-soft); }
+.layers-table .layer-q { min-width: 200px; max-width: 300px; }
 .layer-name { font-weight: 700; white-space: nowrap; }
 .layer-n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--surface-2); font-size: 11px; font-weight: 700; margin-right: 6px; color: var(--ink-2); }
 .suites { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -815,6 +817,16 @@ a.suite:hover { text-decoration: none; border-color: var(--accent); box-shadow: 
   .spec-nav-toggle { display: inline-flex; }
   .spec-nav-toggle[aria-expanded="false"] + div { display: none; }
   .spec-nav-toggle[aria-expanded="true"] { margin-bottom: 12px; }
+}
+@media (max-width: 760px) {
+  /* Three columns do not fit a phone: put each layer's question and profiles under its name. */
+  .layers-table, .layers-table :is(tbody, tr, td) { display: block; }
+  .layers-table thead { display: none; }
+  .layers-table .layer-q { max-width: none; }
+  .layers-table tr { border-bottom: 1px solid var(--line); padding: 6px 0; }
+  .layers-table tr:last-child { border-bottom: 0; }
+  table.layers-table td { border-bottom: 0; padding: 4px 14px; }
+  .layers-table .suite { max-width: none; width: 100%; }
 }
 @media (max-width: 560px) {
   .page h1 { font-size: 23px; }
