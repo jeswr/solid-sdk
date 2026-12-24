@@ -89,6 +89,40 @@ export interface StepsEntity {
   ): Promise<StepsData | undefined>;
 }
 
+export interface ScheduleData {
+  "modified"?: Date;
+  "repeat"?: "P1D" | "P1W";
+  "timeZone"?: string;
+  "time"?: string;
+}
+
+export interface ScheduleWrapper extends EntityWrapper {
+  "modified"?: Date;
+  "repeat"?: "P1D" | "P1W";
+  "timeZone"?: string;
+  "time"?: string;
+}
+
+export interface ScheduleEntity {
+  readonly name: "Schedule";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => ScheduleWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: ScheduleData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): ScheduleData | undefined;
+  serialize(resourceUrl: string, data: ScheduleData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<ScheduleData | undefined>;
+}
+
 export interface ObservationData {
   "source"?: string;
   "unit"?: "http://qudt.org/vocab/unit/BEAT-PER-MIN" | "http://qudt.org/vocab/unit/M" | "http://qudt.org/vocab/unit/NUM" | "http://qudt.org/vocab/unit/SEC";
@@ -242,6 +276,7 @@ export interface GeneratedModel {
   readonly HeartRate: HeartRateEntity;
   readonly Sleep: SleepEntity;
   readonly Steps: StepsEntity;
+  readonly Schedule: ScheduleEntity;
   readonly Observation: ObservationEntity;
   readonly Dose: DoseEntity;
   };

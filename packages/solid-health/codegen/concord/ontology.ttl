@@ -13,17 +13,17 @@
 #################################################################
 
 <https://jeswr.org/ns/profiles/health> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/profiles/health/1.1.0> ;
-    owl:versionInfo "1.1.0" ;
-    owl:priorVersion <https://jeswr.org/ns/profiles/health/1.0.0> ;
-    owl:backwardCompatibleWith <https://jeswr.org/ns/profiles/health/1.0.0> ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/health/1.2.0> ;
+    owl:versionInfo "1.2.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/health/1.1.0> ;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/profiles/health/1.1.0> ;
     dcterms:title "Health readings"@en ;
-    dcterms:description "Health readings a person brings into their Solid pod from a device or an app, such as heart rate, steps and sleep: what was measured, the value and its unit, when, and who it is about. It also describes one dose of a medicine, taken or skipped. The terms come from the Solid Health vocabulary and its core, OWL-Time, the QUDT units vocabulary, schema.org, Dublin Core and RDF Schema. This says which of them a file that follows this profile has, and in what form. The package that uses it also asks for time zones and checks that the person a reading is about is described in the same file."@en ;
+    dcterms:description "Health readings a person brings into their Solid pod from a device or an app, such as heart rate, steps and sleep: what was measured, the value and its unit, when, and who it is about. It also describes one dose of a medicine, taken or skipped, and the times of day a medicine is due. The terms come from the Solid Health vocabulary and its core, OWL-Time, the QUDT units vocabulary, schema.org, Dublin Core and RDF Schema. This says which of them a file that follows this profile has, and in what form. The package that uses it also asks for time zones and checks that the person a reading is about is described in the same file."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Health readings. Version 1.1.0. https://jeswr.org/ns/profiles/health" ;
-    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Health readings. Version 1.2.0. https://jeswr.org/ns/profiles/health" ;
+    dcterms:issued "2026-12-24"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
-    dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:modified "2026-12-24"^^xsd:date ;
     dcterms:type <http://www.w3.org/ns/dx/prof/Profile> ;
     vann:preferredNamespacePrefix "health" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/health#"^^xsd:anyURI .
@@ -225,6 +225,37 @@ health:Observation-rules a owl:Class ;
     rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
     sh:targetClass <https://jeswr.org/ns/sectors/health#Observation> .
 
+health:Schedule-rules a owl:Class ;
+    rdfs:label "Schedule in this profile"@en ;
+    rdfs:comment "Any Schedule as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf schema:Schedule ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:scheduleTimezone ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:repeatFrequency ;
+            owl:allValuesFrom health:Repeat ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:startTime ;
+            owl:allValuesFrom health:TimeOfDay ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:repeatFrequency ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:scheduleTimezone ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:startTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    sh:targetClass schema:Schedule .
+
 health:SleepObservation-rules a owl:Class ;
     rdfs:label "SleepObservation in this profile"@en ;
     rdfs:comment "Any SleepObservation as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
@@ -285,9 +316,16 @@ health:StepCountObservation-rules a owl:Class ;
 schema:ConsumeAction a owl:Class ;
     rdfs:label "Dose"@en .
 
+schema:Schedule a owl:Class ;
+    rdfs:label "Schedule"@en .
+
 #################################################################
 ### Object properties
 #################################################################
+
+dcterms:hasPart a owl:ObjectProperty ;
+    rdfs:label "has part"@en ;
+    rdfs:comment "A part of the record. A medicine due at several times a day has one schema:Schedule for each."@en .
 
 dcterms:references a owl:ObjectProperty ;
     rdfs:label "references"@en .
@@ -326,6 +364,9 @@ schema:actionStatus a owl:ObjectProperty ;
 dcterms:created a owl:DatatypeProperty ;
     rdfs:label "created"@en .
 
+dcterms:modified a owl:DatatypeProperty ;
+    rdfs:label "modified"@en .
+
 dcterms:source a owl:DatatypeProperty ;
     rdfs:label "source"@en .
 
@@ -349,6 +390,12 @@ schema:description a owl:DatatypeProperty ;
 schema:name a owl:DatatypeProperty ;
     rdfs:label "name"@en .
 
+schema:repeatFrequency a owl:DatatypeProperty ;
+    rdfs:label "repeat frequency"@en .
+
+schema:scheduleTimezone a owl:DatatypeProperty ;
+    rdfs:label "schedule time zone"@en .
+
 schema:scheduledTime a owl:DatatypeProperty ;
     rdfs:label "scheduled time"@en .
 
@@ -369,8 +416,6 @@ dcterms:issued a owl:AnnotationProperty .
 
 dcterms:license a owl:AnnotationProperty .
 
-dcterms:modified a owl:AnnotationProperty .
-
 dcterms:provenance a owl:AnnotationProperty .
 
 dcterms:title a owl:AnnotationProperty .
@@ -390,6 +435,25 @@ sh:targetClass a owl:AnnotationProperty .
 #################################################################
 ### Datatypes
 #################################################################
+
+health:Repeat a rdfs:Datatype ;
+    rdfs:label "how often it repeats"@en ;
+    skos:definition "Every day (P1D) or every week (P1W)."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "P1D" "P1W" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "health-readings-after-110#1" .
+
+health:TimeOfDay a rdfs:Datatype ;
+    rdfs:label "time of day"@en ;
+    skos:definition "A time on a 24-hour clock, in hours and minutes, such as 08:30."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:string ;
+            owl:withRestrictions ( [ xsd:pattern "([01][0-9]|2[0-3]):[0-5][0-9]" ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "health-readings-after-110#1" .
 
 health:UnitCodeRange a rdfs:Datatype ;
     rdfs:label "non-blank code"@en ;

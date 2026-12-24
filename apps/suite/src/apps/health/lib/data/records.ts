@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+import { HEALTH, HealthSchedule } from "@jeswr/solid-health";
 import { NS } from "@jeswr/suite-vocab";
 import type { Term } from "@rdfjs/types";
 import {
@@ -47,7 +48,9 @@ type ScheduleKey = "startTime" | "repeatFrequency" | "scheduleTimezone";
 /**
  * One time of day a medication is due, as a schema:Schedule that is part of its record and can be
  * read alone: a medication with several times has one for each. On the first, dcterms:modified is
- * when the days doses fall on, or how many there are, last changed.
+ * when the days doses fall on, or how many there are, last changed. It is written with the model of
+ * @jeswr/solid-health, made in Concord. That reads a repeated or loosely written value as missing,
+ * which would leave a dose out here, so what another app stored is read as far as it makes sense.
  */
 class ScheduleFields extends TermWrapper {
   get types(): Set<string> {
@@ -67,8 +70,10 @@ class ScheduleFields extends TermWrapper {
     );
     return stored?.termType === "Literal" ? stored.value : undefined;
   }
-  setText(key: ScheduleKey, value: string | undefined): void {
-    OptionalAs.object(this, `${NS.SCHEMA}${key}`, value, LiteralFrom.string);
+  /** Forgets the time, and not when the schedule changed. */
+  clear(): void {
+    for (const key of ["startTime", "repeatFrequency", "scheduleTimezone"] satisfies ScheduleKey[])
+      OptionalAs.object(this, `${NS.SCHEMA}${key}`, undefined, LiteralFrom.string);
   }
   get modified(): Date | undefined {
     return OptionalFrom.subjectPredicate(this, `${NS.DCT}modified`, LiteralAs.date);
@@ -219,7 +224,7 @@ function describe(iri: string, document: HealthDocument) {
   const schedules = [...fields.parts]
     .filter((part) => part.termType !== "Literal")
     .map((part) => ({ part, fields: new ScheduleFields(part, document, DataFactory) }))
-    .filter((schedule) => schedule.fields.types.has(`${NS.SCHEMA}Schedule`));
+    .filter((schedule) => schedule.fields.types.has(HEALTH.Schedule));
   // Health's own, once it stored any with a time, say it all. Another app's may serve another end.
   const own = schedules.filter(({ part }) => part.value.startsWith(scheduleIri(iri)));
   const read = own.some((schedule) => schedule.fields.text("startTime")) ? own : schedules;
@@ -353,14 +358,15 @@ export async function saveRecord(
     for (const part of [...replaced, ...own.map((name) => DataFactory.namedNode(name))]) {
       const time = due[own.indexOf(part.value)];
       const schedule = new ScheduleFields(part, document, DataFactory);
-      schedule.setText("startTime", time);
-      schedule.setText("repeatFrequency", time && REPEATS[input.frequency]);
-      schedule.setText("scheduleTimezone", time && input.timeZone);
+      schedule.clear();
       if (time) {
-        schedule.types.add(`${NS.SCHEMA}Schedule`);
+        const model = new HealthSchedule(part, document, DataFactory).mark();
+        model.time = time;
+        model.repeat = REPEATS[input.frequency] as NonNullable<HealthSchedule["repeat"]>;
+        model.timeZone = input.timeZone;
         fields.parts.add(part);
       } else if (part.value !== scheduleIri(iri)) {
-        schedule.types.delete(`${NS.SCHEMA}Schedule`);
+        schedule.types.delete(HEALTH.Schedule);
         fields.parts.delete(part);
       }
     }
@@ -368,11 +374,11 @@ export async function saveRecord(
     const firstPart = DataFactory.namedNode(scheduleIri(iri));
     const first = new ScheduleFields(firstPart, document, DataFactory);
     if (changed) {
-      first.types.add(`${NS.SCHEMA}Schedule`);
+      first.types.add(HEALTH.Schedule);
       first.modified = changed;
       fields.parts.add(firstPart);
     } else if (!due.length && !first.modified) {
-      first.types.delete(`${NS.SCHEMA}Schedule`);
+      first.types.delete(HEALTH.Schedule);
       fields.parts.delete(firstPart);
     }
   }

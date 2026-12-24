@@ -12,7 +12,7 @@
 
 <https://jeswr.org/ns/profiles/health/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Health readings"@en ;
-    dcterms:source <https://jeswr.org/ns/profiles/health/1.1.0> .
+    dcterms:source <https://jeswr.org/ns/profiles/health/1.2.0> .
 
 #################################################################
 ### Shapes
@@ -160,6 +160,29 @@ healthsh:ObservationShape a sh:NodeShape ;
                 ) ;
             sh:path <https://jeswr.org/ns/sectors/health#value> ] ;
     sh:targetClass <https://jeswr.org/ns/sectors/health#Observation> .
+
+healthsh:ScheduleShape a sh:NodeShape ;
+    sh:codeIdentifier "Schedule" ;
+    sh:name "Schedule"@en ;
+    sh:property [ sh:codeIdentifier "modified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:modified ] ,
+        [ sh:codeIdentifier "repeatFrequency" ;
+            sh:datatype xsd:string ;
+            sh:in ( "P1D" "P1W" ) ;
+            sh:maxCount 1 ;
+            sh:path schema:repeatFrequency ] ,
+        [ sh:codeIdentifier "scheduleTimezone" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:scheduleTimezone ] ,
+        [ sh:codeIdentifier "startTime" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:startTime ;
+            sh:pattern "^(([01][0-9]|2[0-3]):[0-5][0-9])$" ] ;
+    sh:targetClass schema:Schedule .
 
 healthsh:SleepObservationShape a sh:NodeShape ;
     sh:codeIdentifier "SleepObservation" ;
