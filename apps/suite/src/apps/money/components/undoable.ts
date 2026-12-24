@@ -33,7 +33,8 @@ export function useUndoable() {
     undo,
     before,
   }: {
-    message: string;
+    /** What was done, from what `write` returned. */
+    message: string | ((done: T | undefined) => string);
     /** How many it changes. */
     count?: number;
     /** Returns what Undo needs, or nothing when there was nothing to change. */
@@ -48,7 +49,7 @@ export function useUndoable() {
       ...snapshot,
       transactions: rows(snapshot.transactions),
     });
-    const result: { done?: T | undefined; stopped?: PartlyDeletedError } = {};
+    const result: { done?: T | undefined; stopped?: PartlyDeletedError<unknown> } = {};
     const saved = await untilSaved(
       mutate(async () => {
         try {
@@ -80,19 +81,19 @@ export function useUndoable() {
       // Undoing twice is safe, and this may be the only way left to get the record back.
       if (!back && !final)
         toast.message("Undo didn't finish", {
-          duration: 60_000,
+          duration: Number.POSITIVE_INFINITY,
           action: { label: "Try again", onClick: () => void bringBack() },
         });
     };
     if (stopped) {
       // What went wrong is already said; this is the way back.
       toast.message(stopped.offer, {
-        duration: 60_000,
+        duration: Number.POSITIVE_INFINITY,
         action: { label: stopped.action, onClick: () => void bringBack() },
       });
       return;
     }
-    toast.success(message, {
+    toast.success(typeof message === "string" ? message : message(done), {
       duration: count > MANY ? 20_000 : 8000,
       // Nothing to bring back when it was already gone.
       ...(done === undefined ? {} : { action: { label: "Undo", onClick: () => void bringBack() } }),
