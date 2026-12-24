@@ -22,6 +22,7 @@ import { validate } from "../lib/data/store";
 import type { ChosenFiles } from "../lib/files";
 import {
   asked,
+  cellsOf,
   type FieldDescriptor,
   type FormModel,
   type FormValues,
@@ -214,15 +215,14 @@ export function AnswerForm({
   const focusOn = (field: FieldDescriptor) => {
     const own = document.getElementById(`${idOf(field)}-own`) as HTMLInputElement | null;
     if (own && !own.value.trim()) return own.focus();
-    const control = document.getElementById(idOf(field));
+    // In a grid, the first row that still needs an answer.
+    const row = cellsOf(field).findIndex(({ key }) => !inputs[key]?.length);
+    const control = document.getElementById(
+      field.rows ? `${idOf(field)}-${Math.max(0, row)}-0` : idOf(field),
+    );
     (control?.matches("input,textarea,button")
       ? control
-      : control?.querySelector<HTMLElement>(
-          // In a grid, the first row that still needs an answer.
-          control.querySelector("[aria-invalid=true] button")
-            ? "[aria-invalid=true] button"
-            : "button",
-        )
+      : control?.querySelector<HTMLElement>("button")
     )?.focus();
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: only after the page has changed

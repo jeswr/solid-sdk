@@ -1,17 +1,19 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { FillView } from "../src/apps/forms/components/fill-view";
 import { FillError, openForm, sendAnswer } from "../src/apps/forms/lib/data/fill";
 import { openForms } from "../src/apps/forms/lib/data/open-store";
+import { literal } from "../src/apps/forms/lib/questions";
 import { buildForm } from "../src/apps/forms/lib/templates";
 
 const SHAPE = "https://alice.example/forms/tea.ttl#form";
@@ -238,4 +240,137 @@ it("lets someone who opened the form in time finish after its last day has ended
   } finally {
     vi.useRealTimers();
   }
+});
+
+describe("grids, files and marks", () => {
+  const Folder = "https://alice.example/forms/tea-answers/";
+  const picker = (page: HTMLElement) => page.querySelector("input[type=file]") as HTMLInputElement;
+  const choose = (page: HTMLElement, ...files: File[]) =>
+    fireEvent.change(picker(page), { target: { files } });
+  const fetched = vi.fn();
+  beforeEach(() => {
+    fetched.mockReset().mockImplementation(async () => new Response(null, { status: 201 }));
+    // The demo's own form: files go through the session, with no visitor's address checks.
+    state.session = { webId: BOB, storageUrl: "https://alice.example/", fetch: fetched };
+    vi.mocked(openForms).mockResolvedValue({
+      access: { read: async () => ({ status: "open" }) },
+    } as never);
+  });
+
+  it("asks for each row of a grid, by keyboard focus and in words", async () => {
+    const rows = [
+      { id: "a", label: "Food" },
+      { id: "b", label: "Music" },
+    ];
+    const options = ["Bad", "Good"].map(literal);
+    const model = buildForm(SHAPE, { label: "Tea" }, [
+      ["grid", "How was it?", { rows, options, minCount: 1 }],
+      ["ticks", "Again?", { rows: rows.slice(1), options }],
+      ["grid", "Optional", { rows: rows.slice(0, 1), options }],
+    ]);
+    opening.mockResolvedValue({ model, route: "own" });
+    render(<FillView />);
+    const first = await screen.findByRole("group", { name: /^How was it/ });
+    fireEvent.click(within(first).getAllByRole("radio", { name: "Good" })[0] as HTMLElement);
+    fireEvent.click(send());
+    await screen.findByText("Please answer every row.");
+    const music = within(first).getByRole("radiogroup", { name: /^Music/ });
+    expect(music.contains(document.activeElement)).toBe(true);
+    expect(within(first).getAllByText("Not answered yet")).toHaveLength(1);
+    fireEvent.click(within(music).getByRole("radio", { name: "Bad" }));
+    for (const box of within(screen.getByRole("group", { name: "Again?" })).getAllByRole(
+      "checkbox",
+    ))
+      fireEvent.click(box);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Bad" }));
+    // An optional answer can be taken back.
+    const optional = screen.getByRole("group", { name: "Optional" });
+    fireEvent.click(within(optional).getByRole("radio", { name: "Bad" }));
+    fireEvent.click(within(optional).getByRole("button", { name: "Clear answer" }));
+    fireEvent.click(send());
+    await sent();
+    expect(Object.values(sending.mock.calls[0]?.[1] ?? {})).toEqual(["Good", "Bad", ["Good"]]);
+  });
+
+  it("sends files first, once each, and says that they aren't kept on the device", async () => {
+    const model = buildForm(SHAPE, { label: "Tea" }, [
+      ["text", "Name"],
+      ["file", "Photos", { files: "pictures", maxCount: 5 }],
+    ]);
+    opening.mockResolvedValue({ model, route: "own" });
+    const { container } = render(<FillView />);
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "Robin" } });
+    const photo = (name: string) => new File(["x"], name, { type: "image/png" });
+    choose(container, photo("a.png"), new File(["x"], "b.txt", { type: "text/plain" }));
+    await screen.findByText("“b.txt” isn't a picture.");
+    choose(container, photo("b.png"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove a.png" }));
+    choose(container, photo("c.png"));
+    expect(screen.queryByText(/isn't a picture/)).toBeNull();
+    // The second one doesn't arrive at first.
+    fetched
+      .mockResolvedValueOnce(new Response(null, { status: 201 }))
+      .mockRejectedValueOnce(new TypeError("offline"));
+    fireEvent.click(send());
+    await screen.findByText(/A file didn't arrive/);
+    expect(sending).not.toHaveBeenCalled();
+    fireEvent.click(send());
+    await sent();
+    expect(fetched).toHaveBeenCalledTimes(3);
+    const { files } = sending.mock.calls[0]?.[2] ?? {};
+    expect([...(files?.values() ?? [])]).toEqual(["b.png", "c.png"]);
+    for (const url of files?.keys() ?? []) expect(url.startsWith(Folder)).toBe(true);
+
+    // A new visit has the words, and asks for the files again.
+    fireEvent.click(screen.getByRole("button", { name: "Send another answer" }));
+    choose(container, photo("d.png"));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Sam" } });
+    cleanup();
+    render(<FillView />);
+    await screen.findByText(/Files aren't kept, so choose them again/);
+    expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("Sam");
+    expect(screen.queryByText("d.png")).toBeNull();
+  });
+
+  it("takes files that are dropped, up to the most the author asked for", async () => {
+    const model = buildForm(SHAPE, { label: "Tea" }, [["file", "Photo", { minCount: 1 }]]);
+    opening.mockResolvedValue({ model, route: "own" });
+    const { container } = render(<FillView />);
+    fireEvent.click(await screen.findByRole("button", { name: "Send answers" }));
+    await screen.findByText("Please choose a file.");
+    expect(document.activeElement?.textContent).toContain("Choose a file");
+    const zone = container.querySelector(".fm-files") as HTMLElement;
+    const over = { types: ["Files"], files: [new File(["x"], "a.txt"), new File(["x"], "b.txt")] };
+    fireEvent.dragOver(zone, { dataTransfer: { types: ["text/plain"] } });
+    expect(zone.dataset.over).toBeUndefined();
+    fireEvent.dragOver(zone, { dataTransfer: over });
+    expect(zone.dataset.over).toBe("true");
+    fireEvent.dragLeave(zone);
+    fireEvent.drop(zone, { dataTransfer: over });
+    await screen.findByText("“b.txt” wasn't added: one file is the most.");
+    expect(screen.getByRole("list", { name: "Files to send" }).textContent).toContain("a.txt");
+  });
+
+  it("shows marks only when the author lets people see them", async () => {
+    state.session = undefined;
+    const asks = buildForm(SHAPE, { label: "Tea" }, [
+      ["text", "Capital?", { right: ["Paris"], marks: 2 }],
+    ]);
+    const model = { ...asks, quiz: { shown: true } };
+    opening.mockResolvedValue({ model, route: "visitor" });
+    await answer("Lyon");
+    screen.getByText("2 marks");
+    fireEvent.click(send());
+    await sent();
+    const marks = screen.getByRole("region", { name: "Your marks" });
+    expect(marks.textContent).toContain("You got 0 of 2 marks");
+    expect(marks.textContent).toContain("Right answer: Paris");
+    cleanup();
+    opening.mockResolvedValue({ model: { ...asks, quiz: { shown: false } }, route: "visitor" });
+    await answer("Paris");
+    fireEvent.click(send());
+    await sent();
+    screen.getByText(/Whoever made it sees your marks/);
+    expect(screen.queryByRole("region", { name: "Your marks" })).toBeNull();
+  });
 });

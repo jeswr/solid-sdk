@@ -412,3 +412,142 @@ test("every size of screen has one button in view for a new form", async ({ page
   await button(page, "New form").click();
   await expect(page.getByLabel("Form title", { exact: true })).toBeVisible();
 });
+
+const pick = async (page: Page, box: string, option: string) => {
+  await page.getByRole("combobox", { name: box, exact: true }).click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+};
+async function openToAll(page: Page) {
+  await saved(page);
+  await button(page, "Share").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Open for answers", exact: true }).click();
+  return dialog.getByLabel("Link to send people", { exact: true }).inputValue();
+}
+
+test("a grid asks for every row, and a file comes with the answer", async ({ page }) => {
+  await start(page, /^Blank form/);
+  await page.getByLabel("Form title", { exact: true }).fill("Harbour walk");
+  await button(page, "Edit question 1: Untitled question").click();
+  await page.getByLabel("Question", { exact: true }).fill("How was it?");
+  await pick(page, "Answer type", "Grid, one choice a row");
+  await page.getByLabel("Row 1", { exact: true }).fill("The route");
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Row 2", { exact: true })).toBeFocused();
+  await page.keyboard.type("The food");
+  await page.getByLabel("Choice 1", { exact: true }).fill("Poor");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Good");
+  await page.getByRole("switch", { name: "Needs an answer in every row" }).click();
+  await accessible(page);
+  await fits(page);
+  await button(page, "Add question after this one").click();
+  await page.getByLabel("Question", { exact: true }).fill("A photo");
+  await pick(page, "Answer type", "File upload");
+  await pick(page, "What people can send", "Pictures");
+  await pick(page, "How many files at most", "5");
+  await accessible(page);
+  await fits(page);
+  const link = await openToAll(page);
+
+  await page.goto(link);
+  const row = (name: string) => page.getByRole("radiogroup", { name });
+  await row("The route").getByRole("radio", { name: "Good" }).click();
+  await button(page, "Send answers").click();
+  await expect(page.getByText("Please answer every row.")).toBeVisible();
+  // The row that is missing, not the first one.
+  await expect(row("The food").getByRole("radio", { name: "Poor" })).toBeFocused();
+  await accessible(page);
+  await row("The food").getByRole("radio", { name: "Poor" }).click();
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FAAhKDveksOjmAAAAAElFTkSuQmCC",
+    "base64",
+  );
+  await page.locator("input[type=file]").setInputFiles([
+    { name: "harbour.png", mimeType: "image/png", buffer: png },
+    { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("no") },
+  ]);
+  await expect(page.getByText("“notes.txt” isn't a picture.")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Files to send" })).toContainText("harbour.png");
+  await accessible(page);
+  await fits(page);
+  await button(page, "Send answers").click();
+  await expect(page.getByRole("heading", { name: "Your answers were sent" })).toBeFocused();
+
+  await list(page);
+  await page.getByRole("link", { name: "1 answer to Harbour walk", exact: true }).click();
+  await expect(page.getByRole("region", { name: "How was it?" })).toContainText("The food");
+  await accessible(page);
+  await fits(page);
+  await page.getByRole("tab", { name: "One by one", exact: true }).click();
+  await expect(page.getByRole("article")).toContainText("The route: Good");
+  await expect(page.getByRole("img", { name: "harbour.png" })).toBeVisible();
+  await accessible(page);
+  await fits(page);
+  const downloaded = page.waitForEvent("download");
+  await button(page, "Download harbour.png").click();
+  const file = await downloaded;
+  expect(file.suggestedFilename()).toBe("harbour.png");
+  expect(Buffer.concat(await (await file.createReadStream()).toArray())).toEqual(png);
+  await page.getByRole("tab", { name: "Table", exact: true }).click();
+  await expect(page.getByRole("columnheader", { name: "How was it?: The food" })).toBeVisible();
+  await expect(page.getByRole("table")).toContainText("harbour.png");
+  await button(page, "Delete answer 1").click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "No answers yet" })).toBeVisible();
+});
+
+test("a quiz adds up the marks for its author, and for people when they may see them", async ({
+  page,
+}) => {
+  await start(page, /^Quiz/);
+  await page.getByLabel("Form title", { exact: true }).fill("Space quiz");
+  await expect(page.getByText("The questions are worth 4 in all.")).toBeVisible();
+  await button(page, "Edit question 2: Which planet is closest to the sun?").click();
+  await expect(button(page, "Choice 1 is right")).toHaveAttribute("aria-pressed", "true");
+  await page.getByLabel("Marks", { exact: true }).fill("3");
+  await expect(page.getByText("The questions are worth 6 in all.")).toBeVisible();
+  await accessible(page);
+  await fits(page);
+  const link = await openToAll(page);
+
+  const answer = async (planet: string, name: string) => {
+    await page.goto(link);
+    await page.getByRole("textbox", { name: /^Your name/ }).fill(name);
+    await page.getByRole("radio", { name: planet, exact: true }).click();
+    await page.getByRole("radio", { name: "No", exact: true }).click();
+    await page.getByRole("textbox", { name: /^How many minutes/ }).fill("120");
+    await button(page, "Send answers").click();
+    await expect(page.getByRole("heading", { name: "Your answers were sent" })).toBeFocused();
+  };
+  await answer("Venus", "Ash");
+  const marks = page.getByRole("region", { name: "Your marks" });
+  await expect(marks).toContainText("You got 3 of 6 marks");
+  await expect(marks).toContainText("Right answer: Mercury");
+  await accessible(page);
+  await fits(page);
+
+  // From now on only the author sees them.
+  await list(page);
+  await page.getByRole("link", { name: "Space quiz", exact: true }).click();
+  await page
+    .getByRole("switch", { name: "Show people their marks once they have answered" })
+    .click();
+  await saved(page);
+  await answer("Mercury", "Robin");
+  await expect(marks).toBeHidden();
+
+  await list(page);
+  await page.getByRole("link", { name: "2 answers to Space quiz", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Marks", exact: true })).toContainText("4.5");
+  await expect(
+    page.getByRole("region", { name: "Which planet is closest to the sun?" }),
+  ).toContainText("1 right. Right answer: Mercury");
+  await accessible(page);
+  await page.getByRole("tab", { name: "One by one", exact: true }).click();
+  await expect(page.getByRole("article")).toContainText("6 of 6");
+  await accessible(page);
+  await page.getByRole("tab", { name: "Table", exact: true }).click();
+  await expect(page.getByRole("cell", { name: "3 of 6", exact: true })).toBeVisible();
+  await fits(page);
+});

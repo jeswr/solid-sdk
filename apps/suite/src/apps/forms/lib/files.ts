@@ -59,7 +59,8 @@ export const pictureType = (name: string): string | undefined => {
  */
 export type ChosenFiles = Map<string, File>;
 export function chooseFile(chosen: ChosenFiles, file: File): string {
-  const token = `urn:uuid:${crypto.randomUUID()}`;
+  // An address, as the stored answer will be, at a name that is reserved for leading nowhere.
+  const token = `https://file.invalid/${crypto.randomUUID()}`;
   chosen.set(token, file);
   return token;
 }
