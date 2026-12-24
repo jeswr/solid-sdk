@@ -19,11 +19,14 @@ TrainTrip, BusTrip, LodgingBusiness, FoodEstablishment, Event, Car, Airport, Pla
 Organization and Person nodes. The facade joins the generated flat node wrappers.
 
 Trip uses schema:name, startDate/endDate (xsd:date), touristDestination (text), description
-(notes), image (IRI), **subjectOf** (set of reservation IRIs), dct:created/modified and
+(notes), https://jeswr.org/ns/trips#checklist (a packing list, one Markdown task a line), image
+(IRI), **subjectOf** (set of reservation IRIs), dct:created/modified and
 https://jeswr.org/ns/trips#archived. subjectOf describes documents about the journey; it
 avoids schema:itinerary's Place/ItemList range. Reservation fields use reservationNumber,
 reservationStatus (string or IRI), provider (literal or Organization/name), underName → Person/name,
 reservationFor → the class-specific generated node, dateModified, prov:wasDerivedFrom,
+description (notes), totalPrice (decimal) with priceCurrency (a three-letter code: a write refuses
+one without the other, a read drops both),
 and https://jeswr.org/fedcon#emailMarkupTrust (only an explicit "verified" renders as verified).
 Manual bookings write no email trust. The store marks records read from a direct child of its
 own `trips/reservations/` container `origin: "manual"` (never read from RDF); `isTrusted(item)`

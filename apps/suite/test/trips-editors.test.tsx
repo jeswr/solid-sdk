@@ -90,7 +90,9 @@ async function mount(booking?: React.ComponentProps<typeof BookingEditor>["booki
   return close;
 }
 function field(name: string) {
-  const label = [...host.querySelectorAll("label")].find((entry) => entry.textContent === name);
+  const label = [...host.querySelectorAll("label")].find(
+    (entry) => entry.htmlFor && entry.textContent === name,
+  );
   return (host.querySelector(`[aria-label="${name}"]`) ??
     host.querySelector(`[id="${label?.htmlFor}"]`)) as HTMLInputElement;
 }

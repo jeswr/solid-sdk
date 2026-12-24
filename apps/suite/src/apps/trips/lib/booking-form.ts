@@ -314,7 +314,8 @@ export function bookingOf(
   const read = (end: "start" | "end") => {
     const [day, time] =
       end === "start" ? [draft.startDay, draft.startTime] : [draft.endDay, draft.endTime];
-    if (!time) return day;
+    // A year typed with five digits has no time zone to work out; it is refused below.
+    if (!time || day.length > 10) return day;
     const zone = chosenZone(draft, end, trip);
     const before = original?.[end];
     const local = wall(day, time);
