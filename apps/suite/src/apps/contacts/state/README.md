@@ -38,7 +38,12 @@
   that went, so `undoMany(tokens)` brings back exactly those; it rejects only when none went.
   `setLabels(ids, labelId, add)` changes a label's members in one write and resolves with the
   contacts it changed: the same call with those and `!add` undoes it.
-- `useStarred()` supplies the WebID-scoped `stars` set, `toggle(id)` and `merge(kept, others)`.
+- `useStarred()` supplies the `stars` set, `toggle(id)` and `merge(kept, others)`. Stars are the
+  members of the label named "Starred", so every device has them and a merge, an undo and Trash
+  carry them like any label. `data.groups` leaves that label out; `allGroups` has it, for exports.
+  A star that can't be kept there yet (offline before the label exists, or an address book that
+  refuses changes) stays in localStorage for the WebID, and moves over the next time Contacts
+  loads or reconnects. Nothing is removed from this device before the address book has it.
 - `useUsage()` (from `use-usage.tsx`, below `UsageProvider`, which the Contacts app mounts inside
   `ContactsProvider`) supplies `usage`, `record(id)` and `merge(kept, others)`. The card records an email, message, call or
   public profile visit made from it; `usage.ts` keeps at most 200 counts per WebID in localStorage and

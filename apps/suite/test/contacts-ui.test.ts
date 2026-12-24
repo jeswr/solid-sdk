@@ -880,6 +880,25 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await settle(() => expect(findRow(view.host, "Ada Fern").textContent).toContain("Family"));
     await view.unmount();
   });
+  it("moves this device's stars to the address book, and shows them as before", async () => {
+    const file = (await buildDemoSeed(1000)).find(
+      ({ path, body }) => path.startsWith("contacts/people/") && String(body).includes("Ada Fern"),
+    );
+    const ada = `${DEMO_ROOT}${file?.path}#this`;
+    const elsewhere = "https://other.example/people/x.ttl#this";
+    localStorage.setItem(starsKey(DEMO_WEBID), JSON.stringify([ada, elsewhere]));
+    const view = await setup();
+    // One that isn't in this address book stays where it was.
+    await settle(() => expect([...readStars(localStorage, DEMO_WEBID)]).toEqual([elsewhere]));
+    const star = findRow(view.host, "Ada Fern").querySelector('[aria-label="Star Ada Fern"]');
+    expect(star?.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      view.host.querySelector('.con-sidebar [aria-label="Labels"]')?.textContent,
+    ).not.toContain("Starred");
+    await click(star as Element);
+    expect(star?.getAttribute("aria-pressed")).toBe("false");
+    await view.unmount();
+  });
   it("migrates the PM banner candidates sequentially and never fetches external WebIDs", async () => {
     const view = await setup();
     await click(button(view.host.querySelector(".con-migration") as Element, "Move them"));

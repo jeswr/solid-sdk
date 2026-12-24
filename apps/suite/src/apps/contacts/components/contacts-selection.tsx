@@ -40,12 +40,15 @@ const UNDO = 8000;
 export function SelectionBar({
   people,
   groups,
+  allGroups,
   total,
   onSelectAll,
   onClear,
 }: {
   people: readonly Snapshot<ContactData>[];
   groups: readonly Snapshot<ContactGroupData>[];
+  /** With the label that keeps the stars, for the exported file. */
+  allGroups: readonly Snapshot<ContactGroupData>[];
   /** How many contacts the list shows. */
   total: number;
   onSelectAll(): void;
@@ -143,7 +146,7 @@ export function SelectionBar({
           size="sm"
           variant="outline"
           disabled={!people.length}
-          onClick={() => downloadContacts(people, groups)}
+          onClick={() => downloadContacts(people, allGroups)}
         >
           <Download size={16} aria-hidden="true" />
           Export

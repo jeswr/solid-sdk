@@ -77,7 +77,7 @@ function EmailLabel({ people }: { people: readonly Snapshot<ContactData>[] }) {
 }
 
 export function ContactsSidebar() {
-  const { book, data } = useAddressBook();
+  const { book, data, allGroups } = useAddressBook();
   const groups = useGroups();
   const mutations = useContactMutations();
   const { stars } = useStarred();
@@ -215,7 +215,7 @@ export function ContactsSidebar() {
           type="button"
           className="con-nav-link"
           disabled={!data.people.length}
-          onClick={() => downloadContacts(data.people, groups)}
+          onClick={() => downloadContacts(data.people, allGroups)}
         >
           <Download size={18} aria-hidden="true" />
           <span>Export all (.vcf)</span>

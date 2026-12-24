@@ -251,6 +251,21 @@ export function filterContacts(
   );
 }
 
+/** Starred contacts are the members of the label with this name, so every device has them. */
+export const STARRED_LABEL = "Starred";
+export const isStarredName = (name: string) =>
+  name.trim().toLowerCase() === STARRED_LABEL.toLowerCase();
+type Labels = readonly Snapshot<ContactGroupData>[];
+/** The labels to show: Starred has its own view and buttons. */
+export const shownLabels = (groups: Labels) =>
+  groups.filter(({ data }) => !isStarredName(data.name));
+/** Every starred contact: in the label, or still only on this device. */
+export function starredContacts(groups: Labels, local: ReadonlySet<string>): ReadonlySet<string> {
+  const labels = groups.filter(({ data }) => isStarredName(data.name));
+  return new Set([...labels.flatMap(({ data }) => data.members ?? []), ...local]);
+}
+
+/** Stars that could not be kept in the address book yet, such as those given while offline. */
 export interface StarStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -279,4 +294,10 @@ export function toggleStar(
   else next.add(id);
   storage.setItem(starsKey(webId), JSON.stringify([...next]));
   return next;
+}
+/** The address book has these now, so this device need not. Returns what is left. */
+export function forgetStars(storage: StarStorage, webId: string, ids: readonly string[]) {
+  const left = new Set([...readStars(storage, webId)].filter((id) => !ids.includes(id)));
+  storage.setItem(starsKey(webId), JSON.stringify([...left]));
+  return left;
 }

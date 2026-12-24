@@ -14,11 +14,14 @@ import {
   displayPhone,
   encodeContactRef,
   filterContacts,
+  forgetStars,
   homeCountry,
   messageHref,
   postalAddress,
   projectContact,
   readStars,
+  shownLabels,
+  starredContacts,
   starsKey,
   textHref,
   toggleStar,
@@ -276,6 +279,33 @@ describe("Upcoming birthdays", () => {
     expect(
       upcomingBirthdays([born("a", "Leap", "2000-02-29")], new Date(2027, 1, 20))[0]?.date,
     ).toBe("2027-03-01");
+  });
+});
+
+describe("the Starred label", () => {
+  const label = (name: string, members?: string[]) => ({
+    url: `https://pod.example/contacts/groups/${name}.ttl`,
+    etag: null,
+    dataset: new Store(),
+    data: { name, ...(members ? { members } : {}) },
+  });
+  it("gives the stars, with those only this device has, and is not shown as a label", () => {
+    const groups = [label("Family", ["f"]), label("Starred", ["a"]), label(" starred", ["b"])];
+    expect([...starredContacts([...groups, label("Starred")], new Set(["c"]))]).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+    expect(shownLabels(groups)).toEqual([groups[0]]);
+  });
+  it("leaves on this device only what the address book doesn't have", () => {
+    const values = new Map([[starsKey("me"), '["a","b"]']]);
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+    };
+    expect(forgetStars(storage, "me", ["a", "z"])).toEqual(new Set(["b"]));
+    expect(readStars(storage, "me")).toEqual(new Set(["b"]));
   });
 });
 

@@ -449,6 +449,7 @@ export function ContactsList({
         <SelectionBar
           people={chosen}
           groups={state.data.groups}
+          allGroups={state.allGroups}
           total={items.length}
           onSelectAll={() => selection.selectAll(items.map((contact) => contact.id))}
           onClear={leaveSelection}

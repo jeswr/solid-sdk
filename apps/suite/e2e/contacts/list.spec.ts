@@ -307,3 +307,17 @@ test("All contacts clears a reloaded search after visiting duplicates", async ({
   await expect(count).toHaveText("40 contacts");
   await expectNoSearch(page);
 });
+
+test("stars are kept in the address book, not only on this device", async ({ page }) => {
+  await openContacts(page);
+  await row(page, "Ada Fern").getByRole("button", { name: "Star Ada Fern", exact: true }).click();
+  await expect(page.locator(".con-save")).toHaveText("");
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith("solid-suite:contacts:starred:")) localStorage.removeItem(key);
+  });
+  await page.goto("/contacts/starred");
+  await expect(row(page, "Ada Fern")).toBeVisible();
+  // Starred has its own view, so it isn't listed among the labels too.
+  await expect(page.getByRole("button", { name: "Manage Starred", exact: true })).toHaveCount(0);
+});

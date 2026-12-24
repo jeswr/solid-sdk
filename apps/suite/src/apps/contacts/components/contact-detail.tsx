@@ -135,7 +135,7 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => downloadContacts([person], state.data.groups)}>
+                <DropdownMenuItem onSelect={() => downloadContacts([person], state.allGroups)}>
                   <Download aria-hidden="true" />
                   Export (.vcf)
                 </DropdownMenuItem>

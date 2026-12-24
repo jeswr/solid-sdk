@@ -49,7 +49,14 @@ import {
   trashDocument,
   trashedPerson,
 } from "../lib/model/trash";
-import { applyContactPatch, type ContactPatch, decodeContactRef, encodeContactRef } from "./data";
+import {
+  applyContactPatch,
+  type ContactPatch,
+  decodeContactRef,
+  encodeContactRef,
+  isStarredName,
+  STARRED_LABEL,
+} from "./data";
 import {
   type DeleteToken,
   IntentConflictError,
@@ -403,6 +410,8 @@ interface Mutation {
   landed?(data: ContactsData): boolean;
   /** False for a reload, which saves nothing. */
   saves?: false;
+  /** The caller deals with a failure itself, so nothing is said about it. */
+  quiet?: true;
 }
 /** What to read after a successful write: only the documents written, everything, or nothing. */
 type Reload = "written" | "all" | "none";
@@ -1349,6 +1358,7 @@ export class ContactsController {
       if (
         failure &&
         !waits &&
+        !mutation.quiet &&
         !(failure.error instanceof KeptForLater || failure.error instanceof EditConflictError)
       )
         this.onError(writeMessage(failure.error));
@@ -2116,6 +2126,68 @@ export class ContactsController {
       },
     });
     return changed;
+  }
+  /**
+   * Star contacts, by adding them to the label for that, which is made when there is none.
+   * Resolves with those the address book now has as starred: none when it can't be told yet
+   * (offline without the label, or not loaded) or refuses. The caller keeps the rest for later.
+   */
+  async star(ids: readonly string[]): Promise<readonly string[]> {
+    const { data, status } = this.current;
+    const known = ids.filter((id) => data.people.some((p) => `${p.url}#this` === id));
+    if (!known.length || status !== "ready" || !data.book) return [];
+    const label = data.groups.find((group) => isStarredName(group.data.name));
+    if (this.queues()) {
+      if (!label) return [];
+      await this.setLabels(known, `${label.url}#this`, true);
+      return known;
+    }
+    if (!this.online || this.current.offline) return [];
+    const made = {
+      url: new URL(`groups/${crypto.randomUUID()}.ttl`, this.bookUrl).href,
+      etag: null,
+      dataset: new Store(),
+      data: { name: STARRED_LABEL, members: [...known] },
+    };
+    const withStars = (group: Snapshot<ContactGroupData>, members: readonly string[]) => ({
+      ...group,
+      data: { ...group.data, members: [...new Set([...(group.data.members ?? []), ...members])] },
+    });
+    const starred = (data: ContactsData) =>
+      data.groups.find((group) => isStarredName(group.data.name));
+    return this.mutate({
+      quiet: true,
+      apply: (data) => {
+        const current = starred(data);
+        return {
+          ...data,
+          groups: current
+            ? data.groups.map((group) => (group === current ? withStars(group, known) : group))
+            : [...data.groups, made],
+        };
+      },
+      write: async (data) => {
+        const current = starred(data);
+        // One deleted meanwhile is left out rather than failing the others.
+        const present = known.filter((id) => data.people.some((p) => `${p.url}#this` === id));
+        if (current)
+          await this.model.setGroupMembers(current, withStars(current, present).data.members);
+        else
+          await this.model.createGroup(
+            this.book(data),
+            { ...made.data, members: present },
+            made.url,
+          );
+      },
+    }).then(
+      () => known,
+      () => [],
+    );
+  }
+  /** Take the star from a contact, in every label that gives one. */
+  async unstar(id: string): Promise<void> {
+    for (const group of this.current.data.groups)
+      if (isStarredName(group.data.name)) await this.setLabels([id], `${group.url}#this`, false);
   }
   setLabel(id: string, label: string, add: boolean) {
     if (this.queues())
