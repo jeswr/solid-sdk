@@ -123,7 +123,7 @@ test("closing a new note goes back to the note box without opening it again", as
   const box = page.getByRole("textbox", { name: "Take a note", exact: true });
   const text = page.getByRole("textbox", { name: "Note text", exact: true });
   await expect(box).toBeEnabled({ timeout: 20_000 });
-  await box.focus();
+  await press(box);
   await text.fill("Ring the plumber");
   await press(page.getByRole("button", { name: "Close", exact: true }));
   await expect(box).toBeFocused();

@@ -477,3 +477,49 @@ it("does not land on a tick in the next row, which Space would change", async ()
   await settle();
   expect(focused()).toBe("card-b");
 });
+it("goes Back to the item, not to the whole page or a button that stayed", async () => {
+  get("main-content").focus();
+  get("new").focus();
+  get("open-b").focus();
+  const list = get("list").outerHTML;
+  go("/drive/f/b");
+  get("list").outerHTML = `<p id="file">File</p>`;
+  get("title").focus();
+  history.replaceState(null, "", "/drive");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  get("title").blur();
+  get("file").outerHTML = list;
+  fireEvent.keyDown(document.body, { key: "ArrowLeft", altKey: true });
+  pageMoved();
+  await settle();
+  expect(focused()).toBe("open-b");
+});
+it("finds the item again when closing it draws the list anew", async () => {
+  get("open-b").focus();
+  go("/drive?item=b");
+  get("main-content").insertAdjacentHTML(
+    "beforeend",
+    `<section id="detail"><button id="close">Close</button></section>`,
+  );
+  get("close").focus();
+  go("/drive");
+  const list = get("list").outerHTML;
+  get("detail").remove();
+  get("list").outerHTML = list;
+  await settle();
+  expect(focused()).toBe("open-b");
+});
+it("goes to the next row when a dialog with its own address deletes the item", async () => {
+  get("open-b").focus();
+  go("/drive?item=b");
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<div role="dialog" id="dialog"><button id="delete">Delete</button></div>`,
+  );
+  get("delete").focus();
+  go("/drive");
+  get("dialog").remove();
+  get("row-b").remove();
+  await settle();
+  expect(focused()).toBe("open-c");
+});

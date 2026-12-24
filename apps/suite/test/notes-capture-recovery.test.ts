@@ -41,7 +41,7 @@ async function page() {
   return { CaptureBar, id, key: `notes-capture-draft:${id}` };
 }
 async function enter(host: HTMLElement, text: string) {
-  await act(() => host.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.focus());
+  await act(() => host.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.click());
   const textarea = host.querySelector<HTMLTextAreaElement>("textarea");
   expect(textarea).not.toBeNull();
   await act(() => {
@@ -138,7 +138,7 @@ it.each([
     expect(localStorage.getItem(key)).toBeNull();
     // Open the replacement and press Close: completed text must not reappear.
     await act(() =>
-      replacement.host.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.focus(),
+      replacement.host.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.click(),
     );
     await close(replacement.host);
     expect(create).toHaveBeenCalledTimes(1);

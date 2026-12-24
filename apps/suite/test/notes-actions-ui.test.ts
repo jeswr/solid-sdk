@@ -217,7 +217,7 @@ it("retries a failed Notes list instead of presenting it as an empty list", asyn
 
 it("submits a nonempty capture on keyboard navigation unmount, once", async () => {
   const ui = await mount(h(CaptureBar));
-  await act(() => document.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.focus());
+  await act(() => document.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.click());
   await fill("Note text", "Captured by keyboard\nFull text");
   await ui.unmount(); // Client navigation from an anchor activated with Enter.
   expect(mocks.context.create).toHaveBeenCalledExactlyOnceWith(
@@ -233,7 +233,7 @@ it("submits a nonempty capture on keyboard navigation unmount, once", async () =
 
 it("captures unsupported checklist markers literally when keyboard navigation removes the form", async () => {
   const ui = await mount(h(CaptureBar));
-  await act(() => document.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.focus());
+  await act(() => document.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.click());
   await fill("Note text", "[X] Done\nKeep <this> & that");
   await ui.unmount();
   expect(mocks.context.create).toHaveBeenCalledExactlyOnceWith(
@@ -255,7 +255,7 @@ it.each([
   const create = vi.fn().mockReturnValueOnce(writing.promise).mockResolvedValueOnce(note());
   mocks.context.create = create;
   const ui = await mount(h(CaptureBar));
-  await act(() => document.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.focus());
+  await act(() => document.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.click());
   await fill("Note text", raw);
   await ui.unmount();
   await act(() => writing.reject(new Error("Offline")));
@@ -308,7 +308,7 @@ it("keeps a failed capture editable, and does not resubmit an unfinished Close o
   const create = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(note());
   mocks.context.create = create;
   const ui = await mount(h(CaptureBar));
-  await act(() => document.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.focus());
+  await act(() => document.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.click());
   const line = "a".repeat(201);
   await fill("Note text", line);
   await click(button("Close"));
@@ -337,7 +337,7 @@ it("never duplicates a capture when navigation unmounts it during creation", asy
   const writing = deferred<StoredNote>();
   mocks.context.create = vi.fn().mockReturnValue(writing.promise);
   const ui = await mount(h(CaptureBar));
-  await act(() => document.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.focus());
+  await act(() => document.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.click());
   await fill("Note title", "One capture");
   await click(button("Close"));
   await ui.unmount();
@@ -502,7 +502,7 @@ it.each([
   if (list) await click(button("New list"));
   else
     await act(() =>
-      document.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.focus(),
+      document.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.click(),
     );
   await fill("Note title", "Unfinished title");
   const field = list ? "List item 1" : "Note text";

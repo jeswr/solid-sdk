@@ -44,6 +44,8 @@ interface Hole {
 interface Place {
   el: HTMLElement;
   url: string;
+  /** The address the page has moved on to since, while the element stayed. */
+  later?: string;
   overlay: Element | null;
   area: Element | null;
   signature: string;
@@ -51,6 +53,7 @@ interface Place {
 }
 
 const address = () => location.pathname + location.search;
+const isAt = ({ url, later }: Place, at: string) => url === at || later === at;
 const nothingFocused = () => !document.activeElement || document.activeElement === document.body;
 const appOf = (url: string) => url.split(/[/?]/)[1];
 const short = (text: string | null | undefined) =>
@@ -111,12 +114,7 @@ export function keepFocus(): () => void {
   const focus = (el: HTMLElement, scroll = input === "key"): boolean => {
     // A field would raise the keyboard on a phone.
     if (!usable(el) || (input === "touch" && el.matches(TYPED))) return false;
-    giving = true;
-    try {
-      el.focus({ preventScroll: true });
-    } finally {
-      giving = false;
-    }
+    el.focus({ preventScroll: true });
     if (document.activeElement !== el) return false;
     if (scroll) el.scrollIntoView?.({ block: "nearest" });
     return true;
@@ -242,14 +240,14 @@ export function keepFocus(): () => void {
     if (!nothingFocused()) return;
     if (returning) {
       const here = address();
-      // The list may have been there all along, beside the item, and the row may have gone since.
-      const row = places.findLast(
-        ({ url, area, overlay, el }) =>
-          url === here && !overlay && area?.matches("main") && !el.matches("h1"),
-      );
-      if (row && (focus(row.el) || beside(row))) return;
-      const back = twin(left.get(here));
+      const known = left.get(here);
+      // The list may have been there all along, beside the item.
+      const row = places.findLast((place) => isAt(place, here) && place.signature === known);
+      if (row && focus(row.el)) return;
+      const back = twin(known);
       if (back && focus(back)) return;
+      // The row has gone since: the item was deleted.
+      if (row && beside(row)) return;
     }
     const waiting = Date.now() < until;
     // The list that is being returned to may still be loading; its heading is there already.
@@ -275,7 +273,7 @@ export function keepFocus(): () => void {
     const here = address();
     // A row can put itself in the address while it is selected, and leaves the same list behind.
     const samePage =
-      place.url === here ||
+      isAt(place, here) ||
       (!!place.hole?.root.matches(ROW) &&
         place.hole.parent.isConnected &&
         place.url.split("?")[0] === location.pathname);
@@ -285,7 +283,7 @@ export function keepFocus(): () => void {
     if (place.el.isConnected) return;
     if (!place.overlay && focus(twin(place.signature) ?? place.el)) return;
     for (const earlier of [...places].reverse()) {
-      if (earlier.url !== place.url) break;
+      if (!isAt(earlier, place.url)) break;
       if (focus(earlier.el) || beside(earlier)) return;
     }
     if (nothingFocused()) toHeading();
@@ -317,7 +315,7 @@ export function keepFocus(): () => void {
         target.contains(current.el) &&
         !target.matches(":disabled"),
     );
-    if (freed && !letGo && nothingFocused() && current.url === address()) {
+    if (freed && !letGo && nothingFocused() && isAt(current, address())) {
       const { el } = current;
       if (usable(el)) el.focus({ preventScroll: true });
       else if (el.isConnected && el.matches(":disabled") && el.parentElement)
@@ -355,10 +353,10 @@ export function keepFocus(): () => void {
     const signature = signatureOf(target);
     // A page can settle on its full address, as /calendar does on /calendar/week, while what
     // opens this dialog already has focus.
-    if (overlay && last && !last.overlay && last.el.isConnected) last.url = url;
+    if (overlay && last && !last.overlay && last.el.isConnected) last.later = url;
     places = [
       ...places
-        .filter(({ el, url: at }) => el !== target && (at === url || el.isConnected))
+        .filter((place) => place.el !== target && (isAt(place, url) || place.el.isConnected))
         .slice(1 - REMEMBERED),
       { el: target, url, overlay, area, signature },
     ];
@@ -429,12 +427,6 @@ export function keepFocus(): () => void {
     document.removeEventListener("wheel", onWheel, true);
     window.removeEventListener("popstate", onPopState, true);
   };
-}
-
-let giving = false;
-/** For a field that opens something when it is focused: not when focus is only given back to it. */
-export function isGivingFocusBack(): boolean {
-  return giving;
 }
 
 let moved: (() => void) | undefined;
