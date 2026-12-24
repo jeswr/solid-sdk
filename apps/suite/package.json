@@ -144,6 +144,7 @@
     "y-indexeddb": "9.0.12",
     "yjs": "13.6.27",
     "zod": "4.6.6",
+    "zxing-wasm": "3.1.1",
     "@jeswr/solid-media-log": "workspace:*",
     "@jeswr/solid-publish": "workspace:*"
   },

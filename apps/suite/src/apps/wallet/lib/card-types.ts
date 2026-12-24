@@ -27,6 +27,8 @@ export interface CardType {
   formerly?: { kind: ItemKind; tag: string };
   group: CardGroup;
   label: string;
+  /** What an unnamed card is called, when the label is longer than a name should be. */
+  short?: string;
   /** One line for the picker. */
   hint: string;
   numberLabel: string;
@@ -36,8 +38,10 @@ export interface CardType {
   colour?: string;
   /** Hidden on the open card until asked for. */
   secret?: boolean;
-  /** Handed over a counter to be scanned. */
+  /** Handed over a counter to be scanned. Its form offers to add the code printed on it. */
   scannable?: boolean;
+  /** Its number is not what its code holds, so no barcode is made from the number. */
+  ownCode?: boolean;
   /** The date is when it is used, not when it runs out. */
   dated?: boolean;
   /** Fields only worth asking for on this type. */
@@ -136,11 +140,14 @@ export const CARD_TYPES: readonly CardType[] = [
     kind: "ticket",
     group: "travel",
     label: "Ticket or booking",
+    short: "Ticket",
     hint: "Reference and date",
     numberLabel: "Booking reference",
     issuerLabel: "With",
     issuerExample: "Example Air",
     colour: "drive",
+    scannable: true,
+    ownCode: true,
     dated: true,
     holder: true,
     warnDays: 0,
@@ -296,9 +303,10 @@ export const storedTags = (typed: string): string[] =>
 export function defaultName(type: CardType, issuer: string): string {
   const from = issuer.trim();
   if (type === OTHER) return from || "Card";
-  if (!from) return type.label;
+  const label = type.short ?? type.label;
+  if (!from) return label;
   // Say a shared word once: "Merewick library" and "library card" make "Merewick library card".
-  const words = type.label.toLowerCase().split(" ");
+  const words = label.toLowerCase().split(" ");
   const lower = ` ${from.toLowerCase()}`;
   if (lower.endsWith(` ${words.at(-1)}`)) return from;
   const shared = words.findLastIndex((_, index) =>
@@ -307,13 +315,16 @@ export function defaultName(type: CardType, issuer: string): string {
   return [from, ...words.slice(shared + 1)].join(" ");
 }
 
-/** Favourites first, then by type in the order above, then by name. */
+/** Favourites first, then by type in the order above; tickets soonest first, the rest by name. */
 export function orderCards<T extends WalletItemData>(items: readonly T[]): T[] {
   const place = (item: T) => CARD_TYPES.indexOf(cardType(item));
+  const day = (item: T) => (cardType(item).dated && item.expires?.getTime()) || Infinity;
   return [...items].sort(
     (a, b) =>
       Number(!!b.favourite) - Number(!!a.favourite) ||
       place(a) - place(b) ||
+      // Two without a day come to NaN, which moves on to the name.
+      day(a) - day(b) ||
       a.name.localeCompare(b.name),
   );
 }

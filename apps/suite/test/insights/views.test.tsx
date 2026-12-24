@@ -82,8 +82,15 @@ const fixture: Source[] = [
 ];
 let connection = "online";
 let asked = new URLSearchParams();
-let current: InsightsSnapshot & { session: PodSession; timeZone: string; refresh: () => void };
+let current: InsightsSnapshot & {
+  session: PodSession;
+  timeZone: string;
+  refresh: () => void;
+  setOn: (id: string, on: boolean) => void;
+};
 beforeEach(() => {
+  // The list of a select scrolls to its choice, which jsdom has no layout for.
+  Element.prototype.scrollIntoView = vi.fn();
   window.matchMedia = vi
     .fn()
     .mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
@@ -95,6 +102,7 @@ beforeEach(() => {
     session,
     timeZone: "UTC",
     refresh: vi.fn(),
+    setOn: vi.fn(),
   };
   connection = "online";
   asked = new URLSearchParams();
@@ -277,4 +285,350 @@ it("names an app it couldn't read and still shows the rest", () => {
   expect(screen.getByText(/Money couldn't be read, so it isn't included/)).toBeTruthy();
   expect(screen.getByText("Couldn't read this.")).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Health" })).toBeTruthy();
+});
+
+const empty = (id: string, label: string): Source => ({
+  id,
+  label,
+  status: "empty",
+  days: 0,
+  series: [],
+});
+const others = [empty("money", "Money"), empty("journal", "Journal")];
+const show = (view: ReactNode) => render(<InsightsApp>{view}</InsightsApp>);
+const linkTo = (name: string | RegExp) =>
+  screen.getByRole("link", { name }).getAttribute("href") as string;
+
+describe("finding the way", () => {
+  it("offers each app that has nothing yet, with a link that starts it", () => {
+    current.sources = [empty("health", "Health"), ...others];
+    show(<Overview />);
+    const starters = within(screen.getByRole("list", { name: "Apps to start with" }));
+    expect(starters.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
+      "/health/import",
+      "/money/import",
+      "/journal",
+    ]);
+  });
+  it("says to come back tomorrow when the first records are from today", () => {
+    current.sources = [
+      {
+        ...(fixture[0] as Source),
+        series: series.map((s) => ({ ...s, points: [{ at: "2026-11-11", value: 5000 }] })),
+      },
+      ...others,
+    ];
+    show(<Overview />);
+    expect(screen.getByText("Come back tomorrow")).toBeTruthy();
+    expect(screen.getByText(/today's records in Health/)).toBeTruthy();
+  });
+  it("says so when every source is off", () => {
+    current.sources = [{ ...empty("health", "Health"), status: "off" }];
+    show(<Trends />);
+    expect(screen.getByText("Every source is off")).toBeTruthy();
+    expect(linkTo("See sources")).toBe("/insights/sources");
+  });
+  it("asks for a second kind of record where there is only one", () => {
+    current.sources = [{ ...(fixture[0] as Source), series: series.slice(0, 1) }, ...others];
+    const { unmount } = show(<Overview />);
+    expect(screen.getByText(/so far there is only steps/)).toBeTruthy();
+    expect(screen.getAllByRole("list", { name: "Apps to start with" })).toHaveLength(1);
+    unmount();
+    const compare = show(<Explore />);
+    expect(screen.getByText(/so far there is only steps/)).toBeTruthy();
+    expect(screen.queryByText("Nothing to go on yet")).toBeNull();
+    compare.unmount();
+    current.sources = [
+      { ...(fixture[0] as Source), series: series.slice(0, 1) },
+      { ...empty("money", "Money"), status: "off" },
+    ];
+    show(<Explore />);
+    expect(linkTo("Turn on another source")).toBe("/insights/sources");
+  });
+  it("suggests a second app when only one is in use", () => {
+    current.sources = [...fixture, ...others];
+    const { unmount } = show(<Overview />);
+    const more = within(screen.getByRole("region", { name: "Add another app" }));
+    expect(more.getByText(/only Health/)).toBeTruthy();
+    expect(more.getAllByRole("link")).toHaveLength(2);
+    unmount();
+    current.sources = [...fixture, { ...(fixture[0] as Source), id: "music", label: "Music" }];
+    show(<Overview />);
+    expect(screen.queryByRole("region", { name: "Add another app" })).toBeNull();
+  });
+});
+describe("the week", () => {
+  it("names the days it covers and says when it was read", () => {
+    show(<Overview />);
+    const week = within(screen.getByRole("region", { name: "Last seven days" }));
+    expect(week.getByText(/4.*10.*Nov|Nov.*4.*10/)).toBeTruthy();
+    expect(
+      week.getByRole("img", { name: /^Sleep, last 30 days recorded: First \d h/ }),
+    ).toBeTruthy();
+    expect(screen.getByText(/^Read at /)).toBeTruthy();
+  });
+  it("tells a quiet month from one too short to judge", () => {
+    const long = (days: number) =>
+      series.map((s) => ({
+        ...s,
+        points: Array.from({ length: days }, (_, i) => ({
+          at: shiftDay("2026-11-11", i - days),
+          value: 100 + (i % 2),
+        })),
+      }));
+    current.sources = [{ ...(fixture[0] as Source), series: long(20) }];
+    const { unmount } = show(<Overview />);
+    expect(screen.getByText(/It takes about six weeks/)).toBeTruthy();
+    unmount();
+    current.sources = [{ ...(fixture[0] as Source), series: long(60) }];
+    show(<Overview />);
+    expect(screen.getByText(/Nothing in the last 30 days goes beyond/)).toBeTruthy();
+  });
+});
+describe("an average over every day", () => {
+  const spent = (amounts: readonly number[]) => {
+    current.sources = [
+      {
+        id: "money",
+        label: "Money",
+        status: "found",
+        days: 12,
+        series: [
+          {
+            id: "money.spending.GBP",
+            label: "Spending (GBP)",
+            unit: "GBP",
+            aggregation: "sum",
+            points: amounts.map((value, i) => ({
+              at: shiftDay("2026-11-11", i - amounts.length),
+              value,
+            })),
+          },
+        ],
+      },
+    ];
+    const { unmount } = show(<Trends />);
+    const text = screen.getByText(/^On average/).textContent;
+    unmount();
+    return text;
+  };
+  // It said "from 12 days", which would make it £75 a day.
+  it("says how many days it is over, and on how many there was anything", () => {
+    const days = Array.from({ length: 90 }, (_, i) => (i % 8 === 0 ? 75 : 0));
+    expect(spent(days)).toBe("On average £10 a day over 90 days, with spending on 12");
+  });
+  it("needs no second number when there was something every day", () => {
+    expect(spent(Array.from({ length: 30 }, () => 20))).toBe("On average £20 a day over 30 days");
+  });
+  it("still says when that is too few to draw", () => {
+    expect(spent([20, ...Array.from({ length: 19 }, () => 0)])).toBe(
+      "On average £1 a day over 20 days, with spending on 1. Too few to draw yet",
+    );
+    expect(spent([20])).toBe("On average £20 a day over 1 day. Too few to draw yet");
+  });
+});
+describe("a day behind the numbers", () => {
+  it("reads a day off a trend and leads to it in its app", () => {
+    current.sources = [
+      {
+        id: "money",
+        label: "Money",
+        status: "found",
+        days: 35,
+        series: [
+          {
+            ...(series[0] as Series),
+            id: "money.spending.GBP",
+            label: "Spending (GBP)",
+            unit: "GBP",
+          },
+        ],
+      },
+    ];
+    show(<Trends />);
+    const spending = within(screen.getByRole("region", { name: "Spending (GBP)" }));
+    expect(spending.getByText("Choose a day on the chart to read it.")).toBeTruthy();
+    const last = [
+      ...spending
+        .getByRole("figure", { name: "Spending (GBP), 7-day average" })
+        .querySelectorAll<SVGGElement>(".sc-point"),
+    ].at(-1) as SVGGElement;
+    expect(last.getAttribute("aria-label")).toMatch(
+      /^7-day average, .*10.*2026: £\d,\d{3}, £6,400 that day$/,
+    );
+    fireEvent.focus(last);
+    expect(spending.getByText(/Spending \(GBP\): £6,400\./)).toBeTruthy();
+    expect(linkTo(/^See .*10.* in Money$/)).toBe(
+      "/money/transactions?period=custom&from=2026-11-10&to=2026-11-10",
+    );
+  });
+  it("draws sleep in hours and says where its scale starts", () => {
+    show(<Trends />);
+    const sleep = screen.getByRole("region", { name: "Sleep" });
+    const axis = [
+      ...sleep.querySelectorAll('figure[aria-label="Sleep by weekday"] .sc-axis g text'),
+    ].map((text) => text.textContent);
+    expect(axis).toContain("2 h");
+    expect(within(sleep).getByText(/The scale starts at [\d.]+ h, not at zero/)).toBeTruthy();
+    expect(linkTo("Open sleep in Health")).toBe("/health/m/sleep");
+  });
+  it("tells a chosen dot in words, both days of it, until something else is compared", () => {
+    show(<Explore />);
+    const dot = document.querySelector(".sc-point") as SVGGElement;
+    expect(dot.getAttribute("aria-label")).toMatch(/Steps: 4,000 steps, Sleep: \d h \d+ min$/);
+    fireEvent.focus(dot);
+    const told = () => document.querySelector(".ins-day")?.textContent;
+    expect(told()).toMatch(/7.*Steps: 4,000 steps\. Sleep on .*8.*: \d h \d+ min\./);
+    expect(linkTo("Open steps in Health")).toBe("/health/m/steps");
+    expect(screen.queryByText(/r = /)).toBeNull();
+    fireEvent.click(screen.getByRole("combobox", { name: "When" }));
+    fireEvent.click(screen.getByRole("option", { name: "On the same day" }));
+    expect(told()).toContain("Choose a day on the chart");
+  });
+});
+describe("coming back to what was asked", () => {
+  const pick = (label: string, option: string) => {
+    fireEvent.click(screen.getByRole("combobox", { name: label }));
+    fireEvent.click(screen.getByRole("option", { name: option }));
+  };
+  afterEach(() => window.history.replaceState(null, "", "/"));
+  it("keeps the comparison in the address, and swaps the sides when one is chosen twice", () => {
+    asked = new URLSearchParams({ x: "health.steps", y: "health.sleep", lag: "0" });
+    show(<Explore />);
+    pick("Compare", "Sleep");
+    expect(location.search).toBe("?x=health.sleep&y=health.steps&lag=0");
+    expect(screen.getByRole("figure", { name: "Sleep and Steps" })).toBeTruthy();
+    pick("With", "Sleep");
+    expect(location.search).toBe("?x=health.steps&y=health.sleep&lag=0");
+    pick("When", "The next day");
+    expect(location.search).toContain("lag=1");
+  });
+  it("keeps the period in the address and opens with it", () => {
+    asked = new URLSearchParams({ period: "30" });
+    show(<Trends />);
+    expect((screen.getByRole("radio", { name: "30 days" }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("radio", { name: "5 months" }));
+    expect(location.search).toBe("?period=150");
+  });
+});
+describe("coming back to a day chosen on a chart", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    window.history.replaceState(null, "", "/");
+  });
+  const settle = () => vi.advanceTimersByTime(500);
+  const dots = (name: string) => [
+    ...screen.getByRole("figure", { name }).querySelectorAll<SVGGElement>(".sc-point"),
+  ];
+  const told = (name: string) =>
+    screen.getByRole("region", { name }).querySelector(".ins-day")?.textContent;
+  /** Leaves for another app and comes Back to the address as it was left. */
+  const leaveAndReturn = (view: ReactNode) => {
+    cleanup();
+    asked = new URLSearchParams(location.search);
+    show(view);
+  };
+  it("keeps the day of each trend beside the period", () => {
+    show(<Trends />);
+    fireEvent.focus(dots("Steps, 7-day average").at(-1) as SVGGElement);
+    fireEvent.focus(dots("Sleep, 7-day average").at(-2) as SVGGElement);
+    settle();
+    expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual({
+      period: "90",
+      "health.steps": "2026-11-10",
+      "health.sleep": "2026-11-09",
+    });
+    fireEvent.click(screen.getByRole("radio", { name: "30 days" }));
+    const [steps, sleep] = [told("Steps"), told("Sleep")];
+    expect(steps).toMatch(/Steps: [\d,]+ steps/);
+    leaveAndReturn(<Trends />);
+    expect((screen.getByRole("radio", { name: "30 days" }) as HTMLInputElement).checked).toBe(true);
+    expect([told("Steps"), told("Sleep")]).toEqual([steps, sleep]);
+  });
+  it("keeps the day chosen in a comparison, until something else is compared", () => {
+    show(<Explore />);
+    fireEvent.focus(dots("Steps and Sleep")[3] as SVGGElement);
+    settle();
+    expect(location.search).toBe("?x=health.steps&y=health.sleep&lag=1&day=2026-10-10");
+    const before = document.querySelector(".ins-day")?.textContent;
+    expect(before).toContain("Steps: ");
+    leaveAndReturn(<Explore />);
+    expect(document.querySelector(".ins-day")?.textContent).toBe(before);
+    fireEvent.click(screen.getByRole("combobox", { name: "When" }));
+    fireEvent.click(screen.getByRole("option", { name: "On the same day" }));
+    expect(location.search).toBe("?x=health.steps&y=health.sleep&lag=0");
+  });
+  it("ignores a day in the address that the chart doesn't have", () => {
+    asked = new URLSearchParams({ "health.steps": "2020-01-01", day: "soon" });
+    show(<Trends />);
+    expect(told("Steps")).toContain("Choose a day on the chart");
+    cleanup();
+    show(<Explore />);
+    expect(document.querySelector(".ins-day")?.textContent).toContain("Choose a day on the chart");
+  });
+  it("writes the last day read before a link is followed", () => {
+    show(<Trends />);
+    fireEvent.focus(dots("Steps, 7-day average").at(-1) as SVGGElement);
+    expect(location.search).toBe("");
+    fireEvent.click(document.body);
+    expect(location.search).toContain("health.steps=2026-11-10");
+  });
+  // A held arrow key passes dozens of days a second. Safari throws after 100 changes in 30 s.
+  it("writes the address once for a run of days, and never after leaving the page", () => {
+    show(<Trends />);
+    const replace = vi.spyOn(window.history, "replaceState");
+    for (const dot of dots("Steps, 7-day average").slice(0, 20)) fireEvent.focus(dot);
+    settle();
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace.mock.calls[0]?.[0]).toBeNull();
+    replace.mockClear();
+    fireEvent.focus(dots("Steps, 7-day average").at(-1) as SVGGElement);
+    cleanup();
+    settle();
+    expect(replace).not.toHaveBeenCalled();
+    replace.mockRestore();
+  });
+});
+describe("sources and refreshing", () => {
+  it("turns an app off and on", () => {
+    show(<Sources />);
+    fireEvent.click(screen.getByRole("switch", { name: "Read Health" }));
+    expect(current.setOn).toHaveBeenCalledWith("health", false);
+    cleanup();
+    current.sources = [{ ...empty("health", "Health"), status: "off" }];
+    show(<Sources />);
+    expect(screen.getByText(/Insights doesn't read it/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "Read Health" }));
+    expect(current.setOn).toHaveBeenLastCalledWith("health", true);
+  });
+  it("says that an app turned on again is being read, or waits for a connection", () => {
+    current.sources = [{ ...empty("health", "Health"), status: "unread" }];
+    const { unmount } = show(<Sources />);
+    expect(screen.getByText(/Not read yet/)).toBeTruthy();
+    unmount();
+    current.refreshing = true;
+    show(<Sources />);
+    expect(screen.getByText("Reading…")).toBeTruthy();
+    expect(screen.getByText("Reading your apps again…")).toBeTruthy();
+  });
+  it("offers a start for an app with nothing in it", () => {
+    current.sources = others;
+    show(<Sources />);
+    expect(linkTo("Import a statement")).toBe("/money/import");
+  });
+  it("keeps the numbers when a refresh fails, and says so", () => {
+    current = { ...current, stale: true };
+    show(<Overview />);
+    expect(screen.getByRole("alert").textContent).toMatch(/Couldn't refresh.*read at/);
+    expect(screen.getByRole("region", { name: "Last seven days" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(current.refresh).toHaveBeenCalledOnce();
+  });
+  it("doesn't claim anything is loaded when it opens offline", () => {
+    connection = "offline";
+    current.status = "loading";
+    show(<Overview />);
+    expect(screen.getByText(/can read your apps once you're connected/)).toBeTruthy();
+  });
 });

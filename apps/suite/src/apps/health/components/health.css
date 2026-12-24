@@ -472,9 +472,6 @@
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
 }
-.hlt-add-short {
-  display: none;
-}
 .hlt-search-results {
   list-style: none;
   padding: 0;
@@ -493,12 +490,6 @@
   .hlt-page {
     padding: var(--space-4);
     gap: var(--space-5);
-  }
-  .hlt-add-label {
-    display: none;
-  }
-  .hlt-add-short {
-    display: inline;
   }
   .hlt-import-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -1015,8 +1006,8 @@
 }
 .hlt-bars-days > span {
   flex: 1;
+  min-width: 0;
   text-align: center;
-  white-space: nowrap;
 }
 .hlt-bars-days > span[data-today] {
   color: var(--foreground);
@@ -1085,6 +1076,13 @@
   gap: var(--space-2);
   font-weight: 400;
 }
+.hlt-form .hlt-workout-unit {
+  width: auto;
+}
+.hlt-workout-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .hlt-form .hlt-goal-sleep input {
   width: 4.5rem;
 }
@@ -1107,6 +1105,10 @@
   .hlt-quick > button {
     justify-content: flex-start;
     min-height: 48px;
+  }
+  /* The odd one out takes the whole row. */
+  .hlt-quick > button:nth-of-type(odd):last-of-type {
+    grid-column: 1 / -1;
   }
   .hlt-metric-card,
   .hlt-panel {
@@ -1276,6 +1278,7 @@ section > .hlt-records {
   background: var(--surface-2);
 }
 .hlt-workout-route {
+  color: var(--foreground-muted);
   flex: 0 0 112px;
   height: 64px;
   display: grid;
@@ -1573,7 +1576,7 @@ section > .hlt-records {
 .hlt-history > li {
   grid-template-columns: 9rem minmax(0, 1fr) auto;
 }
-.hlt-history > li > button {
+.hlt-history button {
   justify-content: flex-end;
 }
 @media (min-width: 1100px) {
@@ -1618,4 +1621,315 @@ section > .hlt-records {
 }
 .hlt-info-note .hlt-text-button {
   margin-top: var(--space-2);
+}
+
+/* Summary for an appointment (AUTHORED-BY Claude Opus 5.6) */
+.hlt-visit-presets {
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+}
+.hlt-visit-include {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: var(--space-1) var(--space-4);
+}
+.hlt-visit-include legend,
+.hlt-visit-ask label {
+  font-weight: 500;
+  margin-bottom: var(--space-1);
+}
+.hlt-visit-include input {
+  flex: none;
+}
+.hlt-visit-ask {
+  display: grid;
+  gap: var(--space-1);
+}
+.hlt-visit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+}
+.hlt-visit-actions p {
+  flex: 1 1 16rem;
+}
+.hlt-visit {
+  display: grid;
+  gap: var(--space-5);
+  max-width: 50rem;
+  overflow-wrap: break-word;
+}
+.hlt-visit section {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.hlt-visit h3 {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.hlt-visit table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.hlt-visit caption {
+  text-align: left;
+  color: var(--foreground-muted);
+  padding-bottom: var(--space-1);
+}
+.hlt-visit :is(th, td) {
+  text-align: left;
+  vertical-align: top;
+  padding: var(--space-1) var(--space-3) var(--space-1) 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.hlt-visit thead th {
+  font-weight: 600;
+}
+.hlt-visit tbody th {
+  font-weight: 500;
+}
+.hlt-visit section > p {
+  font-size: var(--text-sm);
+}
+.hlt-visit-note {
+  display: block;
+  font-weight: 400;
+  color: var(--foreground-muted);
+  white-space: pre-line;
+}
+.hlt-visit .hlt-visit-questions {
+  font-size: var(--text-md);
+  white-space: pre-wrap;
+}
+@media print {
+  /* Named: a plain @page would set every app's paper, as styles stay loaded between apps. */
+  @page suite-health {
+    margin: 15mm;
+  }
+  body:has(.hlt-visit) {
+    page: suite-health;
+    background: white;
+  }
+  .hlt-export:has(> .hlt-visit) {
+    max-width: none;
+    padding: 0;
+  }
+  .hlt-export:has(> .hlt-visit) > :not(.hlt-visit),
+  body:has(.hlt-visit) :is(.hlt-save-status, [data-sonner-toaster]) {
+    display: none;
+  }
+  .hlt-visit {
+    /* Dark ink on paper, whichever theme the screen has. */
+    --foreground: black;
+    --foreground-muted: color-mix(in srgb, black 73%, white);
+    --border: color-mix(in srgb, black 40%, white);
+    display: block;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    color: black;
+    background: white;
+    font-size: 10.5pt;
+  }
+  .hlt-visit section {
+    display: block;
+    margin-top: 5mm;
+  }
+  .hlt-visit :is(table, caption, section > p) {
+    font-size: 9.5pt;
+  }
+  .hlt-visit table + table,
+  .hlt-visit table + p {
+    margin-top: 3mm;
+  }
+  .hlt-visit h3 {
+    break-after: avoid;
+  }
+  .hlt-visit tr {
+    break-inside: avoid;
+  }
+  .hlt-visit :is(th, td) {
+    padding-block: 0.8mm;
+  }
+}
+/* Spreadsheet import (AUTHORED-BY Claude Opus 5.6) */
+.hlt-csv {
+  grid-column: 1 / -1;
+}
+.hlt-csv [role="alert"] {
+  color: var(--destructive);
+}
+.hlt-csv-columns,
+.hlt-csv-question {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+.hlt-csv legend,
+.hlt-csv-field label,
+.hlt-csv-column label {
+  font-weight: 500;
+}
+.hlt-csv legend {
+  margin-bottom: var(--space-2);
+}
+.hlt-csv-field,
+.hlt-csv-column {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.hlt-csv-column {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 9rem;
+  align-items: center;
+  padding-block: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+.hlt-csv-column label {
+  overflow-wrap: anywhere;
+}
+.hlt-csv select {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-h);
+  font: inherit;
+  color: var(--foreground);
+  background: var(--surface);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
+}
+.hlt-csv select[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+.hlt-csv summary {
+  cursor: pointer;
+  min-height: 32px;
+  padding-block: var(--space-1);
+}
+.hlt-csv-rows ul {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-4);
+  max-height: 16rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.hlt-csv-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+}
+.hlt-csv-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
+@media (max-width: 767px) {
+  .hlt-csv-column {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hlt-csv select {
+    font-size: 16px;
+  }
+}
+
+/* The page's main action: in the heading on a wide screen, a round button on a small one. */
+@media (max-width: 1023px) {
+  .hlt-main-action.hlt-main-action {
+    position: fixed;
+    right: var(--space-4);
+    bottom: var(--space-4);
+    z-index: 30;
+    /* The least, so that the size a button has in the header or on touch never wins. */
+    width: 56px;
+    min-width: 56px;
+    height: 56px;
+    min-height: 56px;
+    padding: 0;
+    border-radius: var(--radius-full);
+    box-shadow: var(--shadow-3);
+  }
+  .hlt-main-action > svg {
+    width: 24px;
+    height: 24px;
+  }
+  .hlt-main-action > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* "Saving to your pod…" sits above the button, never on it. Twice, to win in the phone app. */
+  body:has(.hlt-main-action) .hlt-save-status.hlt-save-status {
+    bottom: calc(var(--space-4) + 56px + var(--space-2));
+  }
+  /* The last row can be scrolled clear of the round button. */
+  .hlt-page {
+    padding-bottom: calc(56px + var(--space-6) + var(--space-4));
+  }
+}
+@media (max-width: 767px) {
+  .hlt-main-action.hlt-main-action {
+    bottom: calc(64px + var(--space-4) + env(safe-area-inset-bottom));
+  }
+  body:has(.hlt-main-action) .hlt-save-status.hlt-save-status {
+    bottom: calc(
+      64px +
+      var(--space-4) +
+      56px +
+      var(--space-2) +
+      var(--phone-bottom, env(safe-area-inset-bottom, 0px))
+    );
+  }
+  /* The day above its month: six dates don't fit side by side. */
+  .hlt-bars-days > span {
+    word-spacing: 100vw;
+  }
+}
+.hlt-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 var(--space-4);
+}
+.hlt-diagnosis {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+.hlt-diagnosis > p {
+  margin: 0;
+}
+.hlt-start-aside {
+  margin-inline-end: auto;
+}
+.hlt-chart-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+}
+.hlt-unit-choice {
+  display: grid;
+  gap: var(--space-1);
+  margin-block: var(--space-2);
+}
+.hlt-unit-choice select {
+  width: 100%;
+  min-width: 0;
 }

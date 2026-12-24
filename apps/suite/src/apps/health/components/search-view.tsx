@@ -1,14 +1,14 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
+import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useCallback } from "react";
 import { encodeRef } from "@/lib/refs";
 import { diaryLabel } from "../lib/data/diary";
 import { CATALOGUE } from "../lib/data/metrics";
 import { loadRecords } from "../lib/data/records";
-import { listWorkouts } from "../lib/data/workouts";
+import { workoutKind, workoutName } from "../lib/data/workout-stats";
 import { diaryDay } from "../lib/diary-time";
 import { shortDay } from "../lib/format";
 import { useDiary } from "../state/diary-context";
@@ -16,16 +16,22 @@ import { useHealth, useHealthResource } from "../state/health-context";
 import { DiaryReadNote } from "./diary-read-note";
 import { SINGULAR } from "./record-sheet";
 
+/** Other words people search for. */
+const ALSO = {
+  medications: "medicine",
+  conditions: "illness diagnosis",
+  immunisations: "vaccine vaccination immunization jab",
+};
 const empty = (result: { items: { name: string; href: string }[] }) => result.items.length === 0;
 export function SearchView({ query }: { query: string }) {
-  const { store, session, invalidate } = useHealth();
+  const { store, invalidate } = useHealth();
   const { state: diary, failures } = useDiary();
   const loader = useCallback(async () => {
     const results = await Promise.allSettled([
       loadRecords(store, "medications"),
       loadRecords(store, "conditions"),
       loadRecords(store, "immunisations"),
-      listWorkouts(store, session.fetch),
+      store.loadWorkouts(),
     ]);
     const [medications, conditions, immunisations, workouts] = results;
     const records = [medications, conditions, immunisations].flatMap((result) =>
@@ -42,18 +48,21 @@ export function SearchView({ query }: { query: string }) {
         })),
         ...records.map((record) => ({
           name: record.name,
-          text: `${record.dose} ${record.note} ${SINGULAR[record.kind]}`,
+          text: `${record.dose} ${record.note} ${SINGULAR[record.kind]} ${ALSO[record.kind]}`,
           key: record.iri,
-          href: `/health/${record.kind}`,
+          href: `/health/${record.kind}?open=${encodeRef(record.iri)}`,
         })),
         ...runs.map((workout) => ({
-          name: workout.name ?? workout.activity ?? "Workout",
+          name: [workoutName(workout), workout.start && shortDay(workout.start, new Date())]
+            .filter(Boolean)
+            .join(" · "),
+          text: `workout exercise ${workoutKind(workout) ?? ""} ${workout.note ?? ""}`,
           key: workout.iri,
           href: `/health/w/${encodeRef(workout.iri)}`,
         })),
       ],
     };
-  }, [store, session]);
+  }, [store]);
   const state = useHealthResource(loader, empty);
   const items = [
     ...(diary.status === "ready" || diary.status === "empty" ? diary.data : []).map((entry) => ({
@@ -87,7 +96,11 @@ export function SearchView({ query }: { query: string }) {
         <EmptyState
           variant="no-results"
           query={query}
-          primaryAction={<Link href="/health">Back to summary</Link>}
+          primaryAction={
+            <Button asChild>
+              <Link href="/health">Back to summary</Link>
+            </Button>
+          }
         />
       ) : (
         <ul className="hlt-search-results">

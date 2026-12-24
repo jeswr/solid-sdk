@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { decodeRef } from "@/lib/refs";
 import {
   createDiaryStore,
   type DiaryDraft,
@@ -38,6 +39,7 @@ interface Snapshot {
 interface DiaryContextValue {
   activate(): void;
   load(range?: Range): Promise<Snapshot>;
+  find(url: string): Promise<DiaryEntry | null>;
   revision: number;
   edits: Edit[];
   busy: readonly string[];
@@ -124,6 +126,7 @@ export function DiaryProvider({ children }: { children: ReactNode }) {
     },
     [diary],
   );
+  const find = useCallback((url: string) => diary.find(url), [diary]);
   function addEdit(edit: Edit) {
     setEdits((current) => [
       ...current.filter((item) => item.url !== edit.url && item.url !== edit.previousUrl),
@@ -218,7 +221,7 @@ export function DiaryProvider({ children }: { children: ReactNode }) {
     }
   }
   return (
-    <Context value={{ activate, load, revision, edits, busy, retry, save: persist, remove }}>
+    <Context value={{ activate, load, find, revision, edits, busy, retry, save: persist, remove }}>
       <DiaryModeProvider key={`${session.webId}:${session.storageUrl}`}>
         {children}
       </DiaryModeProvider>
@@ -300,6 +303,39 @@ export function useDiary(range?: Range) {
     save: context.save,
     remove: context.remove,
   };
+}
+/**
+ * The entry that an address asks for, as search and links give it; null when it asks for none.
+ * While it is looked for, `state` is "loading".
+ */
+export function useAskedEntry(ref: string | null) {
+  const context = useContext(Context);
+  if (!context) throw new Error("Diary provider is required");
+  const { find } = context;
+  const { boot } = useHealth();
+  const [found, setFound] = useState<{ ref: string; state: AsyncState<DiaryEntry | null> }>();
+  useEffect(() => {
+    if (!ref || boot.status !== "ready") return;
+    let live = true;
+    const answer = (state: AsyncState<DiaryEntry | null>) => {
+      if (live) setFound({ ref, state });
+    };
+    let url = "";
+    try {
+      url = decodeRef(ref);
+    } catch {
+      // An address that names nothing has no entry.
+    }
+    find(url).then(
+      (data) => answer({ status: data ? "ready" : "empty", data }),
+      (error: unknown) => answer({ status: "error", error }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [ref, boot.status, find]);
+  if (!ref) return null;
+  return found?.ref === ref ? found.state : { status: "loading" as const };
 }
 /** Sheets need mutation actions without requesting another (unbounded) listing. */
 export function useDiaryActions() {

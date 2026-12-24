@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { seedDemoSession } from "./demo-session";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
 const accessible = async (page: Page) =>
@@ -9,6 +10,180 @@ const accessible = async (page: Page) =>
     (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze())
       .violations,
   ).toEqual([]);
+
+/** Insights in the demo, once the samples it reads are in place. */
+const open = async (page: Page, path = "") => {
+  await page.clock.setFixedTime(new Date("2026-11-11T15:00:00Z"));
+  await seedDemoSession(page);
+  await page.goto(`/insights${path}`);
+  await expect(
+    page
+      .getByRole("switch", { name: "Read Health" })
+      .or(page.getByRole("link", { name: "Steps", exact: true }))
+      .or(page.getByRole("region", { name: "Steps", exact: true }))
+      .or(page.getByRole("combobox", { name: "With", exact: true }))
+      .first(),
+  ).toBeVisible({ timeout: 30_000 });
+};
+/** Every app but these is turned off, as someone who uses only these would have it. */
+const readOnly = async (page: Page, ...kept: string[]) => {
+  for (const name of ["Health", "Money", "Journal", "Music", "Tasks", "Calendar"])
+    if (!kept.includes(name)) {
+      const source = page.getByRole("switch", { name: `Read ${name}`, exact: true });
+      await source.click();
+      await expect(source).not.toBeChecked();
+    }
+};
+const noOverflow = async (page: Page) =>
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+test("a source turned off is not read, stays off after a reload, and comes back", async ({
+  page,
+}) => {
+  await open(page, "/sources");
+  await readOnly(page, "Health", "Money");
+  await accessible(page);
+  await page.reload();
+  await expect(page.getByRole("switch", { name: "Read Music" })).not.toBeChecked({
+    timeout: 30_000,
+  });
+  await page.goto("/insights");
+  const week = page.getByRole("region", { name: "Last seven days" });
+  await expect(week.getByRole("link", { name: "Steps", exact: true })).toBeVisible();
+  await expect(week.getByRole("link", { name: "Music listens", exact: true })).toHaveCount(0);
+  await page.goto("/insights/sources");
+  await page.getByRole("switch", { name: "Read Music" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "Music listens" })).toBeVisible({
+    timeout: 30_000,
+  });
+});
+
+test("a source turned off in one tab is left alone in another, which can't turn it back on", async ({
+  page,
+  context,
+}) => {
+  await open(page, "/sources");
+  const other = await context.newPage();
+  await open(other, "/sources");
+  await page.getByRole("switch", { name: "Read Money" }).click();
+  await expect(other.getByRole("switch", { name: "Read Money" })).not.toBeChecked();
+  await other.getByRole("switch", { name: "Read Music" }).click();
+  await expect(page.getByRole("switch", { name: "Read Music" })).not.toBeChecked();
+  await page.reload();
+  await expect(page.getByRole("switch", { name: "Read Music" })).not.toBeChecked({
+    timeout: 30_000,
+  });
+  await expect(page.getByRole("switch", { name: "Read Money" })).not.toBeChecked();
+});
+
+test("with one app in use, or none, it says what to do next", async ({ page }) => {
+  await open(page, "/sources");
+  await readOnly(page, "Money");
+  await page.goto("/insights");
+  const together = page.getByRole("region", { name: "What goes together" });
+  await expect(together.getByText(/so far there is only spending/)).toBeVisible();
+  await together.getByRole("link", { name: "Turn on another source" }).click();
+  await expect(page.getByRole("heading", { name: "Sources", level: 1 })).toBeVisible();
+  await page.getByRole("switch", { name: "Read Money" }).click();
+  await page.goto("/insights");
+  await expect(page.getByText("Every source is off")).toBeVisible();
+  await accessible(page);
+  await noOverflow(page);
+});
+
+test("a day is read off a trend by touch, mouse and keyboard, and opens in its app", async ({
+  page,
+}) => {
+  await open(page, "/trends");
+  const steps = page.getByRole("region", { name: "Steps", exact: true });
+  await expect(steps.getByText(/^\s*The scale starts at [\d,]+, not at zero\.$/)).toBeVisible();
+  await page.getByRole("radio", { name: "5 months" }).check();
+  await expect(page).toHaveURL(/period=150/);
+  await page.reload();
+  await expect(page.getByRole("radio", { name: "5 months" })).toBeChecked({ timeout: 30_000 });
+
+  const spending = page.getByRole("region", { name: /^Spending/ });
+  const plot = spending.getByRole("group", { name: /7-day average plot$/ });
+  await plot.scrollIntoViewIfNeeded();
+  const box = await plot.boundingBox();
+  if (!box) throw new Error("The chart has no size");
+  await page.mouse.move(box.x + box.width / 2, box.y + 90);
+  // What is lit is what is told, however close together the days are.
+  await expect(plot.locator(".sc-active")).toHaveCount(1);
+  const told = await spending.getByRole("tooltip").innerText();
+  await expect(plot.locator(".sc-active")).toHaveAttribute("aria-label", told);
+  await page.mouse.click(box.x + box.width / 2, box.y + 90);
+  await expect(plot.locator(":focus")).toHaveAttribute("aria-label", told);
+  await page.keyboard.press("ArrowRight");
+  await expect(plot.locator(":focus")).not.toHaveAttribute("aria-label", told);
+  const day = spending.getByRole("link", { name: /^See .* in Money$/ });
+  await expect(day).toHaveAttribute("href", /period=custom&from=2026-\d\d-\d\d&to=2026/);
+  await expect(spending.getByText(/^On average .* a day over \d+ days/)).toBeVisible();
+  await noOverflow(page);
+  // Leaving by the link and coming Back returns to the day as well as the period.
+  await expect(page).toHaveURL(/period=150&money\.spending\.GBP=2026-\d\d-\d\d$/);
+  const link = await day.innerText();
+  await day.click();
+  await expect(page.getByRole("heading", { name: "Transactions", level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("radio", { name: "5 months" })).toBeChecked({ timeout: 30_000 });
+  await expect(day).toHaveText(link);
+});
+
+test("a comparison survives a reload, trades sides, and leads to the days behind it", async ({
+  page,
+}) => {
+  await open(page, "/explore");
+  const pick = async (label: string, option: string) => {
+    await page.getByRole("combobox", { name: label, exact: true }).click();
+    await page.getByRole("option", { name: option, exact: true }).click();
+  };
+  await pick("Compare", "Sleep");
+  await expect(page.getByRole("combobox", { name: "With", exact: true })).toHaveText("Steps");
+  await pick("When", "On the same day");
+  await page.reload();
+  await expect(page.getByRole("figure", { name: "Sleep and Steps" })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByText(/r = /)).toHaveCount(0);
+  const plot = page.getByRole("group", { name: "Sleep and Steps plot" });
+  await plot.getByRole("button").first().focus();
+  await page.keyboard.press("End");
+  await expect(page.getByText(/Sleep: \d+ h.*Steps: [\d,]+ steps\./)).toBeVisible();
+  // The name of the axis is under the values, not over them.
+  const name = await plot.getByText("Sleep", { exact: true }).boundingBox();
+  for (const value of await plot.getByText(/^[\d.]+ h$/).all()) {
+    const at = await value.boundingBox();
+    if (!name || !at) throw new Error("The axis has no size");
+    expect(
+      at.y + at.height <= name.y ||
+        name.x + name.width <= at.x ||
+        at.x + at.width <= name.x ||
+        name.y + name.height <= at.y,
+    ).toBe(true);
+  }
+  await noOverflow(page);
+  await expect(page).toHaveURL(/&lag=0&day=2026-\d\d-\d\d$/);
+  const told = await page.getByText(/Sleep: \d+ h.*Steps: [\d,]+ steps\./).innerText();
+  await page.getByRole("link", { name: "Open sleep in Health" }).click();
+  await expect(page).toHaveURL(/\/health\/m\/sleep/);
+  await page.goBack();
+  await expect(page.getByText(told, { exact: true })).toBeVisible({ timeout: 30_000 });
+});
+
+test("refreshing says when it was read, and a new day starts a new week", async ({ page }) => {
+  await open(page);
+  await expect(page.getByText(/^Read at /)).toBeVisible();
+  const week = page.getByRole("region", { name: "Last seven days" });
+  await expect(week.getByText(/10 Nov 2026/)).toBeVisible();
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled({
+    timeout: 30_000,
+  });
+  await page.clock.setFixedTime(new Date("2026-11-12T09:00:00Z"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(week.getByText(/11 Nov 2026/)).toBeVisible({ timeout: 30_000 });
+});
 
 test("the week, what stands out, a comparison, trends, sources and offline browsing", async ({
   page,

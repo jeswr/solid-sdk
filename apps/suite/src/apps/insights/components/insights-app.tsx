@@ -7,6 +7,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider } from "@/lib/session/pod-session";
+import { useDateFormat } from "@/lib/use-date-format";
 import { AppFrame, AppHeading, AppSessionGuard, PodSessionGate } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { InsightsProvider, useInsights } from "../state/insights-context";
@@ -38,7 +39,10 @@ function Navigation() {
   );
 }
 function Frame({ children }: { children: ReactNode }) {
-  const { status, refresh, refreshing, sources } = useInsights();
+  const { status, refresh, refreshing, sources, now, stale } = useInsights();
+  const { formatTime, formatDateTime } = useDateFormat();
+  const read =
+    now.toDateString() === new Date().toDateString() ? formatTime(now) : formatDateTime(now);
   const connection = useConnectionState();
   const unread = sources.filter((s) => s.status === "error").map((s) => s.label);
   return (
@@ -60,7 +64,9 @@ function Frame({ children }: { children: ReactNode }) {
       <div className="ins-page">
         {connection !== "online" && (
           <p role="status" className="ins-notice">
-            You're offline. You can explore what is already loaded here.
+            {status === "ready"
+              ? `You're offline. You can explore what is already loaded here, read at ${read}.`
+              : "You're offline. Insights can read your apps once you're connected."}
           </p>
         )}
         {status === "loading" ? (
@@ -81,7 +87,18 @@ function Frame({ children }: { children: ReactNode }) {
                 <Link href="/insights/sources">See sources</Link>
               </p>
             )}
+            {stale && connection === "online" && !refreshing && (
+              <p className="ins-notice" role="alert">
+                Couldn't refresh. This is what was read at {read}.{" "}
+                <button type="button" onClick={refresh}>
+                  Try again
+                </button>
+              </p>
+            )}
             {children}
+            <p className="ins-muted" role="status">
+              {refreshing ? "Reading your apps again…" : `Read at ${read}.`}
+            </p>
           </>
         )}
       </div>

@@ -99,6 +99,14 @@ export function createMoneyStore(
     conditionalHeaders(condition);
     return put(path, await serialiseMoney(document), "text/turtle", condition);
   }
+  /** Deletes a document as it was read; one that is already gone counts as deleted. */
+  async function remove(path: string, condition: Precondition) {
+    const headers = conditionalHeaders(condition);
+    const url = resolve(path);
+    await options.beforeWrite?.(url);
+    const response = await transport(url, { method: "DELETE", headers });
+    if (response.status !== 404 && response.status !== 410) checked(response);
+  }
   async function accounts() {
     const listing = await read("accounts/");
     const container = new Container(resolve("accounts/"), listing.document.dataset, DataFactory);
@@ -184,6 +192,7 @@ export function createMoneyStore(
     transactionId,
     read,
     write,
+    remove,
     put,
     accounts,
     transactions,
