@@ -453,7 +453,7 @@ test("Health keeps a diary entry, a goal, a dose and a corrected reading, and In
   // Due from the first minute of the day, so there is a dose to answer whenever this runs.
   await sheet.getByLabel("Reminder time", { exact: true }).fill("00:00");
   await sheet.getByRole("button", { name: "Add another time" }).click();
-  await expect(sheet.getByLabel("Reminder time 2")).toHaveValue("12:00");
+  await expect(sheet.getByLabel("Reminder time 2", { exact: true })).toHaveValue("12:00");
   await sheet.getByRole("button", { name: "Save record" }).click();
   await expect(sheet).toBeHidden();
   await button(page, /Vitamin C/).click();

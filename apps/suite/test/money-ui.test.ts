@@ -1865,11 +1865,21 @@ it("deletes a transfer at once and brings both sides back with Undo", async () =
   expect([f.balance("Daily spending"), f.balance("Savings")]).toEqual(["930", "50"]);
 });
 
-it("says when an amount is more exact than the currency", async () => {
+it("finds a transfer by its accounts, and says when an amount is more exact than the currency", async () => {
   const f = await withTransfers();
   const [from, to] = [f.account("Daily spending"), f.account("Savings")];
   await createTransfer(f.session, "move", from, to, money.today, "50");
   await act(() => money.refresh());
+  // Searching for an account used to find none of the transfers that name it.
+  const search = must(f.app.host.querySelector<HTMLInputElement>('input[type="search"]'));
+  await act(async () => {
+    must(must(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")).set).call(
+      search,
+      "spending to sav",
+    );
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(f.app.host.querySelectorAll(".mon-row-open")).toHaveLength(1);
   await f.open("Daily spending to Savings");
   await fill("Amount (GBP)", "1.234");
   await submit();

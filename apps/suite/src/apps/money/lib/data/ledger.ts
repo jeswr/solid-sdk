@@ -76,6 +76,8 @@ export interface LedgerFilters {
   category?: string | undefined;
   query?: string | undefined;
   sign?: "in" | "out" | undefined;
+  /** What each account is called, so that a transfer is found by the names its row shows. */
+  accountNames?: ReadonlyMap<string, string> | undefined;
 }
 /** Whether a row passes the filters; a category includes the ones under it. */
 export function matchesFilters(
@@ -97,9 +99,12 @@ export function matchesFilters(
       if (current !== filters.category) return false;
     }
   }
+  const names = [row.debitAccount, row.creditAccount].flatMap(
+    (id) => filters.accountNames?.get(id ?? "") ?? [],
+  );
   return (
     (!filters.query ||
-      `${row.payee ?? ""} ${row.description}`
+      `${row.payee ?? ""} ${row.description} ${names.join(" to ")}`
         .toLowerCase()
         .includes(filters.query.toLowerCase())) &&
     (!filters.sign || (filters.sign === "out") === row.amount.startsWith("-"))
