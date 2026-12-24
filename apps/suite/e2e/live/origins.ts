@@ -18,6 +18,8 @@ export const LIVE_PORT = Number(process.env.SUITE_LIVE_PORT ?? 8443);
 export const BROWSER_ARGS = [
   `--host-resolver-rules=MAP *.test:443 127.0.0.1:${LIVE_PORT}`,
   "--no-proxy-server",
+  // Playwright's own setting leaves out service workers, which offline use of the suite needs.
+  "--ignore-certificate-errors",
 ];
 /** Public settings compiled into the build: the live server is the suite's own provider. */
 export const PUBLIC_ENV = {

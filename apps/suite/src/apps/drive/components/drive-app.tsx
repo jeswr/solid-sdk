@@ -28,6 +28,7 @@ import {
 } from "../lib/operations/operations";
 import { DriveFocusBoundary } from "../state/app-focus";
 import { DriveProvider, DriveRootDiscoveryError, useDrive } from "../state/drive-context";
+import { useUndoOfLeaving } from "../state/leaving";
 import { PHONE, useMedia } from "../state/media";
 import { claimPurge } from "../state/purge-marker";
 import { listingsOf } from "../state/saved-listings";
@@ -76,6 +77,7 @@ function useDocksClearance() {
 function DriveChrome({ children }: { children: ReactNode }) {
   const { session, client, driveRoot, rootError, retryRoot, changes, invalidate } = useDrive();
   const ui = useDriveUi();
+  useUndoOfLeaving(client);
   const [survey, setSurvey] = useState<TreeSurvey>();
   const [usageFailed, setUsageFailed] = useState(false);
   const surveyed = useMemo(() => ({ survey, failed: usageFailed }), [survey, usageFailed]);

@@ -414,7 +414,7 @@ function MoveDialog({
       // The first press chooses what was found; the next one moves there.
       if (at < 0)
         setTarget(finder.found.find((folder) => validity(folder.url).valid)?.url ?? target);
-      else if (canMove && !busy) void submit();
+      else if (canMove && !busy) submit();
     }
   };
 
@@ -496,7 +496,7 @@ function MoveDialog({
             if (event.target !== event.currentTarget) return;
             if (event.key === "Enter" && canMove) {
               event.preventDefault();
-              void submit();
+              submit();
             }
           }}
         >
@@ -576,11 +576,10 @@ function MoveDialog({
     focusTarget(url);
   };
 
-  const submit = async () => {
+  const submit = () => {
     if (!target || !canMove) return;
-    setBusy(true);
-    await actions.move(items, target);
-    setBusy(false);
+    // A message counts the files and can stop the move, so nobody has to wait in here for it.
+    void actions.move(items, target);
     closeDialog();
   };
 
@@ -718,7 +717,7 @@ function MoveDialog({
           <Button type="button" variant="ghost" onClick={closeDialog}>
             Cancel
           </Button>
-          <Button type="button" disabled={!canMove || busy} onClick={() => void submit()}>
+          <Button type="button" disabled={!canMove || busy} onClick={submit}>
             Move
           </Button>
         </DialogFooter>

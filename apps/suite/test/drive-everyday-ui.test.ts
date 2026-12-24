@@ -37,6 +37,7 @@ import { type BrowserItem, FileBrowser } from "../src/apps/drive/components/file
 import { PreviewDialog } from "../src/apps/drive/components/preview";
 import { TrashView } from "../src/apps/drive/components/views";
 import * as operations from "../src/apps/drive/lib/operations/operations";
+import { leavingOf } from "../src/apps/drive/state/leaving";
 import { DriveUiProvider, useDriveActions, useDriveUi } from "../src/apps/drive/state/ui";
 import type { UploadTask } from "../src/apps/drive/state/uploads";
 
@@ -126,6 +127,8 @@ beforeEach(() => {
   }));
 });
 afterEach(() => {
+  // The next test has the same files again.
+  leavingOf(drive.client).back([A, B, C].map(({ url }) => url));
   drive.uploads.tasks = [];
   drive.prefs.view = "list";
   mocks.history = undefined;
@@ -209,6 +212,23 @@ describe("deleting", () => {
     await vi.waitFor(() => expect(trash).toHaveBeenCalled());
     expect(trash.mock.calls[0]?.[2]).toEqual([expect.objectContaining({ url: B.url })]);
     await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalled());
+  });
+
+  // On a real server the row stayed for many seconds, as if the key had done nothing.
+  it("takes the row away at once, moves on to the next, and brings it back if that fails", async () => {
+    const answer = deferred<Awaited<ReturnType<typeof operations.trashItems>>>();
+    trash.mockImplementationOnce(() => answer.promise);
+    await mount(tree([A, B, C]));
+    at(B).focus();
+    await key(at(B), "Delete");
+    expect(at(B)).toBeNull();
+    expect(at(C).contains(document.activeElement)).toBe(true);
+    await act(async () =>
+      answer.resolve({ done: [], failed: [{ url: B.url, error: new Error("offline") }] }),
+    );
+    await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalled());
+    await act(async () => {});
+    expect(at(B)).not.toBeNull();
   });
 
   // Ctrl+Z did nothing: the change never reached the shell's list of what can be undone.

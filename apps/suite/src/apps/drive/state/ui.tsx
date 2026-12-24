@@ -82,6 +82,7 @@ import { isPrivate } from "../lib/view/sharing-summary";
 import { accessSummary } from "./access";
 import { copyDriveItems } from "./clipboard";
 import { useDrive } from "./drive-context";
+import { leavingOf } from "./leaving";
 import { claimNativeSave, releaseNativeSave } from "./native-save";
 import { useOfferUndo } from "./offer-undo";
 import { useDriveOutbox } from "./outbox";
@@ -874,6 +875,7 @@ export function useDriveActions() {
       const failed: string[] = [];
       let accessError: DriveAccessError | undefined;
       const restored: { from: string; to: string }[] = [];
+      leavingOf(client).back(moved.map(({ from }) => from));
       for (const { from, to, identity } of moved) {
         try {
           if (!identity?.etag) throw new Error("No validator for Undo");
@@ -923,14 +925,12 @@ export function useDriveActions() {
     [client, invalidate, session, updatePrefs, retargetDetails, followHistory],
   );
 
-  const move = useCallback(
+  const moveListed = useCallback(
     async (
       items: readonly DriveItem[],
       target: string,
-      { undoable = true, keepBoth = false } = {},
+      { undoable, keepBoth }: { undoable: boolean; keepBoth: boolean },
     ) => {
-      if (!rules.canMove(items)) return void toast.error(rules.whyNotMove(items));
-      if (!rules.canAddTo(target)) return void toast.error("Items can't be moved here from Drive");
       const transfer = showTransfer(
         items.length === 1 ? `Moving ${items[0]?.name}` : `Moving ${items.length} items`,
       );
@@ -943,7 +943,10 @@ export function useDriveActions() {
           ...items.map((item) => childUrl(target, nameOf(item.url), item.kind === "folder")),
         ],
         (tracked) => moveItems(tracked, items, target, { keepBoth, signal: transfer.watch.signal }),
-        (result) => retargetDetails(result.done),
+        (result) => {
+          leavingOf(client).back(result.done.map(({ to }) => to));
+          retargetDetails(result.done);
+        },
         transfer.watch,
       ).finally(transfer.end);
       const failures = result.failed.filter(({ error }) => !wasCancelled(error));
@@ -1001,13 +1004,29 @@ export function useDriveActions() {
       client,
       driveRoot,
       invalidate,
-      rules,
       updatePrefs,
       retargetDetails,
       followHistory,
       undoMoves,
       offerUndo,
     ],
+  );
+  const move = useCallback(
+    async (
+      items: readonly DriveItem[],
+      target: string,
+      { undoable = true, keepBoth = false } = {},
+    ) => {
+      if (!rules.canMove(items)) return void toast.error(rules.whyNotMove(items));
+      if (!rules.canAddTo(target)) return void toast.error("Items can't be moved here from Drive");
+      return leavingOf(client).run(
+        items,
+        () => moveListed(items, target, { undoable, keepBoth }),
+        (result) => result.done.map(({ from }) => from),
+        { undoable },
+      );
+    },
+    [client, rules, moveListed],
   );
   const moveRef = useRef<typeof move>(undefined);
   useLayoutEffect(() => {
@@ -1208,6 +1227,7 @@ export function useDriveActions() {
   const restore = useCallback(
     async (entries: readonly TrashEntry[], quiet = false) => {
       if (!driveRoot) return;
+      leavingOf(client).back(entries.map((entry) => entry.original));
       try {
         const result = await refreshAfter(
           client,
@@ -1256,10 +1276,11 @@ export function useDriveActions() {
     [client, driveRoot, invalidate, retargetDetails, followHistory, session],
   );
 
-  const trash = useCallback(
-    async (items: readonly DriveItem[]) => {
-      if (!driveRoot || items.length === 0) return;
-      if (!rules.canDelete(items)) return void toast.error(rules.whyNotDelete(items));
+  /** Answers with the addresses that are gone. */
+  const trashListed = useCallback(
+    async (items: readonly DriveItem[]): Promise<readonly string[]> => {
+      if (!driveRoot) return [];
+      let gone: readonly string[] = [];
       try {
         items = await Promise.all(
           items.map(async (item) =>
@@ -1291,6 +1312,7 @@ export function useDriveActions() {
           undefined,
           transfer.watch,
         ).finally(transfer.end);
+        gone = result.done.map((entry) => entry.original);
         // A new file at the old URL must not inherit this history; it stays with the trashed copy.
         await followHistory(result.done.map((entry) => ({ from: entry.original, to: entry.url })));
         for (const warning of result.warnings ?? [])
@@ -1316,7 +1338,7 @@ export function useDriveActions() {
             });
           } else reportFailure(failure, "Couldn't delete", client, invalidate);
         }
-        if (!first) return;
+        if (!first) return gone;
         const message =
           result.done.length === 1
             ? `Deleted '${first.name}'`
@@ -1338,8 +1360,22 @@ export function useDriveActions() {
       } catch (error) {
         toast.error(errorMessage(error, "Couldn't delete"));
       }
+      return gone;
     },
-    [client, driveRoot, invalidate, restore, session, openDialog, followHistory, rules, offerUndo],
+    [client, driveRoot, invalidate, restore, session, openDialog, followHistory, offerUndo],
+  );
+
+  const trash = useCallback(
+    async (items: readonly DriveItem[]) => {
+      if (!driveRoot || items.length === 0) return;
+      if (!rules.canDelete(items)) return void toast.error(rules.whyNotDelete(items));
+      await leavingOf(client).run(
+        items,
+        () => trashListed(items),
+        (gone) => gone,
+      );
+    },
+    [client, driveRoot, rules, trashListed],
   );
 
   const removeForever = useCallback(

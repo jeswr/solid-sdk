@@ -102,6 +102,7 @@ import {
 } from "../state/drag-items";
 import { useDrive } from "../state/drive-context";
 import { readDrop } from "../state/dropped-files";
+import { useStaying } from "../state/leaving";
 import { useDriveListingFocus } from "../state/listing-focus";
 import { PHONE, TOUCH, useMedia } from "../state/media";
 import { OwnerLabel } from "../state/ownership";
@@ -322,8 +323,9 @@ function reconcileItem(item: DriveItem, row: DriveItem): DriveItem {
 }
 
 export function FileBrowser(props: FileBrowserProps) {
-  const { title, items, error, onRetry, folder, columns, empty, fixedOrder, refreshing } = props;
+  const { title, error, onRetry, folder, columns, empty, fixedOrder, refreshing } = props;
   const { prefs, updatePrefs, uploads, driveRoot, session, client } = useDrive();
+  const items = useStaying(client, props.items);
   const ui = useDriveUi();
   const actions = useDriveActions();
   const router = useRouter();
@@ -437,12 +439,14 @@ export function FileBrowser(props: FileBrowserProps) {
     if (folder !== previous.folder || selectionRequest.current !== previous.request)
       setDetailsItems(selected);
   }, [folder, selected, setDetailsItems]);
+  // Items on their way out count here until they are gone: Details follows a moved one.
+  const { items: listedItems } = props;
   const previousItems = useRef<readonly BrowserItem[]>([]);
   useEffect(() => {
-    if (!items || refreshing) return;
+    if (!listedItems || refreshing) return;
     const before = new Set(previousItems.current.map((item) => item.url));
-    previousItems.current = items;
-    const byUrl = new Map(items.map((item) => [item.url, item]));
+    previousItems.current = listedItems;
+    const byUrl = new Map(listedItems.map((item) => [item.url, item]));
     setDetailsItems((current) => {
       const next = current.flatMap((item) => {
         const row = byUrl.get(item.url);
@@ -454,7 +458,7 @@ export function FileBrowser(props: FileBrowserProps) {
         ? current
         : next;
     });
-  }, [items, refreshing, setDetailsItems]);
+  }, [listedItems, refreshing, setDetailsItems]);
   const folderToFill = folder && rules.canAddTo(folder) ? folder : undefined;
   const { preview, setPreview } = ui;
   useEffect(() => {

@@ -56,6 +56,7 @@ import {
   useForeignConsent,
 } from "../state/drive-context";
 import { useInsideSearch } from "../state/find-inside";
+import { leavingOf, useStaying } from "../state/leaving";
 import { useDriveListingFocus } from "../state/listing-focus";
 import { pruneDeleted } from "../state/prefs";
 import { useReconnect } from "../state/reconnect";
@@ -881,7 +882,7 @@ export function TrashView() {
   }>();
   const generation = useRef(0);
   const current = snapshot?.client === client && snapshot.root === driveRoot ? snapshot : undefined;
-  const entries = current?.entries;
+  const entries = useStaying(client, current?.entries);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const load = useCallback(() => {
     const request = ++generation.current;
@@ -936,7 +937,12 @@ export function TrashView() {
     listingFocus.focusAfterRemoval(removedUrls);
   };
   const restoreEntries = async (targets: readonly TrashEntry[]) => {
-    const result = await restore(targets);
+    const result = await leavingOf(client).run(
+      targets,
+      () => restore(targets),
+      (result) => result?.done.map(({ entry }) => entry.url) ?? [],
+      { undoable: false },
+    );
     focusAfterRemoval(result?.done.map(({ entry }) => entry.url) ?? []);
   };
   const confirmDelete = (targets: TrashEntry[], empty = false) =>

@@ -17,18 +17,20 @@ export class DriveOperationInProgressError extends Error {
  * Reserve before any asynchronous work. Only the explicitly scoped client owns these URLs.
  *
  * `made` are the places where this work puts a new item. A listing can show one while its maker is
- * still checking it, so what someone does to it next waits its turn instead of being refused. Only
- * work that holds nothing yet may wait, so two can never wait for each other.
+ * still checking it, so work that `waits`, which is what someone does to the whole item next, takes
+ * its turn instead of being refused. New contents are always refused: nothing is written to an item
+ * whose access isn't confirmed. Only work that holds nothing yet may wait, so two can never wait for
+ * each other.
  */
 export async function sourceOperation<T>(
   urls: readonly string[],
   work: (held: ReadonlySet<string>) => Promise<T>,
   held: ReadonlySet<string> = new Set(),
-  made: readonly string[] = [],
+  { made = [], waits = false }: { made?: readonly string[]; waits?: boolean } = {},
 ): Promise<T> {
   const requested = [...new Set(urls)].filter((url) => !held.has(url)).sort();
   for (let used = inUse(requested); used; used = inUse(requested)) {
-    if (!used.ready || held.size > 0) throw new DriveOperationInProgressError(used.url);
+    if (!used.ready || !waits || held.size > 0) throw new DriveOperationInProgressError(used.url);
     await used.ready;
   }
   let finished = () => {};
