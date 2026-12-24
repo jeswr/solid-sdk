@@ -12,7 +12,7 @@ import {
   type SuiteNotification,
   unreadCount,
 } from "../lib/notifications-model";
-import type { NotificationReadState } from "./read-state";
+import type { NotificationDismissals, NotificationReadState } from "./read-state";
 
 export interface NotificationsSnapshot {
   items: SuiteNotification[];
@@ -23,6 +23,8 @@ export interface NotificationsSnapshot {
 }
 /** Tray actions stay undoable from anywhere for a few minutes, not for hours. */
 export const NOTIFICATION_UNDO_MS = 5 * 60_000;
+/** How long one source may take before the others stop waiting for it. */
+export const SOURCE_DEADLINE_MS = 20_000;
 /** Persisting an undo failed before any local state changed, so the entry can run again. */
 export class RetryableUndoError extends Error {
   constructor(message: string) {
@@ -31,12 +33,37 @@ export class RetryableUndoError extends Error {
   }
 }
 export const isRetryableUndoError = (error: unknown) => error instanceof RetryableUndoError;
+/** Lists one source, giving up at the deadline even if the source ignores its signal. */
+async function listWithin(
+  source: NotificationSource,
+  signal: AbortSignal,
+): Promise<readonly SuiteNotification[]> {
+  const own = new AbortController();
+  const superseded = () => own.abort(signal.reason);
+  signal.addEventListener("abort", superseded, { once: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const reason = new DOMException("Notifications took too long to load", "TimeoutError");
+      own.abort(reason);
+      reject(reason);
+    }, SOURCE_DEADLINE_MS);
+  });
+  try {
+    return await Promise.race([source.list(own.signal), deadline]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", superseded);
+  }
+}
+
 /** Account-scoped async boundary: source results and mutations cannot update another account. */
 export function createNotificationsController(
   sources: readonly NotificationSource[],
   decider?: AccessDecider,
   onNew: (notification: SuiteNotification) => void = () => {},
   readState?: NotificationReadState,
+  dismissals?: NotificationDismissals,
 ) {
   let snapshot: NotificationsSnapshot = {
     items: [],
@@ -46,7 +73,10 @@ export function createNotificationsController(
     error: null,
   };
   let coreReady = false;
-  let overlay: NotificationOverlay = { read: readState?.load() ?? new Set(), dismissed: new Set() };
+  let overlay: NotificationOverlay = {
+    read: readState?.load() ?? new Set(),
+    dismissed: dismissals?.load() ?? new Set(),
+  };
   /** Explicit local unread intent, with the source's own flag when it was set. */
   const readOverrides = new Map<string, { value: boolean; base: boolean }>();
   /** Ids whose latest markRead is still in flight, so an undone write cannot report a stale error. */
@@ -54,20 +84,55 @@ export function createNotificationsController(
   let writes = 0;
   let lifetime = 0;
   const outcomes = new Map<string, string>();
-  const results = new Map<string, SuiteNotification[]>();
+  /** Each source's last good listing: a failure keeps showing it. */
+  const results = new Map<string, readonly SuiteNotification[]>();
   const listeners = new Set<() => void>();
   let request: AbortController | undefined;
   let revision = 0;
-  let initialized = false;
+  /** Sources that have listed once. Their first listing is history, not news. */
+  const listed = new Set<string>();
   const seen = new Set<string>();
+  /** In source order, so what is shown never depends on which source answered first. */
+  const listings = () => sources.flatMap((source) => [results.get(source.id) ?? []]);
   const publish = (loading: boolean, error: string | null) => {
-    const items = mergeNotifications([...results.values()], overlay).map((item) => ({
+    const items = mergeNotifications(listings(), overlay).map((item) => ({
       ...item,
       read: readOverrides.get(item.id)?.value ?? item.read,
       ...(outcomes.has(item.id) ? { outcome: outcomes.get(item.id) ?? "" } : {}),
     }));
     snapshot = { items, unread: unreadCount(items), loading, coreReady, error };
     for (const listener of listeners) listener();
+  };
+  /** Takes in one source's listing: local intent it has caught up with is dropped. */
+  const accept = (source: NotificationSource, items: readonly SuiteNotification[]) => {
+    results.set(source.id, items);
+    // Drop local unread intent once its item is gone or its source's flag changed since.
+    const reported = new Map(
+      listings()
+        .flat()
+        .map((item) => [item.id, item.read]),
+    );
+    for (const [id, { base }] of readOverrides)
+      if (reported.get(id) !== base) readOverrides.delete(id);
+    const forgotten = dismissals?.prune(
+      source.id,
+      items.map((item) => item.id),
+    );
+    overlay = {
+      read: reconcileReadIds(overlay.read, listings()),
+      dismissed: new Set(
+        [...overlay.dismissed].filter((id) => reported.has(id) || !forgotten?.has(id)),
+      ),
+    };
+  };
+  const announce = (source: NotificationSource, items: readonly SuiteNotification[]) => {
+    const own = new Set(items.map((item) => item.id));
+    for (const item of snapshot.items) {
+      if (!own.has(item.id)) continue;
+      if (listed.has(source.id) && !seen.has(item.id) && !item.read) onNew(item);
+      seen.add(item.id);
+    }
+    listed.add(source.id);
   };
   /** Returns the completed listing's revision, or false when superseded. */
   const refresh = async (): Promise<number | false> => {
@@ -77,32 +142,25 @@ export function createNotificationsController(
     request = controller;
     coreReady = false;
     publish(true, null);
-    const responses = await Promise.allSettled(
-      sources.map((source) => source.list(controller.signal)),
+    let failed = false;
+    // Each source shows as soon as it answers; one that hangs holds up only itself.
+    await Promise.all(
+      sources.map(async (source) => {
+        try {
+          const items = await listWithin(source, controller.signal);
+          if (controller.signal.aborted) return;
+          accept(source, items);
+          publish(true, null);
+          announce(source, items);
+        } catch {
+          // The last good items stay. Only a core source's failure is worth reporting.
+          if (!source.optional) failed = true;
+        }
+      }),
     );
     if (controller.signal.aborted || current !== revision) return false;
-    let failed = false;
-    responses.forEach((response, index) => {
-      const source = sources[index];
-      if (response.status === "fulfilled" && source) results.set(source.id, response.value);
-      else if (source?.optional) results.set(source.id, []);
-      else failed = true;
-    });
     coreReady = !failed;
-    // Drop local unread intent once its item is gone or its source's flag changed since.
-    const reported = new Map<string, boolean>();
-    for (const items of results.values())
-      for (const item of items) reported.set(item.id, item.read);
-    for (const [id, { base }] of readOverrides)
-      if (reported.get(id) !== base) readOverrides.delete(id);
-    overlay = { ...overlay, read: reconcileReadIds(overlay.read, [...results.values()]) };
     publish(false, failed ? "Couldn't load all notifications. Try again." : null);
-    for (const item of snapshot.items) {
-      if (initialized && !seen.has(item.id) && !item.read) onNew(item);
-      seen.add(item.id);
-    }
-    // A failed initial load must not turn the first successful listing into desktop spam.
-    if (!failed) initialized = true;
     return current;
   };
   const markRead = async (ids: string[]) => {
@@ -153,6 +211,16 @@ export function createNotificationsController(
       if (overlay.read.size) await markRead([...overlay.read]);
       return current === revision && !request?.signal.aborted;
     },
+    /** Another tab of this account changed what is read or dismissed: show the same here. */
+    sync() {
+      const read = readState?.load() ?? overlay.read;
+      for (const id of read) readOverrides.delete(id);
+      overlay = {
+        read: reconcileReadIds(read, listings()),
+        dismissed: dismissals?.load() ?? overlay.dismissed,
+      };
+      publish(snapshot.loading, snapshot.error);
+    },
     markRead: (id: string) => markRead([id]),
     markManyRead: (ids: readonly string[]) => markRead([...ids]),
     markAllRead(pushUndo?: (entry: Omit<UndoEntry, "scope">) => void, only?: readonly string[]) {
@@ -188,7 +256,7 @@ export function createNotificationsController(
           settled();
           // Sources only support markRead. Explicit local unread intent must survive refreshes.
           const reported = new Map<string, boolean>();
-          for (const items of results.values())
+          for (const items of listings())
             for (const item of items) reported.set(item.id, item.read);
           for (const id of ids) {
             inflight.delete(id);
@@ -214,8 +282,16 @@ export function createNotificationsController(
     dismiss(id: string): Omit<UndoEntry, "scope"> | undefined {
       if (!snapshot.items.some((item) => item.id === id)) return;
       const currentLifetime = lifetime;
-      const wasDismissed = overlay.dismissed.has(id);
-      overlay = dismissNotification(overlay, id);
+      const hide = () => {
+        overlay = dismissNotification(overlay, id);
+        dismissals?.save(
+          id,
+          sources
+            .filter((source) => results.get(source.id)?.some((item) => item.id === id))
+            .map((source) => source.id),
+        );
+      };
+      hide();
       publish(snapshot.loading, snapshot.error);
       return {
         label: "Notification dismissed",
@@ -223,15 +299,17 @@ export function createNotificationsController(
         async undo(signal) {
           signal.throwIfAborted();
           if (currentLifetime !== lifetime) throw new Error("Notification session changed");
-          const dismissed = new Set(overlay.dismissed);
-          if (!wasDismissed) dismissed.delete(id);
-          overlay = { ...overlay, dismissed };
+          overlay = {
+            ...overlay,
+            dismissed: new Set([...overlay.dismissed].filter((other) => other !== id)),
+          };
+          dismissals?.remove(id);
           publish(snapshot.loading, snapshot.error);
         },
         async redo(signal) {
           signal.throwIfAborted();
           if (currentLifetime !== lifetime) throw new Error("Notification session changed");
-          overlay = dismissNotification(overlay, id);
+          hide();
           publish(snapshot.loading, snapshot.error);
         },
       };

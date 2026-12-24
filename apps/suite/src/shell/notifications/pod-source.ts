@@ -8,6 +8,7 @@ import {
   withAbortSignal,
 } from "@jeswr/pod-access/notify";
 import { invitationRoomTarget as invitationRoom } from "../../lib/chat-invitation-room";
+import { eventInvitationHref } from "../../lib/event-invitation";
 import { encodeRef } from "../../lib/refs";
 import { ANNOUNCED_QUERY } from "../../lib/shared/announced";
 import {
@@ -20,7 +21,8 @@ const presentation = {
   share: { kind: "shared", title: "A resource was shared with you" },
   assignment: { kind: "task", title: "A task was assigned to you" },
   mention: { kind: "comment", title: "You were mentioned in a comment" },
-  invitation: { kind: "shared", title: "You were invited to a room" },
+  // An access request is an Offer too, and names no object here.
+  invitation: { kind: "shared", title: "You have a new invitation or request" },
   other: { kind: "system", title: "New inbox notification" },
 } as const;
 
@@ -29,6 +31,24 @@ function actorLabel(webId: string): string {
     return new URL(webId).hostname || "Unknown sender";
   } catch {
     return "Unknown sender";
+  }
+}
+
+/** What an Offer invites to, when it is something the suite can open. */
+function invitationOf(
+  object: string | undefined,
+  storageUrl?: string,
+): { title: string; href: string } | undefined {
+  if (!object) return undefined;
+  const event = eventInvitationHref(object);
+  if (event) return { title: "You were invited to an event", href: event };
+  try {
+    return {
+      title: "You were invited to a room",
+      href: `/chat/r/${encodeRef(invitationRoom(object, storageUrl))}`,
+    };
+  } catch {
+    return undefined;
   }
 }
 
@@ -41,7 +61,6 @@ function notificationHref(
   if (!object) return undefined;
   try {
     if (kind === "assignment") return `/tasks/inbox?task=${encodeRef(object)}`;
-    if (kind === "invitation") return `/chat/r/${encodeRef(invitationRoom(object, storageUrl))}`;
     const document = new URL(object);
     document.hash = "";
     // The same references used by Drive and shell search; encodeRef permits only http(s).
@@ -58,15 +77,20 @@ function suiteNotification(
   notification: InboxNotification,
   storageUrl?: string,
 ): SuiteNotification {
-  const { kind, title } = presentation[notificationKind(notification)];
+  const type = notificationKind(notification);
+  const invitation =
+    type === "invitation" ? invitationOf(notification.object, storageUrl) : undefined;
+  const { kind } = presentation[type];
+  const title = invitation?.title ?? presentation[type].title;
   const published = Date.parse(notification.published ?? "");
   const body = notification.content?.trim();
-  const href = notificationHref(notification, storageUrl);
+  const href =
+    type === "invitation" ? invitation?.href : notificationHref(notification, storageUrl);
   return {
     id: notification.url,
     kind,
     title: notification.summary?.trim() || title,
-    ...(notificationKind(notification) === "mention" ? { category: "direct-mention" } : {}),
+    ...(type === "mention" ? { category: "direct-mention" } : {}),
     ...((notification.target ?? notification.object)
       ? {
           target: {

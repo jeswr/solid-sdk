@@ -124,9 +124,15 @@ test.describe("two people", () => {
     await dialog.getByRole("combobox", { name: "New person's role", exact: true }).click();
     await page.getByRole("option", { name: role, exact: true }).click();
     await dialog.getByRole("button", { name: "Add", exact: true }).click();
-    const row = dialog.getByRole("listitem").filter({ hasText: bob.person.name });
+    const row = personIn(dialog);
     await expect(row.getByRole("combobox")).toContainText(role);
   }
+  /** Someone in the list of people, not the toast that names them. */
+  const personIn = (dialog: Locator) =>
+    dialog
+      .getByRole("region", { name: "People with access", exact: true })
+      .getByRole("listitem")
+      .filter({ hasText: bob.person.name });
   /** The link a person would paste into a message, once sharing has finished saving. */
   async function copiedLink(page: Page, dialog: Locator): Promise<string> {
     await dialog.getByRole("button", { name: "Copy link", exact: true }).click();
@@ -192,7 +198,7 @@ test.describe("two people", () => {
 
     const theirs = await openShared(`/drive/p/${encodeRef(url)}`);
     await expect(theirs.getByText("The gate code is 4412")).toBeVisible();
-    const person = dialog.getByRole("listitem").filter({ hasText: bob.person.name });
+    const person = personIn(dialog);
     await person.getByRole("combobox").click();
     await page.getByRole("option", { name: /Remove/ }).click();
     await expect(person).toHaveCount(0);

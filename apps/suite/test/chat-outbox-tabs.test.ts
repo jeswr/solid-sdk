@@ -16,6 +16,7 @@ it("a new tab delivers an entry after its offline creator closes", async () => {
   expect(c.send).toHaveBeenCalledExactlyOnceWith(room, pending.draft, {
     id: pending.localId,
     at: pending.at,
+    signal: expect.any(AbortSignal),
   });
   expect((await reopen()).pending()).toEqual([]);
 });

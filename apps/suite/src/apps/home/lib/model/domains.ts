@@ -7,7 +7,7 @@ export interface DataType {
   readonly label: string;
   readonly description: string;
   readonly classes: readonly string[];
-  readonly app?: "drive" | "docs" | "tasks" | "calendar";
+  readonly app?: "drive" | "docs" | "recipes" | "tasks" | "calendar";
   readonly manualForm?: string;
   readonly container?: string;
 }
@@ -92,30 +92,43 @@ export const DOMAINS: readonly DataCategory[] = [
       [],
     ),
   ]),
-  domain("documents", "Documents", "file-text", "Your files, documents, notes and bookmarks.", [
-    dataType("files", "Files", "Files in your Drive.", [`${NS.POD_DRIVE}DriveRoot`], {
-      app: "drive",
-      container: "drive/",
-    }),
-    dataType("docs", "Documents", "Documents you can edit in Docs.", [`${NS.POD_DOCS}Document`], {
-      app: "docs",
-      container: "docs/",
-    }),
-    dataType(
-      "notes",
-      "Notes",
-      "Short notes and text documents.",
-      schema("TextDigitalDocument", "NoteDigitalDocument"),
-      { manualForm: `${NS.SCHEMA}TextDigitalDocument`, container: "notes/" },
-    ),
-    dataType(
-      "bookmarks",
-      "Bookmarks",
-      "Links you have saved.",
-      ["http://www.w3.org/2002/01/bookmark#Bookmark", `${NS.BOOKMARK}Bookmark`],
-      { manualForm: "http://www.w3.org/2002/01/bookmark#Bookmark", container: "bookmarks/" },
-    ),
-  ]),
+  domain(
+    "documents",
+    "Documents",
+    "file-text",
+    "Your files, documents, notes, bookmarks and recipes.",
+    [
+      dataType("files", "Files", "Files in your Drive.", [`${NS.POD_DRIVE}DriveRoot`], {
+        app: "drive",
+        container: "drive/",
+      }),
+      dataType("docs", "Documents", "Documents you can edit in Docs.", [`${NS.POD_DOCS}Document`], {
+        app: "docs",
+        container: "docs/",
+      }),
+      dataType(
+        "notes",
+        "Notes",
+        "Short notes and text documents.",
+        schema("TextDigitalDocument", "NoteDigitalDocument"),
+        { manualForm: `${NS.SCHEMA}TextDigitalDocument`, container: "notes/" },
+      ),
+      dataType(
+        "bookmarks",
+        "Bookmarks",
+        "Links you have saved.",
+        ["http://www.w3.org/2002/01/bookmark#Bookmark", `${NS.BOOKMARK}Bookmark`],
+        { manualForm: "http://www.w3.org/2002/01/bookmark#Bookmark", container: "bookmarks/" },
+      ),
+      dataType(
+        "recipes",
+        "Recipes",
+        "Recipes and meal plans you keep in Recipes.",
+        [...schema("Recipe"), "https://jeswr.org/ns/recipe#MealPlan"],
+        { app: "recipes" },
+      ),
+    ],
+  ),
   domain("calendar", "Calendar", "calendar", "Events and things to do.", [
     dataType(
       "agenda",

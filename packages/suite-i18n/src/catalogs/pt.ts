@@ -161,7 +161,9 @@ export const pt = {
     advanced: "Avançado",
     language: "Idioma e região",
     languageLabel: "Idioma",
-    languageHelp: "Escolha o idioma do Solid Suite.",
+    languageHelp:
+      "Os menus e os nomes dos aplicativos estão traduzidos. Grande parte do texto dos aplicativos ainda está em inglês. As datas e as horas seguem o seu idioma.",
+    partlyTranslated: "tradução parcial",
     automatic: "Usar idioma do navegador",
     saved: "Guardado",
     visitOnly: "As alterações são guardadas apenas nesta visita",
@@ -180,6 +182,10 @@ export const pt = {
     followSystem: "Seguir o sistema",
     reduce: "Reduzir",
     colours: "Mostrar cores das apps na barra",
+    timeFormat: "Formato de hora",
+    timeSystem: "Padrão do sistema",
+    time12: "12 horas",
+    time24: "24 horas",
     startPage: "Página inicial",
   },
   shell: {

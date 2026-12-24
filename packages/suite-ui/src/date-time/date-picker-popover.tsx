@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 
+import { useDateLocale } from "@jeswr/suite-i18n/react";
 import * as Popover from "@radix-ui/react-popover";
 import { CalendarDays } from "lucide-react";
 import { useEffect, useId, useState } from "react";
@@ -10,7 +11,8 @@ import { useLocalTimeZone } from "./use-local-time-zone.js";
 
 export interface DatePickerPopoverProps {
   label: string;
-  locale: string;
+  /** Defaults to the suite's date locale (`useDateLocale`). */
+  locale?: string | undefined;
   value: DateTimeValue | null;
   onChange: (value: DateTimeValue | null) => void;
   disabled?: boolean;
@@ -20,13 +22,15 @@ export interface DatePickerPopoverProps {
 }
 export function DatePickerPopover({
   label,
-  locale,
+  locale: localeProp,
   value,
   onChange,
   disabled = false,
   defaultOpen = false,
   today,
 }: DatePickerPopoverProps) {
+  const suiteLocale = useDateLocale();
+  const locale = localeProp ?? suiteLocale;
   const id = useId();
   const timeZone = useLocalTimeZone();
   const [open, setOpen] = useState(defaultOpen && !disabled);

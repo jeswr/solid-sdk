@@ -127,3 +127,39 @@ it("Skip registration keeps the item, refreshes Home and closes", async () => {
   expect(onOpenChange).toHaveBeenCalledWith(false);
   expect(mocks.registerManualType).not.toHaveBeenCalled();
 });
+
+// AUTHORED-BY Claude Opus 5.6
+it("asks before the sheet closes or the type changes under something typed", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const onOpenChange = vi.fn();
+  const two = DOMAINS.find(
+    (entry) => entry.dataTypes.filter((type) => type.manualForm).length > 1,
+  ) as (typeof DOMAINS)[number];
+  await mount(
+    h(AddManuallySheet, { domain: two, open: true, onOpenChange, returnFocus: () => {} }),
+  );
+  await waitFor(() => document.querySelector("form.hm-item-form"));
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  const input = document.querySelector("form.hm-item-form input") as HTMLInputElement;
+  await act(() => {
+    setter?.call(input, "Typed work");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const select = document.querySelector("select") as HTMLSelectElement;
+  const chosen = select.value;
+  await act(() => {
+    select.value = [...select.options].find((option) => option.value !== chosen)?.value ?? "";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(select.value).toBe(chosen);
+  await click(document.querySelector('button[aria-label="Close"]') as HTMLButtonElement);
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(onOpenChange).not.toHaveBeenCalled();
+  expect((document.querySelector("form.hm-item-form input") as HTMLInputElement).value).toBe(
+    "Typed work",
+  );
+  confirm.mockReturnValue(true);
+  await click(document.querySelector('button[aria-label="Close"]') as HTMLButtonElement);
+  expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+  confirm.mockRestore();
+});

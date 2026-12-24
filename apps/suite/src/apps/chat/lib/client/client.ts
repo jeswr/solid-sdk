@@ -551,7 +551,8 @@ export class ChatClient {
       id = crypto.randomUUID(),
       at = new Date(),
       inReplyTo,
-    }: { id?: string; at?: Date; inReplyTo?: string | undefined } = {},
+      signal,
+    }: { id?: string; at?: Date; inReplyTo?: string | undefined; signal?: AbortSignal } = {},
   ): Promise<Message> {
     // A reply names a message of this room, never an arbitrary IRI.
     if (inReplyTo !== undefined) messageResource(room, inReplyTo);
@@ -562,7 +563,7 @@ export class ChatClient {
       content: text,
       ...(inReplyTo !== undefined ? { inReplyTo } : {}),
     };
-    const send = () => sendMessage(this.fetch, room, input);
+    const send = () => sendMessage(abortableFetch(this.fetch, signal), room, input);
     let document: Awaited<ReturnType<typeof sendMessage>>;
     try {
       document = await send();

@@ -9,7 +9,6 @@
  * queue. Screens read it through {@link useDrive} and {@link useFolder}.
  */
 
-import { podScopedFetch } from "@jeswr/suite-sdk/pod-scoped-fetch";
 import { toast } from "@jeswr/suite-ui";
 import { termsEqual } from "@jeswr/suite-vocab";
 import {
@@ -41,6 +40,7 @@ import {
 } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import { DRIVE_ROOT_CLASS } from "../lib/constants";
+import { foreignPreviewFetch } from "../lib/preview/foreign";
 import { useAccessConfirmation } from "./access-confirmation";
 import { useDriveReplay } from "./outbox";
 import { type DrivePreferences, useDrivePreferences } from "./prefs";
@@ -387,10 +387,7 @@ export function ForeignPreviewScope({ url, children }: { url: string; children: 
         ? undefined
         : createSolidDriveClient({
             storageUrl: scope,
-            fetch: podScopedFetch(
-              session.fetch,
-              granted ? [session.storageUrl, scope] : session.storageUrl,
-            ),
+            fetch: foreignPreviewFetch(session, granted ? scope : undefined),
             webId: session.webId,
             provision: false,
           }),

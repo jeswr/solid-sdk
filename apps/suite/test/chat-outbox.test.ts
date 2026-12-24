@@ -52,7 +52,15 @@ it("keeps failed drafts durable until Retry or Discard, preserving the intent ID
   expect(send).toHaveBeenCalledOnce();
   await restored.queue.retry(item.id);
   expect(send).toHaveBeenCalledTimes(2);
-  expect(send.mock.calls[0]).toEqual(send.mock.calls[1]);
+  // Each attempt has its own deadline; the message, its ID and its time are the same.
+  const [initial, retried] = send.mock.calls.map(([target, draft, { id, at } = {}]) => [
+    target,
+    draft,
+    id,
+    at,
+  ]);
+  expect(initial).toEqual([room, "Draft", item.localId, item.at]);
+  expect(retried).toEqual(initial);
   expect(restored.sdk.pending()).toEqual([]);
   await restored.queue.retry("absent");
   await restored.queue.discard(item.id);
@@ -196,6 +204,7 @@ it("keeps a queued reply in its thread through the durable queue and delivers it
     id: good.localId,
     at: good.at,
     inReplyTo: parent,
+    signal: expect.any(AbortSignal),
   });
   expect(send.mock.calls.map(([, text]) => text)).not.toContain("bad");
 });

@@ -65,11 +65,14 @@ export interface I18nOptions<C extends Catalog> {
   english: C;
   catalogs?: Readonly<Record<string, PartialCatalog<C>>>;
   locale?: string;
+  /** The locale for dates and times (see `resolveDateLocale`); the language itself by default. */
+  dateLocale?: string | undefined;
   warn?: (warning: I18nWarning) => void;
 }
 
 export interface I18n<C extends Catalog> extends ReturnType<typeof createFormatters> {
   locale: string;
+  dateLocale: string;
   t: Translator<C>;
 }
 
@@ -77,9 +80,11 @@ export function createI18n<const C extends Catalog>({
   english,
   catalogs = {},
   locale: requested = "en",
+  dateLocale: requestedDates,
   warn,
 }: I18nOptions<C>): I18n<C> {
   const locale = negotiateLocale(requested, [], ["en", ...Object.keys(catalogs)]);
+  const dateLocale = requestedDates ?? locale;
   // Catalog strings are finite, so parse each one once per translator.
   const compiled = new Map<string, CompiledMessage>();
   const reported = new Set<string>();
@@ -129,5 +134,10 @@ export function createI18n<const C extends Catalog>({
     }
     return key;
   };
-  return { locale, t: translate as Translator<C>, ...createFormatters(locale) };
+  return {
+    locale,
+    dateLocale,
+    t: translate as Translator<C>,
+    ...createFormatters(locale, dateLocale),
+  };
 }

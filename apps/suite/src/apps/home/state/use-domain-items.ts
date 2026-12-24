@@ -29,7 +29,7 @@ import {
   readTypeIndexes,
 } from "../lib/model/type-index";
 import { cardView } from "./presentation";
-import { onStorageChange } from "./storage-changes";
+import { onStorageChange, REVALIDATE_MS } from "./storage-changes";
 import { storageUsage } from "./storage-usage";
 
 interface Snapshot {
@@ -144,6 +144,7 @@ function createDomainStore(session: HomeSession) {
   /** Counts refreshes, so that a storage total never outlives the cards it was counted for. */
   let round = 0;
   let lastFocus = 0;
+  let lastRead = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let detach: (() => void) | undefined;
   type IndexSource = { locations: readonly RegisteredLocation[]; via: readonly string[] };
@@ -168,6 +169,7 @@ function createDomainStore(session: HomeSession) {
       return Promise.resolve();
     }
     const current = ++round;
+    lastRead = Date.now();
     let open = true;
     /** The cards are settled: a waiting refresh can start, and new ones needn't wait. */
     const finish = () => {
@@ -369,8 +371,14 @@ function createDomainStore(session: HomeSession) {
     clearTimeout(timer);
     timer = setTimeout(() => void refresh(), 300);
   };
+  // Focus alone reads the whole pod at most once a minute; a real change is read at once.
+  const revalidate = () => {
+    if (Date.now() - lastRead >= REVALIDATE_MS) void refresh();
+  };
   const focus = () => {
-    if (Date.now() - lastFocus >= 60_000) {
+    // A session with live updates reports focus itself, as a change of its storage root.
+    if (detach) return;
+    if (Date.now() - lastFocus >= REVALIDATE_MS) {
       lastFocus = Date.now();
       void refresh();
     }
@@ -383,7 +391,9 @@ function createDomainStore(session: HomeSession) {
       if (listeners.size === 1) {
         // Demo subscribe is its liveUpdates capability. Future sessions can omit it via caps.
         detach =
-          session.caps?.liveUpdates === false ? undefined : onStorageChange(session, invalidate);
+          session.caps?.liveUpdates === false
+            ? undefined
+            : onStorageChange(session, invalidate, revalidate);
         if (typeof window !== "undefined") {
           window.addEventListener("focus", focus);
           window.addEventListener("online", invalidate);
@@ -393,6 +403,7 @@ function createDomainStore(session: HomeSession) {
         listeners.delete(listener);
         if (!listeners.size) {
           detach?.();
+          detach = undefined;
           clearTimeout(timer);
           if (typeof window !== "undefined") {
             window.removeEventListener("focus", focus);

@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import type { FetchForOptions } from "@jeswr/pod-auth";
 import { en } from "@jeswr/suite-i18n";
 export interface SuiteAccount {
@@ -60,8 +61,20 @@ export interface SessionBackend {
    */
   readonly whenExpired?: "remove";
   restore(): Promise<SuiteAccount | null>;
-  /** Every account this backend can restore at once; backends without it restore one. */
-  restoreAll?(): Promise<SuiteAccount[]>;
+  /**
+   * Every account this backend can restore at once; backends without it restore one.
+   * `onRestored` hears of each account as soon as it is live, before slower ones have settled.
+   * `again` tries the accounts that are not live once more, leaving live ones alone.
+   */
+  restoreAll?(
+    onRestored?: (account: SuiteAccount) => void,
+    options?: { again?: boolean },
+  ): Promise<SuiteAccount[]>;
+  /**
+   * Whether this account's session is remembered but could not be checked (no connection, or
+   * a provider that did not answer), rather than ended. Read once a restore has settled.
+   */
+  unverified?(account: SuiteAccount): boolean;
   /**
    * Every account this backend holds a stored sign-in for, whichever tab made it and whether or
    * not it restored. "Sign out of all accounts" ends these too.
@@ -69,6 +82,12 @@ export interface SessionBackend {
   storedAccounts?(): Promise<SuiteAccount[]>;
   signIn(hint: SignInHint, options?: SignInOptions): Promise<SuiteAccount>;
   signOut(account: SuiteAccount): Promise<SignOutResult>;
+  /**
+   * Another tab signed this account out: let go of its session here and settle nothing else. A
+   * backend with this method has its sign-outs recorded, shared with other tabs, and finished on
+   * a later start when the tab closed first.
+   */
+  signedOutElsewhere?(account: SuiteAccount): void;
   fetchFor(account: SuiteAccount, options?: FetchForOptions): typeof fetch;
   /**
    * Let this account open one resource or container on another person's storage, for this

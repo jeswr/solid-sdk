@@ -9,7 +9,12 @@ const description = "https://pod.example/.well-known/solid";
 const index = `${root}settings/privateTypeIndex.ttl`;
 
 /** A stock Community Solid Server pod with ACP: new files get no access document of their own. */
-function pod(member: string, resources = [root, `${root}settings/`, index], link = "acl") {
+function pod(
+  member: string,
+  resources = [root, `${root}settings/`, index],
+  link = "acl",
+  described = description,
+) {
   const rules = `@prefix acl: <http://www.w3.org/ns/auth/acl#>.
     @prefix acp: <http://www.w3.org/ns/solid/acp#>.
     <#root> a acp:AccessControlResource; acp:resource <${root}>;
@@ -33,7 +38,7 @@ function pod(member: string, resources = [root, `${root}settings/`, index], link
       headers.append("link", '<http://www.w3.org/ns/pim/space#Storage>; rel="type"');
       headers.append(
         "link",
-        `<${description}>; rel="http://www.w3.org/ns/solid/terms#storageDescription"`,
+        `<${described}>; rel="http://www.w3.org/ns/solid/terms#storageDescription"`,
       );
     }
     if (body === undefined) return new Response(null, { status: 404, headers });
@@ -75,6 +80,15 @@ describe("a private index on an ACP pod", () => {
     await expect(verifyPrivateIndexAccess(index, owner, root, pod(member))).rejects.toThrow(
       PrivateIndexAccessError,
     );
+  });
+
+  it("asks nothing of another server that the pod says describes it", async () => {
+    const outside = vi.fn(async () => new Response(null, { status: 401 }));
+    vi.stubGlobal("fetch", outside);
+    const elsewhere = pod(`<${owner}>`, undefined, "acl", "https://elsewhere.example/about");
+    await verifyPrivateIndexAccess(index, owner, root, elsewhere).catch(() => {});
+    for (const [input] of [...outside.mock.calls, ...elsewhere.mock.calls] as unknown[][])
+      expect(String(input instanceof Request ? input.url : input).startsWith(root)).toBe(true);
   });
 
   it("refuses when an ACP relation names a document that does not exist", async () => {

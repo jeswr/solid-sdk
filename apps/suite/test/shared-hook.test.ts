@@ -289,3 +289,14 @@ it("restores a hidden item and tolerates unreadable Tasks preferences", async ()
   // The first account's hide stands: the retained Undo did nothing after the switch.
   expect(localStorage.getItem(sharedAccountKey("hook-alice"))).toContain(note.object as string);
 });
+
+it("still undoes a removal after the page is left", async () => {
+  session = makeSession("left");
+  const view = await mount(h(Probe));
+  await act(async () => result.remove(note.object as string));
+  const retained = result.restore;
+  await view.unmount();
+  expect(localStorage.getItem(sharedAccountKey("left"))).toContain(note.object as string);
+  retained(note.object as string);
+  expect(localStorage.getItem(sharedAccountKey("left"))).not.toContain(note.object as string);
+});

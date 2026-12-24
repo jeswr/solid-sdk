@@ -33,7 +33,7 @@ export interface ShellFrameProps {
   topBar: Omit<TopBarProps, "sidebarToggle" | "detailsToggle">;
   /** Pass null for pages without app navigation. */
   sidebar: SidebarNavProps | null;
-  details?: Omit<DetailsPaneProps, "onClose"> & {
+  details?: Omit<DetailsPaneProps, "onClose" | "heading"> & {
     /** Controlled visibility; when omitted, the shell preference owns visibility. */
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
@@ -329,11 +329,12 @@ export function ShellFrame({
               open={narrowSheet === "details"}
               onOpenChange={setDetails}
               side="right"
-              title={detailsContent.bare ? detailsContent.title : "Details"}
+              title={detailsContent.title || "Details"}
+              closeLabel="Close details"
               bare={detailsContent.bare ?? false}
               restoreFocus={restoreDetailsFocus}
             >
-              <DetailsPane {...detailsContent} />
+              <DetailsPane {...detailsContent} heading={false} />
             </ShellSheet>
           )}
         </>

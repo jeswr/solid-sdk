@@ -214,9 +214,7 @@ it("JSON is laid out without changing what it says", () => {
 it("writes dates the way the reader's own locale does", () => {
   const day = new Date(2026, 9, 5, 23, 30);
   expect(formatLocalDay(day, "de-DE")).toBe(
-    new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", year: "numeric" }).format(
-      day,
-    ),
+    new Intl.DateTimeFormat("de-DE", { dateStyle: "medium" }).format(day),
   );
   expect(formatModified(day, new Date(2026, 11, 1), "en-GB")).toBe("5 Oct 2026");
 });

@@ -7,7 +7,7 @@ import { useDrive } from "./drive-context";
 
 export function useItemOwner(url: string | undefined): ItemOwner | undefined {
   const {
-    session: { storageUrl, webId, fetch: http },
+    session: { storageUrl, webId, fetch: http, mode },
   } = useDrive();
   const [result, setResult] = useState<{
     url: string;
@@ -24,14 +24,14 @@ export function useItemOwner(url: string | undefined): ItemOwner | undefined {
     void resolveItemOwner(url, {
       storageUrl,
       webId,
-      fetch: foreignSecondaryFetch({ storageUrl }, url),
+      fetch: foreignSecondaryFetch({ storageUrl, mode, fetch: http }, url),
     }).then((owner) => {
       if (live) setResult({ url, storageUrl, webId, http, owner });
     });
     return () => {
       live = false;
     };
-  }, [url, storageUrl, webId, http]);
+  }, [url, storageUrl, webId, http, mode]);
   if (url && isOwnStorage(url, storageUrl)) return { webId, label: "You" };
   return result?.url === url &&
     result?.storageUrl === storageUrl &&

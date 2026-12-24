@@ -124,6 +124,20 @@
   border-radius: var(--radius-lg);
   background: var(--surface);
 }
+/* In the browser's top layer, over what follows and never clipped by a scrolling dialog. The
+   picker sets where; without popover support the list stays in the page, above. */
+.su-contact-list[popover] {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  height: auto;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--foreground);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-2);
+}
 .su-contact-list[hidden] {
   display: none;
 }
@@ -416,9 +430,6 @@
   overflow-wrap: anywhere;
 }
 .su-switch {
-  width: var(--space-10);
-  height: var(--space-6);
-  min-height: var(--space-6);
   padding: calc(var(--space-1) / 2);
   background: var(--surface-3);
   border-radius: var(--radius-full);
@@ -435,7 +446,7 @@
   background: var(--foreground-muted);
 }
 .su-switch[data-state="checked"] .su-switch-thumb {
-  margin-left: auto;
+  margin-inline-start: auto;
   background: var(--primary-foreground);
 }
 .su-consequence {
@@ -505,13 +516,8 @@
   :where(.su-people-picker, .su-sheet, .su-confirm, .su-permission) .su-button,
   .su-chip,
   .su-input,
-  .su-checkbox,
-  .su-switch,
   .su-permission-trigger {
     min-height: 44px;
-  }
-  .su-checkbox {
-    min-width: 44px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

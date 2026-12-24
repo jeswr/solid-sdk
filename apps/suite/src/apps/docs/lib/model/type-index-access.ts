@@ -28,14 +28,13 @@ export async function verifyPrivateIndexAccess(
   let resource = assertWithinPodScope(root, indexUrl);
   /** ACP adds up the rules of every folder above, which pod-access judges. */
   const verifyAcp = async () => {
-    // Discovery reads the server's public storage description, outside the pod: no credentials.
-    const fetch: typeof globalThis.fetch = async (input, init) => {
-      const url = new URL(input instanceof Request ? input.url : input);
-      if (url.href.startsWith(root)) return scopedFetch(input, init);
-      return url.origin === new URL(root).origin
-        ? globalThis.fetch(url, { ...init, credentials: "omit" })
-        : new Response(null, { status: 404 });
-    };
+    // Discovery reads the server's public storage description, outside the pod but never on
+    // another server: no credentials.
+    const outside = createPodScopedFetch(new URL("/", root).href, { fetch: globalThis.fetch });
+    const fetch: typeof globalThis.fetch = async (input, init) =>
+      new Request(input).url.startsWith(root)
+        ? scopedFetch(input, init)
+        : outside(input, { ...init, credentials: "omit" });
     const session = { fetch, storageUrl: root, webId: owner, mode: "solid" };
     if (!(await ensurePrivateIndexAccess(session, indexUrl, owner)))
       throw new PrivateIndexAccessError(indexUrl);

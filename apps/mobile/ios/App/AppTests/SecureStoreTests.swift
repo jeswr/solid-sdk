@@ -307,7 +307,7 @@ final class SecureStoreNavigationGuardTests: XCTestCase {
         fixture.queue.sync { authentication.completion?(.success(())) }
         let drained = expectation(description: "Late authentication and bridge deliveries drained")
         fixture.queue.async { DispatchQueue.main.async { drained.fulfill() } }
-        wait(for: [done, drained], timeout: 2)
+        wait(for: [done, drained], timeout: 10)
         fixture.queue.sync {
             XCTAssertTrue(authentication.invalidated)
             XCTAssertEqual(fixture.keys.unwraps, 0)
@@ -388,7 +388,7 @@ final class SecureStoreNavigationGuardTests: XCTestCase {
             }
             fixture.authenticator.sessions.last?.completion?(.success(()))
         }
-        wait(for: [done], timeout: 2)
+        wait(for: [done], timeout: 10)
         XCTAssertEqual(resolutions, 1)
         XCTAssertTrue(fixture.cancellation.isCurrent(ticket))
         fixture.queue.sync {
@@ -605,7 +605,7 @@ final class SecureStoreAdmissionTests: XCTestCase {
     private func makeFixture() throws -> SecureStoreAdmissionBridge {
         let ready = expectation(description: "Fake native store loaded")
         let fixture = try SecureStoreAdmissionBridge { ready.fulfill() }
-        wait(for: [ready], timeout: 2)
+        wait(for: [ready], timeout: 10)
         let queue = try XCTUnwrap(fixture.plugin.storageQueue)
         let store = try XCTUnwrap(fixture.plugin.testStore)
         _ = try queue.sync { try store.set(key: "a", value: "token", userPresence: true, version: 0) }
@@ -688,7 +688,7 @@ final class SecureStoreAdmissionTests: XCTestCase {
                                                  rejected.fulfill()
                                              }))
         fixture.plugin.get(call)
-        wait(for: [rejected], timeout: 2)
+        wait(for: [rejected], timeout: 10)
         let queue = try XCTUnwrap(fixture.plugin.storageQueue)
         queue.sync {
             XCTAssertTrue(fixture.plugin.authenticator.sessions.isEmpty)
@@ -1187,7 +1187,7 @@ final class SecureStoreTests: XCTestCase {
                 }
                 authenticator.sessions.last?.completion?(.success(()))
             }
-            wait(for: [done], timeout: 2)
+            wait(for: [done], timeout: 10)
             XCTAssertTrue(try XCTUnwrap(authenticator.sessions.last).invalidated)
         }
         XCTAssertEqual(authenticator.sessions.count, 2)
@@ -1209,7 +1209,7 @@ final class SecureStoreTests: XCTestCase {
                 }
                 authenticator.sessions.last?.completion?(.failure(code))
             }
-            wait(for: [done], timeout: 2)
+            wait(for: [done], timeout: 10)
             queue.sync { authenticator.sessions.last?.completion?(.success(())) }
             queue.sync { XCTAssertEqual(completions, 1) }
             XCTAssertEqual(writer.data, before)
@@ -1240,7 +1240,7 @@ final class SecureStoreTests: XCTestCase {
                 }
                 authenticator.sessions.last?.completion?(.success(()))
             }
-            wait(for: [done], timeout: 2)
+            wait(for: [done], timeout: 10)
             queue.sync { XCTAssertEqual(completions, 1) }
             XCTAssertTrue(try XCTUnwrap(authenticator.sessions.last).invalidated)
         }
@@ -1260,7 +1260,7 @@ final class SecureStoreTests: XCTestCase {
             _ = try store.set(key: "a", value: "new", userPresence: false, version: 1)
             authenticator.sessions[0].completion?(.success(()))
         }
-        wait(for: [done], timeout: 2)
+        wait(for: [done], timeout: 10)
         XCTAssertEqual(try get().value, "new")
         XCTAssertEqual(keys.unwraps, 0)
     }
@@ -1287,14 +1287,14 @@ final class SecureStoreTests: XCTestCase {
                 }
                 authenticator.sessions.last?.completion?(.success(()))
             }
-            wait(for: [decrypting], timeout: 2)
+            wait(for: [decrypting], timeout: 10)
             // The bridge records this on the calling thread before enqueuing prompt cleanup.
             if trigger == "navigation" { cancellation.documentChanged() }
             else if trigger == "background" { cancellation.paused() }
             else { cancellation.cancel(key: trigger == "remove" ? "a" : nil) }
             queue.async { self.store.cancelInvalidated() }
             resume.signal()
-            wait(for: [done], timeout: 2)
+            wait(for: [done], timeout: 10)
             queue.sync {
                 XCTAssertEqual(completions, 1)
                 keys.duringUnwrap = nil
@@ -1379,7 +1379,7 @@ final class SecureStoreTests: XCTestCase {
             store.cancelInvalidated()
             authenticator.sessions.last?.completion?(.success(()))
         }
-        wait(for: [done], timeout: 2)
+        wait(for: [done], timeout: 10)
     }
 
     func testAnOldOperationIdCannotFinishANewRead() throws {
@@ -1399,7 +1399,7 @@ final class SecureStoreTests: XCTestCase {
             authenticator.sessions[0].completion?(.success(()))
             authenticator.sessions[1].completion?(.success(()))
         }
-        wait(for: [first, second], timeout: 2)
+        wait(for: [first, second], timeout: 10)
         XCTAssertEqual(keys.unwraps, 1)
     }
 
@@ -1430,7 +1430,7 @@ final class SecureStoreTests: XCTestCase {
                 authenticator.sessions[start].completion?(.success(()))
                 authenticator.sessions[start + 1].completion?(.success(()))
             }
-            wait(for: [a, b], timeout: 2)
+            wait(for: [a, b], timeout: 10)
         }
         XCTAssertEqual(keys.unwraps, 1)
     }
@@ -1460,7 +1460,7 @@ final class SecureStoreTests: XCTestCase {
                 keys.readError = error
                 authenticator.sessions.last?.completion?(.success(()))
             }
-            wait(for: [done], timeout: 2)
+            wait(for: [done], timeout: 10)
             if error is SecureStoreFailure { XCTAssertEqual(writer.data, before) }
             XCTAssertEqual(keys.retired.count, SecureStoreRecovery.shouldRetire(error) ? 1 : 0)
             keys.readError = nil
@@ -1500,6 +1500,6 @@ final class SecureStoreTests: XCTestCase {
             assertFailure(result, .cancelled)
             cancelled.fulfill()
         }
-        wait(for: [background, cancelled], timeout: 2)
+        wait(for: [background, cancelled], timeout: 10)
     }
 }

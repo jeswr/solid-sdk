@@ -9,6 +9,7 @@ import {
 } from "@jeswr/suite-sdk/shared";
 import type { DrivePreferences } from "@/apps/drive/state/prefs";
 import { encodeRef } from "@/lib/refs";
+import { isDemoAddress } from "../demo-pod/constants";
 import { ANNOUNCED_QUERY } from "./announced";
 
 export { sharedApps } from "@jeswr/suite-sdk/shared";
@@ -41,18 +42,40 @@ export function sharedItemHref(item: SharedItem, storageUrl?: string): string {
       encodeRef,
       shared: true,
       ...(storageUrl ? { storageUrl } : {}),
+      // The demo's friends are its own fiction, so their items open in the apps that can show them.
       // The pod boundary, not the origin: one host may serve many path-based pods.
       // `announced` is sticky: recording a preview as opened never lifts it for a sender's link.
       previewOnly:
-        item.announced === true ||
-        (item.source === "inbox" &&
-          (item.fromAnotherPod === true || !storageUrl || !isWithinPodScope(storageUrl, item.url))),
+        !(isDemoAddress(item.url) && isDemoAddress(storageUrl ?? "")) &&
+        (item.announced === true ||
+          (item.source === "inbox" &&
+            (item.fromAnotherPod === true ||
+              !storageUrl ||
+              !isWithinPodScope(storageUrl, item.url)))),
     },
   );
   // The preview records the open with this provenance, so it survives the inbox forgetting it.
   return item.announced === true && href.startsWith("/drive/")
     ? `${href}?${ANNOUNCED_QUERY}`
     : href;
+}
+const THINGS: Readonly<Record<string, string>> = {
+  album: "an album",
+  audio: "a track",
+  calendar: "a calendar",
+  document: "a document",
+  event: "an event",
+  folder: "a folder",
+  note: "a note",
+  photo: "a photo",
+  playlist: "a playlist",
+  spreadsheet: "a spreadsheet",
+  task: "a task",
+  "task-list": "a task list",
+};
+/** What a shared item is, in words: "a document". */
+export function sharedThing(item: Pick<SharedItem, "kind" | "url">): string {
+  return THINGS[item.kind] ?? (item.url.endsWith("/") ? "a folder" : "a file");
 }
 /** Display the sender assertion without fetching an untrusted third-party profile. */
 export function sharedSender(value: string | undefined): string {

@@ -73,7 +73,19 @@ it.each([
   [item({ type: "Announce", summary: "Shared with you as " }), "Shared with you as"],
   [item({ type: "Announce", target: "tracker" }), "A task was assigned to you"],
   [item({ type: "Create", target: "document" }), "You were mentioned in a comment"],
-  [item({ type: "Offer" }), "You were invited to a room"],
+  [item({ type: "Offer" }), "You have a new invitation or request"],
+  [
+    item({ type: "Offer", object: "https://pod.example/file.pdf" }),
+    "You have a new invitation or request",
+  ],
+  [
+    item({ type: "Offer", object: "https://pod.example/chat/rooms/team/" }),
+    "You were invited to a room",
+  ],
+  [
+    item({ type: "Offer", object: "https://pod.example/events/a1/index.ttl" }),
+    "You were invited to an event",
+  ],
   [item({ summary: "  ", content: "  " }), "New inbox notification"],
 ])("uses a stable kind fallback for %o", async (notification, title) => {
   list.mockResolvedValue([notification]);
@@ -278,6 +290,32 @@ it.each([
 ])("does not link malformed room offers: %s", async (object) => {
   list.mockResolvedValue([item({ type: "Offer", object })]);
   expect((await source().list(signal()))[0]).not.toHaveProperty("href");
+});
+
+it.each([
+  "https://bob.example/events/a1/index.ttl",
+  "https://bob.example/events/a1/index.ttl#it",
+])("opens an event invitation where a guest can answer it: %s", async (object) => {
+  list.mockResolvedValue([item({ type: "Offer", object, summary: "Summer party" })]);
+  expect((await source().list(signal()))[0]).toMatchObject({
+    title: "Summer party",
+    href: `/events/view?event=${encodeURIComponent("https://bob.example/events/a1/index.ttl")}`,
+  });
+});
+
+it.each([
+  "https://bob:secret@bob.example/events/a1/index.ttl",
+  "https://bob.example/events/a1/index.ttl?next=1",
+  "https://bob.example/events/a1/index.ttl#other",
+  "https://bob.example/events/a1/rsvps/one.ttl",
+  "https://bob.example/events/index.ttl",
+  `https://bob.example/events/${"a".repeat(2000)}/index.ttl`,
+  "ftp://bob.example/events/a1/index.ttl",
+])("does not link an Offer that names no plain event: %s", async (object) => {
+  list.mockResolvedValue([item({ type: "Offer", object })]);
+  const [offer] = await source().list(signal());
+  expect(offer).not.toHaveProperty("href");
+  expect(offer?.title).toBe("You have a new invitation or request");
 });
 
 it("deduplicates invitation containers and canonical subjects with the shared reader", async () => {
