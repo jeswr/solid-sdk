@@ -78,7 +78,8 @@ if (description.protocol === 'solid') {
 }
 ```
 
-The resolver uses a shared memory cache unless one is supplied. Both cache factories implement
+The resolver uses a shared memory cache unless one is supplied. Calls made together for one URL and
+cache take turns, so a server is asked once; each keeps its own transport and signal. Both cache factories implement
 `DescriptionCache`, including longest-prefix lookup with URL origin and path boundaries.
 Records include the description and optional probe. Memory cache reads/writes copy records;
 IndexedDB persists the same data using raw browser APIs, with no runtime adapter dependency.

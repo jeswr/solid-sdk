@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { createPodClient } from "@jeswr/storage-client";
-import { describe, expect, it, vi } from "vitest";
-import { sessionCapabilitiesCache } from "@/lib/session/capabilities-cache";
+import { expect, it, vi } from "vitest";
+import { forgetCapabilities, sessionCapabilitiesCache } from "@/lib/session/capabilities-cache";
 
 const ROOT = "https://seed.demo.pod/";
 
@@ -12,7 +12,6 @@ it("the demo seed is read by the current resolver, so the fixture is never redis
     throw new Error("the seeded demo pod must not be requested");
   });
   const capabilities = await sessionCapabilitiesCache({
-    fetch,
     mode: "demo",
     storageUrl: ROOT,
     webId: `${ROOT}profile/card#me`,
@@ -26,47 +25,25 @@ it("the demo seed is read by the current resolver, so the fixture is never redis
   });
 });
 
-describe("a real pod", () => {
-  const Links = {
-    link: '<http://www.w3.org/ns/pim/space#Storage>; rel="type", <.acl>; rel="acl", <.meta>; rel="http://www.w3.org/ns/solid/terms#storageDescription"',
-    allow: "GET, HEAD, PUT, PATCH",
+it("a real pod is asked what it supports once for each account, until it signs out", async () => {
+  // Each app, and each privacy check, used to put the same questions to the pod again.
+  const link =
+    '<http://www.w3.org/ns/pim/space#Storage>; rel="type", <.acl>; rel="acl", <.meta>; rel="http://www.w3.org/ns/solid/terms#storageDescription"';
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input) =>
+    String(input).endsWith(".meta")
+      ? new Response("", { headers: { "content-type": "text/turtle" } })
+      : new Response(null, { headers: { link, allow: "GET, HEAD, PUT, PATCH" } }),
+  );
+  const account = { storageUrl: ROOT, webId: `${ROOT}profile/card#me` };
+  const open = async (webId = account.webId) => {
+    const capabilities = await sessionCapabilitiesCache({ ...account, webId, mode: "solid" });
+    await createPodClient({ fetch, storage: ROOT, capabilities });
+    return fetch.mock.calls.splice(0).length;
   };
-  const pod = () =>
-    vi.fn<typeof globalThis.fetch>(async (input) =>
-      String(input).endsWith(".meta")
-        ? new Response("", { headers: { "content-type": "text/turtle" } })
-        : new Response(null, { headers: Links }),
-    );
-  const session = (fetch: typeof globalThis.fetch, storageUrl = ROOT) =>
-    ({ fetch, mode: "solid", storageUrl, webId: `${ROOT}profile/card#me` }) as const;
-
-  // Each app, and each privacy check, used to put the same few questions to the pod again.
-  it("is asked what it supports once, however many parts of the suite want to know", async () => {
-    const fetch = pod();
-    const open = async () => {
-      const capabilities = await sessionCapabilitiesCache(session(fetch));
-      return createPodClient({ fetch, storage: ROOT, capabilities });
-    };
-    await open();
-    const asked = fetch.mock.calls.length;
-    expect(asked).toBeGreaterThan(0);
-    const [first, second] = await Promise.all([open(), open()]);
-    expect(fetch.mock.calls.length).toBe(asked);
-    expect(first.features).toEqual(second.features);
-  });
-
-  it("is asked again after an answer that never came, and apart from another transport or pod", async () => {
-    const fetch = pod();
-    fetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
-    const failed = await sessionCapabilitiesCache(session(fetch));
-    expect(await failed.lookupPrefix(ROOT)).toBeUndefined();
-    const cache = await sessionCapabilitiesCache(session(fetch));
-    expect(cache).not.toBe(failed);
-    expect(await cache.lookupPrefix(ROOT)).toBeDefined();
-    expect(await sessionCapabilitiesCache(session(fetch))).toBe(cache);
-    expect(await sessionCapabilitiesCache(session(pod()))).not.toBe(cache);
-    expect(await sessionCapabilitiesCache(session(fetch, "https://other.example/"))).not.toBe(
-      cache,
-    );
-  });
+  const asked = await open();
+  expect(asked).toBeGreaterThan(0);
+  expect(await open()).toBe(0);
+  expect(await open("https://bob.example/#me")).toBe(asked);
+  forgetCapabilities(account);
+  expect(await Promise.all([open(), open()])).toEqual([asked, 0]);
 });

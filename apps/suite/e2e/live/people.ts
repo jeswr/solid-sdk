@@ -11,6 +11,7 @@ import {
   type Page,
   type Request,
 } from "@playwright/test";
+import { longestChain, type Sent } from "../longest-chain";
 import { deleteCreated, HOST, hostedPerson, recordCreated } from "./hosted";
 import { POD_ORIGIN, podUrl, SUITE_ORIGIN } from "./origins";
 
@@ -25,6 +26,8 @@ export interface Person {
 /** Every uncaught exception since a test last emptied this. */
 export const pageErrors: string[] = [];
 const pending = new WeakMap<Page, Set<Request>>();
+/** What each page has asked the pod since `podRequests` was last called for it. */
+const asked = new WeakMap<Page, Sent[]>();
 /** Whether an address is on a server under test, or a pod on its own hostname there. */
 const onServer = (url: string) =>
   HOST
@@ -35,6 +38,16 @@ const track = (page: Page) => {
   page.on("pageerror", (error) => pageErrors.push(`${page.url()} ${error.stack ?? error.message}`));
   const active = new Set<Request>();
   pending.set(page, active);
+  asked.set(page, []);
+  page.on("requestfinished", (request) => {
+    if (!onServer(request.url())) return;
+    const { startTime, responseEnd } = request.timing();
+    asked.get(page)?.push({
+      start: startTime,
+      end: startTime + responseEnd,
+      request: `${request.method()} ${request.url()}`,
+    });
+  });
   page.on("request", (request) => {
     if (onServer(request.url())) active.add(request);
   });
@@ -286,6 +299,34 @@ export async function settled(page: Page) {
       { intervals: [100], timeout: 45_000, message: "the page never stopped using the pod" },
     )
     .toBeGreaterThan(6);
+}
+
+/** Everything the page asked the pod since the last call, in order, once it has settled. */
+export async function podRequests(page: Page): Promise<Sent[]> {
+  await settled(page);
+  return (asked.get(page)?.splice(0) ?? []).sort((a, b) => a.start - b.start);
+}
+
+/**
+ * Do something that saves, and hold what it asks the pod to a budget. Each request that waits for
+ * the one before adds a journey to the server and back, which this machine hides and a pod in
+ * another country does not: twenty in a row is seconds before anything is saved.
+ */
+export async function withinBudget(
+  page: Page,
+  budget: { chain: number; requests: number },
+  save: () => Promise<unknown>,
+) {
+  await podRequests(page);
+  await save();
+  const sent = await podRequests(page);
+  const chain = longestChain(sent);
+  const description = `${chain.length} in sequence, ${sent.length} requests`;
+  test.info().annotations.push({ type: "pod", description });
+  expect
+    .soft(chain.length, `waits for too many requests in turn:\n${chain.join("\n")}`)
+    .toBeLessThanOrEqual(budget.chain);
+  expect.soft(sent.length, "sends too many requests").toBeLessThanOrEqual(budget.requests);
 }
 
 /** The open spreadsheet as the CSV a person can download: its cells are drawn on a canvas. */

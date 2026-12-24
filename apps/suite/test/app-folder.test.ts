@@ -17,11 +17,14 @@ import { appFolder, appFolderFetch, type FolderApp } from "../src/lib/app-folder
 import { sealPending } from "../src/lib/private-container";
 import { PrivateContainerError } from "../src/lib/private-container-error";
 import { privateSettingsFetch } from "../src/lib/private-settings";
+import { forgetCapabilities } from "../src/lib/session/capabilities-cache";
 import type { PodSession } from "../src/lib/session/types";
 import { aclBody, OWNER, ROOT, wacPod } from "./drive-wac-pod";
 
 vi.setConfig({ testTimeout: 60_000 });
 
+/** When any test's pod was last asked something. */
+let lastAsked = 0;
 type Pod = Awaited<ReturnType<typeof wacPod>>;
 /**
  * The pod as Community Solid Server answers for it: short ETags on access documents and, with
@@ -30,6 +33,7 @@ type Pod = Awaited<ReturnType<typeof wacPod>>;
 function asServer(pod: Pod, evidence = true): typeof globalThis.fetch {
   const versions: string[] = [];
   return async (input, init) => {
+    lastAsked = performance.now();
     const url = String(input);
     const request = new Headers(init?.headers);
     const match = /^"v(\d+)"$/.exec(request.get("if-match") ?? "");
@@ -54,6 +58,9 @@ function asServer(pod: Pod, evidence = true): typeof globalThis.fetch {
 }
 /** A pod whose new folders are readable by everyone, unless something says otherwise. */
 async function publicPod(evidence = true) {
+  // The last test's app may still be checking its own pod, which had this same address.
+  await vi.waitUntil(() => performance.now() - lastAsked > 100, { timeout: 10_000 });
+  forgetCapabilities({ webId: OWNER, storageUrl: ROOT });
   const pod = await wacPod();
   const card = `<${OWNER}> a <http://xmlns.com/foaf/0.1/Person>.`;
   await pod.pod.fetch(`${ROOT}profile`, {

@@ -8,7 +8,7 @@ import { DataFactory } from "n3";
 import { OWNER_ONLY_TRUST_MS } from "./access-changes";
 import { createAccountIdSet } from "./account-id-set";
 import { PrivateContainerError } from "./private-container-error";
-import { sessionCapabilitiesCache } from "./session/capabilities-cache";
+import { accountCapabilities } from "./session/capabilities-cache";
 import type { PodSession } from "./session/pod-session";
 
 /** The session fields an app container check needs. `mode` must come from the trusted session. */
@@ -69,11 +69,11 @@ export function privateContainerCheck(owner: ContainerOwner, app: string) {
   async function prove(url: string, created: boolean): Promise<boolean> {
     if (owner.mode === "demo") return verifyPrivateDemoAccess(owner, url, owner.webId);
     if (!client) {
-      const opened = sessionCapabilitiesCache(owner)
-        .then((capabilities) =>
-          createPodClient({ fetch: owner.fetch, storage: owner.storageUrl, capabilities }),
-        )
-        .then((pod) => pod.storage);
+      const opened = createPodClient({
+        fetch: owner.fetch,
+        storage: owner.storageUrl,
+        capabilities: accountCapabilities(owner),
+      }).then((pod) => pod.storage);
       client = opened;
       // A storage client that failed to open is not kept: the next check tries again.
       opened.catch(() => {

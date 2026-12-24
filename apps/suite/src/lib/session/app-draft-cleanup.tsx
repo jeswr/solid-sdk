@@ -5,6 +5,7 @@ import { toast } from "@jeswr/suite-ui";
 import { useEffect } from "react";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
 import type { SuiteAccount } from "@/shell/session/types";
+import { forgetCapabilities } from "./capabilities-cache";
 import { entryFor } from "./device-storage";
 
 /** Starts the id of a message that offers back a bookmark edit which was not saved. */
@@ -49,6 +50,7 @@ export function AppDraftCleanup() {
     () =>
       onBeforeSignOut(async (account) => {
         closeOffers(account);
+        forgetCapabilities(account);
         let storage: Storage | undefined;
         try {
           storage = localStorage;

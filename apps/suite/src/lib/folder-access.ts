@@ -4,7 +4,7 @@ import { setGrants } from "@jeswr/pod-access/roles";
 import { createPodClient, type StorageClient } from "@jeswr/storage-client";
 import { folderOfAccessDocument } from "./access-changes";
 import { type ContainerOwner, isEmptyContainer, sealPending } from "./private-container";
-import { sessionCapabilitiesCache } from "./session/capabilities-cache";
+import { accountCapabilities } from "./session/capabilities-cache";
 
 /** The widest group, beyond the owner, that can read something. */
 export type Readers = "anyone" | "signed-in" | "others";
@@ -40,11 +40,12 @@ const clients = new WeakMap<typeof globalThis.fetch, Promise<StorageClient>>();
 function open(owner: ContainerOwner, signal: AbortSignal): Promise<StorageClient> {
   const known = clients.get(owner.fetch);
   if (known) return known;
-  const opened = sessionCapabilitiesCache(owner)
-    .then((capabilities) =>
-      createPodClient({ fetch: uncached(owner), storage: owner.storageUrl, capabilities, signal }),
-    )
-    .then((pod) => pod.storage);
+  const opened = createPodClient({
+    fetch: uncached(owner),
+    storage: owner.storageUrl,
+    capabilities: accountCapabilities(owner),
+    signal,
+  }).then((pod) => pod.storage);
   clients.set(owner.fetch, opened);
   opened.catch(() => clients.delete(owner.fetch));
   return opened;

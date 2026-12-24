@@ -56,7 +56,6 @@ async function fixture(docsAcl?: string) {
   }
   const http = vi.fn<typeof fetch>((...args) => pod.fetch(...args));
   const capabilities = await sessionCapabilitiesCache({
-    fetch: http,
     mode: "demo",
     storageUrl: ROOT,
     webId: WEBID,

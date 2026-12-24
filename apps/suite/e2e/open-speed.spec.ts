@@ -3,6 +3,7 @@
 import { suiteApps } from "@jeswr/suite-ui";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
+import { longestChain, type Sent } from "./longest-chain";
 
 /**
  * How much an app may ask of a pod before it is usable. What makes an app slow on a real server
@@ -29,11 +30,6 @@ const ALLOWED: Record<string, Partial<typeof BUDGET>> = {
 // The demo that a visitor sees, with its story: more data than the other specs' plain demo.
 test.use({ storageState: { cookies: [], origins: [] } });
 
-interface Sent {
-  start: number;
-  end?: number;
-  request: string;
-}
 declare global {
   interface Window {
     suitePodRequests: Sent[];
@@ -99,21 +95,6 @@ async function settled(page: Page) {
     undefined,
     { timeout: 20_000, polling: 100 },
   );
-}
-
-/** The longest run of requests in which each started only after the one before had ended. */
-function longestChain(sent: readonly Sent[]): string[] {
-  const chains: string[][] = [];
-  sent.forEach((request, index) => {
-    let before: string[] = [];
-    for (let earlier = 0; earlier < index; earlier++) {
-      const { end } = sent[earlier] as Sent;
-      const chain = chains[earlier] as string[];
-      if (end !== undefined && end <= request.start && chain.length > before.length) before = chain;
-    }
-    chains.push([...before, request.request]);
-  });
-  return chains.reduce((longest, chain) => (chain.length > longest.length ? chain : longest), []);
 }
 
 const apps = suiteApps.map(({ slug }) => slug);

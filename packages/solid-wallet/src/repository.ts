@@ -277,7 +277,7 @@ export function createWalletRepository(options: {
       );
     await assertSupported();
     // Folders that already exist and pass their checks need nothing else. Anything short of that
-    // goes through provisioning below, one folder at a time, which decides what to report.
+    // goes through provisioning below, folder by folder, which decides what to report.
     const invalid: string[] = [];
     const first = opening ? observe((url) => invalid.push(url)) : undefined;
     try {
@@ -293,12 +293,16 @@ export function createWalletRepository(options: {
     const actual = await container(storage.root, "wallet");
     if (actual !== base) throw new Error("The pod assigned an unsupported wallet location");
     await privateAccess(base);
-    for (const name of ["files", "credentials"] as const) {
-      const actualChild = await container(base, name);
-      if (actualChild !== paths[name])
-        throw new Error("The pod assigned an unsupported wallet folder");
-      await privateAccess(actualChild);
-    }
+    // Side by side: neither rests on the other, and each takes a dozen requests in a row.
+    const children = await Promise.allSettled(
+      (["files", "credentials"] as const).map(async (name) => {
+        const actualChild = await container(base, name);
+        if (actualChild !== paths[name])
+          throw new Error("The pod assigned an unsupported wallet folder");
+        await privateAccess(actualChild);
+      }),
+    );
+    for (const child of children) if (child.status === "rejected") throw child.reason;
   }
   /**
    * Best effort and never throws. Nothing is registered into `settings/` or an index that is not

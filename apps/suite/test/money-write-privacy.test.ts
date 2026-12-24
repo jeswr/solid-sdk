@@ -9,9 +9,6 @@ vi.mock("@jeswr/pod-access/roles", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@jeswr/pod-access/roles")>()),
   ensurePrivateContainerAccess: mocks.ensure,
 }));
-vi.mock("../src/lib/session/capabilities-cache", () => ({
-  sessionCapabilitiesCache: async () => undefined,
-}));
 vi.mock("@jeswr/storage-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@jeswr/storage-client")>()),
   createPodClient: mocks.open,

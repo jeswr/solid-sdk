@@ -5,8 +5,9 @@
 
 import type { Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
+import { powerPointFile, zip } from "../../test/slides/pptx-fixtures";
 import { markKnownGap } from "./known-gaps";
-import { expect, settled, sheetCsv, test } from "./people";
+import { expect, settled, sheetCsv, test, withinBudget } from "./people";
 
 test.beforeEach(() => markKnownGap(test.info()));
 
@@ -30,6 +31,13 @@ test("Tasks keeps a task in the Inbox", async ({ page }) => {
   await expect(main(page).getByText("Water the tomatoes").first()).toBeVisible();
   await reload(page);
   await expect(main(page).getByText("Water the tomatoes").first()).toBeVisible();
+  // Everything is in place now, so this is what every save after the first costs.
+  await withinBudget(page, { chain: 1, requests: 1 }, async () => {
+    await page.keyboard.press("q");
+    await input.fill("Tie up the beans");
+    await input.press("Enter");
+    await expect(main(page).getByText("Tie up the beans").first()).toBeVisible();
+  });
 });
 
 test("Notes keeps a note", async ({ page }) => {
@@ -52,6 +60,10 @@ test("Docs keeps a document", async ({ page }) => {
   await expect(page.getByText("Cedar posts, two metres apart")).toBeVisible();
   await page.goto("/docs");
   await expect(main(page).getByText("Trellis plan").first()).toBeVisible();
+  // Search reads the document from the server; the list knows only the name.
+  await page.locator("input[data-global-search]").fill("cedar");
+  const found = page.getByRole("option", { name: /Trellis plan/ }).first();
+  await expect(found).toContainText("Cedar", { timeout: 20_000 });
 });
 
 test("Docs keeps two documents with the same name apart", async ({ page }) => {
@@ -96,6 +108,39 @@ test("Slides keeps a presentation", async ({ page }) => {
   await expect(title).toHaveText("Orchard update");
   await page.getByRole("navigation", { name: "Slides" }).getByRole("button").nth(1).click();
   await expect(title).toHaveText("What grew");
+});
+
+test("Slides opens a PowerPoint file from Drive, and brings it back from Trash", async ({
+  page,
+}) => {
+  await page.goto("/drive");
+  await page.getByTestId("drive-upload-input").setInputFiles({
+    name: "Harbour map.pptx",
+    mimeType: "",
+    buffer: Buffer.from(zip(powerPointFile())),
+  });
+  const file = page.getByRole("row", { name: /Harbour map\.pptx/ }).first();
+  await file.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Open with", exact: true }).press("ArrowRight");
+  await page.getByRole("menuitem", { name: /^Slides/ }).click();
+  const name = page.getByLabel("Presentation name", { exact: true });
+  await expect(name).toHaveValue("Harbour map");
+  await reload(page, "/slides");
+  await button(page, "Options for Harbour map").click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  // It moves to Trash once it can no longer be undone.
+  await expect(page.getByText("Deleted “Harbour map”")).toBeVisible();
+  await expect(page.getByText("Deleted “Harbour map”")).toBeHidden({ timeout: 15_000 });
+  await settled(page);
+  await page.goto("/drive/trash");
+  await button(page, "Restore: Harbour map").click();
+  await expect(page.getByText("Restored Harbour map")).toBeVisible();
+  await reload(page, "/slides");
+  await button(page, "Harbour map").click();
+  await expect(name).toHaveValue("Harbour map");
+  // The file it was made from is still there.
+  await page.goto("/drive");
+  await expect(file).toBeVisible();
 });
 
 test("Whiteboard keeps a board", async ({ page }) => {
@@ -242,7 +287,7 @@ test("Connect turns saved links into bookmarks", async ({ page }) => {
   await expect(main(page).getByText("Growing leeks").first()).toBeVisible();
 });
 
-test("Contacts keeps a contact", async ({ page }) => {
+test("Contacts keeps a contact, and Ask answers from it", async ({ page }) => {
   await page.goto("/contacts");
   await button(page, "Create address book").click();
   await page.getByRole("link", { name: "New contact", exact: true }).first().click();
@@ -252,6 +297,14 @@ test("Contacts keeps a contact", async ({ page }) => {
   await expect(page.getByText("Hazel Fenn").first()).toBeVisible();
   await reload(page, "/contacts");
   await expect(page.getByText("Hazel Fenn").first()).toBeVisible();
+  await page.goto("/ask");
+  const question = page.getByRole("textbox", { name: "Your question", exact: true });
+  await question.fill("What is Hazel's email address?");
+  await question.press("Enter");
+  await expect(page.getByRole("region", { name: "Answer", exact: true })).toContainText(
+    "hazel@example.org",
+    { timeout: 45_000 },
+  );
 });
 
 test("Mail keeps an imported mailbox", async ({ page }) => {
@@ -515,8 +568,11 @@ test("Wallet keeps a card, and puts its renewal in Tasks", async ({ page }) => {
   const add = page.getByRole("dialog");
   await add.getByLabel("Name for this card", { exact: true }).fill("Allotment cover");
   await add.getByLabel("Expires", { exact: true }).fill(nextMonth);
-  await add.getByRole("button", { name: "Add to wallet", exact: true }).click();
-  await expect(button(page, "Allotment cover")).toBeVisible();
+  // The first save: Wallet makes its three folders and closes them to everyone else.
+  await withinBudget(page, { chain: 1, requests: 1 }, async () => {
+    await add.getByRole("button", { name: "Add to wallet", exact: true }).click();
+    await expect(button(page, "Allotment cover")).toBeVisible();
+  });
   await reload(page);
   await button(page, "Allotment cover").click();
   const card = page.getByRole("dialog", { name: "Allotment cover", exact: true });

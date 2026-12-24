@@ -4,17 +4,18 @@ import { ensurePrivateContainerAccess } from "@jeswr/pod-access/roles";
 import { createPodClient } from "@jeswr/storage-client";
 import { createTemplateStore } from "@jeswr/suite-templates";
 import { warnRegistrationFailed } from "../registration-notice";
-import { sessionCapabilitiesCache } from "../session/capabilities-cache";
+import { accountCapabilities } from "../session/capabilities-cache";
 import type { PodSession } from "../session/pod-session";
 
 const stores = new WeakMap<PodSession, Promise<ReturnType<typeof createTemplateStore>>>();
 export function templatesForSession(session: PodSession) {
   let store = stores.get(session);
   if (!store) {
-    store = sessionCapabilitiesCache(session)
-      .then((capabilities) =>
-        createPodClient({ fetch: session.fetch, storage: session.storageUrl, capabilities }),
-      )
+    store = createPodClient({
+      fetch: session.fetch,
+      storage: session.storageUrl,
+      capabilities: accountCapabilities(session),
+    })
       .then(({ storage }) =>
         createTemplateStore({
           storage,
