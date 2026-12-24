@@ -309,6 +309,7 @@ function MoveDialog({
   const [nameError, setNameError] = useState<string>();
   const nameId = useId();
   const nameInput = useRef<HTMLInputElement>(null);
+  const findInput = useRef<HTMLInputElement>(null);
   const tree = useRef<HTMLDivElement>(null);
   const treeId = useId();
   const generation = useRef(0);
@@ -417,6 +418,14 @@ function MoveDialog({
     }
   };
 
+  // The folder to start from shows once those above it are read; the arrow keys go on from there.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each folder that is read can bring it
+  useEffect(() => {
+    const row = document.activeElement;
+    if (!target || !tree.current?.contains(row) || !row?.hasAttribute("data-node")) return;
+    tree.current.querySelector<HTMLElement>(`[data-node="${CSS.escape(target)}"]`)?.focus();
+  }, [nodes]);
+
   const visibleOrder = (): string[] => {
     if (!driveRoot) return [];
     const out: string[] = [];
@@ -431,6 +440,11 @@ function MoveDialog({
   };
 
   const onTreeKey = (event: KeyboardEvent) => {
+    if (event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey) {
+      // Typing in the tree looks for a folder: the letter goes to the field.
+      findInput.current?.focus();
+      return;
+    }
     const order = visibleOrder();
     if (!target) return;
     const index = order.indexOf(target);
@@ -574,6 +588,13 @@ function MoveDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="drv-dialog-md"
+        onOpenAutoFocus={(event) => {
+          // Not the field: on a phone that would cover the folders with a keyboard.
+          const row = tree.current?.querySelector<HTMLElement>("[data-node]");
+          if (!row) return;
+          event.preventDefault();
+          row.focus();
+        }}
         onCloseAutoFocus={restoreDialogFocus}
         onEscapeKeyDown={(event) => {
           if (newName === undefined && !finding) return;
@@ -595,6 +616,7 @@ function MoveDialog({
         </DialogHeader>
         {driveRoot && newName === undefined ? (
           <Input
+            ref={findInput}
             type="search"
             role="combobox"
             value={query}

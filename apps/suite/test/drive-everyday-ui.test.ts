@@ -345,7 +345,7 @@ describe("moving", () => {
     expect(dialog().textContent).toContain("They're in this folder now.");
     await click(button("New folder") as HTMLElement);
     await key(dialog().querySelector("input") as HTMLElement, "Escape");
-    expect(dialog().querySelector("input")).toBeNull();
+    expect(dialog().querySelector("form")).toBeNull();
     expect(button("New folder")).toBeDefined();
   });
 });

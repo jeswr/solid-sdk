@@ -85,11 +85,21 @@ interface IndexedItem extends Item {
 
 /** Words, rather than a code, an address or a colour such as `oklch(0.5 0.11 250)`. */
 const isText = (value: string) => /[\s@]/u.test(value) && !/^\w+\([^()]*\)$/u.test(value);
+/** How editors write the characters that mean something in HTML. */
+const ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#39;": "'",
+  "&nbsp;": " ",
+};
 /** Editors store rich text as HTML and mentions as links; only the words are searched and shown. */
 const plainText = (value: string) =>
   value
     .replace(/@\[([^\][]*)\]\([^()]*\)/gu, "$1")
     .replace(/<[^>]*>/gu, " ")
+    .replace(/&(?:amp|lt|gt|quot|#39|nbsp);/gu, (entity) => ENTITIES[entity] as string)
     .replace(/\s+/gu, " ")
     .trim();
 

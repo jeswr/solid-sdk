@@ -699,7 +699,7 @@ export function SearchView() {
     saved ? undefined : found.files,
     saved ? undefined : found.documents,
   );
-  const looking = !saved && inside.searching && Boolean(items) && !error;
+  const looking = !saved && inside.searching && Boolean(items);
   const all = useMemo(() => {
     if (!items) return undefined;
     const named = new Set(items.map((item) => item.url));
