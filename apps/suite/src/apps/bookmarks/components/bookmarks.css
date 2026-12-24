@@ -262,9 +262,23 @@
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
-.bkm-meta > time::before {
+/* After the site, so that a date on a line of its own doesn't start with it. */
+.bkm-site:not(:last-child)::before {
   content: "·";
-  margin-inline-end: var(--space-2);
+  position: absolute;
+  inset-inline-start: calc(100% + var(--space-1));
+}
+.bkm-meta > .bkm-site:not(:last-child) {
+  margin-inline-end: var(--space-1);
+}
+.bkm-paste {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 4px;
+  margin-block: auto;
+}
+.bkm-field:has(.bkm-paste) input {
+  padding-inline-end: 72px;
 }
 .bkm-read {
   display: inline-flex;

@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
-import { checkOwnerOnly } from "@jeswr/pod-access";
+import { checkOwnerOnly, createOwnerOnlySweep, type OwnerOnlySweep } from "@jeswr/pod-access";
 import { createTypeIndex, type TypeIndex } from "@jeswr/pod-type-index";
 import { serialize } from "@jeswr/rdf-serialize";
 import {
@@ -117,7 +117,7 @@ export function createBookmarkRepository(options: {
   let links: { rel: string; target: string }[] = [];
   /** What the listings read, with the time of writing that the folder gave for each. */
   const known = new Map<string, { record: StoredBookmark | undefined; written: number }>();
-  const verify = async (url: string) => {
+  const verify = async (url: string, sweep?: OwnerOnlySweep) => {
     const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
     const proofStorage: StorageClient = {
       ...storage,
@@ -127,8 +127,14 @@ export function createBookmarkRepository(options: {
     try {
       const owned = options.verifyOwnerOnly
         ? await options.verifyOwnerOnly(url)
-        : (await checkOwnerOnly({ storage: proofStorage, url, ownerWebId: options.profile }))
-            .private;
+        : (
+            await checkOwnerOnly({
+              storage: proofStorage,
+              url,
+              ownerWebId: options.profile,
+              sweep,
+            })
+          ).private;
       if (owned) return;
     } catch {
       // A failed verification is a privacy refusal.
@@ -304,8 +310,11 @@ export function createBookmarkRepository(options: {
       await verify(container);
       const created = await storage.create(container, null, { contentType: "text/turtle", links });
       try {
+        // Read alongside the check, but write nothing unless the check passes.
+        const reading = storage.read(created.url, readOptions());
+        reading.catch(() => {});
         await verify(created.url);
-        const fresh = await storage.read(created.url, readOptions());
+        const fresh = await reading;
         if ((await fresh.bytes()).length) throw new Error("The new resource is no longer empty");
         const normalized = { ...data, created: data.created ?? new Date() };
         const graph = buildBookmark(created.url, normalized);
@@ -340,9 +349,13 @@ export function createBookmarkRepository(options: {
       if (Object.hasOwn(patch, "url")) patch = { ...patch, url: canonicalUrl(patch.url) };
       version(record);
       await initialize();
-      await verify(container);
-      await verify(record.url);
-      const fresh = await storage.readRdf(record.url, readOptions());
+      // One write's own checks and its read go out together: one after another, a change to
+      // thousands of bookmarks took minutes. Nothing is written unless both checks pass.
+      const reading = storage.readRdf(record.url, readOptions());
+      reading.catch(() => {});
+      const sweep = createOwnerOnlySweep();
+      await Promise.all([verify(container, sweep), verify(record.url, sweep)]);
+      const fresh = await reading;
       if (fresh.etag !== record.etag)
         throw new StorageError("precondition-failed", {
           url: record.url,

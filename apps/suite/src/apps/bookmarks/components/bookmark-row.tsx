@@ -11,7 +11,7 @@ import {
 } from "@jeswr/suite-ui";
 import { Check, CheckSquare, Ellipsis, Pencil, Trash2, Undo2 } from "lucide-react";
 import { type CSSProperties, memo } from "react";
-import { formatDay } from "@/lib/dates";
+import { formatAge, formatDay } from "@/lib/dates";
 import { type BookmarkItem, bookmarkTitle, localDay } from "../lib/library";
 import { siteName, siteTile } from "../lib/links";
 import { Highlight } from "./highlight";
@@ -88,7 +88,9 @@ export const BookmarkRow = memo(function BookmarkRow({
             <Highlight text={siteName(data.url)} terms={terms} />
           </button>
           {data.created && (
-            <time dateTime={data.created.toISOString()}>{formatDay(localDay(data.created))}</time>
+            <time dateTime={data.created.toISOString()} title={formatDay(localDay(data.created))}>
+              {formatAge(data.created)}
+            </time>
           )}
           {read && (
             <span className="bkm-read">

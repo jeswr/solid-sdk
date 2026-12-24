@@ -16,6 +16,7 @@ import {
   useBookmarks,
 } from "../src/apps/bookmarks/state/bookmarks-context";
 import { undoHovered } from "../src/apps/bookmarks/state/undo-window";
+import { foldersOf } from "../src/lib/pod-reloads";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { AccountsContext } from "../src/shell/session/accounts-context";
 import { markSignedOut } from "../src/shell/session/signed-out";
@@ -28,6 +29,10 @@ vi.mock("@jeswr/solid-bookmark/pod", async (original) => ({
   ...(await original<typeof import("@jeswr/solid-bookmark/pod")>()),
   createBookmarkRepository: vi.fn(),
 }));
+vi.mock("../src/lib/pod-reloads", async (original) => {
+  const reloads = await original<typeof import("../src/lib/pod-reloads")>();
+  return { ...reloads, foldersOf: vi.fn(reloads.foldersOf) };
+});
 vi.mock("../src/apps/bookmarks/demo/sample", () => ({ ensureSample: vi.fn(async () => {}) }));
 const notify = vi.hoisted(() => vi.fn());
 const dismiss = vi.hoisted(() => vi.fn());
@@ -155,6 +160,8 @@ it("defers notification refreshes while an optimistic write is outstanding", asy
     await act(async () => f.host.querySelector("button")?.click());
     await act(async () => f.changed());
     expect(f.repo.list).toHaveBeenCalledTimes(1);
+    // Working out every bookmark's folder at each of its own writes slowed a long change down.
+    expect(foldersOf).not.toHaveBeenCalled();
     await act(async () => finish());
   } finally {
     await f.close();

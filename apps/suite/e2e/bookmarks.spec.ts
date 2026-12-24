@@ -371,3 +371,62 @@ test("responsive light and dark views, empty search, keyboard controls and offli
   await expect(page.locator(".bkm-item")).toHaveCount(6);
   await context.setOffline(false);
 });
+
+test("a link from the browser button is still there after signing in", async ({ page }) => {
+  // Signed out: what the browser button opens first is the sign-in page.
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("started")) {
+      sessionStorage.setItem("started", "1");
+      localStorage.setItem("suite.accounts.v1", JSON.stringify({ accounts: [], activeId: null }));
+    }
+  });
+  const asked: string[] = [];
+  page.on("request", (request) => asked.push(request.url()));
+  await page.goto(
+    `/bookmarks#${"add"}=https%3A%2F%2Freading.example%2Fslow-bread&title=Slow+bread&note=Fold+it`,
+  );
+  await expect(page).toHaveURL(/\/signin\?next=%2Fbookmarks$/);
+  await page.getByRole("button", { name: /demo/i }).click();
+  await expect(page).toHaveURL(/\/bookmarks$/);
+  await expect(page.getByLabel("Link to save")).toHaveValue("https://reading.example/slow-bread");
+  await expect(page.getByLabel("Title", { exact: true })).toHaveValue("Slow bread");
+  // Nothing is saved until the person says so, and no server heard of the link.
+  await expect(page.getByRole("link", { name: "Slow bread", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Slow bread", exact: true })).toBeVisible();
+  await saved(page);
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Slow bread", exact: true })).toBeVisible();
+  await expect(page.getByLabel("Link to save")).toHaveValue("");
+  expect(asked.filter((url) => /reading\.example|slow-bread/i.test(url))).toEqual([]);
+});
+
+test("one press saves the link that was copied, and a wrong one is explained at the box", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/bookmarks");
+  await expect(page.locator(".bkm-item")).toHaveCount(6);
+  const copy = (text: string) =>
+    page.evaluate((value) => navigator.clipboard.writeText(value), text);
+  const paste = page.getByRole("button", { name: "Paste and save the link you copied" });
+  await copy("https://example.net/recipes/lemon-drizzle-cake");
+  await paste.click();
+  const added = page.locator(".bkm-item").filter({ hasText: "Lemon drizzle cake" });
+  await expect(added).toBeVisible();
+  await expect(added.locator("time")).toHaveText(/now|seconds? ago|minutes? ago/);
+  await saved(page);
+  await copy("not something to save");
+  await paste.click();
+  const box = page.getByLabel("Link to save");
+  await expect(box).toBeFocused();
+  await expect(box).toHaveAccessibleDescription(/^What you copied isn't a link\..*Add tags after/);
+  await expect(page.locator("main")).not.toContainText("not something to save");
+  await box.fill("two words");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(box).toBeFocused();
+  await expect(box).toHaveAccessibleDescription(/^That doesn't look like a link/);
+  await page.reload();
+  await expect(added).toBeVisible();
+});

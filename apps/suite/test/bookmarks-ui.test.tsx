@@ -725,3 +725,60 @@ it("keeps the help under the link box in place, so the list never jumps from und
   const css = readFileSync("src/apps/bookmarks/components/bookmarks.css", "utf8");
   expect(css).not.toMatch(/\.bkm-quick-help\s*\{[^}]*display:/);
 });
+
+it("ties the message about a bad link to the box, and takes the reader back there", async () => {
+  await render();
+  const box = field("Link to save");
+  await type(box, "buy some bread");
+  await click(button("Save"));
+  const described = () =>
+    (box.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent);
+  expect(described()).toEqual([
+    expect.stringContaining("doesn't look like a link"),
+    expect.stringContaining("Add tags after the link"),
+  ]);
+  expect(document.activeElement).toBe(box);
+  await type(box, "example.com");
+  expect(described()).toEqual([expect.stringContaining("Add tags after the link")]);
+});
+
+it("saves a copied link with one press, and shows nothing else that was copied", async () => {
+  const readText = vi.fn(async () => "Worth a read: https://example.com/slow-bread-at-home.");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText } });
+  await render();
+  const pasteCopied = () => click(button("Paste and save the link you copied"));
+  await pasteCopied();
+  expect(store.add).toHaveBeenCalledExactlyOnceWith([
+    expect.objectContaining({
+      data: expect.objectContaining({ url: "https://example.com/slow-bread-at-home" }),
+    }),
+  ]);
+  readText.mockResolvedValueOnce("hunter2");
+  await pasteCopied();
+  expect(host.querySelector("[role=alert]")?.textContent).toContain("isn't a link");
+  expect(host.innerHTML).not.toContain("hunter2");
+  readText.mockRejectedValueOnce(new Error("denied"));
+  await pasteCopied();
+  expect(host.querySelector("[role=alert]")?.textContent).toContain("Paste the link into the box");
+  expect(store.add).toHaveBeenCalledOnce();
+  await type(field("Link to save"), "e");
+  expect(host.querySelector(".bkm-paste")).toBeNull();
+  Reflect.deleteProperty(navigator, "clipboard");
+});
+
+it("says how long ago a recent bookmark was saved, with the day at hand", async () => {
+  const day = 86_400_000;
+  snapshot.items = [
+    { id: "a", data: { url: "https://a.example/", created: new Date(Date.now() - 2 * day) } },
+    { id: "b", data: { url: "https://b.example/", created: new Date(Date.now() - 60 * day) } },
+  ];
+  await render();
+  const times = [...host.querySelectorAll(".bkm-item time")];
+  expect(times.map((time) => time.textContent)).toEqual([
+    "2 days ago",
+    times[1]?.getAttribute("title"),
+  ]);
+  expect(times[0]?.getAttribute("title")).toMatch(/\d{4}/);
+});

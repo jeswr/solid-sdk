@@ -161,6 +161,17 @@ export async function register(page: Page, { email, password }: Person) {
       await publish(answer.details.quad);
       await must(controls.account.webId, { webId });
     },
+    /** What the server refuses this WebID when it asks to read these addresses. */
+    async refusedTo(webId: string, urls: readonly string[]): Promise<string[]> {
+      const { id, secret } = await must(controls.account.clientCredentials, {
+        name: "reader",
+        webId,
+      });
+      return page.evaluate(requestAs, {
+        ...{ id, secret, endpoint: `${POD_ORIGIN}/.oidc/token` },
+        requests: urls.map((url) => ({ method: "GET", url })),
+      });
+    },
     /** Creates documents as the WebID's owner, for state an app should find already there. */
     async put(webId: string, documents: Record<string, string>) {
       const { id, secret } = await must(controls.account.clientCredentials, {
