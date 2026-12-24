@@ -27,7 +27,7 @@ import { AppHeading } from "@/shell/app-frame";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
 import { shownCounts } from "../lib/model/app-summaries";
-import { domainItemKey, nameFromUrl } from "../lib/model/discovery";
+import { domainItemKey, isOwnItem, nameFromUrl } from "../lib/model/discovery";
 import "@/lib/shared/shared.css";
 import { encodeRef } from "../../../lib/refs";
 import { DOMAINS, UNCATEGORISED, visibleDomains } from "../lib/model/domains";
@@ -50,6 +50,7 @@ import { useHomeAccess } from "../state/use-home-access";
 import { AppSummaries } from "./app-summaries";
 import { DomainIcon } from "./domain-icon";
 import { DomainNavigation } from "./domain-navigation";
+import { GetStarted } from "./get-started";
 import { useHomeSession } from "./home-app";
 import { HomeCard, HomeConnectionsContext } from "./home-card";
 import { HomeHeader, HomePod } from "./home-header";
@@ -145,6 +146,13 @@ export function HomePage({
     if (keep === false) removeTodayCopy(session);
   }, [keep, session]);
   const retry = () => void data.refresh();
+  // Only once everything was read: a pod that is slow to answer isn't an empty one.
+  const newcomer =
+    landing &&
+    online &&
+    !mayMissToday(loaded) &&
+    !data.apps.length &&
+    !loaded.items.some((item) => isOwnItem(item, session.storageUrl, session.webId));
   const nothingRead = !online && !data.items.length && data.status !== "ready";
   const saved = useMemo(
     () => (landing && nothingRead ? readTodayCopy(session) : undefined),
@@ -196,6 +204,7 @@ export function HomePage({
             asOf={data.loadedAt ?? saved?.savedAt}
             todayOnly={!!saved}
           />
+          {newcomer ? <GetStarted account={session} /> : null}
           <HomeToday
             items={data.items}
             status={data.status}
@@ -210,6 +219,7 @@ export function HomePage({
           <StartSomethingNew session={session} />
           <HomePod
             items={data.items}
+            storageUrl={session.storageUrl}
             used={data.used}
             measuring={data.measuring}
             access={access}

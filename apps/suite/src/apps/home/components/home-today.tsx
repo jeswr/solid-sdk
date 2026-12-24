@@ -10,6 +10,7 @@ import { dateLocale } from "@/lib/dates";
 import type { DomainItem } from "../lib/model/discovery";
 import { itemTitle, relativeTime } from "../state/presentation";
 import { headline, listsOn, recentWork, type TodayLists, todayLists } from "../state/today";
+import { copyMisses } from "../state/today-copy";
 import { useHomeSession } from "./home-app";
 import { useHomeLabels } from "./use-home-labels";
 
@@ -168,7 +169,7 @@ export function HomeToday({
   partial: boolean;
   now: number;
   /** The lists saved on this device, shown while the pod can't be read at all. */
-  copy?: TodayLists | undefined;
+  copy?: (TodayLists & { savedAt?: number }) | undefined;
   /** Called with the lists each time the pod was read. */
   save?: ((lists: TodayLists) => void) | undefined;
   /** Read everything again; left out while there is no connection. */
@@ -193,17 +194,20 @@ export function HomeToday({
     return <LoadingSkeleton preset="detail" count={4} label="Loading your day" />;
   // Nothing was read at all: the domain below says why and offers the retry.
   if (!shown) return null;
-  const missing = lists === read ? partial : !!copy?.partial;
+  const missing =
+    lists === read || !copy
+      ? { events: partial || read.partial, tasks: partial }
+      : copyMisses(copy, now);
   return (
     <>
       <section className="hm-today" aria-label="Today">
         <Events
           events={shown.events}
           now={now}
-          partial={missing || (lists === read && read.partial)}
-          onRetry={missing ? onRetry : undefined}
+          partial={missing.events}
+          onRetry={missing.tasks ? onRetry : undefined}
         />
-        <Tasks tasks={shown.tasks} now={now} partial={missing} onRetry={onRetry} />
+        <Tasks tasks={shown.tasks} now={now} partial={missing.tasks} onRetry={onRetry} />
       </section>
       {recent.length ? (
         <section className="hm-section" aria-labelledby="hm-recent">

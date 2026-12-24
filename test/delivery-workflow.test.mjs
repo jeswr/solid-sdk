@@ -38,6 +38,17 @@ describe("delivery plan", () => {
       expect(plan({}, file)).toEqual([...relay, ...suite]);
   });
 
+  it("runs the Pod Migrator's journeys when it or a package it uses changes", () => {
+    expect(plan({ migrator: true })).toEqual([{ name: "migrator-live" }]);
+    const { steps } = gate.jobs.delivery;
+    const journeys = steps.find(({ run }) => run?.includes("test:e2e:live"));
+    expect(journeys.if).toBe("matrix.name == 'migrator-live'");
+    expect(journeys["working-directory"]).toBe("apps/pod-migrator");
+    expect(steps.find(({ env }) => env?.APP).env.APP).toContain(
+      "matrix.name == 'migrator-live' && '@jeswr/app-pod-migrator'",
+    );
+  });
+
   it("isolates Tasks CSS harness changes even when Turbo marks the Suite affected", () => {
     const harness = [
       "scripts/test-tasks-css.mjs",

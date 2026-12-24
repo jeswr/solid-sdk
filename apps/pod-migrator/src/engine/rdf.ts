@@ -44,6 +44,16 @@ export function aclLink(response: Response, url: string, root: string): string |
   if (found.length > 1) throw new TypeError("Ambiguous ACL links");
   return found[0] === undefined ? undefined : assertWithinPodScope(root, found[0]);
 }
+/** The new pod has no room left: Community Solid Server says so with 413, others with 507. */
+export class PodFullError extends Error {
+  constructor() {
+    super("The new pod is full");
+  }
+}
+export function requireStored(response: Response): Response {
+  if (response.status === 413 || response.status === 507) throw new PodFullError();
+  return requireOk(response);
+}
 export function requireOk(response: Response, url?: string): Response {
   if (!response.ok) {
     const message = `Pod request failed (${response.status})`;

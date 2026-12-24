@@ -202,7 +202,7 @@ export function AccountMenu() {
             <Button asChild variant="ghost" className="justify-start">
               <ShellLink href="/feedback">{t("shell.feedback")}</ShellLink>
             </Button>
-            <Button asChild variant="ghost" className="justify-start">
+            <Button asChild variant="ghost" className="h-auto justify-start py-2">
               <a
                 href={reportProblemUrl({
                   app: appForPath(pathname)?.name ?? "Home",
@@ -211,7 +211,12 @@ export function AccountMenu() {
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                {t("account.report")}
+                <span className="grid text-start">
+                  {t("account.report")}
+                  <span className="text-xs font-normal text-muted-foreground">
+                    Opens GitHub, needs an account
+                  </span>
+                </span>
               </a>
             </Button>
             <Button

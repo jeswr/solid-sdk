@@ -140,10 +140,7 @@ function policy(
   model: "wac" | "acp",
   dialect: "css" | "ess",
 ): EffectivePolicy {
-  const vocabulary = model === "acp" && dialect === "ess" ? ACP : ACL;
-  const allowed = (["read", "append", "write", "control"] as const).map((mode) =>
-    modeIri(mode).replace(ACL, vocabulary),
-  );
+  const allowed = (["read", "append", "write", "control"] as const).map((mode) => modeIri(mode));
   const canonical = canonicalIri(resource);
   for (const q of dataset) {
     if (q.graph.termType !== "DefaultGraph") throw new TypeError("Named access graph");
@@ -558,7 +555,7 @@ const DOCUMENT_SUFFIX = /^(?:\.[A-Za-z]{1,16}|\?ext=[a-z]{1,16})$/;
  * `?ext=acr`); a container whose document is named any other way refuses. A candidate that is
  * absent (revalidated 404) passes. One that exists passes only when every rule naming the
  * resource is held by the exact owner, read under the vocabulary the document shows: WAC, or ACP
- * in `acpDialect` (`"detect"`: the dialect its modes show). The shown model must also be the
+ * in `acpDialect` (`"detect"`: the dialect it shows). The shown model must also be the
  * pod's: the one `storage.features` names, else ACP when the container advertises an ACP relation
  * or `acpDialect` is `"css"` or `"ess"`. Everything else refuses (`false`), including an empty
  * or unreadable document and one in an unexpected model or dialect. It can only add a
@@ -612,7 +609,8 @@ async function preset(options: {
           ? "acp"
           : undefined;
     if (configured !== undefined && configured !== model) return false;
-    const shown = model === "acp" ? shownDialect(dataset) : "css";
+    const stated = acpDialect === "detect" ? undefined : acpDialect;
+    const shown = model === "acp" ? (shownDialect(dataset) ?? stated) : "css";
     if (!shown || (model === "acp" && acpDialect !== "detect" && acpDialect !== shown))
       return false;
     const parsed = policy(dataset, url, endpoint, model, shown);

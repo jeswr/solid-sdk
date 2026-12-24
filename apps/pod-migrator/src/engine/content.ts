@@ -1,0 +1,43 @@
+// AUTHORED-BY Claude Opus 5.6
+// What a file of the old pod holds once it is ready for its place in the new one.
+import { requireRepresentation } from "./rdf.js";
+import { readResourceBytes } from "./resource-body.js";
+import { rewriteLinks } from "./rewrite.js";
+import type { PodSide } from "./types.js";
+
+export interface MovedContent {
+  source: PodSide;
+  target: PodSide;
+  rewriteIris: boolean;
+  rewriteWebId: boolean;
+  /** The new address of every planned item, by its old one. */
+  places: ReadonlyMap<string, string>;
+  signal?: AbortSignal;
+  onGraphProofOnly: (reason: string) => void;
+}
+
+export async function movedContent(
+  sourceUrl: string,
+  targetUrl: string,
+  options: MovedContent,
+): Promise<{ bytes: Uint8Array; contentType: string; oldLinks: boolean }> {
+  const { source, target, rewriteIris, rewriteWebId, places, signal, onGraphProofOnly } = options;
+  const rewrites = rewriteIris || rewriteWebId;
+  const response = requireRepresentation(await source.http.get(sourceUrl, { signal }));
+  const bytes = await readResourceBytes(response, sourceUrl, {
+    http: source.http,
+    signal,
+    verbatim: !rewrites,
+    onGraphProofOnly,
+  });
+  const contentType = response.headers.get("content-type") ?? "application/octet-stream";
+  if (!rewrites) return { bytes, contentType, oldLinks: false };
+  const rewritten = await rewriteLinks(bytes, contentType, sourceUrl, targetUrl, {
+    sourceRoot: source.root,
+    targetRoot: places.get(source.root) as string,
+    links: rewriteIris,
+    places,
+    ...(rewriteWebId ? { webId: { from: source.ownerWebId, to: target.ownerWebId } } : {}),
+  });
+  return { ...rewritten, contentType };
+}

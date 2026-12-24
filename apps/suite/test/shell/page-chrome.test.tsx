@@ -20,7 +20,7 @@ it("marks the page's own name for the suite's one heading size, and no lower hea
   expect(shell).toContain("[data-page-heading]");
 });
 
-it("draws every app's floating create button the same, with messages clear of it on phones", () => {
+it("draws every app's floating create button the same, with messages clear of it", () => {
   const buttons = new Set(
     globSync("apps/**/*.css", { cwd: src }).flatMap(
       (file) => readFileSync(src + file, "utf8").match(/\.[a-z]+-fab(?![\w-])/g) ?? [],
@@ -88,4 +88,43 @@ it("takes every message from the shared place at the bottom", () => {
   const apps = globSync("apps/**/*.tsx", { cwd: src });
   for (const file of apps)
     expect(readFileSync(src + file, "utf8"), file).not.toMatch(/<Toaster[^>]*\sposition=/);
+});
+
+it("keeps messages off the round button on tablets too, and at the bottom of a very short screen", () => {
+  const lifted = ruleOf("screen and (max-width: 1023px) {\n  html:has(", ".tsk-fab");
+  expect(lifted).toContain("[data-sonner-toaster]");
+  expect(lifted).toMatch(/--create-tabs, 0px\) \+ var\(--space-4\) \+ 56px/);
+  // Where a tab bar takes no room, it isn't counted; the messages are outside the frame.
+  expect(shell).toMatch(/:root \{\s*--create-tabs: 56px/);
+});
+
+it("draws the round buttons in high-contrast mode, and leaves them off paper", () => {
+  expect(ruleOf("screen and (max-width: 1023px)", "width: 56px")).toContain(
+    "border: 1px solid transparent",
+  );
+  // A smaller size from the top bar, where Photos' button is made, doesn't win.
+  expect(ruleOf("screen and (max-width: 1023px)", "width: 56px")).toContain("min-width: 56px");
+  const paper = ruleOf("@media print {\n  /* Nothing", ".suite-in-sidebar");
+  for (const button of [".con-new-contact", ".media-add", ".pho-upload-mobile"])
+    expect(paper).toContain(button);
+  expect(paper).toContain("display: none");
+});
+
+it("lets the last row of Calendar and Media scroll clear of the button on tablets", () => {
+  const room = ruleOf("(min-width: 768px) and (max-width: 1023px)", ".cal-screen");
+  expect(room).toContain(".media-page");
+  expect(room).toContain("padding-bottom: 88px");
+});
+
+it("gives an iPhone 16px text in every field, whatever an app says", () => {
+  const rule = ruleOf("-webkit-touch-callout", "font-size: 16px");
+  // Three classes' weight on top of the element: more than any app's own rule for a field.
+  expect(rule).toContain("html:root:root:root");
+  const [selector] = rule.replace(/^.*?(?=html)/, "").split(" {") as [string];
+  document.body.innerHTML =
+    '<div class="ish-search"><input id="search"></div><input type="checkbox" id="tick"><select id="choice"></select><input class="jn-title" id="title">';
+  expect([...document.querySelectorAll(selector)].map(({ id }) => id)).toEqual([
+    "search",
+    "choice",
+  ]);
 });

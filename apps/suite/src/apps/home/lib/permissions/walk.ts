@@ -420,6 +420,8 @@ export async function loadPermissions(
   return {
     ...aggregateHoldings(nodes, {
       webId: options.webId,
+      storage,
+      truncated,
       classify: (url) => classes.get(url),
       // A document's parts are kept beside it, and a workbook is the folder around its index.
       nameOf: (url) =>

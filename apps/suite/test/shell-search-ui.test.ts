@@ -730,6 +730,28 @@ it("tells a page that filters itself what is typed, and lists no second copy of 
   expect(onChange).not.toHaveBeenCalledWith("projec");
 });
 
+it("stops filtering the page while the search is for everything, and filters it again after", async () => {
+  shell.source = answer([]);
+  const filtered = vi.fn();
+  function Page() {
+    const [query, setQuery] = useState("");
+    filtered(query);
+    const box = { placeholder: "Search", action: "/contacts", scopeLabel: "in Contacts", query };
+    return h(AppSearch, { app: "contacts", search: { ...box, onChange: setQuery } });
+  }
+  render(h(Page));
+  const input = screen.getByRole("combobox") as HTMLInputElement;
+  await act(() => input.focus());
+  fireEvent.change(input, { target: { value: "project" } });
+  expect(filtered).toHaveBeenLastCalledWith("project");
+  fireEvent.click(screen.getByRole("button", { name: "in Contacts, remove scope" }));
+  expect(filtered).toHaveBeenLastCalledWith("");
+  // The words stay for the wider search.
+  expect(input.value).toBe("project");
+  fireEvent.click(screen.getByRole("button", { name: "Everywhere, search only in Contacts" }));
+  expect(filtered).toHaveBeenLastCalledWith("project");
+});
+
 it("follows an app's own search address, and an app can leave out its matches", async () => {
   const search = vi.fn(source.search);
   shell.source = { search };

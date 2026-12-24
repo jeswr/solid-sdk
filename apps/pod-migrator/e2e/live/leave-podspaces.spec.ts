@@ -1,0 +1,373 @@
+// AUTHORED-BY Claude Opus 5.6
+// Inrupt PodSpaces is closing, so somebody takes their pod to solidcommunity.net. Everything goes
+// through the screens as they would do it, against stand-ins for both services under their real
+// names (podspaces.ts, solidcommunity.ts). What arrived is checked from outside the app, as the
+// owner, a friend, somebody else with an account, and somebody with none.
+import { parseRdf } from "@jeswr/fetch-rdf";
+import {
+  type Browser,
+  type BrowserContext,
+  chromium,
+  expect,
+  type Page,
+  test,
+} from "@playwright/test";
+import { DataFactory } from "n3";
+import { communityPerson, type Person, podSpacesPerson } from "./people.js";
+import { ID_ORIGIN, LOGIN_ORIGIN, PodSpaces, STORAGE_ORIGIN } from "./podspaces.js";
+import { solidCommunity } from "./solidcommunity.js";
+import { APP_ORIGIN, type Stack, startStack } from "./stack.js";
+
+const POD_LIMIT = 1_000_000;
+const SOLID = "http://www.w3.org/ns/solid/terms#";
+const service = new PodSpaces();
+let stack: Stack;
+let browser: Browser;
+let context: BrowserContext;
+let friend: Person;
+let other: Person;
+const stranger: Person["fetch"] = (...request) => stack.fetch(...request);
+
+test.beforeAll(async () => {
+  test.setTimeout(240_000);
+  stack = await startStack([
+    { origin: ID_ORIGIN, listener: service.idHost },
+    { origin: STORAGE_ORIGIN, listener: service.storageHost },
+    { origin: LOGIN_ORIGIN, css: "@css:config/file.json" },
+    solidCommunity(POD_LIMIT),
+  ]);
+  service.fetch = stack.fetch;
+  friend = await podSpacesPerson(service, "bob", ["alice", "erin"]);
+  other = await podSpacesPerson(service, "carol", ["alice", "erin"]);
+  browser = await chromium.launch({
+    executablePath: process.env.SUITE_E2E_CHROMIUM,
+    args: stack.browserArgs,
+  });
+});
+test.beforeEach(async () => {
+  // This run's own certificate is self-signed.
+  context = await browser.newContext({ ignoreHTTPSErrors: true, baseURL: APP_ORIGIN });
+});
+test.afterEach(() => context.close());
+test.afterAll(async () => {
+  await browser?.close();
+  await stack?.stop();
+});
+
+/** Keeps a picture of this step as a wide and as a narrow screen show it. */
+async function picture(page: Page, name: string) {
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    expect(over, `${name} is wider than a ${width} pixel screen`).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `e2e/screens/leave-${name}-${width}.png`, fullPage: true });
+  }
+}
+
+/** Picks the service in this side's card, then completes that service's own login and consent. */
+async function signIn(page: Page, side: "source" | "target", provider: RegExp, person: Person) {
+  const card = page.getByRole("region", {
+    name: side === "source" ? "Your old pod" : "Your new pod",
+  });
+  const [popup] = await Promise.all([
+    context.waitForEvent("page"),
+    card.getByRole("button", { name: provider }).click(),
+  ]);
+  await popup.locator("#email").fill(person.login.email);
+  await popup.locator("#password").fill(person.login.password);
+  await popup.getByRole("button", { name: "Log in", exact: true }).click();
+  // The consent page ignores clicks until its script has listed the WebID.
+  await popup.getByRole("radio").first().waitFor();
+  await Promise.all([
+    popup.waitForEvent("close"),
+    popup.getByRole("button", { name: "Authorize", exact: true }).click(),
+  ]);
+  await expect(card.getByText("Connected", { exact: true })).toBeVisible();
+}
+
+/** Signs in to both services and asks for a plan. */
+async function plan(page: Page, name: string, old: Person, next: Person) {
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: /PodSpaces/ })).toBeVisible();
+  await picture(page, `${name}-1-start`);
+  await signIn(page, "source", /PodSpaces/, old);
+  await picture(page, `${name}-2-old-pod`);
+  await page.getByRole("button", { name: /^Continue/ }).click();
+  await signIn(page, "target", /solidcommunity\.net/, next);
+  await picture(page, `${name}-3-both-pods`);
+  await page.getByRole("button", { name: /^Continue/ }).click();
+  await picture(page, `${name}-4-options`);
+  await page.getByRole("button", { name: /^Make the plan/ }).click();
+  await expect(page.getByRole("button", { name: /^Start / })).toBeVisible({
+    timeout: 60_000,
+  });
+  await picture(page, `${name}-5-questions`);
+  // A plan that could not be made has nothing to choose but to stop. Say why.
+  const stopped = page.getByRole("region", { name: "A file that can’t be read" });
+  if (await stopped.isVisible()) {
+    await stopped.getByText("Details", { exact: true }).click();
+    throw new Error(await stopped.getByRole("listitem").first().innerText());
+  }
+}
+
+/** Takes every suggestion that is left, as most people would, and starts. */
+async function start(page: Page, name: string, suggested = true) {
+  if (!suggested) await page.getByRole("radio", { name: /^Leave them as they are/ }).check();
+  else {
+    const all = page.getByRole("button", { name: "Use all suggestions" });
+    await all.click();
+    await expect(all).toBeHidden();
+  }
+  await page.getByRole("checkbox", { name: /I have checked/ }).check();
+  await picture(page, `${name}-6-answered`);
+  await page.getByRole("button", { name: /^Start / }).click();
+}
+
+const status = async (who: Person["fetch"], url: string, init?: RequestInit) =>
+  (await who(url, init)).status;
+
+test("someone leaving PodSpaces takes everything to solidcommunity.net", async () => {
+  test.setTimeout(240_000);
+  const me = await podSpacesPerson(service, "alice", []);
+  const mine = await communityPerson(stack.fetch, "alice");
+  const oldPod = await service.createPod(me.webId);
+  const { pod } = mine;
+  const add = (path: string, body: string | Buffer, type: string, rules?: string) =>
+    service.seed(oldPod + path, body, type, { rules, owner: me.webId, friend: friend.webId });
+  const photo = Buffer.from(Uint8Array.from({ length: 40_000 }, (_, i) => (i * 73) % 256));
+  const files: Record<string, [body: string | Buffer, type: string]> = {
+    "notes/diary.txt": ["Only I can read this. Café, 漢字.\n", "text/plain"],
+    "notes/10:30 call.txt": ["Ring the bank.\n", "text/plain"],
+    "photos/garden.jpg": [photo, "image/jpeg"],
+    "photos/kitchen.jpg": [photo.subarray(100), "image/jpeg"],
+    "recipes/bread.txt": ["Flour, water, salt.\n", "text/plain"],
+    "house move/budget.csv": ["item,cost\nvan,120\n", "text/csv"],
+    "house move/lists/boxes.txt": ["Twelve boxes.\n", "text/plain"],
+    "street/meeting.txt": ["Thursday at seven.\n", "text/plain"],
+    "letters/contract.txt": ["Signed by both.\n", "text/plain"],
+    "letters/reference.txt": ["Bob could read this once.\n", "text/plain"],
+    // The new pod has these places already: one that everyone reads, one that everyone adds to,
+    // and a different file.
+    "public/plans.txt": ["Not for everyone yet.\n", "text/plain"],
+    "public/drafts/poem.txt": ["Roses are red.\n", "text/plain"],
+    "inbox/hello.txt": ["Hello Alice, this is Bob.\n", "text/plain"],
+    README: ["My old pod.\n", "text/plain"],
+  };
+  const renamed: Record<string, string> = {
+    "inbox/hello.txt": "inbox-from-old-pod/hello.txt",
+    README: "README-from-old-pod",
+  };
+  const rules: Record<string, string> = {
+    "photos/garden.jpg": "public-reads",
+    "recipes/bread.txt": "friend-reads",
+    "house move/": "friend-edits-folder",
+    "street/": "signed-in-reads-folder",
+    "letters/contract.txt": "access-grant",
+    "letters/reference.txt": "friend-removed",
+  };
+  const encoded = (path: string) => path.replaceAll(" ", "%20");
+  for (const [path, [body, type]] of Object.entries(files))
+    await add(encoded(path), body, type, rules[path]);
+  for (const folder of ["house move/", "street/"])
+    await add(encoded(folder), "", "text/turtle", rules[folder]);
+  // Tasks an app finds through the type index, which the extended profile names.
+  const linked: Record<string, string> = {
+    "tasks/moving.ttl": `@prefix s: <http://schema.org/>.
+<#van> a s:Action; s:name "Book the van – früh"; s:object <../house%20move/budget.csv>; s:image <${oldPod}photos/garden.jpg>.
+`,
+    "settings/privateTypeIndex.ttl": `@prefix solid: <${SOLID}>.
+<> a solid:TypeIndex, solid:UnlistedDocument.
+<#tasks> a solid:TypeRegistration; solid:forClass <http://schema.org/Action>; solid:instance <../tasks/moving.ttl>.
+`,
+    extendedProfile: `@prefix solid: <${SOLID}>. @prefix foaf: <http://xmlns.com/foaf/0.1/>.
+<${me.webId}> foaf:name "Alice Example"; foaf:img <${oldPod}photos/garden.jpg>; solid:privateTypeIndex <settings/privateTypeIndex.ttl>.
+`,
+  };
+  for (const [path, body] of Object.entries(linked)) await add(path, body, "text/turtle");
+  service.extendedProfile(me.webId, `${oldPod}extendedProfile`);
+  const before = service.snapshot(oldPod);
+  service.writes.length = 0;
+  const newProfile = await (await stranger(mine.webId)).text();
+  const newReadme = await (await mine.fetch(`${pod}README`)).text();
+
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await plan(page, "all", me, mine);
+  await expect(page.getByRole("region", { name: "Suggested answers" })).toContainText(
+    "all your files are in the new pod",
+  );
+  await start(page, "all");
+  await expect(page.getByRole("heading", { name: /move/i })).toBeVisible({ timeout: 90_000 });
+  await picture(page, "all-7-result");
+  await expect(
+    page.getByRole("heading", { name: "Your move is finished", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("The copies are checked", { exact: true })).toBeVisible();
+  await expect(page.getByText("inbox/ is now inbox-from-old-pod/")).toBeVisible();
+  await expect(page.getByText("README is now README-from-old-pod")).toBeVisible();
+  expect(errors).toEqual([]);
+
+  // Everything is there, and each person can do what they could do before.
+  const change = { method: "PUT", headers: { "content-type": "text/plain" }, body: "changed" };
+  const allowed: Record<string, [friend: number, other: number, stranger: number]> = {
+    "photos/garden.jpg": [200, 200, 200],
+    "recipes/bread.txt": [200, 403, 401],
+    "house move/budget.csv": [200, 403, 401],
+    "house move/lists/boxes.txt": [200, 403, 401],
+    "street/meeting.txt": [200, 200, 401],
+  };
+  for (const [path, [body]] of Object.entries(files)) {
+    const url = pod + encoded(renamed[path] ?? path).replace(":", "%3A");
+    const copy = await mine.fetch(url);
+    expect.soft(copy.status, path).toBe(200);
+    expect.soft(Buffer.from(await copy.arrayBuffer()).equals(Buffer.from(body)), path).toBe(true);
+    const who = [friend.fetch, other.fetch, stranger];
+    const got = await Promise.all(who.map((fetch) => status(fetch, url)));
+    expect
+      .soft(got, `${path} for the friend, someone else, a stranger`)
+      .toEqual(allowed[path] ?? [403, 403, 401]);
+    expect.soft(await status(stranger, url, change), `${path} changed by a stranger`).toBe(401);
+    expect.soft(await status(other.fetch, url, change), `${path} changed by someone`).toBe(403);
+    if (!path.startsWith("house move/"))
+      expect.soft(await status(friend.fetch, url, change), `${path} changed by Bob`).toBe(403);
+  }
+  // What the new pod had is as it was, and strangers can add nothing to the old messages.
+  expect.soft(await (await mine.fetch(`${pod}README`)).text()).toBe(newReadme);
+  const post = { ...change, method: "POST" };
+  expect.soft(await status(friend.fetch, `${pod}inbox-from-old-pod/`, post)).toBe(403);
+  // The folder the friend works in still works for them, old files and new ones.
+  const moving = `${pod}house%20move/`;
+  expect.soft(await status(friend.fetch, `${moving}budget.csv`, change)).toBe(205);
+  expect.soft(await status(friend.fetch, `${moving}lists/new.txt`, change)).toBe(201);
+  expect.soft(await status(friend.fetch, moving), "the folder's own list").toBe(200);
+  // The new account still works as it did, and its new inbox still takes messages.
+  expect.soft(await status(stranger, mine.webId)).toBe(200);
+  const profile = await (await stranger(mine.webId)).text();
+  expect.soft(profile).toContain(`solid:oidcIssuer`);
+  expect(newProfile).toContain("solid:oidcIssuer");
+  expect.soft(await status(stranger, `${pod}settings/prefs.ttl`)).toBe(401);
+  expect.soft(await status(friend.fetch, `${pod}inbox/`, { ...change, method: "POST" })).toBe(201);
+
+  // An app looking for tasks starts from the new account's type index, and the links it follows
+  // lead to the new pod.
+  const read = async (url: string) => {
+    const response = await mine.fetch(url, { headers: { accept: "text/turtle" } });
+    expect(response.status, url).toBe(200);
+    return parseRdf(await response.text(), "text/turtle", { baseIRI: url });
+  };
+  const index = await read(`${pod}settings/privateTypeIndex.ttl`);
+  const instances = [...index.match(null, DataFactory.namedNode(`${SOLID}instance`), null)];
+  expect.soft(instances.map((quad) => quad.object.value)).toEqual([`${pod}tasks/moving.ttl`]);
+  const tasks = [...(await read(`${pod}tasks/moving.ttl`))].map((quad) => quad.object.value);
+  expect.soft(tasks).toContain("Book the van – früh");
+  expect.soft(tasks).toContain(`${pod}house%20move/budget.csv`);
+  expect.soft(tasks).toContain(`${pod}photos/garden.jpg`);
+
+  // Nothing about the old pod has changed.
+  expect(service.snapshot(oldPod)).toEqual(before);
+  expect(service.writes).toEqual([]);
+});
+
+test("a new pod that is too small says what arrived and what to do", async () => {
+  test.setTimeout(180_000);
+  const me = await podSpacesPerson(service, "dana", []);
+  const mine = await communityPerson(stack.fetch, "dana");
+  const oldPod = await service.createPod(me.webId);
+  const film = Buffer.alloc(POD_LIMIT, 7);
+  const files: [string, Buffer][] = [
+    ["a-letter.txt", Buffer.from("Dear Bob,\n")],
+    ["b-film.bin", film],
+    ["c-song.bin", film],
+    ["d-note.txt", Buffer.from("Buy milk.\n")],
+  ];
+  for (const [name, body] of files)
+    await service.seed(
+      oldPod + name,
+      body,
+      name.endsWith("bin") ? "application/octet-stream" : "text/plain",
+    );
+  const before = service.snapshot(oldPod);
+  const page = await context.newPage();
+  await plan(page, "full", me, mine);
+  await start(page, "full");
+  await expect(page.getByRole("heading", { name: "Your new pod is full" })).toBeVisible({
+    timeout: 90_000,
+  });
+  await picture(page, "full-7-result");
+  // One plain reason, not a failure for every file that no longer fits.
+  const reason = page.getByRole("region", { name: "The new pod is full" });
+  await expect(reason).toContainText("Your old pod still has everything.");
+  await expect(reason).toContainText("b-film.bin");
+  await expect(page.getByText("The copies are checked", { exact: true })).toBeHidden();
+  // What the result calls copied is whole, private, and nothing half-written is left behind.
+  let arrived = 0;
+  for (const [name, body] of files) {
+    const url = mine.pod + name;
+    const copy = await mine.fetch(url);
+    if (copy.status === 404) continue;
+    arrived += 1;
+    expect.soft(copy.status, name).toBe(200);
+    expect.soft(body.equals(Buffer.from(await copy.arrayBuffer())), name).toBe(true);
+    expect.soft(await status(stranger, url), name).toBe(401);
+  }
+  await expect(reason).toContainText(`${arrived} ${arrived === 1 ? "file" : "files"} arrived`);
+  expect(service.snapshot(oldPod)).toEqual(before);
+});
+
+test("files the new pod already has under the same names are kept or replaced as asked", async () => {
+  test.setTimeout(180_000);
+  const me = await podSpacesPerson(service, "erin", []);
+  const mine = await communityPerson(stack.fetch, "erin");
+  const oldPod = await service.createPod(me.webId);
+  const old = (path: string, rules?: string) =>
+    service.seed(oldPod + path, `Old ${path}`, "text/plain", {
+      rules,
+      owner: me.webId,
+      friend: friend.webId,
+    });
+  await old("notes/list.txt");
+  await old("notes/only-old.txt", "friend-reads");
+  await old("public/hello.txt", "public-reads");
+  await old("public/only-old.txt", "public-reads");
+  await old("private/secret.txt", "friend-reads");
+  await old("README");
+  for (const path of ["notes/list.txt", "public/hello.txt"]) {
+    const headers = { "content-type": "text/plain" };
+    const made = await mine.fetch(mine.pod + path, { method: "PUT", headers, body: `New ${path}` });
+    expect(made.status, path).toBe(201);
+  }
+  const page = await context.newPage();
+  await plan(page, "names", me, mine);
+  // Their answers: keep what is there, except for one file, and use the new pod's folders.
+  const question = (place: string) =>
+    page.getByRole("article").filter({ has: page.getByRole("group", { name: place }) });
+  const same = question("README");
+  await same.getByRole("radio", { name: /^Keep only what is already there/ }).check();
+  await same.getByText(/^Choose one by one/).click();
+  await same
+    .getByRole("combobox", { name: /notes\/list\.txt$/ })
+    .selectOption({ label: "Replace it with the old pod’s version" });
+  for (const folders of await page
+    .getByRole("radio", { name: /^Copy into the folder that is there/ })
+    .all())
+    await folders.check();
+  await start(page, "names", false);
+  await expect(page.getByRole("heading", { name: /move/i })).toBeVisible({ timeout: 90_000 });
+  await picture(page, "names-7-result");
+  const body = async (path: string) => (await mine.fetch(mine.pod + path)).text();
+  await expect(page.getByText("The copies are checked", { exact: true })).toBeVisible();
+  expect.soft(await body("notes/list.txt")).toBe("Old notes/list.txt");
+  expect.soft(await status(stranger, `${mine.pod}notes/list.txt`)).toBe(401);
+  expect.soft(await body("public/hello.txt")).toBe("New public/hello.txt");
+  expect.soft(await body("README")).toContain("Welcome to your pod");
+  expect.soft(await body("public/only-old.txt")).toBe("Old public/only-old.txt");
+  expect.soft(await status(stranger, `${mine.pod}public/only-old.txt`)).toBe(200);
+  // What it didn't have arrives beside it, shared with the same people.
+  for (const path of ["notes/only-old.txt", "private/secret.txt"]) {
+    expect.soft(await body(path)).toBe(`Old ${path}`);
+    expect.soft(await status(friend.fetch, mine.pod + path), path).toBe(200);
+    expect.soft(await status(other.fetch, mine.pod + path), path).toBe(403);
+    expect.soft(await status(stranger, mine.pod + path), path).toBe(401);
+  }
+});

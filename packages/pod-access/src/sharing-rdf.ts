@@ -20,13 +20,7 @@ import {
   Policy,
 } from "@solid/object";
 import { DataFactory } from "n3";
-import {
-  type AcpDialect,
-  acpModeIri,
-  activeAcpGrantModes,
-  canonicalAcpModeIris,
-  readAcp,
-} from "./systems/acp.js";
+import { type AcpDialect, readAcp } from "./systems/acp.js";
 import type { AccessGrant, AccessMode, RevocationKey } from "./types.js";
 
 export const ACL = "http://www.w3.org/ns/auth/acl#";
@@ -292,13 +286,7 @@ export function acpEntries(root: AccessControlResource, url: string, dialect: Ac
       predicates(matcher, [TYPE, `${ACP}agent`], url);
       if (matcher.agent.size !== 1) fail("unsupported", url);
       const agent = [...matcher.agent][0] as string;
-      const rawModes = [...policy.allow];
-      const activeModes = activeAcpGrantModes(rawModes, dialect);
-      if (activeModes.length !== rawModes.length) fail("unsupported", url);
-      const accessModes = modes(
-        dialect === "ess" ? canonicalAcpModeIris(activeModes) : activeModes,
-        url,
-      );
+      const accessModes = modes(policy.allow, url);
       if (dialect === "ess" && accessModes.includes("control")) fail("unsupported", url);
       entries.push({
         control,
@@ -319,7 +307,6 @@ export function addAcp(
   grant: AccessGrant,
   inherit: boolean,
   id: string,
-  dialect: AcpDialect,
 ) {
   const control = new AccessControl(`${id}-control`, root.dataset, DataFactory);
   const policy = new Policy(id, root.dataset, DataFactory);
@@ -333,7 +320,7 @@ export function addAcp(
   if (inherit) root.memberAccessControl.add(control);
   control.apply.add(policy);
   policy.allOf.add(matcher);
-  for (const mode of grant.modes) policy.allow.add(acpModeIri(mode as keyof typeof MODES, dialect));
+  for (const mode of grant.modes) policy.allow.add(MODES[mode as keyof typeof MODES]);
   matcher.agent.add(
     typeof grant.agent === "string"
       ? grant.agent

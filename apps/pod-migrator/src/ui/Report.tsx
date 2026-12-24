@@ -1,7 +1,17 @@
 // AUTHORED-BY Claude Opus 5.6
 import { useState } from "react";
 import type { MigrationPlan, OptionId, Resolutions } from "../App.js";
-import { emptyFile, kindWords, optionWords, podPath, widerFolder } from "./report-words.js";
+import { files, staysBehind } from "./leaving.js";
+import {
+  copyName,
+  emptyFile,
+  kindWords,
+  noteWords,
+  optionWords,
+  podPath,
+  widerFolder,
+  widerTop,
+} from "./report-words.js";
 
 type Item = MigrationPlan["report"][number];
 const PAGE = 100;
@@ -15,7 +25,7 @@ const questionKey = (item: Item) =>
   JSON.stringify([
     ...[item.kind, item.recommended, item.options.map((option) => option.id), isFolder(item)],
     // Who gets access must never hide behind another group's name.
-    ...[item.group?.url, item.group?.members, item.widerFolder],
+    ...[item.group?.url, item.group?.members],
   ]);
 
 function places(items: readonly Item[], root: string): string {
@@ -24,15 +34,38 @@ function places(items: readonly Item[], root: string): string {
   return paths.length > 3 ? `${shown} and ${(paths.length - 3).toLocaleString()} more` : shown;
 }
 
+/** The places one item for the whole pod is about. */
+function Affected({ urls, root }: { urls: readonly string[]; root: string }) {
+  return (
+    <ul>
+      {urls.slice(0, PAGE).map((url) => (
+        <li key={url} className="report-path">
+          {podPath(url, root)}
+        </li>
+      ))}
+      {urls.length > PAGE && <li>and {(urls.length - PAGE).toLocaleString()} more</li>}
+    </ul>
+  );
+}
+
+/** The name an item gets in the new pod when it is not the one it has in the old pod. */
+function newName({ resources }: MigrationPlan, item: Item): string | undefined {
+  if (item.resourceUrl.endsWith("/") && !item.id.endsWith(":moved")) return undefined;
+  const found = resources.find((resource) => resource.sourceUrl === item.resourceUrl);
+  return found && copyName(found.sourceUrl, found.besideUrl ?? found.targetUrl);
+}
+
 /** Every item of a question. A pod can have thousands, so rows are made when they are asked for. */
 function ItemList({
   label,
   items,
+  plan,
   root,
   resolutions,
   onChange,
 }: {
   label: string;
+  plan: MigrationPlan;
   items: readonly Item[];
   root: string;
   resolutions: Resolutions;
@@ -47,19 +80,17 @@ function ItemList({
         <ul className="report-list">
           {items.slice(0, limit).map((item, index) => {
             const path = podPath(item.resourceUrl, root);
+            const renamed = item.kind === "target-exists" ? newName(plan, item) : undefined;
             return (
               <li key={item.id}>
                 <span className="report-path">{path}</span>
-                <p className="muted">{item.explanation}</p>
-                {item.sourceRuleTurtle && (
-                  <details className="source-rule">
-                    <summary>
-                      View original permission rule{" "}
-                      <span className="muted">(Turtle: a text format for linked data)</span>
-                    </summary>
-                    <pre>{item.sourceRuleTurtle}</pre>
-                  </details>
-                )}
+                {renamed && <p className="muted">Name of the copy: {renamed}</p>}
+                {item.affected && <Affected urls={item.affected} root={root} />}
+                <details className="source-rule">
+                  <summary>Details</summary>
+                  <p className="muted">{item.explanation}</p>
+                  {item.sourceRuleTurtle && <pre>{item.sourceRuleTurtle}</pre>}
+                </details>
                 {onChange && (
                   <select
                     aria-label={`Choice ${index + 1}: ${path}`}
@@ -94,11 +125,13 @@ function ItemList({
 
 function Question({
   items,
+  plan,
   root,
   resolutions,
   onChange,
 }: {
   items: readonly [Item, ...Item[]];
+  plan: MigrationPlan;
   root: string;
   resolutions: Resolutions;
   onChange: (values: Resolutions) => void;
@@ -108,6 +141,7 @@ function Question({
   const waiting = items.filter((item) => !resolutions[item.id]).length;
   const choices = new Set(items.map((item) => resolutions[item.id]));
   const where = places(items, root);
+  const wider = items.filter((item) => item.widerFolder);
   return (
     <article className="report-item">
       <div className="report-where">
@@ -123,7 +157,11 @@ function Question({
             : "Its members could not be read."}
         </p>
       )}
-      {first.widerFolder && <p className="notice">{widerFolder}</p>}
+      {wider.length > 0 && (
+        <p className="notice">
+          {first.kind === "protected-target" ? widerTop : widerFolder(places(wider, root))}
+        </p>
+      )}
       {first.kind === "target-exists" && first.recommended === "overwrite" && (
         <p className="notice">{emptyFile}</p>
       )}
@@ -163,9 +201,12 @@ function Question({
       )}
       <ItemList
         label={
-          items.length > 1 ? `Choose one by one (${items.length.toLocaleString()})` : "Details"
+          items.length > 1
+            ? `Choose one by one (${items.length.toLocaleString()})`
+            : "More about it"
         }
         items={items}
+        plan={plan}
         root={root}
         resolutions={resolutions}
         {...(items.length > 1 ? { onChange } : {})}
@@ -174,12 +215,65 @@ function Question({
   );
 }
 
+/** One click for whoever trusts the suggestions, with what following them means. */
+function Suggestions({
+  plan,
+  open,
+  root,
+  resolutions,
+  onChange,
+  leftOut,
+  targetRoot,
+}: {
+  plan: MigrationPlan;
+  /** Questions without an answer that have a suggestion. */
+  open: readonly Item[];
+  root: string;
+  resolutions: Resolutions;
+  onChange: (values: Resolutions) => void;
+  leftOut: readonly string[];
+  targetRoot: string;
+}) {
+  const followed = {
+    ...resolutions,
+    ...Object.fromEntries(open.map((item) => [item.id, item.recommended])),
+  };
+  const behind = staysBehind(plan, followed, leftOut, targetRoot);
+  return (
+    <section className="notice suggestions" aria-label="Suggested answers">
+      <p>
+        <strong>We suggest an answer for each question below.</strong>{" "}
+        {behind.length === 0
+          ? "With them, all your files are in the new pod, and no file is open to more people than it was."
+          : `With them, ${files(behind.length)} will not be copied: ${behind
+              .slice(0, 3)
+              .map((url) => podPath(url, root))
+              .join(
+                ", ",
+              )}${behind.length > 3 ? ` and ${(behind.length - 3).toLocaleString()} more` : ""}. No file is open to more people than it was.`}{" "}
+        You can still change each answer.
+      </p>
+      <button type="button" className="primary" onClick={() => onChange(followed)}>
+        Use all suggestions
+      </button>
+    </section>
+  );
+}
+
 export function PlanReport({
   plan,
   sourceRoot,
+  targetRoot = "",
+  leftOut = [],
   resolutions,
   onChange,
+  people = [],
 }: {
+  targetRoot?: string;
+  /** What the person left out before the questions. */
+  leftOut?: readonly string[];
+  /** People whose access ends with the old service. */
+  people?: readonly string[];
   plan: MigrationPlan;
   sourceRoot: string;
   resolutions: Resolutions;
@@ -187,17 +281,22 @@ export function PlanReport({
 }) {
   const questions = plan.report.filter((item) => item.severity === "needs-decision");
   const notes = plan.report.filter((item) => item.severity === "info");
+  const open = questions.filter((item) => !resolutions[item.id] && item.recommended !== "abort");
   return (
     <div className="report-groups">
       {plan.targetSystem === "unknown" &&
         !plan.report.some((item) => item.kind === "resource-unreadable") && (
           <p className="notice" role="alert">
-            The destination’s permission system or server type could not be confirmed, so this
-            migration cannot run safely. Go back to options to reconnect or choose another target.
-            For an ACP pod, ask your provider to expose the X-Powered-By response header through
-            CORS.
+            This app could not find out how the new pod protects its files, so it can’t move
+            anything there safely. Go back and choose another pod.
           </p>
         )}
+      {open.length > 0 && !questions.some((item) => item.recommended === "abort") && (
+        <Suggestions
+          {...{ plan, open, resolutions, onChange, leftOut, targetRoot }}
+          root={sourceRoot}
+        />
+      )}
       {grouped(questions, (item) => item.kind).map((ofKind) => {
         const { kind } = ofKind[0] as Item;
         const { title, about } = kindWords[kind];
@@ -211,6 +310,7 @@ export function PlanReport({
               <Question
                 key={(items[0] as Item).id}
                 items={items as [Item, ...Item[]]}
+                plan={plan}
                 root={sourceRoot}
                 resolutions={resolutions}
                 onChange={onChange}
@@ -219,20 +319,42 @@ export function PlanReport({
           </section>
         );
       })}
-      {notes.length > 0 && (
+      {(notes.length > 0 || people.length > 0) && (
         <section aria-label="Good to know" className="report-group">
           <div className="group-heading">
             <h3>Good to know</h3>
           </div>
-          {grouped(notes, (item) => item.kind).map((items) => {
-            const { kind } = items[0] as Item;
+          {people.length > 0 && (
+            <article className="report-item">
+              <strong>Some people have accounts with your old service too</strong>
+              <p className="muted">
+                Their access is copied. It ends when their own accounts close, so share with their
+                new accounts when they have them.
+              </p>
+              <details>
+                <summary>People ({people.length.toLocaleString()})</summary>
+                <ul>
+                  {people.map((person) => (
+                    <li key={person} className="report-path">
+                      {person}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </article>
+          )}
+          {grouped(notes, (item) => noteWords(item).title).map((items) => {
+            const { title, about } = noteWords(items[0] as Item);
             return (
-              <article key={kind} className="report-item">
-                <strong>{kindWords[kind].title}</strong>
-                <p className="muted">{kindWords[kind].about}</p>
+              <article key={title} className="report-item">
+                <strong>{title}</strong>
+                <p className="muted">{about}</p>
                 <ItemList
-                  label={`Where (${items.length.toLocaleString()})`}
+                  label={`Where (${items
+                    .reduce((sum, item) => sum + (item.affected?.length ?? 1), 0)
+                    .toLocaleString()})`}
                   items={items}
+                  plan={plan}
                   root={sourceRoot}
                   resolutions={resolutions}
                 />

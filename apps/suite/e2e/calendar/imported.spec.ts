@@ -50,6 +50,8 @@ async function importFromGoogle(page: Page) {
 }
 const details = (page: Page) => page.locator(".cal-details");
 const phone = (page: Page) => (page.viewportSize()?.width ?? 1280) < 640;
+/** The sidebar is a drawer below 1024 px. */
+const drawer = (page: Page) => (page.viewportSize()?.width ?? 1280) < 1024;
 
 test("events imported from Google are shown, open from their address and can't be changed", async ({
   page,
@@ -67,14 +69,14 @@ test("events imported from Google are shown, open from their address and can't b
 
 test("an imported calendar is listed apart and can be hidden", async ({ page }) => {
   await importFromGoogle(page);
-  if (phone(page)) await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+  if (drawer(page)) await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Imported from Google" })).toBeVisible();
   // No menu: it can't be renamed, exported to or deleted.
   const sidebar = page.locator(".cal-sidebar");
   await expect(sidebar.getByRole("button", { name: /Work/ })).toHaveCount(1);
   await expect(sidebar.getByRole("button", { name: /Google Calendar/ })).toHaveCount(0);
   await page.getByRole("checkbox", { name: "Show Google Calendar calendar" }).click();
-  if (phone(page)) await page.keyboard.press("Escape");
+  if (drawer(page)) await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: /^Choir rehearsal,/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Team stand-up,/ }).first()).toBeVisible();
 });

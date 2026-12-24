@@ -51,7 +51,7 @@ test.beforeAll(async () => {
   ]);
   const browser = await chromium.launch({
     executablePath: process.env.SUITE_E2E_CHROMIUM,
-    args: [`--host-resolver-rules=MAP *.test:443 127.0.0.1:${stack.port}`, "--no-proxy-server"],
+    args: stack.browserArgs,
   });
   // This run's own certificate is self-signed.
   context = await browser.newContext({ ignoreHTTPSErrors: true, baseURL: APP_ORIGIN });
@@ -63,7 +63,9 @@ test.afterAll(async () => {
 
 /** Types the WebID into this side's card, then completes the server's own login and consent. */
 async function signIn(page: Page, side: "source" | "target", account: CssAccount) {
-  const card = page.getByRole("region", { name: `${side} connection` });
+  const card = page.getByRole("region", {
+    name: side === "source" ? "Your old pod" : "Your new pod",
+  });
   await card.getByRole("textbox", { name: "Account ID" }).fill(account.webId);
   const [popup] = await Promise.all([
     context.waitForEvent("page"),
@@ -87,23 +89,26 @@ test("moves a pod from one provider to another", async () => {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
   await signIn(page, "source", oldPod);
-  await page.getByRole("button", { name: "Continue to target" }).click();
+  await page.getByRole("button", { name: "Continue to your new pod" }).click();
   await signIn(page, "target", newPod);
   await page.getByRole("button", { name: "Continue to options" }).click();
-  await page.getByRole("button", { name: "Create migration plan" }).click();
+  await page.getByRole("button", { name: "Make the plan" }).click();
 
-  const start = page.getByRole("button", { name: "Start migration" });
+  const start = page.getByRole("button", { name: "Start the move" });
   await expect(start).toBeVisible({ timeout: 60_000 });
   await expect(start).toBeDisabled();
   // Take every suggestion, as most people would.
-  for (const item of await page.getByRole("radio", { name: /Suggested/ }).all()) await item.check();
-  await page.getByRole("checkbox", { name: /I have reviewed the destination/ }).check();
+  await page.getByRole("button", { name: "Use all suggestions" }).click();
+  await expect(page.getByText("No file is left out.")).toBeVisible();
+  await page.getByRole("checkbox", { name: /I have checked where/ }).check();
   await page.screenshot({ path: "e2e/screens/live-plan.png", fullPage: true });
   await start.click();
-  await expect(page.getByRole("heading", { name: "Migration finished", exact: true })).toBeVisible({
+  await expect(
+    page.getByRole("heading", { name: "Your move is finished", exact: true }),
+  ).toBeVisible({
     timeout: 90_000,
   });
-  await expect(page.getByText("Verification passed", { exact: true })).toBeVisible();
+  await expect(page.getByText("The copies are checked", { exact: true })).toBeVisible();
   await page.screenshot({ path: "e2e/screens/live-result.png", fullPage: true });
 
   // What arrived, asked by each person with their own credentials and by a stranger with none.
