@@ -30,7 +30,7 @@ interface Connection {
   store: SlidesStore;
   repository: DeckRepository;
   session: PodSession;
-  /** Where this device lists the presentations opened from other people (`shared-decks.ts`). */
+  /** Where this device lists the presentations opened from other people (`lib/other-pods/opened-items.ts`). */
   sharedKey: string;
   /** This device's storage. Throws once the account has signed out, so nothing is written back. */
   device: () => Storage;

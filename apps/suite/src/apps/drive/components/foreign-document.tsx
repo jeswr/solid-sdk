@@ -3,11 +3,12 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 import { sharedLinkGrant } from "@/components/open-shared-link";
+import { mayOpenAddress } from "@/lib/other-pods/address";
 import type { PodSession } from "@/lib/session/pod-session";
 import { AppHeading } from "@/shell/app-frame";
 import { workbookHref } from "../../sheets/lib/routes";
 import { opensInSheets } from "../../sheets/lib/workbook/layout";
-import { deckHref, isDeckAddress, mayOpenDeck } from "../../slides/lib/deck-link";
+import { deckHref, isDeckAddress } from "../../slides/lib/deck-link";
 import type { DriveClient } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import { readDeckTitle } from "../lib/preview/deck";
@@ -58,7 +59,7 @@ const WORKBOOK: ForeignKind = {
   },
 };
 const DECK: ForeignKind = {
-  matches: (url, session) => isDeckAddress(url) && mayOpenDeck(session, url),
+  matches: (url, session) => isDeckAddress(url) && mayOpenAddress(session, url),
   item: { kind: "file", contentType: "text/turtle" },
   title: readDeckTitle,
   href: deckHref,

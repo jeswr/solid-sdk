@@ -30,9 +30,9 @@ vi.mock("../../src/apps/slides/components/deck-editor", () => ({
 import { plainFileHref } from "../../src/apps/drive/lib/files/urls";
 import { OpenDeck } from "../../src/apps/slides/components/open-deck";
 import { SharedDeckContext } from "../../src/apps/slides/components/slide-picture";
-import { readSharedDecks } from "../../src/apps/slides/state/shared-decks";
 import { SlidesContext } from "../../src/apps/slides/state/slides-context";
 import { SlidesStore } from "../../src/apps/slides/state/slides-store";
+import { readOpenedItems } from "../../src/lib/other-pods/opened-items";
 
 const url = "https://alice.example/slides/plan.ttl";
 const deck = newDeck("Plan", new Date(0));
@@ -101,7 +101,7 @@ it("asks before a private presentation learns who the reader is", async () => {
   expect(grant.mock.calls).toEqual([[url]]);
   expect(canWrite()).toBe("false");
   expect(view.host.textContent).toContain("Alice Wilder (alice.example) shared this presentation.");
-  expect(readSharedDecks(() => localStorage, "shared")[0]).toMatchObject({
+  expect(readOpenedItems(() => localStorage, "shared")[0]).toMatchObject({
     url,
     name: "Plan",
     owner: "Alice Wilder",
