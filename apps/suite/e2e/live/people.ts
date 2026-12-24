@@ -213,7 +213,8 @@ export async function signIn(page: Page, person: Person) {
   const provider = page.getByRole("button", { name: HOST?.name ?? "Test pods" }).first();
   await expect(provider).toBeEnabled();
   await logIn(page, () => provider.click(), person);
-  await page.waitForURL((url) => !/^\/(signin|auth)/.test(url.pathname));
+  // Ends before the test's own limit: running out of time never counts as a known gap.
+  await page.waitForURL((url) => !/^\/(signin|auth)/.test(url.pathname), { timeout: 45_000 });
 }
 
 export interface SignedIn {
