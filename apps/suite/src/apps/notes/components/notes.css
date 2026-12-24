@@ -282,6 +282,10 @@
 .notes-capture-row:is(:hover, :focus-within) > .notes-task-handle {
   opacity: 0.65;
 }
+.notes-capture-tick {
+  display: flex;
+  flex: none;
+}
 .notes-capture-row input[type="checkbox"] {
   width: 16px;
   height: 16px;
@@ -1347,7 +1351,13 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
     inset: -10px -2px;
   }
   .notes-editor ul[data-type="taskList"] > li {
-    padding-block: 7px;
+    padding-block: 10.5px;
+  }
+  .notes-capture-tick {
+    align-items: center;
+    width: 44px;
+    height: 44px;
+    margin-inline-end: -28px;
   }
   .notes-editor ul[data-type="taskList"] > li > label {
     position: relative;
@@ -1355,7 +1365,7 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   .notes-editor ul[data-type="taskList"] > li > label::after {
     content: "";
     position: absolute;
-    inset: -8px -10px -8px -16px;
+    inset: -11px -12px -11px -16px;
   }
   .notes-task-handle {
     inset-inline: auto 0;
@@ -1381,7 +1391,8 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
     margin: 0;
   }
   .notes-checklist-preview label {
-    padding-block: 6px;
+    min-height: 44px;
+    padding-block: 11px;
   }
 }
 

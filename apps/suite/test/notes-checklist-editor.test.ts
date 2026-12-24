@@ -5,6 +5,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ChecklistTools,
+  FOLD_AFTER,
   NotesTaskItem,
   showCaret,
   stepTask,
@@ -306,6 +307,55 @@ describe("ticked items", () => {
     expect(editor?.view.dom.dataset.ticked).toBe("folded");
     expect(li("Coat").dataset.folded).toBe("true");
     expect(li("Bag").dataset.folded).toBeUndefined();
+  });
+  // Each tick used to put the caret in the text, so a phone's keyboard came up over the list.
+  it("are ticked and undone without moving the focus into the text", () => {
+    open([row("Milk"), row("Bread")]);
+    const box = li("Bread").querySelector("input") as HTMLInputElement;
+    box.focus();
+    box.click();
+    expect(read()).toEqual(["Milk", "[Bread]"]);
+    expect(document.activeElement).toBe(box);
+    box.blur();
+    editor?.commands.undo();
+    expect(read()).toEqual(["Milk", "Bread"]);
+  });
+  it("go out of the way after a pause in ticking, but not while a finger is down or a key is on it", () => {
+    vi.useFakeTimers();
+    try {
+      open([row("Milk"), row("Bread"), row("Tea")]);
+      const tick = (text: string) => {
+        const box = li(text).querySelector("input") as HTMLInputElement;
+        box.checked = true;
+        box.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      const pointer = (type: string, target: EventTarget) =>
+        target.dispatchEvent(new Event(type, { bubbles: true }));
+      tick("Milk");
+      vi.advanceTimersByTime(FOLD_AFTER - 1);
+      tick("Bread");
+      vi.advanceTimersByTime(FOLD_AFTER - 1);
+      // Each tick starts the wait again, so nothing moves under the next one.
+      expect(document.querySelector("li[data-folded]")).toBeNull();
+      pointer("pointerdown", li("Tea"));
+      vi.advanceTimersByTime(FOLD_AFTER);
+      expect(document.querySelector("li[data-folded]")).toBeNull();
+      pointer("pointerup", document);
+      const seen = vi
+        .spyOn(li("Bread"), "querySelector")
+        .mockImplementation(
+          (query) => (query === ":focus-visible" ? document.body : null) as never,
+        );
+      vi.advanceTimersByTime(FOLD_AFTER);
+      expect(li("Milk").dataset.folded).toBe("true");
+      seen.mockRestore();
+      expect(li("Bread").dataset.folded).toBeUndefined();
+      tick("Tea");
+      editor?.destroy();
+      vi.advanceTimersByTime(FOLD_AFTER);
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("show on request, and items ticked meanwhile stay until the next fold", () => {
     open([row("Coat", 0, true), row("Food")]);
