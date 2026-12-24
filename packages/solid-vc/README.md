@@ -137,9 +137,15 @@ The Data Integrity proof has purpose `authentication` and signs the holder, ever
 its own proofs, the challenge and the domain. `result.verified` needs all of these: a proof for
 exactly this challenge and domain, a verification method the holder controls, a valid signature,
 and every credential passing `verifyCredential` with the same options. A missing challenge or
-domain fails on both sides, and so does any member of the presentation or its proof that would not
-be signed (`@context` included: pass the data model, not the JSON-LD document). A presentation needs
-a holder and at least one credential.
+domain fails on both sides, and so does any member of the presentation, its credentials or a proof that
+would not be signed (`@context` included: pass the data model, not the JSON-LD document). A
+presentation needs a holder and at least one credential.
+
+A credential's signature covers only the members the `Credential` type names, and says nothing about a
+null claim, an empty list or a member such as `evidence`, which anybody passing the credential on could
+have added. `presentationToRdf` therefore refuses a credential that holds one, when signing and when
+verifying. `verifyCredential` on its own does not: it ignores what the signature leaves out, so a caller
+must read only the members of `Credential` from its input, and no null or empty claim.
 
 Two checks stay with the verifier:
 

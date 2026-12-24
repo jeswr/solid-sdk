@@ -429,6 +429,121 @@ describe("malformed presentations", () => {
   });
 });
 
+// The signature says nothing about these, so anybody passing the credential on could add them.
+describe("a presented credential with something that is not signed", () => {
+  const List = "https://issuer.example/status/1";
+  const status = {
+    type: "BitstringStatusListEntry" as const,
+    statusPurpose: "revocation",
+    statusListIndex: "7",
+    statusListCredential: List,
+  };
+  const related = { id: "https://issuer.example/policy", digestMultibase: "zQm", mediaType: "x/y" };
+  const claims = {
+    id: HOLDER,
+    type: "https://types.example/Person",
+    [NAME]: ["Bob", "Rob"],
+    "https://schema.org/address": {
+      "https://schema.org/postalCode": "N1",
+      floors: [1, 2.5, false],
+    },
+    "https://schema.org/birthDate": {
+      "@value": "1990-04-01",
+      "@type": "http://www.w3.org/2001/XMLSchema#date",
+    },
+  };
+  let full: VerifiableCredential;
+  beforeAll(async () => {
+    full = await issued("urn:uuid:vc-full", "Bob", {
+      type: ["VerifiableCredential", "Membership"],
+      validUntil: "2027-01-01T00:00:00Z",
+      relatedResource: [related],
+      credentialStatus: status,
+      credentialSubject: claims,
+    });
+  });
+  const present = (vc: unknown) =>
+    sign({
+      presentation: { holder: HOLDER, verifiableCredential: [vc as VerifiableCredential] },
+    });
+  const good = { resolveStatus: () => ({ status: "valid" as const }) };
+  const swap = (vp: VerifiablePresentation, vc: unknown) =>
+    wire({ ...vp, verifiableCredential: [vc] });
+
+  it("verifies when everything in it is signed, whatever members it uses", async () => {
+    expect(await codes(wire(await present(full)), good)).toEqual([]);
+    const several = await issued("urn:uuid:vc-several", "Bob", {
+      credentialStatus: [{ ...status, id: `${List}#7` }],
+      credentialSubject: [claims, { [NAME]: "Ann" }],
+    });
+    expect(await codes(wire(await present(several)), good)).toEqual([]);
+    // Undefined is the same as absent, and does not survive JSON.
+    expect(await codes(await present({ ...full, evidence: undefined }), good)).toEqual([]);
+  });
+
+  it.each<[string, (vc: VerifiableCredential) => unknown]>([
+    ["evidence", (vc) => ({ ...vc, evidence: [{ id: "https://evil.example" }] })],
+    ["a name", (vc) => ({ ...vc, name: "Doctor of Medicine" })],
+    ["an expiry of the older data model", (vc) => ({ ...vc, expirationDate: "2099-01-01" })],
+    ["a JSON-LD context", (vc) => ({ ...vc, "@context": VC_V2_CONTEXT })],
+    ["a null member", (vc) => ({ ...vc, refreshService: null })],
+    ["a list for a date", (vc) => ({ ...vc, validUntil: [vc.validUntil] })],
+    ["a type string", (vc) => ({ ...vc, type: "Membership" })],
+    ["a type that is dropped", (vc) => ({ ...vc, type: [...(vc.type ?? []), "https://"] })],
+    ["a nested type", (vc) => ({ ...vc, type: ["VerifiableCredential", ["Membership"]] })],
+    [
+      "a resource's other digest",
+      (vc) => ({ ...vc, relatedResource: [{ ...related, digestSRI: "sha" }] }),
+    ],
+    [
+      "a resource's listed digest",
+      (vc) => ({ ...vc, relatedResource: [{ ...related, digestMultibase: ["zQm"] }] }),
+    ],
+    ["a resource outside an array", (vc) => ({ ...vc, relatedResource: "" })],
+    ["a null resource", (vc) => ({ ...vc, relatedResource: [null] })],
+    ["a status note", (vc) => ({ ...vc, credentialStatus: { ...status, statusReference: List } })],
+    ["a null claim", (vc) => ({ ...vc, credentialSubject: { ...claims, limit: null } })],
+    ["an empty claim", (vc) => ({ ...vc, credentialSubject: { ...claims, exclusions: [] } })],
+    [
+      "a nested null claim",
+      (vc) => ({ ...vc, credentialSubject: { ...claims, [NAME]: ["Bob", "Rob", null] } }),
+    ],
+    [
+      "a claim in a nested object",
+      (vc) => ({
+        ...vc,
+        credentialSubject: {
+          ...claims,
+          "https://schema.org/address": { ...claims["https://schema.org/address"], until: null },
+        },
+      }),
+    ],
+    ["a subject by reference", (vc) => ({ ...vc, credentialSubject: [claims, "x"] })],
+  ])("refuses %s, added on the way or by the holder", async (_name, change) => {
+    const vp = await present(full);
+    expect(await codes(swap(vp, change(full)), good)).toEqual(["MALFORMED"]);
+    await expect(present(change(full))).rejects.toThrow(/credential|relatedResource/i);
+  });
+
+  it("refuses an id added blank to a subject without one, or in a list", async () => {
+    const anonymous = await issued("urn:uuid:vc-anon", "Bob", {
+      credentialSubject: { [NAME]: "B" },
+    });
+    const vp = await present(anonymous);
+    expect(await codes(wire(vp))).toEqual([]);
+    for (const id of ["", " ", 5, [HOLDER]]) {
+      const credentialSubject = { ...anonymous.credentialSubject, id };
+      expect(await codes(swap(vp, { ...anonymous, credentialSubject }))).toEqual(["MALFORMED"]);
+    }
+  });
+
+  it("is not noticed by verifyCredential on its own, as the README says", async () => {
+    const added = { ...credential, evidence: "none" };
+    const check = { resolveKey: options.resolveKey, now: NOW };
+    expect((await verifyCredential(added, check)).verified).toBe(true);
+  });
+});
+
 describe("signPresentation refuses misuse", () => {
   it.each<[string, Record<string, unknown>, RegExp]>([
     ["no challenge", { challenge: undefined }, /challenge/],
