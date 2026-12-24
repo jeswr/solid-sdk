@@ -1,0 +1,328 @@
+// AUTHORED-BY Claude Opus 5.6
+// Two accounts in one document, spreadsheet, presentation or form at the same time, on the live
+// server: what one saves reaches the other's open page, nobody's words are lost when the connection
+// drops or the tab is closed, and someone whose access is taken away is told and keeps their words.
+
+import { type Browser, type Locator, type Page, test } from "@playwright/test";
+import { markKnownGap } from "./known-gaps";
+import {
+  expect,
+  newContext,
+  pageErrors,
+  type SignedIn,
+  settled,
+  sheetCsv,
+  signedIn,
+} from "./people";
+
+/** Each test makes its own item, so they need no order and one that fails leaves the others. */
+test.describe.configure({ mode: "parallel" });
+test.beforeEach(() => {
+  // Two people, and every change waited for on both screens.
+  test.slow();
+  markKnownGap(test.info());
+});
+test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
+
+let alice: SignedIn;
+let bob: SignedIn;
+test.beforeAll(async ({ browser }) => {
+  [alice, bob] = await Promise.all([signedIn(browser, "Alice"), signedIn(browser, "Bob")]);
+});
+test.afterAll(async () => {
+  await alice?.context.close();
+  await bob?.context.close();
+});
+test.afterEach(async () => {
+  await bob.context.setOffline(false);
+  for (const { context } of [alice, bob]) for (const page of context.pages()) await page.close();
+});
+
+/**
+ * Without the page being loaded again. This server is looked at every 3 seconds, and test/watch-live
+ * keeps it so; the rest is room for a busy machine.
+ */
+const SOON = { timeout: 25_000 };
+
+/**
+ * Puts the caret first or last in a field. The editor puts its own caret back a moment after it gets
+ * the focus, quicker than a person can press a key and slower than a test does, so look before typing.
+ */
+async function caret(field: Locator, at: "Home" | "End") {
+  await field.click();
+  await expect(async () => {
+    await field.press(`ControlOrMeta+${at}`);
+    await field.page().waitForTimeout(100);
+    const between = await field.evaluate((element, start) => {
+      const { focusNode, focusOffset } = getSelection() as Selection;
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      if (start) range.setEnd(focusNode as Node, focusOffset);
+      else range.setStart(focusNode as Node, focusOffset);
+      return range.toString();
+    }, at === "Home");
+    expect(between).toBe("");
+  }).toPass(SOON);
+}
+
+async function openShare(page: Page) {
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  return page.getByRole("dialog", { name: /^Share / });
+}
+const bobsRow = (dialog: Locator) =>
+  dialog.getByRole("listitem").filter({ hasText: bob.person.name });
+/** Shares what is open with Bob, who may edit it, and gives the link to it. */
+async function shareWithBob(page: Page): Promise<string> {
+  const dialog = await openShare(page);
+  const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await picker.fill(bob.person.webId);
+  await picker.press("Enter");
+  await dialog.getByRole("combobox", { name: "New person's role", exact: true }).click();
+  await page.getByRole("option", { name: "Editor", exact: true }).click();
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(bobsRow(dialog).getByRole("combobox")).toContainText("Editor");
+  await dialog.getByRole("button", { name: "Copy link", exact: true }).click();
+  await expect(dialog.getByText("Link copied", { exact: true })).toBeVisible();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  return link;
+}
+async function makeViewer(page: Page) {
+  const dialog = await openShare(page);
+  await bobsRow(dialog).getByRole("combobox").click();
+  await page.getByRole("option", { name: "Viewer", exact: true }).click();
+  await expect(bobsRow(dialog).getByRole("combobox")).toContainText("Viewer");
+  await settled(page);
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+}
+async function openShared(link: string): Promise<Page> {
+  const page = await bob.context.newPage();
+  await page.goto(link);
+  await page.getByRole("button", { name: "Open with your account", exact: true }).click();
+  return page;
+}
+
+test.describe("in one document", () => {
+  const body = (page: Page) => page.getByRole("textbox", { name: "Document body" });
+  const text = (page: Page) => body(page).innerText();
+  async function together(title: string, words: string) {
+    const page = await alice.context.newPage();
+    await page.goto("/docs/new");
+    await page.getByRole("textbox", { name: "Document title", exact: true }).fill(title);
+    await body(page).fill(words);
+    await expect(page.getByText(/^Saved/).first()).toBeVisible({ timeout: 45_000 });
+    const link = await shareWithBob(page);
+    const theirs = await openShared(link);
+    await expect(body(theirs)).toContainText(words);
+    return { page, theirs, link };
+  }
+
+  // On this server a change took up to 30 seconds, and a comment showed only once the list was opened.
+  test("two people type in the same paragraph and see each other's words and comments", async () => {
+    const { page, theirs } = await together("Rota", "Water the beds.");
+    await caret(body(page), "Home");
+    await caret(body(theirs), "End");
+    await Promise.all([
+      page.keyboard.type("On Monday before ten: ", { delay: 40 }),
+      theirs.keyboard.type(" Then lock the gate.", { delay: 40 }),
+    ]);
+    const all = "On Monday before ten: Water the beds. Then lock the gate.";
+    await expect(body(page)).toHaveText(all, SOON);
+    await expect(body(theirs)).toHaveText(all, SOON);
+    await caret(body(theirs), "Home");
+    await theirs.keyboard.press("Shift+End");
+    await theirs.keyboard.press("ControlOrMeta+Alt+m");
+    await theirs.keyboard.type("Which gate?");
+    await theirs
+      .getByRole("button", { name: /^(Comment|Add comment|Post)$/ })
+      .last()
+      .click();
+    await expect(page.getByRole("button", { name: "Comments, 1 open" })).toBeVisible(SOON);
+    // What the server holds, read afresh.
+    await Promise.all([settled(page), settled(theirs)]);
+    await page.reload();
+    await expect(body(page)).toHaveText(all);
+  });
+
+  test("words written offline, and in a tab that was closed, arrive beside the other's", async () => {
+    const { page, theirs, link } = await together("Minutes", "Start.");
+    await bob.context.setOffline(true);
+    await caret(body(theirs), "End");
+    await theirs.keyboard.type(" OFFLINE");
+    await expect(theirs.getByText(/^Offline/).first()).toBeVisible();
+    await caret(body(page), "Home");
+    await page.keyboard.type("MEANWHILE ");
+    await settled(page);
+    await bob.context.setOffline(false);
+    await expect(body(theirs)).toHaveText("MEANWHILE Start. OFFLINE", SOON);
+    await expect(body(page)).toHaveText("MEANWHILE Start. OFFLINE", SOON);
+    await bob.context.setOffline(true);
+    await caret(body(theirs), "End");
+    await theirs.keyboard.type(" CLOSED");
+    await expect(theirs.getByText(/^Offline/).first()).toBeVisible();
+    // The words are on the device a moment after they are typed.
+    await theirs.waitForTimeout(500);
+    await theirs.close();
+    await bob.context.setOffline(false);
+    const again = await openShared(link);
+    await expect(body(again)).toHaveText("MEANWHILE Start. OFFLINE CLOSED", SOON);
+    await expect(body(page)).toHaveText("MEANWHILE Start. OFFLINE CLOSED", SOON);
+  });
+
+  // A reader saw the document as it was when opened.
+  test("someone who may only read follows what is written, and is told", async () => {
+    const { page, theirs } = await together("Notice", "Closed today.");
+    await makeViewer(page);
+    await expect(theirs.getByText(/view only/i).first()).toBeVisible({ timeout: 45_000 });
+    await expect(body(theirs)).toHaveAttribute("contenteditable", "false");
+    await caret(body(page), "End");
+    await page.keyboard.type(" Open tomorrow.");
+    await expect.poll(() => text(theirs), SOON).toContain("Closed today. Open tomorrow.");
+  });
+});
+
+test.describe("in one spreadsheet", () => {
+  const grid = (page: Page) => page.getByRole("region", { name: "Spreadsheet grid", exact: true });
+  const editable = (page: Page) =>
+    expect(grid(page)).toHaveAttribute("data-editable", "true", { timeout: 45_000 });
+  const cells = async (page: Page) => (await sheetCsv(page)).split("\r\n");
+  /** Cells are drawn on a canvas, so a row is a distance from the top. */
+  const type = async (page: Page, row: number, words: string) => {
+    await page
+      .locator('canvas[id^="univer-sheet-main-canvas"]')
+      .click({ position: { x: 80, y: 32 + (row - 1) * 24 } });
+    await page.keyboard.type(words);
+    await page.keyboard.press("Enter");
+  };
+
+  test("two people see each other's cells, offline ones too, until one may only view", async () => {
+    const page = await alice.context.newPage();
+    await page.goto("/sheets/new");
+    await editable(page);
+    await type(page, 1, "Compost");
+    await expect(page.getByText(/^Saved/).first()).toBeVisible();
+    const theirs = await openShared(await shareWithBob(page));
+    await editable(theirs);
+    await Promise.all([type(page, 2, "Netting"), type(theirs, 3, "Twine")]);
+    for (const on of [page, theirs])
+      await expect.poll(() => cells(on), SOON).toEqual(["Compost", "Netting", "Twine"]);
+    await test.step("the same cell ends the same for both", async () => {
+      await Promise.all([type(page, 4, "Canes"), type(theirs, 4, "Poles")]);
+      await Promise.all([settled(page), settled(theirs)]);
+      await expect
+        .poll(async () => (await cells(page)).join() === (await cells(theirs)).join(), SOON)
+        .toBe(true);
+      expect(["Canes", "Poles"]).toContain((await cells(page))[3]);
+    });
+    await test.step("cells filled in offline arrive", async () => {
+      await bob.context.setOffline(true);
+      await type(theirs, 5, "Offline");
+      await type(page, 6, "Meanwhile");
+      await settled(page);
+      await bob.context.setOffline(false);
+      for (const on of [page, theirs])
+        await expect
+          .poll(async () => (await cells(on)).slice(4), { timeout: 30_000 })
+          .toEqual(["Offline", "Meanwhile"]);
+    });
+    await test.step("without the right to edit, words are kept, and changes go on showing", async () => {
+      await settled(theirs);
+      await makeViewer(page);
+      await type(theirs, 8, "Too late");
+      await expect(theirs.getByText(/^You can't edit this spreadsheet any more/)).toBeVisible();
+      await expect(theirs.getByRole("button", { name: "Keep my changes as a copy" })).toBeVisible();
+      await expect(grid(theirs)).toHaveAttribute("data-editable", "false");
+      await type(page, 7, "For readers");
+      await expect.poll(() => cells(theirs), SOON).toContain("For readers");
+      expect(await cells(page)).not.toContain("Too late");
+    });
+  });
+});
+
+test.describe("in one presentation", () => {
+  const title = (page: Page) => page.getByRole("textbox", { name: "Slide title", exact: true });
+  const words = (page: Page) => page.getByRole("textbox", { name: "Slide text", exact: true });
+  const slide = (page: Page, number: number) =>
+    page
+      .getByRole("navigation", { name: "Slides" })
+      .getByRole("button")
+      .nth(number - 1);
+
+  // Nobody saw the other's changes, and the second to save had to give up one of the two versions.
+  test("two people write on one slide, and one of them offline, without being asked to choose", async () => {
+    const page = await alice.context.newPage();
+    await page.goto("/slides");
+    await page.getByRole("button", { name: "Blank", exact: true }).click();
+    await title(page).click();
+    await page.keyboard.type("Seed swap");
+    await page.getByRole("button", { name: "New slide", exact: true }).click();
+    await page.keyboard.type("Where");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("By the gate");
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/\/slides\?deck=/);
+    await settled(page);
+    const theirs = await openShared(await shareWithBob(page));
+    await slide(theirs, 2).click();
+    await caret(words(page), "Home");
+    await caret(words(theirs), "End");
+    await Promise.all([
+      page.keyboard.type("Saturday at ten. ", { delay: 40 }),
+      theirs.keyboard.type(", under the oak", { delay: 40 }),
+    ]);
+    for (const on of [page, theirs])
+      await expect(words(on)).toHaveText("Saturday at ten. By the gate, under the oak", SOON);
+    await bob.context.setOffline(true);
+    await theirs.keyboard.type(" OFFLINE");
+    await expect(theirs.getByText(/^Offline/).first()).toBeVisible();
+    await slide(page, 1).click();
+    await title(page).press("End");
+    await page.keyboard.type(" 2027");
+    await settled(page);
+    await bob.context.setOffline(false);
+    await expect(slide(theirs, 1)).toContainText("Seed swap 2027", SOON);
+    await expect(slide(page, 2)).toContainText("under the oak OFFLINE", SOON);
+    await expect(theirs.getByRole("dialog")).toHaveCount(0);
+    await Promise.all([settled(page), settled(theirs)]);
+    await page.reload();
+    await expect(slide(page, 1)).toContainText("Seed swap 2027");
+    await expect(slide(page, 2)).toContainText("under the oak OFFLINE");
+  });
+});
+
+test.describe("with one form", () => {
+  const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+  async function answer(browser: Browser, link: string, words: string) {
+    const context = await newContext(browser);
+    const page = await context.newPage();
+    await page.goto(link);
+    await page.getByRole("textbox", { name: "What will you bring?" }).fill(words);
+    await button(page, "Send answers").click();
+    await expect(page.getByRole("heading", { name: "Your answers were sent" })).toBeVisible();
+    await context.close();
+  }
+
+  test("answers sent at the same moment all appear while the owner is reading", async ({
+    browser,
+  }) => {
+    const page = await alice.context.newPage();
+    await page.goto("/forms");
+    await page.getByRole("button", { name: /^Blank form/ }).click();
+    await page.getByLabel("Form title", { exact: true }).fill("Shared lunch");
+    await page.getByRole("button", { name: /^Edit question 1/ }).click();
+    await page.getByLabel("Question", { exact: true }).fill("What will you bring?");
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    await settled(page);
+    await button(page, "Share").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("radio", { name: /^Anyone with the link/ }).click();
+    await button(page, "Open for answers").click();
+    const link = await dialog.getByLabel("Link to send people", { exact: true }).inputValue();
+    await page.keyboard.press("Escape");
+    await page.getByRole("tab", { name: /^Answers/ }).click();
+    const dishes = ["Soup", "Bread", "Plums", "Cheese"];
+    await Promise.all(dishes.map((dish) => answer(browser, link, dish)));
+    await expect(page.getByRole("heading", { name: "4 answers", exact: true })).toBeVisible(SOON);
+    for (const dish of dishes) await expect(page.getByText(dish).first()).toBeVisible();
+  });
+});
