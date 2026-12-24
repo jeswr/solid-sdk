@@ -14,10 +14,15 @@ export const podUrl = (slug: string) =>
     : `${POD_ORIGIN}/${slug}/`;
 /** Where the harness really listens. */
 export const LIVE_PORT = Number(process.env.SUITE_LIVE_PORT ?? 8443);
-/** Chromium flags that send both addresses there. */
+/**
+ * Chromium flags that send both addresses there. A service worker's script is fetched outside any
+ * page, where a context's `ignoreHTTPSErrors` does not count: without the last flag this machine's
+ * own certificate is refused, no worker starts, and nothing opens without a connection.
+ */
 export const BROWSER_ARGS = [
   `--host-resolver-rules=MAP *.test:443 127.0.0.1:${LIVE_PORT}`,
   "--no-proxy-server",
+  "--ignore-certificate-errors",
 ];
 /** Public settings compiled into the build: the live server is the suite's own provider. */
 export const PUBLIC_ENV = {
