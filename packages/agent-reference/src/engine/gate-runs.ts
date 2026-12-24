@@ -36,6 +36,7 @@ const RULED_OUT: Readonly<Record<string, readonly string[]>> = {
   "outbound-gate ask-principal": ["fail", "ask-more"],
   "outbound-gate ask-more": ["fail"],
   "inbound-gate admit": ["ask-principal"],
+  "inbound-gate ask-principal": ["fail", "ask-more"],
 };
 
 /**

@@ -4176,6 +4176,17 @@ export class Admission {
       );
       return rep;
     }
+    if (!ok && rep.reason === "approval-required" && rep.deciderRole) {
+      // CORE-IN-22: a named role decides, so this is not a failure. A fail beside the hold
+      // would mean the run asks a person to approve what it already refuses (CORE-C-3a).
+      this.gate.verdictEvent(
+        "authority",
+        "ask-principal",
+        `The authority register records another holder's objection. Decision required from role ${rep.deciderRole} for ${handler.description.id}; message digest ${digestOf(msg)}.`,
+        { reason: rep.reason, clause: "CORE-IN-22" },
+      );
+      return rep;
+    }
     if (ok) this.rememberConfiguration(msg, rep.party);
     if (ok && rep.statement)
       this.authorityByConversation.set(conv.id, { id: rep.statement, party: rep.party });

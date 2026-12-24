@@ -112,6 +112,12 @@ describe("the rules for a gate run", () => {
   it("finds a message admitted over a question for the principal, and allows a failed item", () => {
     const admit = decide("admit", { part: "inbound-gate" });
     expect(gateRunProblems([into("source", "ask-principal"), admit])).toHaveLength(1);
+    // CORE-C-3a: nobody is asked to approve a message that the same run already refuses.
+    const hold = { ...admit, outcome: "ask-principal" } as const;
+    expect(gateRunProblems([into("authority", "ask-principal"), hold])).toEqual([]);
+    expect(
+      gateRunProblems([into("authority", "fail"), into("authority", "ask-principal"), hold]),
+    ).toHaveLength(1);
     expect(gateRunProblems([into("source"), into("source", "fail"), admit])).toEqual([]);
   });
   it("finds a run that starts again, goes on after its decision, or never decides", () => {

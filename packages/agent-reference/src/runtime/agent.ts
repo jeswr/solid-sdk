@@ -8717,9 +8717,7 @@ export class AgentRuntime {
       if (rep && rep.outcome !== "accepted") {
         if (rep.reason === "approval-required" && rep.deciderRole) {
           const detail = `The authority register records another holder's objection. Decision required from role ${rep.deciderRole} for ${handler.description.id}; message digest ${digestOf(msg)}.`;
-          this.inbound.verdictEvent("authority", "ask-principal", detail, {
-            reason: "approval-required",
-          });
+          // The authority check has already recorded the ask (CORE-IN-22).
           this.inbound.decisionEvent("ask-principal", detail, "approval-required");
           return {
             disposition: "pending-approval" as const,
