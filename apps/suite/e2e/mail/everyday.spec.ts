@@ -60,7 +60,9 @@ test("says which mail is unread, what is selected and what was done", async ({ p
   await expect(rows(page)).toHaveCount(4);
 });
 
-test("labels a selection and takes the label off again with Ctrl+Z", async ({ page }) => {
+test("labels a selection, and takes a label off without losing the keyboard's place", async ({
+  page,
+}) => {
   await importMail(page, 3);
   if (!wide(page)) await button(page, "Toggle sidebar").click();
   await button(page, "New label").click();
@@ -80,7 +82,7 @@ test("labels a selection and takes the label off again with Ctrl+Z", async ({ pa
   await page.keyboard.press("Enter");
   // The button goes with the label, and the focus moves on.
   await expect(off).toHaveCount(0);
-  await expect(page.getByRole("combobox", { name: "Add label", exact: true })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Note 2", exact: true })).toBeFocused();
 });
 
 test("shows mail in one place when the page closes half way through archiving", async ({

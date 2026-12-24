@@ -390,6 +390,9 @@
 .mail-message-text a,
 .mail-quotes blockquote a,
 .mail-invitation a:not([data-slot]) {
+  /* A link in running text breaks with its line, also where controls are made taller for touch. */
+  display: inline;
+  min-height: 0;
   color: var(--primary);
   text-decoration: underline;
 }
@@ -557,12 +560,6 @@
   .mail-message-header {
     gap: var(--space-2);
   }
-  /* The day over the time, so that names and addresses keep the width. */
-  .mail-message-header time {
-    align-self: start;
-    max-width: 6rem;
-    white-space: normal;
-  }
   .mail-toolbar .mail-count {
     display: none;
   }
@@ -632,7 +629,7 @@
   color: var(--app-mail);
   background: var(--app-mail-soft);
 }
-.mail-settings > h2:not(:first-of-type) {
+.mail-settings section > h2 {
   margin-top: var(--space-6);
 }
 .mail-compose {
@@ -766,5 +763,13 @@
   }
   .mail-row-dash {
     display: none;
+  }
+}
+/* The day over the time, so that names and addresses keep the width. */
+@media (max-width: 639px), (min-width: 1024px) and (max-width: 1199px) {
+  .mail-message-header time {
+    align-self: start;
+    max-width: 6rem;
+    white-space: normal;
   }
 }
