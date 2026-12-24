@@ -227,6 +227,8 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
         });
         return true;
       };
+      // The owner deleted the conversation: a reply would bring it back with nothing else in it.
+      if (!numbered.some(({ n }) => n === request.n)) return done("skipped");
       // An agent turn after the request (an earlier write whose bookkeeping was lost) answers it.
       if (after.some(({ turn }) => agent(turn))) return done("written");
       // A newer owner turn is answered instead, with this one as context.
@@ -384,7 +386,11 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     }
     // A Halt that landed while the model ran stops the proposals too, not only the turn.
     if (!(await o.running())) return false;
-    const published = await o.publish(key, result, task);
+    // Nor is anything asked of an owner who deleted the conversation meanwhile.
+    const there =
+      !result.proposals.length ||
+      (await o.workspace.turns(conversation)).some(({ n }) => n === request.n);
+    const published = await o.publish(key, there ? result : { ...result, proposals: [] }, task);
     return write(conversation, request, key, withDraftNote(published));
   }
   /**
