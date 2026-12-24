@@ -6,11 +6,12 @@ description: Use when reading or writing Solid spreadsheet workbook or column de
 
 # Generated spreadsheet model
 
-The source of truth is `codegen/`: a minimal ontology over existing standard IRIs, its
-SHACL profile and config. No matching federation sector exists. Read federation-codegen
-and model-runtime's package skills before changing those inputs. Run
+The domain model is generated from a Concord release pinned in `codegen/concord.json`
+and from `codegen/codegen.config.json`. Change the model in Concord and pull the release with
+`pnpm run concord pull <release>`. No matching federation sector exists. Read federation-codegen
+and model-runtime's package skills before changing the config. Run
 `pnpm --filter @jeswr/solid-sheets run codegen --update-lock` after reviewing input changes;
-never edit `src/generated/`. The drift test compares all artifacts byte for byte.
+never edit `src/generated/`, `codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`. The drift test compares all artifacts byte for byte.
 
 Workbook, Download, Descriptor and Column are generated flat entities. Build and parse
 through those entities in `src/workbook.ts` and `src/descriptor.ts`. Keep the facade for
