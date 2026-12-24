@@ -46,6 +46,11 @@ test("a dropped Netflix file is recognised, added and shown in Media", async ({ 
   // Only the columns speak for it, so this is a question.
   await expect(answer(page)).toHaveText("Is this your Netflix viewing history?");
   await expect(answer(page)).toBeFocused();
+  // What is in it, before anything is added.
+  await expect(page.getByRole("heading", { name: "In this file" })).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: "titles you watched" })).toHaveText(
+    /^2 titles you watched \(.*2026\): “Harbour Lights: Season 1: The Tide” and “Paper Lanterns”$/,
+  );
   await accessible(page);
   await page.getByRole("button", { name: "Add to my pod" }).click();
   await expect(page).toHaveURL("/connect/netflix");
@@ -228,9 +233,12 @@ test("a file for another service, an unknown one and a PDF each get a helpful an
   await expect(answer(page)).toHaveText("Where is this file from?");
   await expect(answer(page)).toBeFocused();
   await expect(page.getByRole("button", { name: "Add to my pod" })).toHaveCount(0);
-  await page.getByLabel("Which service is it from?").selectOption("Goodreads");
-  await page.getByRole("button", { name: "Add to my pod" }).press("Enter");
-  await expect(page.getByRole("heading", { name: "Goodreads sync didn't finish" })).toBeFocused();
+  // A wrong answer is found out before anything is added, and another can be given at once.
+  const service = page.getByLabel("Which service is it from?");
+  await service.selectOption("Goodreads");
+  await expect(page.locator(".hm-connect-contents")).toHaveText(/Goodreads/);
+  await expect(page.getByRole("button", { name: "Add to my pod" })).toHaveCount(0);
+  await expect(service).toHaveValue(/./);
   await accessible(page);
 
   await drop(page, Buffer.from("%PDF-1.7\n1 0 obj"), "statement.csv");

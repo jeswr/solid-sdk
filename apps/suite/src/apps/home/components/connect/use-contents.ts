@@ -7,7 +7,7 @@ import {
   previewFileImport,
 } from "@jeswr/pod-connectors";
 import { useEffect, useState } from "react";
-import { contentsCopy } from "../../lib/connect/contents-copy";
+import { contentsCopy, UNCOUNTED } from "../../lib/connect/contents-copy";
 import { connectorErrorCopy } from "../../lib/connect/copy";
 import { entries } from "./config";
 import { openMatched } from "./import-service";
@@ -17,7 +17,11 @@ export type FileContents =
   /** Not known, or not worth waiting for. Adding the file still works. */
   | { readonly state: "unknown" }
   | { readonly state: "looking" }
-  | { readonly state: "known"; readonly lines: readonly string[] }
+  | {
+      readonly state: "known";
+      readonly lines: readonly string[];
+      readonly classes: readonly string[];
+    }
   /** Adding it would fail, and why. */
   | { readonly state: "nothing"; readonly reason: string };
 
@@ -46,7 +50,13 @@ export function useContents(file: File, match: ExportMatch | undefined): FileCon
         const lines = contentsCopy(preview, match.adapterId);
         settle(
           preview.kinds.length
-            ? { state: "known", lines }
+            ? {
+                state: "known",
+                lines,
+                classes: preview.kinds
+                  .map(({ forClass }) => forClass)
+                  .filter((name) => !UNCOUNTED.has(name)),
+              }
             : { state: "nothing", reason: "We found nothing in this file that can be added." },
         );
       } catch (error) {

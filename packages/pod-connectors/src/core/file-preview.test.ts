@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -38,6 +39,22 @@ describe("what a file holds, before any of it is added", () => {
       ],
       skipped: 0,
     });
+  });
+
+  it("names and dates plays by the tracks and moments they point to", async () => {
+    const { content } = ARCHIVE_SAMPLES.find(({ adapterId }) => adapterId === "spotify") as {
+      content: Uint8Array;
+    };
+    const found = await preview("spotify", content);
+    expect(found?.kinds).toEqual([
+      {
+        forClass: `${NS.MEDIA}PlaybackEvent`,
+        items: 1,
+        names: ["Slow Morning"],
+        from: expect.any(Date),
+        to: expect.any(Date),
+      },
+    ]);
   });
 
   it("tells the kinds in one archive apart, and counts people rather than their address book", async () => {

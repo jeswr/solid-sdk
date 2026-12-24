@@ -4,6 +4,7 @@
  * real import, into a store that exists only for the length of the call: nothing reaches a pod,
  * and the numbers are those that the import itself would give for an empty one.
  */
+import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { NothingToImportError } from "./errors.js";
 import { type FileImportAdapter, type ImportFile, runFileImport } from "./file-import.js";
@@ -99,6 +100,16 @@ export async function previewFileImport({
   return { kinds: kindsOf([...held.values()].map(({ doc }) => doc)), skipped };
 }
 
+/** A play has no name or date itself: they are on the track and the moment that it points to. */
+const TOLD_BY_LINKS: ReadonlySet<string> = new Set([`${NS.MEDIA}PlaybackEvent`]);
+
+function linkedFrom(dataset: DatasetCore, subjects: ReadonlySet<string>) {
+  const linked = new Set<string>();
+  for (const { subject, object } of dataset)
+    if (subjects.has(subject.value) && object.termType === "NamedNode") linked.add(object.value);
+  return { dataset, subjects: linked };
+}
+
 /** Every record counts once, under the first of its document's classes that it has. */
 function kindsOf(docs: readonly NormalisedDoc[]): PreviewKind[] {
   const kinds = new Map<string, { dataset: DatasetCore; subjects: Set<string> }[]>();
@@ -118,6 +129,11 @@ function kindsOf(docs: readonly NormalisedDoc[]): PreviewKind[] {
     }
   }
   return [...kinds]
-    .map(([forClass, parts]) => ({ forClass, ...datedRecords(parts) }))
+    .map(([forClass, parts]) => {
+      const own = datedRecords(parts);
+      if (!TOLD_BY_LINKS.has(forClass)) return { forClass, ...own };
+      const linked = parts.map(({ dataset, subjects }) => linkedFrom(dataset, subjects));
+      return { forClass, ...datedRecords(linked), items: own.items };
+    })
     .sort((a, b) => b.items - a.items);
 }

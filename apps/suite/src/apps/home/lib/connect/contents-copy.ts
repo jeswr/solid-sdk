@@ -46,7 +46,7 @@ const UNNAMED: ReadonlySet<string> = new Set([`${NS.HEALTH}Observation`]);
 const MAX_NAME = 60;
 
 /** What holds other things together, or is kept for the importer alone: nobody would count these. */
-const UNCOUNTED: ReadonlySet<string> = new Set([
+export const UNCOUNTED: ReadonlySet<string> = new Set([
   MAIL_CLASSES.Conversation,
   MAIL_CLASSES.SiocThread,
   MAIL_CLASSES.Folder,
@@ -62,9 +62,14 @@ function span({ from, to }: PreviewKind): string {
 }
 const short = (name: string) =>
   name.length > MAX_NAME ? `${name.slice(0, MAX_NAME - 1).trimEnd()}…` : name;
-function examples({ forClass, items, names }: PreviewKind): string {
+function examples({ forClass, items, names }: PreviewKind, adapterId: string): string {
   if (!names.length || UNNAMED.has(forClass)) return "";
-  const quoted = listCopy(names.map((name) => `“${short(name)}”`));
+  // Google writes "Watched" before the title of every video.
+  const said =
+    adapterId === "google-takeout" && forClass === `${SCHEMA}WatchAction`
+      ? names.map((name) => name.replace(/^Watched (?=\S)/, ""))
+      : names;
+  const quoted = listCopy(said.map((name) => `“${short(name)}”`));
   return names.length < items ? `, such as ${quoted}` : `: ${quoted}`;
 }
 
@@ -80,7 +85,9 @@ export function contentsCopy({ kinds, skipped }: FilePreview, adapterId: string)
       continue;
     }
     const count = kind.items.toLocaleString("en-GB");
-    lines.push(`${count} ${noun[kind.items === 1 ? 0 : 1]}${span(kind)}${examples(kind)}`);
+    lines.push(
+      `${count} ${noun[kind.items === 1 ? 0 : 1]}${span(kind)}${examples(kind, adapterId)}`,
+    );
   }
   if (other)
     lines.push(

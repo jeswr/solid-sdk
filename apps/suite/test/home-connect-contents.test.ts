@@ -38,6 +38,9 @@ describe("what a file holds, in words", () => {
     expect(line).toMatch(/^2 conversations, such as “A A .*A…”$/);
     expect(line?.length).toBeLessThan(90);
     expect(say("google-takeout", [kind("WatchAction", 1)])).toEqual(["1 video you watched"]);
+    expect(say("google-takeout", [kind("WatchAction", 1, ["Watched Ferns"])])).toEqual([
+      "1 video you watched: “Ferns”",
+    ]);
   });
 
   it("never names a reading after what it measures", () => {

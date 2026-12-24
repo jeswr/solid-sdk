@@ -81,12 +81,12 @@ const UNREAD: Readonly<Record<UnreadFile["reason"], (one: boolean) => string>> =
     `${one ? "It is" : "They are"} damaged. To add ${one ? "it" : "them"}, download the ZIP again.`,
 };
 
-/** Where a service's data goes, for one sentence. */
-export function placesFor(id: string): string {
+/** Where a service's data goes, or only the classes that a file holds, for one sentence. */
+export function placesFor(id: string, only?: readonly string[]): string {
   const app = appLinkFor(id);
   if (app) return app.label;
   return listCopy([
-    ...new Set(destinationsFor(id).map(({ label }) => label.split(" › ", 1)[0] as string)),
+    ...new Set(destinationsFor(id, only).map(({ label }) => label.split(" › ", 1)[0] as string)),
   ]);
 }
 
@@ -221,8 +221,12 @@ function Checked({
       </div>
       {entry && !nothing && (
         <dl className="hm-connect-facts">
-          <dt>What is added</dt>
-          <dd>{entry.whatYouGet}</dd>
+          {contents.state !== "known" && (
+            <>
+              <dt>What is added</dt>
+              <dd>{entry.whatYouGet}</dd>
+            </>
+          )}
           {match.members && (
             <>
               <dt>Files that are added</dt>
@@ -262,7 +266,7 @@ function Checked({
             </>
           )}
           <dt>Where you will find it</dt>
-          <dd>{placesFor(entry.id)}</dd>
+          <dd>{placesFor(entry.id, contents.state === "known" ? contents.classes : undefined)}</dd>
           {guide?.note && (
             <>
               <dt>Good to know</dt>

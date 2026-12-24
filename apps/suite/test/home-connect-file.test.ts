@@ -143,12 +143,19 @@ describe("dropping a file on Connect", () => {
     const option = (value: string) =>
       [...host.querySelectorAll("label")].find(({ textContent }) => textContent === value)
         ?.firstElementChild as Element;
+    // A small file may be counted before the click settles, so keep everything that was shown.
+    let shown: (string | null | undefined)[] = [];
+    const watch = new MutationObserver(() => shown.push(contents(host)));
+    watch.observe(host, { childList: true, characterData: true, subtree: true });
     await click(option("Goodreads"));
-    expect(contents(host)).toBe("Counting what is in it…");
     await contentsBecome(host, /1 book .*: “The Glass Orchard”/);
+    expect(shown[0]).toBe("Counting what is in it…");
+    shown = [];
     await click(option("Netflix"));
-    expect(contents(host)).toBe("Counting what is in it…");
     await contentsBecome(host, /2 titles you watched/);
+    watch.disconnect();
+    expect(shown[0]).toBe("Counting what is in it…");
+    expect(shown.join()).not.toContain("book");
   });
 
   it("asks which part of a download to add first", async () => {
