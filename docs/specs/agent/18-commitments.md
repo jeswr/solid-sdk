@@ -20,6 +20,10 @@ version 0.2 of that profile, as its section now says. What `agreement-credential
 fix is described as their next version, not as version 0.1, and the rule that a Sketch
 cannot be selected is a rule about the profile's status.
 
+Revised 24 December 2026: CM-15 and the receipt row of the terms table admit a receipt in two
+parts where the settlement profile says so. This is the change `x402-onchain` asked for. It
+does not apply to a settlement profile whose text does not name it.
+
 **Question: what was agreed, and is it binding?**
 
 ## What this layer decides
@@ -252,6 +256,22 @@ an agreement made by one of the profiles above, and it adds requirements of its 
   admitted through the inbound checks, with the provider as its source. It must name the
   same agreement, payee, amount and currency as the order (`receipt-mismatch`), and it is
   recorded beside the agreement.
+  Where no provider signs a confirmation, a settlement profile MAY define a receipt in two
+  parts, and its text MUST then say what each part contains, how the two are matched with the
+  order and when the second part is final enough to accept. The parts are:
+  1. *Which agreement was settled.* A statement signed by the payee, or by an agent with
+     authority to act for the payee, admitted through the inbound checks. It names the
+     agreement, the order, the payee, the amount, the currency and the one transfer it is about.
+  2. *That the transfer happened.* Evidence of that transfer from the system that carried it
+     out, such as the record of a chain. The payer's agent obtains it itself, from a source it
+     accepts for that system (`source-not-authoritative` otherwise), and never from the payee's
+     statement.
+  Neither part is a receipt alone. The payee's word does not show that money moved, and the
+  system's record does not say what a transfer was for. Until both are held and both agree with
+  the order and with each other, the payment is not complete, and the agent MUST NOT treat it
+  as complete or order it again (CM-13). It may order it again only when the profile says what
+  evidence shows that the transfer can no longer happen, and the agent holds that evidence. Parts that disagree give `receipt-mismatch`. Both parts are recorded beside
+  the agreement.
 
 Refunds, disputes and reversals follow the rules of the payment scheme used. The scheme's
 reference is recorded with the agreement so that the two can be tied together.
@@ -272,10 +292,10 @@ excused: the profile says where that fact comes from instead.
 | `ap2` | Agent Payments Protocol | Defined | AP2 version 0.2 checkout and payment mandates | Industry specification | `https://answerableagents.org/ns/profile/settlement/ap2` |
 | `acp` | Agentic Commerce Protocol | Defined | ACP version 2026-04-17 checkout sessions and delegated payment | Industry specification | `https://answerableagents.org/ns/profile/settlement/acp` |
 
-One further profile is proposed. It asks for a change to CM-15 and to the receipt row
-below, so it is not a profile of this layer yet. No configuration may select it until
-three things exist: that change, made in a new version of this document; its description
-in RDF, with a version; and a trace that shows it running (CORE-L-5).
+One further profile is proposed. It uses the receipt in two parts that CM-15 now allows. It is
+not a profile of this layer yet. No configuration may select it until two things exist: its
+description in RDF as a profile of this layer, with a version whose fixed text includes CM-15 as
+revised on 24 December 2026; and a trace that shows it running (CORE-L-5).
 
 | Proposed profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
 |---|---|---|---|---|---|
@@ -289,7 +309,7 @@ The terms every profile lifts to:
 | That it was agreed | An ODRL Agreement, named by its terms digest, with the proofs of both sides |
 | The request for payment | A schema.org `Invoice`: total due, due date, the agreement it is for |
 | The order to pay | A schema.org `PayAction`: payer, payee, price, currency, the invoice, the agreement settled, the payee's account, the once-only key, a time limit |
-| The receipt | A statement from the payment provider about that `PayAction`: completed, the scheme's reference, amount, payee, the agreement settled |
+| The receipt | A statement from the payment provider about that `PayAction`: completed, the scheme's reference, amount, payee, the agreement settled. Under a profile with a receipt in two parts (CM-15): that it completed and the scheme's reference come from the system that carried out the transfer, the agreement settled comes from the payee's statement, and the amount and the payee have to agree in both |
 
 #### `rdf-order`
 
@@ -363,10 +383,10 @@ Proposed, version 0.1. A sketch, and not selectable (see above).
 **Why.** Under `x402` the receipt is a statement the facilitator signs. A facilitator's
 native settlement response is unsigned; `x402` is still met when the facilitator signs a
 separate statement beside it. Some facilitators sign nothing. This profile is for those.
-It proposes that CM-15, and the receipt row of the terms table, also admit a receipt made
-of two parts: the payee's signed statement of which agreement a transfer settles, and
-evidence from the chain that the transfer happened. Neither part is enough alone. The
-payee's word is not proof of payment, and the chain does not say what a transfer was for.
+Its receipt has the two parts of CM-15: the payee's signed statement of which agreement a
+transfer settles, and evidence from the chain that the transfer happened. The sections below
+say what each contains, how they are matched with the order, and when the chain's evidence is
+final enough.
 
 **Scope.** Version 0.1 covers one asset on one chain: USDC on Base Sepolia, network
 `eip155:84532`, token contract `0x036CbD53842c5426634e7929541eC2318f3dCF7e`. The chain and
