@@ -80,12 +80,15 @@ export async function listZip(file: Blob): Promise<ZipEntry[]> {
 
 const tooLarge = () => new ImportError("It is too large.");
 type Unpacker = new (take: (chunk: Uint8Array) => void) => Pick<Inflate, "push">;
-async function unpack(source: Blob, limit: number, Method: Unpacker): Promise<Blob> {
+/** Hears how much is unpacked, as it happens, and can throw to stop it. */
+export type Spend = (bytes: number) => void;
+async function unpack(source: Blob, limit: number, spend: Spend, Method: Unpacker): Promise<Blob> {
   if (source.size > limit) throw tooLarge();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let length = 0;
   const unpacker = new Method((chunk) => {
     length += chunk.length;
+    spend(chunk.length);
     if (length > limit) throw tooLarge();
     chunks.push(chunk as Uint8Array<ArrayBuffer>);
   });
@@ -100,7 +103,12 @@ async function unpack(source: Blob, limit: number, Method: Unpacker): Promise<Bl
 }
 
 /** One file of a ZIP, of at most `limit` bytes. */
-export async function readEntry(file: Blob, entry: ZipEntry, limit: number): Promise<Blob> {
+export async function readEntry(
+  file: Blob,
+  entry: ZipEntry,
+  limit: number,
+  spend: Spend = () => {},
+): Promise<Blob> {
   if (entry.encrypted) throw new ImportError("It is protected with a password.");
   const header = await bytesOf(file.slice(entry.offset, entry.offset + 30));
   if (header.length < 30) throw damaged();
@@ -109,10 +117,12 @@ export async function readEntry(file: Blob, entry: ZipEntry, limit: number): Pro
   const source = file.slice(start, start + entry.packed);
   if (entry.method === 0) {
     if (source.size > limit) throw tooLarge();
+    spend(source.size);
     return source;
   }
   if (entry.method !== 8) throw damaged();
-  return unpack(source, limit, Inflate);
+  return unpack(source, limit, spend, Inflate);
 }
 /** What a gzip file holds, of at most `limit` bytes. */
-export const gunzip = (file: Blob, limit: number): Promise<Blob> => unpack(file, limit, Gunzip);
+export const gunzip = (file: Blob, limit: number, spend: Spend = () => {}): Promise<Blob> =>
+  unpack(file, limit, spend, Gunzip);

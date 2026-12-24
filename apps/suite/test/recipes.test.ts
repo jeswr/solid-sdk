@@ -33,7 +33,11 @@ import {
   weekdayName,
   weekLabel,
 } from "../src/apps/recipes/lib/recipes";
-import { createRecipeState, type RemovedRecipe } from "../src/apps/recipes/state/recipe-state";
+import {
+  createRecipeState,
+  type RecipeState,
+  type RemovedRecipe,
+} from "../src/apps/recipes/state/recipe-state";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 vi.mock("@jeswr/pod-access", async (original) => ({
@@ -755,8 +759,13 @@ describe("recipe pictures and deletion", () => {
     await settled(state);
     vi.mocked(store.changePlan).mockRejectedValueOnce(new Error("offline"));
     vi.mocked(store.create).mockResolvedValueOnce(pictured);
-    removed?.restore();
+    const back = vi.fn();
+    removed?.restore(back);
     await settled(state);
+    expect(back).toHaveBeenCalledExactlyOnceWith({
+      shared: false,
+      unplanned: ["2026-12-21", "2026-12-22", "2026-12-27"],
+    });
     expect(state.getSnapshot().recipes).toEqual([pictured]);
     expect(plans()[0]).toEqual({ name: "2026-12-21", sunday: "https://pod.example/recipes/b#it" });
   });
@@ -864,17 +873,99 @@ describe("recipe pictures and deletion", () => {
 });
 describe("recipe demo seed", () => {
   it("saves notes, and says whether it could", async () => {
-    const { store, state } = setup();
+    const { store, state, errors } = setup();
     await state.refresh();
     const [saved, failed] = [vi.fn(), vi.fn()];
-    state.note(record.url, "Less salt", saved, failed);
+    const heard = { onSaved: saved, onFailed: failed };
+    state.note(record.url, "Less salt", { from: undefined, ...heard });
     expect(state.getSnapshot().recipes[0]?.data.note).toBe("Less salt");
     await vi.waitFor(() => expect(saved).toHaveBeenCalledOnce());
     vi.mocked(store.update).mockRejectedValueOnce(new Error("offline"));
-    state.note(record.url, undefined, saved, failed);
+    const [now] = state.getSnapshot().recipes;
+    vi.mocked(store.list).mockResolvedValue({ recipes: [now as never], plans: [], skipped: [] });
+    state.note(record.url, undefined, { from: "Less salt", ...heard });
     await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce());
     expect(state.getSnapshot().recipes[0]?.data.note).toBe("Less salt");
     expect(saved).toHaveBeenCalledOnce();
+    expect(errors).toHaveBeenLastCalledWith(
+      expect.objectContaining({ message: expect.stringMatching(/^Couldn't save your note/) }),
+    );
+    vi.mocked(store.update).mockRejectedValueOnce(new RecipePrivacyError());
+    state.note(record.url, undefined, { from: "Less salt" });
+    await vi.waitFor(() => expect(errors).toHaveBeenCalledTimes(2));
+    expect(errors).toHaveBeenLastCalledWith(expect.any(RecipePrivacyError));
+  });
+  it("never replaces notes that weren't seen, and reads what they say now", async () => {
+    // The newer ones came with a refresh, so the pod had nothing to object to.
+    const { store, state, errors } = setup();
+    const theirs = { ...record, etag: '"9"', data: { ...data, note: "Use the big pan" } };
+    vi.mocked(store.list).mockResolvedValue({ recipes: [theirs], plans: [], skipped: [] });
+    await state.refresh();
+    const [onStored, onFailed] = [vi.fn(), vi.fn()];
+    state.note(record.url, "Less salt", { from: undefined, onStored, onFailed });
+    await vi.waitFor(() => expect(onFailed).toHaveBeenCalledOnce());
+    expect(store.update).not.toHaveBeenCalled();
+    expect(errors).toHaveBeenLastCalledWith(
+      expect.objectContaining({ message: expect.stringMatching(/changed somewhere else/) }),
+    );
+    await vi.waitFor(() => expect(store.list).toHaveBeenCalledTimes(2));
+    expect(state.getSnapshot().recipes[0]?.data.note).toBe("Use the big pan");
+    expect(onStored).not.toHaveBeenCalled();
+    state.note(record.url, "Less salt", { from: "Use the big pan \n", onStored });
+    await vi.waitFor(() => expect(onStored).toHaveBeenCalledOnce());
+  });
+  const settled = (state: RecipeState) =>
+    vi.waitFor(() => expect(state.getSnapshot().pending).toBe(0));
+  it("moves a dish to another week only once it is planned there", async () => {
+    // It was taken off this week although the other one couldn't be saved.
+    const { store, state, errors } = setup();
+    const subject = `${record.url}#it`;
+    const week = {
+      url: "https://pod.example/recipes/week",
+      etag: '"1"',
+      data: { name: "2026-12-21", friday: subject },
+    };
+    vi.mocked(store.list).mockResolvedValue({ recipes: [record], plans: [week], skipped: [] });
+    await state.refresh();
+    const move = () =>
+      state.changeWeeks(
+        [
+          { week: "2026-12-28", operations: [dinner("monday", subject)] },
+          {
+            week: "2026-12-21",
+            operations: [{ op: "removeDish", day: "friday", meal: "dinner", recipe: subject }],
+          },
+        ],
+        onSaved,
+      );
+    const onSaved = vi.fn();
+    const plans = () =>
+      Object.fromEntries(
+        state.getSnapshot().plans.map(({ data: { name, startDate: _, ...days } }) => [name, days]),
+      );
+    vi.mocked(store.changePlan).mockRejectedValueOnce(new Error("offline"));
+    move();
+    expect(plans()).toEqual({ "2026-12-21": {}, "2026-12-28": { monday: subject } });
+    await settled(state);
+    expect(store.changePlan).toHaveBeenCalledOnce();
+    expect(plans()).toEqual({ "2026-12-21": { friday: subject } });
+    // The other way round it is in both, which is easy to put right.
+    const change = vi.mocked(store.changePlan).getMockImplementation() as RecipeStore["changePlan"];
+    vi.mocked(store.changePlan)
+      .mockImplementationOnce(change)
+      .mockRejectedValueOnce(new Error("offline"));
+    move();
+    await settled(state);
+    expect(plans()).toEqual({
+      "2026-12-21": { friday: subject },
+      "2026-12-28": { monday: subject },
+    });
+    expect(errors).toHaveBeenCalledTimes(2);
+    expect(onSaved).not.toHaveBeenCalled();
+    move();
+    await settled(state);
+    expect(plans()).toEqual({ "2026-12-21": {}, "2026-12-28": { monday: subject } });
+    expect(onSaved).toHaveBeenCalledOnce();
   });
   it("shows nothing that a full meal can't hold", async () => {
     const { store, state, errors } = setup();

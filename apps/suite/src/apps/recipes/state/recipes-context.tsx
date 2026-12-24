@@ -24,9 +24,14 @@ import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
 import { ensureSample } from "../demo/sample";
 import { createRecipeSharing, type RecipeSharing } from "../lib/sharing";
 import { copyOfBox, isUnreachable, parseBoxCopy, unreachableStore } from "./box-copy";
-import { deviceKey, forgetDevice, readDevice, writeDevice } from "./device";
+import { copyKey, forgetDevice, readDevice, writeDevice } from "./device";
 import { createPictures, type RecipePictures } from "./pictures";
-import { createRecipeState, PictureAccessError, type RecipeState } from "./recipe-state";
+import {
+  createRecipeState,
+  NoteNotSavedError,
+  PictureAccessError,
+  type RecipeState,
+} from "./recipe-state";
 import { createShoppingState, type ShoppingState } from "./shopping-state";
 
 /** How often a pod that couldn't be reached is asked again. */
@@ -49,7 +54,11 @@ export function useRecipeReader(): RecipeReader {
 }
 
 function sayFailure(error: unknown) {
-  if (error instanceof RecipePrivacyError || error instanceof PictureAccessError)
+  if (
+    error instanceof RecipePrivacyError ||
+    error instanceof PictureAccessError ||
+    error instanceof NoteNotSavedError
+  )
     toast.error(error.message);
   else if (error instanceof StorageError && error.code === "precondition-failed")
     toast.error("This changed somewhere else, so nothing was saved. Reload and try again.");
@@ -83,7 +92,7 @@ export function RecipesProvider({
     let opening = false;
     let opened: OpenBox | undefined;
     let stop: (() => void) | undefined;
-    const copyKey = deviceKey(session.webId, `box:${session.storageUrl}`);
+    const key = copyKey(session.webId, `box:${session.storageUrl}`);
     setBox(undefined);
     setError(false);
     const close = () => {
@@ -99,7 +108,7 @@ export function RecipesProvider({
     };
     /** What this device kept, until the pod answers. Whether there was anything. */
     const showCopy = (reason: unknown) => {
-      const copy = isUnreachable(reason) ? parseBoxCopy(readDevice(copyKey)) : undefined;
+      const copy = isUnreachable(reason) ? parseBoxCopy(readDevice(key)) : undefined;
       if (!copy) return false;
       const store = unreachableStore(copy);
       const { recipes, plans } = copy;
@@ -178,8 +187,7 @@ export function RecipesProvider({
         const { status, pending, ...content } = state.getSnapshot();
         if (!keep || pending || status !== "ready") return;
         const copy = copyOfBox(recipes, content, shopping.getSnapshot().list.amounts);
-        if (JSON.stringify(copy) !== JSON.stringify(readDevice(copyKey)))
-          writeDevice(copyKey, copy);
+        if (JSON.stringify(copy) !== JSON.stringify(readDevice(key))) writeDevice(key, copy);
       };
       // A tick on the shopping list is no reason to read every recipe again.
       const list = recipes.shoppingListUrl;

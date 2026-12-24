@@ -256,6 +256,23 @@ it("keeps the newer of two changes, whichever is tried again first", async () =>
   expect(recipes.size).toBe(2);
 });
 
+it("says when a note has reached the pod, also after leaving, and once it is there anyway", async () => {
+  // Otherwise the copy on this device would be taken for something unsaved.
+  const { state } = await setup();
+  const first = vi.fn();
+  state.note(soup.url, "Less salt", { from: undefined, onStored: first });
+  state.dispose();
+  await vi.waitFor(() => expect(first).toHaveBeenCalledOnce());
+  const other = await setup();
+  other.at.mode = "offline";
+  const stored = vi.fn();
+  other.state.note(stew.url, "More salt", { from: undefined, onStored: stored });
+  await other.leave();
+  other.at.mode = "online";
+  other.elsewhere(stew.url, { note: "More salt" });
+  expect(await again(other.lost[0])).toBeUndefined();
+  expect(stored).toHaveBeenCalledOnce();
+});
 it("does nothing for a meal that was changed again since", async () => {
   const { state, at, leave, lost, plans, store } = await setup();
   at.mode = "offline";

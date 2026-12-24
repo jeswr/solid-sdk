@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { PlanRecord, RecipeRecord, RecipeStore } from "@jeswr/solid-recipe";
+import { CapabilitiesError } from "@jeswr/storage-capabilities";
 import { StorageError } from "@jeswr/storage-client";
 import { dishesOfWeek } from "../lib/meals";
 import { isoDay, weekDays } from "../lib/recipes";
@@ -80,11 +81,15 @@ export function parseBoxCopy(stored: unknown): BoxCopy | undefined {
   };
 }
 
-/** Whether the pod only couldn't be reached. A refusal must not show what was kept earlier. */
+/**
+ * Whether the pod only couldn't be reached, also while its features were being looked up. A refusal
+ * must not show what was kept earlier.
+ */
 export const isUnreachable = (error: unknown) =>
   navigator.onLine === false ||
   error instanceof TypeError ||
-  (error instanceof StorageError && (error.retryable || error.code === "server"));
+  (error instanceof StorageError && (error.retryable || error.code === "server")) ||
+  (error instanceof CapabilitiesError && (error.code === "network" || Number(error.status) >= 500));
 
 /** Stands in for the store until the pod answers: nothing can be read or saved. */
 export function unreachableStore({ container, shoppingListUrl }: BoxCopy): RecipeStore {

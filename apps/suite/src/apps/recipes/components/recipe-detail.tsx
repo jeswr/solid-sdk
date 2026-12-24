@@ -32,7 +32,7 @@ import { sharedSource } from "../lib/shared-recipe";
 import { useRecipes } from "../state/recipes-context";
 import { SourceLink, Stars } from "./bits";
 import { PlanDialog } from "./plan-dialog";
-import { RecipeNotes, useSaveNote } from "./recipe-notes";
+import { RecipeNotes, useNotes } from "./recipe-notes";
 import { RecipeView } from "./recipe-view";
 import { SharedWith, ShareRecipe } from "./share-recipe";
 import { shrinkPicture } from "./shrink-picture";
@@ -60,7 +60,7 @@ export function RecipeDetail({
 }) {
   const { url, data: recipe } = record;
   const { plans, actions, pictures } = useRecipes();
-  const saveNote = useSaveNote(url);
+  const notes = useNotes(record, { offline: disabled, cooking: route.cook });
   const [planning, setPlanning] = useState(false);
   const [copying, setCopying] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -154,7 +154,16 @@ export function RecipeDetail({
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" disabled={disabled} onSelect={onDelete}>
+              <DropdownMenuItem
+                variant="destructive"
+                disabled={disabled}
+                onSelect={() => {
+                  // So that Undo brings back what was typed as well.
+                  void notes.finish();
+                  if (notes.conflict) notes.drop();
+                  onDelete();
+                }}
+              >
                 <Trash2 aria-hidden="true" />
                 Delete
               </DropdownMenuItem>
@@ -228,9 +237,17 @@ export function RecipeDetail({
             recipe.url && <SourceLink url={recipe.url} />
           )
         }
-        notes={<RecipeNotes record={record} disabled={disabled} shared={shared} />}
+        notes={
+          <RecipeNotes
+            note={recipe.note}
+            notes={notes}
+            disabled={disabled}
+            shared={shared}
+            cooking={route.cook}
+          />
+        }
+        cookNotes={notes}
         onRate={(rating) => actions.rate(url, rating)}
-        onNote={saveNote}
         onLeaveCooking={onLeaveCooking}
       />
       {planning && <PlanDialog record={record} onClose={() => setPlanning(false)} />}

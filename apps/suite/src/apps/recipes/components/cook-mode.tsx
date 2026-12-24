@@ -25,7 +25,7 @@ import { clearProgress, goToStep, progressOf, startTimer, toggleIngredient } fro
 import { methodSteps } from "../lib/method";
 import { prepareSound } from "./alarm";
 import { StarInput } from "./bits";
-import { CookNote, useNoteDraft } from "./recipe-notes";
+import { CookNote, type Notes } from "./recipe-notes";
 import { Timers, useKitchen } from "./timers";
 import { useWakeLock } from "./use-wake-lock";
 
@@ -38,7 +38,7 @@ export function CookMode({
   units,
   disabled,
   onRate,
-  onNote,
+  notes,
   onClose,
 }: {
   record: Pick<RecipeRecord, "url" | "data">;
@@ -47,8 +47,8 @@ export function CookMode({
   disabled: boolean;
   /** Absent for someone else's recipe. */
   onRate?: ((rating: number | undefined) => void) | undefined;
-  /** Saves the notes, and resolves to whether they were. Absent for someone else's recipe. */
-  onNote?: ((text: string) => Promise<boolean>) | undefined;
+  /** Absent for someone else's recipe. */
+  notes?: Notes | undefined;
   onClose: () => void;
 }) {
   const { url, data } = record;
@@ -61,7 +61,6 @@ export function CookMode({
   const [listOpen, setListOpen] = useState(false);
   const [awake, setAwake] = useState(true);
   const wake = useWakeLock(awake);
-  const note = useNoteDraft(data.note, onNote);
   const heading = useRef<HTMLParagraphElement>(null);
   const touch = useRef<{ x: number; y: number } | undefined>(undefined);
   const move = (to: number) => {
@@ -247,7 +246,9 @@ export function CookMode({
                 {steps.length > 0 && onRate && (
                   <StarInput value={data.rating} disabled={disabled} onChange={onRate} />
                 )}
-                {steps.length > 0 && onNote && <CookNote draft={note} disabled={disabled} />}
+                {steps.length > 0 && notes && (
+                  <CookNote notes={notes} offline={disabled} disabled={url.startsWith("local:")} />
+                )}
               </>
             )}
           </section>
@@ -260,15 +261,16 @@ export function CookMode({
           </Button>
           {finished ? (
             <Button
-              disabled={note.saving}
+              disabled={notes?.saving}
               onClick={async () => {
-                // A note that couldn't be saved stays on the screen.
-                if (!(await note.save())) return;
+                // A note that couldn't be saved stays on the screen. One that has to wait for a
+                // connection or a choice is on the recipe's page.
+                if (notes && !(await notes.finish())) return;
                 change((current) => clearProgress(current, url));
                 onClose();
               }}
             >
-              {note.saving ? "Saving…" : "Finish"}
+              {notes?.saving ? "Saving…" : "Finish"}
             </Button>
           ) : (
             <Button onClick={() => move(at + 1)}>

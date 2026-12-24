@@ -195,6 +195,32 @@ describe("what a file can't do", () => {
       { name: "a.json", problem: "Only the first 2 recipes can be read at once." },
     ]);
   });
+  it("counts what was unpacked of files that are refused in the end", async () => {
+    const files = ["a", "b", "c", "d"].map((name) => [`${name}.json`, strToU8(big)] as const);
+    const { unread } = await read(
+      zipSync(Object.fromEntries(files)),
+      "a.zip",
+      limited({ document: 50_000, total: 150_000 }),
+    );
+    expect(unread.at(-1)?.problem).toBe("There is too much in it to unpack.");
+    expect(unread.length).toBeLessThan(files.length);
+  });
+  it("reads a page whose parts are named after what every object has", async () => {
+    const page = `<div class="recipe-details"><h2 itemprop="name">Jam</h2>
+      <p itemprop="constructor">x</p><p itemprop="__proto__">x</p></div>`;
+    const { items, unread } = await read(page, "RecipeKeeper.html");
+    expect(unread).toEqual([]);
+    expect(items[0]?.data.name).toBe("Jam");
+  });
+  it("never shows a programmer's message", async () => {
+    const odd = file("{}", "odd.json");
+    vi.spyOn(odd, "slice").mockImplementation(() => {
+      throw new TypeError("x is not a function");
+    });
+    expect((await readCollection([odd])).unread).toEqual([
+      { name: "odd.json", problem: "It couldn't be opened. Try choosing it again." },
+    ]);
+  });
   it("opens archives inside an archive only once", async () => {
     const inner = zipSync({ "recipe.json": strToU8(JSON.stringify(schemaRecipe("Deep"))) });
     const twice = zipSync({ "b.zip": zipSync({ "c.zip": inner }) });
@@ -260,6 +286,16 @@ describe("what a file can't do", () => {
 });
 
 describe("recipes that are there already", () => {
+  it("never takes another recipe of the same name for one in the box", () => {
+    // Someone who moves their recipes and then deletes the old app would have lost it.
+    const steps = (text: string) => ({ ...recipe("Pancakes", []), instructions: [text] });
+    expect(
+      knownAlready(
+        [recipe("Pancakes", ["2 eggs"]), steps("Fry."), steps("Bake.")],
+        [recipe("Pancakes", ["1 egg"]), steps("Fry.")],
+      ),
+    ).toEqual([undefined, "box", undefined]);
+  });
   const recipe = (name: string, ingredients: string[], url?: string): RecipeData => ({
     name,
     ingredients,
@@ -293,7 +329,7 @@ describe("recipes that are there already", () => {
       undefined,
       "box",
       undefined,
-      "box",
+      undefined,
       undefined,
       undefined,
       "file",

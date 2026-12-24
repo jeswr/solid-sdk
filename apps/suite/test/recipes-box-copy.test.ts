@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // What a device keeps of the recipe box for when the pod can't be reached.
 import type { PlanRecord, RecipeRecord } from "@jeswr/solid-recipe";
+import { CapabilitiesError } from "@jeswr/storage-capabilities";
 import { StorageError } from "@jeswr/storage-client";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -67,9 +68,17 @@ it("reads only what makes sense", () => {
 it("is only for a pod that can't be reached, not for one that refuses", () => {
   const error = (code: ConstructorParameters<typeof StorageError>[0]) =>
     new StorageError(code, { method: "GET", url: container });
-  for (const reason of [new TypeError("fetch"), error("network"), error("server")])
+  const looking = (code: "network" | "no-storage-link", status?: number) =>
+    new CapabilitiesError(code, container, code, status);
+  for (const reason of [
+    new TypeError("fetch"),
+    error("network"),
+    error("server"),
+    looking("network"),
+    looking("no-storage-link", 503),
+  ])
     expect(isUnreachable(reason)).toBe(true);
-  for (const reason of [new Error("x"), error("forbidden")])
+  for (const reason of [new Error("x"), error("forbidden"), looking("no-storage-link", 403)])
     expect(isUnreachable(reason)).toBe(false);
   vi.stubGlobal("navigator", { onLine: false });
   expect(isUnreachable(new Error("x"))).toBe(true);

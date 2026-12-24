@@ -11,13 +11,13 @@ import {
 } from "@jeswr/solid-recipe";
 import { StorageError } from "@jeswr/storage-client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { deviceKey, readDevice, writeDevice } from "../src/apps/recipes/state/device";
+import { copyKey, deviceKey, readDevice, writeDevice } from "../src/apps/recipes/state/device";
 import { createShoppingState } from "../src/apps/recipes/state/shopping-state";
 import { discardUnsavedKeys } from "../src/lib/session/device-storage";
 
 const session = { webId: "https://pod.example/profile#me", storageUrl: "https://pod.example/" };
 const QUEUE = `recipes:list-changes:${session.webId}:${session.storageUrl}`;
-const COPY = deviceKey(session.webId, `list:${session.storageUrl}`);
+const COPY = copyKey(session.webId, `list:${session.storageUrl}`);
 const milk = { op: "addItem", text: "Milk" } as const;
 const eggs = { op: "addItem", text: "Eggs" } as const;
 const things = Array.from({ length: SHOPPING_LIST_LIMITS.items }, (_, index) => ({
@@ -279,6 +279,47 @@ it("moves what this device kept into the pod once, and keeps single recipes here
   start(store);
   await rest();
   expect(store.changeShoppingList).toHaveBeenCalledOnce();
+});
+
+/** A browser whose storage takes nothing more, but keeps what is there. */
+function full() {
+  const refuse = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("full", "QuotaExceededError");
+  });
+  return () => refuse.mockRestore();
+}
+it("shows and sends a change that the browser has no room for", async () => {
+  // The older list in the browser's storage hid it, although it had been taken.
+  const { store, now } = pod();
+  store.changeShoppingList.mockRejectedValueOnce(new Error("offline"));
+  const onBusy = vi.fn();
+  const state = start(store, onBusy);
+  state.change([milk]);
+  await rest();
+  const more = full();
+  try {
+    expect(state.change([eggs])).toBe(true);
+    expect(state.getSnapshot()).toMatchObject({ list: { ownItems: ["Eggs", "Milk"] }, waiting: 2 });
+    expect(onBusy).toHaveBeenLastCalledWith(true);
+    await state.retry();
+    expect(now().ownItems).toEqual(["Eggs", "Milk"]);
+    expect(onBusy).toHaveBeenLastCalledWith(false);
+  } finally {
+    more();
+  }
+});
+it("leaves an old list where it is until there is room for it in its new place", async () => {
+  const key = deviceKey(session.webId, "shopping");
+  const old = { "2026-12-21": { ticked: ["a"], include: {}, factors: {}, at: 1 } };
+  writeDevice(key, old);
+  const { store } = pod();
+  const more = full();
+  try {
+    start(store);
+  } finally {
+    more();
+  }
+  expect(readDevice(key)).toEqual(old);
 });
 
 it("forgets old weeks only along with another change", async () => {

@@ -231,6 +231,25 @@ describe("purging and counting", () => {
     expect(Object.keys(localStorage).sort()).toEqual([...kept].sort());
   });
 
+  it("clears Recipes' copies, and keeps its choices and the notes that aren't saved", () => {
+    const note = `recipes:note-drafts:${alice.webId}:https://alice.example/recipes/soup`;
+    const timers = `recipes:device:${alice.webId}:kitchen`;
+    for (const key of [
+      `recipes:copy:${alice.webId}:box:${alice.storageUrl}`,
+      `recipes:copy:${alice.webId}:list:${alice.storageUrl}`,
+      timers,
+      note,
+    ])
+      localStorage.setItem(key, "{}");
+    clearCopiedKeys([alice.webId], localStorage);
+    expect(Object.keys(localStorage).sort()).toEqual([timers, note].sort());
+    purgeDeviceKeys(alice, [], [localStorage]);
+    expect(Object.keys(localStorage)).toEqual([note]);
+    expect(countUnsavedKeys([alice.webId], localStorage)).toEqual({ noteDrafts: 1 });
+    discardUnsavedKeys(alice.webId, localStorage);
+    expect(Object.keys(localStorage)).toEqual([]);
+  });
+
   it("counts each piece of unsaved work once and discards it with the apps told", () => {
     const note = (url: string) => JSON.stringify({ snapshot: { note: { url } } });
     const drafts = `suite.notes.pending-drafts.${alice.webId}`;

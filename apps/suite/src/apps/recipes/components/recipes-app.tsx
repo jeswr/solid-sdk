@@ -124,12 +124,19 @@ function useUndo(actions: ReturnType<typeof useRecipes>["actions"], go: Go) {
           label: "Undo",
           onClick: () =>
             removed.restore(
-              (shared) =>
-                removed.access === "private" || shared
-                  ? toast.success(`'${name}' is back`)
-                  : toast.warning(`'${name}' is back, but only you can open it`, {
-                      description: "Share it again if other people should see it.",
-                    }),
+              ({ shared, unplanned }) => {
+                const closed = removed.access !== "private" && !shared;
+                if (!closed && !unplanned.length) return toast.success(`'${name}' is back`);
+                toast.warning(`'${name}' is back${closed ? ", but only you can open it" : ""}`, {
+                  description: [
+                    closed && "Share it again if other people should see it.",
+                    unplanned.length > 0 &&
+                      `It couldn't be put back in your meal plan for ${listDays(unplanned)}.`,
+                  ]
+                    .filter(Boolean)
+                    .join(" "),
+                });
+              },
               () => offer(removed),
             ),
         },

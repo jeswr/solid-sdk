@@ -36,7 +36,9 @@ pod uses.
   the pod can't be reached on opening, Recipes shows these to cook and shop from, read only apart
   from the shopping list, and opens the box as soon as the pod answers.
 - `lib/meals.ts`: a week's dishes in the order they are eaten, today's, and how to undo a change.
-- `components/recipe-notes.tsx`: a person's notes on a recipe, on its page and after cooking.
+- `components/recipe-notes.tsx` and `lib/note-draft.ts`: a person's notes on a recipe, on its page and
+  after cooking. What is being typed is kept on the device under `recipes:note-drafts:`, with the
+  notes it started from, until the pod has it.
 - `lib/shopping.ts`: which meals to shop for, the lines of a week's list, and "Send to Tasks", which adds tasks to a project
   called Shopping through the Tasks store and skips items already open there.
 - `lib/import-file.ts` and `lib/import-zip.ts`: every recipe in the files of Paprika, Mela, Recipe
@@ -59,6 +61,8 @@ pod uses.
 - A recipe can be put on this week's list without being planned. It is counted with the meals.
 - Ticking never waits for the pod and is never refused offline. What isn't saved yet is said.
 - Opening the list writes nothing. Ticks of weeks older than twelve go along with the next change.
+- Notes that changed somewhere else are never replaced unseen: both versions show, and the person
+  chooses. A note that couldn't be saved is there again when the recipe is opened.
 - Notes are part of the recipe, so anyone it is shared with can read them, and the Share dialog
   and the notes say so. A copy of someone else's recipe leaves their notes out.
 - Deleting a recipe happens at once and offers Undo. It names the days it was planned for, clears
@@ -86,8 +90,7 @@ pod uses.
 - Recipes that are open stay usable offline. Saving waits for a connection, except for the
   shopping list.
 
-`test/recipes*` covers `lib`, `state` and the main journeys; `e2e/recipes.spec.ts` drives them
-in a browser on a phone and a desktop, with axe checks.
-`e2e/live/recipes-shopping.spec.ts` fills one list from two devices on a real server.
-in a browser on a phone and a desktop, with axe checks. `e2e/recipes-import.spec.ts` does the same for
+`test/recipes*` covers `lib`, `state` and the main journeys. `e2e/recipes.spec.ts` drives them in a
+browser on a phone and a desktop, with axe checks, and `e2e/recipes-import.spec.ts` does the same for
 importing and downloading a collection, with made-up files in `e2e/recipes-import-files.ts`.
+`e2e/live/recipes*.spec.ts` run against a real server, among them one shopping list on two devices.

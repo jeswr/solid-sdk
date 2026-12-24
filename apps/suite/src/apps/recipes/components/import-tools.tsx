@@ -154,7 +154,7 @@ export function useFileDrop(enabled: boolean, onFiles: (files: File[]) => void):
 
 /** Everything in the box as one file, for a backup or another app. */
 export function DownloadAll() {
-  const { recipes, pictures } = useRecipes();
+  const { recipes, skipped, status, pictures } = useRecipes();
   const [preparing, setPreparing] = useState(false);
   const saved = recipes.filter(({ url }) => !url.startsWith("local:"));
   const download = async () => {
@@ -166,9 +166,16 @@ export function DownloadAll() {
         { owned: pictures.owned, read: pictures.read },
       );
       if (await saveBlob(file, `Recipes ${isoDay(new Date())}.zip`, "application/zip"))
-        if (withoutPhoto.length)
+        if (withoutPhoto.length || skipped.length)
           toast.warning(`Downloaded ${count(saved.length, "recipe")}`, {
-            description: `${count(withoutPhoto.length, "photo")} couldn't be read, so ${withoutPhoto.length === 1 ? "it is" : "they are"} not in the file.`,
+            description: `${[
+              skipped.length > 0 && `${count(skipped.length, "file")} in your recipes folder`,
+              withoutPhoto.length > 0 && count(withoutPhoto.length, "photo"),
+            ]
+              .filter(Boolean)
+              .join(
+                " and ",
+              )} couldn't be read, so ${withoutPhoto.length + skipped.length === 1 ? "it is" : "they are"} not in the download.`,
           });
         else toast.success(`Downloaded ${count(saved.length, "recipe")}`);
     } catch {
@@ -182,7 +189,8 @@ export function DownloadAll() {
     <IconButton
       variant="outline"
       label="Download all recipes"
-      disabled={preparing || !saved.length}
+      // What the device kept is only a part of the box, and no backup.
+      disabled={preparing || status !== "ready" || !saved.length}
       onClick={() => void download()}
     >
       <Download aria-hidden="true" />

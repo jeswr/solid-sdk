@@ -11,11 +11,14 @@ const source = (url: string | undefined) =>
     .replace(/[?#].*$/, "")
     .replace(/\/$/, "");
 const keys = ({ name, url, ingredients, instructions }: RecipeData) => [
-  JSON.stringify(["name", plain(name), source(url)]),
+  // Two people's pancakes can share a name, so that alone says nothing.
+  ...(source(url) ? [JSON.stringify(["name", plain(name), source(url)])] : []),
   // Pancakes and batter puddings share their ingredients, so the method has to be the same too.
   ...(ingredients.length
     ? [JSON.stringify([ingredients.map(plain), instructions.map(plain)])]
-    : []),
+    : instructions.length
+      ? [JSON.stringify([plain(name), instructions.map(plain)])]
+      : []),
 ];
 
 export type Known = "box" | "file";
@@ -36,8 +39,7 @@ export function knownAlready(
       : own.some((key) => inFile.has(key))
         ? "file"
         : undefined;
-    // Two people's pancakes can share a name in one collection, so that alone says nothing here.
-    for (const key of source(data.url) ? own : own.slice(1)) inFile.add(key);
+    for (const key of own) inFile.add(key);
     return known;
   });
 }

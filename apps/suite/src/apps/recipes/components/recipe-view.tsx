@@ -22,6 +22,7 @@ import { useRecipeReader } from "../state/recipes-context";
 import { Servings } from "./bits";
 import { CookMode } from "./cook-mode";
 import { RecipeImage } from "./recipe-image";
+import type { Notes } from "./recipe-notes";
 import { useKitchen } from "./timers";
 import type { Go } from "./use-route";
 
@@ -41,8 +42,8 @@ export function RecipeView({
   hint = "",
   disabled = false,
   notes,
+  cookNotes,
   onRate,
-  onNote,
   onLeaveCooking,
 }: {
   record: Pick<RecipeRecord, "url" | "data">;
@@ -60,8 +61,9 @@ export function RecipeView({
   disabled?: boolean;
   /** The cook's notes, under the method. */
   notes?: ReactNode;
+  /** The same notes, to write at the end of cooking. */
+  cookNotes?: Notes | undefined;
   onRate?: ((rating: number | undefined) => void) | undefined;
-  onNote?: ((text: string) => Promise<boolean>) | undefined;
   onLeaveCooking: () => void;
 }) {
   const { url, data: recipe } = record;
@@ -192,7 +194,7 @@ export function RecipeView({
           units={units}
           disabled={disabled}
           onRate={onRate}
-          onNote={onNote}
+          notes={cookNotes}
           onClose={onLeaveCooking}
         />
       )}

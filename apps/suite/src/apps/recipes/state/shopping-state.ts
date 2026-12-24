@@ -14,6 +14,7 @@ import { onDiscardUnsaved } from "@/lib/session/device-storage";
 import { isoDay } from "../lib/recipes";
 import { forgetOld, moveToPod, parseShopping } from "../lib/shopping";
 import {
+  copyKey as copyKeyFor,
   deviceKey,
   LIST_CHANGES_PREFIX,
   onDeviceChange,
@@ -81,7 +82,8 @@ export function createShoppingState(
   onBusy: (busy: boolean) => void,
 ) {
   const place = store.shoppingListUrl ? "pod" : "device";
-  const copyKey = deviceKey(webId, `list:${storageUrl}`);
+  // Where the pod can't keep a list this is the only one, and not a copy.
+  const copyKey = (place === "pod" ? copyKeyFor : deviceKey)(webId, `list:${storageUrl}`);
   const queueKey = `${LIST_CHANGES_PREFIX}${webId}:${storageUrl}`;
   const listeners = new Set<() => void>();
   let copy = parseCopy(readDevice(copyKey));
@@ -97,6 +99,8 @@ export function createShoppingState(
   let wait = FIRST_RETRY_MS;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
+  /** Whether what was last written here outlives this page. */
+  let kept = true;
   const queue = () =>
     parseShoppingListOperations(readDevice(queueKey)).filter(
       (change): change is Queued => "id" in change && typeof change.id === "string",
@@ -134,11 +138,12 @@ export function createShoppingState(
   const takeCopy = (list: ShoppingListData) => {
     copy = list;
     failed = false;
-    if (keepCopy && alive) writeDevice(copyKey, list);
+    if (keepCopy && alive) kept = writeDevice(copyKey, list);
   };
   const putQueue = (changes: Queued[]) => {
     if (!changes.length) removeDevice(queueKey);
     const atRisk = changes.length > 0 && !writeDevice(queueKey, changes);
+    kept = !atRisk;
     if (atRisk !== busy) onBusy(atRisk);
     busy = atRisk;
   };
@@ -251,9 +256,11 @@ export function createShoppingState(
     }),
   ];
   const memoryKey = deviceKey(webId, "shopping");
-  const { changes, kept } = moveToPod(parseShopping(readDevice(memoryKey)));
-  if (changes.length && change(changes)) writeDevice(memoryKey, kept);
-  else if (queue().length) schedule(PAUSE_MS);
+  const old = moveToPod(parseShopping(readDevice(memoryKey)));
+  if (old.changes.length && change(old.changes)) {
+    // Without room for them in their new place they stay here too, for the next time.
+    if (kept) writeDevice(memoryKey, old.kept);
+  } else if (queue().length) schedule(PAUSE_MS);
   return {
     subscribe(listener: () => void) {
       listeners.add(listener);

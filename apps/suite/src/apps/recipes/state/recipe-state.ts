@@ -4,6 +4,7 @@
 
 import {
   applyMealPlanOperations,
+  DAYS,
   type DeletedRecipe,
   type MealPlanOperation,
   meals,
@@ -20,6 +21,8 @@ import { StorageError } from "@jeswr/storage-client";
 import { ownWrites } from "@/shell/lib/own-writes";
 import type { Unsaved } from "@/shell/lib/unsaved";
 import { addBack } from "../lib/meals";
+import { tidyNote } from "../lib/note-draft";
+import { weekDays } from "../lib/recipes";
 import { type Access, isRecipePicture, isShared, type RecipeSharing } from "../lib/sharing";
 import { bulkRecipes } from "./import-recipes";
 
@@ -43,6 +46,8 @@ interface Operation {
   /** Takes the result of a try made once Recipes has closed. */
   settle?: (unsaved?: Unsaved) => void;
   apply: (value: Content) => Content;
+  /** What to tell the person instead of the error itself. */
+  explain?: (error: unknown) => unknown;
   onFailed?: (() => void) | undefined;
   run: (value: Content) => Promise<Content>;
   onSaved?: (() => void) | undefined;
@@ -58,15 +63,20 @@ export interface SaveOptions {
   onFailed?: (() => void) | undefined;
 }
 
+export interface PutBack {
+  /** Whether the people it was shared with can open it again. */
+  shared: boolean;
+  /** The days of the plan that it couldn't be put back into. */
+  unplanned: string[];
+}
 /** A recipe that was just deleted. One of the two is called when the person's chance to undo ends. */
 export interface RemovedRecipe {
   /** Whether other people could open it. "unknown" when the pod didn't say. */
   access: "private" | "shared" | "unknown";
   /**
    * Put it back, and into the meals it was planned for. Can be tried again.
-   * `onSaved` hears whether the people it was shared with can open it again.
    */
-  restore(onSaved?: (shared: boolean) => void, onFailed?: () => void): void;
+  restore(onSaved?: (back: PutBack) => void, onFailed?: () => void): void;
   /** Delete its picture too. */
   forget(): void;
 }
@@ -80,6 +90,25 @@ export class PictureAccessError extends Error {
     );
     this.name = "PictureAccessError";
   }
+}
+/** Notes that weren't saved. What was typed is still on this device. */
+export class NoteNotSavedError extends Error {
+  constructor(changed: boolean) {
+    super(
+      changed
+        ? "This recipe changed somewhere else, so your note isn't saved yet. Check it and save it again."
+        : "Couldn't save your note, so it's only on this device for now. Check your connection and save it again.",
+    );
+    this.name = "NoteNotSavedError";
+  }
+}
+export interface NoteSave {
+  /** The notes that the person saw while they wrote theirs. */
+  from: string | undefined;
+  /** Hears that the pod has them, also after Recipes has closed. */
+  onStored?: (() => void) | undefined;
+  onSaved?: (() => void) | undefined;
+  onFailed?: (() => void) | undefined;
 }
 /**
  * Whether the pod surely didn't save. A lost answer, a server error or a failed check afterwards
@@ -101,6 +130,11 @@ const changedElsewhere = (url: string) =>
 /** What the editor doesn't change: these belong to other controls, or to the save itself. */
 const NOT_EDITED = new Set(["favourite", "created", "modified", "image"]);
 
+export interface WeekChange {
+  /** The week's Monday. */
+  week: string;
+  operations: readonly MealPlanOperation[];
+}
 type DishOperation = Exclude<MealPlanOperation, { op: "moveDish" }>;
 /** A move as the two changes it is, since one of them can have been overtaken by a newer change. */
 const inParts = (change: MealPlanOperation): DishOperation[] =>
@@ -176,7 +210,7 @@ export function createRecipeState(
         if (alive) op.onSaved?.();
       } catch (error) {
         if (alive) {
-          onError(error);
+          onError(op.explain ? op.explain(error) : error);
           op.onFailed?.();
         } else unsaved = lost(op, error);
       }
@@ -284,8 +318,15 @@ export function createRecipeState(
   function touch(
     url: string,
     change: Partial<RecipeData>,
-    onSaved?: () => void,
-    onFailed?: () => void,
+    {
+      check,
+      onStored,
+      ...heard
+    }: Pick<Operation, "explain" | "onSaved" | "onFailed"> &
+      Pick<NoteSave, "onStored"> & {
+        /** Throws when the change doesn't fit the recipe as it is by now. */
+        check?: (now: RecipeData) => void;
+      } = {},
   ) {
     const at = own.begin();
     const before = confirmed.recipes.find((item) => item.url === url);
@@ -296,6 +337,7 @@ export function createRecipeState(
         modified: new Date(),
       });
       own.saved(url, fields, at);
+      onStored?.();
       return {
         ...value,
         recipes: value.recipes.map((item) => (item.url === url ? saved : item)),
@@ -303,8 +345,7 @@ export function createRecipeState(
     };
     enqueue({
       of: { what: before ? `recipe ${before.data.name}` : "recipe" },
-      onSaved,
-      onFailed,
+      ...heard,
       apply: (value) => ({
         ...value,
         recipes: value.recipes.map((item) =>
@@ -314,13 +355,16 @@ export function createRecipeState(
       async run(value) {
         const original = value.recipes.find((item) => item.url === url);
         if (!original) throw new Error("Recipe no longer exists");
+        check?.(original.data);
         return save(value, original, change);
       },
       async again(value) {
         const now = value.recipes.find((item) => item.url === url);
         const fields = now && before && own.left(url, change, before.data, now.data, at);
         if (!fields) throw changedElsewhere(url);
-        return Object.keys(fields).length ? save(value, now, fields) : value;
+        if (Object.keys(fields).length) return save(value, now, fields);
+        onStored?.();
+        return value;
       },
     });
   }
@@ -328,11 +372,12 @@ export function createRecipeState(
     original: RecipeRecord,
     deleted: DeletedRecipe | undefined,
     access: Access | undefined,
-    planned: readonly { week: string; dishes: MealPlanOperation[] }[],
-    onSaved: (shared: boolean) => void,
+    planned: readonly { week: string; dishes: DishOperation[] }[],
+    onSaved: (back: PutBack) => void,
     onFailed: (() => void) | undefined,
   ) {
     let shared = false;
+    let unplanned: string[] = [];
     /** The same access as before, for the recipe and then its picture's readers. */
     const share = async (url: string, value: Content) => {
       if (!sharing || !access || !isShared(access) || url !== original.url) return;
@@ -348,7 +393,7 @@ export function createRecipeState(
     };
     enqueue({
       of: { what: `recipe ${original.data.name}`, act: "put back" },
-      onSaved: () => onSaved(shared),
+      onSaved: () => onSaved({ shared, unplanned }),
       onFailed,
       apply: (value) => ({
         ...value,
@@ -362,28 +407,79 @@ export function createRecipeState(
         const result = await store.create(original.data, name, deleted);
         await share(result.url, value);
         const subject = recipeSubject(result.url);
-        const plans: PlanRecord[] = [];
-        for (const plan of value.plans) {
-          const dishes = planned.find(({ week }) => week === plan.data.name)?.dishes;
-          // Its new address, if the pod didn't give it the old one. A meal that is full by now
-          // stays as it is.
-          plans.push(
-            dishes
-              ? await store
-                  .changePlan(
-                    plan.data.name,
-                    dishes.map((dish) => ({ ...dish, recipe: subject })),
-                    plan,
-                  )
-                  .catch(() => plan)
-              : plan,
-          );
+        const plans = [...value.plans];
+        unplanned = [];
+        for (const { week, dishes } of planned) {
+          const at = plans.findIndex(({ data }) => data.name === week);
+          try {
+            // Its new address, if the pod didn't give it the old one.
+            const back = dishes.map((dish) => ({ ...dish, recipe: subject }));
+            const saved = await store.changePlan(week, back, plans[at]);
+            plans.splice(at < 0 ? plans.length : at, 1, saved);
+          } catch {
+            // A meal that is full by now stays as it is, and so does a week that can't be saved.
+            const days = weekDays(week);
+            unplanned.push(...dishes.map(({ day }) => days[DAYS.indexOf(day)] as string));
+          }
         }
         // The store recognises what an earlier try had already put there.
         return {
           recipes: [...value.recipes.filter(({ url }) => url !== result.url), result],
           plans,
         };
+      },
+    });
+  }
+  function changeWeeks(steps: readonly WeekChange[], onSaved?: () => void) {
+    const find = (value: Content, week: string) =>
+      value.plans.find((plan) => plan.data.name === week);
+    const replace = (value: Content, next: PlanRecord): Content => ({
+      ...value,
+      plans: [...value.plans.filter((plan) => plan.data.name !== next.data.name), next],
+    });
+    const at = own.begin();
+    const placeOf = (week: string, { day, meal, recipe }: DishOperation) =>
+      `${week} ${day} ${meal} ${recipe}`;
+    const save = async (value: Content, changes: readonly WeekChange[]) => {
+      let now = value;
+      for (const { week, operations } of changes) {
+        const saved = await store.changePlan(week, operations, find(now, week));
+        for (const change of operations.flatMap(inParts))
+          lastPlanned.set(placeOf(week, change), at);
+        now = replace(now, saved);
+        // Whatever comes of the rest, this week is saved.
+        confirmed = now;
+      }
+      return now;
+    };
+    enqueue({
+      of: { what: "meal plan" },
+      onSaved,
+      apply: (value) => {
+        try {
+          return steps.reduce((now, { week, operations }) => {
+            const plan = find(now, week);
+            return replace(now, {
+              url: plan?.url ?? `local:plan:${week}`,
+              etag: plan?.etag ?? "",
+              data: applyMealPlanOperations(plan?.data ?? { name: week }, operations),
+            });
+          }, value);
+        } catch {
+          // A meal that is full: the store refuses it too, and says so.
+          return value;
+        }
+      },
+      run: (value) => save(value, steps),
+      again(value) {
+        // Never undo what was planned here since then.
+        const left = steps.flatMap(({ week, operations }) => {
+          const changes = operations
+            .flatMap(inParts)
+            .filter((change) => (lastPlanned.get(placeOf(week, change)) ?? 0) <= at);
+          return changes.length ? [{ week, operations: changes }] : [];
+        });
+        return save(value, left);
       },
     });
   }
@@ -549,9 +645,26 @@ export function createRecipeState(
       const record = snapshot.recipes.find((item) => item.url === url);
       if (record) touch(url, { favourite: !record.data.favourite });
     },
-    /** Hears whether the notes were saved, since what was typed must not get lost. */
-    note(url: string, note: string | undefined, onSaved: () => void, onFailed: () => void) {
-      touch(url, { note }, onSaved, onFailed);
+    /** Never replaces notes that the person hasn't seen: `from` says which they have. */
+    note(url: string, note: string | undefined, { from, onFailed, ...heard }: NoteSave) {
+      touch(
+        url,
+        { note },
+        {
+          ...heard,
+          check: (now) => {
+            if (![tidyNote(from), tidyNote(note)].includes(tidyNote(now.note)))
+              throw changedElsewhere(url);
+          },
+          explain: (error) =>
+            error instanceof RecipePrivacyError ? error : new NoteNotSavedError(overtaken(error)),
+          onFailed: () => {
+            onFailed?.();
+            // Reads what the notes say now, once this change has left the queue.
+            queueMicrotask(() => void refresh());
+          },
+        },
+      );
     },
     rate(url: string, rating: number | undefined) {
       touch(url, { rating });
@@ -566,7 +679,7 @@ export function createRecipeState(
         meals(plan.data).filter(({ recipe }) => recipe === recipeSubject(url));
       const clearing = (plan: PlanRecord) =>
         dishesIn(plan).map((dish) => ({ op: "removeDish" as const, ...dish }));
-      const planned: { week: string; dishes: MealPlanOperation[] }[] = [];
+      const planned: { week: string; dishes: DishOperation[] }[] = [];
       let original: RecipeRecord;
       let deleted: DeletedRecipe | undefined;
       let access: Access | "unknown" | undefined;
@@ -602,9 +715,9 @@ export function createRecipeState(
                 deleted,
                 known,
                 planned,
-                (shared) => {
+                (back) => {
                   restorable.delete(forget);
-                  onSaved?.(shared);
+                  onSaved?.(back);
                 },
                 onFailed,
               );
@@ -664,44 +777,13 @@ export function createRecipeState(
      * stored by then, so what another device planned meanwhile stays.
      */
     changeMeals(week: string, operations: readonly MealPlanOperation[], onSaved?: () => void) {
-      const find = (value: Content) => value.plans.find((plan) => plan.data.name === week);
-      const replace = (value: Content, next: PlanRecord): Content => ({
-        ...value,
-        plans: [...value.plans.filter((plan) => plan.data.name !== week), next],
-      });
-      const at = own.begin();
-      const placeOf = ({ day, meal, recipe }: DishOperation) => `${week} ${day} ${meal} ${recipe}`;
-      const save = async (value: Content, changes: readonly MealPlanOperation[]) => {
-        const saved = await store.changePlan(week, changes, find(value));
-        for (const change of changes.flatMap(inParts)) lastPlanned.set(placeOf(change), at);
-        return replace(value, saved);
-      };
-      enqueue({
-        of: { what: "meal plan" },
-        onSaved,
-        apply: (value) => {
-          const plan = find(value);
-          try {
-            return replace(value, {
-              url: plan?.url ?? `local:plan:${week}`,
-              etag: plan?.etag ?? "",
-              data: applyMealPlanOperations(plan?.data ?? { name: week }, operations),
-            });
-          } catch {
-            // A meal that is full: the store refuses it too, and says so.
-            return value;
-          }
-        },
-        run: (value) => save(value, operations),
-        async again(value) {
-          // Never undo what was planned here since then.
-          const left = operations
-            .flatMap(inParts)
-            .filter((change) => (lastPlanned.get(placeOf(change)) ?? 0) <= at);
-          return left.length ? save(value, left) : value;
-        },
-      });
+      changeWeeks([{ week, operations }], onSaved);
     },
+    /**
+     * Changes to several weeks, in this order. One that can't be saved stops those after it, so a
+     * dish that is planned in its new week first is never taken off both.
+     */
+    changeWeeks,
     dispose() {
       for (const forget of [...restorable.keys()]) forget();
       alive = false;

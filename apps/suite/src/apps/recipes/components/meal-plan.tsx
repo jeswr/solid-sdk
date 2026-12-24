@@ -110,18 +110,26 @@ export function MealPlan({
     const there = planOf(other)?.data ?? { name: other };
     const add: MealPlanOperation[] = [{ op: "addDish", day: to.day, meal: to.meal, recipe }];
     const back = addBack(plan?.data ?? { name: week }, dish);
-    actions.changeMeals(other, add);
-    actions.changeMeals(week, [{ op: "removeDish", day, meal, recipe }]);
+    const taken: MealPlanOperation = { op: "removeDish", day, meal, recipe };
     setFocus({ target: day });
-    toast(`Moved ${record?.data.name} to ${placeName(to.date, to.meal)}`, {
-      action: {
-        label: "Undo",
-        onClick: () => {
-          actions.changeMeals(week, [back]);
-          actions.changeMeals(other, undoOf(there, add));
-        },
-      },
-    });
+    // Said once both weeks are saved, since the other one can't be seen here.
+    actions.changeWeeks(
+      [
+        { week: other, operations: add },
+        { week, operations: [taken] },
+      ],
+      () =>
+        toast(`Moved ${record?.data.name} to ${placeName(to.date, to.meal)}`, {
+          action: {
+            label: "Undo",
+            onClick: () =>
+              actions.changeWeeks([
+                { week, operations: [back] },
+                { week: other, operations: undoOf(there, add) },
+              ]),
+          },
+        }),
+    );
   };
   const remove = (dish: Dish) => {
     const { day, meal, recipe, record, date } = dish;

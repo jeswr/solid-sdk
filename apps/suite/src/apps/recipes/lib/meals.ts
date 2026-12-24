@@ -48,7 +48,10 @@ export function undoOf(
   ];
 }
 /** Adds a dish of `plan` as it was there: the first dinner dish is first again. */
-export const addBack = (plan: MealPlanData, dish: PlannedDish): MealPlanOperation => ({
+export const addBack = (
+  plan: MealPlanData,
+  dish: PlannedDish,
+): Extract<MealPlanOperation, { op: "addDish" }> => ({
   op: "addDish",
   ...dish,
   ...(dish.meal === "dinner" && plan[dish.day] === dish.recipe && { first: true }),

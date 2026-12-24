@@ -12,10 +12,19 @@ import {
   fromRecipeKeeper,
   importRecipe,
   type RecipeData,
+  RecipeInputError,
   recipesFromJson,
   type UnreadRecipe,
 } from "@jeswr/solid-recipe";
-import { gunzip, ImportError, listZip, packedAs, readEntry, type ZipEntry } from "./import-zip";
+import {
+  gunzip,
+  ImportError,
+  listZip,
+  packedAs,
+  readEntry,
+  type Spend,
+  type ZipEntry,
+} from "./import-zip";
 
 const MB = 1024 * 1024;
 export const IMPORT_LIMITS = {
@@ -62,7 +71,8 @@ function fromBase64(text: string): Blob {
 /** The marked parts of each recipe on a page that Recipe Keeper wrote. */
 function recipeKeeper(page: Document): FoundRecipe[] {
   return [...page.querySelectorAll(".recipe-details")].map((part) => {
-    const fields: Record<string, string[]> = {};
+    // The names are the file's own, so they mustn't find what every object has.
+    const fields: Record<string, string[]> = Object.create(null);
     for (const element of part.querySelectorAll("[itemprop]")) {
       const name = element.getAttribute("itemprop") as string;
       fields[name] ??= [];
@@ -106,6 +116,8 @@ function fromText(text: string): FoundRecipes {
   }
 }
 
+/** Reads a document, and again when its photo is needed. */
+type Load = (spend?: Spend) => Promise<Blob>;
 /** Where a recipe's photo can be: named by the recipe, or beside it. */
 interface Beside {
   find(path: string | undefined, alone: boolean): (() => Promise<Blob>) | undefined;
@@ -118,15 +130,15 @@ export async function readCollection(
 ): Promise<Collection> {
   const result: Collection = { items: [], unread: [] };
   let budget = limits.total;
-  const spend = (part: Blob) => {
-    budget -= part.size;
+  // Counted while unpacking, so that what is refused in the end has been counted too.
+  const spend: Spend = (bytes) => {
+    budget -= bytes;
     if (budget < 0) throw new ImportError("There is too much in it to unpack.");
-    return part;
   };
 
   /** The recipes of one document. */
-  async function take(load: () => Promise<Blob>, beside: Beside, loose: boolean) {
-    const text = await spend(await load()).text();
+  async function take(load: Load, beside: Beside, loose: boolean) {
+    const text = await (await load(spend)).text();
     let found: FoundRecipes;
     // A page or note with one recipe in plain words, as when it is pasted.
     const words = () => ({
@@ -152,7 +164,7 @@ export async function readCollection(
   function pictureOf(
     picture: FoundPicture | undefined,
     alone: boolean,
-    load: () => Promise<Blob>,
+    load: Load,
     beside: Beside,
   ): Pick<ImportItem, "picture"> {
     if (picture && "base64" in picture) {
@@ -180,13 +192,13 @@ export async function readCollection(
     );
     for (const [index, entry] of reading.entries()) {
       signal?.throwIfAborted();
-      const load = async () => {
-        const part = await readEntry(file, entry, limits.document);
-        return (await packedAs(part)) === "gzip" ? gunzip(part, limits.document) : part;
+      const load: Load = async (spend) => {
+        const part = await readEntry(file, entry, limits.document, spend);
+        return (await packedAs(part)) === "gzip" ? gunzip(part, limits.document, spend) : part;
       };
       const name = entry.name.split("/").at(-1) as string;
       try {
-        if (/\.zip$/i.test(name)) await takeZip(spend(await load()), true, () => {});
+        if (/\.zip$/i.test(name)) await takeZip(await load(spend), true, () => {});
         else await take(load, besideOf(file, entry, byName), false);
       } catch (error) {
         report(name.replace(/\.\w+$/, ""), error);
@@ -215,7 +227,7 @@ export async function readCollection(
     result.unread.push({
       name,
       problem:
-        error instanceof ImportError || error instanceof TypeError
+        error instanceof ImportError || error instanceof RecipeInputError
           ? error.message
           : "It couldn't be opened. Try choosing it again.",
     });
@@ -229,9 +241,10 @@ export async function readCollection(
       const packed = await packedAs(file);
       if (packed === "zip") await takeZip(file, false, progress);
       else {
-        const load = async () => {
-          if (packed) return gunzip(file, limits.document);
+        const load: Load = async (spend) => {
+          if (packed) return gunzip(file, limits.document, spend);
           if (file.size > limits.document) throw new ImportError("It is too large.");
+          spend?.(file.size);
           return file;
         };
         await take(load, NOTHING_BESIDE, true);

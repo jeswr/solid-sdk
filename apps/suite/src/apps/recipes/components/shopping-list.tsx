@@ -69,6 +69,8 @@ import { Servings, WeekNav } from "./bits";
 import { type Go, RouteLink } from "./use-route";
 
 const count = (n: number) => `${n} ${n === 1 ? "item" : "items"}`;
+/** How much of a meal was wanted when it was switched off, until the page is closed. */
+const switchedOff = new Map<string, number>();
 /** "Dairy and eggs" reads as part of a sentence. */
 const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
@@ -666,7 +668,10 @@ export function ShoppingList({
                             <Checkbox
                               id={`meal-${key}`}
                               checked={included}
-                              onCheckedChange={(value) => setAmount(entry, value === true ? 1 : 0)}
+                              onCheckedChange={(value) => {
+                                if (value !== true) switchedOff.set(key, factor);
+                                setAmount(entry, value === true ? (switchedOff.get(key) ?? 1) : 0);
+                              }}
                             />
                           )}
                           <Label htmlFor={day && `meal-${key}`}>

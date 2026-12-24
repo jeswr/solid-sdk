@@ -1,93 +1,153 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { MAX_NOTE_LENGTH, type RecipeRecord } from "@jeswr/solid-recipe";
-import { Button, Textarea } from "@jeswr/suite-ui";
+import { Button, Textarea, toast } from "@jeswr/suite-ui";
 import { Pencil, Plus } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { afterSaving, parseNoteDraft, tidyNote } from "../lib/note-draft";
+import { noteKey, readDevice, removeDevice, useKept, writeDevice } from "../state/device";
 import { useRecipes } from "../state/recipes-context";
 
-const tidy = (text: string) => text.replace(/\r\n?/g, "\n").trim() || undefined;
-
-/** Saves a recipe's notes. Resolves to whether they were saved; a failure has been said by then. */
-export function useSaveNote(url: string) {
-  const { actions } = useRecipes();
-  return useCallback(
-    (text: string) =>
-      new Promise<boolean>((resolve) => {
-        actions.note(
-          url,
-          tidy(text),
-          () => resolve(true),
-          () => resolve(false),
-        );
-      }),
-    [actions, url],
-  );
-}
-
 /**
- * Notes being written. What was typed is kept until it is saved or given up: leaving the recipe
- * saves it, and a save that fails leaves it here.
+ * The notes of a recipe and what is being typed into them, on its page and in cook mode. What was
+ * typed is kept on this device until it is saved or given up. Leaving the recipe or cook mode
+ * saves it, unless the notes changed somewhere else meanwhile: then the person decides.
  */
-export function useNoteDraft(
-  saved: string | undefined,
-  /** Absent when there is nothing to write. */
-  onSave: ((text: string) => Promise<boolean>) | undefined,
+export function useNotes(
+  { url, data: { note: saved } }: RecipeRecord,
+  { offline, cooking }: { offline: boolean; cooking: boolean },
 ) {
-  const [text, setText] = useState(saved ?? "");
-  const [saving, setSaving] = useState(false);
-  const note = tidy(text);
-  const dirty = note !== saved;
-  /** What is already on its way to the pod, or was given up. */
-  const settled = useRef<{ note: string | undefined }>(undefined);
-  const latest = useRef({ text, dirty, onSave });
-  latest.current = { text, dirty, onSave };
+  const { actions, session, pending } = useRecipes();
+  const key = noteKey(session.webId, url);
+  const draft = useKept(key, parseNoteDraft);
+  /** Just as it was typed: a draft without a change isn't kept. */
+  const [typed, setTyped] = useState("");
+  const theirs = tidyNote(saved);
+  const mine = draft ? tidyNote(draft.text) : theirs;
+  const dirty = mine !== theirs;
+  /** What is on its way to the pod. It shows as saved already. */
+  const [sent, setSent] = useState<{ note: string | undefined }>();
+  const sending = useRef(sent);
+  const conflict = dirty && tidyNote(draft?.from) !== theirs && !(sent && sent.note === theirs);
+
+  const send = (from: string | undefined) =>
+    new Promise<boolean>((resolve) => {
+      const now = { note: mine };
+      sending.current = now;
+      setSent(now);
+      const end = (done: boolean) => {
+        if (sending.current === now) sending.current = undefined;
+        setSent(sending.current);
+        resolve(done);
+      };
+      actions.note(url, mine, {
+        from,
+        // Also after Recipes has closed, or the draft would wait here for ever.
+        onStored: () => {
+          const left = afterSaving(parseNoteDraft(readDevice(key)), mine);
+          if (left) writeDevice(key, left);
+          else removeDevice(key);
+        },
+        onSaved: () => end(true),
+        onFailed: () => end(false),
+      });
+    });
+  /** Saves it if that is safe. Resolves to whether nothing went wrong. */
+  const leave = async (closing: boolean) => {
+    const going = sending.current;
+    if (!dirty || (going && going.note === mine)) return true;
+    if (!offline && !conflict) return send(going ? going.note : draft?.from);
+    if (closing)
+      toast.info(
+        conflict
+          ? "Your note isn't saved, because the recipe's notes changed somewhere else. Open the recipe to choose what to keep."
+          : "Your note is kept on this device. Open the recipe when you're online to save it.",
+      );
+    return true;
+  };
+  const latest = useRef(leave);
+  latest.current = leave;
   useEffect(() => {
     if (dirty) return warnBeforeLeaving();
   }, [dirty]);
-  // A layout effect, so that the recipe box is still open to save it.
-  useLayoutEffect(
-    () => () => {
-      const { text, dirty, onSave } = latest.current;
-      const done = settled.current && settled.current.note === tidy(text);
-      if (dirty && !done) void onSave?.(text);
-    },
-    [],
-  );
+  // Saved by an earlier try whose answer didn't arrive, or written the same somewhere else.
+  const settled = !!draft && !dirty && !pending;
+  useEffect(() => {
+    if (settled) removeDevice(key);
+  }, [settled, key]);
+  // Layout effects, so that the recipe box is still open to save it.
+  useLayoutEffect(() => {
+    if (cooking) return () => void latest.current(false);
+  }, [cooking]);
+  useLayoutEffect(() => () => void latest.current(true), []);
+
   return {
-    text,
-    setText,
-    saving,
+    /** What is in the box. */
+    text: tidyNote(typed) === mine ? typed : ((draft ? draft.text : saved) ?? ""),
     dirty,
-    /** Resolves to whether there is nothing left to save. */
-    async save(): Promise<boolean> {
-      if (!dirty || !onSave) return true;
-      settled.current = { note };
-      setSaving(true);
-      const done = await onSave(text);
-      if (!done) settled.current = undefined;
-      setSaving(false);
-      return done;
+    saving: !!sent,
+    /** What someone else, or another device, wrote since this was begun. */
+    conflict: conflict ? { theirs } : undefined,
+    write(text: string) {
+      const from = draft ? draft.from : saved;
+      setTyped(text);
+      if (tidyNote(text) === tidyNote(from)) removeDevice(key);
+      else writeDevice(key, { from, text });
     },
-    drop() {
-      settled.current = { note };
-    },
+    /** Over whatever is on the screen as the saved notes. Resolves to whether it is saved. */
+    save: async () => !dirty || send(saved),
+    finish: () => leave(false),
+    drop: () => removeDevice(key),
+    keepBoth: () => writeDevice(key, { from: saved, text: `${theirs ?? ""}\n\n${mine ?? ""}` }),
   };
+}
+export type Notes = ReturnType<typeof useNotes>;
+
+/** Both versions, when the notes changed somewhere else while someone was typing. */
+function OtherNotes({ notes: { conflict, drop, keepBoth, text } }: { notes: Notes }) {
+  if (!conflict) return null;
+  const { theirs } = conflict;
+  return (
+    <div className="recipes-other-note">
+      <p role="status">
+        {theirs
+          ? "These notes were changed somewhere else while you were writing. They now say:"
+          : "These notes were deleted somewhere else while you were writing."}
+      </p>
+      {theirs && <p className="recipes-note">{theirs}</p>}
+      <div className="recipes-actions">
+        {theirs && theirs.length + text.length < MAX_NOTE_LENGTH && (
+          <Button variant="outline" onClick={keepBoth}>
+            Keep both
+          </Button>
+        )}
+        <Button variant="outline" onClick={drop}>
+          {theirs ? "Use these instead" : "Delete mine too"}
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 export function RecipeNotes({
-  record,
+  note,
+  notes,
   disabled,
   shared,
+  cooking,
 }: {
-  record: RecipeRecord;
+  note: string | undefined;
+  notes: Notes;
   disabled: boolean;
   /** Other people can open the recipe. */
   shared: boolean;
+  /** Cook mode is over the page, with the same notes at its end. */
+  cooking: boolean;
 }) {
-  const { note } = record.data;
   const [editing, setEditing] = useState(false);
+  // What wasn't saved last time is there to go on with.
+  const open = !cooking && (editing || notes.dirty);
   const button = useRef<HTMLButtonElement>(null);
   const close = () => {
     setEditing(false);
@@ -101,7 +161,7 @@ export function RecipeNotes({
     >
       <h2 id="recipe-notes-heading">
         Notes
-        {note && !editing && (
+        {note && !open && (
           <Button
             ref={button}
             variant="ghost"
@@ -115,8 +175,14 @@ export function RecipeNotes({
           </Button>
         )}
       </h2>
-      {editing ? (
-        <NoteEditor record={record} disabled={disabled} shared={shared} onClose={close} />
+      {open ? (
+        <NoteEditor
+          notes={notes}
+          begun={editing}
+          disabled={disabled}
+          shared={shared}
+          onClose={close}
+        />
       ) : note ? (
         <p className="recipes-note">{note}</p>
       ) : (
@@ -136,57 +202,63 @@ export function RecipeNotes({
 }
 
 function NoteEditor({
-  record,
+  notes,
+  begun,
   disabled,
   shared,
   onClose,
 }: {
-  record: RecipeRecord;
+  notes: Notes;
+  /** The person opened it. Otherwise it holds what they hadn't saved before. */
+  begun: boolean;
   disabled: boolean;
   shared: boolean;
   onClose: () => void;
 }) {
-  const [saved] = useState(record.data.note);
-  const draft = useNoteDraft(saved, useSaveNote(record.url));
   const save = async () => {
-    if (await draft.save()) onClose();
+    if (await notes.save()) onClose();
   };
   return (
     <div className="recipes-note-editor recipes-no-print">
       <Textarea
         aria-labelledby="recipe-notes-heading"
         rows={4}
-        autoFocus
+        autoFocus={begun}
         maxLength={MAX_NOTE_LENGTH}
         placeholder="What you changed, or want to remember for next time"
-        value={draft.text}
-        onChange={(event) => draft.setText(event.target.value)}
+        value={notes.text}
+        onChange={(event) => notes.write(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !disabled) void save();
-          if (event.key === "Escape" && !draft.dirty) onClose();
+          if (event.key === "Escape" && !notes.dirty) onClose();
         }}
       />
       {shared && (
         <p className="recipes-muted">You've shared this recipe, so people can read its notes.</p>
       )}
-      {disabled && draft.dirty && (
+      {notes.dirty && (disabled || !begun) && (
         <p className="recipes-muted" role="status">
-          You're offline. Keep this open and reconnect to save.
+          {disabled
+            ? "You're offline. This stays on this device until you can save it."
+            : "You haven't saved this yet. It's only on this device."}
         </p>
       )}
+      <OtherNotes notes={notes} />
       <div className="recipes-actions">
-        <Button disabled={disabled || draft.saving} onClick={() => void save()}>
-          {draft.saving ? "Saving…" : "Save"}
+        <Button disabled={disabled || notes.saving} onClick={() => void save()}>
+          {notes.saving ? "Saving…" : notes.conflict?.theirs ? "Replace with mine" : "Save"}
         </Button>
-        <Button
-          variant="outline"
-          onClick={() => {
-            draft.drop();
-            onClose();
-          }}
-        >
-          Cancel
-        </Button>
+        {!notes.conflict && (
+          <Button
+            variant="outline"
+            onClick={() => {
+              notes.drop();
+              onClose();
+            }}
+          >
+            {begun ? "Cancel" : "Discard"}
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -194,10 +266,13 @@ function NoteEditor({
 
 /** At the end of cooking, when there is something to remember. */
 export function CookNote({
-  draft,
+  notes,
+  offline,
   disabled,
 }: {
-  draft: ReturnType<typeof useNoteDraft>;
+  notes: Notes;
+  offline: boolean;
+  /** The recipe itself is still being saved. */
   disabled: boolean;
 }) {
   return (
@@ -209,12 +284,15 @@ export function CookNote({
         maxLength={MAX_NOTE_LENGTH}
         disabled={disabled}
         aria-describedby="cook-note-hint"
-        value={draft.text}
-        onChange={(event) => draft.setText(event.target.value)}
+        value={notes.text}
+        onChange={(event) => notes.write(event.target.value)}
       />
       <p id="cook-note-hint" className="recipes-muted">
-        {disabled ? "Notes can be saved when you're online." : "Kept in the recipe's notes."}
+        {offline
+          ? "You're offline. This stays on this device until you can save it."
+          : "Kept in the recipe's notes."}
       </p>
+      <OtherNotes notes={notes} />
     </div>
   );
 }

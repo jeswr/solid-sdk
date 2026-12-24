@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { onDiscardUnsaved } from "@/lib/session/device-storage";
 
 /**
  * Things that belong to this device rather than the pod: running timers, a copy of the shopping
@@ -21,10 +22,13 @@ export function onDeviceChange(listener: () => void): () => void {
   };
 }
 function read(key: string): string {
+  // What didn't fit in the browser's storage is newer than what is still there.
+  const held = memory.get(key);
+  if (held !== undefined) return held;
   try {
-    return localStorage.getItem(key) ?? memory.get(key) ?? "";
+    return localStorage.getItem(key) ?? "";
   } catch {
-    return memory.get(key) ?? "";
+    return "";
   }
 }
 /** Whether the browser keeps it. Otherwise it is lost when the page closes. */
@@ -61,23 +65,32 @@ export function removeDevice(key: string) {
   announce();
 }
 const PREFIX = "recipes:device:";
+/** Copies of what the pod holds, which "Clear saved copies" removes too. */
+const COPY_PREFIX = "recipes:copy:";
 /** Changes to the shopping list that the pod doesn't have yet. They stay after signing out. */
 export const LIST_CHANGES_PREFIX = "recipes:list-changes:";
+/** Notes on recipes that the pod doesn't have yet. They stay after signing out as well. */
+const NOTE_PREFIX = "recipes:note-drafts:";
 export const deviceKey = (webId: string, name: string) => `${PREFIX}${webId}:${name}`;
+export const copyKey = (webId: string, name: string) => `${COPY_PREFIX}${webId}:${name}`;
+export const noteKey = (webId: string, recipe: string) => `${NOTE_PREFIX}${webId}:${recipe}`;
 
-/** `parse` must accept anything, and be stable: define it outside the component. */
+/** What is kept under a key. `parse` must accept anything, and be stable: define it outside the component. */
+export function useKept<T>(key: string, parse: (stored: unknown) => T): T {
+  const text = useSyncExternalStore(
+    onDeviceChange,
+    () => read(key),
+    () => "",
+  );
+  return useMemo(() => parse(decode(text)), [text, parse]);
+}
 export function useDevice<T>(
   webId: string,
   name: string,
   parse: (stored: unknown) => T,
 ): [T, (change: (current: T) => T) => void] {
   const key = deviceKey(webId, name);
-  const text = useSyncExternalStore(
-    onDeviceChange,
-    () => read(key),
-    () => "",
-  );
-  const value = useMemo(() => parse(decode(text)), [text, parse]);
+  const value = useKept(key, parse);
   const update = useCallback(
     // Start from what is stored now, not from this render: two quick ticks must both count.
     (change: (current: T) => T) =>
@@ -86,15 +99,18 @@ export function useDevice<T>(
   );
   return [value, update];
 }
-/** Remove everything this device remembers about an account's cooking. */
-export function forgetDevice(webId: string) {
-  const mine = `${PREFIX}${webId}:`;
-  for (const key of memory.keys()) if (key.startsWith(mine)) memory.delete(key);
+function forget(...starts: string[]) {
+  const mine = (key: string) => starts.some((start) => key.startsWith(start));
+  for (const key of memory.keys()) if (mine(key)) memory.delete(key);
   try {
-    for (const key of Object.keys(localStorage))
-      if (key.startsWith(mine)) localStorage.removeItem(key);
+    for (const key of Object.keys(localStorage)) if (mine(key)) localStorage.removeItem(key);
   } catch {
     /* Nothing could be stored either. */
   }
   announce();
 }
+/** Remove everything this device remembers about an account's cooking, except what isn't saved. */
+export const forgetDevice = (webId: string) =>
+  forget(`${PREFIX}${webId}:`, `${COPY_PREFIX}${webId}:`);
+// Someone who gave up their unsaved notes doesn't get them back from this page's memory.
+onDiscardUnsaved((webId) => forget(`${NOTE_PREFIX}${webId}:`));

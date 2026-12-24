@@ -7,12 +7,13 @@ import {
   RecipePrivacyError,
   type RecipeStore,
 } from "@jeswr/solid-recipe";
+import { CapabilitiesError } from "@jeswr/storage-capabilities";
 import { StorageError } from "@jeswr/storage-client";
 import { toast } from "@jeswr/suite-ui";
 import { expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/recipes/demo/sample";
 import { isoDay, weekDays } from "../src/apps/recipes/lib/recipes";
-import { deviceKey, LIST_CHANGES_PREFIX } from "../src/apps/recipes/state/device";
+import { copyKey, deviceKey, LIST_CHANGES_PREFIX } from "../src/apps/recipes/state/device";
 import { PictureAccessError } from "../src/apps/recipes/state/recipe-state";
 import {
   RecipesProvider,
@@ -394,7 +395,7 @@ async function kept() {
     act(async () => {
       await vi.waitFor(() => expect(box?.status).toBe(status));
     });
-  const key = deviceKey(session.webId, `box:${session.storageUrl}`);
+  const key = copyKey(session.webId, `box:${session.storageUrl}`);
   vi.mocked(openRecipeStore).mockResolvedValueOnce(store);
   const first = await start();
   await until("ready");
@@ -451,6 +452,17 @@ it("opens what this device kept when the pod can't be reached, and the box once 
   const opened = vi.mocked(openRecipeStore).mock.calls.length;
   await act(async () => void window.dispatchEvent(new Event("online")));
   expect(openRecipeStore).toHaveBeenCalledTimes(opened);
+  await view.unmount();
+});
+
+it("opens what this device kept when even the pod's features can't be looked up", async () => {
+  // A pod that is down while the phone is online failed in another way, and showed only an error.
+  const { start, until } = await kept();
+  vi.mocked(openRecipeStore).mockRejectedValue(
+    new CapabilitiesError("network", "https://pod.example/", "Storage discovery request failed"),
+  );
+  const view = await start();
+  await until("copy");
   await view.unmount();
 });
 
