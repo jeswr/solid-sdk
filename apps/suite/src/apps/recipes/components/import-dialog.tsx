@@ -86,11 +86,7 @@ export function ImportDialog({
   useEffect(() => {
     if (unsaved) return warnBeforeLeaving();
   }, [unsaved]);
-  const discard = useDiscardQuestion(
-    unsaved,
-    several ? "Stop adding recipes?" : "Discard this import?",
-    onClose,
-  );
+  const discard = useDiscardQuestion(unsaved, "Discard this import?", onClose);
   /** A site that would not let us read it: the link is kept as the recipe's source. */
   const [refused, setRefused] = useState<string>();
   const read = (text: string, page?: string) => {
@@ -148,9 +144,10 @@ export function ImportDialog({
       setBusy(false);
     }
   };
+  // Closing while recipes are being added stops there, and a message says how far it got.
   if (several)
     return (
-      <Dialog open onOpenChange={(open) => !open && discard.close()}>
+      <Dialog open onOpenChange={(open) => !open && onClose()}>
         <DialogContent className="recipes-dialog">
           <DialogHeader>
             <DialogTitle>Import recipes</DialogTitle>
@@ -164,7 +161,6 @@ export function ImportDialog({
             onBusy={setAdding}
             onDone={onAdded}
           />
-          {discard.question}
         </DialogContent>
       </Dialog>
     );

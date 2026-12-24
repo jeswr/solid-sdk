@@ -33,7 +33,7 @@ async function edit(page: Page, field: string, value: string) {
 }
 
 test("a recipe is written, edited twice, liked, noted, planned, deleted and put back in one visit", async () => {
-  const { page } = alice;
+  const page = await alice.context.newPage();
   await page.goto("/recipes");
   await button(page, "New recipe").first().click();
   const form = page.getByRole("dialog", { name: "New recipe", exact: true });
