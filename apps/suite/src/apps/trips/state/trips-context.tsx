@@ -16,6 +16,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { reportUnsaved } from "@/shell/lib/unsaved";
 import { openTrips } from "../lib/data/open";
+import { tripAccess } from "../lib/sharing";
 import { createTripsState, type TripsState } from "./trips-state";
 
 type Ready = { state: TripsState; store: TripsStore; session: PodSession };
@@ -47,6 +48,7 @@ export function TripsProvider({
           (message) => toast.error(message),
           askWhileSaving(),
           (unsaved) => reportUnsaved(session, unsaved),
+          tripAccess(session),
         );
         setReady({ state, store, session });
       },

@@ -162,7 +162,7 @@ describe("removing a booking", () => {
     undo();
     expect(linked(a.id)).toContain(manual.id);
     await settle();
-    expect(store.addReservation).toHaveBeenCalledWith(bookingInput(manual));
+    expect(store.addReservation).toHaveBeenCalledWith(bookingInput(manual), manual.id);
     const restored = `${pod}reservations/new1.ttl#it`;
     expect(state.resolveId(manual.id)).toBe(restored);
     expect(linked(a.id)).toContain(restored);
@@ -182,7 +182,10 @@ describe("removing a booking", () => {
     undo();
     await settle();
     expect(linked(a.id)).toContain(mail.id);
-    expect(store.addReservation).toHaveBeenCalledExactlyOnceWith(bookingInput(duplicate));
+    expect(store.addReservation).toHaveBeenCalledExactlyOnceWith(
+      bookingInput(duplicate),
+      duplicate.id,
+    );
   });
   it("keeps a booking that another trip uses", async () => {
     const { state, store, linked } = setup();
