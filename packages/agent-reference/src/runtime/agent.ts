@@ -14650,9 +14650,9 @@ export class AgentRuntime {
               at: this.now(),
             });
         };
-        this.recordItemTransfer(message, conv, false);
         let failure: string | undefined;
         try {
+          this.recordItemTransfer(message, conv, false);
           recordWithdrawal();
           // Signatures, reservations, transfers and withdrawals must reach the principal before carriage.
           const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });

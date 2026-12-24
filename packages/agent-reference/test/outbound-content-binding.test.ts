@@ -429,6 +429,7 @@ async function fixture({
     at,
     nextTick,
     otherKey,
+    paymentParameters: () => paymentParameters,
   };
 }
 
@@ -974,7 +975,11 @@ it("refuses relayed carriage if the mirror goes offline after accepting the stag
   expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, judged: 0, unjudged: 0 });
 });
 
-it("rolls back a paid relay whose message-out append fails after staging", async () => {
+it.each([
+  ["message-out", 1],
+  ["item-released", 0],
+  ["payment-reserved", 0],
+] as const)("rolls back a paid relay whose %s append fails (sst-ans.182)", async (failing, flushed) => {
   let stagedFlushes = 0;
   const f = await fixture({
     payment: true,
@@ -994,11 +999,11 @@ it("rolls back a paid relay whose message-out append fails after staging", async
   const append = f.ledger.append.bind(f.ledger);
   const fault = vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
     if (
-      record.type === "message-out" &&
-      "conversation" in record &&
-      record.conversation === releaseConversation
+      record.type === failing &&
+      (failing !== "message-out" ||
+        ("conversation" in record && record.conversation === releaseConversation))
     ) {
-      expect(stagedFlushes).toBe(1);
+      expect(stagedFlushes).toBe(flushed);
       throw ledgerFailure;
     }
     return append(record, ...args);
@@ -1029,8 +1034,17 @@ it("rolls back a paid relay whose message-out append fails after staging", async
   expect(records(f)).toEqual(
     expect.arrayContaining(
       [
-        { type: "payment-reservation-released", releaseId: id, amountMinor: 500, totalMinor: 0 },
-        { type: "item-release-aborted", message: id, item },
+        ...(failing === "payment-reserved"
+          ? []
+          : [
+              {
+                type: "payment-reservation-released",
+                releaseId: id,
+                amountMinor: 500,
+                totalMinor: 0,
+              },
+            ]),
+        ...(failing === "message-out" ? [{ type: "item-release-aborted", message: id, item }] : []),
         { type: "message-release-aborted", id },
       ].map((record) => expect.objectContaining({ ...record, reason: "execution-failed" })),
     ),
@@ -1201,6 +1215,30 @@ it.each([
       expect(compensation.record).toMatchObject({ ...expected, reason: "record-unavailable" });
       expectedMirrorEntries.push(compensation);
     }
+    // sst-ans.183: nothing is left of the aborted attempt, so the same payment can be released again.
+    const task = `task:${releaseConversation}`;
+    expect(after.taskBudgets?.[task]?.actions).toEqual(before.taskBudgets?.[task]?.actions ?? []);
+    expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, unjudged: 0, outside: [] });
+    const again = await f.runtime.sendMessage(releaseConversation, {
+      kind: "invoke",
+      body: { operation, input: {}, basis: { kind: "public" }, purpose },
+      evidence: [evidence],
+      intent: {
+        action: "pay",
+        operation: operation.id,
+        target: operation.id,
+        recipient: sender.party,
+        conversation: releaseConversation,
+        purpose,
+        parameters: required(f.paymentParameters()),
+      },
+    });
+    expect(again).toMatchObject({ disposition: "local", outbound: [{ kind: "invoke" }] });
+    expect(required(again.outbound[0]).id).not.toBe(id);
+    const sent = f.store.load();
+    expect(sent.taskBudgets?.[task]?.actions).toHaveLength(1);
+    expect(Object.keys(sent.paymentReservations)).toEqual([required(again.outbound[0]).id]);
+    expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, unjudged: 0, outside: [] });
   }
   for (const entry of expectedMirrorEntries) {
     const response = await pod.principalRead(entry.seq);
