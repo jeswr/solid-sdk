@@ -497,6 +497,9 @@ test("slides are dragged into order, duplicated, skipped and deleted from the st
   await page.getByRole("button", { name: /^Undo/ }).click();
   await expect(slides).toHaveCount(5);
   await page.keyboard.press("ControlOrMeta+z");
+  // The copy that was open is gone, and the editor stays where it was.
+  await expect(slides).toHaveCount(4);
+  await expect(slides.nth(2)).toHaveAttribute("aria-current", "true");
   await slides.nth(0).focus();
   await slides.nth(0).click({ button: "right" });
   await page.getByRole("menuitemcheckbox", { name: "Skip when presenting" }).click();
@@ -504,7 +507,7 @@ test("slides are dragged into order, duplicated, skipped and deleted from the st
   await page.getByRole("button", { name: "Present", exact: true }).click();
   await expect(
     page.getByRole("dialog", { name: "Presentation", exact: true }).getByRole("status"),
-  ).toContainText(/1.*3/);
+  ).toHaveText("Slide 2 of 3");
 });
 test("several slides are chosen and moved, copied, skipped and deleted together", async ({
   page,
