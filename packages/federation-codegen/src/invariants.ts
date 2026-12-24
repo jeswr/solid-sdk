@@ -100,6 +100,8 @@ const RULE_COMPONENTS = [
  * them with a field's own constraints is not a rule, and admission refuses it.
  */
 export function isFieldRule(graph: Graph, property: Term): boolean {
+  // A type is never a field, and the property reader refuses it by name.
+  if (graph.objects(property, `${SH}path`)[0]?.value === `${RDF}type`) return false;
   const says = graph.store
     .getQuads(property as never, null, null, null)
     .map((q) => q.predicate.value);
