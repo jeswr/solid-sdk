@@ -95,7 +95,7 @@ test("offers questions about this pod, narrows by app, and says when nothing mat
   await expect(page.locator(".ask-source")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Ask your agent instead" })).toHaveAttribute(
     "href",
-    "/agent/chat?q=unicorn%20astrophysics",
+    "/agent/chat#q=unicorn%20astrophysics",
   );
   await accessible(page);
 });
