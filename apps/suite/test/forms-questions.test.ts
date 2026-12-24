@@ -586,14 +586,14 @@ describe("drafts on this device", () => {
       '{"id":"../x","at":1,"inputs":{}}',
       '{"id":"a","at":1}',
     ]) {
-      localStorage.setItem(at, bad);
+      sessionStorage.setItem(at, bad);
       expect(loadDraft(undefined, SHAPE, 2), bad).toBeUndefined();
     }
-    localStorage.setItem(at, '{"id":"a","at":1,"inputs":{"q":"x","r":1,"s":["a",2]}}');
+    sessionStorage.setItem(at, '{"id":"a","at":1,"inputs":{"q":"x","r":1,"s":["a",2]}}');
     expect(loadDraft(undefined, SHAPE, 2)).toEqual({ id: "a", inputs: { q: "x" } });
-    localStorage.clear();
+    sessionStorage.clear();
     keepDraft(undefined, SHAPE, { id: "a", inputs: { a: "x".repeat(200_001) } });
-    expect(localStorage).toHaveLength(0);
+    expect(sessionStorage).toHaveLength(0);
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("full");
     });

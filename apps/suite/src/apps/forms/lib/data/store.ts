@@ -8,7 +8,14 @@ import { isomorphic } from "rdf-isomorphic";
 import { mapConcurrent } from "@/lib/parallel";
 import type { Answer } from "../answers";
 import { answersFolder } from "../form-url";
-import { atAddress, type FormModel, type FormValues, formFrom, storable } from "../questions";
+import {
+  atAddress,
+  type FormModel,
+  type FormValues,
+  formFrom,
+  storable,
+  withOthers,
+} from "../questions";
 import { addEnvelope, readEnvelope } from "./envelope";
 
 export { validate };
@@ -29,6 +36,8 @@ export interface ReceivedAnswers {
   pages: number;
   /** How many answers there are on all pages, before any is read. */
   total: number;
+  /** When everything received arrived, for `markSeen`. */
+  arrived: number[];
 }
 
 /** So much was sent to this form that its answers folder can't be listed. */
@@ -76,9 +85,12 @@ const interrupted = (error: unknown) =>
  * not make their answers disappear, so only each question's kind of value is held to.
  */
 export function readingModel(form: FormModel): FormModel {
+  const stored = withOthers(form);
   const loose = {
-    ...form,
-    fields: form.fields
+    ...stored,
+    // Which sections people were asked can change too.
+    groups: stored.groups.map(({ askedIf: _condition, ...group }) => group),
+    fields: stored.fields
       .filter((field) => field.kind !== "node")
       .map((field) => {
         const {
@@ -109,7 +121,7 @@ export async function writeAnswer(
   values: FormValues,
   sender?: string,
 ): Promise<{ graph: Store; body: string }> {
-  const graph = build(form, subject, values);
+  const graph = build(withOthers(form), subject, values);
   addEnvelope(graph, subject, { form: form.shape, sender });
   return { graph, body: await serialize(graph) };
 }
@@ -124,6 +136,8 @@ export interface FormsStore {
   remove(stored: StoredForm): Promise<void>;
   /** How many answers are in the folder, without reading them. */
   count(form: FormModel): Promise<number>;
+  /** When each answer in a form's folder arrived, by the storage's clock, without reading them. */
+  arrivals(shape: string): Promise<number[]>;
   /** One page of answers, newest first. A page past the end gives the last one. */
   answers(form: FormModel, page?: number): Promise<ReceivedAnswers>;
   deleteAnswers(urls: readonly string[], form: FormModel): Promise<void>;
@@ -157,8 +171,8 @@ export function createFormsStore(options: {
       keepalive: keepalive && new TextEncoder().encode(body).byteLength <= MAX_KEEPALIVE_BYTES,
     });
   };
-  const listAnswers = async (form: FormModel) => {
-    const folder = answersFolder(form.shape);
+  const listAnswers = async (shape: string) => {
+    const folder = answersFolder(shape);
     const entries: { url: string; sent: Date | undefined; stamp: string; size: number }[] = [];
     try {
       for await (const entry of storage.listAll(folder, {
@@ -264,9 +278,10 @@ export function createFormsStore(options: {
       if (folder) await discard(storage, folder, true);
       await discard(storage, url);
     },
-    count: async (form) => (await listAnswers(form)).length,
+    count: async (form) => (await listAnswers(form.shape)).length,
+    arrivals: async (shape) => (await listAnswers(shape)).map(({ sent }) => Number(sent ?? 0)),
     async answers(form, asked = 0) {
-      const listed = await listAnswers(form);
+      const listed = await listAnswers(form.shape);
       const model = readingModel(form);
       const tooLarge = ({ size }: { size: number }) => size > MAX_ANSWER_BYTES;
       // Things too large to be answers are known without reading them, and take no answer's place.
@@ -307,7 +322,14 @@ export function createFormsStore(options: {
         if (twin) twin.urls.push(...answer.urls);
         else found.set(id, answer);
       }
-      return { answers: [...found.values()], unreadable, page, pages, total: possible.length };
+      return {
+        answers: [...found.values()],
+        unreadable,
+        page,
+        pages,
+        total: possible.length,
+        arrived: listed.map(({ sent }) => Number(sent ?? 0)),
+      };
     },
     async deleteAnswers(urls, form) {
       const folder = answersFolder(form.shape);
