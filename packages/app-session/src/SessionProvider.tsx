@@ -38,6 +38,14 @@ export interface SessionContextValue {
    * same account stays signed in. Signed out, it is the public fetch.
    */
   accountFetch: typeof fetch;
+  /**
+   * The storages pod-auth has verified for `webId`, in its order: the only roots inside which the
+   * session fetch may read a document that a profile names (a Type Index, say). Storages the public
+   * profile merely claims are never listed, even when `session.podRoot` had to come from one.
+   * Empty while signed out. The array keeps its identity until the account or the list changes,
+   * so it can be a hook dependency.
+   */
+  verifiedStorages: readonly string[];
   logout(): Promise<void>;
   restoringSession: boolean;
   error: string | null;
@@ -252,6 +260,11 @@ export function SessionProvider({
   // so a second snapshot of the same account does not unmount the signed-in tree.
   const identityWebId = identity?.webId ?? null;
   const verifiedStorages = identity?.storages.join("\n") ?? "";
+  // Fresh and frozen per account: a consumer cannot widen the list for the next reader.
+  const publicStorages = useMemo<readonly string[]>(
+    () => Object.freeze(identityWebId && verifiedStorages ? verifiedStorages.split("\n") : []),
+    [identityWebId, verifiedStorages],
+  );
   useEffect(() => {
     let disposed = false;
     if (!identityWebId) {
@@ -512,6 +525,7 @@ export function SessionProvider({
     session,
     fetch: auth?.fetch ?? publicFetch,
     accountFetch,
+    verifiedStorages: publicStorages,
     logout,
     restoringSession,
     error,
