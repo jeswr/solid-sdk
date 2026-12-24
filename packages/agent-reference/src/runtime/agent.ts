@@ -176,6 +176,7 @@ import {
 } from "../gates/inbound.js";
 import {
   declaredPurpose,
+  type MandateStatusRefusal,
   OutboundGate,
   type ProposalOrigin,
   releasePurpose,
@@ -232,6 +233,11 @@ import {
   type OwnerMandate,
   verifyApproval,
 } from "../mechanisms/mandate.js";
+import {
+  LASTING_KINDS,
+  MandateStatusAnswers,
+  type ShownMandate,
+} from "../mechanisms/mandate-status-answer.js";
 import { type PolicyEngine, solidOdrlEngine } from "../mechanisms/policy-engine.js";
 import { auditReleases } from "../mechanisms/record-audit.js";
 import {
@@ -716,6 +722,9 @@ export interface RecordAuditResult {
 
 /** CORE-K-4: the saved-state entry naming the principal the state was written for. */
 const PRINCIPAL_KEY = "_principal";
+/** State kept for signed mandate status: the mandate a peer showed, and those withdrawn. */
+const PEER_MANDATE = "_peerMandate:";
+const WITHDRAWN_MANDATE = "_withdrawnMandate:";
 
 export class AgentRuntime {
   private readonly verifiedEmailPins = new Map<
@@ -752,6 +761,15 @@ export class AgentRuntime {
   private mandate: (LoadedMandate & { readonly jws: string }) | undefined;
   private mandateFailure: string | undefined;
   private mandateRepresentation?: { jws: string; statement: RepresentationStatement };
+  /** `mandate-signed` 0.2, when the host opts in. */
+  private readonly statusAnswers?: MandateStatusAnswers;
+  /** Status read in this turn for one action or message; a resumed action is a new turn. */
+  private readonly actionStatus = new Map<
+    string,
+    { refusal: MandateStatusRefusal } | { validUntil: string }
+  >();
+  /** When this turn began: the message arrived, or what was held resumed. */
+  private turnStartedAt = "";
   private decisions: AuthorisationDecision[] = [];
   private auditGateRun = 0;
   private readonly retention: RetentionPolicy;
@@ -1215,6 +1233,33 @@ export class AgentRuntime {
           .filter((item) => item.kind === "statement" && item.accepted === true),
       ),
     );
+    if (gate.mandateStatusAnswers) {
+      if (
+        gate.mandateCredential ||
+        gate.authorizationGrant ||
+        gate.authorityChains ||
+        gate.organizations
+      )
+        throw new Error("Signed mandate status cannot be combined with another form of authority");
+      const { resolver } = gate.mandateStatusAnswers;
+      this.statusAnswers = new MandateStatusAnswers({
+        resolver: {
+          resolve: (place) => this.bounded(resolver.resolve(place), "mandate status"),
+        },
+        trust: this.trust,
+        limits: this.limits,
+        now: () => this.now(),
+        verifier: this.identity.actor,
+        record: (r) => this.record(r),
+        withdrawn: {
+          has: (digest) =>
+            this.state.revokedMandates.some((r) => r.digest === digest) ||
+            this.getDomain(`${WITHDRAWN_MANDATE}${digest}`) !== undefined,
+          add: (digest, mandate) => this.rememberWithdrawn(digest, mandate),
+        },
+      });
+    }
+    const statusAnswers = this.statusAnswers;
     this.inbound = new InboundGate({
       identity: this.identity,
       trust: this.trust,
@@ -1223,6 +1268,23 @@ export class AgentRuntime {
       record: (r) => this.record(r),
       gate,
       memory,
+      ...(statusAnswers
+        ? {
+            mandateStatus: {
+              check: async (shown) => {
+                const status = await statusAnswers.check(shown, this.turnStartedAt);
+                return status.ok ? undefined : status.reason;
+              },
+              keep: (conversation, shown) =>
+                this.setDomain(
+                  `${PEER_MANDATE}${conversation}`,
+                  { ...shown, kids: [...shown.kids] } as JsonObject,
+                  conversation,
+                ),
+              kept: (conversation) => this.peerMandate(conversation),
+            },
+          }
+        : {}),
       configurationFloor: (msg) => this.configurationFloor(msg),
       rememberConfiguration: (party, configuration) =>
         this.rememberConfiguration(
@@ -1324,6 +1386,7 @@ export class AgentRuntime {
       recordBacks: (claim, recipient) => this.recordBacks(claim, recipient),
       mandate: () =>
         this.mandate && !this.isRevoked(this.mandate) ? this.mandate.mandate : undefined,
+      ...(statusAnswers ? { mandateStatus: (action) => this.statusRefusal(action) } : {}),
       policyEngine: options.policyEngine,
       gate,
       memory,
@@ -1793,6 +1856,8 @@ export class AgentRuntime {
     const run = () =>
       this.inside.run(true, () => {
         this.decisions = [];
+        this.actionStatus.clear();
+        if (this.statusAnswers) this.turnStartedAt = this.now();
         this.approvalQuestions.clear();
         this.current = undefined;
         this.carriage = undefined;
@@ -2324,22 +2389,107 @@ export class AgentRuntime {
     return this.exclusive(async () => {
       const m = this.mandate;
       if (!m) return { revoked: false };
-      if (!this.isRevoked(m)) {
-        this.state.revokedMandates = [
-          ...this.state.revokedMandates,
-          { id: m.mandate.id, version: m.mandate.version, digest: m.digest, at: this.now() },
-        ];
-      }
-      this.record({
-        type: "mandate-revoked",
-        mandate: m.mandate.id,
-        version: m.mandate.version,
-        digest: m.digest,
-        at: this.now(),
-      });
+      this.markRevoked(m);
       this.persist();
       return { revoked: true, id: m.mandate.id, version: m.mandate.version };
     });
+  }
+
+  private markRevoked(m: LoadedMandate): void {
+    if (!this.isRevoked(m)) {
+      this.state.revokedMandates = [
+        ...this.state.revokedMandates,
+        { id: m.mandate.id, version: m.mandate.version, digest: m.digest, at: this.now() },
+      ];
+    }
+    this.record({
+      type: "mandate-revoked",
+      mandate: m.mandate.id,
+      version: m.mandate.version,
+      digest: m.digest,
+      at: this.now(),
+    });
+  }
+
+  /**
+   * CORE-OUT-10: obey a withdrawal the principal signed as soon as it is handed over, without
+   * waiting for the place the mandate names. False when it does not withdraw this mandate.
+   */
+  submitMandateWithdrawal(jws: string): Promise<boolean> {
+    return this.exclusive(async () => {
+      const shown = this.ownMandate();
+      if (!this.statusAnswers || !shown || !(await this.statusAnswers.accept(shown, jws)))
+        return false;
+      this.persist();
+      return true;
+    });
+  }
+
+  private ownMandate(): ShownMandate | undefined {
+    if (!this.mandate || !this.identity.party) return undefined;
+    return {
+      mandate: this.mandate.jws,
+      party: this.identity.party,
+      actor: this.identity.actor,
+      kids: [...this.keysByAlg.values()].map(({ kid }) => kid),
+    };
+  }
+
+  private peerMandate(conversation: Iri): ShownMandate | undefined {
+    return this.getDomain(`${PEER_MANDATE}${conversation}`) as unknown as ShownMandate | undefined;
+  }
+
+  /** A withdrawn mandate stays withdrawn, across restarts, for as long as it could be shown. */
+  private rememberWithdrawn(digest: string, mandate: OwnerMandate): void {
+    if (this.mandate?.digest === digest) {
+      this.markRevoked(this.mandate);
+      return;
+    }
+    for (const [key, value] of Object.entries(this.state.domain))
+      if (key.startsWith(WITHDRAWN_MANDATE) && !instantBefore(this.now(), value))
+        delete this.state.domain[key];
+    this.setDomain(`${WITHDRAWN_MANDATE}${digest}`, mandate.validUntil);
+  }
+
+  /**
+   * AU-7a at this agent's own gate: fetch, for one action about to be decided, the status of
+   * its principal's mandate and of the mandate the other party showed in the conversation.
+   * The gate reads the result by `action`; without one it stops the action.
+   */
+  private async readMandateStatus(action: string, conversation: Iri): Promise<void> {
+    if (!this.statusAnswers) return;
+    const since = this.now();
+    this.actionStatus.delete(action);
+    const peer = this.peerMandate(conversation);
+    let validUntil: string | undefined;
+    for (const shown of [this.ownMandate(), ...(peer ? [peer] : [])]) {
+      const status = shown
+        ? await this.statusAnswers.check(shown, since)
+        : ({ ok: false, reason: "lookup-failed" } as const);
+      if (!status.ok) {
+        const party = shown?.party ?? this.identity.party ?? this.identity.actor;
+        this.actionStatus.set(action, { refusal: { reason: status.reason, party } });
+        return;
+      }
+      if (validUntil === undefined || instantBefore(status.validUntil, validUntil))
+        validUntil = status.validUntil;
+    }
+    if (validUntil !== undefined) this.actionStatus.set(action, { validUntil });
+  }
+
+  /** `conversation` is where the action is taken, not what the intent claims. */
+  private readActionStatus(intent: ActionIntent, conversation: Iri): Promise<void> {
+    return this.readMandateStatus(actionDigest(intent), conversation);
+  }
+
+  private statusRefusal(action: string): MandateStatusRefusal | undefined {
+    const party = this.identity.party ?? this.identity.actor;
+    if (this.mandate && this.isRevoked(this.mandate)) return { reason: "mandate-withdrawn", party };
+    const status = this.actionStatus.get(action);
+    if (status && "refusal" in status) return status.refusal;
+    if (!status || !instantBefore(this.now(), status.validUntil))
+      return { reason: "lookup-failed", party };
+    return undefined;
   }
 
   /** Whether a mandate is loaded, revoked, or why it failed to load. */
@@ -6654,6 +6804,7 @@ export class AgentRuntime {
         throw new MessageReleaseError(
           this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
         );
+      if (this.statusAnswers) await this.readActionStatus(intent, conv.id);
       const decision = this.authorise(intent, false, plan.evidence, undefined, conv.id);
       this.refuseControlledAction(decision, conv.id);
       if (decision.outcome === "approval-required") {
@@ -6709,6 +6860,7 @@ export class AgentRuntime {
         throw new MessageReleaseError(
           this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
         );
+      if (this.statusAnswers) await this.readActionStatus(intent, conv.id);
       const decision = this.authorise(intent, false, plan.evidence, undefined, conv.id);
       this.refuseControlledAction(decision, conv.id);
       if (decision.outcome === "approval-required") {
@@ -6826,6 +6978,7 @@ export class AgentRuntime {
         ...(input.purpose ? { purpose: input.purpose } : {}),
       };
       if (intent) {
+        if (this.statusAnswers) await this.readActionStatus(intent, conv.id);
         const decision = this.authorise(intent, false, evidence, undefined, conv.id);
         this.refuseControlledAction(decision, conv.id);
         if (decision.outcome === "approval-required" && decision.reason === "budget-exceeded") {
@@ -8408,7 +8561,7 @@ export class AgentRuntime {
       return this.replyClose(
         conv,
         msg,
-        "refuse",
+        rep.outcome === "unresolved" ? "indeterminate" : "refuse",
         rep.reason ?? "representation-invalid",
         "representation not accepted",
       );
@@ -8686,7 +8839,7 @@ export class AgentRuntime {
         return this.replyClose(
           conv,
           msg,
-          "refuse",
+          rep.outcome === "unresolved" ? "indeterminate" : "refuse",
           rep.reason ?? "representation-invalid",
           "representation not accepted",
         );
@@ -8796,7 +8949,13 @@ export class AgentRuntime {
     const r = await this.admission?.complete(conv, msg);
     if (r && !r.ok) {
       if (r.askMore) return this.replyClaimChallenge(conv, msg, r.reason, r.detail, r.claim);
-      return this.replyClose(conv, msg, "refuse", r.reason, r.detail);
+      return this.replyClose(
+        conv,
+        msg,
+        r.undecided ? "indeterminate" : "refuse",
+        r.reason,
+        r.detail,
+      );
     }
     if (!entersCore) return undefined;
     for (const pointer of this.admission?.admittedPointers ?? []) {
@@ -8927,6 +9086,7 @@ export class AgentRuntime {
       this.requireOperation(conv.id, replyOperation);
     const intent = "intent" in reply ? reply.intent : undefined;
     if (intent) {
+      if (this.statusAnswers) await this.readActionStatus(intent, conv.id);
       const decision = this.authorise(
         intent,
         false,
@@ -8946,12 +9106,13 @@ export class AgentRuntime {
         return { disposition: "pending-approval", outbound: [], pending };
       }
       if (decision.outcome === "indeterminate") {
+        const unknown = this.statusAnswers && decision.reason === "lookup-failed";
         return this.replyClose(
           conv,
           msg,
           "indeterminate",
-          "indeterminate-policy",
-          "own mandate could not decide",
+          unknown ? "lookup-failed" : "indeterminate-policy",
+          unknown ? "the mandate status could not be checked" : "own mandate could not decide",
         );
       }
       if (decision.outcome === "deny") {
@@ -9507,6 +9668,7 @@ export class AgentRuntime {
     this.requireMessageOperation(conversationId, m.kind, m.body);
     if (m.intent) {
       // Only the exact-document disclosure ask can resume a prose reply (sst-ans.116).
+      if (this.statusAnswers) await this.readActionStatus(m.intent, conversationId);
       const decision = this.authorise(
         m.intent,
         false,
@@ -11049,6 +11211,7 @@ export class AgentRuntime {
       grant: withdrawal.grant,
       reason: plan.params.reason === "expiry" ? ("expiry" as const) : ("principal" as const),
     };
+    if (this.statusAnswers) await this.readActionStatus(plan.intent, ownerId);
     let decision: ReturnType<AgentRuntime["authorise"]>;
     try {
       decision = this.authorise(plan.intent, false, [], authorization, ownerId);
@@ -11372,6 +11535,7 @@ export class AgentRuntime {
         recordContent = record?.content;
         if (recordMatches && (plan.adapter !== POD_ACCESS_ADAPTER || withdrawal)) {
           await this.refreshApprovalActors(intent);
+          if (this.statusAnswers) await this.readActionStatus(intent, effect.conversation);
           this.recordReleaseDigest =
             adapter.releasesRecord || adapter.purposeScoped ? actionDigest(intent) : undefined;
           this.recordReleaseContent = record?.content;
@@ -12152,11 +12316,16 @@ export class AgentRuntime {
     if (condition) return ["condition-failed", condition];
     if (entry.intent) {
       await this.refreshApprovalActors(entry.intent);
+      if (this.statusAnswers) await this.readActionStatus(entry.intent, entry.conversation);
       const decision = this.authorise(entry.intent, true, message.evidence);
       if (decision.outcome === "approval-required")
         return ["approval-required", "the action needs a current owner approval"];
       if (decision.outcome !== "permit")
         return ["not-authorised", `${decision.outcome}: ${decision.reason}`];
+    } else if (this.statusAnswers && LASTING_KINDS.has(message.kind)) {
+      await this.readMandateStatus(message.id, entry.conversation);
+      const unshown = this.statusRefusal(message.id);
+      if (unshown) return ["not-authorised", unshown.reason];
     }
     const attempts = this.state.transmissions[req.messageId]?.attempts ?? 0;
     if (attempts >= maxAttempts)
@@ -12658,6 +12827,7 @@ export class AgentRuntime {
             continuation.message.kind,
             continuation.message.body,
           );
+        if (this.statusAnswers) await this.readActionStatus(waiting.intent, waiting.conversation);
         this.submittedOrganisationApproval = submitted;
         let decision: AuthorisationDecision;
         try {
@@ -13165,6 +13335,7 @@ export class AgentRuntime {
         if (!message.inReplyTo || !cont.document || !cont.intent)
           this.rejectReplyPlan(conv.id, message.inReplyTo ?? replyTo, "approval-mismatch");
         this.replyRequest(conv.id, { inReplyTo: message.inReplyTo, digest: cont.replyDigest });
+        if (this.statusAnswers) await this.readActionStatus(cont.intent, conv.id);
         const decision = this.authorise(
           cont.intent,
           true,
@@ -13193,11 +13364,13 @@ export class AgentRuntime {
       // to permit it; the digest-bound approval is its only basis, so the mandate is not
       // re-evaluated as a grant. It must still be current and not withdrawn, and the resumed
       // gate run below re-checks it for a prohibition.
+      if (this.statusAnswers) await this.readActionStatus(pending.intent, conv.id);
       const mandate = this.mandate;
       const at = Date.parse(this.now());
       const permitted =
         cont.undecidedUse === true
           ? !!mandate &&
+            !(this.statusAnswers && this.statusRefusal(actionDigest(pending.intent))) &&
             !this.mandateFailure &&
             !this.isRevoked(mandate) &&
             Date.parse(mandate.mandate.validFrom) <= at &&
@@ -14145,6 +14318,10 @@ export class AgentRuntime {
         messageDigest: preparedDigest,
         at: this.now(),
       };
+    }
+    if (this.statusAnswers && LASTING_KINDS.has(kind)) {
+      const action = opts.intent ? actionDigest(opts.intent) : message.id;
+      if (!this.actionStatus.has(action)) await this.readMandateStatus(action, conv.id);
     }
     const releaseOperation = opts.authoredText ? operation?.id : this.operationOf(conv);
     const release = this.outbound.checkMessage(message, {

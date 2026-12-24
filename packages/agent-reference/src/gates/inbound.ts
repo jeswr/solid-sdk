@@ -140,6 +140,12 @@ import {
   type JointContributions,
 } from "../mechanisms/joint-attestation.js";
 import { type KeyAlg, peekHeader, verifyCompact } from "../mechanisms/jws.js";
+import type { MandateStatusFailure } from "../mechanisms/mandate-status.js";
+import {
+  LASTING_KINDS,
+  MANDATE_STATUS_RULE,
+  type ShownMandate,
+} from "../mechanisms/mandate-status-answer.js";
 import { OrganizationChecks } from "../mechanisms/organizations.js";
 import {
   MECHANISM_ID,
@@ -227,6 +233,13 @@ export interface InboundDeps {
   readonly requestPurpose?: (requestId: Iri) => Iri | undefined;
   readonly configurationFloor?: (message: AnyMessage) => string | undefined;
   readonly rememberConfiguration?: (party: Iri, configuration: string) => void;
+  /** `mandate-signed` 0.2: a fresh, signed status for the mandate the sender showed. */
+  readonly mandateStatus?: {
+    readonly check: (shown: ShownMandate) => Promise<MandateStatusFailure | undefined>;
+    /** Keep the accepted mandate, so that each later action under it is checked again. */
+    readonly keep: (conversation: Iri, shown: ShownMandate) => void;
+    readonly kept: (conversation: Iri) => ShownMandate | undefined;
+  };
 }
 
 export type IntegrityResult =
@@ -1144,6 +1157,7 @@ export class InboundGate {
       operation: Iri;
       actorKid?: string;
       credential?: EmbeddedCredentialNode;
+      conversation?: Iri;
     },
   ): Promise<RepresentationAssessment> {
     const at = this.deps.now();
@@ -1282,6 +1296,20 @@ export class InboundGate {
           reason: failure,
         });
     }
+    if (this.deps.mandateStatus) {
+      const shown = { mandate: s.mandate, party: s.party, actor: s.actor, kids: [s.actorKid] };
+      const failure = await this.deps.mandateStatus.check(shown);
+      if (failure)
+        return done({
+          ...base,
+          party: s.party,
+          statement: s.id,
+          // Not knowing the status is not a finding against the sender (CORE-E-9).
+          outcome: failure === "lookup-failed" ? "unresolved" : "not-accepted",
+          reason: failure,
+        });
+      if (expect.conversation) this.deps.mandateStatus.keep(expect.conversation, shown);
+    }
     return done({ ...base, party: s.party, statement: s.id, outcome: "accepted" });
   }
 
@@ -1386,6 +1414,7 @@ export class InboundGate {
         actor: msg.from.actor,
         party: msg.from.onBehalfOf,
         operation: handler.description.id,
+        conversation: conv.id,
         ...(kid ? { actorKid: kid } : {}),
         ...(item instanceof EvidenceItemNode && item.credential
           ? { credential: item.credential }
@@ -4124,6 +4153,10 @@ export class Admission {
     if (ok) this.rememberConfiguration(msg, rep.party);
     if (ok && rep.statement)
       this.authorityByConversation.set(conv.id, { id: rep.statement, party: rep.party });
+    if (rep.outcome === "unresolved") {
+      this.statusUnknown(rep.party);
+      return rep;
+    }
     this.gate.verdictEvent(
       "authority",
       ok ? "pass" : "fail",
@@ -4141,6 +4174,49 @@ export class Admission {
     return rep;
   }
 
+  private statusUnknown(party: Iri): void {
+    this.gate.verdictEvent(
+      "authority",
+      "indeterminate",
+      `No fresh answer signed by ${this.name(party)} says whether the mandate is still in force.`,
+      { reason: "lookup-failed", rule: MANDATE_STATUS_RULE },
+    );
+  }
+
+  /**
+   * AU-7a: a later action under a mandate accepted earlier needs a status answer of its own.
+   * Undefined when no mandate was shown in this conversation or nothing lasting is asked.
+   */
+  private async laterAuthority(conv: ConversationState, msg: AnyMessage) {
+    const status = this.deps.mandateStatus;
+    const shown = LASTING_KINDS.has(msg.kind) ? status?.kept(conv.id) : undefined;
+    if (!status || !shown) return undefined;
+    const reason = await status.check(shown);
+    if (!reason) {
+      this.gate.verdictEvent(
+        "authority",
+        "pass",
+        `${this.name(shown.party)} signed a fresh answer that the mandate shown earlier is still in force.`,
+        { rule: MANDATE_STATUS_RULE },
+      );
+      return { ok: true } as const;
+    }
+    const undecided = reason === "lookup-failed";
+    if (undecided) this.statusUnknown(shown.party);
+    else
+      this.gate.verdictEvent(
+        "authority",
+        "fail",
+        `The mandate ${this.name(shown.party)} gave is no longer in force.`,
+        { reason, rule: MANDATE_STATUS_RULE },
+      );
+    const detail = undecided
+      ? "the mandate status could not be checked"
+      : "the mandate is no longer in force";
+    this.refuse(reason, detail);
+    return { ok: false, reason, detail, ...(undecided ? { undecided } : {}) } as const;
+  }
+
   /**
    * Run the remaining checks before the core sees the message, then decide. Returns a
    * refusal when a check fails (the runtime answers it the way the pilot does).
@@ -4150,7 +4226,15 @@ export class Admission {
     msg: AnyMessage,
   ): Promise<
     | { ok: true }
-    | { ok: false; reason: ReasonCode; detail: string; askMore?: boolean; claim?: string }
+    | {
+        ok: false;
+        reason: ReasonCode;
+        detail: string;
+        askMore?: boolean;
+        claim?: string;
+        /** A lookup decided nothing, so the peer is told so rather than refused (CORE-E-9). */
+        undecided?: true;
+      }
   > {
     if (this.decided) return { ok: true };
     await this.source(msg);
@@ -4161,8 +4245,12 @@ export class Admission {
     const noAuthorityCheck = !this.done.has("authority");
     if (noAuthorityCheck) {
       this.done.add("authority");
+      const later = await this.laterAuthority(conv, msg);
+      if (later && !later.ok) return later;
       const earlier = this.authorityByConversation.get(conv.id);
-      if (earlier && msg.kind !== "describe" && msg.kind !== "description") {
+      if (later) {
+        // The verdict above stands on a fresh status answer.
+      } else if (earlier && msg.kind !== "describe" && msg.kind !== "description") {
         this.gate.verdictEvent(
           "authority",
           "pass",

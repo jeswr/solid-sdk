@@ -37,6 +37,8 @@ import {
   translateTerms,
   withinTerms,
 } from "../mechanisms/access-translation.js";
+import type { MandateStatusFailure } from "../mechanisms/mandate-status.js";
+import { LASTING_KINDS, MANDATE_STATUS_RULE } from "../mechanisms/mandate-status-answer.js";
 import { isClaimEvidence, unverifiedEvidenceClaim } from "../mechanisms/selective.js";
 import { tightenUsage } from "../mechanisms/usage-model.js";
 import { MessageEnvelopeNode } from "../model/envelope.js";
@@ -181,6 +183,12 @@ type HeldPayment = Pick<PaymentRecord, "agreement" | "proofsVerified" | "inEffec
 
 type ToolKind = keyof import("../runtime/operations.js").ImplementationTools;
 
+export interface MandateStatusRefusal {
+  readonly reason: MandateStatusFailure;
+  /** Whose mandate: this agent's principal, or the party it acts for in the conversation. */
+  readonly party: Iri;
+}
+
 export interface OutboundDeps {
   readonly listedTool?: (kind: ToolKind, tool: string) => boolean;
   readonly stopped?: () => boolean;
@@ -200,6 +208,11 @@ export interface OutboundDeps {
   readonly identity: { readonly actor: Iri; readonly party?: Iri };
   readonly now: () => string;
   readonly mandate: () => OwnerMandate | undefined;
+  /**
+   * `mandate-signed` 0.2: why the mandates an action rests on are not shown to be in force,
+   * read from the status fetched for this action (its digest, or the id of a message).
+   */
+  readonly mandateStatus?: (action: string) => MandateStatusRefusal | undefined;
   readonly gate: GateContext;
   readonly memory: GateMemory;
   readonly policyEngine?: PolicyEngine;
@@ -1748,6 +1761,14 @@ export class OutboundGate {
     };
   }
 
+  private unshownText({ reason, party }: MandateStatusRefusal): string {
+    if (reason === "lookup-failed")
+      return `No fresh answer signed by ${this.name(party)} says whether the mandate is still in force.`;
+    return reason === "mandate-withdrawn"
+      ? `${this.name(party)} has withdrawn the mandate this action rests on.`
+      : `The mandate ${this.name(party)} signed does not cover this agent's key and this time.`;
+  }
+
   /** Checks 1 to 5 for a proposed action, around the pilot's mandate decision. */
   private checkAction(
     intent: ActionIntent,
@@ -1771,6 +1792,22 @@ export class OutboundGate {
         : (this.deps.gate.mandateCredential?.outbound() ??
           this.deps.gate.authorizationGrant?.outbound?.());
     if (statusFailure) decision = { ...decision, outcome: "deny", reason: statusFailure };
+    const status =
+      decision.policy.evaluator === "grant-withdrawal"
+        ? undefined
+        : this.deps.mandateStatus?.(actionDigest(intent));
+    // An action the mandate denies outright stays denied, whatever its status.
+    const unshown =
+      status?.reason === "lookup-failed" && decision.outcome === "deny" ? undefined : status;
+    if (unshown)
+      decision = {
+        ...decision,
+        outcome: unshown.reason === "lookup-failed" ? "indeterminate" : "deny",
+        reason:
+          unshown.reason === "representation-invalid"
+            ? "mandate-invalid: does not name this agent's key"
+            : unshown.reason,
+      };
     const scope = IntentScopeNode.fromIntent(intent);
     this.activePayment = undefined;
     this.activePaymentDocument = undefined;
@@ -2015,17 +2052,21 @@ export class OutboundGate {
         subject,
         "mandate",
         decision.outcome === "deny" ? "fail" : "indeterminate",
-        decision.outcome === "deny"
-          ? `${this.owner}'s mandate does not allow this: ${this.describeAction(intent)}.`
-          : "The mandate cannot be decided for this action, so it is not allowed.",
+        unshown
+          ? this.unshownText(unshown)
+          : decision.outcome === "deny"
+            ? `${this.owner}'s mandate does not allow this: ${this.describeAction(intent)}.`
+            : "The mandate cannot be decided for this action, so it is not allowed.",
         {
           reason,
-          rule: {
-            id: decision.policy.id,
-            text: `No rule in ${this.owner}'s mandate lets the agent ${this.describeAction(intent)}${
-              scope.purpose ? ` for ${idWords(scope.purpose, this.name)}` : ""
-            } (${decision.reason}).`,
-          },
+          rule: unshown
+            ? MANDATE_STATUS_RULE
+            : {
+                id: decision.policy.id,
+                text: `No rule in ${this.owner}'s mandate lets the agent ${this.describeAction(intent)}${
+                  scope.purpose ? ` for ${idWords(scope.purpose, this.name)}` : ""
+                } (${decision.reason}).`,
+              },
         },
       );
       this.decide("stop", "The action is stopped; nothing leaves.", reason);
@@ -3793,6 +3834,22 @@ export class OutboundGate {
         statusFailure,
       );
       return finish("stop", statusFailure);
+    }
+    const unshown = LASTING_KINDS.has(envelope.messageKind)
+      ? this.deps.mandateStatus?.(opts.intent ? actionDigest(opts.intent) : message.id)
+      : undefined;
+    if (unshown) {
+      const { reason } = unshown;
+      this.verdict(
+        verdicts,
+        digest,
+        "mandate",
+        reason === "lookup-failed" ? "indeterminate" : "fail",
+        this.unshownText(unshown),
+        { reason, rule: MANDATE_STATUS_RULE },
+      );
+      this.decide("stop", "The message stays inside the gate.", reason);
+      return finish("stop", reason);
     }
     if (
       opts.intent?.action === "pay" &&

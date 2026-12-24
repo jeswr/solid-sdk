@@ -537,6 +537,13 @@ export interface GateContext {
       kid: string,
     ) => Promise<import("../mechanisms/mandate-status.js").MandateStatusFailure | undefined>;
   };
+  /**
+   * `mandate-signed` 0.2: status answers the principal signs, fetched from the place each
+   * mandate names. Absent, version 0.1 applies and no status is asked for.
+   */
+  readonly mandateStatusAnswers?: {
+    readonly resolver: import("../mechanisms/organizations.js").DocumentResolver;
+  };
   readonly webId?: {
     readonly configuration?: string;
     readonly resolve: (jws: string) => Promise<
