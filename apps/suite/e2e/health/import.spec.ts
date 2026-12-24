@@ -73,6 +73,32 @@ test("imports one table of a file at a time, and asks for a unit the file doesn'
   await accessible(page);
 });
 
+test("leaves out rows a comma cut in two, and says when times are read as UTC", async ({
+  page,
+}) => {
+  await choose(page, "csv/loose-commas.csv");
+  const csv = card(page);
+  await csv.getByText("1 row can't be read", { exact: true }).click();
+  await expect(csv.getByText(/^Line 3: This row has more cells/)).toBeVisible();
+  await expect(csv.getByRole("table")).toContainText("Steps 980");
+  await expect(csv.getByRole("table")).not.toContainText("Steps 9 steps");
+  await expect(csv.getByText(/^The times are read as UTC/)).toBeVisible();
+  await csv.getByRole("combobox", { name: /^time_offset/ }).selectOption("skip");
+  await expect(csv.getByText(/^The times are read as UTC/)).toHaveCount(0);
+  await accessible(page);
+});
+
+test("another file doesn't replace or add to a day's steps", async ({ page }) => {
+  const csv = card(page);
+  await choose(page, "csv/watch-steps.csv");
+  await csv.getByRole("button", { name: "Import 1 reading", exact: true }).click();
+  await expect(csv.getByText("1 new reading saved.", { exact: true })).toBeVisible();
+  await choose(page, "csv/phone-steps.csv");
+  await csv.getByRole("button", { name: "Import 1 reading", exact: true }).click();
+  await expect(csv.getByText(/^1 daily total not changed/)).toBeVisible();
+  await accessible(page);
+});
+
 test("the same Apple Health file doesn't bring back a deleted reading", async ({ page }) => {
   const importExport = async () => {
     await page.getByLabel("Choose or drop an XML file").setInputFiles(fixture("export.xml"));

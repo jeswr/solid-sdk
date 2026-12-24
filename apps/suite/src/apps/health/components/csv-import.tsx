@@ -19,7 +19,7 @@ import {
 } from "../lib/csv/columns";
 import { type CsvReading, type CsvReadings, readReadings, toMeasurements } from "../lib/csv/read";
 import { type CsvTable, readTables } from "../lib/csv/table";
-import { type SavedMonth, saveImported } from "../lib/data/import";
+import { nothingSaved, type SavedMonth, saveImported } from "../lib/data/import";
 import { CATALOGUE } from "../lib/data/metrics";
 import type { ReadingChange } from "../lib/data/readings";
 import { type FinishedImport, undoImport } from "../lib/data/undo-import";
@@ -35,6 +35,7 @@ const ROLES: readonly [ColumnRole, string][] = [
   ["skip", "Don't import"],
   ["date", "Date, or date and time"],
   ["time", "Time"],
+  ["offset", "Time offset, for times in UTC"],
   ["systolic", "Systolic blood pressure"],
   ["diastolic", "Diastolic blood pressure"],
   ["pressure", "Blood pressure, both as 120/80"],
@@ -62,6 +63,9 @@ const valuesText = ({ values: [first, second] }: CsvReading) =>
     : first
       ? readingText(first.kind, first.value)
       : "";
+/** The changes a try at an import was about to save when it stopped. They may be saved or not. */
+type Unsure = ReadonlyMap<string, Measurement | ReadingChange>;
+const addressOf = (entry: Measurement | ReadingChange) => ("to" in entry ? entry.to : entry).iri;
 const tableName = ({ title, header }: CsvTable, index: number) =>
   title || header.slice(0, 4).join(", ") || `Table ${index + 1}`;
 
@@ -79,6 +83,7 @@ export function CsvImport() {
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(0);
   const [result, setResult] = useState<SavedMonth | null>(null);
+  const [unsure, setUnsure] = useState<Unsure>(new Map());
   const [kept, setKept] = useState(0);
   const generation = useRef(0);
   const table = tables[chosen];
@@ -101,6 +106,7 @@ export function CsvImport() {
     setTables([]);
     setRead(null);
     setResult(null);
+    setUnsure(new Map());
     setError("");
     if (!/\.(?:csv|tsv|txt)$/i.test(next.name)) {
       setPhase("idle");
@@ -168,14 +174,13 @@ export function CsvImport() {
     setError("");
     setSaved(0);
     // After an import that stopped, this one finishes it: Undo takes back both.
-    const before = result ?? { added: [], updated: [] };
-    const total: SavedMonth = {
-      added: [...before.added],
-      updated: [...before.updated],
-      known: [],
-      leftOut: [],
-      tooMany: [],
-    };
+    const total = nothingSaved();
+    if (result) {
+      total.added.push(...result.added);
+      total.updated.push(...result.updated);
+    }
+    const lost = new Map(unsure);
+    let trying = nothingSaved();
     const mine = new Set(measuredIn([...total.added, ...total.updated]).map(({ iri }) => iri));
     try {
       const samples = await toMeasurements(wanted, {
@@ -185,13 +190,29 @@ export function CsvImport() {
       });
       await mutate(
         () =>
-          saveImported(store, samples, session.webId, (month) => {
-            for (const key of Object.keys(total) as (keyof SavedMonth)[])
-              for (const entry of month[key])
-                if (key !== "known" || !mine.has((entry as Measurement).iri))
-                  (total[key] as unknown[]).push(entry);
-            setSaved((count) => count + readingsIn(Object.values(month).flatMap(measuredIn)));
-          }),
+          saveImported(
+            store,
+            samples,
+            session.webId,
+            (month) => {
+              trying = nothingSaved();
+              for (const key of Object.keys(total) as (keyof SavedMonth)[])
+                for (const entry of month[key]) {
+                  const address = addressOf(entry);
+                  // Known because an earlier try did save it, and only the answer was lost.
+                  const landed = key === "known" ? lost.get(address) : undefined;
+                  lost.delete(address);
+                  if (landed && "to" in landed) total.updated.push(landed);
+                  else if (landed) total.added.push(landed);
+                  else if (key !== "known" || !mine.has(address))
+                    (total[key] as unknown[]).push(entry);
+                }
+              setSaved((count) => count + readingsIn(Object.values(month).flatMap(measuredIn)));
+            },
+            (month) => {
+              trying = month;
+            },
+          ),
         "Spreadsheet import complete",
       );
       setPhase("done");
@@ -201,9 +222,16 @@ export function CsvImport() {
         "Import stopped. What was saved so far is kept. Check your connection, then import again: nothing is saved twice.",
       );
     }
+    for (const entry of [...trying.added, ...trying.updated]) lost.set(addressOf(entry), entry);
+    setUnsure(lost);
     setResult(total);
   };
-  const undo = async (finished: FinishedImport) => {
+  const undo = async ({ added, updated }: SavedMonth) => {
+    const tried = [...unsure.values()];
+    const finished: FinishedImport = {
+      added: [...added, ...tried.flatMap((entry) => ("to" in entry ? [] : [entry]))],
+      updated: [...updated, ...tried.flatMap((entry) => ("to" in entry ? [entry] : []))],
+    };
     setPhase("undoing");
     setError("");
     try {
@@ -288,6 +316,12 @@ export function CsvImport() {
             }}
           />
           {missing && <p role="alert">{missing}</p>}
+          {columns.some(({ role }) => role === "offset") && (
+            <p>
+              The times are read as UTC, because there is a time offset column. If they look wrong
+              below, choose “Don't import” for that column.
+            </p>
+          )}
           {(asks || order) && (
             <DateQuestion
               key={`${chosen}-${columns.findIndex(({ role }) => role === "date")}`}
@@ -309,7 +343,10 @@ export function CsvImport() {
                 <div>
                   <Rows
                     title={`${plural(unusual.length, "reading")} ${unusual.length === 1 ? "looks" : "look"} unusual`}
-                    rows={unusual.map((entry) => ({ line: entry.line, text: valuesText(entry) }))}
+                    rows={unusual.map((entry) => ({
+                      line: entry.line,
+                      text: [valuesText(entry), entry.doubt].filter(Boolean).join(", "),
+                    }))}
                   />
                   <label className="hlt-csv-check">
                     <input
@@ -355,7 +392,7 @@ export function CsvImport() {
       )}
       {result && phase !== "importing" && phase !== "undone" && (
         <Outcome result={result} title={phase === "ready" ? "Saved so far" : "Import complete"}>
-          {(result.added.length > 0 || result.updated.length > 0) && (
+          {(result.added.length > 0 || result.updated.length > 0 || unsure.size > 0) && (
             <Button
               variant="outline"
               disabled={phase === "undoing"}
@@ -399,11 +436,23 @@ function Outcome({
         {count("updated") > 0 && (
           <p>{plural(count("updated"), "daily total")} brought up to date.</p>
         )}
+        {count("standing") > 0 && (
+          <p>
+            {plural(count("standing"), "daily total")} not changed: Health already has a higher one,
+            or one from another file.
+          </p>
+        )}
         <ImportOutcome
           known={count("known")}
           leftOut={count("leftOut")}
           tooMany={count("tooMany")}
         />
+        {count("known") > 0 && count("added") > 0 && (
+          <p>
+            A row that changed since it was last imported is added as a new reading, beside the old
+            one.
+          </p>
+        )}
       </div>
       <div className="hlt-csv-actions">{children}</div>
     </div>
@@ -562,7 +611,7 @@ function Preview({ read, wanted }: { read: CsvReadings; wanted: readonly CsvRead
         <tbody>
           {wanted.slice(0, PREVIEW).map((entry) => (
             <tr key={entry.identity}>
-              <td>{momentLabel(entry.at, now)}</td>
+              <td>{entry.timed ? momentLabel(entry.at, now) : formatDay(entry.at)}</td>
               <td>
                 {CATALOGUE.find(({ kinds }) => kinds[0] === entry.values[0]?.kind)?.label}{" "}
                 {valuesText(entry)}

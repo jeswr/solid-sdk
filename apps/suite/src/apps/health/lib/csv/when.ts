@@ -1,7 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { utcDate } from "@jeswr/pod-connectors/core/calendar-date";
 import { type DateOrder, dateIn, type NumericDate } from "@jeswr/pod-connectors/core/date-order";
-import { measurementTime } from "../browser/measurement-time";
 import { isToCome } from "../diary-time";
 
 type Day = { fixed: Date | undefined } | NumericDate;
@@ -109,23 +108,43 @@ export type When =
       readonly at: Date;
       /** The moment as the file writes it, the same wherever the file is read. */
       readonly key: string;
+      /** Whether the file says a time as well as a day. */
+      readonly timed: boolean;
     }
   | { readonly problem: string };
 const two = (value: number) => String(value).padStart(2, "0");
-/** When a row says its reading was taken. A day without a time is that day, as in the form. */
-export function readWhen(date: string, time: string, order: DateOrder, now: Date): When {
+const midnight = (text: string) => {
+  const clock = clockIn(text);
+  return clock && clock.hour + clock.minute + clock.second === 0;
+};
+/**
+ * When a row says its reading was taken. A day without a time is noon that day, or now while that
+ * is still to come: the same moment, and so the same month, whenever the file is imported. With
+ * `utc`, a time that doesn't name its own zone is in UTC.
+ */
+export function readWhen(
+  date: string,
+  time: string,
+  order: DateOrder,
+  now: Date,
+  utc = false,
+): When {
   if (!date) return { problem: "There is no date." };
   const found = dayIn(date);
   const day = found && ("first" in found.day ? dateIn(found.day, order) : found.day.fixed);
   if (!found || !day) return { problem: `“${date}” isn't a date Health can read.` };
-  const clockText = found.rest || time;
-  const clock = clockText ? clockIn(clockText) : undefined;
+  // Spreadsheets write a day as its first moment. The time is then in a column of its own.
+  const clockText = time && midnight(found.rest) ? time : found.rest || time;
+  const written = clockText ? clockIn(clockText) : undefined;
+  const clock = written && utc ? { offset: 0, ...written } : written;
   if (clockText && !clock) return { problem: `“${clockText}” isn't a time Health can read.` };
   const civil = day.toISOString().slice(0, 10);
   let at: Date;
   let key = civil;
-  if (!clock) at = new Date(measurementTime({ kind: "date", date: civil }, now));
-  else {
+  if (!clock) {
+    const noon = new Date(`${civil}T12:00:00`);
+    at = noon > now && noon.toDateString() === now.toDateString() ? now : noon;
+  } else {
     const { hour, minute, second, offset } = clock;
     const parts = [day.getUTCMonth(), day.getUTCDate(), hour, minute, second] as const;
     at =
@@ -137,5 +156,7 @@ export function readWhen(date: string, time: string, order: DateOrder, now: Date
         ? `${civil}T${two(hour)}:${two(minute)}:${two(second)}`
         : at.toISOString();
   }
-  return isToCome(at, now) ? { problem: `${date} is still to come.` } : { at, key };
+  return isToCome(at, now)
+    ? { problem: `${date} is still to come.` }
+    : { at, key, timed: clock !== undefined };
 }

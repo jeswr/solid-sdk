@@ -12,7 +12,15 @@ import {
   putBack,
   takeReading,
 } from "../model";
-import { changeShard, type HealthStore, isImported, MANUAL, readShard } from "./metrics";
+import {
+  changeShard,
+  editedSource,
+  type HealthStore,
+  isEdited,
+  isImported,
+  MANUAL,
+  readShard,
+} from "./metrics";
 
 /** The reading isn't what it was when it was opened. It counts as a conflict, like a failed If-Match. */
 export class ReadingChangedError extends Error {
@@ -33,9 +41,6 @@ export function canChange(store: Pick<HealthStore, "base">, { iri }: Measurement
     /^\d{4}-\d{2}\.ttl#./.test(iri.slice(`${store.base}observations/`.length))
   );
 }
-const EDITED = " (edited in Health)";
-/** Whether an imported reading was corrected since: its file no longer has the last word. */
-export const isEdited = ({ source }: Pick<Measurement, "source">) => source.endsWith(EDITED);
 /** Takes a reading out for good. One that came from a file leaves a mark, or that file would bring it back. */
 function dropReading(document: HealthDocument, iri: string, taken: HealthDocument): void {
   takeReading(document, iri, taken);
@@ -75,7 +80,7 @@ function changeTo(
           : `${store.base}observations/${month}.ttl#${from.iri.slice(from.iri.indexOf("#") + 1)}`,
       value: next.value,
       at: next.at,
-      source: altered && !own ? `${from.source}${EDITED}` : from.source,
+      source: altered && !own ? editedSource(from.source) : from.source,
       ...(next.note ? { note: next.note } : {}),
     },
   };

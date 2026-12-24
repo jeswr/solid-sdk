@@ -72,7 +72,7 @@ describe("finding the rows", () => {
     expect(await tableOf("Date,Mood\n2026-04-03,3")).toMatchObject({ header: ["Date", "Mood"] });
   });
   it("lets the page breathe in a long file, and stops when it is no longer wanted", async () => {
-    const text = `Date,Steps\n${"2026-04-03,5\n".repeat(5000)}`;
+    const text = `Date,Steps\n${Array.from({ length: 5000 }, (_, row) => `2026-04-03,${row + 1}\n`).join("")}`;
     let turns = 0;
     const timer = setInterval(() => turns++, 0);
     const table = await tableOf(text);
@@ -302,11 +302,105 @@ describe("reading the rows", () => {
   });
   it("leaves out rows with nothing measured and rows that repeat, and keeps a day's parts", async () => {
     const read = await readText(
-      "Date,Steps,Pulse\n2026-04-03,0,\n2026-04-04,N/A,--\n2026-04-05,,60\n2026-04-05,,60\n2026-04-06,500,\n2026-04-06,500,",
+      "Date,Steps,Pulse\n2026-04-03,0,\n2026-04-04,N/A,--\n2026-04-05,,60\n2026-04-05,,60\n2026-04-06,500,\n2026-04-06,700,\n2026-04-06,500,",
     );
-    expect(read).toMatchObject({ empty: 2, repeated: 1 });
-    expect(values(read)).toEqual([[60], [500], [500]]);
+    // The same total twice is one day's total written twice, not two parts of it.
+    expect(read).toMatchObject({ empty: 2, repeated: 2 });
+    expect(values(read)).toEqual([[60], [500], [700]]);
     expect(new Set(read.readings.map(({ identity }) => identity)).size).toBe(3);
+  });
+});
+
+describe("rows that could be read wrongly", () => {
+  it("refuses a row that a comma without quotes cut in two", async () => {
+    const read = await readText(
+      'Date,Steps,Notes\n2026-04-01,980,\n2026-04-02,9,876,\n2026-04-03,9,876,far\n2026-04-04,"9,876",',
+    );
+    expect(values(read)).toEqual([[980], [9876]]);
+    expect(read.problems.map(({ line }) => line)).toEqual([3, 4]);
+    expect(read.problems[0]?.reason).toContain("more cells than there are columns");
+    const weights = await readText("Date,Weight (kg)\n2026-04-01,72,5\n2026-04-02,71,9");
+    expect(weights).toMatchObject({ readings: [], problems: [{ line: 2 }, { line: 3 }] });
+    // Without names, the narrowest row says how many cells there should be.
+    const bare = await readText("2026-04-01,980\n2026-04-02,9,876", {
+      columns: [{ role: "date" }, { role: "steps" }, { role: "skip" }],
+    });
+    expect(values(bare)).toEqual([[980]]);
+    expect(bare.problems).toHaveLength(1);
+  });
+  it("still reads a file whose every row ends with a comma, and a cell somebody gave a role", async () => {
+    const trailing = await readText("Date,Steps\n2026-04-01,980,\n2026-04-02,870,");
+    expect(values(trailing)).toEqual([[980], [870]]);
+    const extra = await readText("Date,Steps\n2026-04-01,980,61", {
+      columns: [{ role: "date" }, { role: "steps" }, { role: "heartRate" }],
+    });
+    expect(values(extra)).toEqual([[980], [61]]);
+  });
+  it("reads times in UTC when there is an offset column, unless a time names its own zone", async () => {
+    vi.stubEnv("TZ", "Asia/Tokyo");
+    const text =
+      "start_time,systolic,diastolic,time_offset\n2026-04-03 22:24,120,80,UTC+0900\n2026-04-03 22:24+01:00,121,80,UTC+0900";
+    const read = await readText(text);
+    expect(read.readings.map(({ at }) => at.toISOString())).toEqual([
+      "2026-04-03T22:24:00.000Z",
+      "2026-04-03T21:24:00.000Z",
+    ]);
+    const table = await tableOf(text);
+    expect(roles(guessed(table))).toEqual(["date", "systolic", "diastolic", "offset"]);
+    const local = await readText(text, {
+      columns: chooseColumn(guessed(table), 3, "skip", "time_offset"),
+    });
+    expect(local.readings[0]?.at.toISOString()).toBe("2026-04-03T13:24:00.000Z");
+  });
+  it("takes the time from its own column when the date is written as midnight", async () => {
+    vi.stubEnv("TZ", "UTC");
+    const read = await readText(
+      "Date,Time,Pulse\n2026-04-03 00:00:00,07:24,61\n2026-04-03 00:00:00,19:24,61\n2026-04-03 00:00:00,,62\n2026-04-03 06:00,07:24,63",
+    );
+    expect(read.readings.map(({ at }) => at.toISOString().slice(11, 16))).toEqual([
+      "07:24",
+      "19:24",
+      "00:00",
+      "06:00",
+    ]);
+  });
+  it("asks about what a slip or another habit would explain", async () => {
+    const swapped = await readText("Date,Sys,Dia\n2026-04-03,80,120\n2026-04-04,120,80");
+    expect(swapped.readings.map(({ unusual }) => unusual)).toEqual([true, false]);
+    const stones = await readText(
+      "Date,Weight (stone)\n2026-04-03,11.10\n2026-04-04,11.75\n2026-04-05,11\n2026-04-06,11.0",
+    );
+    expect(stones.readings.map(({ unusual }) => unusual)).toEqual([true, false, false, false]);
+    expect(stones.readings[0]?.doubt).toBe("“11.10” read as a decimal");
+    const columns = guessColumns(
+      ["Date", "Minutes to fall asleep", "Minutes asleep", "Sleep_hr", "HR"],
+      [],
+    );
+    expect(roles(columns)).toEqual(["date", "skip", "sleep", "skip", "heartRate"]);
+  });
+  it("keeps a day without a time at the same moment all day, and says it has none", async () => {
+    vi.stubEnv("TZ", "America/New_York");
+    const at = (now: string) => {
+      const when = readWhen("2026-10-31", "", "day-first", new Date(now));
+      return "at" in when ? when.at.toISOString() : when.problem;
+    };
+    // Eight in the evening there is November in UTC, where the month is decided.
+    expect(at("2026-11-01T00:30:00Z")).toBe("2026-10-31T16:00:00.000Z");
+    expect(at("2026-11-02T00:30:00Z")).toBe("2026-10-31T16:00:00.000Z");
+    expect(at("2026-10-31T12:00:00Z")).toBe("2026-10-31T12:00:00.000Z");
+    expect(at("2026-10-30T12:00:00Z")).toBe("2026-10-31 is still to come.");
+    const read = await readText("Date,Time,Pulse,Steps\n2026-04-03,,61,500\n2026-04-04,07:24,62,");
+    expect(read.readings.map(({ timed }) => timed)).toEqual([false, false, true]);
+    const saved = await toMeasurements(read.readings, {
+      base: "https://a.test/health/",
+      source: "a.csv",
+      fingerprint: async (text) => btoa(text).replace(/\W/g, ""),
+    });
+    expect(saved.map(({ kind, note }) => [kind, note])).toEqual([
+      ["heartRate", "Time not recorded"],
+      ["steps", undefined],
+      ["heartRate", undefined],
+    ]);
   });
 });
 

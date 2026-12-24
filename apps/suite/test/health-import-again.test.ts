@@ -1,13 +1,14 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createHash } from "node:crypto";
 import { NS } from "@jeswr/suite-vocab";
-import { Parser } from "n3";
+import { Store as N3Store, Parser } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { health } from "../src/apps/ask/lib/items/health";
 import {
   type ImportProgress,
   importHealth,
   MOST_IN_A_MONTH,
+  nothingSaved,
   type SavedMonth,
   saveImported,
 } from "../src/apps/health/lib/data/import";
@@ -23,9 +24,12 @@ import { undoImport } from "../src/apps/health/lib/data/undo-import";
 import { hasWorkout, importGpx } from "../src/apps/health/lib/data/workouts";
 import {
   emptyHealthDocument,
+  type HealthDocument,
   isDeleted,
   type Measurement,
   type MetricKind,
+  parseHealth,
+  withoutReadings,
 } from "../src/apps/health/lib/model";
 import { readHealthMeasurements } from "../src/apps/insights/sources/adapters/health";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -234,7 +238,7 @@ const steps = (value: number, id = "day"): Measurement => ({
   source: "steps.csv",
 });
 async function save(store: Parameters<typeof saveImported>[0], samples: Measurement[]) {
-  const total: SavedMonth = { added: [], updated: [], known: [], leftOut: [], tooMany: [] };
+  const total = nothingSaved();
   await saveImported(store, samples, OWNER, (month) => {
     for (const key of Object.keys(total) as (keyof SavedMonth)[])
       (total[key] as unknown[]).push(...month[key]);
@@ -250,9 +254,102 @@ describe("a day's total that grew since", () => {
     expect(await one("steps")).toMatchObject({ value: 9000 });
     expect(await undoImport(store, second)).toEqual([]);
     expect(await one("steps")).toMatchObject({ value: 4000 });
+    // Trying again after an Undo whose answer was lost finds nothing left to do, and says no more.
+    expect(await undoImport(store, second)).toEqual([]);
+    expect(await one("steps")).toMatchObject({ value: 4000 });
+  });
+  it("is never lowered, nor replaced by another file's", async () => {
+    const { store, one } = setup();
+    await save(store, [steps(9000)]);
+    expect(await save(store, [steps(2000)])).toMatchObject({ standing: [{ value: 2000 }] });
+    const other = await save(store, [{ ...steps(12_000), source: "tracker.csv" }]);
+    expect([other.updated.length, other.standing.length]).toEqual([0, 1]);
+    expect(await one("steps")).toMatchObject({ value: 9000, source: "steps.csv" });
+  });
+});
+describe("a row near the end of a month", () => {
+  // Noon on 1 December in Auckland is still November in UTC, and in London it isn't.
+  const auckland = { ...steps(8000), at: new Date("2026-11-30T23:00:00Z") };
+  const london = { ...steps(8000), at: new Date("2026-12-01T12:00:00Z") };
+  it("is the same row when the file is imported in another time zone", async () => {
+    const { store, one, all } = setup();
+    await save(store, [auckland]);
+    expect(await save(store, [london])).toMatchObject({ added: [], known: [{ value: 8000 }] });
+    const grown = await save(store, [{ ...london, value: 9000 }]);
+    expect(grown.updated).toHaveLength(1);
+    // It stays in November's document, so its time does too.
+    expect(await one("steps")).toMatchObject({ value: 9000, at: auckland.at });
+    await deleteReadings(store, [await one("steps")]);
+    expect((await save(store, [london])).leftOut).toHaveLength(1);
+    expect(await all("steps")).toEqual([]);
+  });
+  it("is new in its own month when neither knows it, beside others that are", async () => {
+    const { store, all } = setup();
+    await save(store, [london]);
+    const more = await save(store, [london, { ...auckland, iri: `${BASE}import#csv-other` }]);
+    expect([more.known.length, more.added.length]).toEqual([1, 1]);
+    expect((await all("steps")).map(({ iri }) => iri.slice(BASE.length))).toEqual([
+      "2026-12.ttl#csv-day",
+      "2026-11.ttl#csv-other",
+    ]);
   });
 });
 describe("undoing an import", () => {
+  it("lets the page breathe inside a busy month, and leaves everything else as it was", async () => {
+    const { store, all, quads } = setup();
+    const heart = (id: number): Measurement => ({
+      ...steps(60, `h${id}`),
+      kind: "heartRate",
+      at: new Date(Date.UTC(2026, 10, 3) + id * 60_000),
+    });
+    await save(store, [steps(500, "mine")]);
+    const before = new Set((await quads(NOVEMBER)).map(String));
+    const made = await save(
+      store,
+      Array.from({ length: 1000 }, (_, id) => heart(id)),
+    );
+    expect(await all("heartRate")).toHaveLength(1000);
+    const scans = vi.spyOn(N3Store.prototype, "removeQuad");
+    let turns = 0;
+    const timer = setInterval(() => turns++, 0);
+    expect(await undoImport(store, made)).toEqual([]);
+    clearInterval(timer);
+    expect(turns).toBeGreaterThan(4);
+    // Each removal takes longer the fuller the month, which used to freeze the page for minutes.
+    expect(scans.mock.calls.length).toBeLessThan(100);
+    scans.mockRestore();
+    expect(await all("heartRate")).toEqual([]);
+    expect(new Set((await quads(NOVEMBER)).map(String))).toEqual(before);
+  });
+  it("takes out the parts of a reading that nothing else uses, however deep", async () => {
+    const document = await parseHealth(
+      `@prefix h: <${NS.HEALTH}> . @prefix s: <${NS.SCHEMA}> . @prefix t: <http://www.w3.org/2006/time#> .
+<#a> a h:HeartRateObservation ; h:hasCode <#shared> ; h:effectiveTime <#a-time> ; s:about [ s:about [ s:name "deep" ] ] , [] ; s:isPartOf <#own> .
+<#b> a h:HeartRateObservation ; h:hasCode <#shared> ; h:effectiveTime <#b-time> .
+<#c> a h:HeartRateObservation ; s:name "bare" .
+<#shared> s:name "both" . <#a-time> s:name "a's" . <#b-time> s:name "b's" . <#own> s:name "not a part" .`,
+      NOVEMBER,
+    );
+    const names = (from: HealthDocument) =>
+      [...from]
+        .filter(({ predicate }) => predicate.value === `${NS.SCHEMA}name`)
+        .map(({ object }) => object.value)
+        .sort();
+    expect(names(withoutReadings(document, [`${NOVEMBER}#a`]))).toEqual([
+      "b's",
+      "bare",
+      "both",
+      "not a part",
+    ]);
+    expect(
+      names(
+        withoutReadings(
+          document,
+          ["a", "b", "c"].map((id) => `${NOVEMBER}#${id}`),
+        ),
+      ),
+    ).toEqual(["not a part"]);
+  });
   it("removes what it saved, leaves what changed since, and lets the file be imported again", async () => {
     const { store, all } = setup();
     const made = await save(store, [steps(1000, "a"), steps(2000, "b"), steps(3000, "c")]);
@@ -276,6 +373,17 @@ it("never fills a month beyond what Health can open again", async () => {
   const write = vi.fn();
   const result = await save({ ...store, read, write } as never, [steps(1, "a"), steps(2, "b")]);
   expect([result.added.length, result.tooMany.length]).toEqual([1, 1]);
+  // With room for one, a blood pressure reading isn't saved by half.
+  const half = (kind: "systolic" | "diastolic") => ({
+    ...steps(100),
+    kind,
+    iri: `${BASE}import#csv-bp-${kind}`,
+  });
+  const pair = await save({ ...store, read, write } as never, [
+    half("systolic"),
+    half("diastolic"),
+  ]);
+  expect([pair.added.length, pair.tooMany.length]).toEqual([0, 2]);
 });
 it("knows a workout it has already imported", async () => {
   const { store } = setup();

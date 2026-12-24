@@ -18,7 +18,7 @@ import {
 import type { Measurement, Range, WorkoutSummary } from "../model";
 import { type DoseRecord, loadDoses } from "./doses";
 import type { HealthStore } from "./metrics";
-import { isImported, loadMeasurements } from "./metrics";
+import { loadMeasurements, startsAsleep } from "./metrics";
 import { type ClinicalRecord, isRecordDate, loadRecords } from "./records";
 import { metresOf, secondsOf } from "./workout-stats";
 
@@ -160,7 +160,7 @@ export function toFhirRecords(
           metric: "sleepDuration",
           unit: "h",
           value: hours(entry.value),
-          detail: `The time is when this sleep ${isImported(entry) ? "began" : "was noted"}.`,
+          detail: `The time is when this sleep ${startsAsleep(entry) ? "began" : "was noted"}.`,
         },
         entry.at,
         sourceOf(entry),

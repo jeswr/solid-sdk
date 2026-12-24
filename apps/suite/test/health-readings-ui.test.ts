@@ -490,3 +490,15 @@ it("refuses a reading dated in the future, but not the time one already has", as
   await submit();
   expect(dialog()?.textContent).not.toContain("Choose a time that has passed");
 });
+
+it("counts one source a day, lists every entry and says so", async () => {
+  const steps = { kind: "steps" as const };
+  const { host, listed } = await setup("steps", [
+    { ...steps, value: 8000, source: "iPhone" },
+    { ...steps, value: 8500, source: "Watch" },
+  ]);
+  expect(listed()).toHaveLength(2);
+  expect(host.querySelector(".hlt-stats")?.textContent).toContain("8,500");
+  expect(host.textContent).not.toContain("16,500");
+  expect(host.textContent).toContain("They aren't added together.");
+});

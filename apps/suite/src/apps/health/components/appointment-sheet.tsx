@@ -7,6 +7,7 @@ import {
   type DailySummary,
   type DoseCount,
   EVENING_FROM,
+  type MedicineRow,
   NOON,
   type PressureRow,
   type PressureSummary,
@@ -14,7 +15,6 @@ import {
   type SymptomSummary,
   type WeightSummary,
 } from "../lib/data/appointment";
-import type { PressurePair } from "../lib/data/export";
 import { CATALOGUE } from "../lib/data/metrics";
 import type { ClinicalRecord } from "../lib/data/records";
 import { diaryDay } from "../lib/diary-time";
@@ -39,13 +39,15 @@ const plural = (count: number, noun: string) =>
   `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"}`;
 function dosesText(doses: DoseCount | null): string {
   if (!doses) return "None logged";
-  const { taken, skipped, expected, since } = doses;
+  const { taken, skipped, expected, since, more } = doses;
   return [
     expected === null
       ? `Taken ${plural(taken, "time")}`
       : `${taken.toLocaleString()} of ${expected.toLocaleString()} taken`,
     skipped ? `${skipped.toLocaleString()} skipped` : "",
     since ? `counted from ${formatDay(since)}` : "",
+    more?.taken ? `and ${more.taken.toLocaleString()} more logged as taken` : "",
+    more?.skipped ? `and ${more.skipped.toLocaleString()} more logged as skipped` : "",
   ]
     .filter(Boolean)
     .join(", ");
@@ -113,9 +115,12 @@ function Named({ record, notes }: { record: ClinicalRecord; notes: boolean }) {
   );
 }
 function BloodPressure({ value }: { value: PressureSummary }) {
-  const reading = ({ systolic, diastolic }: PressurePair) => ({
+  const reading = ({ systolic, diastolic, timed }: PressureSummary["listed"][number]) => ({
     key: systolic.iri,
-    cells: [formatDateTime(systolic.at), pressure(systolic.value, diastolic.value)],
+    cells: [
+      timed ? formatDateTime(systolic.at) : `${formatDay(systolic.at)}, time not recorded`,
+      pressure(systolic.value, diastolic.value),
+    ],
   });
   return (
     <Block title="Blood pressure">
@@ -177,6 +182,9 @@ function Weight({ value }: { value: WeightSummary }) {
 function Daily({ rows }: { rows: readonly DailySummary[] }) {
   const has = (kind: DailySummary["kind"]) => rows.some((row) => row.kind === kind);
   const totals = [has("sleep") && "sleep", has("steps") && "steps"].filter(Boolean).join(" and ");
+  const overlapping = rows.flatMap(({ kind, overlapping: days }) =>
+    days ? [`${kind} on ${plural(days, "day")}`] : [],
+  );
   return (
     <Block title="Daily averages">
       <Table
@@ -196,6 +204,8 @@ function Daily({ rows }: { rows: readonly DailySummary[] }) {
         {has("heartRate") &&
           "Heart rate is every reading, at rest or not: the average of each day's average, and the lowest and highest single reading. "}
         {totals && `For ${totals}, the lowest and highest are whole days.`}
+        {overlapping.length > 0 &&
+          ` More than one device, app or file recorded ${overlapping.join(" and ")}. On those days the one with the highest total is used, and they aren't added together.`}
       </p>
     </Block>
   );
@@ -231,7 +241,7 @@ export function emptyParts(
   symptoms: readonly SymptomSummary[],
 ): string[] {
   const filled: Record<Part, boolean> = {
-    medicines: data.medicines.length > 0,
+    medicines: data.medicines.length > 0 || data.stopped.length > 0,
     conditions: data.conditions.length > 0,
     immunisations: data.immunisations.length > 0,
     pressure: data.pressure !== null,
@@ -267,6 +277,30 @@ export function AppointmentSheet({
 }) {
   const notes = include.has("notes");
   const daily = data.daily.filter(({ kind }) => include.has(kind));
+  const medicines = (title: string, rows: readonly MedicineRow[]) => (
+    <Block title={title}>
+      <Table
+        caption="Doses taken are the ones I logged in these dates"
+        columns={["Medicine", "Dose and times", "Doses taken"]}
+        rows={rows.map(({ record, doses }) => ({
+          key: record.iri,
+          cells: [
+            <Named key="name" record={record} notes={notes} />,
+            [
+              record.dose,
+              record.frequency === "other" ? "times kept in another app" : scheduleText(record),
+              record.date &&
+                `${record.date > diaryDay(now) ? "starts" : "since"} ${formatDay(record.date)}`,
+              record.endDate && `until ${formatDay(record.endDate)}`,
+            ]
+              .filter(Boolean)
+              .join(", "),
+            dosesText(doses),
+          ],
+        }))}
+      />
+    </Block>
+  );
   const dated = (title: string, records: readonly ClinicalRecord[], column: string) => (
     <Block title={title}>
       <Table
@@ -291,30 +325,12 @@ export function AppointmentSheet({
           Made on {formatDay(now)} from records I keep myself in Health.
         </p>
       </header>
-      {include.has("medicines") && data.medicines.length > 0 && (
-        <Block title="Current medicines">
-          <Table
-            caption="Doses taken are the ones I logged in these dates"
-            columns={["Medicine", "Dose and times", "Doses taken"]}
-            rows={data.medicines.map(({ record, doses }) => ({
-              key: record.iri,
-              cells: [
-                <Named key="name" record={record} notes={notes} />,
-                [
-                  record.dose,
-                  record.frequency === "other" ? "times kept in another app" : scheduleText(record),
-                  record.date &&
-                    `${record.date > diaryDay(now) ? "starts" : "since"} ${formatDay(record.date)}`,
-                  record.endDate && `until ${formatDay(record.endDate)}`,
-                ]
-                  .filter(Boolean)
-                  .join(", "),
-                dosesText(doses),
-              ],
-            }))}
-          />
-        </Block>
-      )}
+      {include.has("medicines") &&
+        data.medicines.length > 0 &&
+        medicines("Current medicines", data.medicines)}
+      {include.has("medicines") &&
+        data.stopped.length > 0 &&
+        medicines(`Medicines stopped since ${formatDay(dates.from)}`, data.stopped)}
       {include.has("conditions") &&
         data.conditions.length > 0 &&
         dated("Conditions", data.conditions, "Recorded")}
@@ -324,6 +340,9 @@ export function AppointmentSheet({
       {include.has("pressure") && data.pressure && <BloodPressure value={data.pressure} />}
       {include.has("weight") && data.weight && <Weight value={data.weight} />}
       {daily.length > 0 && <Daily rows={daily} />}
+      {data.foreign > 0 && (
+        <p>Left out: {plural(data.foreign, "reading")} in a unit that Health doesn't use.</p>
+      )}
       {include.has("symptoms") && symptoms.length > 0 && <Symptoms rows={symptoms} />}
       {include.has("symptoms") && unreadDiary > 0 && (
         <p>

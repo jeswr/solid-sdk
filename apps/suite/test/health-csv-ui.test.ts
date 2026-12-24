@@ -27,7 +27,11 @@ beforeEach(() => {
   for (const mock of Object.values(notifications)) mock.mockClear();
 });
 
-async function setup(fail: (url: string) => boolean = () => false) {
+async function setup(
+  fail: (url: string) => boolean = () => false,
+  /** Whether a write lands and only its answer is lost. */
+  lose: (url: string) => boolean = () => false,
+) {
   const pod = createDemoPod({ root: ROOT });
   const store = await withoutHealthSample(pod.fetch, ROOT, OWNER);
   const session: PodSession = {
@@ -37,7 +41,9 @@ async function setup(fail: (url: string) => boolean = () => false) {
     storageUrl: ROOT,
     fetch: async (input, init) => {
       if (init?.method === "PUT" && fail(String(input))) throw new TypeError("Offline");
-      return pod.fetch(input, init);
+      const answer = await pod.fetch(input, init);
+      if (init?.method === "PUT" && lose(String(input))) throw new TypeError("Offline");
+      return answer;
     },
     subscribe: pod.subscribe,
     reset: async () => {},
@@ -182,6 +188,84 @@ it("keeps what was saved when an import stops, and finishes it on a second try",
   await click(button("Undo import"));
   await see(() => expect(text()).toContain("Import undone."));
   expect(await all()).toEqual([]);
+}, 60_000);
+
+it("knows what it saved when only the answer was lost, for the count and for Undo", async () => {
+  let losing = true;
+  const { see, text, choose, button, all } = await setup(
+    () => false,
+    (url) => losing && url.endsWith("2026-05.ttl"),
+  );
+  const start = async (name: string) => {
+    await choose(name, "Date,Pulse\n2026-04-13,61\n2026-05-13,62");
+    await see(() => expect(button("Import 2 readings").disabled).toBe(false));
+    await click(button("Import 2 readings"));
+  };
+  await start("pulse.csv");
+  await see(() => expect(text()).toContain("Import stopped."));
+  expect(await all()).toHaveLength(2);
+  losing = false;
+  await click(button("Import 2 readings"));
+  await see(() => expect(text()).toContain("2 new readings saved."));
+  expect(text()).not.toContain("already in Health");
+  // An Undo whose answer is lost is tried again, and nothing is said to be left.
+  losing = true;
+  await click(button("Undo import"));
+  await see(() => expect(text()).toContain("Undo didn't finish."));
+  losing = false;
+  await click(button("Undo import"));
+  await see(() => expect(text()).toContain("Import undone."));
+  expect(text()).not.toContain("changed or deleted since");
+  expect(await all()).toEqual([]);
+
+  // Without a second try, Undo takes back what may have landed as well.
+  losing = true;
+  await start("again.csv");
+  await see(() => expect(text()).toContain("Import stopped."));
+  losing = false;
+  await click(button("Undo import"));
+  await see(() => expect(text()).toContain("Import undone."));
+  expect(await all()).toEqual([]);
+}, 60_000);
+
+it("leaves a day's total from another file alone, and says so", async () => {
+  const { see, text, choose, button, all } = await setup();
+  const run = async (name: string, rows: string) => {
+    await choose(name, `Date,Steps\n${rows}`);
+    await see(() => expect(button(/^Import \d/).disabled).toBe(false));
+    await click(button(/^Import \d/));
+    await see(() => expect(text()).toContain("Import complete"));
+  };
+  await run("watch.csv", "2026-04-13,9000");
+  await run("phone.csv", "2026-04-13,12000\n2026-04-14,500");
+  expect(text()).toContain(
+    "1 daily total not changed: Health already has a higher one, or one from another file.",
+  );
+  expect((await all()).map(({ value }) => value)).toEqual([9000, 500]);
+  await run("watch.csv", "2026-04-13,9500");
+  expect(text()).toContain("1 daily total brought up to date.");
+}, 60_000);
+
+it("says how it read what can be read two ways, and which days have no time", async () => {
+  const { see, text, choose, button, pick } = await setup();
+  await choose("scale.csv", "Date,Weight (stone)\n2026-04-13,11.10\n2026-04-14,11");
+  await see(() => expect(text()).toContain("1 reading looks unusual"));
+  expect(text()).toContain("Line 2: 70.5 kg, “11.10” read as a decimal");
+  // Noon only stands in for a time nobody wrote down.
+  expect(text()).toContain("14 Apr 2026");
+  expect(text()).not.toContain("12:00");
+  await click(button("Import 1 reading"));
+  await see(() => expect(text()).toContain("1 new reading saved."));
+  await choose("scale.csv", "Date,Weight (stone)\n2026-04-14,11\n2026-04-14,12");
+  await see(() => expect(button("Import 2 readings").disabled).toBe(false));
+  await click(button("Import 2 readings"));
+  await see(() => expect(text()).toContain("1 new reading saved."));
+  expect(text()).toContain("A row that changed since it was last imported is added as a new");
+
+  await choose("export.csv", "start_time,pulse,time_offset\n2026-04-13 22:24,61,UTC+0900");
+  await see(() => expect(text()).toContain("The times are read as UTC"));
+  await pick("time_offset", "skip");
+  await see(() => expect(text()).not.toContain("The times are read as UTC"));
 }, 60_000);
 
 it("says why a file can't be used", async () => {

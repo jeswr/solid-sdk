@@ -14,7 +14,7 @@ import {
 } from "../src/apps/health/lib/data/appointment";
 import type { DiaryEntry } from "../src/apps/health/lib/data/diary";
 import { type DoseRecord, logDoses } from "../src/apps/health/lib/data/doses";
-import { addMeasurement } from "../src/apps/health/lib/data/metrics";
+import { addMeasurement, NO_TIME } from "../src/apps/health/lib/data/metrics";
 import { type ClinicalRecord, saveRecord } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { localZone, shift } from "../src/apps/health/lib/diary-time";
@@ -114,7 +114,18 @@ describe("doses taken", () => {
       skipped: 0,
       expected: 2,
       since: local("2026-10-29", "00:00"),
+      // The one before the change was still taken.
+      more: { taken: 1, skipped: 0 },
     });
+  });
+  it("never forgets doses logged before a schedule that has only just changed", () => {
+    // Days changed this morning: nothing under the new ones has been answered or missed yet.
+    const before = ["2026-10-28", "2026-10-29", "2026-10-30"].map((day) => dose(day));
+    const logged = [...before, dose("2026-10-27", "skipped"), dose("2026-09-30")];
+    const today = record({ times: ["20:00"], scheduleChanged: local("2026-10-31", "07:00") });
+    expect(dosesTaken(today, logged, RANGE, NOW)).toEqual({ taken: 3, skipped: 1, expected: null });
+    const weekly = record({ frequency: "weekly", scheduleChanged: local("2026-10-30", "07:00") });
+    expect(dosesTaken(weekly, logged, RANGE, NOW)).toMatchObject({ taken: 3, skipped: 1 });
   });
   it("follows a medicine taken several times a day over a year", () => {
     // More doses than the scheduler works out in one go.
@@ -201,6 +212,45 @@ describe("blood pressure", () => {
   });
 });
 
+describe("readings that a file gave", () => {
+  const from = (source: string, high: number, at: Date, note?: string) =>
+    pressure(high, 80, at).map((entry) => ({ ...entry, source, ...(note ? { note } : {}) }));
+  it("counts one that two files have once, and two at one time in one file twice", () => {
+    const at = local("2026-10-02", "07:24");
+    const seconds = new Date(at.getTime() + 20_000);
+    const twice = pressureSummary([...from("Omron", 128, at), ...from("bp.csv", 128, seconds)]);
+    expect(twice).toMatchObject({ total: 1, unpaired: 0 });
+    expect(twice?.listed).toHaveLength(1);
+    const others = [
+      ...from("Omron", 128, at),
+      ...from("bp.csv", 130, at),
+      ...from("bp.csv", 128, local("2026-10-03", "07:24")),
+    ];
+    expect(pressureSummary(others)?.total).toBe(3);
+    const pair = (id: string) =>
+      from("bp.csv", 128, at).map((entry) => ({ ...entry, iri: `x#${id}-${entry.kind}` }));
+    expect(pressureSummary([...pair("a"), ...pair("b")])?.total).toBe(2);
+  });
+  it("puts one without a time in neither part of the day", () => {
+    const early = ["2026-10-01", "2026-10-02", "2026-10-03"].flatMap((day) =>
+      from("bp.csv", 120, local(day, "08:00"), NO_TIME),
+    );
+    const late = ["2026-10-01", "2026-10-02", "2026-10-03"].flatMap((day) =>
+      from("bp.csv", 120, local(day, "20:00")),
+    );
+    const result = pressureSummary([...early, ...late]);
+    expect(result?.rows.map(({ part, count }) => [part, count])).toEqual([["all", 6]]);
+    expect(result?.listed.map(({ timed }) => timed)).toEqual([
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+    ]);
+  });
+});
+
 describe("other measurements", () => {
   it("gives the first and last weight whatever order they come in", () => {
     const last = reading("weight", 76, local("2026-10-20"));
@@ -228,6 +278,7 @@ describe("other measurements", () => {
       days: 2,
       least: 4000,
       most: 8000,
+      overlapping: 0,
     });
     const heart = [
       reading("heartRate", 50, local("2026-10-02", "09:00")),
@@ -241,8 +292,34 @@ describe("other measurements", () => {
       days: 2,
       least: 50,
       most: 150,
+      overlapping: 0,
     });
     expect(dailySummary(steps, "sleep")).toBeNull();
+  });
+});
+
+describe("a day that two sources recorded", () => {
+  const by = (entry: Measurement, source: string) => ({ ...entry, source });
+  it("takes the higher total and never adds them, though one phone's parts do add up", () => {
+    const steps = [
+      by(reading("steps", 3000, local("2026-10-02", "09:00")), "iPhone"),
+      by(reading("steps", 5000, local("2026-10-02", "18:00")), "iPhone"),
+      by(reading("steps", 8500, local("2026-10-02", "12:00")), "Watch"),
+      by(reading("steps", 1000, local("2026-10-03", "12:00")), "Watch (edited in Health)"),
+      by(reading("steps", 2000, local("2026-10-03", "13:00")), "Watch"),
+    ];
+    expect(dailySummary(steps, "steps")).toMatchObject({
+      least: 3000,
+      most: 8500,
+      days: 2,
+      overlapping: 1,
+    });
+    const night = local("2026-10-02", "23:30");
+    const sleep = [
+      by(reading("sleep", 7.5 * 3600, night, "apple-1"), "Watch"),
+      by(reading("sleep", 7 * 3600, local("2026-10-03", "07:00"), "csv-1"), "fitbit.csv"),
+    ];
+    expect(dailySummary(sleep, "sleep")).toMatchObject({ most: 7.5, days: 1, overlapping: 1 });
   });
 });
 
@@ -299,6 +376,7 @@ describe("the whole summary", () => {
     immunisations: [],
     doses: [],
     entries: [],
+    foreign: [],
   };
   it("keeps to the dates, to medicines still taken, and newest records first", () => {
     const sleep = (day: string, time: string) =>
@@ -306,7 +384,11 @@ describe("the whole summary", () => {
     const result = appointment(
       {
         ...empty,
-        medications: [record(), record({ iri: "old", name: "Old", endDate: "2026-10-05" })],
+        medications: [
+          record(),
+          record({ iri: "old", name: "Old", endDate: "2026-10-05" }),
+          record({ iri: "older", name: "Older", endDate: "2026-09-30" }),
+        ],
         conditions: [
           record({ name: "Earlier", date: "2010-01-01" }),
           record({ name: "Later", date: "2020-01-01" }),
@@ -329,18 +411,57 @@ describe("the whole summary", () => {
       NOW,
     );
     expect(result.medicines.map(({ record: { name } }) => name)).toEqual(["Example pill"]);
+    // Whoever reads this may want to know what ended.
+    expect(result.stopped.map(({ record: { name } }) => name)).toEqual(["Old"]);
     expect(result.conditions.map(({ name }) => name)).toEqual(["Later", "Earlier"]);
     expect(result.immunisations.map(({ name }) => name)).toEqual(["2025", "2019"]);
     expect(result.weight).toMatchObject({ count: 1, least: 78 });
-    expect(result.daily).toEqual([{ kind: "sleep", average: 8, days: 1, least: 8, most: 8 }]);
+    expect(result.daily).toEqual([
+      { kind: "sleep", average: 8, days: 1, least: 8, most: 8, overlapping: 0 },
+    ]);
     expect(appointment(empty, RANGE, NOW)).toEqual({
       medicines: [],
+      stopped: [],
       conditions: [],
       immunisations: [],
       pressure: null,
       weight: null,
       daily: [],
+      foreign: 0,
     });
+  });
+  it("leaves the night after the last evening out, whenever it began", () => {
+    const stretch = (at: Date, hours: number) =>
+      reading("sleep", hours * 3600, at, `apple-${++sequence}`);
+    const nights = [
+      stretch(local("2026-10-30", "23:00"), 8),
+      // Ends before midnight on the last evening, and goes on after it.
+      stretch(local("2026-10-31", "22:00"), 1),
+      stretch(local("2026-10-31", "23:20"), 0.75),
+      stretch(local("2026-11-01", "00:30"), 6),
+    ];
+    const month = appointment({ ...empty, entries: nights }, RANGE, local("2026-12-01"));
+    expect(month.daily).toMatchObject([{ kind: "sleep", days: 1, least: 8, most: 8 }]);
+  });
+  it("leaves out a reading in another app's unit, and counts it", async () => {
+    const root = "https://foreign.test/";
+    const pod = createDemoPod({ root });
+    const store = createHealthDataStore(pod.fetch, root, `${root}profile#me`);
+    await addMeasurement(store, "kilos", "weight", 70, "kg", local("2026-10-05"));
+    const url = `${root}health/observations/2026-10.ttl`;
+    await addMeasurement(store, "pounds", "weight", 161, "kg", local("2026-10-06"));
+    const pounds = (await (await pod.fetch(url)).text()).replaceAll(/KiloGM\b/g, "LB");
+    await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: pounds,
+    });
+    const loaded = await loadAppointment(store, RANGE);
+    expect(loaded.entries).toEqual([]);
+    expect(appointment(loaded, RANGE, NOW)).toMatchObject({ weight: null, foreign: 2 });
+    // One from the day before the dates isn't the summary's business.
+    const later = { start: local("2026-10-06", "00:00"), end: RANGE.end };
+    expect(appointment(await loadAppointment(store, later), later, NOW).foreign).toBe(1);
   });
   it("reads everything it needs from the pod, with doses from before the dates", async () => {
     const root = "https://appointment.test/";

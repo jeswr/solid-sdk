@@ -3,6 +3,7 @@
 import { Button, ErrorState, Input, LoadingSkeleton, Textarea } from "@jeswr/suite-ui";
 import { Printer } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { nativeTarget } from "@/components/native-offline-notice";
 import { formatDays } from "@/lib/dates";
 import { lookUpAccount } from "@/lib/profile/display-name";
 import { setDocumentTitle } from "@/shell/lib/document-title";
@@ -118,10 +119,14 @@ function Preview({
   return (
     <>
       <div className="hlt-visit-actions">
-        <Button onClick={() => printAs(`Health summary ${dates.from} to ${dates.to}`)}>
-          <Printer size={16} aria-hidden="true" />
-          Print or save as PDF
-        </Button>
+        {nativeTarget() ? (
+          <p>To print this or save it as a PDF, open the suite in a browser.</p>
+        ) : (
+          <Button onClick={() => printAs(`Health summary ${dates.from} to ${dates.to}`)}>
+            <Printer size={16} aria-hidden="true" />
+            Print or save as PDF
+          </Button>
+        )}
         <p role="status" className="hlt-muted hlt-small">
           Summary for {formatDays(dates.from, dates.to)}.
           {missing.length > 0 && ` Nothing recorded, so left out: ${missing.join(", ")}.`}
@@ -177,7 +182,8 @@ export function AppointmentSummary() {
       >
         <h2 id={`${id}-title`}>Summary for an appointment</h2>
         <p className="hlt-muted">
-          A short page to print or save as a PDF. It says what you recorded, and doesn't judge it.
+          A short page to show, print or save as a PDF. It says what you recorded, and doesn't judge
+          it.
         </p>
         <fieldset className="hlt-ranges hlt-visit-presets" aria-label="Dates">
           {PRESETS.map(([value, label]) => (

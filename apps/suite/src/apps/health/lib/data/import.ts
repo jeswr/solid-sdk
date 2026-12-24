@@ -1,19 +1,26 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
-import { DataFactory } from "n3";
 import {
   addMeasurement,
   editReading,
   emptyHealthDocument,
   importAppleHealth,
   type Measurement,
+  mentions,
   monthKey,
   type Precondition,
   storedReading,
 } from "../model";
 import { pause } from "../pause";
-import { changeShard, type HealthStore, readShard } from "./metrics";
-import { isEdited, type ReadingChange } from "./readings";
+import {
+  changeShard,
+  type HealthStore,
+  isEdited,
+  isImported,
+  readShard,
+  startsAsleep,
+} from "./metrics";
+import type { ReadingChange } from "./readings";
 
 export interface ImportProgress {
   samplesRead: number;
@@ -49,52 +56,112 @@ function byMonth(samples: readonly Measurement[]): Map<string, Measurement[]> {
   }
   return groups;
 }
+const HOUR = 3_600_000;
+/** From one end of the world's time zones to the other. */
+const ZONES_APART = 26;
+const pathOf = (month: string) => `observations/${month}.ttl`;
+/** The name a file gives its reading, whichever month's document that is in. */
+const nameOf = (iri: string) => iri.slice(iri.indexOf("#") + 1);
+/**
+ * The readings by the month they are kept in. A spreadsheet's times are the reader's own, so near
+ * the end of a month the same row can fall in another one when the file is imported in another
+ * time zone. A row that is known in the month next door stays there.
+ */
+async function byKnownMonth(
+  store: HealthStore,
+  samples: readonly Measurement[],
+): Promise<Map<string, Measurement[]>> {
+  const groups = byMonth(samples);
+  const names = new Map<string, Set<string>>();
+  const known = async (month: string) => {
+    const found = names.get(month);
+    if (found) return found;
+    const shard = await readShard(store, pathOf(month));
+    const all = new Set<string>();
+    if (shard) for (const { subject } of shard.document) all.add(nameOf(subject.value));
+    names.set(month, all);
+    return all;
+  };
+  const result = new Map<string, Measurement[]>();
+  for (const [month, group] of groups) {
+    for (const sample of group) {
+      let home = month;
+      if (isImported(sample) && !startsAsleep(sample))
+        for (const hours of [-ZONES_APART, ZONES_APART]) {
+          const next = monthKey(new Date(sample.at.getTime() + hours * HOUR));
+          if (next === month) continue;
+          const name = nameOf(sample.iri);
+          if (!(await known(month)).has(name) && (await known(next)).has(name)) home = next;
+        }
+      const own = result.get(home);
+      if (own) own.push(sample);
+      else result.set(home, [sample]);
+    }
+  }
+  return result;
+}
+/** Readings handled between two breaths of the page. */
+const AT_ONCE = 200;
 /**
  * How many readings a month can hold from files. Health reads a month's document whole and never
  * one over 16 MiB, so a month with more could not be opened again.
  */
 export const MOST_IN_A_MONTH = 10_000;
+const isPair = (upper: Measurement, lower: Measurement | undefined) =>
+  upper.kind === "systolic" && lower?.iri === upper.iri.replace(/-systolic$/, "-diastolic");
 /** What became of one month's readings from a file. */
 export interface SavedMonth {
   added: Measurement[];
-  /** A day's total the file knows better by now, such as steps exported before the day was over. */
+  /** A day's total that grew in the same file, such as steps exported before the day was over. */
   updated: ReadingChange[];
   known: Measurement[];
+  /** A day's total that stays as it is: this one is lower, or from another file. */
+  standing: Measurement[];
   leftOut: Measurement[];
   /** Readings there was no room for. */
   tooMany: Measurement[];
 }
-const nothing = (): SavedMonth => ({ added: [], updated: [], known: [], leftOut: [], tooMany: [] });
+export const nothingSaved = (): SavedMonth => ({
+  added: [],
+  updated: [],
+  known: [],
+  standing: [],
+  leftOut: [],
+  tooMany: [],
+});
 /**
  * Saves readings from a file, each at the address the file always gives it. One that is there
  * already is not saved again, and one the person deleted, corrected or moved stays as they left
- * it. A month with nothing new is not written.
+ * it. A month with nothing new is not written. `onTry` is told what is about to be saved: when the
+ * answer is lost, that may be in the pod all the same.
  */
 export async function saveImported(
   store: HealthStore,
   samples: readonly Measurement[],
   owner: string,
   onMonth: (saved: SavedMonth) => void,
+  onTry: (saved: SavedMonth) => void = () => {},
 ): Promise<void> {
   await store.initialize();
   // Once is enough for all the months.
   const ready: HealthStore = { ...store, initialize: async () => {} };
-  for (const [key, group] of byMonth(samples)) {
-    const path = `observations/${key}.ttl`;
-    let saved = nothing();
-    await changeShard(ready, path, (document) => {
+  for (const [key, group] of await byKnownMonth(ready, samples)) {
+    const path = pathOf(key);
+    let saved = nothingSaved();
+    await changeShard(ready, path, async (document) => {
       // Afresh for each attempt: another device may have written the month meanwhile.
-      saved = nothing();
+      saved = nothingSaved();
       let room = MOST_IN_A_MONTH - [...document.observations].length;
-      for (const sample of group) {
-        const iri = `${store.base}${path}#${sample.iri.split("#").at(-1)}`;
+      for (const [index, sample] of group.entries()) {
+        if (index % AT_ONCE === AT_ONCE - 1) await pause();
+        const iri = `${store.base}${path}#${nameOf(sample.iri)}`;
         const reading = { ...sample, iri };
         const there = storedReading(document, reading);
         // Something there that isn't one of our readings is a mark that it was deleted, or what
         // another app made of it.
-        const theirs = there
-          ? isEdited(there)
-          : document.match(DataFactory.namedNode(iri)).size > 0;
+        const theirs = there ? isEdited(there) : mentions(document, iri);
+        // Half a blood pressure reading is none, so a month without room for both is full.
+        if (room === 1 && isPair(sample, group[index + 1])) room = 0;
         if (theirs) saved.leftOut.push(reading);
         else if (!there && room <= 0) saved.tooMany.push(reading);
         else if (!there) {
@@ -103,12 +170,17 @@ export async function saveImported(
           document.observation(iri).patient = owner;
           saved.added.push(reading);
         } else if (there.value === reading.value) saved.known.push(reading);
+        // Another file may count another device, so neither its lower nor its higher total is better.
+        else if (there.source !== reading.source || there.value > reading.value)
+          saved.standing.push(reading);
         else {
-          const to = { ...there, value: reading.value, at: reading.at };
+          const at = monthKey(reading.at) === key ? reading.at : there.at;
+          const to = { ...there, value: reading.value, at };
           editReading(document, to);
           saved.updated.push({ from: there, to });
         }
       }
+      onTry(saved);
       return saved.added.length + saved.updated.length > 0;
     });
     onMonth(saved);
@@ -165,15 +237,20 @@ export async function importHealth(
   let batch: Measurement[] = [];
   const report = () => options.onProgress?.({ ...progress, counts: { ...progress.counts } });
   const flush = async () => {
-    await saveImported(store, batch, owner, ({ added, updated, known, leftOut, tooMany }) => {
-      const written = added.length + updated.length;
-      progress.samplesWritten += written;
-      progress.samplesKnown += known.length;
-      progress.samplesLeftOut += leftOut.length;
-      progress.samplesTooMany += tooMany.length;
-      if (written) progress.shardsWritten++;
-      report();
-    });
+    await saveImported(
+      store,
+      batch,
+      owner,
+      ({ added, updated, known, standing, leftOut, tooMany }) => {
+        const written = added.length + updated.length;
+        progress.samplesWritten += written;
+        progress.samplesKnown += known.length + standing.length;
+        progress.samplesLeftOut += leftOut.length;
+        progress.samplesTooMany += tooMany.length;
+        if (written) progress.shardsWritten++;
+        report();
+      },
+    );
     batch = [];
   };
   try {

@@ -6,7 +6,7 @@ import {
   readsTwoWays,
 } from "@jeswr/pod-connectors/core/date-order";
 import { readNumber } from "@/lib/amounts";
-import { canonicalValue, isUnusual } from "../data/metrics";
+import { canonicalValue, isUnusual, NO_TIME } from "../data/metrics";
 import type { Measurement, MetricKind } from "../model";
 import { pause } from "../pause";
 import { type ColumnChoice, type ColumnRole, type CsvUnit, unitIn } from "./columns";
@@ -18,8 +18,12 @@ export interface CsvReading {
   readonly at: Date;
   /** One value, or systolic and diastolic, which stay together. In stored units. */
   readonly values: readonly { readonly kind: MetricKind; readonly value: number }[];
-  /** Outside the limits that the form asks about too. */
+  /** Whether the row says a time as well as a day. */
+  readonly timed: boolean;
+  /** Outside the limits that the form asks about too, or written in a way that may mean another. */
   readonly unusual: boolean;
+  /** How a value was read that can be read two ways. */
+  readonly doubt?: string;
   /** What makes it this reading and no other, whatever the file is called. */
   readonly identity: string;
 }
@@ -71,7 +75,7 @@ const SUFFIX: Record<Exclude<MetricKind, "weight" | "sleep">, RegExp> = {
   heartRate: /^(?:bpm|beats(?: per |\/)min(?:ute)?|\/min)$/i,
   steps: /^steps?$/i,
 };
-type Cell = { value: number } | { problem: string } | "needs-unit";
+type Cell = { value: number; doubt?: string } | { problem: string } | "needs-unit";
 function readValue(kind: MetricKind, cell: string, unit: CsvUnit | undefined): Cell {
   const unreadable = { problem: `${NAMES[kind]} “${cell}” isn't a number Health can read.` };
   if (kind === "sleep") {
@@ -99,23 +103,49 @@ function readValue(kind: MetricKind, cell: string, unit: CsvUnit | undefined): C
   const own = unitIn(kind, suffix);
   if (suffix && !own) return unreadable;
   const said = own ?? unit;
-  return said ? { value: inUnit(kind, value, said) } : "needs-unit";
+  if (!said) return "needs-unit";
+  return {
+    value: inUnit(kind, value, said),
+    ...(said === "st" && poundsAfter(digits) ? { doubt: `“${cell}” read as a decimal` } : {}),
+  };
 }
+/** "11.10" stones is 11 st 10 lb to many people, and never to a calculator. */
+const poundsAfter = (digits: string) => {
+  const pounds = /^\d+[.,](\d{1,2})$/.exec(digits)?.[1];
+  return pounds !== undefined && Number(pounds) > 0 && Number(pounds) < POUNDS_IN_A_STONE;
+};
+/**
+ * The cells that each row has room for, by the columns that have a name or a role, and how many
+ * empty ones may follow. A row with more has a comma that isn't between two cells, and nobody can
+ * tell which: 9,876 steps would be read as 9.
+ */
+function widths({ header, rows }: CsvTable, columns: readonly ColumnChoice[]) {
+  const narrowest = rows.reduce((least, { cells }) => Math.min(least, cells.length), Infinity);
+  const named = header.length ? header.findLastIndex(Boolean) + 1 : narrowest;
+  const filled = Math.max(named, columns.findLastIndex(({ role }) => role !== "skip") + 1);
+  // Some exports end every row with a comma.
+  return { filled, all: Math.max(filled, header.length, narrowest) };
+}
+const TOO_WIDE =
+  "This row has more cells than there are columns. A number or note with a comma in it needs quotes: “9,876”.";
 
 /** Totals: a file made later that day says more, so what it says isn't part of which one it is. */
 const TOTALS = new Set<ColumnRole>(["steps", "sleep"]);
 const ROWS_AT_ONCE = 1000;
 /** Reads every row as the columns say. `now` tells times that are still to come. */
 export async function readReadings(
-  { rows }: CsvTable,
+  table: CsvTable,
   { columns, order }: CsvMapping,
   now: Date,
   signal?: AbortSignal,
 ): Promise<CsvReadings> {
+  const { rows } = table;
+  const width = widths(table, columns);
   const at = (role: ColumnRole) => columns.findIndex((column) => column.role === role);
-  const [date, time, high, low, both] = [
+  const [date, time, offset, high, low, both] = [
     at("date"),
     at("time"),
+    at("offset"),
     at("systolic"),
     at("diastolic"),
     at("pressure"),
@@ -151,6 +181,7 @@ export async function readReadings(
     return { readings, problems, empty, repeated, unclearDate, needsUnit: [] };
 
   const seen = new Map<string, number>();
+  const exacts = new Set<string>();
   for (const [index, { line, cells }] of rows.entries()) {
     await rest(index);
     const cell = (column: number) => {
@@ -158,6 +189,11 @@ export async function readReadings(
       return NOTHING.test(text) ? "" : text;
     };
     const wrong = (reason: string) => problems.push({ line, reason });
+    if (cells.length > width.all || cells.findLastIndex(Boolean) >= width.filled) {
+      wrong(TOO_WIDE);
+      continue;
+    }
+    let doubt: string | undefined;
     const found: { name: ColumnRole; values: { kind: MetricKind; value: number }[] }[] = [];
     /** Undefined for a cell that says nothing, or something that was dealt with here. */
     const value = (kind: MetricKind, text: string, unit?: CsvUnit, column?: number) => {
@@ -165,7 +201,10 @@ export async function readReadings(
       if (read === "needs-unit") needsUnit.add(column as number);
       else if (read && "problem" in read) wrong(read.problem);
       // A day with none is how many exports write a day that wasn't measured.
-      else if (read?.value) return read.value;
+      else if (read?.value) {
+        if (kind === "weight") doubt = read.doubt;
+        return read.value;
+      }
       return undefined;
     };
     const before = problems.length;
@@ -193,7 +232,7 @@ export async function readReadings(
       else if (problems.length === before)
         wrong("Blood pressure needs a systolic and a diastolic value.");
     }
-    const when = readWhen(cell(date), cell(time), shown ?? "day-first", now);
+    const when = readWhen(cell(date), cell(time), shown ?? "day-first", now, offset >= 0);
     if ("problem" in when) {
       // One reason is enough for a row that can't be placed anyway.
       problems.length = before;
@@ -205,19 +244,26 @@ export async function readReadings(
       continue;
     }
     for (const { name, values } of found) {
-      const total = TOTALS.has(name);
-      const key = [name, when.key, ...(total ? [] : values.map((entry) => entry.value))].join("|");
-      const times = seen.get(key) ?? 0;
-      seen.set(key, times + 1);
-      if (times && !total) {
+      const exact = [name, when.key, ...values.map((entry) => entry.value)].join("|");
+      if (exacts.has(exact)) {
         repeated++;
         continue;
       }
+      exacts.add(exact);
+      // The parts of a day's total have only their order to tell them apart.
+      const key = TOTALS.has(name) ? `${name}|${when.key}` : exact;
+      const times = seen.get(key) ?? 0;
+      seen.set(key, times + 1);
+      const [upper, lower] = values;
+      const swapped = !!upper && !!lower && upper.value <= lower.value;
+      const unclear = name === "weight" ? doubt : undefined;
       readings.push({
         line,
         at: when.at,
         values,
-        unusual: values.some((entry) => isUnusual(entry.kind, entry.value)),
+        timed: when.timed,
+        unusual: swapped || !!unclear || values.some((entry) => isUnusual(entry.kind, entry.value)),
+        ...(unclear ? { doubt: unclear } : {}),
         identity: times ? `${key}|${times + 1}` : key,
       });
     }
@@ -235,7 +281,7 @@ export async function toMeasurements(
   },
 ): Promise<Measurement[]> {
   const result: Measurement[] = [];
-  for (const [index, { at, values, identity }] of readings.entries()) {
+  for (const [index, { at, values, identity, timed }] of readings.entries()) {
     if (index % ROWS_AT_ONCE === 0) await pause();
     const id = `csv-${await options.fingerprint(identity)}`;
     for (const { kind, value } of values)
@@ -246,6 +292,8 @@ export async function toMeasurements(
         at,
         value,
         source: options.source,
+        // Noon stands in for the time, and nobody should take it for one. A day's total has none.
+        ...(timed || TOTALS.has(kind) ? {} : { note: NO_TIME }),
       });
   }
   return result;

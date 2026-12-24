@@ -2,8 +2,11 @@
 import type { MetricKind } from "../model";
 import { hasDate, hasOnlyTime } from "./when";
 
-/** What a column holds. "pressure" is both blood pressure values in one cell: 120/80. */
-export type ColumnRole = "skip" | "date" | "time" | "pressure" | MetricKind;
+/**
+ * What a column holds. "pressure" is both blood pressure values in one cell: 120/80. "offset" is how
+ * far the reader's clock was ahead of UTC, in a file whose times are in UTC.
+ */
+export type ColumnRole = "skip" | "date" | "time" | "offset" | "pressure" | MetricKind;
 export type CsvUnit = "kg" | "lb" | "st" | "h" | "min" | "s";
 export interface ColumnChoice {
   readonly role: ColumnRole;
@@ -33,14 +36,16 @@ const DATES = [
   /^end(?: ?(?:date|time))?$/,
 ];
 const TIME = /^(?:time|time of (?:day|measurement)|uhrzeit|heure|hora|ora)$/;
+const OFFSET = /^(?:(?:time ?)?zone|time|utc) ?offset$/;
 /** One column of the day's figures: not its extremes, targets or what else a scale works out. */
 const OTHER =
-  /\b(?:max|min|maximum|minimum|highest|lowest|goal|target|change|difference|variability|fat|muscle|bone|lean|water|pressure pulse|pulse pressure)\b/;
-const MEASURES: [Exclude<ColumnRole, "skip" | "date" | "time">, RegExp][] = [
+  /\b(?:max|min|maximum|minimum|highest|lowest|goal|target|change|difference|variability|fat|muscle|bone|lean|water|pressure pulse|pulse pressure|fall(?:ing)? asleep)\b/;
+const MEASURES: [Exclude<ColumnRole, "skip" | "date" | "time" | "offset">, RegExp][] = [
   ["systolic", /systol|sistol|^(?:sys|sbp)\b/],
   ["diastolic", /diastol|^(?:dia|dbp)\b/],
   ["pressure", /^(?:blood pressure|bp|blutdruck|reading|tension arterielle)$/],
-  ["heartRate", /\b(?:pulse|puls|pouls|pulso|heart ?rate|bpm|hr|herzfrequenz)\b/],
+  // The hr of "sleep hr" may as well be hours.
+  ["heartRate", /\b(?:pulse|puls|pouls|pulso|heart ?rate|bpm|herzfrequenz)\b|^(?!.*sleep).*\bhr\b/],
   ["weight", /\b(?:weight|gewicht|poids|peso)\b/],
   [
     "steps",
@@ -116,6 +121,7 @@ export function guessColumns(
   if (time?.cells.some(hasDate)) give(time.index, "date");
   give(columns.find(({ index, cells }) => !roles.has(index) && cells.some(hasDate))?.index, "date");
   give(time?.index, "time");
+  give(columns.find(({ name }) => OFFSET.test(nameOf(name)))?.index, "offset");
   if (!header.length)
     give(
       columns.find(({ index, cells }) => !roles.has(index) && cells.some(hasOnlyTime))?.index,
@@ -149,7 +155,7 @@ export function missingColumn(columns: readonly ColumnChoice[]): string | undefi
   if (!has("date")) return "Choose the column that has the dates.";
   if (has("systolic") !== has("diastolic"))
     return "Blood pressure needs two columns: choose systolic and diastolic.";
-  if (columns.every(({ role }) => role === "skip" || role === "date" || role === "time"))
+  if (columns.every(({ role }) => ["skip", "date", "time", "offset"].includes(role)))
     return "Choose at least one column with readings.";
   return undefined;
 }

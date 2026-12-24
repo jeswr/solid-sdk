@@ -5,7 +5,7 @@ import type { Measurement, MetricKind, Range } from "../model";
 import type { DiaryEntry } from "./diary";
 import { type DoseRecord, isCurrent, loadDoses, scheduledDoses } from "./doses";
 import { type PressurePair, pairBloodPressure } from "./export";
-import { type HealthStore, loadMeasurements, sleepDays, summarizeMetric } from "./metrics";
+import { type HealthStore, loadMeasurements, NO_TIME, sleepDays, summarizeMetric } from "./metrics";
 import { type ClinicalRecord, followsSchedule, loadRecords } from "./records";
 
 /**
@@ -34,6 +34,8 @@ export interface AppointmentRecords {
   immunisations: ClinicalRecord[];
   doses: DoseRecord[];
   entries: Measurement[];
+  /** When readings in a unit that isn't Health's own were taken. Other apps can store those. */
+  foreign: Date[];
 }
 /** Doses are read from this much earlier, to know whether somebody was already logging them. */
 const EARLIER_DAYS = 31;
@@ -41,30 +43,37 @@ export async function loadAppointment(
   store: HealthStore,
   range: Range,
 ): Promise<AppointmentRecords> {
+  const foreign: Date[] = [];
   const [medications, conditions, immunisations, doses, entries] = await Promise.all([
     loadRecords(store, "medications"),
     loadRecords(store, "conditions"),
     loadRecords(store, "immunisations"),
     loadDoses(store, { start: shift(range.start, -EARLIER_DAYS), end: range.end }),
-    // The first night began the evening before the dates do.
-    loadMeasurements(store, { start: shift(range.start, -1), end: range.end }),
+    // The first night began the evening before the dates do. What somebody slept before midnight on
+    // the last evening belongs to the night after, which only the rest of that night shows.
+    loadMeasurements(store, { start: shift(range.start, -1), end: shift(range.end, 1) }, (_, at) =>
+      foreign.push(at),
+    ),
   ]);
-  return { medications, conditions, immunisations, doses, entries };
+  return { medications, conditions, immunisations, doses, entries, foreign };
 }
 
 export interface DoseCount {
   taken: number;
   skipped: number;
-  /** Doses that were due, or null for a medicine without times to follow. */
+  /** Doses that were due, or null when nothing says how many were. */
   expected: number | null;
   /** The day counting began, when that is later than the first day asked for. */
   since?: Date | undefined;
+  /** Doses logged in the dates that the schedule doesn't account for, such as those before `since`. */
+  more?: { taken: number; skipped: number } | undefined;
 }
 const DAYS_AT_ONCE = 28;
 /**
  * How many doses were taken in `range`. As on the medication's own page, counting starts on the
  * first day a dose was logged and again when the schedule changed, and a dose still open today
- * isn't counted. Null when none was logged.
+ * isn't counted. The schedule before a change isn't kept, so doses logged under it are counted
+ * without saying how many were due. Null when none was logged or due.
  */
 export function dosesTaken(
   record: ClinicalRecord,
@@ -74,21 +83,25 @@ export function dosesTaken(
 ): DoseCount | null {
   const when = (dose: DoseRecord) => dose.scheduledAt ?? dose.at;
   const own = logged.filter((dose) => dose.statement === record.iri);
-  if (record.frequency === "none" || record.frequency === "other" || !followsSchedule(record)) {
-    const inside = own.filter((dose) => when(dose) >= range.start && when(dose) < range.end);
-    const taken = inside.filter(({ outcome }) => outcome === "taken").length;
-    return inside.length ? { taken, skipped: inside.length - taken, expected: null } : null;
-  }
+  const inside = own.filter((dose) => when(dose) >= range.start && when(dose) < range.end);
+  const outcomes = (doses: readonly DoseRecord[]) => {
+    const taken = doses.filter(({ outcome }) => outcome === "taken").length;
+    return { taken, skipped: doses.length - taken };
+  };
+  const plain = inside.length ? { ...outcomes(inside), expected: null } : null;
+  if (record.frequency === "none" || record.frequency === "other" || !followsSchedule(record))
+    return plain;
   if (!own.length) return null;
   const began = shift(new Date(Math.min(...own.map((dose) => when(dose).getTime()))), 0);
   const changed = record.scheduleChanged ? shift(record.scheduleChanged, 0) : began;
   const tracked = changed > began ? changed : began;
   const start = tracked > range.start ? tracked : range.start;
   const count = { taken: 0, skipped: 0, expected: 0 };
+  const counted = new Set<DoseRecord>();
   // The scheduler works out a limited number of doses at a time.
   for (let from = start; from < range.end; from = shift(from, DAYS_AT_ONCE)) {
     const next = shift(from, DAYS_AT_ONCE);
-    for (const { state } of scheduledDoses(
+    for (const { state, dose } of scheduledDoses(
       record,
       own,
       from,
@@ -98,12 +111,18 @@ export function dosesTaken(
       if (state === "due" || state === "later") continue;
       count.expected += 1;
       if (state !== "missed") count[state] += 1;
+      if (dose) counted.add(dose);
     }
   }
-  if (!count.expected) return null;
+  if (!count.expected) return plain;
+  const others = inside.filter((dose) => !counted.has(dose));
   // A medicine that only started then wasn't missed before it.
   const known = diaryDay(start) > record.date && start > range.start;
-  return { ...count, ...(known ? { since: start } : {}) };
+  return {
+    ...count,
+    ...(known ? { since: start } : {}),
+    ...(others.length ? { more: outcomes(others) } : {}),
+  };
 }
 
 export interface Span {
@@ -125,7 +144,7 @@ export interface PressureRow {
 export interface PressureSummary {
   rows: PressureRow[];
   /** The latest readings, newest first. */
-  listed: PressurePair[];
+  listed: (PressurePair & { timed: boolean })[];
   total: number;
   unpaired: number;
 }
@@ -135,8 +154,21 @@ export const LISTED_READINGS = 20;
 const ENOUGH = 3;
 export const NOON = 12;
 export const EVENING_FROM = 17;
+const untimed = ({ systolic }: PressurePair) => systolic.note === NO_TIME;
+/** The monitor's own file and Apple Health may both have a reading. It was still taken once. */
+function withoutCopies(pairs: readonly PressurePair[]): PressurePair[] {
+  const sources = new Map<string, string>();
+  return pairs.filter(({ systolic, diastolic }) => {
+    const minute = Math.floor(systolic.at.getTime() / 60_000);
+    const key = `${minute} ${systolic.value}/${diastolic.value}`;
+    const first = sources.get(key);
+    if (first === undefined) sources.set(key, systolic.source);
+    return first === undefined || first === systolic.source;
+  });
+}
 export function pressureSummary(entries: readonly Measurement[]): PressureSummary | null {
-  const { pairs, unpaired } = pairBloodPressure(entries);
+  const { pairs: all, unpaired } = pairBloodPressure(entries);
+  const pairs = withoutCopies(all);
   if (!pairs.length && !unpaired) return null;
   const row = (part: PressureRow["part"], own: readonly PressurePair[]): PressureRow => ({
     part,
@@ -144,8 +176,9 @@ export function pressureSummary(entries: readonly Measurement[]): PressureSummar
     systolic: span(own.map(({ systolic }) => systolic.value)),
     diastolic: span(own.map(({ diastolic }) => diastolic.value)),
   });
-  const morning = pairs.filter(({ systolic }) => systolic.at.getHours() < NOON);
-  const evening = pairs.filter(({ systolic }) => systolic.at.getHours() >= EVENING_FROM);
+  const timed = pairs.filter((pair) => !untimed(pair));
+  const morning = timed.filter(({ systolic }) => systolic.at.getHours() < NOON);
+  const evening = timed.filter(({ systolic }) => systolic.at.getHours() >= EVENING_FROM);
   return {
     rows: [
       ...(pairs.length ? [row("all", pairs)] : []),
@@ -153,7 +186,10 @@ export function pressureSummary(entries: readonly Measurement[]): PressureSummar
         ? [row("morning", morning), row("evening", evening)]
         : []),
     ],
-    listed: pairs.slice(-LISTED_READINGS).reverse(),
+    listed: pairs
+      .slice(-LISTED_READINGS)
+      .reverse()
+      .map((pair) => ({ ...pair, timed: !untimed(pair) })),
     total: pairs.length,
     unpaired,
   };
@@ -182,13 +218,15 @@ export interface DailySummary {
   /** The lowest and highest day, or for heart rate the lowest and highest single reading. */
   least: number;
   most: number;
+  /** Days that more than one source recorded, of which only the highest total counts. */
+  overlapping: number;
 }
 export function dailySummary(
   entries: readonly Measurement[],
   kind: DailySummary["kind"],
 ): DailySummary | null {
   const own = entries.filter((entry) => entry.kind === kind);
-  const { average, min, max, buckets } = summarizeMetric(own, kind, "day");
+  const { average, min, max, buckets, overlapping } = summarizeMetric(own, kind, "day");
   if (average === null || min === null || max === null) return null;
   const readings = kind === "heartRate" ? span(own.map(({ value }) => value)) : null;
   return {
@@ -197,6 +235,7 @@ export function dailySummary(
     days: buckets.length,
     least: readings?.least ?? min,
     most: readings?.most ?? max,
+    overlapping,
   };
 }
 export interface SymptomSummary {
@@ -231,32 +270,47 @@ export function symptomSummary(diary: readonly DiaryEntry[]): SymptomSummary[] {
     .sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));
 }
 
+export interface MedicineRow {
+  record: ClinicalRecord;
+  doses: DoseCount | null;
+}
 export interface Appointment {
-  medicines: { record: ClinicalRecord; doses: DoseCount | null }[];
+  medicines: MedicineRow[];
+  /** Those that ended on the first day or later, and before today. */
+  stopped: MedicineRow[];
   conditions: ClinicalRecord[];
   immunisations: ClinicalRecord[];
   pressure: PressureSummary | null;
   weight: WeightSummary | null;
   daily: DailySummary[];
+  /** Readings left out because they are in a unit that isn't Health's own. */
+  foreign: number;
 }
 export function appointment(records: AppointmentRecords, range: Range, now: Date): Appointment {
   const firstDay = diaryDay(range.start);
+  const dayAfter = diaryDay(range.end);
+  const within = (at: Date) => at >= range.start && at < range.end;
+  const night = (day: string) => day >= firstDay && day < dayAfter;
   const nights = sleepDays(records.entries.filter(({ kind }) => kind === "sleep"));
   const entries = records.entries.filter((entry) =>
-    entry.kind === "sleep"
-      ? (nights.get(entry) as string) >= firstDay
-      : entry.at >= range.start && entry.at < range.end,
+    entry.kind === "sleep" ? night(nights.get(entry) as string) : within(entry.at),
   );
+  const rows = (medications: readonly ClinicalRecord[]) =>
+    medications.map((record) => ({ record, doses: dosesTaken(record, records.doses, range, now) }));
   const newest = (a: ClinicalRecord, b: ClinicalRecord) => b.date.localeCompare(a.date);
   const kinds = ["heartRate", "sleep", "steps"] as const satisfies readonly MetricKind[];
   return {
-    medicines: records.medications
-      .filter((record) => isCurrent(record, now))
-      .map((record) => ({ record, doses: dosesTaken(record, records.doses, range, now) })),
+    medicines: rows(records.medications.filter((record) => isCurrent(record, now))),
+    stopped: rows(
+      records.medications.filter(
+        (record) => !isCurrent(record, now) && (record.endDate as string) >= firstDay,
+      ),
+    ),
     conditions: [...records.conditions].sort(newest),
     immunisations: [...records.immunisations].sort(newest),
     pressure: pressureSummary(entries),
     weight: weightSummary(entries),
     daily: kinds.flatMap((kind) => dailySummary(entries, kind) ?? []),
+    foreign: records.foreign.filter(within).length,
   };
 }

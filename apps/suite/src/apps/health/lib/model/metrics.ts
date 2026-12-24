@@ -139,7 +139,7 @@ export function measurementOf(
   observation: Observation,
   kind: MetricKind,
   range: Range,
-  foreign?: (iri: string) => void,
+  foreign?: (iri: string, at: Date) => void,
 ): Measurement | undefined {
   const metric = METRICS[kind];
   const matches =
@@ -166,7 +166,7 @@ export function measurementOf(
     return undefined;
   if (observation.unit !== `${NS.UNIT}${metric.unit}` || observation.unitCode !== metric.unitCode) {
     if (!foreign) throw new TypeError("Measurement unit needs normalization");
-    foreign(observation.value);
+    foreign(observation.value, at);
     return undefined;
   }
   const details = new Details(observation as Term, document, documentFactory);
@@ -185,7 +185,7 @@ export function measurements(
   kind: MetricKind,
   range: Range,
   /** Told of a reading in a unit that is not Health's own, and the rest is returned without it. */
-  foreign?: (iri: string) => void,
+  foreign?: (iri: string, at: Date) => void,
 ): Measurement[] {
   validateRange(range);
   const result: Measurement[] = [];

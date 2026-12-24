@@ -1,11 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createDiaryStore } from "../src/apps/health/lib/data/diary";
 import { logDoses } from "../src/apps/health/lib/data/doses";
 import { addMeasurement } from "../src/apps/health/lib/data/metrics";
 import { type RecordDraft, saveRecord } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { localZone, shift } from "../src/apps/health/lib/diary-time";
+import { setDateLocale } from "../src/lib/dates";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, h, mount } from "./drive-ui-dom";
@@ -19,6 +20,7 @@ vi.mock("next/navigation", () => ({
 }));
 // Radix must be imported after the DOM harness installs document.
 const { HealthProvider } = await import("../src/apps/health/state/health-context");
+const { AppointmentSheet } = await import("../src/apps/health/components/appointment-sheet");
 const { ExportView } = await import("../src/apps/health/components/export-view");
 
 const ROOT = "https://appointment-ui.test/";
@@ -34,6 +36,10 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", window.matchMedia);
   print.mockClear();
   window.print = print;
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  setDateLocale(undefined);
 });
 
 async function eventually(assert: () => unknown) {
@@ -214,6 +220,86 @@ it("prints only what was chosen, with questions that are never saved", async () 
   expect(printed).toMatch(/^Health summary \d{4}-\d\d-\d\d to \d{4}-\d\d-\d\d$/);
   window.dispatchEvent(new Event("afterprint"));
   expect(document.title).toBe(before);
+});
+
+it("offers no Print in the phone app, which can't, and says where it can be done", async () => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+  await setup();
+  await eventually(() => expect(text()).toContain("Hay fever"));
+  expect(() => button("Print or save as PDF")).toThrow();
+  expect(document.querySelector(".hlt-visit-actions")?.textContent).toContain(
+    "To print this or save it as a PDF, open the suite in a browser.",
+  );
+});
+
+it("says in words what the numbers can't: changed times, no time, two sources, other units", async () => {
+  setDateLocale("en-GB");
+  const row = (name: string, doses: unknown) => ({
+    record: {
+      iri: name,
+      name,
+      dose: "",
+      note: "",
+      date: "2026-01-01",
+      endDate: name === "Course" ? "2026-10-20" : "",
+      frequency: "daily",
+      times: ["08:00"],
+      timeZone: localZone(),
+    },
+    doses,
+  });
+  const at = new Date("2026-10-05T12:00:00");
+  const half = { iri: "bp", at, source: "bp.csv" };
+  const pair = {
+    systolic: { ...half, kind: "systolic", value: 120 },
+    diastolic: { ...half, kind: "diastolic", value: 80 },
+  };
+  const daily = { average: 8000, days: 9, least: 1, most: 9000 };
+  await mount(
+    h(AppointmentSheet, {
+      data: {
+        medicines: [
+          row("Changed today", { taken: 60, skipped: 0, expected: null }),
+          row("Changed", {
+            taken: 2,
+            skipped: 0,
+            expected: 2,
+            since: at,
+            more: { taken: 28, skipped: 1 },
+          }),
+        ],
+        stopped: [row("Course", { taken: 20, skipped: 0, expected: 20 })],
+        conditions: [],
+        immunisations: [],
+        pressure: { rows: [], listed: [{ ...pair, timed: false }], total: 1, unpaired: 0 },
+        weight: null,
+        daily: [
+          { ...daily, kind: "steps", overlapping: 3 },
+          { ...daily, average: 8, kind: "sleep", overlapping: 1 },
+        ],
+        foreign: 1,
+      },
+      symptoms: [],
+      unreadDiary: 0,
+      include: new Set(["medicines", "pressure", "sleep", "steps"]),
+      name: undefined,
+      dates: { from: "2026-10-01", to: "2026-10-31" },
+      questions: "",
+      now: new Date("2026-10-31T12:00:00"),
+    } as never),
+  );
+  expect(text()).toContain("Taken 60 times");
+  expect(text()).toMatch(
+    /2 of 2 taken, counted from 5 Oct[^,]*, and 28 more logged as taken, and 1 more logged as skipped/,
+  );
+  expect(text()).not.toContain("None logged");
+  expect(text()).toMatch(/Medicines stopped since 1 Oct.*Course.*20 of 20 taken/);
+  expect(text()).toMatch(/5 Oct[^,]*, time not recorded120\/80/);
+  expect(text()).not.toContain("12:00");
+  expect(text()).toContain(
+    "recorded steps on 3 days and sleep on 1 day. On those days the one with",
+  );
+  expect(text()).toContain("Left out: 1 reading in a unit that Health doesn't use.");
 });
 
 it("follows the dates, and says why own dates can't be used", async () => {

@@ -146,6 +146,12 @@ describe("toFhirRecords", () => {
       immunisations: 0,
     });
   });
+  it("says a night from a spreadsheet was noted, not begun, when somebody woke", () => {
+    const night = { ...reading("sleep", 28_800, "2026-10-03T07:00:00Z"), iri: "x#csv-1" };
+    expect(toFhirRecords([night], [], []).records.observations).toEqual([
+      expect.objectContaining({ detail: "The time is when this sleep was noted." }),
+    ]);
+  });
   it("carries sleep stretches, workouts and immunisations, and counts what has no date", () => {
     const workout = {
       iri: "w",
