@@ -1316,12 +1316,20 @@ export class ContactsController {
       mutation: this.creation(item.data, item.url),
     }));
     await this.mutate({
-      apply: this.together(creations.map(({ mutation }) => mutation)).apply,
+      // A refused one is not shown as saved, even when the address book can't be read again.
+      apply: (data) =>
+        this.together(
+          creations.filter(({ url }) => !reasons.has(url)).map(({ mutation }) => mutation),
+        ).apply(data),
       write: async (data) => {
         this.book(data);
         for (const { url, mutation } of creations) {
           await mutation.write(data).catch((error: unknown) => {
-            reasons.set(url, writeMessage(error));
+            // The contact is named beside it, so the same refusal reads the same for all of them.
+            reasons.set(
+              url,
+              error instanceof IntentRefusedError ? error.reason : writeMessage(error),
+            );
           });
           onProgress?.(++completed);
         }

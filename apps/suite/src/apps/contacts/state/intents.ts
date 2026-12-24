@@ -76,8 +76,11 @@ const REFUSED: Record<Intent["kind"], string> = {
 };
 /** An operation was refused for good before any of it was saved, so it is not tried again. */
 export class IntentRefusedError extends Error {
+  /** Why, as a sentence of its own. */
+  readonly reason: string;
   constructor(name: string, kind: Intent["kind"], reason: string, cause: unknown) {
     super(`${name} ${REFUSED[kind]}: ${reason}`, { cause });
+    this.reason = reason.charAt(0).toUpperCase() + reason.slice(1);
     this.name = "IntentRefusedError";
   }
 }

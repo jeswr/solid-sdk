@@ -196,7 +196,8 @@ export async function createDraft(
   try {
     await store.save(loaded);
   } catch (error) {
-    creation.unsure = !(error instanceof MailError && error.code === "conflict");
+    // Stays set through a later conflict: the lost request may have arrived in between.
+    if (!(error instanceof MailError && error.code === "conflict")) creation.unsure = true;
     throw error;
   }
   creation.etag = loaded.etag;
@@ -371,6 +372,18 @@ export async function discardDraft(
     if (!listed.has(`${prefix}${index}`))
       await remove(`${prefix}${index}`, null).catch(() => undefined);
   if (thread && isAppDraft(root, thread, "threads")) await remove(documentOf(thread), null);
+}
+/** Removes what a first save that never finished may have left; no folder lists it. */
+export async function discardCreation(
+  store: MailStore,
+  root: string,
+  creation: DraftCreation,
+  remove: (url: string, etag: string | null) => Promise<void>,
+): Promise<void> {
+  if (creation.etag === undefined && !creation.unsure) return;
+  const url = mailDocument(root, "messages", `draft-${creation.id}`);
+  const { exists, etag } = await store.load(url, true);
+  if (exists) await discardDraft(store, root, { iri: `${url}#it`, etag }, remove);
 }
 /** Names past the highest listed file that discarding a draft also clears. */
 const LEFTOVER_PROBE = 2;

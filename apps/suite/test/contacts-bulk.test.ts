@@ -172,6 +172,32 @@ describe("adding several contacts at once", () => {
     // Untouched contacts are read at most once however many were added.
     expect(pod.requests.filter(({ url }) => url === BOB).length).toBeLessThanOrEqual(1);
   });
+  it.each([
+    401, 429, 503,
+  ])("counts what was lost when the pod starts answering %i", async (status) => {
+    // A failed reload used to count every contact as imported.
+    const { controller, pod, names } = await harness();
+    const result = await controller.createMany(people, {
+      onProgress: (done) => {
+        if (done === 1) pod.fail = () => new Response(null, { status });
+      },
+    });
+    expect(result.created).toHaveLength(1);
+    expect(result.failed.map(({ index }) => index)).toEqual([1, 2]);
+    expect(names()).toEqual(["Alice", "Bob", "Cleo"]);
+  });
+  it("gives the same reason for every contact refused alike", async () => {
+    const { controller, pod } = await harness();
+    pod.fail = (url, method) =>
+      method === "PUT" && url.includes("/people/")
+        ? new Response(null, { status: 403 })
+        : undefined;
+    const { failed } = await controller.createMany(people);
+    expect(failed).toHaveLength(3);
+    expect([...new Set(failed.map(({ reason }) => reason))]).toEqual([
+      "You don't have permission to change this address book.",
+    ]);
+  });
   it("leaves out one that isn't valid or is refused, and says why", async () => {
     const { controller, pod, names } = await harness();
     let refused = "";

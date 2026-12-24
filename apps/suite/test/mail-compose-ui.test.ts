@@ -599,3 +599,16 @@ it("offers to copy the addresses that don't fit in the email app's link", async 
   expect(() => dialogButton("Copy Cc addresses")).toThrow();
   await view.unmount();
 });
+
+it("discards the text of a first save that failed part of the way", async () => {
+  const drop = vi.spyOn(client, "discardCreation");
+  vi.spyOn(client, "saveDraft").mockRejectedValueOnce(new Error("down"));
+  const view = await mount(h(ComposePage));
+  await fill(view.host, "Subject", "Private");
+  await click(button(view.host, "Save draft"));
+  await vi.waitFor(() => expect(view.host.querySelector('[role="alert"]')).not.toBeNull());
+  await click(button(view.host, "Discard"));
+  await click(dialogButton("Discard"));
+  await vi.waitFor(() => expect(drop).toHaveBeenCalledWith("personal", { id: expect.any(String) }));
+  await view.unmount();
+});

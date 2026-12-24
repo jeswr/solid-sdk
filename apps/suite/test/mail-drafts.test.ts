@@ -195,6 +195,45 @@ describe("mail drafts", () => {
     expect(stored.mailbox.thread(thread).title).toBe("Last");
   });
 
+  it("finishes a first save whose lost request arrives after the retry has looked", async () => {
+    // Forgetting that the first answer was lost made every later save report a conflict.
+    let late: (() => Promise<unknown>) | undefined;
+    let step = 0;
+    const { client } = setup((fetch) => async (url, init) => {
+      if (init?.method !== "PUT" || !String(url).includes("/messages/")) return fetch(url, init);
+      step++;
+      if (step === 1) {
+        late = () => fetch(url, init);
+        throw new TypeError("Failed to fetch");
+      }
+      if (step === 2) await late?.();
+      return fetch(url, init);
+    });
+    const creation = { id: ID };
+    const save = () => client.saveDraft(account, input, undefined, creation);
+    await expect(save()).rejects.toThrow();
+    await expect(save()).rejects.toMatchObject({ code: "conflict" });
+    expect((await client.draft((await save()).iri)).subject).toBe("Plans");
+  });
+  it("discards what an unfinished first save left, and nothing when none was tried", async () => {
+    let failing = true;
+    const { client, mailRoot, pod } = setup(
+      (fetch) => async (url, init) =>
+        failing && init?.method === "PUT" && String(url).includes("/threads/")
+          ? new Response(null, { status: 500 })
+          : fetch(url, init),
+    );
+    const creation = { id: ID };
+    await client.discardCreation(account, creation);
+    await expect(client.saveDraft(account, input, undefined, creation)).rejects.toThrow();
+    const url = `${mailRoot}messages/draft-${ID}.ttl`;
+    expect((await pod.fetch(url)).status).toBe(200);
+    failing = false;
+    await client.discardCreation(account, creation);
+    expect((await pod.fetch(url)).status).toBe(404);
+    await client.discardCreation(account, creation);
+  });
+
   it("refuses to overwrite existing documents, retries the shared folder and surfaces delete failures", async () => {
     const { client, mailRoot, pod } = setup();
     const at = new Date("2026-11-02T10:00:00Z");

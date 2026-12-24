@@ -17,6 +17,7 @@ import {
   type DraftInput,
   deleteForever,
   detachFromDraft,
+  discardCreation,
   discardDraft,
   documentOf,
   editOwnerAddresses,
@@ -461,6 +462,10 @@ export class MailClient {
   };
   async discardDraft(draft: SavedDraft): Promise<void> {
     await discardDraft(this.store, this.rootOf(draft.iri), draft, this.remove);
+  }
+  /** Discards a draft whose first save failed part of the way. */
+  async discardCreation(account: string, creation: DraftCreation): Promise<void> {
+    await discardCreation(this.store, this.root(account), creation, this.remove);
   }
   /** Attaches a file to a saved draft; returns the draft's new validator. */
   async attachToDraft(draft: SavedDraft, file: File): Promise<SavedDraft> {

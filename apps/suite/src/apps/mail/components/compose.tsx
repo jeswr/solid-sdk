@@ -169,7 +169,8 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   /** A link was followed and its page is still loading. */
   const leaving = useRef(false);
   /** Repeated first saves finish one draft instead of leaving a copy each. */
-  const creation = useRef<DraftCreation>(undefined);
+  /** The first save, until one succeeds: trying again finishes it in the same account. */
+  const creation = useRef<{ account: string; draft: DraftCreation }>(undefined);
   /**
    * Saved without showing its URL: on the way to Sent, or while a link was loading. It gets its
    * URL after all when sending fails, or at the next save if the person is still here.
@@ -287,7 +288,9 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       parseRecipients(value).filter((address) => !partial || isDraftAddress(address));
     // Someone can start typing before the pod's accounts are read. The draft then stays in the
     // account of its first save, whichever is chosen later.
-    const target = home.current ?? { account: await settledAccount() };
+    const target = home.current ?? {
+      account: creation.current?.account ?? (await settledAccount()),
+    };
     const input = {
       to: list(fields.to),
       cc: list(fields.cc),
@@ -295,10 +298,10 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       text: fields.text,
       ...(!saved && target.inReplyTo ? { inReplyTo: target.inReplyTo } : {}),
     };
-    creation.current ??= { id: crypto.randomUUID() };
+    creation.current ??= { account: target.account, draft: { id: crypto.randomUUID() } };
     const next = saved
       ? await client.saveDraft(target.account, input, saved)
-      : await client.saveDraft(target.account, input, undefined, creation.current);
+      : await client.saveDraft(target.account, input, undefined, creation.current.draft);
     home.current = target;
     setTarget(target);
     // The next save in the queue can start before React has drawn this one.
@@ -562,6 +565,8 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       // A save under way may be creating the draft that is being discarded.
       await enqueue(async () => {
         if (latest.current.saved) await client.discardDraft(latest.current.saved);
+        else if (creation.current)
+          await client.discardCreation(creation.current.account, creation.current.draft);
       });
       invalidate();
       toast("Draft discarded");

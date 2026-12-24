@@ -152,6 +152,7 @@ beforeEach(() => {
       key: "inbox",
       title: "Inbox",
       system: true,
+      stored: true,
       total: 2,
       unread: 2,
     },
@@ -578,8 +579,8 @@ it("offers to remove only a sent message's labels, not one on an unsent draft", 
   const work = `${client.root("imported")}folders/work.ttl#it`;
   const later = `${client.root("imported")}folders/later.ttl#it`;
   folders.push(
-    { iri: work, key: "work", title: "Work", system: false, total: 1, unread: 0 },
-    { iri: later, key: "later", title: "Later", system: false, total: 1, unread: 0 },
+    { iri: work, key: "work", title: "Work", system: false, stored: true, total: 1, unread: 0 },
+    { iri: later, key: "later", title: "Later", system: false, stored: true, total: 1, unread: 0 },
   );
   sent.labels = [work];
   // Another app labelled the reply draft "Later"; the sent message does not carry it.
