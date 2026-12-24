@@ -62,7 +62,7 @@ async function setup() {
   });
   const share = async (url: string, agent: Who, role: "viewer" | "editor" = "viewer") => {
     const grant = { agent, role, inherited: false, source: "" };
-    expect((await addGrant([url], grant, options(url))).failed).toEqual([]);
+    expect((await addGrant([url], grant, { ...options(url), ownRule: true })).failed).toEqual([]);
   };
   // As before copies were cleaned up: only the folder's own rule goes.
   const unshare = async (url: string, agent: Who) =>

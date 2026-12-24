@@ -5,6 +5,7 @@ import { DataFactory, Store } from "n3";
 import { describe, expect, it } from "vitest";
 import { bob, memoryAccess, owner, required, root } from "../../test/roles-helpers.js";
 import { ACL } from "../rdf.js";
+import { applyGrant } from "../requests-solid/acl.js";
 import {
   addGrant,
   isRoleError,
@@ -1024,7 +1025,7 @@ describe("access given on a place that already has a copy", () => {
     addGrant(
       [url],
       { agent: bobRef, role, inherited: false, source: "" },
-      { ...options, kind: url.endsWith("/") ? "folder" : "resource", ...extra },
+      { ...options, kind: url.endsWith("/") ? "folder" : "resource", ownRule: true, ...extra },
     );
   const roleOn = async (options: ReturnType<typeof setup>["options"], url: string) =>
     (
@@ -1047,6 +1048,26 @@ describe("access given on a place that already has a copy", () => {
     // The folder's members keep it too.
     expect(await roleOn(options, sub)).toBe("viewer");
     expect(await roleOn(options, nested)).toBe("viewer");
+  });
+
+  it("is a copy like any other unless the owner gave it on purpose", async () => {
+    const { mem, options } = setup();
+    await shareWithCarol(options, file);
+    const saved = required(mem.docs.get(`${file}.acl`)).body;
+    expect((await give(options, file, "viewer", { ownRule: false })).failed).toEqual([]);
+    expect(required(mem.docs.get(`${file}.acl`)).body).toBe(saved);
+    await removeGrant([folder], bobRef, { ...options, kind: "folder" });
+    await removeCopiedGrants(folder, bobRef, options);
+    expect(await roleOn(options, file)).toBeUndefined();
+  });
+
+  it("stays when the owner approved a request for it", async () => {
+    const { options } = setup();
+    await shareWithCarol(options, file);
+    await applyGrant(file, root, owner, bob, ["read"], options.fetch as typeof fetch);
+    await removeGrant([folder], bobRef, { ...options, kind: "folder" });
+    await removeCopiedGrants(folder, bobRef, options);
+    expect(await roleOn(options, file)).toBe("viewer");
   });
 
   it("keeps only the role given there when the copy gave more", async () => {

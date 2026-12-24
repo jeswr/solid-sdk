@@ -731,18 +731,17 @@ async function prepareAgent(
     )
       throw roleError("unsupported", url, "Identity is unsupported by this access model");
     const order: Role[] = ["viewer", "commenter", "editor", "manager"];
+    const held = !!beforeRole && order.indexOf(beforeRole) >= order.indexOf(grant.role);
+    const own = snapshot.model === "wac" ? snapshot.own : undefined;
+    if (held && !(options.ownRule && own)) return [];
     const mapped = rolesToModes(grant.role, options.kind ?? "resource", {
       ...options,
       model: snapshot.model,
     });
     const given = new Set(mapped.resource);
     if (mapped.acr.length) given.add("control");
-    if (beforeRole && order.indexOf(beforeRole) >= order.indexOf(grant.role)) {
-      // Access held only through rules copied from a folder ends with that folder's sharing.
-      // Given here as well, it gets a rule of its own and stays.
-      const own = snapshot.model === "wac" ? snapshot.own : undefined;
-      if (!own || !heldByCopyOnly(new Store([...own.dataset]), snapshot.resource, agent, given))
-        return [];
+    if (held && own) {
+      if (!heldByCopyOnly(new Store([...own.dataset]), snapshot.resource, agent, given)) return [];
       const kept = await plan(snapshot, current, options, agent, false, { agent, modes: given });
       return [kept as Write];
     }
@@ -813,9 +812,8 @@ async function prepareAgent(
   return writes;
 }
 /**
- * Add/raise one principal only. Replays at an equal or higher role perform no write, except that
- * access held only through rules copied from a shared folder is given a rule of its own once, so
- * that it stays when the folder's sharing ends.
+ * Add/raise one principal only. Replays at an equal or higher role perform no write, except the
+ * one direct rule that `ownRule` asks for.
  */
 export async function addGrant(
   urls: string[],
