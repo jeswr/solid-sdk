@@ -39,6 +39,7 @@ export function Choices<T extends string>({
   options,
   disabled = false,
   settle = false,
+  stacked = false,
   onChange,
 }: {
   legend: string;
@@ -47,6 +48,8 @@ export function Choices<T extends string>({
   options: readonly { value: T; label: string; icon?: ReactNode }[];
   disabled?: boolean;
   settle?: boolean;
+  /** Icons above their labels, so that all choices fit in one row. */
+  stacked?: boolean;
   onChange: (value: T) => void;
 }) {
   const name = useId();
@@ -64,6 +67,7 @@ export function Choices<T extends string>({
   return (
     <fieldset
       className="media-choices"
+      data-stacked={stacked || undefined}
       disabled={disabled}
       onKeyDown={(event) => {
         if (event.key.startsWith("Arrow")) byKeys.current = settle;
@@ -113,6 +117,7 @@ export function KindChoices({
   return (
     <Choices<MediaKind>
       legend="Kind"
+      stacked
       value={value}
       disabled={disabled ?? false}
       onChange={onChange}
@@ -163,6 +168,11 @@ export function formReader(form: HTMLFormElement) {
       return value === undefined ? undefined : Number(value);
     },
   };
+}
+/** Fills in a field that the form itself keeps. */
+export function fillField(form: HTMLFormElement | null, name: string, value: string | number) {
+  const field = form?.elements.namedItem(name);
+  if (field instanceof HTMLInputElement) field.value = String(value);
 }
 /** What went wrong with a save, in words that say what to do. */
 export function saveError(error: unknown): string {

@@ -11,20 +11,25 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@jeswr/suite-ui";
-import { Check, LayoutGrid, List, Play, Plus } from "lucide-react";
+import { Check, LayoutGrid, List, Play, Plus, SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useId } from "react";
+import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { itemHref } from "../lib/links";
 import {
+  extraFilters,
   filterMedia,
+  filterYears,
   frontPage,
+  groupShelf,
+  isNarrowed,
   localMediaDate,
   type MediaFilters,
   progressLabel,
   progressStep,
   progressUnitFor,
+  RATING_LABELS,
   SHELF_KINDS,
   SHELF_LABELS,
   SORT_LABELS,
@@ -32,6 +37,7 @@ import {
   shelfHref,
   statusLabel,
   statusPatch,
+  timesFinished,
 } from "../lib/view";
 import { useMediaApp } from "../state/media-context";
 import { MediaCover } from "./cover";
@@ -108,20 +114,101 @@ function ContinueCard({ record }: { record: MediaRecord }) {
     </article>
   );
 }
+function Choose<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: readonly (readonly [T, string])[];
+  onChange: (value: T) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="media-choose">
+      <label htmlFor={id} className="media-small">
+        {label}
+      </label>
+      <Select value={value} onValueChange={(next) => onChange(next as T)}>
+        <SelectTrigger id={id}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map(([option, text]) => (
+            <SelectItem key={option} value={option}>
+              {text}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+const ANY = "any";
+/** A long shelf is shown in parts, with a way to jump to each. */
+const GROUPED_FROM = 40;
+
 function Shelf({ filters, onAdd }: { filters: MediaFilters; onAdd: () => void }) {
   const { records } = useMediaApp();
   const router = useRouter();
   const id = useId();
-  const found = filterMedia(records, filters);
-  const show = (change: Partial<MediaFilters>) =>
-    router.replace(shelfHref({ ...filters, ...change }), { scroll: false });
+  const extra = extraFilters(filters);
+  const [filtering, setFiltering] = useState(extra > 0);
+  const found = useMemo(() => filterMedia(records, filters), [records, filters]);
+  const times = useMemo(() => timesFinished(records), [records]);
+  const years = useMemo(() => filterYears(records), [records]);
+  const groups = useMemo(
+    () =>
+      found.length >= GROUPED_FROM ? groupShelf(found, filters) : [{ label: "", records: found }],
+    [found, filters],
+  );
+  const grouped = groups.length > 1;
+  const show = (change: Partial<MediaFilters>) => {
+    const next = { ...filters, ...change };
+    // What stands above the shelf comes and goes with the filters, so it is brought back in view.
+    followShelf.current = isNarrowed(next) !== isNarrowed(filters);
+    router.replace(shelfHref(next), { scroll: false });
+  };
+  const followShelf = useRef(false);
+  const narrowed = isNarrowed(filters);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the parts above change
+  useLayoutEffect(() => {
+    if (!followShelf.current) return;
+    followShelf.current = false;
+    document.getElementById("shelf")?.scrollIntoView?.({ block: "start" });
+  }, [narrowed]);
+  const yearChoice = (value: string) => (value === ANY ? undefined : Number(value));
   const title = filters.query
     ? `Results for “${filters.query}”`
     : filters.kind === "all"
       ? "Everything"
       : `All ${filters.kind === "tv" ? "TV" : SHELF_LABELS[filters.kind].toLowerCase()}`;
+  const items = (list: readonly MediaRecord[], label: string) => (
+    <ul className={filters.list ? "media-list" : "media-grid"} aria-label={label}>
+      {list.map((record) => (
+        <li key={record.id}>
+          {filters.list ? (
+            <MediaRow record={record} times={times(record)} />
+          ) : (
+            <Poster record={record}>
+              <PosterFact record={record} times={times(record)} />
+            </Poster>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
   return (
-    <Section title={title}>
+    <Section
+      title={title}
+      more={
+        <span className="media-small" role="status">
+          {found.length} {found.length === 1 ? "item" : "items"}
+        </span>
+      }
+    >
       <div className="media-shelf-tools">
         <fieldset className="media-tabs">
           <legend className="sr-only">Show</legend>
@@ -137,24 +224,21 @@ function Shelf({ filters, onAdd }: { filters: MediaFilters; onAdd: () => void })
           ))}
         </fieldset>
         <div className="media-shelf-view">
-          <label htmlFor={id} className="media-small">
-            Sort by
-          </label>
-          <Select
+          <Choose
+            label="Sort by"
             value={filters.sort}
-            onValueChange={(sort) => show({ sort: sort as MediaFilters["sort"] })}
+            options={Object.entries(SORT_LABELS) as [MediaFilters["sort"], string][]}
+            onChange={(sort) => show({ sort })}
+          />
+          <Button
+            variant={extra ? "secondary" : "ghost"}
+            aria-expanded={filtering}
+            aria-controls={`${id}-filters`}
+            onClick={() => setFiltering(!filtering)}
           >
-            <SelectTrigger id={id}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {Object.entries(SORT_LABELS).map(([value, label]) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            <SlidersHorizontal size={18} aria-hidden="true" />
+            {extra ? `Filters (${extra})` : "Filters"}
+          </Button>
           <IconButton
             variant="ghost"
             label={filters.list ? "Show as covers" : "Show as a list"}
@@ -168,31 +252,84 @@ function Shelf({ filters, onAdd }: { filters: MediaFilters; onAdd: () => void })
           </IconButton>
         </div>
       </div>
-      <p className="sr-only" role="status">
-        {found.length} {found.length === 1 ? "item" : "items"}
-      </p>
-      {found.length ? (
-        <ul className={filters.list ? "media-list" : "media-grid"} aria-label="Media items">
-          {found.map((record) => (
-            <li key={record.id}>
-              {filters.list ? (
-                <MediaRow record={record} />
-              ) : (
-                <Poster record={record}>
-                  <PosterFact record={record} />
-                </Poster>
-              )}
-            </li>
+      <div id={`${id}-filters`} className="media-filters" hidden={!filtering}>
+        <Choose
+          label="Your rating"
+          value={filters.rating}
+          options={Object.entries(RATING_LABELS) as [MediaFilters["rating"], string][]}
+          onChange={(rating) => show({ rating })}
+        />
+        <Choose
+          label="Came out"
+          value={String(filters.decade ?? ANY)}
+          options={[
+            [ANY, "Any time"],
+            ...withChosen(years.decades, filters.decade).map(
+              (year) => [String(year), `${year}s`] as const,
+            ),
+          ]}
+          onChange={(value) => show({ decade: yearChoice(value) })}
+        />
+        <Choose
+          label="Finished in"
+          value={String(filters.finishedIn ?? ANY)}
+          options={[
+            [ANY, "Any year"],
+            ...withChosen(years.finishedIn, filters.finishedIn).map(
+              (year) => [String(year), String(year)] as const,
+            ),
+          ]}
+          onChange={(value) => show({ finishedIn: yearChoice(value) })}
+        />
+        {extra > 0 && (
+          <Button
+            variant="ghost"
+            onClick={() => show({ rating: "any", decade: undefined, finishedIn: undefined })}
+          >
+            Clear filters
+          </Button>
+        )}
+      </div>
+      {grouped && (
+        <nav className="media-jump" aria-label="Jump to">
+          {groups.map(({ label }, index) => (
+            <button
+              type="button"
+              key={label}
+              onClick={() => {
+                const heading = document.getElementById(`${id}-${index}`);
+                heading?.scrollIntoView?.({ block: "start" });
+                heading?.focus({ preventScroll: true });
+              }}
+            >
+              {label}
+            </button>
           ))}
-        </ul>
+        </nav>
+      )}
+      {found.length ? (
+        grouped ? (
+          groups.map((group, index) => (
+            <div key={group.label} className="media-group">
+              <h3 id={`${id}-${index}`} tabIndex={-1}>
+                {group.label} <span className="media-small">{group.records.length}</span>
+              </h3>
+              {items(group.records, `Media items, ${group.label}`)}
+            </div>
+          ))
+        ) : (
+          items(found, "Media items")
+        )
       ) : (
         <EmptyState
           variant="filtered-empty"
           title={filters.query ? `Nothing matches “${filters.query}”` : "Nothing here yet"}
           body={
-            filters.query
-              ? "Check the spelling, or add it as something new."
-              : "Choose another shelf, or add something to this one."
+            extra
+              ? "Nothing on your shelf fits these filters."
+              : filters.query
+                ? "Check the spelling, or add it as something new."
+                : "Choose another shelf, or add something to this one."
           }
           primaryAction={<Button onClick={onAdd}>Add an item</Button>}
           secondaryAction={
@@ -205,13 +342,20 @@ function Shelf({ filters, onAdd }: { filters: MediaFilters; onAdd: () => void })
     </Section>
   );
 }
-/** What someone is in the middle of, what is next, what they finished, then the whole shelf. */
+/** A year from a link may not be on the shelf; its filter still has to show it. */
+const withChosen = (years: readonly number[], chosen: number | undefined) =>
+  chosen === undefined || years.includes(chosen) ? years : [chosen, ...years];
+
+/**
+ * What someone is in the middle of, what is next, what they finished, then the whole shelf. Asking
+ * for part of the shelf shows that part alone.
+ */
 export function Front({ filters, onAdd }: { filters: MediaFilters; onAdd: () => void }) {
   const { records, update, offline } = useMediaApp();
   const { continuing, next, finished } = frontPage(records, filters.kind);
   const all = <T,>(shown: readonly T[], status: "want" | "finished") =>
     shown.length > (status === "want" ? NEXT_SHOWN : 0) && (
-      <Link href={`${shelfHref({ kind: filters.kind, status })}#shelf`} className="media-more">
+      <Link href={shelfHref({ kind: filters.kind, status })} className="media-more">
         See all{status === "want" ? ` ${shown.length}` : ""}
       </Link>
     );
@@ -229,7 +373,7 @@ export function Front({ filters, onAdd }: { filters: MediaFilters; onAdd: () => 
           </Link>
         ))}
       </nav>
-      {!filters.query && (
+      {!isNarrowed(filters) && (
         <>
           {continuing.length > 0 && (
             <Section title="Continue">

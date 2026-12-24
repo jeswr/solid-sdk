@@ -22,13 +22,33 @@ import {
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { type ReactNode, type Ref, useId, useRef, useState } from "react";
+import { useBackLayer } from "@/shell/lib/back-layer";
 import { itemHref } from "../lib/links";
-import { localMediaDate, progressUnitFor, shelfKind, statusLabel, statusPatch } from "../lib/view";
+import {
+  againEntry,
+  localMediaDate,
+  progressUnitFor,
+  shelfKind,
+  statusLabel,
+  statusPatch,
+} from "../lib/view";
 import { useMediaApp } from "../state/media-context";
-import { Choices, Field, formReader, KindChoices, saveError, WorkFields } from "./fields";
+import { BookLookup, useFoundCover } from "./book-lookup";
+import {
+  Choices,
+  Field,
+  fillField,
+  formReader,
+  KindChoices,
+  saveError,
+  WorkFields,
+} from "./fields";
 import { StarInput } from "./stars";
 
-/** The frame that Media's forms share: it stays open, with what was typed, until the save worked. */
+/**
+ * The frame that Media's forms share. It stays open, with what was typed, until the save worked, and
+ * asks before a tap outside, Escape or Back throws that away.
+ */
 function FormDialog({
   title,
   description,
@@ -36,6 +56,7 @@ function FormDialog({
   onClose,
   onSubmit,
   extra,
+  changed = false,
   formRef,
   children,
 }: {
@@ -45,14 +66,32 @@ function FormDialog({
   onClose: () => void;
   onSubmit: (form: HTMLFormElement, submitter: string) => Promise<void>;
   extra?: ReactNode;
+  /** Something was entered that is not a field of the form, such as a rating. */
+  changed?: boolean;
   formRef?: Ref<HTMLFormElement>;
   children: (saving: boolean) => ReactNode;
 }) {
   const { offline } = useMediaApp();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [typed, setTyped] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const leave = () => {
+    if (saving) return;
+    if (typed || changed) setAsking(true);
+    else onClose();
+  };
+  useBackLayer(true, leave);
+  useBackLayer(asking, () => setAsking(false));
   return (
-    <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (open) return;
+        if (asking) setAsking(false);
+        else leave();
+      }}
+    >
       <DialogContent
         className="media-dialog"
         {...(description ? {} : { "aria-describedby": undefined })}
@@ -64,6 +103,7 @@ function FormDialog({
         <form
           ref={formRef}
           className="media-form"
+          onInput={() => setTyped(true)}
           onSubmit={async (event) => {
             event.preventDefault();
             if (saving || offline) return;
@@ -72,6 +112,7 @@ function FormDialog({
             setSaving(true);
             try {
               await onSubmit(event.currentTarget, submitter?.getAttribute("value") ?? "");
+              setTyped(false);
             } catch (cause) {
               setError(saveError(cause));
             } finally {
@@ -86,9 +127,20 @@ function FormDialog({
             </p>
           )}
           {offline && <p role="status">You're offline. Reconnect to save this.</p>}
-          <div className="media-dialog-actions">
+          {asking && (
+            <div role="alert" className="media-dialog-actions media-dialog-ask">
+              <p>Discard what you entered?</p>
+              <Button variant="destructive" onClick={onClose}>
+                Discard
+              </Button>
+              <Button variant="outline" autoFocus onClick={() => setAsking(false)}>
+                Keep editing
+              </Button>
+            </div>
+          )}
+          <div className="media-dialog-actions" hidden={asking}>
             {/* First in the document so that Enter in any field uses it. */}
-            <Button type="submit" value="save" disabled={offline || saving}>
+            <Button type="submit" value="save" disabled={offline || saving || asking}>
               {saving ? "Saving…" : save}
             </Button>
             {extra}
@@ -143,8 +195,14 @@ export function AddDialog({
   const [status, setStatus] = useState<MediaStatus>("want");
   const [rating, setRating] = useState<number>();
   const [added, setAdded] = useState("");
+  const [more, setMore] = useState(false);
+  /** The page of the book that was looked up. */
+  const [origin, setOrigin] = useState<string>();
+  const cover = useFoundCover();
   const attempt = useRef({});
+  const formElement = useRef<HTMLFormElement>(null);
   const titleField = useRef<HTMLInputElement>(null);
+  const [round, setRound] = useState(0);
   const already = title.trim()
     ? records.find(
         ({ data }) =>
@@ -156,6 +214,8 @@ export function AddDialog({
     <FormDialog
       title="Add to your shelf"
       save="Add"
+      changed={rating !== undefined || (!!title.trim() && title !== initialTitle)}
+      formRef={formElement}
       onClose={onClose}
       extra={
         <Button type="submit" variant="outline" value="another">
@@ -180,15 +240,20 @@ export function AddDialog({
             review: text("review"),
             progress: number("progress"),
             progressUnit: number("progress") === undefined ? undefined : progressUnitFor(kind),
+            cover: kind === "book" ? await cover.keep(title.trim()) : undefined,
+            origin: kind === "book" ? origin : undefined,
             source: "Manual",
           }),
           attempt.current,
         );
+        cover.done();
         attempt.current = {};
         if (submitter !== "another") return onClose();
         setAdded(title.trim());
         setTitle("");
         setRating(undefined);
+        setOrigin(undefined);
+        setRound((value) => value + 1);
         form.reset();
         titleField.current?.focus();
       }}
@@ -224,6 +289,25 @@ export function AddDialog({
             )
           )}
           <KindChoices value={kind} disabled={saving} onChange={setKind} />
+          {kind === "book" && (
+            <BookLookup
+              key={round}
+              cover={cover}
+              disabled={saving}
+              words={() => ({
+                title,
+                author:
+                  (formElement.current && formReader(formElement.current).text("creator")) ?? "",
+              })}
+              onChoose={(book) => {
+                setTitle(book.title);
+                setOrigin(book.address);
+                setMore(true);
+                fillField(formElement.current, "creator", book.creator ?? "");
+                fillField(formElement.current, "year", book.year ?? "");
+              }}
+            />
+          )}
           <Choices
             legend="Where are you with it?"
             value={status}
@@ -257,7 +341,11 @@ export function AddDialog({
               min={0}
             />
           )}
-          <details className="media-more-fields">
+          <details
+            className="media-more-fields"
+            open={more}
+            onToggle={(event) => setMore(event.currentTarget.open)}
+          >
             <summary>More details</summary>
             <div className="media-form">
               <WorkFields kind={kind} />
@@ -273,23 +361,40 @@ export function AddDialog({
   );
 }
 
-/** Finishing something: today, unless told otherwise, and how it was. */
-export function FinishDialog({ record, onClose }: { record: MediaRecord; onClose: () => void }) {
+/**
+ * Finishing something: today, unless told otherwise, and how it was. With `onAgain`, it is another
+ * time through something that was finished before, which gets an entry of its own.
+ */
+export function FinishDialog({
+  record,
+  onClose,
+  onAgain,
+}: {
+  record: MediaRecord;
+  onClose: () => void;
+  onAgain?: ((entry: MediaEntry, attempt: object) => Promise<void>) | undefined;
+}) {
   const { change } = useMediaApp();
-  const { data } = record;
+  const data = onAgain ? againEntry(record) : record.data;
+  const attempt = useRef({});
   const [rating, setRating] = useState(data.rating);
   const today = localMediaDate();
   const patch = statusPatch(data, "finished", today);
   return (
     <FormDialog
-      title={`Finished ${data.title}`}
+      title={onAgain ? `Watched ${data.title} again` : `Finished ${data.title}`}
+      {...(onAgain
+        ? { description: "This adds another time. What you wrote before stays as it is." }
+        : {})}
       save="Save"
+      changed={rating !== data.rating}
       onClose={onClose}
       onSubmit={async (form) => {
         const { text } = formReader(form);
         const next = { ...patch, finished: text("finished"), rating, review: text("review") };
-        validateEntry({ ...data, ...next });
-        await change(record, next);
+        const entry = validateEntry({ ...data, ...next });
+        if (onAgain) await onAgain(entry, attempt.current);
+        else await change(record, next);
         onClose();
       }}
     >
@@ -322,9 +427,14 @@ export function DetailsDialog({ record, onClose }: { record: MediaRecord; onClos
   const { change } = useMediaApp();
   const { data } = record;
   const [kind, setKind] = useState(data.kind);
+  const [origin, setOrigin] = useState<string>();
+  const cover = useFoundCover();
+  const formElement = useRef<HTMLFormElement>(null);
   return (
     <FormDialog
       title="Edit details"
+      formRef={formElement}
+      changed={origin !== undefined}
       {...(record.url
         ? {}
         : {
@@ -347,7 +457,14 @@ export function DetailsDialog({ record, onClose }: { record: MediaRecord; onClos
             : { progress: undefined, progressUnit: undefined }),
         };
         validateEntry({ ...data, ...next });
+        if (kind === "book" && !data.cover) {
+          const found = await cover.keep(next.title ?? "");
+          if (found) next.cover = found;
+        }
+        // Where it was imported from stays; a book typed in here gets the page it was found on.
+        if (kind === "book" && origin && record.url && !data.origin) next.origin = origin;
         await change(record, next);
+        cover.done();
         onClose();
       }}
     >
@@ -362,6 +479,22 @@ export function DetailsDialog({ record, onClose }: { record: MediaRecord; onClos
             readOnly={saving}
           />
           <KindChoices value={kind} disabled={saving} onChange={setKind} />
+          {kind === "book" && (
+            <BookLookup
+              cover={data.cover ? undefined : cover}
+              disabled={saving}
+              words={() => {
+                const text = formElement.current && formReader(formElement.current).text;
+                return { title: text?.("title") ?? "", author: text?.("creator") ?? "" };
+              }}
+              onChoose={(book) => {
+                setOrigin(book.address);
+                fillField(formElement.current, "title", book.title);
+                if (book.creator) fillField(formElement.current, "creator", book.creator);
+                if (book.year) fillField(formElement.current, "year", book.year);
+              }}
+            />
+          )}
           <WorkFields kind={kind} data={data} />
           <Field
             label="Times finished before"

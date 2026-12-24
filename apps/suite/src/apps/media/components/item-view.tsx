@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { type MediaEntry, type MediaRecord, STATUSES, validateEntry } from "@jeswr/solid-media-log";
+import { type MediaRecord, STATUSES, validateEntry } from "@jeswr/solid-media-log";
 import { Button, IconButton, Label, Textarea } from "@jeswr/suite-ui";
 import {
   ChevronLeft,
@@ -26,6 +26,7 @@ import {
   localMediaDate,
   progressStep,
   progressUnitFor,
+  shelfHref,
   sourceName,
   statusLabel,
   statusPatch,
@@ -240,7 +241,7 @@ export function ItemView({
   record: MediaRecord;
   onEdit: () => void;
   onCover: () => void;
-  onAgain: (entry: MediaEntry) => void;
+  onAgain: () => void;
   onRemove: () => void;
 }) {
   const { records, update, offline, storageUrl, allowed, allowCover, shelfAddress } = useMediaApp();
@@ -274,7 +275,13 @@ export function ItemView({
           {[KIND_LABELS[data.kind], data.year].filter(Boolean).join(" · ")}
         </p>
         <AppHeading>{data.title}</AppHeading>
-        {data.creator && <p className="media-item-creator">{data.creator}</p>}
+        {data.creator && (
+          <p className="media-item-creator">
+            <Link href={shelfHref({ query: data.creator })} title={`Everything by ${data.creator}`}>
+              {data.creator}
+            </Link>
+          </p>
+        )}
       </header>
       <div className="media-item-body">
         <Status record={record} />
@@ -349,25 +356,7 @@ export function ItemView({
             Edit details
           </Button>
           {data.status === "finished" && (
-            <Button
-              variant="outline"
-              disabled={offline}
-              onClick={() =>
-                onAgain({
-                  title: data.title,
-                  kind: data.kind,
-                  creator: data.creator,
-                  year: data.year,
-                  cover: data.cover,
-                  source: "Manual",
-                  ...statusPatch(
-                    { title: data.title, kind: data.kind, status: "want" },
-                    "in-progress",
-                  ),
-                  status: "in-progress",
-                })
-              }
-            >
+            <Button variant="outline" disabled={offline} onClick={onAgain}>
               <RotateCcw size={16} aria-hidden="true" />
               {againLabel(data.kind)}
             </Button>

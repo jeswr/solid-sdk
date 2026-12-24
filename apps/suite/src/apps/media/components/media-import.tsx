@@ -11,6 +11,7 @@ import {
   type MediaRecord,
   mediaImportIndex,
   mediaImportKey,
+  mediaImportRevisions,
   parseMediaCsv,
   serializeMediaCsv,
   UnknownMediaExportError,
@@ -101,9 +102,23 @@ export function MediaImportDialog({
   const [reading, setReading] = useState(false);
   const sequence = useRef(0);
   const known = useMemo(() => mediaImportIndex(records.map((record) => record.data)), [records]);
-  const entries =
-    result?.entries.filter((entry) => !known.has(entry, result.own?.has(entry))) ?? [];
+  const [skipping, setSkipping] = useState(true);
+  const fresh = useMemo(
+    () => result?.entries.filter((entry) => !known.has(entry, result.own?.has(entry))) ?? [],
+    [result, known],
+  );
+  /** Rows of Media's own file whose item was changed here since. */
+  const earlier = useMemo(
+    () =>
+      mediaImportRevisions(
+        result?.own ?? [],
+        records.map((record) => record.data),
+      ),
+    [result, records],
+  );
+  const entries = skipping ? fresh.filter((entry) => !earlier.has(entry)) : fresh;
   const already = (result?.entries.length ?? 0) - entries.length;
+  const equal = (result?.entries.length ?? 0) - fresh.length;
   return (
     <Dialog
       open
@@ -113,7 +128,7 @@ export function MediaImportDialog({
         onClose();
       }}
     >
-      <DialogContent className="media-dialog">
+      <DialogContent className="media-dialog media-import-dialog">
         <DialogHeader>
           <DialogTitle>Import and export</DialogTitle>
           <DialogDescription>
@@ -132,6 +147,7 @@ export function MediaImportDialog({
               const files = [...(event.target.files ?? [])];
               const token = ++sequence.current;
               setResult(null);
+              setSkipping(true);
               setError("");
               setReading(files.length > 0);
               if (!files.length) return;
@@ -166,9 +182,31 @@ export function MediaImportDialog({
                 {entries.length} to add from{" "}
                 {result.formats.map((format) => FORMATS[format]).join(" and ")}
               </strong>
-              {already > 0 && ` · ${already} already on your shelf`}
+              {equal > 0 && ` · ${equal} already on your shelf`}
               {result.issues.length > 0 && ` · ${result.issues.length} skipped`}
             </p>
+            {earlier.size > 0 && (
+              <div className="media-import-earlier">
+                <p>
+                  {earlier.size === 1
+                    ? "1 row matches an item on your shelf by title and date, but its other details differ, such as a rating you changed since."
+                    : `${earlier.size} rows match items on your shelf by title and date, but their other details differ, such as a rating you changed since.`}
+                </p>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={skipping}
+                    onChange={(event) => setSkipping(event.target.checked)}
+                  />
+                  {earlier.size === 1 ? "Skip it" : `Skip these ${earlier.size}`}
+                </label>
+                <p className="media-small">
+                  {skipping
+                    ? "What is on your shelf stays as it is."
+                    : "They will be added beside what is on your shelf."}
+                </p>
+              </div>
+            )}
             {result.leftOut.length > 0 && (
               <p>
                 Left out, because they hold no list to import:{" "}
@@ -180,7 +218,7 @@ export function MediaImportDialog({
             {result.legacyEncoding && (
               <p>This file uses an older text encoding. Check that accented letters look right.</p>
             )}
-            <ul>
+            <ul hidden={!entries.length}>
               {entries.slice(0, SHOWN).map((entry, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: the same work can be listed twice
                 <li key={`${mediaImportKey(entry)}:${index}`}>

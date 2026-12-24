@@ -7,6 +7,7 @@ import type { ReviewDrafts } from "./review-drafts";
 
 export interface MediaContextValue {
   records: MediaRecord[];
+  webId: string;
   offline: boolean;
   /** This pod's own files; absent until the pod's storage has been opened. */
   files: () => Promise<MediaFiles>;

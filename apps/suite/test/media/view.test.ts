@@ -58,7 +58,7 @@ const records: MediaRecord[] = [
     year: 1999,
   }),
 ];
-const all: MediaFilters = { kind: "all", status: "all", query: "", sort: "title", list: false };
+const all: MediaFilters = { kind: "all", status: "all", query: "", rating: "any", sort: "title", list: false };
 const ids = (found: MediaRecord[]) => found.map(({ id }) => id).join("");
 
 describe("the shelf", () => {
@@ -107,6 +107,9 @@ describe("the shelf", () => {
       kind: "book",
       status: "finished",
       query: "moon light",
+      rating: "4",
+      decade: 1990,
+      finishedIn: 2024,
       sort: "rating",
       list: true,
     };

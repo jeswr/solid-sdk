@@ -37,7 +37,16 @@ import { useOptionalUndo } from "@/shell/undo/provider";
 import { ensureMediaSample } from "../demo/sample";
 import { itemFor, itemHref } from "../lib/links";
 import { type MediaFiles, mediaFiles } from "../lib/pod-files";
-import { readFilters, SHELF_KINDS, SHELF_LABELS, shelfHref, shelfKind } from "../lib/view";
+import {
+  againEntry,
+  onePerWork,
+  oneSitting,
+  readFilters,
+  SHELF_KINDS,
+  SHELF_LABELS,
+  shelfHref,
+  shelfKind,
+} from "../lib/view";
 import { MediaContext, type MediaContextValue } from "../state/media-context";
 import { MediaStore } from "../state/media-store";
 import { reviewDraftsFor } from "../state/review-drafts";
@@ -46,6 +55,7 @@ import { KIND_ICONS } from "./fields";
 import { Front } from "./front";
 import { ItemView } from "./item-view";
 import { MediaImportDialog } from "./media-import";
+import { usePagePosition } from "./page-position";
 import { UnsavedReviews } from "./unsaved-reviews";
 import { YearView } from "./year-view";
 
@@ -106,6 +116,7 @@ function Sidebar({
   const pathname = usePathname();
   const params = useSearchParams();
   const importing = params.get("do") === "import";
+  const works = useMemo(() => onePerWork(records), [records]);
   const kinds = [
     { kind: "all" as const, label: "All", Icon: Library },
     ...SHELF_KINDS.map((kind) => ({ kind, label: SHELF_LABELS[kind], Icon: KIND_ICONS[kind] })),
@@ -122,7 +133,7 @@ function Sidebar({
                 {label}
                 <span className="media-count">
                   {
-                    records.filter(({ data }) => kind === "all" || shelfKind(data.kind) === kind)
+                    works.filter(({ data }) => kind === "all" || shelfKind(data.kind) === kind)
                       .length
                   }
                 </span>
@@ -155,7 +166,7 @@ function plainError(error: unknown, fallback: string): string {
 }
 type OpenDialog =
   | { name: "add"; title?: string }
-  | { name: "finish" | "details" | "cover"; id: string }
+  | { name: "finish" | "again" | "details" | "cover"; id: string }
   | null;
 
 function Tracker({ session }: { session: PodSession }) {
@@ -176,10 +187,20 @@ function Tracker({ session }: { session: PodSession }) {
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [allowed, setAllowed] = useState<ReadonlySet<string>>(new Set());
   const page = pathname.endsWith("/item") ? "item" : pathname.endsWith("/year") ? "year" : "shelf";
-  const filters = readFilters(params);
+  const filters = useMemo(() => readFilters(params), [params]);
   const importing = page === "shelf" && params.get("do") === "import";
   const shelfAddress = useRef("/media");
   if (page === "shelf" && !importing) shelfAddress.current = shelfHref(filters);
+  const ref = params.get("ref");
+  usePagePosition(
+    page === "item"
+      ? itemHref({ id: ref ?? "", url: null })
+      : page === "year"
+        ? "/media/year"
+        : shelfAddress.current,
+    page,
+    !state.loading,
+  );
 
   useEffect(() => {
     const reloads = groupReloads(() => store.load());
@@ -283,7 +304,7 @@ function Tracker({ session }: { session: PodSession }) {
         toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`)),
     );
   };
-  const shown = page === "item" ? itemFor(state.records, params.get("ref")) : undefined;
+  const shown = page === "item" ? itemFor(state.records, ref) : undefined;
   const chosen =
     dialog && "id" in dialog ? state.records.find(({ id }) => id === dialog.id) : undefined;
   const remove = async (record: MediaRecord) => {
@@ -335,6 +356,7 @@ function Tracker({ session }: { session: PodSession }) {
   const canAdd = !state.loading && !offline;
   const context: MediaContextValue = {
     records: state.records,
+    webId: session.webId,
     offline,
     files,
     storageUrl: session.storageUrl,
@@ -436,7 +458,11 @@ function Tracker({ session }: { session: PodSession }) {
                     onEdit={() => setDialog({ name: "details", id: shown.id })}
                     onCover={() => setDialog({ name: "cover", id: shown.id })}
                     onRemove={() => void remove(shown)}
-                    onAgain={(entry) => {
+                    onAgain={() => {
+                      // Seen in one sitting: ask when and how it was, and log that.
+                      if (oneSitting(shown.data.kind))
+                        return setDialog({ name: "again", id: shown.id });
+                      const entry = againEntry(shown);
                       void store
                         .save(entry)
                         .then(() => toast.success(`${entry.title} is in progress again`))
@@ -528,6 +554,16 @@ function Tracker({ session }: { session: PodSession }) {
       )}
       {dialog?.name === "finish" && chosen && (
         <FinishDialog record={chosen} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.name === "again" && chosen && (
+        <FinishDialog
+          record={chosen}
+          onClose={() => setDialog(null)}
+          onAgain={async (entry, token) => {
+            await store.save(entry, undefined, token);
+            toast.success(`${entry.title} logged again`);
+          }}
+        />
       )}
       {dialog?.name === "details" && chosen && (
         <DetailsDialog record={chosen} onClose={() => setDialog(null)} />

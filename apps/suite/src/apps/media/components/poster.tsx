@@ -5,7 +5,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { formatDay } from "@/lib/dates";
 import { itemHref } from "../lib/links";
-import { KIND_LABELS, progressLabel, statusLabel } from "../lib/view";
+import { KIND_LABELS, progressLabel, statusLabel, timesLabel } from "../lib/view";
 import { MediaCover } from "./cover";
 import { Stars } from "./stars";
 
@@ -23,17 +23,30 @@ export function Poster({ record, children }: { record: MediaRecord; children?: R
   );
 }
 /** What a poster says beneath its name. */
-export function PosterFact({ record }: { record: MediaRecord }) {
+export function PosterFact({ record, times }: { record: MediaRecord; times: number }) {
   const { data } = record;
-  if (data.rating !== undefined) return <Stars rating={data.rating} />;
+  const often = times > 1 && (
+    <span className="media-small">
+      <span aria-hidden="true">×{times}</span>
+      <span className="sr-only">{timesLabel(data.kind, times)}</span>
+    </span>
+  );
+  if (data.rating !== undefined)
+    return (
+      <span className="media-poster-fact">
+        <Stars rating={data.rating} />
+        {often}
+      </span>
+    );
   return (
     <span className="media-small">
       {(data.status === "in-progress" && progressLabel(data)) ||
-        statusLabel(data.status, data.kind)}
+        statusLabel(data.status, data.kind)}{" "}
+      {often}
     </span>
   );
 }
-export function MediaRow({ record }: { record: MediaRecord }) {
+export function MediaRow({ record, times }: { record: MediaRecord; times: number }) {
   const { data } = record;
   return (
     <article className="media-row">
@@ -42,7 +55,14 @@ export function MediaRow({ record }: { record: MediaRecord }) {
         <span className="media-row-main">
           <span className="media-row-title">{data.title}</span>
           <span className="media-small">
-            {[KIND_LABELS[data.kind], data.creator, data.year].filter(Boolean).join(" · ")}
+            {[
+              KIND_LABELS[data.kind],
+              data.creator,
+              data.year,
+              times > 1 && timesLabel(data.kind, times),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </span>
         </span>
         <span className="media-row-facts">
