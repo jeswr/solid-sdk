@@ -70,6 +70,10 @@ constraints; everything else is prohibited or carries a duty of owner-confirmati
   rejects, §3.1).
 - Every autonomous action's PROV receipt references the mandate + the specific permit that authorized
   it; a confirmed action records the owner's confirmation as the authorizing basis.
+- **A confirmation counts only while nobody but the owner can write its container.** If someone else
+  can, `writeConfirmation` refuses and changes nothing. `resetConfirmations` deletes every record and
+  closes the container; the owner then confirms again. Do not repair the container's access control
+  by hand without emptying it: records left in it would then read as the owner's.
 
 ### The default mandate, and loosening it
 

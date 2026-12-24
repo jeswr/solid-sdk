@@ -1,15 +1,19 @@
 // AUTHORED-BY Claude Opus 5.6
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { outlineOf, type TraceEvent, type TraceEventInput } from "../src/trace/types.js";
 import { controlsFixture } from "./helpers/runtime-controls.js";
 
 type Part = "inbound-gate" | "outbound-gate";
-const verdict = (part: Part, given: string): TraceEventInput =>
+const verdict = (
+  part: Part,
+  given: string,
+  check = part === "inbound-gate" ? "source" : "mandate",
+): TraceEventInput =>
   ({
     part,
     kind: "check",
-    check: part === "inbound-gate" ? "source" : "mandate",
+    check,
     verdict: given,
     reason: "approval-required",
     actionDigest: "sha-256:action",
@@ -23,6 +27,11 @@ const decision = (part: Part, outcome: string): TraceEventInput =>
     actionDigest: "sha-256:action",
     caption: "A decision.",
   }) as TraceEventInput;
+const admitted = {
+  ...decision("inbound-gate", "admit"),
+  agent: "receiver",
+  gateRun: 1,
+} as Parameters<typeof gateRunProblems>[0][number];
 
 async function sinkFixture() {
   const f = await controlsFixture();
@@ -52,6 +61,40 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     // Nothing says it went ahead, in the record or in the trace.
     expect(ledger.entries()).toHaveLength(recorded);
     expect(trace.events().some((e) => e.kind === "decision")).toBe(false);
+  });
+  // Admit used to be refused over ask-principal only (R2).
+  it.each([
+    ["integrity", "fail"],
+    ["integrity", "indeterminate"],
+    ["authority", "fail"],
+    ["authority", "indeterminate"],
+    ["authority", "ask-more"],
+    ["P1", "fail"],
+    ["source", "ask-more"],
+    ["terms", "ask-more"],
+    ["fitness", "ask-more"],
+    ["fitness", "ask-principal"],
+  ])("a message cannot be admitted when %s gave %s", async (check, given) => {
+    const { sink, trace, ledger } = await sinkFixture();
+    sink.emit(verdict("inbound-gate", given, check));
+    const recorded = ledger.entries().length;
+    expect(() => sink.emit(decision("inbound-gate", "admit"))).toThrow(
+      "A gate run cannot end in admit over a blocking verdict",
+    );
+    expect(ledger.entries()).toHaveLength(recorded);
+    expect(gateRunProblems([...trace.events(), admitted])).toHaveLength(1);
+  });
+  // Section 5.2: one item can fail while the message that carried it is admitted.
+  it.each([
+    ["source", "fail"],
+    ["terms", "indeterminate"],
+    ["fitness", "fail"],
+    ["authority", "not-applicable"],
+  ])("a message can be admitted when %s gave %s", async (check, given) => {
+    const { sink, trace } = await sinkFixture();
+    sink.emit(verdict("inbound-gate", given, check));
+    sink.emit(decision("inbound-gate", "admit"));
+    expect(gateRunProblems(trace.events())).toEqual([]);
   });
   it("lets a new run go after the run that asked has ended", async () => {
     const { sink, trace } = await sinkFixture();
@@ -131,4 +174,64 @@ it("works out the context's reason from the event's own reason, not from a store
   // An edited or stale field cannot make a trace match an outline it does not support.
   expect(reasons(event("not-authorised", "no-agreement"))).toEqual(["not-authorised"]);
   expect(reasons(event("amount-differs", "evidence-invalid"))).toEqual(["no-agreement"]);
+});
+
+/** Settles once everything that is already able to run has run. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+// Both checks hold back the gate's events while signatures are checked. They used to run beside
+// a message that was being received, and took that message's verdicts into their own run (R4).
+it.each([
+  "acceptJointSession",
+  "verifyInputAttestations",
+] as const)("%s waits for the message that is being received, and holds back the next", async (method) => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const inbound = runtime["inbound"];
+  const order: string[] = [];
+  let finish = () => {};
+  const checking = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const check = async () => {
+    order.push("statements start");
+    await checking;
+    order.push("statements end");
+    return false;
+  };
+  vi.spyOn(inbound, "checkJointBindings").mockImplementation(check);
+  vi.spyOn(inbound, "checkInputAttestations").mockImplementation(async () => ({
+    ok: (await check()) as false,
+    detail: "refused",
+  }));
+  let finishMessage = () => {};
+  const receiving = new Promise<void>((resolve) => {
+    finishMessage = resolve;
+  });
+  const message = runtime["exclusive"](async () => {
+    order.push("message start");
+    await receiving;
+    order.push("message end");
+  });
+  const called =
+    method === "acceptJointSession"
+      ? runtime.acceptJointSession({ session: { sessionId: "s" } } as never)
+      : runtime.verifyInputAttestations({} as never, [], undefined);
+  const next = runtime["exclusive"](async () => {
+    order.push("next message");
+  });
+  await settle();
+  expect(order).toEqual(["message start"]);
+  finishMessage();
+  await message;
+  await settle();
+  expect(order).toEqual(["message start", "message end", "statements start"]);
+  finish();
+  await Promise.all([called, next]);
+  expect(order.slice(3)).toEqual(["statements end", "next message"]);
+  // A handler that is evaluating a message checks its attestations in that message's turn.
+  const inside = () =>
+    runtime["exclusive"](async () => runtime[method]({ session: {} } as never, [], undefined));
+  if (method === "verifyInputAttestations") expect(await inside()).toMatchObject({ ok: false });
+  else await expect(inside()).rejects.toThrow(/re-entrant/);
 });

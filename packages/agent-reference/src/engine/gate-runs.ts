@@ -5,6 +5,7 @@
  * (CORE-C-1d), and it never goes ahead over a verdict that should have stopped it or asked
  * (CORE-C-2, CORE-C-3a). The scenario runner applies this before it writes a trace.
  */
+import { rulesOut } from "../gates/ruled-out.js";
 import type { TraceEvent } from "../trace/types.js";
 
 type GateEvent = Pick<
@@ -30,15 +31,6 @@ const OUTBOUND: Readonly<Record<string, number>> = {
   evidence: 6,
 };
 
-/** The verdicts that rule out each outcome. An item can fail inside an admitted message. */
-const RULED_OUT: Readonly<Record<string, readonly string[]>> = {
-  "outbound-gate go": ["fail", "indeterminate", "ask-more", "ask-principal"],
-  "outbound-gate ask-principal": ["fail", "ask-more"],
-  "outbound-gate ask-more": ["fail"],
-  "inbound-gate admit": ["ask-principal"],
-  "inbound-gate ask-principal": ["fail", "ask-more"],
-};
-
 /**
  * The only decisions a trace may show without a verdict: the end of a hold after a no
  * (CORE-C-7), and a holder's refusal of a query, which must not show the checks behind it
@@ -52,7 +44,7 @@ const DECIDES_ALONE: ReadonlySet<string> = new Set([
 
 interface Run {
   readonly name: string;
-  readonly verdicts: Set<string>;
+  readonly verdicts: { readonly check: string; readonly verdict: string }[];
   phase: number;
   limits: boolean;
   refused: boolean;
@@ -77,7 +69,7 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
     if (!run) {
       run = {
         name,
-        verdicts: new Set(),
+        verdicts: [],
         phase: 0,
         limits: false,
         refused: false,
@@ -88,18 +80,20 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
     if (run.decided) problems.push(`${at}: ${name} has a ${kind} after its decision`);
     if (kind === "decision") {
       run.decided = true;
-      const over = (RULED_OUT[`${part} ${event.outcome}`] ?? []).filter((verdict) =>
-        run.verdicts.has(verdict),
+      const over = new Set(
+        run.verdicts
+          .filter(({ check, verdict }) => rulesOut(part, event.outcome, check, verdict))
+          .map(({ verdict }) => verdict),
       );
-      if (over.length)
-        problems.push(`${at}: ${name} ends in ${event.outcome} over ${over.join(", ")}`);
-      if (run.verdicts.size === 0 && !DECIDES_ALONE.has(`${event.outcome} ${event.reason}`))
+      if (over.size)
+        problems.push(`${at}: ${name} ends in ${event.outcome} over ${[...over].join(", ")}`);
+      if (run.verdicts.length === 0 && !DECIDES_ALONE.has(`${event.outcome} ${event.reason}`))
         problems.push(`${at}: ${name} decides without a verdict`);
       return;
     }
     const check = event.check ?? "";
     if (run.refused) problems.push(`${at}: ${name} checks ${check} after integrity failed`);
-    run.verdicts.add(event.verdict ?? "");
+    run.verdicts.push({ check, verdict: event.verdict ?? "" });
     if (part === "inbound-gate" && check === "integrity" && event.verdict !== "pass")
       run.refused = true;
     let phase = (part === "inbound-gate" ? INBOUND : OUTBOUND)[check];
