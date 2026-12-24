@@ -38,6 +38,7 @@ import { dateLocale, formatDay } from "@/lib/dates";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { ChecklistTools, NotesTaskItem, showCaret } from "../editor/checklist";
 import { notesExtensions } from "../editor/extensions";
+import { syncBody } from "../editor/sync-body";
 import { notesMediaContainer } from "../lib/images";
 import { NoteMoveBlockedError } from "../lib/model/errors";
 import type { NoteRevision } from "../lib/model/note";
@@ -92,6 +93,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreButton = useRef<HTMLButtonElement>(null);
+  const reviewChoice = useRef<HTMLButtonElement>(null);
   const actionPending = useRef(false);
   const [sharing, setSharing] = useState<StoredNote>();
   const [deleting, setDeleting] = useState(false);
@@ -113,6 +115,8 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   canRestore.current = !trashed && !viewOnly;
   const handler = useRef(change);
   handler.current = change;
+  /** The body this editor last reported, which is what it shows. */
+  const typed = useRef<string>(undefined);
   const ticked = useRef({ shown: !!prefs.showTicked, show: (_shown: boolean) => {} });
   ticked.current = {
     shown: !!prefs.showTicked,
@@ -152,7 +156,9 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         },
       },
       onUpdate: ({ editor }) => {
-        if (!actionPending.current && !readOnly) handler.current({ body: editor.getHTML() });
+        if (actionPending.current || readOnly) return;
+        typed.current = editor.getHTML();
+        handler.current({ body: typed.current });
       },
     },
     [note.url],
@@ -187,13 +193,10 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     editor?.setEditable(!readOnly, false);
   }, [editor, readOnly]);
   useEffect(() => {
-    if (editor && draft.body !== editor.getHTML())
-      // Someone else's text, or a restored version, is not this person's step to undo.
-      editor
-        .chain()
-        .setMeta("addToHistory", false)
-        .setContent(draft.body, { emitUpdate: false })
-        .run();
+    // What was typed here is already in the editor; writing out a long note to see that is dear.
+    if (!editor || draft.body === typed.current) return;
+    typed.current = draft.body;
+    if (draft.body !== editor.getHTML()) syncBody(editor, draft.body);
   }, [draft.body, editor]);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
@@ -227,14 +230,19 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     editor?.setEditable(!locked, false);
     setBusy(false);
   };
-  const close = async () => {
-    if (!lock()) return;
-    try {
-      if (!viewOnly) await flush();
-      closeNote();
-    } catch {
-      unlock();
+  /**
+   * What was typed is already kept on this device, and its writer outlives this dialog: closing
+   * waits for no answer, so a slow or lost connection can't hold a person in the note. The card
+   * says when a change is still not saved. Changes that need a review keep the note open.
+   */
+  const close = () => {
+    if (status === "conflict" && !viewOnly) {
+      reviewChoice.current?.focus();
+      return;
     }
+    if (!lock()) return;
+    if (!viewOnly) void flush().catch(() => {});
+    closeNote();
   };
   const act = (work: (saved: StoredNote) => Promise<unknown>) => {
     if (!lock()) return Promise.resolve();
@@ -350,7 +358,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) void close();
+        if (!open) close();
       }}
     >
       <DialogContent
@@ -409,7 +417,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
               )}
             </IconButton>
           )}
-          <IconButton label="Close" variant="ghost" disabled={busy} onClick={() => void close()}>
+          <IconButton label="Close" variant="ghost" disabled={busy} onClick={() => close()}>
             <X size={20} aria-hidden="true" />
           </IconButton>
         </div>
@@ -532,7 +540,12 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         {status === "conflict" && !viewOnly && (
           <div role="alert" className="notes-conflict">
             <p>This note changed somewhere else</p>
-            <Button variant="outline" disabled={busy} onClick={() => void review(false)}>
+            <Button
+              ref={reviewChoice}
+              variant="outline"
+              disabled={busy}
+              onClick={() => void review(false)}
+            >
               Load latest
             </Button>
             <Button disabled={busy} onClick={() => void review(true)}>
@@ -747,7 +760,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           session={session}
           onClose={() => {
             setSharing(undefined);
-            refreshSharing?.();
+            refreshSharing?.(sharing.url);
           }}
         />
       )}

@@ -13,12 +13,7 @@ import type { StoredNote } from "../lib/model/store";
 import { noteText } from "../lib/model/text";
 import { isQueuedNote } from "../lib/offline/capture-queue";
 import { hasQueuedChange, type NoteChange } from "../lib/offline/change-queue";
-import {
-  cardChecklist,
-  checklistItems,
-  textBesideChecklist,
-  toggleChecklistItem,
-} from "../lib/ui/checklist";
+import { cardChecklist, checklistItems, textBesideChecklist } from "../lib/ui/checklist";
 import { getPendingDrafts } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
 import { offerReminderPermission } from "../state/reminders";
@@ -58,6 +53,7 @@ interface CardTextProps {
   shared: boolean;
   queued: boolean;
   changing: boolean;
+  unsaved: "failed" | "conflict" | undefined;
   disabled: boolean;
   itemsDisabled: boolean;
   podRoot: string;
@@ -132,6 +128,11 @@ const CardText = memo(
         <div className="notes-card-meta">
           {props.queued && <span className="notes-device-chip">Saved on this device</span>}
           {props.changing && <span className="notes-device-chip">Change waiting</span>}
+          {props.unsaved && (
+            <span className="notes-device-chip">
+              {props.unsaved === "failed" ? "Not saved to your pod yet" : "Open to review changes"}
+            </span>
+          )}
           <ReminderChip value={props.reminder} {...(props.now ? { now: props.now } : {})} />
           <LabelChips labels={props.labels} />
           {props.shared && (
@@ -181,6 +182,9 @@ export function NoteCard({
     session,
     sharedNotes,
     refreshSharing,
+    wantSharing,
+    toggleItem,
+    unsaved,
     store,
     offlineChanges,
   } = useNotesContext();
@@ -212,6 +216,10 @@ export function NoteCard({
     });
   const card = useRef<HTMLElement>(null);
   const near = useNearViewport(card, busy);
+  const asksSharing = near && note.etag !== null;
+  useEffect(() => {
+    if (asksSharing) wantSharing?.([note.url]);
+  }, [asksSharing, wantSharing, note.url]);
   const open = (event: React.MouseEvent, opener: HTMLElement) => {
     if (selection && (selection.active || event.shiftKey)) selection.toggle(event.shiftKey);
     else openNote(note, opener);
@@ -220,8 +228,7 @@ export function NoteCard({
   const latest = useRef({ open, toggle: (_index: number) => {} });
   latest.current = {
     open,
-    toggle: (index) =>
-      run(() => mutations.save(note, { body: toggleChecklistItem(note.body, index) })),
+    toggle: (index) => toggleItem(note, index),
   };
   const [handlers] = useState(() => ({
     onOpen: (event: React.MouseEvent<HTMLButtonElement>) =>
@@ -273,6 +280,7 @@ export function NoteCard({
         shared={sharedNotes?.[note.url] === true}
         queued={isQueuedNote(note)}
         changing={hasQueuedChange(note)}
+        unsaved={unsaved?.(note.url)}
         disabled={busy || pending}
         itemsDisabled={busy || pending || !!note.readOnly || note.location === "trashed"}
         podRoot={session.storageUrl}
@@ -432,7 +440,7 @@ export function NoteCard({
           session={session}
           onClose={() => {
             setSharing(undefined);
-            refreshSharing?.();
+            refreshSharing?.(sharing.url);
           }}
         />
       )}

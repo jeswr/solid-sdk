@@ -292,6 +292,8 @@ export function useNotesOffline(options: {
 
   return {
     lists: views,
+    writeCopy,
+    dropCopy,
     fromDevice,
     queued,
     sending,

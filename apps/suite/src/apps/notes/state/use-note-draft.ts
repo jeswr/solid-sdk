@@ -66,10 +66,15 @@ export function useNoteDraft(
       // never deliver mention notifications for them from this user's session. A mention typed
       // after the restore, in the same unsaved draft, is new and is still delivered; a restore
       // whose old mentions are not on record delivers nothing.
+      // What was sent, not what came back: the save may have taken in another person's mentions.
       if (!input.preserveCurrent)
-        void notifySavedHtml(session, saved.url, note.body, saved.body, saved.title).catch(
-          () => {},
-        );
+        void notifySavedHtml(
+          session,
+          saved.url,
+          note.body,
+          input.body ?? note.body,
+          saved.title,
+        ).catch(() => {});
       else if (restoredMentions)
         void notifySavedChips(
           session,

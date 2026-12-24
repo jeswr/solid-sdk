@@ -13,6 +13,8 @@ export interface NotesFilter {
   labels?: readonly string[] | undefined;
   labelMode?: LabelFilterMode | undefined;
   query?: string | undefined;
+  /** Find words one slip away from the query's, for a query that finds nothing. */
+  close?: boolean | undefined;
 }
 
 export function hasNoteReminder(note: Pick<Note, "reminder">): boolean {
@@ -63,7 +65,7 @@ export function selectNotes<T extends Note>(
   });
   const ordered = orderNotes(projected);
   const selected = filter.query?.trim()
-    ? rankNotes(ordered, filter.query).map((hit) => hit.note)
+    ? rankNotes(ordered, filter.query, filter.close).map((hit) => hit.note)
     : ordered;
   // The person's own order holds in the main list and its labels; search ranks by relevance.
   const arrange = (list: T[]) =>

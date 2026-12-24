@@ -7,6 +7,8 @@ import { privateAcl } from "../src/apps/drive/lib/client/access";
 import { NoteMoveBlockedError, NoteMoveCleanupError } from "../src/apps/notes/lib/model/errors";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
 import { NoteSharingAdapter } from "../src/apps/notes/lib/sharing";
+import { taskListHtml } from "../src/apps/notes/lib/ui/capture";
+import { checklistItems } from "../src/apps/notes/lib/ui/checklist";
 import { getPendingDrafts } from "../src/apps/notes/state/draft-registry";
 import { NotesProvider, useNotesContext } from "../src/apps/notes/state/notes-context";
 import { useNoteDraft } from "../src/apps/notes/state/use-note-draft";
@@ -112,21 +114,71 @@ it("exposes discovered collaborators for search and refreshes them after sharing
     adapter = new NoteSharingAdapter(note, s.value.session);
     await adapter.load(url, new AbortController().signal);
     await adapter.setPerson(url, bob, "viewer");
-    s.value.refreshSharing();
+    // Nothing asks about a note until its card is near the window or a filter needs them all.
+    expect(s.value.sharingPending).toBe(false);
+    s.value.wantAllSharing(true);
   });
   await vi.waitFor(() => {
+    expect(s.value.sharingPending).toBe(false);
     expect(s.value.sharedNotes[url]).toBe(true);
     expect(s.value.collaborators[url]).toEqual([bob]);
   });
   await act(async () => {
     await adapter.setPerson(url, bob, null);
-    s.value.refreshSharing();
+    s.value.refreshSharing(url);
   });
   await vi.waitFor(() => {
     expect(s.value.sharedNotes[url]).toBe(false);
     expect(s.value.collaborators[url]).toEqual([]);
   });
 });
+
+const shopping = [1, 2, 3].map((n) => ({ text: `Item ${n}`, checked: false }));
+
+it("saves quick ticks on a card together, each shown at once", async () => {
+  const s = await fixture();
+  let note!: StoredNote;
+  await act(async () => {
+    note = await s.value.create({ title: "Shop", body: taskListHtml(shopping) }, false, "default");
+  });
+  s.fetchImpl.mockClear();
+  await act(() => s.value.toggleItem(note, 0));
+  await act(() => s.value.toggleItem(note, 2));
+  const ticks = () => checklistItems(s.value.notes[0]?.body as string).map((item) => item.checked);
+  expect(ticks()).toEqual([true, false, true]);
+  expect(s.fetchImpl).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(getPendingDrafts(s.value.session.webId).all()).toEqual([]), 3000);
+  expect(s.fetchImpl.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1);
+  expect(ticks()).toEqual([true, false, true]);
+  const stored = await s.value.store.read(note.url);
+  expect(checklistItems(stored?.body as string).map((item) => item.checked)).toEqual([
+    true,
+    false,
+    true,
+  ]);
+});
+
+it("keeps ticks a poor connection refused, says so, and saves them again by itself", async () => {
+  const s = await fixture();
+  let note!: StoredNote;
+  await act(async () => {
+    note = await s.value.create({ title: "Shop", body: taskListHtml(shopping) }, false, "default");
+  });
+  const answer = s.fetchImpl.getMockImplementation() as typeof fetch;
+  s.fetchImpl.mockImplementation(async (input, init) => {
+    if (init?.method === "PUT") throw new TypeError("Failed to fetch");
+    return answer(input, init);
+  });
+  await act(() => s.value.toggleItem(note, 1));
+  expect(s.value.unsaved(note.url)).toBeUndefined();
+  await vi.waitFor(() => expect(s.value.unsaved(note.url)).toBe("failed"), 3000);
+  expect(checklistItems(s.value.notes[0]?.body as string)[1]?.checked).toBe(true);
+  s.fetchImpl.mockImplementation(answer);
+  await vi.waitFor(() => expect(s.value.unsaved(note.url)).toBeUndefined(), 6000);
+  await vi.waitFor(() => expect(getPendingDrafts(s.value.session.webId).all()).toEqual([]), 2000);
+  const stored = await s.value.store.read(note.url);
+  expect(checklistItems(stored?.body as string)[1]?.checked).toBe(true);
+}, 15_000);
 
 it("keeps acknowledged text and ETags while the provider's list refresh is deferred", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-11T12:00:00Z") });

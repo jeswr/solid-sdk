@@ -1384,3 +1384,8 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
     padding-block: 6px;
   }
 }
+
+/* Where the drawn cards end; coming near it draws more. */
+.notes-more {
+  height: 1px;
+}

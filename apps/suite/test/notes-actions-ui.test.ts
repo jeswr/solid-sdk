@@ -348,7 +348,6 @@ it("never duplicates a capture when navigation unmounts it during creation", asy
 it.each([
   "Archive note",
   "Delete",
-  "Close",
 ])("locks both editors before the initial %s flush and restores them on failure", async (action) => {
   const saving = deferred<StoredNote>();
   const store = mocks.context.store as { save: ReturnType<typeof vi.fn> };
@@ -368,6 +367,19 @@ it.each([
   );
   expect(mocks.editor?.isEditable).toBe(true);
   expect(mocks.context.move).not.toHaveBeenCalled();
+});
+
+it("closes without waiting for the save, and never holds a person in a note that can't be saved", async () => {
+  const saving = deferred<StoredNote>();
+  const store = mocks.context.store as { save: ReturnType<typeof vi.fn> };
+  store.save.mockImplementationOnce(() => saving.promise);
+  await mount(h(NoteDialog, { note: note() }));
+  await fill("Note title", "Written in a shop");
+  await click(button("Close"));
+  expect(mocks.context.closeNote).toHaveBeenCalledOnce();
+  await act(() => saving.reject(new Error("Offline")));
+  // What was typed stays on this device, where the card says so and it is tried again.
+  expect(Object.values({ ...localStorage }).join()).toContain("Written in a shop");
 });
 
 it("confirms Move to Docs, holds the snapshot read-only during conversion, then trashes and navigates without Undo", async () => {
