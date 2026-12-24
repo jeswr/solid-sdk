@@ -149,13 +149,18 @@ function Frame({
   const app = appRegistry
     .map((item) => ({ ...item, name: t(`apps.${item.slug}`) }))
     .find((item) => item.slug === slug);
+  const under = (path: string) => pathname === path || pathname.startsWith(`${path}/`);
   // The shell's own pages (Search, Notifications, Settings) show Home's frame but aren't Home.
   const area =
-    slug !== "home" || pathname === "/home" || pathname.startsWith("/home/")
+    slug !== "home" || under("/home")
       ? app?.name
-      : pathname === "/settings" || pathname.startsWith("/settings/")
+      : under("/settings")
         ? t("settings.title")
-        : undefined;
+        : under("/notifications")
+          ? t("notifications.title")
+          : under("/search")
+            ? t("search.label")
+            : undefined;
   const title = app
     ? [...new Set([pageTitle, ...(area ? [area] : []), "Solid Suite"])].join(" · ")
     : undefined;

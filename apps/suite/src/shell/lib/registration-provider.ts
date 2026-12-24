@@ -23,6 +23,8 @@ export type ProviderErrorCode =
   | "registration-closed"
   | "invalid-username"
   | "invalid-display-name"
+  | "invalid-email"
+  | "email-taken"
   | "unsafe-control"
   | "invalid-response"
   | "registration-failed"
@@ -116,6 +118,47 @@ export function handOffUrl(
   const url = entry?.signUpUrl;
   return url && registrationProviderUrl(url, { allowLoopbackHttp: false }) ? url : null;
 }
+
+/** A provider whose own sign-up page a newcomer can be sent to. */
+export interface SignUpChoice {
+  issuer: string;
+  host: string;
+  name: string;
+  description?: string;
+  signUpUrl: string;
+}
+
+/** The deployment's known providers that have a sign-up page, in the deployment's order. */
+export function signUpChoices(
+  known: readonly string[],
+  directory: readonly { issuer: string; name: string; description?: string; signUpUrl?: string }[],
+): SignUpChoice[] {
+  const choices: SignUpChoice[] = [];
+  for (const issuer of new Set(
+    known.map((raw) => registrationProviderUrl(raw, { allowLoopbackHttp: false })),
+  )) {
+    const signUpUrl = issuer && handOffUrl(issuer, directory);
+    if (!issuer || !signUpUrl) continue;
+    const entry = directory.find((item) => item.signUpUrl === signUpUrl);
+    choices.push({
+      issuer,
+      host: providerHost(issuer),
+      name: entry?.name ?? providerHost(issuer),
+      ...(entry?.description && { description: entry.description }),
+      signUpUrl,
+    });
+  }
+  return choices;
+}
+
+/** Offered to people who have an account there, but not suggested to someone choosing a first one. */
+const SIGN_IN_ONLY: ReadonlySet<string> = new Set(["https://login.inrupt.com"]);
+
+export const isSignInOnly = (issuer: string): boolean => SIGN_IN_ONLY.has(new URL(issuer).origin);
+
+/** The providers to suggest where a deployment names none as its own. */
+export const firstAccountChoices: typeof signUpChoices = (known, directory) =>
+  signUpChoices(known, directory).filter(({ issuer }) => !isSignInOnly(issuer));
 
 /** Account creation (account, password, pod) is the pod step; the WebID check is the account ID. */
 export function shellStepFor(step: ProviderStep): RegistrationStepId {
@@ -211,7 +254,17 @@ export function providerFailure(input: {
   switch (code) {
     case "username-taken":
       return fail(
-        `${username} is already taken at ${host}. Change your details and choose another username.`,
+        `${username} is already taken at ${host}. Change your details and choose another username${created.password ? ". Keep the same email and password" : ""}.`,
+        "change-details",
+      );
+    case "email-taken":
+      return fail(
+        `There may already be an account with that email address at ${host}. Sign in with it instead, or change your details and use another address.`,
+        "change-details",
+      );
+    case "invalid-email":
+      return fail(
+        `${host} can't use that email address. Change your details and check it.`,
         "change-details",
       );
     case "weak-password":
@@ -252,8 +305,8 @@ export function providerFailure(input: {
   }
   if (created.password)
     return fail(
-      `Your account was created at ${host}, but your pod wasn't. Sign in at ${host} with ${created.loginId} to finish, or change your details and use another username.`,
-      "provider",
+      `Your account at ${host} is ready, but we couldn't confirm that your pod was made. Try again to finish, or change your details and use another username.`,
+      "retry",
       "change-details",
     );
   if (code === "registration-failed")
@@ -267,6 +320,6 @@ export function providerFailure(input: {
 /** What the person is told while the provider's sign-in window is about to open. */
 export function signInPrompt(input: { host: string; loginId: string | undefined }): string {
   return input.loginId
-    ? `Your pod is ready. Press Sign in: ${input.host} opens its sign-in page, where you use ${input.loginId} and the password you just chose.`
+    ? `Your pod is ready. Now sign in to it: press Sign in and a window from ${input.host} opens. Log in there with ${input.loginId} and the password you just chose, then allow Solid Suite to use your pod.`
     : `Your pod is ready. Press Sign in to finish at ${input.host}.`;
 }

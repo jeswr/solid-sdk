@@ -30,14 +30,20 @@ test("sign up, first run, make something, sign out and come back to it", async (
   const username = `fern-${randomUUID().slice(0, 8)}`;
   const person: Person = {
     name: "Fern Hollis",
-    email: `${username}@registration.invalid`,
+    email: `${username}@example.com`,
     password: `live-${randomUUID()}`,
     storage: podUrl(username),
     webId: `${podUrl(username)}profile/card#me`,
   };
   await test.step("sign up", async () => {
     await page.goto(`/signup?provider=${encodeURIComponent(`${POD_ORIGIN}/`)}`);
-    await page.getByRole("textbox", { name: "Username", exact: true }).fill(username);
+    const name = page.getByRole("textbox", { name: "Your name", exact: true });
+    await name.fill(person.name);
+    // A username is made from the name; this one has to be unique on the server.
+    const suggested = page.getByRole("textbox", { name: "Username", exact: true });
+    await expect(suggested).toHaveValue(/^fern-hollis(-\d)?$/);
+    await suggested.fill(username);
+    await page.getByRole("textbox", { name: "Email", exact: true }).fill(person.email);
     // A server that hides what a stranger may not read cannot say whether a name is free.
     await expect(
       page
@@ -54,8 +60,14 @@ test("sign up, first run, make something, sign out and come back to it", async (
   });
   await test.step("first run", async () => {
     await expect(page.getByRole("heading", { level: 1, name: "This is your pod" })).toBeVisible();
+    await expect(page.getByRole("figure")).toContainText(person.name);
     await page.getByRole("button", { name: "Next", exact: true }).click();
-    const name = page.getByRole("textbox", { name: "Display name", exact: true });
+    // The name given at sign-up is there already: a new account was once called "card".
+    const name = page.getByRole("textbox", { name: "Your name", exact: true });
+    await expect(name).toHaveValue(person.name);
+    await name.fill("Fern H");
+    await name.press("Tab");
+    await expect(page.getByRole("status").filter({ hasText: "Name saved" })).toBeVisible();
     await name.fill(person.name);
     await name.press("Tab");
     await expect(page.getByRole("status").filter({ hasText: "Name saved" })).toBeVisible();

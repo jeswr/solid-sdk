@@ -142,7 +142,9 @@ test("rail brand, pinned current link and More keep their navigation semantics",
   await reflow(page);
 });
 
-test("Back, shell toggles, pane close and sheet close tooltips", async ({ page }, info) => {
+test("Back, shell toggles and pane close tooltips; a sheet closes with one Escape", async ({
+  page,
+}, info) => {
   await page.goto("/dev/components/top-bar");
   await expect(page).toHaveTitle("My Drive · Drive · Solid Suite");
   const narrow = (info.project.use.viewport?.width ?? 1280) < 1024;
@@ -170,11 +172,10 @@ test("Back, shell toggles, pane close and sheet close tooltips", async ({ page }
       await page.keyboard.press("Enter");
       const closeLabel = name === "sidebar-toggle" ? "Close drive sections" : "Close details";
       const close = page.getByRole("button", { name: closeLabel, exact: true });
-      await expect(close).toBeFocused();
-      await tooltip(page, info, close, closeLabel, `${name}-sheet-close`);
       await expect(close).toHaveAttribute("data-slot", "shell-sheet-close");
       await tabTo(page, close);
-      await page.keyboard.press("Enter");
+      await expect(page.getByRole("tooltip")).toHaveCount(0);
+      await page.keyboard.press("Escape");
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await expect(toggle).toBeFocused();
     }

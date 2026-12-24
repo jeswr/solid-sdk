@@ -4,6 +4,7 @@
 import { dateLocale } from "@/lib/dates";
 import { cleanName } from "../../../../lib/profile/display-name";
 import { decodeRef, encodeRef } from "../../../../lib/refs";
+import { roleLabel } from "./aggregate";
 import type { HomeCaps } from "./caps";
 import { endsGroupSharing, splitGroupsFolder } from "./groups-folder";
 import { type LeftOverResult, leftOverPlaces } from "./left-over";
@@ -50,6 +51,8 @@ export interface AccessLeft {
   everyone: readonly string[];
   /** Parts of the pod weren't checked. */
   incomplete: boolean;
+  /** Chat rooms that still list this person as a member, by name. */
+  rooms?: readonly string[];
 }
 type Place = PermissionLine["resources"][number];
 /**
@@ -94,11 +97,15 @@ export function accessLeft(
     ? []
     : state.rows.filter((other) => pseudo(other.kind) && reaches(other, line ? [line] : row.lines));
   const names = (rows: AgentRow[]) => [...new Set(rows.map(agentName))];
+  const rooms = (line ? [] : row.lines).flatMap(({ key, item }) =>
+    item?.inChat && !state.removed[key] ? [item.name ?? folderName(item.url)] : [],
+  );
   return {
     groups: names(groups.filter((group) => group.members?.includes(row.id))),
     unread: names(groups.filter((group) => !group.members)),
     everyone: names(everyone),
     incomplete: state.truncated || state.failures.length > 0,
+    ...(rooms.length ? { rooms } : {}),
   };
 }
 const listed = (names: readonly string[]) => new Intl.ListFormat("en").format(names);
@@ -114,6 +121,9 @@ export function leftText(name: string, left: AccessLeft | undefined): string {
       : "",
     left.unread.length
       ? `${name} may also be in ${listed(left.unread)}: the members couldn't be read.`
+      : "",
+    left.rooms?.length
+      ? `${name} stays on the member list of ${listed(left.rooms)}, so a later change to its members can give this access back. To stop that, remove them from it in Chat.`
       : "",
     left.incomplete
       ? "Some of your pod couldn't be checked, so there may be access this doesn't remove."
@@ -174,6 +184,7 @@ function placeName(url: string, storage: string, title?: string): string | undef
   const own = cleanName(title ?? "");
   if (own) return own;
   const file = folderName(url);
+  if (/^dm-[0-9a-f]{16}$/.test(file)) return "Direct messages";
   if (ID.test(file.replace(/\.[a-z0-9]{1,6}$/i, ""))) return undefined;
   // Records are named "<title>-<random>.ttl"; the title is the part to show.
   return cleanName(file.replace(/\.(?:ttl|jsonld)$/i, "").replace(/-[0-9a-f]{12}$/i, ""));
@@ -184,11 +195,21 @@ function placeName(url: string, storage: string, title?: string): string | undef
  * would be lost. Items known only by an ID are counted, and one name in two folders says which.
  */
 export function placesText(lines: readonly PermissionLine[], storage: string): string {
-  const places = new Map(lines.flatMap((line) => line.resources.map((r) => [r.url, r.name])));
+  const places = new Map(
+    lines.flatMap((line): [string, string | undefined][] =>
+      line.item ? [[line.item.url, line.item.name]] : line.resources.map((r) => [r.url, r.name]),
+    ),
+  );
+  // A document's folder can be shared without the document itself: say so.
+  const partly = new Set(lines.flatMap(({ item }) => (item?.kind === "parts" ? [item.url] : [])));
+  for (const { item, resources } of lines)
+    if (item?.kind !== "parts") for (const { url } of resources) partly.delete(url);
   const urls = [...places.keys()];
   const found = urls.flatMap((url) => {
     const name = placeName(url, storage, places.get(url));
-    return name ? [{ url, name }] : [];
+    return name
+      ? [{ url, name: partly.has(url) ? `the edits, pictures and comments of ${name}` : name }]
+      : [];
   });
   const shown = found
     .map(({ url, name }) =>
@@ -213,7 +234,12 @@ export function leftOverText(lines: readonly PermissionLine[]): string {
 /** The lines cut down to the left-over access in them. */
 export function leftOverLines(lines: readonly PermissionLine[]): PermissionLine[] {
   return lines
-    .map((line) => ({ ...line, resources: line.resources.filter((r) => r.leftOver) }))
+    .map(({ item, ...line }) => {
+      const resources = line.resources.filter((r) => r.leftOver);
+      // Named as a whole only when all of it is left over.
+      const whole = item && resources.length === line.resources.length;
+      return { ...line, resources, ...(whole ? { item } : {}) };
+    })
     .filter((line) => line.resources.length);
 }
 
@@ -322,6 +348,13 @@ export function consequenceText(
   return purpose
     ? `${purpose} will stop working in ${name}`
     : `${name} will lose access to your ${dataText([line], storage)}`;
+}
+
+/** What the access lets someone do, as the line says it. */
+export function lineRole(line: PermissionLine): string {
+  return line.item?.kind === "room" && line.role !== "viewer" && line.role !== "manager"
+    ? "Can read and send messages"
+    : roleLabel(line.role);
 }
 
 export function dataTypeLabels(row: AgentRow, storage: string): string[] {

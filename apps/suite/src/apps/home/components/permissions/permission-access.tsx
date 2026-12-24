@@ -24,11 +24,11 @@ import { Globe, Users } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { encodeRef } from "@/lib/refs";
 import {
   type AgentRow,
   modeLabel,
   type PermissionLine,
-  roleLabel,
   splitGroupsFolder,
 } from "../../lib/permissions";
 import {
@@ -45,6 +45,7 @@ import {
   leftOverText,
   leftText,
   lineLabels,
+  lineRole,
   type PermissionsView,
   parentNames,
   permissionDate,
@@ -202,7 +203,7 @@ export function PermissionLines({
                   <strong>{label}</strong>
                   {purpose && ` → ${purpose}`} · {durationLabel(line, binding.caps)}
                 </p>
-                <p className="hm-permission-muted">{roleLabel(line.role)}</p>
+                <p className="hm-permission-muted">{lineRole(line)}</p>
                 {(scopeLabel || places) && (
                   <p className="hm-permission-places">{scopeLabel || places}</p>
                 )}
@@ -220,24 +221,36 @@ export function PermissionLines({
                   />
                 )}
               </div>
-              <DisabledHint reason={reason} focusable={!blocked}>
-                <Switch
-                  ref={(node: HTMLButtonElement | null) => {
-                    if (node) switches.current.set(line.key, node);
-                    else switches.current.delete(line.key);
-                  }}
-                  className="hm-permission-switch"
-                  checked={!removed}
-                  disabled={!!blocked}
-                  aria-disabled={reason || removed?.stale ? true : undefined}
-                  aria-label={accessLabel}
-                  onCheckedChange={(checked) => {
-                    if (!reason && !removed?.stale) onChange(line, checked);
-                  }}
-                />
-              </DisabledHint>
+              {line.item?.inChat ? (
+                <Button variant="outline" asChild>
+                  <Link
+                    href={`/chat/r/${encodeRef(line.item.url)}`}
+                    aria-label={`Remove in Chat: ${accessLabel}`}
+                  >
+                    Remove in Chat
+                  </Link>
+                </Button>
+              ) : (
+                <DisabledHint reason={reason} focusable={!blocked}>
+                  <Switch
+                    ref={(node: HTMLButtonElement | null) => {
+                      if (node) switches.current.set(line.key, node);
+                      else switches.current.delete(line.key);
+                    }}
+                    className="hm-permission-switch"
+                    checked={!removed}
+                    disabled={!!blocked}
+                    aria-disabled={reason || removed?.stale ? true : undefined}
+                    aria-label={accessLabel}
+                    onCheckedChange={(checked) => {
+                      if (!reason && !removed?.stale) onChange(line, checked);
+                    }}
+                  />
+                </DisabledHint>
+              )}
             </div>
             {!scopeLabel &&
+              !line.item &&
               line.inherited &&
               parentNames(line).map((parent) => (
                 <p className="hm-permission-muted" key={parent}>
@@ -312,9 +325,15 @@ export function PermissionAccessRow({
   const wrapper = useRef<HTMLDivElement>(null);
   const [slots, setSlots] = useState<{ header: HTMLElement; items: HTMLElement }>();
   useLayoutEffect(() => {
-    const header = wrapper.current?.querySelector<HTMLElement>(".su-permission-header");
+    const row = wrapper.current?.querySelector<HTMLElement>(".su-permission-header");
     const items = wrapper.current?.querySelector<HTMLElement>(".su-permission-items");
-    if (header && items) setSlots({ header, items });
+    if (!row || !items) return;
+    // First in the row, so Tab reaches the name before the buttons that act on it.
+    const header = document.createElement("div");
+    header.className = "hm-permission-name-slot";
+    row.prepend(header);
+    setSlots({ header, items });
+    return () => header.remove();
   }, []);
   const name = agentName(row);
   const pseudo = row.kind === "public" || row.kind === "authenticated";
@@ -344,7 +363,12 @@ export function PermissionAccessRow({
     if (checked) {
       const removed = binding.removed[line.key];
       if (removed?.token && !removed.stale) void binding.undo(removed.token);
-    } else if (line.resources.some((r) => r.inherited || r.scope === "members")) open(line);
+    }
+    // Chat keeps the room's member list, so only Chat can take someone off it.
+    else if (line.item?.inChat) return;
+    // One document or room is what its name says; a folder's access covers more than one thing.
+    else if (!line.item && line.resources.some((r) => r.inherited || r.scope === "members"))
+      open(line);
     else void binding.revoke(line);
   };
   const nameLink = (
@@ -416,7 +440,7 @@ export function PermissionAccessRow({
               feature: featureLabel(line, name, binding.caps),
               duration: durationLabel(line, binding.caps),
               checked: !binding.removed[line.key],
-              sources: [roleLabel(line.role)],
+              sources: [lineRole(line)],
               consequence: consequenceText(line, name, storage, binding.caps),
               ...(reason ? { disabled: true as const, reason } : {}),
             }))}

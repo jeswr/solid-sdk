@@ -30,7 +30,7 @@ export function SettingsIndex() {
           <li key={id} className={id === "shortcuts" ? "shell-for-keyboards" : undefined}>
             <ShellLink href={href}>
               {t(label)}
-              <ChevronRight size={18} aria-hidden="true" />
+              <ChevronRight size={18} className="suite-rtl-mirror" aria-hidden="true" />
             </ShellLink>
           </li>
         ))}

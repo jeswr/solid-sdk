@@ -1,10 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 import { checkOwnerOnlyAuto, type OwnerOnlyReason } from "@jeswr/pod-access";
 import { setGrants } from "@jeswr/pod-access/roles";
-import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
-import { createPodClient, type StorageClient } from "@jeswr/storage-client";
+import type { StorageClient } from "@jeswr/storage-client";
 import { folderOfAccessDocument } from "./access-changes";
 import { type ContainerOwner, isEmptyContainer, sealPending } from "./private-container";
+import { openPodClient } from "./session/pod-client";
 
 /** The widest group, beyond the owner, that can read something. */
 export type Readers = "anyone" | "signed-in" | "others";
@@ -40,12 +40,7 @@ const clients = new WeakMap<typeof globalThis.fetch, Promise<StorageClient>>();
 function open(owner: ContainerOwner, signal: AbortSignal): Promise<StorageClient> {
   const known = clients.get(owner.fetch);
   if (known) return known;
-  const opened = createPodClient({
-    fetch: uncached(owner),
-    storage: owner.storageUrl,
-    capabilities: createMemoryCache(),
-    signal,
-  }).then((pod) => pod.storage);
+  const opened = openPodClient(owner, { send: uncached(owner), signal }).then((pod) => pod.storage);
   clients.set(owner.fetch, opened);
   opened.catch(() => clients.delete(owner.fetch));
   return opened;

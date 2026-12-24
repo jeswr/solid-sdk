@@ -17,6 +17,8 @@ export type UsernameAvailability = "available" | "taken" | "unknown";
 export interface RegistrationRequest {
   username: string;
   displayName: string;
+  /** What the person signs in with at a real provider; the demo asks for none. */
+  email?: string;
   method: RegistrationMethod;
   /** Present when `method` is "password". */
   password?: string;

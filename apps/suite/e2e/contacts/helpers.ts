@@ -55,7 +55,7 @@ export async function cardAction(page: Page, name: "Export (.vcf)" | "Delete") {
 }
 
 const searchInput = (page: Page) =>
-  page.getByRole("searchbox", { name: "Search Contacts", exact: true });
+  page.getByRole("combobox", { name: "Search Contacts", exact: true });
 /** The search box shows nothing. Phones have no box until it is opened. */
 export async function expectNoSearch(page: Page) {
   if ((page.viewportSize()?.width ?? 1280) >= 768) await expect(searchInput(page)).toHaveValue("");

@@ -93,7 +93,7 @@ describe("server identity on connection cards", () => {
     const view = render(card(true));
     expect(screen.getByText(/sign in to this account in the next step/)).toBeVisible();
     view.rerender(card(false));
-    await waitFor(() => expect(screen.getByRole("textbox", { name: "WebID" })).toBeVisible());
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Account ID" })).toBeVisible());
     expect(screen.queryByText(/in the next step/)).not.toBeInTheDocument();
   });
 

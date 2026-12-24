@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   clearRecentItems,
+  isAppName,
   isRecordablePath,
   parseRecentItems,
   RECENT_LIMIT,
@@ -93,6 +94,40 @@ describe("recent items", () => {
     );
     const capped = recordRecentItem(again, { title: "Settings", href: "/settings" }, now, 2);
     expect(capped.map((entry) => entry.href)).toEqual(["/settings", "/search"]);
+  });
+
+  // AUTHORED-BY Claude Opus 5.6
+  it.each([
+    ["/docs/d/1", "Launch plan · Docs · Solid Suite", "Launch plan"],
+    ["/docs/d/1", "Plan · v2 · Docs · Solid Suite", "Plan · v2"],
+    ["/docs/d/1", "Plan · Dokumente · Solid Suite", "Plan"],
+    ["/docs/d/1", "Launch plan", "Launch plan"],
+    ["/notifications", "Notifications · Solid Suite", "Notifications"],
+    ["/notifications", "Notifications · Home · Solid Suite", "Notifications"],
+    ["/settings/account", "Account · Settings · Solid Suite", "Account · Settings"],
+    ["/docs/d/1", "Docs · Solid Suite", "Docs"],
+    // A page in Home's frame that named itself after it.
+    ["/permissions", "Home · Solid Suite", "Permissions"],
+    ["/elsewhere", "Home · Solid Suite", "Home"],
+  ])("names %s, titled %j, %j", (href, title, name) => {
+    expect(recordRecentItem([], { title, href }, now)).toEqual([item(href, name)]);
+    // Entries written before names were shortened read the same.
+    expect(parseRecentItems(JSON.stringify([item(href, title)]))).toEqual([item(href, name)]);
+  });
+
+  it("lists an app's pages without a name of their own once, and never the suite's name", () => {
+    const list = [
+      item("/docs/d/1", "Docs · Solid Suite"),
+      item("/docs/d/2", "Docs · Solid Suite"),
+      item("/docs/d/3", "Notes to self · Docs · Solid Suite"),
+      item("/mail", "Mail · Solid Suite"),
+      item("/search", "Solid Suite"),
+    ];
+    const read = parseRecentItems(JSON.stringify(list));
+    expect(read.map(({ href }) => href)).toEqual(["/docs/d/1", "/docs/d/3", "/mail"]);
+    expect(read.map(isAppName)).toEqual([true, false, true]);
+    expect(isAppName(item("/search"))).toBe(false);
+    expect(recordRecentItem([], { title: "Solid Suite", href: "/search" }, now)).toEqual([]);
   });
 
   it("ignores pages without a title or with an unrecordable path", () => {

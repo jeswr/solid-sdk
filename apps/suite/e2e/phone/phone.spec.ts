@@ -34,7 +34,7 @@ async function openDemo(phone: Phone) {
 test("a first launch opens sign-in, clear of the system bars", async ({ phone }) => {
   await phone.launch();
   await phone.page.waitForURL(`${APP}/signin/`);
-  const card = phone.page.getByRole("form", { name: "Sign in with your WebID" });
+  const card = phone.page.getByRole("form", { name: "Sign in with your account ID" });
   await expect(card).toBeVisible();
   const width = await phone.page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBe(phone.page.viewportSize()?.width);
@@ -100,7 +100,7 @@ test("search opens as a page of its own, clear of the status bar", async ({ phon
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const field = page.locator("input[data-global-search]");
   await expect(field).toBeFocused();
-  const hint = page.getByText("Find files, documents, tasks, people, and data.");
+  const hint = page.getByText("Find files, documents, tasks, people, apps and settings.");
   await expect(hint).toBeVisible();
   const sheet = await box(page.getByRole("dialog"));
   expect([sheet.y, sheet.height]).toEqual([0, page.viewportSize()?.height]);

@@ -10,6 +10,7 @@ import {
   type UnreadFile,
 } from "@jeswr/pod-connectors";
 import { type Ref, useId, useState } from "react";
+import { fileFor, useHandFile } from "@/lib/handed-file";
 import { ShellLink } from "@/shell/shell-link";
 import { appLinkFor } from "../../lib/connect/app-links";
 import { type ConnectorEntry, destinationsFor } from "../../lib/connect/catalogue";
@@ -28,6 +29,19 @@ const ELSEWHERE: Readonly<Record<OtherApp, { what: string; href: string; label: 
   bookmarks: { what: "bookmarks from a web browser", href: "/bookmarks", label: "Bookmarks" },
   photos: { what: "photos", href: "/photos/import", label: "Photos" },
 };
+
+/** What happens in the other app, or what to do first where it can't take the file as it is. */
+function elsewhereHelp(label: string, name: string, app: OtherApp | undefined, opens: boolean) {
+  if (opens)
+    return app === "mail"
+      ? "Mail adds these files. It adds nothing until you say so."
+      : `${label} adds these files. It shows you what's inside first, and adds nothing until you say so.`;
+  if (/\.zip$/i.test(name))
+    return `Unzip this file on your device first. Then open ${label}, choose Import and pick what was inside.`;
+  if (app === "contacts" && /\.csv$/i.test(name))
+    return "Contacts reads vCard files, not CSV. Export your contacts again and choose vCard, then add that file here.";
+  return `${label} adds these files. Open ${label}, choose Import and pick the file there.`;
+}
 
 const PROBLEMS: Readonly<Record<UnknownReason, string>> = {
   empty: "This file is empty. Download it from the service again, then add the new one.",
@@ -149,6 +163,9 @@ function Checked({
   const [correcting, setCorrecting] = useState(false);
   const entry = match && entryOf(match.adapterId);
   const guide = entry && exportGuideFor(entry.id);
+  const handFile = useHandFile();
+  const app = detection.kind === "elsewhere" ? detection.app : undefined;
+  const reader = app && fileFor(app, file);
   const other = detection.kind === "elsewhere" ? ELSEWHERE[detection.app] : undefined;
   const chosenByHand = !!match && !matches.includes(match);
   const guess = match?.guess && GUESSES[match.guess];
@@ -178,11 +195,7 @@ function Checked({
         {file.name} <span>({sizeCopy(file.size)})</span>
       </p>
       {detection.kind === "unknown" && !match && <p>{PROBLEMS[detection.reason]}</p>}
-      {other && (
-        <p>
-          {other.label} adds these files. Open {other.label}, choose Import and pick the file there.
-        </p>
-      )}
+      {other && <p>{elsewhereHelp(other.label, file.name, app, !!reader)}</p>}
       {detection.kind === "choose" && !correcting && (
         <ServiceChoice
           label="Choose what to add first. You can add the rest afterwards."
@@ -260,7 +273,15 @@ function Checked({
       )}
       <div className="hm-connect-actions">
         {other ? (
-          <ShellLink className="hm-connect-button" href={other.href}>
+          <ShellLink
+            className="hm-connect-button"
+            href={other.href}
+            onClick={(event) => {
+              // Another tab can't be handed the file, so it isn't left waiting in this one.
+              if (reader && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey)
+                handFile(reader.app, reader.file);
+            }}
+          >
             Open {other.label}
           </ShellLink>
         ) : match ? (

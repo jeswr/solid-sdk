@@ -360,7 +360,10 @@ function TasksChrome({ children }: { children: ReactNode }) {
           {tasks.status === "error" ? (
             <div className="tsk-content">
               <h1>Tasks</h1>
-              <ErrorState error={classifyError(tasks.error)} actions={{ retry: tasks.retry }} />
+              <ErrorState
+                error={classifyError(tasks.error)}
+                actions={{ retry: tasks.retry, manageStorage: "/settings/storage" }}
+              />
             </div>
           ) : (
             <ViewToolsContext value={<ViewTools project={activeProject} projectUrl={projectUrl} />}>

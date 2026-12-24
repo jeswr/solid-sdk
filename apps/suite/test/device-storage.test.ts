@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { calendarCacheKey } from "../src/apps/calendar/state/offline-cache";
 import { contactsCacheKey } from "../src/apps/contacts/state/offline-cache";
+import { readTodayCopy, saveTodayCopy } from "../src/apps/home/state/today-copy";
 import { CACHE_PREFIX as TASKS_CACHE_PREFIX } from "../src/apps/tasks/state/offline-cache-key";
 import { walletCacheKey } from "../src/apps/wallet/state/offline-cache-key";
 import {
@@ -358,6 +359,17 @@ describe("purging and counting", () => {
     localStorage.setItem(key, JSON.stringify({ sealed: { a: [{ who, direct: false }] } }));
     purgeDeviceKeys(alice, [], [localStorage]);
     expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it("deletes Home's saved day at sign-out and with Clear saved copies", () => {
+    const lists = { events: [], tasks: [], partial: false, savedAt: 1 };
+    saveTodayCopy(alice, lists);
+    saveTodayCopy(bob, lists);
+    purgeDeviceKeys(alice, [bob], [localStorage]);
+    expect(readTodayCopy(alice)).toBeUndefined();
+    expect(readTodayCopy(bob)).toEqual(lists);
+    clearCopiedKeys([bob.webId], localStorage);
+    expect(readTodayCopy(bob)).toBeUndefined();
   });
 
   it("clears saved copies only of the given WebIDs, and no drafts", () => {

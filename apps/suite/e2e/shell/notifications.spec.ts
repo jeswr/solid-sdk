@@ -34,33 +34,27 @@ async function demo(page: Page) {
 }
 async function open(page: Page) {
   const mobile = (page.viewportSize()?.width ?? 1280) < 768;
-  // Five demo events are unread. The demo pod's seeded legacy plan adds a sixth while its warning
+  // Four demo events are unread. The demo pod's seeded legacy plan adds a fifth while its warning
   // window is open (a calendar-dependent state) and the tray lists it only once it is stored.
   const bell = page
-    .getByRole(mobile ? "link" : "button", { name: /^Notifications, [56] unread$/ })
+    .getByRole(mobile ? "link" : "button", { name: /^Notifications, [45] unread$/ })
     .filter({ visible: true });
   await expect(bell).toBeVisible();
-  await expect(bell.getByRole("status", { name: /^[56] unread$/ })).toBeVisible();
+  await expect(bell.getByRole("status", { name: /^[45] unread$/ })).toBeVisible();
   await bell.focus();
   await bell.press("Enter");
   if (mobile) await expect(page).toHaveURL(/\/notifications$/);
   else await expect(page.getByRole("dialog", { name: "Notifications", exact: true })).toBeVisible();
 }
 
-test("demo tray groups notifications, links to a request, marks read and dismisses all", async ({
-  page,
-}, info) => {
+test("demo tray groups notifications, marks read and dismisses all", async ({ page }, info) => {
   await demo(page);
   await open(page);
   await expect(page.getByRole("region", { name: "Today", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Earlier", exact: true })).toBeVisible();
   await capture(page, "populated", info.project.name);
-  const row = page.getByRole("listitem").filter({ hasText: "MaraCoach requested access" });
-  await expect(row.getByRole("link", { name: /^Review request/ })).toHaveAttribute(
-    "href",
-    /^\/permissions\/requests\?request=/,
-  );
-  await expect(row.getByRole("button", { name: /^Approve/ })).toHaveCount(0);
+  // Nothing announces a request that Permissions couldn't show.
+  await expect(page.getByText("MaraCoach requested access")).toHaveCount(0);
   await page.getByRole("button", { name: "Mark all read", exact: true }).click();
   const bell = page
     .getByRole((page.viewportSize()?.width ?? 1280) < 768 ? "link" : "button", {

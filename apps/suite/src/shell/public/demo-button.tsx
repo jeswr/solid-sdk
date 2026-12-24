@@ -9,7 +9,15 @@ import { useAccounts } from "../session/accounts-context";
 import { landingFor } from "../settings/start-page";
 import { useDemoStart } from "./use-demo-start";
 /** `waiting`: the page is still loading, so the button can't do anything yet. */
-export function DemoButton({ next, waiting = false }: { next?: string | null; waiting?: boolean }) {
+export function DemoButton({
+  next,
+  variant = "secondary",
+  waiting = false,
+}: {
+  next?: string | null;
+  variant?: "default" | "secondary";
+  waiting?: boolean;
+}) {
   const t = useT();
   const { busy, error, start } = useDemoStart();
   const router = useRouter();
@@ -19,7 +27,7 @@ export function DemoButton({ next, waiting = false }: { next?: string | null; wa
   return (
     <>
       <Button
-        variant="secondary"
+        variant={variant}
         disabled={busy || waiting}
         onClick={async () => {
           if (await start()) router.replace(landingFor(getActiveAccount?.()?.id, next));

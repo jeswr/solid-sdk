@@ -209,7 +209,7 @@ export async function openPhone(browser, options = {}) {
       refusal = code;
     },
     signIn: async (webId) => {
-      await page.getByRole("textbox", { name: "WebID" }).fill(webId);
+      await page.getByRole("textbox", { name: "Account ID" }).fill(webId);
       await page.keyboard.press("Enter");
     },
     close: async () => {

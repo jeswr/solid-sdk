@@ -42,6 +42,7 @@ import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
 import { revalidated } from "@/lib/session/revalidate";
 import { CLIENT_ID_URL } from "@/lib/urls";
+import { accountNameFromAddress } from "../lib/account-name";
 import { ACCOUNTS_KEY, parseAccounts } from "../lib/accounts-store";
 import { openSolidLoginPopup, type SolidLoginPopup } from "./solid-popup";
 import {
@@ -168,6 +169,19 @@ function recordSignInDiagnostic(error: unknown): void {
   document.documentElement.dataset.signInFailure = signInDiagnostic(error);
 }
 
+/**
+ * The person pressed Cancel (or refused) on their provider's own page: OAuth's `access_denied`
+ * (RFC 6749 section 4.1.2.1), which the sign-in library throws as is or as another error's cause.
+ */
+function refusedAtProvider(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current instanceof Error; depth++) {
+    if ("error" in current && current.error === "access_denied") return true;
+    current = current.cause;
+  }
+  return false;
+}
+
 function signInFailure(error: unknown): SignInError {
   if (error instanceof SignInError) return error;
   if (error instanceof IssuerNotAuthorizedError) return new SignInError("issuer-not-authorized");
@@ -186,6 +200,7 @@ function signInFailure(error: unknown): SignInError {
     ["AbortError", "CodeRequestCancelledError", "UserCancelledError"].includes(error.name)
   )
     return new SignInError("cancelled");
+  if (refusedAtProvider(error)) return new SignInError("cancelled");
   recordSignInDiagnostic(error);
   return new SignInError("failed");
 }
@@ -770,7 +785,8 @@ export class SolidBackend implements SessionBackend {
       if (read === null) return;
       const agent = read ?? (await this.#agent(account.webId));
       try {
-        account.name = agent.name?.trim() || account.name;
+        // Not `agent.name`: without a name in the profile it is the end of the WebID ("card").
+        account.name = agent.vcardFn?.trim() || agent.foafName?.trim() || account.name;
       } catch {
         /* Malformed display metadata cannot undo verified authentication. */
       }
@@ -851,7 +867,7 @@ export class SolidBackend implements SessionBackend {
       webId,
       issuer: identity.issuer,
       storageUrl,
-      name: webId,
+      name: accountNameFromAddress(webId, storageUrl),
     };
     await this.#profile(account, early);
     // A sign-out, expiry or replacement while display metadata loaded wins.

@@ -89,7 +89,7 @@ for (const width of [375, 768, 1280])
     await expect(add).toBeHidden();
     await saved(page);
     // The header's box, behind a button on a phone.
-    const search = page.getByRole("searchbox", { name: "Search your cards" });
+    const search = page.getByRole("combobox", { name: "Search your cards" });
     if (!(await search.isVisible()))
       await page.getByRole("button", { name: "Search your cards" }).click();
     await search.fill("DEMO-TRAVEL-42");

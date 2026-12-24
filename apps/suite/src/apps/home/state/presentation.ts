@@ -146,8 +146,15 @@ export function relativeTime(value: string, now: number): string {
 }
 
 /** A clock time for "as of" lines, in the viewer's locale (e.g. "9:05 AM"). */
-export function asOfTime(value: number): string {
-  return new Date(value).toLocaleTimeString(dateLocale(), { hour: "numeric", minute: "2-digit" });
+export function asOfTime(value: number, now = value): string {
+  const date = new Date(value);
+  const today = date.toDateString() === new Date(now).toDateString();
+  return date.toLocaleString(dateLocale(), {
+    // A copy from an earlier day says which.
+    ...(today ? {} : { weekday: "short", day: "numeric", month: "short" }),
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 export function itemTitle(item: DomainItem): string {

@@ -287,7 +287,7 @@ test("a board is renamed from its own title and found by what is on it", async (
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Spring beds");
   await page.getByRole("button", { name: "All boards", exact: true }).click();
   await expect(page.getByRole("article", { name: "Spring beds", exact: true })).toBeVisible();
-  const box = page.getByRole("searchbox", { name: "Search boards" });
+  const box = page.getByRole("combobox", { name: "Search boards" });
   // The header's own search box; on a phone a button opens it.
   if (!(await box.isVisible()))
     await page.getByRole("button", { name: "Search boards", exact: true }).click();

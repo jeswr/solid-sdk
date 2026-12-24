@@ -64,8 +64,11 @@
   border-color: var(--warning);
   background: color-mix(in oklch, var(--warning) 14%, var(--surface));
 }
+.hm-permission-name-slot {
+  display: contents;
+}
 .hm-permission-name {
-  grid-column: 1 / -1;
+  grid-column: 2 / -1;
   grid-row: 1;
   display: flex;
   gap: var(--space-2);
@@ -137,6 +140,24 @@
   min-width: 0;
   min-height: 40px;
 }
+/* The name sits beside the initial, with what they can reach below it. */
+.hm-permission-card[data-line-slot] .su-agent-avatar {
+  grid-column: 1;
+  grid-row: 1;
+}
+.hm-permission-card[data-line-slot] .su-permission-trigger {
+  grid-column: 2;
+}
+/* Everyone isn't a person: the name has its own icon. */
+.hm-permission-card[data-pseudo] .su-agent-avatar {
+  display: none;
+}
+.hm-permission-card[data-pseudo][data-line-slot] .su-permission-trigger {
+  grid-column: 1 / 3;
+}
+.hm-permission-card[data-pseudo] .hm-permission-name {
+  grid-column: 1 / -1;
+}
 .hm-permission-card .su-permission-item {
   overflow-wrap: anywhere;
 }
@@ -190,7 +211,8 @@
   text-underline-offset: 3px;
 }
 .hm-permission-groups {
-  margin: var(--space-2) 0 0;
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
   color: var(--foreground-muted);
 }
 .hm-permission-groups a {
@@ -208,8 +230,9 @@ div.hm-permission-notice {
 .hm-permission-notice {
   padding: var(--space-3);
   border-radius: var(--radius-md);
-  background: var(--warning);
-  color: var(--warning-foreground);
+  border: 1px solid var(--warning);
+  background: color-mix(in oklch, var(--warning) 14%, var(--surface));
+  color: var(--foreground);
 }
 .hm-permission-profile,
 .hm-permission-about {

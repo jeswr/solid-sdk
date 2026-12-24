@@ -704,7 +704,7 @@ async function trustedRun(tlsDir) {
   /** MOB-P3c: the four startup features and the build-time CSP, on the cold-loaded sign-in page. */
   async function bundledOriginScenario() {
     const observed = await poll("sign-in page under the bundled policy", () =>
-      app.evaluate(`!!document.querySelector('form[aria-label="Sign in with your WebID"]') && ({
+      app.evaluate(`!!document.querySelector('form[aria-label="Sign in with your account ID"]') && ({
         platform: {
           secureContext: globalThis.isSecureContext === true,
           webCrypto: typeof globalThis.crypto?.subtle === 'object' && globalThis.crypto.subtle !== null,
@@ -1244,7 +1244,7 @@ async function trustedRun(tlsDir) {
       "offline sign-in card and offline notice",
       () =>
         app.evaluate(`(() => {
-          const form = document.querySelector('form[aria-label="Sign in with your WebID"]');
+          const form = document.querySelector('form[aria-label="Sign in with your account ID"]');
           const offlineNotice = [...document.querySelectorAll('[role="status"]')].some((p) => p.textContent.trim() === "You're offline. Connect to sign in.");
           return /^\\/signin\\/?$/.test(location.pathname) && !!form && offlineNotice && {
             form: !!form,
@@ -1293,7 +1293,7 @@ async function trustedRun(tlsDir) {
   async function loginScenario() {
     await poll("WebID input", () =>
       app.evaluate(`(() => {
-      const input = document.querySelector('form[aria-label="Sign in with your WebID"] input');
+      const input = document.querySelector('form[aria-label="Sign in with your account ID"] input');
       // :disabled also covers a disabled ancestor fieldset (the shell disables it while loading).
       if (!input || input.matches(':disabled')) return false;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(seed.account.webId)});

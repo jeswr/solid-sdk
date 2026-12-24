@@ -15,11 +15,19 @@ const kinds = [
   ["tasks", "Task reminders"],
 ] as const;
 
+/** The browser's own words for its answer ("default", "granted") mean nothing to a reader. */
+const answers: Record<string, string> = {
+  default: "Notifications aren't turned on in this browser yet.",
+  granted: "This browser allows notifications.",
+  denied: "This browser blocks notifications. Allow them in its settings to turn them on here.",
+  unavailable: "This browser doesn't support desktop notifications.",
+};
+
 /** What pops up over other windows, which a phone's own notifications take the place of. */
 function DesktopSettings() {
   const notifications = usePreferences("notifications");
   const desktop = usePreferences("desktop");
-  const [permission, setPermission] = useState("Checking…");
+  const [permission, setPermission] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
     let status: PermissionStatus | undefined;
@@ -72,7 +80,7 @@ function DesktopSettings() {
       </fieldset>
       <section aria-labelledby="desktop-notifications">
         <h2 id="desktop-notifications">Desktop notifications</h2>
-        <p role="status">Permission: {permission}</p>
+        <p role="status">{answers[permission] ?? "Checking…"}</p>
         <Button
           className="justify-self-start"
           variant="outline"
@@ -99,10 +107,6 @@ function DesktopSettings() {
           />
           Show desktop notifications for this account
         </label>
-        {permission === "denied" && (
-          <p>Allow notifications in your browser settings to enable them here.</p>
-        )}
-        {permission === "unavailable" && <p>This browser doesn't support desktop notifications.</p>}
         {error && <p role="alert">{error}</p>}
       </section>
     </>

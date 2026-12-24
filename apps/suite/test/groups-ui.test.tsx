@@ -631,7 +631,7 @@ it("lists group names and member counts in the recipient picker", async () => {
   await waitFor(() => expect((input as HTMLInputElement).disabled).toBe(false));
   fireEvent.focus(input);
   fireEvent.change(input, { target: { value: "Family" } });
-  expect(await screen.findByRole("option", { name: /Family · 1 members/ })).toBeTruthy();
+  expect(await screen.findByRole("option", { name: /Family · 1 member/ })).toBeTruthy();
 });
 
 it("shares a multi-resource item through one library operation", async () => {
@@ -641,7 +641,7 @@ it("shares a multi-resource item through one library operation", async () => {
   const input = screen.getByRole("combobox", { name: "Add groups" });
   fireEvent.focus(input);
   fireEvent.change(input, { target: { value: "Family" } });
-  fireEvent.click(await screen.findByRole("option", { name: /Family · 1 members/ }));
+  fireEvent.click(await screen.findByRole("option", { name: /Family · 1 member/ }));
   fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
   await waitFor(() =>
     expect(directory.share).toHaveBeenCalledExactlyOnceWith(
@@ -719,7 +719,7 @@ it("refreshes group grants after a failed sharing write and reports the partial 
   const input = screen.getByRole("combobox", { name: "Add groups" });
   fireEvent.focus(input);
   fireEvent.change(input, { target: { value: "Family" } });
-  fireEvent.click(await screen.findByRole("option", { name: /Family · 1 members/ }));
+  fireEvent.click(await screen.findByRole("option", { name: /Family · 1 member/ }));
   fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
   expect(await screen.findByText(/Review Permissions before retrying/)).toBeTruthy();
   await waitFor(() => expect(readGrants).toHaveBeenCalledTimes(2));
@@ -762,7 +762,11 @@ it("removes group access data-first and keeps listing a group any target still h
     </GroupRemovalContext>,
   );
   const remove = await screen.findByRole("button", { name: "Remove group access" });
-  expect(screen.getByText(/Family · editor/)).toBeTruthy();
+  const row = within(screen.getByRole("listitem", { name: "Family" }));
+  expect(row.getByText("Editor")).toBeTruthy();
+  expect(row.getByText("1 member")).toBeTruthy();
+  // Its address is only for those who ask for account IDs.
+  expect(screen.queryByText(family)).toBeNull();
   await waitFor(() => expect((remove as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(remove);
   expect(await screen.findByText(/Review Permissions before retrying/)).toBeTruthy();
@@ -834,7 +838,7 @@ async function pickFamily() {
   await waitFor(() => expect((input as HTMLInputElement).disabled).toBe(false));
   fireEvent.focus(input);
   fireEvent.change(input, { target: { value: "Family" } });
-  fireEvent.click(await screen.findByRole("option", { name: /Family · 1 members/ }));
+  fireEvent.click(await screen.findByRole("option", { name: /Family · 1 member/ }));
 }
 
 it("keeps the dialog's hold past unmount until the group write settles (sst-5446)", async () => {
@@ -1061,7 +1065,7 @@ it("offers a group again while it has access to only part of the item", async ()
       onChoices={onChoices}
     />,
   );
-  const named = { webId: family, displayName: "Family · 1 members" };
+  const named = { webId: family, displayName: "Family · 1 member" };
   await waitFor(() => expect(onChoices).toHaveBeenLastCalledWith([named], [{ webId: other }]));
   view.unmount();
   held.add(targets[1]);

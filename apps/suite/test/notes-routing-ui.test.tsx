@@ -96,6 +96,21 @@ it("waits for every folder before declaring a note missing and preserves load er
   expect(ui.host.querySelector('[data-category="not-found"]')).toBeTruthy();
 });
 
+it("clears expired notes on a later visit when the pod can't be reached, without a second message", async () => {
+  const warned = vi.spyOn(toast, "error");
+  const session = { ...(mocks.context.session as object), webId: "https://alice.demo.pod/away#me" };
+  mocks.context = { ...mocks.context, session };
+  const { purgeTrash } = mocks.context.store as { purgeTrash: ReturnType<typeof vi.fn> };
+  purgeTrash.mockRejectedValueOnce(new Error("offline"));
+  const first = await mount(h(NotesApp, { children: null }));
+  expect(purgeTrash).toHaveBeenCalledOnce();
+  expect(warned).not.toHaveBeenCalled();
+  await first.render(null as never);
+  await mount(h(NotesApp, { children: null }));
+  expect(purgeTrash).toHaveBeenCalledTimes(2);
+  warned.mockRestore();
+});
+
 it("keeps a moving note open until navigation completes, then forgets the old item", async () => {
   mocks.context.notes = [note];
   const ui = await mount(h(NotesApp, { children: null }));

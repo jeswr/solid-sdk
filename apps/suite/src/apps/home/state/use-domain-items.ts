@@ -56,6 +56,8 @@ interface Snapshot {
   /** When the cards were last read from the pod (ms), for the offline "as of" line. */
   loadedAt?: number;
 }
+/** How long the profile may take: a slow phone needs more than ten seconds. */
+export const PROFILE_TIMEOUT_MS = 25_000;
 const initial: Snapshot = {
   status: "loading",
   items: [],
@@ -156,6 +158,8 @@ function createDomainStore(session: HomeSession) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let detach: (() => void) | undefined;
   type IndexSource = { locations: readonly RegisteredLocation[]; via: readonly string[] };
+  /** The profile that failed has been asked for again already. */
+  let profileRetried = false;
   let knownIndexes = new Map<string, IndexSource>();
   const publish = (next: Snapshot) => {
     snapshot = next;
@@ -220,11 +224,19 @@ function createDomainStore(session: HomeSession) {
         const profileFailures: DiscoveryFailure[] = [];
         try {
           // Profile discovery has its own deadline so a slow identity host cannot exhaust the scan.
-          profile = (await readResource(profileFetch, profileUrl, AbortSignal.timeout(5_000)))
-            .dataset;
+          // Without the profile most folders are never found, so it waits for a slow device too.
+          profile = (
+            await readResource(profileFetch, profileUrl, AbortSignal.timeout(PROFILE_TIMEOUT_MS))
+          ).dataset;
+          profileRetried = false;
         } catch (error) {
           profileFailures.push({ url: profileUrl, error });
           if (confirmedUnavailable(error)) unavailable.push(profileUrl);
+          else if (!profileRetried) {
+            // Show what was found, then read everything once more without being asked.
+            profileRetried = true;
+            dirty = true;
+          }
         }
         const budget = new DiscoveryBudget();
         const freshIndexes = new Map<string, IndexSource>();

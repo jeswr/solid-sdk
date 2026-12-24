@@ -1,15 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { AppIcon, LoadingSkeleton } from "@jeswr/suite-ui";
+import { AppIcon, Button, LoadingSkeleton } from "@jeswr/suite-ui";
 import { CalendarDays, CheckSquare } from "lucide-react";
 import Link from "next/link";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { localZone } from "@/apps/calendar/state/time-zone";
 import { dateFromDayKey, localDayKey } from "@/apps/tasks/lib/views/days";
 import { dateLocale } from "@/lib/dates";
 import type { DomainItem } from "../lib/model/discovery";
 import { itemTitle, relativeTime } from "../state/presentation";
-import { dueTasks, headline, openIn, recentWork, stillOn, weekEvents } from "../state/today";
+import { headline, listsOn, recentWork, type TodayLists, todayLists } from "../state/today";
 import { useHomeSession } from "./home-app";
 import { useHomeLabels } from "./use-home-labels";
 
@@ -33,20 +33,32 @@ function dayName(day: string, now: Date): string {
 /** Says nothing is on only when everything was read. */
 const NOT_ALL_READ = "Some of your data couldn't be loaded, so this may be incomplete.";
 
+/** The note that something may be missing, with a way to read it again. */
+function NotAllRead({ onRetry }: { onRetry: (() => void) | undefined }) {
+  return (
+    <div className="hm-today-partial">
+      <p className="hm-muted">{NOT_ALL_READ}</p>
+      {onRetry ? (
+        <Button variant="outline" size="sm" onClick={onRetry}>
+          Retry
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 function Events({
-  items,
+  events,
   now,
   partial,
+  onRetry,
 }: {
-  items: readonly DomainItem[];
+  events: TodayLists["events"];
   now: Date;
   partial: boolean;
+  onRetry: (() => void) | undefined;
 }) {
-  const { storageUrl } = useHomeSession();
   const today = localDayKey(now);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the week changes with the day only
-  const week = useMemo(() => weekEvents(items, now, localZone()), [items, today]);
-  const events = week.events.filter((event) => stillOn(event, now));
   const shown = headline(events, MAX_EVENTS);
   const days = [...new Set(shown.map((event) => event.day))];
   const hidden = events.filter((event) => !shown.includes(event));
@@ -59,8 +71,8 @@ function Events({
         </h2>
         <Link href="/calendar">Open Calendar</Link>
       </div>
-      {partial || week.unread ? (
-        <p className="hm-muted">{NOT_ALL_READ}</p>
+      {partial ? (
+        <NotAllRead onRetry={onRetry} />
       ) : events[0]?.day === today ? null : (
         <p className="hm-muted">
           {events.length ? "Nothing more today." : "Nothing on in the next week."}
@@ -78,7 +90,7 @@ function Events({
                     {event.start ? (event.start < now ? "Now" : clock(event.start)) : "All day"}
                   </span>
                   <span className="hm-today-what">
-                    <Link href={openIn(event.item, storageUrl).href}>{event.title}</Link>
+                    <Link href={event.href}>{event.title}</Link>
                     {event.location ? <span className="hm-muted">{event.location}</span> : null}
                   </span>
                 </li>
@@ -96,18 +108,16 @@ function Events({
 }
 
 function Tasks({
-  items,
+  tasks,
   now,
   partial,
+  onRetry,
 }: {
-  items: readonly DomainItem[];
+  tasks: TodayLists["tasks"];
   now: Date;
   partial: boolean;
+  onRetry: (() => void) | undefined;
 }) {
-  const { storageUrl } = useHomeSession();
-  const today = localDayKey(now);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: due and overdue change with the day only
-  const tasks = useMemo(() => dueTasks(items, now), [items, today]);
   const more = tasks.length - MAX_TASKS;
   return (
     <section className="hm-today-card" aria-labelledby="hm-today-tasks">
@@ -118,19 +128,19 @@ function Tasks({
         <Link href="/tasks/today">Open Tasks</Link>
       </div>
       {partial ? (
-        <p className="hm-muted">{NOT_ALL_READ}</p>
+        <NotAllRead onRetry={onRetry} />
       ) : tasks.length ? null : (
         <p className="hm-muted">Nothing due today.</p>
       )}
       {tasks.length ? (
         <ul>
           {tasks.slice(0, MAX_TASKS).map((task) => (
-            <li key={task.item.url}>
+            <li key={task.url}>
               <span className={task.overdue ? "hm-today-when hm-warning" : "hm-today-when"}>
                 {task.overdue ? dayName(task.day, now) : task.due ? clock(task.due) : "Today"}
               </span>
               <span className="hm-today-what">
-                <Link href={openIn(task.item, storageUrl).href}>{task.title}</Link>
+                <Link href={task.href}>{task.title}</Link>
                 {task.overdue ? <span className="hm-warning">Overdue</span> : null}
               </span>
             </li>
@@ -148,26 +158,52 @@ export function HomeToday({
   status,
   partial,
   now: time,
+  copy,
+  save,
+  onRetry,
 }: {
   items: readonly DomainItem[];
   status: "loading" | "ready" | "error" | "offline";
   /** Something failed to load or was left out, so an empty list proves nothing. */
   partial: boolean;
   now: number;
+  /** The lists saved on this device, shown while the pod can't be read at all. */
+  copy?: TodayLists | undefined;
+  /** Called with the lists each time the pod was read. */
+  save?: ((lists: TodayLists) => void) | undefined;
+  /** Read everything again; left out while there is no connection. */
+  onRetry?: (() => void) | undefined;
 }) {
   const labels = useHomeLabels();
   const { storageUrl } = useHomeSession();
   const now = useMemo(() => new Date(time), [time]);
   const recent = useMemo(() => recentWork(items, storageUrl), [items, storageUrl]);
+  const today = localDayKey(now);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: expanding series is slow, and what is on this week changes with the day only
+  const read = useMemo(
+    () => todayLists(items, now, localZone(), storageUrl),
+    [items, today, storageUrl],
+  );
+  const lists = status === "ready" || items.length ? read : copy;
+  const shown = useMemo(() => lists && listsOn(lists, now), [lists, now]);
+  useEffect(() => {
+    if (status === "ready") save?.({ ...read, partial: partial || read.partial });
+  }, [status, read, partial, save]);
   if (status === "loading" && !items.length)
     return <LoadingSkeleton preset="detail" count={4} label="Loading your day" />;
   // Nothing was read at all: the domain below says why and offers the retry.
-  if (status !== "ready" && !items.length) return null;
+  if (!shown) return null;
+  const missing = lists === read ? partial : !!copy?.partial;
   return (
     <>
       <section className="hm-today" aria-label="Today">
-        <Events items={items} now={now} partial={partial} />
-        <Tasks items={items} now={now} partial={partial} />
+        <Events
+          events={shown.events}
+          now={now}
+          partial={missing || (lists === read && read.partial)}
+          onRetry={missing ? onRetry : undefined}
+        />
+        <Tasks tasks={shown.tasks} now={now} partial={missing} onRetry={onRetry} />
       </section>
       {recent.length ? (
         <section className="hm-section" aria-labelledby="hm-recent">
