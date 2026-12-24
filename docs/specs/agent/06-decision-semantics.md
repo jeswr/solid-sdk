@@ -468,11 +468,12 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
   message is the verdict that results after those rules are applied. An item's recorded
   failure that does not hold the message up, under these rules, does not stop the outcome
   from being admit. The failed item is still not admitted.
-- **Replaceable failures.** A failure is a **candidate** for replacement when the reason
+- **Replaceable failures.** Here a failure is any verdict on an item that failed or was not
+  decided. It is a **candidate** for replacement when the reason
   it failed for is one of `source-unknown`, `source-not-authoritative`,
   `method-not-accepted`, `stale-data`, `confidence-too-low`,
-  `completeness-not-established`, `superseded-by-better-source` and
-  `representation-out-of-scope`. A candidate is **replaceable** only when the gate also
+  `completeness-not-established`, `superseded-by-better-source`,
+  `representation-out-of-scope` and `missing-context`. A candidate is **replaceable** only when the gate also
   establishes, from the rules in force for this kind of claim, subject and purpose, that
   some statement the sender could supply would pass: the rules accept at least one source
   for the kind, at least one method, and an age, a confidence and a completeness that a
@@ -482,7 +483,11 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
   with the reason the statement failed for (CORE-E-9), and this takes precedence over the
   configured cases and over the coverage rule below. Replaceable failures are the cases
   CORE-IN-20 describes: another statement, from an accepted source, made by an accepted
-  method, fresher, or complete, could cure them. A replaceable failure of a kind the operation needs holds the operation
+  method, fresher, or complete, could cure them. The last one, `missing-context`, is a candidate
+  only where the reliance check gives it, for a statement without a qualifier that its kind
+  needs, such as the period an income covers. The reply to that message asks for a complete
+  statement and says which qualifier is missing. The conditions of use check gives the same
+  code for terms it cannot evaluate, and that is not a candidate. A replaceable failure of a kind the operation needs holds the operation
   up under CORE-IN-20, and its reason decides the reply, even when another statement of
   that kind passed or is already held. Conflicting evidence is never resolved silently. The
   outcome is ask for more. The passing statement stays admitted. Answerable Core allows an
@@ -800,3 +805,5 @@ Proposed. Each needs the maintainer's decision before it is in force.
 - CORE-C-3 says which outcome holds when the verdicts of one gate run lead to several. That
   closes the first open question of this document.
 - CORE-OUT-10 lets a stopped agent end access that it gave itself (CORE-E-11).
+- In section 5.2, a statement that lacks a qualifier its kind needs is a replaceable failure, so
+  the sender is asked for a complete one at once.

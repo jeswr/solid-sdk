@@ -360,10 +360,10 @@ rule:ask-other-party a ans:DecisionRule ; ans:gate gate:outbound ; ans:atCheck c
 # ---- Section 5.2. Check rules for inbound items and messages ----
 # Conditions that need facts a trace does not carry are stated in rdfs:comment only.
 rule:items a ans:CheckRule ; ans:itemCheck check:source, check:terms, check:fitness ;
-    rdfs:comment "A statement is an item. An item's failure is recorded against it, the failed item is never admitted, and a passing item stays admitted. Curability comes first: where one needed kind that is held up cannot be cured, the outcome is refuse whatever the others give. A failure whose reason is a candidate is replaceable only when the rules in force accept some statement the sender could supply." ;
+    rdfs:comment "A statement is an item. An item's failure is recorded against it, the failed item is never admitted, and a passing item stays admitted. Curability comes first: where one needed kind that is held up cannot be cured, the outcome is refuse whatever the others give. A failure whose reason is a candidate is replaceable only when the rules in force accept some statement the sender could supply. The reason missing-context is a candidate only at the fitness check." ;
     ans:candidateReason r:source-unknown, r:source-not-authoritative, r:method-not-accepted,
         r:stale-data, r:confidence-too-low, r:completeness-not-established,
-        r:superseded-by-better-source, r:representation-out-of-scope ;
+        r:superseded-by-better-source, r:representation-out-of-scope, r:missing-context ;
     ans:orderedCases ( rule:not-curable rule:configured rule:needed-replaceable rule:uncovered rule:precondition rule:other-item ) .
 rule:not-curable a ans:CheckRule ; ans:outcome o:refuse ;
     rdfs:comment "A needed kind that is held up and that no statement the sender could supply would cure, as when its list of accepted sources is empty. Refuse, with the reason that kind's statement failed for or the code the coverage rule would give." .

@@ -107,10 +107,10 @@ describe("Answerable formal graphs", () => {
     expect(model.reasons.get("source-accepted")?.groups).toHaveLength(2);
     expect(model.reasons.has("interaction")).toBe(false);
   });
-  it("preserves the eight candidate reasons and the order of the item exceptions", () => {
+  it("preserves the nine candidate reasons and the order of the item exceptions", () => {
     const paragraph =
       prose[1]?.source.split("**Replaceable failures.**")[1]?.split("A candidate is")[0] ?? "";
-    expect(model.candidates.size).toBe(8);
+    expect(model.candidates.size).toBe(9);
     expect(model.candidates).toEqual(
       new Set([...paragraph.matchAll(/`([^`]+)`/g)].map((m) => m[1])),
     );
