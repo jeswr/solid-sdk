@@ -65,7 +65,7 @@ test("Docs keeps two documents with the same name apart", async ({ page }) => {
   }
 });
 
-test("Sheets keeps a spreadsheet", async ({ page }) => {
+test("Sheets keeps a spreadsheet, and search finds its cells", async ({ page }) => {
   await page.goto("/sheets/new");
   const canvas = page.locator('canvas[id^="univer-sheet-main-canvas"]');
   await canvas.click({ position: { x: 80, y: 32 } });
@@ -76,6 +76,10 @@ test("Sheets keeps a spreadsheet", async ({ page }) => {
   expect(await sheetCsv(page)).toBe("Compost");
   await page.goto("/sheets");
   await expect(main(page).getByText("Untitled spreadsheet").first()).toBeVisible();
+  // Search reads the cells from the server; the list knows only the name.
+  await page.locator("input[data-global-search]").fill("compost");
+  const found = page.getByRole("option", { name: /Untitled spreadsheet/ }).first();
+  await expect(found).toContainText("Compost", { timeout: 20_000 });
 });
 
 test("Slides keeps a presentation", async ({ page }) => {
