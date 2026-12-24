@@ -67,3 +67,25 @@ test("a renamed place stays one place when its file is imported again", async ({
   await expect(rows(page).getByRole("button", { name: "Our bothy" })).toHaveCount(1);
   await expect(rows(page).getByRole("button", { name: "Heath bothy" })).toHaveCount(0);
 });
+
+test("a place in two of Google's lists is one place in both", async ({ page }) => {
+  for (const name of ["Want to go", "Favourites"]) {
+    await page.goto("/places?view=import");
+    await page.getByLabel("File to import").setInputFiles({
+      name: `${name}.csv`,
+      mimeType: "text/csv",
+      buffer: Buffer.from(
+        'Title,Note,URL\nSeal rock,,"https://www.google.com/maps/search/52.31,1.61"\n',
+      ),
+    });
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Imported" })).toBeVisible();
+    await settled(page);
+  }
+  await page.goto("/places?view=places");
+  for (const list of ["Want to go", "Favourites"]) {
+    await page.getByLabel("Filter by list").click();
+    await page.getByRole("option", { name: list }).click();
+    await expect(rows(page).getByRole("button", { name: "Seal rock" })).toHaveCount(1);
+  }
+});

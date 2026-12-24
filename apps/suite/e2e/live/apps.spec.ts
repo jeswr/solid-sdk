@@ -468,6 +468,34 @@ test("Trips keeps a trip and its booking, and Undo brings a deleted one back", a
   await expect(page.getByText("'Flight to Funchal' is back").first()).toBeVisible();
   await reload(page);
   await expect(flight).toBeVisible();
+  // An idea without a date, with what it costs and a note, and then its day.
+  await button(page, "Add bookings").click();
+  await page.getByRole("menuitem", { name: "Something without a date", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Add a booking", exact: true });
+  await form.getByRole("textbox", { name: "Activity", exact: true }).fill("Orchid house");
+  await form.getByText("Cost, notes and more", { exact: true }).click();
+  await form.getByLabel("Cost", { exact: true }).fill("12.50");
+  await form.getByLabel("Notes", { exact: true }).fill("Closed on Mondays");
+  await form.getByRole("button", { name: "Add booking", exact: true }).click();
+  const idea = page
+    .getByRole("region", { name: "No date yet", exact: true })
+    .getByRole("article", { name: "Orchid house" });
+  await expect(idea).toBeVisible();
+  await reload(page);
+  await expect(idea).toContainText("Closed on Mondays");
+  await expect(page.getByText(/^Cost so far .*12\.50/)).toBeVisible();
+  await button(page, "Actions for Orchid house").click();
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "Edit booking", exact: true });
+  await edit.getByLabel("No date yet", { exact: true }).uncheck();
+  await edit.getByLabel("Starts: date", { exact: true }).fill("2027-05-26");
+  await edit.getByRole("button", { name: "Save changes", exact: true }).click();
+  await reload(page);
+  await expect(
+    page
+      .getByRole("region", { name: /26 May|May 26/ })
+      .getByRole("article", { name: "Orchid house" }),
+  ).toContainText("Closed on Mondays");
   await page.goto("/trips");
   await expect(main(page).getByText("Garden show").first()).toBeVisible();
 });

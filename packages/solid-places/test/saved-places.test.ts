@@ -216,6 +216,9 @@ describe("a list from Google Takeout as CSV", () => {
     expect(lists("Want to go(12).csv")).toEqual(["Want to go"]);
     expect(lists("Porto (2027).csv")).toEqual(["Porto (2027)"]);
     expect(lists("Saved.csv")).toEqual([]);
+    const pier = "Pier,https://www.google.com/maps/search/52.1%2C1.5";
+    const { places } = list(`Title,URL,Tags\n${pier},\n${pier},Tea\n${pier},\n`, "Saved.csv");
+    expect(places.map(({ data }) => data.lists)).toEqual([["Tea"]]);
   });
   it("reads a described list in another language, and columns of coordinates", () => {
     expect(list("Zomer 2026\n\nTitel,Notitie,URL\nDuinpad,,x\n", "2026.csv").unplaced).toEqual([
