@@ -14,6 +14,8 @@ const choose = async (page: Page, name: string) => {
   await (await picker).setFiles(fixture(name));
 };
 
+// Weights are read in kilograms here; an American browser would show pounds.
+test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
   await resetHealthDemo(page);
   await seedDemoSession(page);

@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { diaryDay, shift } from "../diary-time";
-import { durationText, valueText } from "../format";
+import { changeText, distanceText, durationText, readingText, valueText } from "../format";
 import type { WorkoutSummary } from "../model";
 import { average, type DashboardCard, dailyValues } from "./dashboard";
 import type { Goals } from "./goals";
@@ -62,13 +62,13 @@ export function highlights(
     const recent = average(values(dailyValues(weight, "weight", now, 7)));
     const monthAgo = average(values(dailyValues(weight, "weight", now, 11, -25)));
     if (recent !== null && monthAgo !== null) {
-      const difference = Number((recent - monthAgo).toFixed(1));
+      const difference = changeText("weight", recent - monthAgo);
       result.push({
         id: "weight",
         text: difference
-          ? `Your weight is ${valueText("weight", Math.abs(difference))} kg ${difference > 0 ? "higher" : "lower"} than a month ago`
+          ? `Your weight is ${difference} ${recent > monthAgo ? "higher" : "lower"} than a month ago`
           : "Your weight is the same as a month ago",
-        detail: `Averaging ${valueText("weight", recent)} kg this week and ${valueText("weight", monthAgo)} kg then.`,
+        detail: `Averaging ${readingText("weight", recent)} this week and ${readingText("weight", monthAgo)} then.`,
         href: "/health/m/weight",
       });
     }
@@ -87,7 +87,7 @@ export function highlights(
       id: "workouts",
       text: `${recentRuns.length} ${recentRuns.length === 1 ? "workout" : "workouts"} in the last 7 days`,
       detail: metres
-        ? `${(metres / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} km in total.`
+        ? `${distanceText(metres)} in total.`
         : seconds
           ? `${durationText(seconds)} in total.`
           : "Open them to see your routes.",

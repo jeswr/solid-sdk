@@ -43,6 +43,7 @@ import type { Measurement, MetricKind, Precondition } from "../lib/model";
 import { HealthPrivacyError } from "../lib/model/privacy";
 import { DiaryProvider } from "./diary-context";
 import { type ReadingActions, showEdits, useReadingEdits } from "./readings";
+import { useStoredUnits, useUnitRefresh } from "./units";
 
 export type AsyncState<T> =
   | { status: "loading" }
@@ -167,6 +168,7 @@ export function HealthProvider({
       clearTimeout(timer);
     };
   }, [session, store, invalidate, enabled]);
+  useStoredUnits(store, boot.status === "ready", revision);
   const mutate = useCallback(
     async <T,>(write: () => Promise<T>, message?: string): Promise<T> => {
       setSaving((value) => value + 1);
@@ -330,6 +332,7 @@ export function HealthProvider({
 }
 export function useHealth() {
   useDateRefresh();
+  useUnitRefresh();
   const context = useContext(Context);
   if (!context) throw new Error("Health provider is required");
   return context;

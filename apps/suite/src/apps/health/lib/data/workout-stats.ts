@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { diaryDay, diaryMonday, shift } from "../diary-time";
+import { distanceText, distanceUnit, metresInUnit } from "../format";
 import { type GpxTrackPoint, haversineMetres, type WorkoutSummary } from "../model";
 import { kindOf, SOMETHING_ELSE } from "./own-workouts";
 
@@ -18,42 +19,49 @@ export function paceOf(metres: number | null, seconds: number | null): number | 
     ? seconds / (metres / KILOMETRE)
     : null;
 }
-/** "6:05 /km" */
-export function paceText(secondsPerKilometre: number): string {
-  const total = Math.round(secondsPerKilometre);
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")} /km`;
-}
+const clock = (seconds: number) => {
+  const total = Math.round(seconds);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+};
+/** "6:05 /km", or for each mile */
+export const paceText = (secondsPerKilometre: number): string =>
+  `${clock((secondsPerKilometre * metresInUnit()) / KILOMETRE)} /${distanceUnit()}`;
 /** Its own name, or else what kind it was. "Other" is no name for anything. */
 export const workoutKind = ({ activity }: Pick<WorkoutSummary, "activity">) =>
   activity === "Other" ? undefined : activity;
 export const workoutName = (workout: Pick<WorkoutSummary, "name" | "activity">): string =>
   workout.name || workoutKind(workout) || "Workout";
-/** How fast, the way people say it for what they did: a ride in km/h, a swim for each 100 m. */
+/** How fast, the way people say it for what they did: a ride by the hour, a swim for each 100 m. */
 export function speedOf(workout: WorkoutSummary): { label: string; text: string } | null {
   const pace = paceOf(metresOf(workout), secondsOf(workout));
   if (pace === null) return null;
   if (workout.activity === "Ride")
     return {
       label: "Average speed",
-      text: `${(3600 / pace).toLocaleString(undefined, { maximumFractionDigits: 1 })} km/h`,
+      text: distanceText((3600 / pace) * KILOMETRE)
+        .replace(/ km$/, " km/h")
+        .replace(/ mi$/, " mph"),
     };
   const swim = workout.activity === "Other" && workout.name === "Swimming";
   return {
     label: "Average pace",
-    text: swim ? paceText(pace / 10).replace("/km", "/100 m") : paceText(pace),
+    text: swim ? `${clock(pace / 10)} /100 m` : paceText(pace),
   };
 }
 export interface Split {
-  /** Metres covered; a full kilometre except for the last. */
+  /** Metres covered; a full kilometre or mile except for the last. */
   metres: number;
   seconds: number;
   climb: number;
 }
 /**
- * Time for each kilometre along the track, the crossing of each kilometre placed between the two
+ * Time for each `length` of metres along the track, the crossing of each placed between the two
  * points around it. Null when the points carry no times. Gaps between segments add no distance.
  */
-export function splits(segments: readonly (readonly GpxTrackPoint[])[]): Split[] | null {
+export function splits(
+  segments: readonly (readonly GpxTrackPoint[])[],
+  length: number = KILOMETRE,
+): Split[] | null {
   const result: Split[] = [];
   let current: Split = { metres: 0, seconds: 0, climb: 0 };
   for (const segment of segments)
@@ -69,11 +77,11 @@ export function splits(segments: readonly (readonly GpxTrackPoint[])[]): Split[]
           ? 0
           : Math.max(0, point.elevation - previous.elevation);
       let left = 1;
-      // One step can cross more than one kilometre when points are far apart.
-      while (metres > 0 && current.metres + metres * left >= KILOMETRE) {
-        const share = (KILOMETRE - current.metres) / metres;
+      // One step can cross more than one length when points are far apart.
+      while (metres > 0 && current.metres + metres * left >= length) {
+        const share = (length - current.metres) / metres;
         result.push({
-          metres: KILOMETRE,
+          metres: length,
           seconds: current.seconds + seconds * share,
           climb: current.climb + climb * share,
         });

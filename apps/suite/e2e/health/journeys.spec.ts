@@ -546,3 +546,38 @@ test("a height is typed in feet and inches", async ({ page }) => {
   await expect(sheet).toHaveCount(0);
   await expect(page.locator(".hlt-latest")).toContainText("180.3 cm");
 });
+
+test("weights are shown in stones and runs in miles once somebody chooses them", async ({
+  page,
+}) => {
+  await ready(page, "/health/m/weight", "Weight");
+  await expect(page.locator(".hlt-latest")).toContainText(/[\d.]+ kg/);
+  await page.getByRole("button", { name: "Units", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Units", exact: true });
+  await sheet
+    .getByLabel("Weight", { exact: true })
+    .selectOption({ label: "Stones and pounds (st)" });
+  await sheet.getByLabel("Distance", { exact: true }).selectOption({ label: "Miles (mi)" });
+  await accessible(page);
+  await sheet.getByRole("button", { name: "Save units", exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator(".hlt-latest")).toContainText(/\d+ st [\d.]+ lb/);
+  await accessible(page);
+  await saved(page);
+  await page.reload();
+  await expect(page.locator(".hlt-latest")).toContainText(/\d+ st [\d.]+ lb/, { timeout: 30000 });
+  await ready(page, "/health/workouts", "Workouts");
+  const first = page.getByRole("list", { name: "Workouts" }).getByRole("listitem").first();
+  await expect(first).toContainText(/\d mi/);
+  await expect(first).toContainText(/\d:\d\d \/mi/);
+  await accessible(page);
+});
+test.describe("in the United States", () => {
+  test.use({ locale: "en-US" });
+  test("Health starts out in pounds and miles", async ({ page }) => {
+    await ready(page, "/health/m/weight", "Weight");
+    await expect(page.locator(".hlt-latest")).toContainText(/[\d.]+ lb/);
+    await page.getByRole("button", { name: "Units", exact: true }).click();
+    await expect(page.getByRole("dialog").getByLabel("Weight", { exact: true })).toHaveValue("");
+  });
+});

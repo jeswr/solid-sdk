@@ -20,7 +20,9 @@ import { CATALOGUE, metricRange } from "../lib/data/metrics";
 import { periodChange } from "../lib/data/period-change";
 import { canChange } from "../lib/data/readings";
 import { diaryDay, shift } from "../lib/diary-time";
+import { unitOf } from "../lib/display-units";
 import {
+  chartScale,
   chartValueText,
   isTotal,
   monthsLabel,
@@ -35,6 +37,7 @@ import { useHealth, useMetric } from "../state/health-context";
 import { BucketTable, TrendChart } from "./charts";
 import { useMeasurement } from "./health-app";
 import { UnitNote } from "./unit-note";
+import { UnitsButton } from "./units-button";
 
 const RANGES = [
   ["7d", "Week"],
@@ -191,6 +194,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
       : []),
   ];
   const format = (value: number) => chartValueText(kind, value);
+  const axis = chartScale(kind);
   // Steps are still being counted today, so an unfinished day is no low point.
   const partial = card.id === "steps" && !weekly && series[0]?.buckets.length !== 1;
   const settled = series.map(({ buckets }) =>
@@ -254,9 +258,12 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
             </Button>
           ))}
         </fieldset>
-        <button type="button" className="hlt-text-button" onClick={() => setTable(!table)}>
-          {table ? "Show as chart" : "Show as table"}
-        </button>
+        <div className="hlt-chart-choices">
+          {unitOf(kind) && <UnitsButton />}
+          <button type="button" className="hlt-text-button" onClick={() => setTable(!table)}>
+            {table ? "Show as chart" : "Show as table"}
+          </button>
+        </div>
       </div>
       <section className="hlt-week-nav" aria-label="Period">
         <Button variant="ghost" size="sm" aria-label="Earlier" onClick={() => move(1)}>
@@ -310,7 +317,8 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
             ) : (
               <TrendChart
                 series={series}
-                unit={card.unit}
+                unit={axis.unit}
+                scale={axis.of}
                 format={format}
                 weekly={weekly}
                 label={`${card.label}, ${back ? `${weekly ? "each week's average" : "each day"}, ${span}` : weekly ? "each week's average over the last year" : `each day over the last ${range === "7d" ? "7" : "30"} days`}.`}

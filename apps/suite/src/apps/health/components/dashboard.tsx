@@ -25,7 +25,7 @@ import type { Goals, StoredGoals } from "../lib/data/goals";
 import { highlights } from "../lib/data/highlights";
 import { loadMeasurements } from "../lib/data/metrics";
 import { diaryDay } from "../lib/diary-time";
-import { chartValueText, dayLabel, durationText, valueText, whenLabel } from "../lib/format";
+import { changeText, dayLabel, durationText, unitText, valueText, whenLabel } from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
 import { useDiaryMode } from "../state/diary-mode-context";
 import { useGoals } from "../state/goals";
@@ -37,6 +37,7 @@ import { useMeasurement } from "./health-app";
 import { MedicationToday } from "./medication-today";
 import { DayLine, PressureBars, WeekBars } from "./summary-charts";
 import { UnitNote } from "./unit-note";
+import { UnitsButton } from "./units-button";
 import { WorkoutSheet } from "./workout-sheet";
 
 const HOUR = 3600;
@@ -186,7 +187,7 @@ function Reading({ card }: { card: DashboardCard }) {
     );
   return (
     <>
-      {valueText(card.kinds[0], latest.value)} <span>{card.unit}</span>
+      {valueText(card.kinds[0], latest.value)} <span>{unitText(card.kinds[0])}</span>
     </>
   );
 }
@@ -229,9 +230,9 @@ function trend(card: DashboardCard) {
   if (card.id === "weight" || card.id === "glucose") {
     const { average, previousAverage } = card;
     if (average === null || previousAverage === null) return null;
-    const difference = Number((average - previousAverage).toFixed(1));
+    const difference = changeText(card.id, average - previousAverage);
     return difference
-      ? `${chartValueText(card.id, Math.abs(difference))} ${difference > 0 ? "higher" : "lower"} than the week before`
+      ? `${difference} ${average > previousAverage ? "higher" : "lower"} than the week before`
       : "Same as the week before";
   }
   return trendText(card.change);
@@ -357,7 +358,10 @@ export function Dashboard() {
         </section>
       )}
       <section aria-labelledby="hlt-trends">
-        <h2 id="hlt-trends">Trends</h2>
+        <div className="hlt-section-heading">
+          <h2 id="hlt-trends">Trends</h2>
+          <UnitsButton />
+        </div>
         {state.status === "loading" ? (
           <LoadingSkeleton preset="grid" label="Loading metrics" />
         ) : !cards ? (

@@ -31,23 +31,32 @@ import {
   restoreWorkout,
 } from "../lib/data/workouts";
 import { shift } from "../lib/diary-time";
-import { durationText, momentLabel, spanLabel } from "../lib/format";
+import {
+  climbIn,
+  climbText,
+  climbUnit,
+  distanceIn,
+  distanceText,
+  distanceUnit,
+  durationText,
+  metresInUnit,
+  momentLabel,
+  spanLabel,
+} from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
 import { useHealth, useHealthResource } from "../state/health-context";
 import { useSvgWidth } from "./charts";
+import { UnitsButton } from "./units-button";
 import { WorkoutSheet } from "./workout-sheet";
 
 const noWorkouts = (items: WorkoutSummary[]) => items.length === 0;
 const number = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 1 });
-const kilometres = (metres: number) => `${number(metres / 1000)} km`;
 function distance(item: WorkoutSummary) {
   const metres = metresOf(item);
   if (metres === null) return item.distance ?? "Not recorded";
   // What somebody typed is shown as they typed it; a track is only measured so well.
-  if (item.gpx) return kilometres(metres);
-  return metres < 1000
-    ? `${number(metres)} m`
-    : `${(metres / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 })} km`;
+  if (item.gpx) return distanceText(metres);
+  return metres < 1000 ? `${number(metres)} m` : distanceText(metres, 2);
 }
 function duration(item: WorkoutSummary) {
   const seconds = secondsOf(item);
@@ -58,7 +67,8 @@ function WeeklyDistance({ weeks, now }: { weeks: WeekTotal[]; now: Date }) {
   // Weeks of yoga and weights have no distance to show, only time.
   const timed = weeks.every(({ metres }) => !metres) && weeks.some(({ seconds }) => seconds > 0);
   const amount = ({ metres, seconds }: WeekTotal) => (timed ? seconds : metres);
-  const text = (week: WeekTotal) => (timed ? durationText(week.seconds) : kilometres(week.metres));
+  const text = (week: WeekTotal) =>
+    timed ? durationText(week.seconds) : distanceText(week.metres);
   const top = Math.max(...weeks.map(amount)) || 1;
   const span = (week: string) => {
     const start = new Date(`${week}T12:00:00`);
@@ -74,6 +84,7 @@ function WeeklyDistance({ weeks, now }: { weeks: WeekTotal[]; now: Date }) {
             ? `${latest.count} ${latest.count === 1 ? "workout" : "workouts"}${timed ? "" : `, ${durationText(latest.seconds)}`}`
             : "No workouts yet"}
         </p>
+        <UnitsButton />
       </div>
       <div
         className="hlt-bars"
@@ -97,7 +108,7 @@ function WeeklyDistance({ weeks, now }: { weeks: WeekTotal[]; now: Date }) {
                 {amount(week) > 0
                   ? timed
                     ? durationText(week.seconds)
-                    : number(week.metres / 1000)
+                    : number(distanceIn(week.metres))
                   : ""}
               </span>
             </span>
@@ -197,7 +208,7 @@ export function WorkoutsView() {
                     )}
                     {speedOf(item) && <span>{speedOf(item)?.text}</span>}
                     {item.elevationGain !== null && (
-                      <span>{Math.round(item.elevationGain)} m climb</span>
+                      <span>{climbText(item.elevationGain)} climb</span>
                     )}
                   </p>
                   {together.has(item.iri) && (
@@ -218,17 +229,19 @@ export function WorkoutsView() {
   );
 }
 function Splits({ segments }: { segments: Parameters<typeof splits>[0] }) {
-  const rows = splits(segments);
+  const length = metresInUnit();
+  const miles = distanceUnit() === "mi";
+  const rows = splits(segments, length);
   if (!rows) return null;
   const paces = rows.map(({ metres, seconds }) => seconds / (metres / 1000));
   const slowest = Math.max(...paces);
   return (
     <section className="hlt-panel" aria-labelledby="hlt-splits">
-      <h2 id="hlt-splits">Pace by kilometre</h2>
+      <h2 id="hlt-splits">{miles ? "Pace by mile" : "Pace by kilometre"}</h2>
       <table className="hlt-splits">
         <thead>
           <tr>
-            <th scope="col">Km</th>
+            <th scope="col">{miles ? "Mile" : "Km"}</th>
             <th scope="col">Pace</th>
             <th scope="col">Climb</th>
           </tr>
@@ -236,17 +249,17 @@ function Splits({ segments }: { segments: Parameters<typeof splits>[0] }) {
         <tbody>
           {rows.map((row, index) => (
             <tr key={String(index)}>
-              <th scope="row">{row.metres === 1000 ? index + 1 : number(row.metres / 1000)}</th>
+              <th scope="row">{row.metres === length ? index + 1 : number(row.metres / length)}</th>
               <td>
                 <span
                   className="hlt-split-bar"
-                  // The quicker the kilometre, the shorter its bar.
+                  // The quicker the kilometre or mile, the shorter its bar.
                   style={{ width: `${((paces[index] as number) / slowest) * 100}%` }}
                 >
                   {paceText(paces[index] as number)}
                 </span>
               </td>
-              <td>{Math.round(row.climb)} m</td>
+              <td>{climbText(row.climb)}</td>
             </tr>
           ))}
         </tbody>
@@ -389,7 +402,7 @@ export function WorkoutView({ reference }: { reference: string }) {
   const own = loaded !== null && ownWorkoutId(store, loaded.workout) !== undefined;
   const speed = loaded && speedOf(loaded.workout);
   const climb = loaded?.route?.profile.some((point) => point.elevation !== null)
-    ? `${Math.round(loaded.route.elevationGain)} m`
+    ? climbText(loaded.route.elevationGain)
     : "Not recorded";
   return (
     <div className="hlt-page hlt-narrow">
@@ -500,20 +513,22 @@ export function WorkoutView({ reference }: { reference: string }) {
                       <caption>Elevation along the route</caption>
                       <thead>
                         <tr>
-                          <th scope="col">Distance (km)</th>
-                          <th scope="col">Elevation (m)</th>
+                          <th scope="col">Distance ({distanceUnit()})</th>
+                          <th scope="col">Elevation ({climbUnit()})</th>
                         </tr>
                       </thead>
                       <tbody>
                         {loaded.route.profile.map((point, index) => (
                           <tr key={String(index)}>
                             <td>
-                              {(point.distance / 1000).toLocaleString(undefined, {
+                              {distanceIn(point.distance).toLocaleString(undefined, {
                                 maximumFractionDigits: 2,
                               })}
                             </td>
                             <td>
-                              {point.elevation === null ? "Not recorded" : number(point.elevation)}
+                              {point.elevation === null
+                                ? "Not recorded"
+                                : number(climbIn(point.elevation))}
                             </td>
                           </tr>
                         ))}
@@ -639,8 +654,8 @@ export function ElevationDrawing({
     highest = -Infinity;
   for (const point of profile)
     if (point.elevation !== null) {
-      lowest = Math.min(lowest, point.elevation);
-      highest = Math.max(highest, point.elevation);
+      lowest = Math.min(lowest, climbIn(point.elevation));
+      highest = Math.max(highest, climbIn(point.elevation));
     }
   if (lowest === Infinity) return <p className="hlt-muted">No elevation data recorded.</p>;
   const min = Math.floor(lowest),
@@ -650,7 +665,7 @@ export function ElevationDrawing({
     .filter((point) => point.elevation !== null)
     .map(
       (point) =>
-        `${60 + (point.distance / distance) * (width - 100)},${195 - (((point.elevation as number) - min) / (max - min || 1)) * 160}`,
+        `${60 + (point.distance / distance) * (width - 100)},${195 - ((climbIn(point.elevation as number) - min) / (max - min || 1)) * 160}`,
     )
     .join(" ");
   return (
@@ -659,10 +674,10 @@ export function ElevationDrawing({
       viewBox={`0 0 ${width} 240`}
       className="hlt-chart"
       role="img"
-      aria-label={`Elevation profile. Minimum ${min} m, maximum ${max} m.`}
+      aria-label={`Elevation profile. Minimum ${min} ${climbUnit()}, maximum ${max} ${climbUnit()}.`}
     >
       <text x="12" y="20">
-        m
+        {climbUnit()}
       </text>
       <text x="48" y="40" textAnchor="end">
         {max}
@@ -674,10 +689,10 @@ export function ElevationDrawing({
       <polygon points={`60,195 ${coords} ${width - 40},195`} fill="var(--app-health-soft)" />
       <polyline points={coords} fill="none" stroke="var(--app-health)" strokeWidth="1.75" />
       <text x="60" y="225" textAnchor="middle">
-        0 km
+        0 {distanceUnit()}
       </text>
       <text x={width - 40} y="225" textAnchor="end">
-        {kilometres(distance)}
+        {distanceText(distance)}
       </text>
     </svg>
   );

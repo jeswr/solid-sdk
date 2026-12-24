@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 import { readNumber } from "@/lib/amounts";
 import { dateLocale } from "@/lib/dates";
-import { isUntimed } from "./data/metrics";
+import { isUntimed, valueIn } from "./data/metrics";
+import { splitOf, unitOf, units } from "./display-units";
 import { METRICS, type Measurement, type MetricKind } from "./model";
 
 const HOUR = 3600;
@@ -99,34 +100,93 @@ export function measuredNumber(text: string): number {
 /** Whether hours reach a goal in hours. Both were divided from seconds, so compare those. */
 export const reachesHours = (hours: number, goal: number) =>
   Math.round(hours * HOUR) >= Math.round(goal * HOUR);
-/** A reading in its stored unit, without the unit's name. Sleep always names its units. */
+const TENTHS: ReadonlySet<MetricKind> = new Set(["weight", "glucose", "temperature", "height"]);
+/** Units whose smallest step anybody writes is one. */
+const digitsOf = (kind: MetricKind) => (TENTHS.has(kind) && unitOf(kind) !== "mg/dL" ? 1 : 0);
+const rounded = (value: number, digits: number) => Math.round(value * 10 ** digits) / 10 ** digits;
+/** An amount in the unit it is counted in: pounds for stones, inches for feet. */
+const counted = (kind: MetricKind, value: number) => {
+  const unit = unitOf(kind);
+  return unit === null ? value : valueIn(kind, value, splitOf(unit)?.unit ?? unit);
+};
+function amountText(kind: MetricKind, amount: number): string {
+  const split = splitOf(unitOf(kind));
+  if (!split) return number(amount, digitsOf(kind));
+  // Rounded before it is split, so that nothing is 5 ft 12 in.
+  const whole = rounded(amount, 1);
+  const first = Math.floor(whole / split.per);
+  return `${number(first, 0)} ${split.short[0]} ${number(whole - first * split.per, 1)} ${split.short[1]}`;
+}
+/** A stored reading without the unit's name. Sleep, stones and feet always name theirs. */
 export function valueText(kind: MetricKind, value: number): string {
   if (kind === "sleep") return durationText(value);
-  return number(value, TENTHS.has(kind) ? 1 : 0);
+  return amountText(kind, counted(kind, value));
 }
-const TENTHS: ReadonlySet<MetricKind> = new Set(["weight", "glucose", "temperature", "height"]);
-const UNIT_NAMES: Record<MetricKind, string> = {
+const UNIT_NAMES: Record<
+  Exclude<MetricKind, "weight" | "glucose" | "temperature" | "height">,
+  string
+> = {
   steps: "steps",
   heartRate: "bpm",
   sleep: "",
-  weight: "kg",
   systolic: "mmHg",
   diastolic: "mmHg",
-  glucose: "mmol/L",
-  temperature: "°C",
   oxygen: "%",
-  height: "cm",
 };
+const SYMBOLS: Readonly<Record<string, string>> = { Cel: "°C", "[degF]": "°F" };
 export function unitText(kind: MetricKind): string {
-  return UNIT_NAMES[kind];
+  const unit = unitOf(kind);
+  if (unit === null) return UNIT_NAMES[kind as keyof typeof UNIT_NAMES];
+  return splitOf(unit) ? "" : (SYMBOLS[unit] ?? unit);
 }
+const joined = (text: string, unit: string) => `${text}${unit && unit !== "%" ? ` ${unit}` : unit}`;
 /** A reading with its unit: "73.2 kg", "7 h 12 min", "97%". */
 export function readingText(kind: MetricKind, value: number): string {
-  const unit = unitText(kind);
-  return `${valueText(kind, value)}${unit && unit !== "%" ? ` ${unit}` : unit}`;
+  return joined(valueText(kind, value), unitText(kind));
 }
 /** Chart values are in display units, where sleep is in hours. */
 export function chartValueText(kind: MetricKind, value: number): string {
   return readingText(kind, kind === "sleep" ? value * HOUR : value);
 }
+type Compared = "weight" | "glucose";
+function differenceText(kind: Compared, amount: number): string | null {
+  const size = rounded(Math.abs(amount), digitsOf(kind));
+  if (!size) return null;
+  const split = splitOf(unitOf(kind));
+  return split && size < split.per
+    ? `${number(size, 1)} ${split.short[1]}`
+    : joined(amountText(kind, size), unitText(kind));
+}
+/** How big a difference between stored values is: "1.5 kg", "3.3 lb". Null when none is left to see. */
+export const changeText = (kind: Compared, difference: number): string | null =>
+  differenceText(kind, counted(kind, difference));
+/** The difference between two readings as they are shown, so that the sum on paper is right. */
+export function gapText(kind: Compared, from: number, to: number): string | null {
+  const shown = (value: number) => rounded(counted(kind, value), digitsOf(kind));
+  return differenceText(kind, shown(to) - shown(from));
+}
+/** What a chart's axis counts in, and how. Stones and feet go in parts there. */
+export function chartScale(kind: MetricKind): { unit: string; of(value: number): number } {
+  const unit = unitOf(kind);
+  return unit === null
+    ? { unit: kind === "sleep" ? "h" : unitText(kind), of: (value) => value }
+    : {
+        unit: unitText(kind) || unit,
+        of: (value) => valueIn(kind, value, unit === "st" ? "[stone_av]" : unit),
+      };
+}
+
+const METRES = { km: 1000, mi: 1609.344 } as const;
+const METRES_IN_A_FOOT = 0.3048;
+export const distanceUnit = () => units().distance;
+/** Metres in the unit that distances are shown in. */
+export const distanceIn = (metres: number) => metres / METRES[distanceUnit()];
+export const metresInUnit = () => METRES[distanceUnit()];
+export const distanceText = (metres: number, digits = 1) =>
+  `${number(distanceIn(metres), digits)} ${distanceUnit()}`;
+/** Climbs go in feet with miles. */
+export const climbUnit = () => (distanceUnit() === "mi" ? "ft" : "m");
+export const climbIn = (metres: number) =>
+  climbUnit() === "ft" ? metres / METRES_IN_A_FOOT : metres;
+export const climbText = (metres: number) => `${Math.round(climbIn(metres))} ${climbUnit()}`;
 export const isTotal = (kind: MetricKind) => METRICS[kind].sum;

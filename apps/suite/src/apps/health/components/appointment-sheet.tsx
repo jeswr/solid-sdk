@@ -19,7 +19,7 @@ import {
 import { CATALOGUE } from "../lib/data/metrics";
 import type { ClinicalRecord } from "../lib/data/records";
 import { diaryDay } from "../lib/diary-time";
-import { capital, chartValueText, readingText } from "../lib/format";
+import { capital, chartValueText, gapText, readingText } from "../lib/format";
 import { scheduleText } from "./medication-detail";
 
 export const PARTS = [
@@ -161,10 +161,9 @@ function BloodPressure({ value }: { value: PressureSummary }) {
 }
 function Weight({ value }: { value: WeightSummary }) {
   const { first, last, count, least, most } = value;
-  const kg = (amount: number) => readingText("weight", amount);
-  const on = (entry: typeof first) => `${kg(entry.value)} on ${formatDay(entry.at)}`;
-  // The difference between the two numbers shown, so that the sum on paper is right.
-  const change = Math.round(last.value * 10) / 10 - Math.round(first.value * 10) / 10;
+  const weight = (amount: number) => readingText("weight", amount);
+  const on = (entry: typeof first) => `${weight(entry.value)} on ${formatDay(entry.at)}`;
+  const change = gapText("weight", first.value, last.value);
   return (
     <Block title="Weight">
       {count === 1 ? (
@@ -172,10 +171,8 @@ function Weight({ value }: { value: WeightSummary }) {
       ) : (
         <p>
           {on(first)}, then {on(last)}:{" "}
-          {Math.abs(change) < 0.05
-            ? "no change"
-            : `${kg(Math.abs(change))} ${change > 0 ? "more" : "less"}`}
-          . Lowest {kg(least)}, highest {kg(most)}, from {plural(count, "reading")}.
+          {change ? `${change} ${last.value > first.value ? "more" : "less"}` : "no change"}. Lowest{" "}
+          {weight(least)}, highest {weight(most)}, from {plural(count, "reading")}.
         </p>
       )}
     </Block>

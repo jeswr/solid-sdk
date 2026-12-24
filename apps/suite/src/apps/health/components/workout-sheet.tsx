@@ -20,6 +20,7 @@ import {
 } from "../lib/data/own-workouts";
 import { metresOf, secondsOf, workoutName } from "../lib/data/workout-stats";
 import { isToCome } from "../lib/diary-time";
+import { units } from "../lib/display-units";
 import { daysAgo, durationText, measuredNumber, wholeNumber } from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
 import { useHealth } from "../state/health-context";
@@ -48,9 +49,9 @@ const NEW: Fields = {
   unit: "km",
   note: "",
 };
-const unitFor = (kind: WorkoutKind): Unit => (kind.label === "Swimming" ? "m" : "km");
+const unitFor = (kind: WorkoutKind): Unit => (kind.label === "Swimming" ? "m" : units().distance);
 function fieldsOf(workout: WorkoutSummary | undefined): Fields {
-  if (!workout) return NEW;
+  if (!workout) return { ...NEW, unit: unitFor(NEW.kind) };
   const known = kindOf(workout);
   const minutes = Math.round((secondsOf(workout) ?? 0) / 60);
   const metres = metresOf(workout);

@@ -1919,3 +1919,17 @@ section > .hlt-records {
 .hlt-start-aside {
   margin-inline-end: auto;
 }
+.hlt-chart-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+}
+.hlt-unit-choice {
+  display: grid;
+  gap: var(--space-1);
+  margin-block: var(--space-2);
+}
+.hlt-unit-choice select {
+  width: 100%;
+  min-width: 0;
+}
