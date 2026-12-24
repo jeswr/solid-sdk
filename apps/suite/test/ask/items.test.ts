@@ -116,6 +116,23 @@ describe("events", () => {
     // The calendar itself was not read, so its name is not known.
     expect(event).not.toHaveProperty("group");
   });
+  it("says between which days it wrote out a repeating event, when there are more", async () => {
+    const repeating = (start: string, rule: string) =>
+      one(
+        rdf(
+          "calendar/work/standup.ttl",
+          `<#it> a sched:CalendarEvent; sched:summary "Stand-up"; sched:timeZone "Europe/London"; sched:startTime "${start}T09:30:00Z"^^xsd:dateTime; sched:recurrence [ a sched:RecurrenceRule; sched:frequency "DAILY" ${rule} ].`,
+        ),
+      );
+    // Every day of the 490 is there: nothing is cut off before the day that `repeats` gives.
+    const endless = await repeating("2020-01-01", "");
+    expect(endless.repeats).toEqual({ from: "2026-09-24", to: "2028-01-27" });
+    expect(endless.occurrences?.at(-1)?.start.slice(0, 10)).toBe("2028-01-27");
+    // One that has a last time leaves nothing out.
+    const ended = await repeating("2026-12-21", "; sched:count 3");
+    expect(ended.occurrences).toHaveLength(3);
+    expect(ended.repeats).toEqual({});
+  });
   const hosted = async (data: object, path = "events/party/event.ttl") => {
     const url = `${ROOT}${path}`;
     const store = events.Event.build(url, {

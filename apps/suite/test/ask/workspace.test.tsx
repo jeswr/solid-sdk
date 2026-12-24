@@ -188,6 +188,23 @@ it("keeps what it can and cannot do in one disclosure", async () => {
   fireEvent.click(within(how).getByRole("button", { name: "Read my pod again", hidden: true }));
   expect(refresh).toHaveBeenCalledOnce();
 });
+it("says beside the answer when some files were not read", async () => {
+  await open({}, { limited: true });
+  await ask("When does my passport expire?");
+  const region = () => screen.getByRole("region", { name: "Answer" });
+  expect(region().textContent).toContain("Some of your files couldn't be read");
+  cleanup();
+  await open();
+  await ask("When does my passport expire?");
+  expect(region().textContent).not.toContain("couldn't be read");
+});
+it("says beside a closest match which words were not taken into account", async () => {
+  await open();
+  await ask("Has my passport not expired?");
+  const { textContent } = screen.getByRole("region", { name: "Answer" });
+  expect(textContent).toContain("“not”");
+  expect(textContent).not.toMatch(/Yes|No\./);
+});
 it("says what to do with an empty pod, and when it is offline", async () => {
   mocks.connection = "offline";
   await open({}, { items: [] });

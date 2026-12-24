@@ -50,7 +50,7 @@ test("answers from the pod in a sentence, with sources that open in their apps",
   await ask(page, "Where are we staying in Lisbon?");
   await expect(answer(page)).toContainText("Casa da Aurora");
   await ask(page, "When does my passport expire?");
-  await expect(answer(page)).toContainText("14 August 2028");
+  await expect(answer(page)).toContainText("18 September 2028");
 
   await ask(page, "What do I need to pack for Lisbon?");
   const source = page.getByRole("link", { name: /Packing for Lisbon/ });

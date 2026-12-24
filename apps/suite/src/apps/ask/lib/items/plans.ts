@@ -26,10 +26,11 @@ export type ItemReader = (
 ) => PodItem[] | Promise<PodItem[]>;
 
 const DAY_MS = 86_400_000;
-/** How far a repeating event is written out, and the most times it is. */
+/** How far a repeating event is written out. Even a daily one is under 500 times in all. */
 const BEHIND_DAYS = 90;
 const AHEAD_DAYS = 400;
-const MAX_TIMES = 250;
+/** How far to look for one more time after that, to tell whether any were left out. */
+const BEYOND_DAYS = 1100;
 
 const written = (value: CalendarDate): string =>
   value instanceof Date ? value.toISOString() : value.slice(0, 10);
@@ -40,27 +41,34 @@ function lastOf(event: CalendarEvent): string | undefined {
   const last = new Date(Date.parse(`${event.end.slice(0, 10)}T00:00:00Z`) - DAY_MS);
   return last.toISOString().slice(0, 10);
 }
-function timesOf(event: CalendarEvent, source: PodSource): PodOccurrence[] {
-  if (!event.recurrence) return [];
-  const now = source.now.getTime();
-  return expandEvent(
-    event,
-    new Date(now - BEHIND_DAYS * DAY_MS),
-    new Date(now + AHEAD_DAYS * DAY_MS),
-    source.timeZone,
-  )
-    .slice(0, MAX_TIMES)
-    .map((time) => {
-      const end = lastOf(time);
-      return { start: written(time.start), ...(end ? { end } : {}) };
-    });
+/** The times of a repeating event, and between which days they are all of them. */
+function timesOf(
+  event: CalendarEvent,
+  source: PodSource,
+): { occurrences?: PodOccurrence[]; repeats?: NonNullable<PodItem["repeats"]> } {
+  if (!event.recurrence) return {};
+  const at = (days: number) => new Date(source.now.getTime() + days * DAY_MS);
+  const day = (date: Date) => date.toISOString().slice(0, 10);
+  const [from, to] = [at(-BEHIND_DAYS), at(AHEAD_DAYS)];
+  const occurrences = expandEvent(event, from, to, source.timeZone).map((time) => {
+    const end = lastOf(time);
+    return { start: written(time.start), ...(end ? { end } : {}) };
+  });
+  const later = expandEvent(event, to, at(BEYOND_DAYS), source.timeZone).length > 0;
+  return {
+    occurrences,
+    repeats: {
+      ...(new Date(event.start) < from ? { from: day(from) } : {}),
+      ...(later ? { to: day(to) } : {}),
+    },
+  };
 }
 
 export const calendarEvent: ItemReader = ({ url, dataset, modified }, source) => {
   const event = parseEvent(url, dataset);
   if (!event) return [];
   const calendar = event.inCalendar;
-  const occurrences = timesOf(event, source);
+  const { occurrences, repeats } = timesOf(event, source);
   return [
     item({
       url: `${url}#it`,
@@ -72,6 +80,7 @@ export const calendarEvent: ItemReader = ({ url, dataset, modified }, source) =>
       start: written(event.start),
       end: lastOf(event),
       occurrences,
+      repeats,
       group:
         calendar === undefined
           ? undefined

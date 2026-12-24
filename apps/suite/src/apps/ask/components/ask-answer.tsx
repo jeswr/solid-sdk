@@ -187,6 +187,11 @@ export function AskAnswer({
               : "Try a name, a date or a different word. Files that Ask can't read, such as PDFs and pictures, are not searched."}
           </p>
         )}
+        {state.reading?.limited && (
+          <p className="ask-muted">
+            Some of your files couldn't be read, so this may not be complete.
+          </p>
+        )}
         {byModel && (
           <p className="ask-muted">Written by an AI model. Check it against the sources.</p>
         )}

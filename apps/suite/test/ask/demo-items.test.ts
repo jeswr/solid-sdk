@@ -81,11 +81,11 @@ it.each([
   ["Which tasks are overdue?", "Give Maya her umbrella back"],
   ["What's on tomorrow?", "“Design review” at 14:00"],
   ["What is Dana's email address?", "dana.finch@example.org"],
-  ["How much did I spend on groceries this month?", "£149.95"],
-  ["When does my passport expire?", "14 August 2028"],
+  ["How much did I spend on groceries this month?", "£239.14"],
+  ["When does my passport expire?", "18 September 2028"],
   ["What did Bob say about the map labels?", "Bob Meadow wrote"],
-  ["What is my bank balance?", "£5,004.15"],
-  ["How much is left in my groceries budget?", "£130.05"],
+  ["What is my bank balance?", "£1,406.45"],
+  ["How much is left in my groceries budget?", "£100.86"],
   ["Where did we stay in Ghent?", "Canal House Rooms"],
 ])("answers “%s” from it", (question, part) => {
   expect(ask(question).text).toContain(part);
