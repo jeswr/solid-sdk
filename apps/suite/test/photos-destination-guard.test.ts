@@ -81,7 +81,7 @@ function pod(docs: Record<string, string>, failing: string[] = []) {
   const session = { mode: "solid", storageUrl: root, webId: owner, fetch } as unknown as PodSession;
   return { session, requests };
 }
-const writes = (requests: { method: string }[]) =>
+const writes = (requests: { method: string; url: string }[]) =>
   requests.filter(({ method }) => !["GET", "HEAD"].includes(method));
 
 beforeEach(() => {

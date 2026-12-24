@@ -13,7 +13,7 @@ import {
 } from "@jeswr/solid-photos";
 import { parse } from "exifr";
 import { localClock } from "../library/dates.js";
-import { type MovieReading, readMovie } from "./mp4.js";
+import { type LeftOut, type MovieReading, readMovie } from "./mp4.js";
 
 /** exifr is configured to retain numeric orientation and EXIF wall-clock dates. */
 export function mapExif(tags: Record<string, unknown>): ExifMetadata {
@@ -114,6 +114,8 @@ export interface PreparedPhoto {
   original: Blob;
   thumbnail: Blob;
   plan: ThumbnailPlan;
+  /** Parts of a video that had to go with its location. */
+  leftOut?: readonly LeftOut[];
 }
 /** Details from outside the file (e.g. a Google Takeout sidecar), used only where EXIF has none. */
 export interface CaptureMetadata {
@@ -221,5 +223,6 @@ export async function preparePhoto(
     original,
     thumbnail,
     plan,
+    ...(reading?.leftOut?.length ? { leftOut: reading.leftOut } : {}),
   };
 }

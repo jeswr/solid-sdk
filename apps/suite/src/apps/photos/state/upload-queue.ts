@@ -2,6 +2,7 @@
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { statusOf } from "../lib/data/shared";
 import type { UploadResult } from "../lib/data/upload";
+import { leftOutText } from "../lib/model/location-copy";
 import type { KeptUpload, UploadStore } from "./upload-store";
 
 export type UploadStatus =
@@ -20,6 +21,7 @@ export interface QueuedUpload {
   readonly status: UploadStatus;
   /** Bytes, roughly: a file counts in steps. */
   readonly sent: number;
+  /** Why it wasn't uploaded, or what is missing from it now that it is. */
   readonly reason?: string;
 }
 export interface UploadState {
@@ -415,17 +417,17 @@ export class UploadQueue {
       if (!result.ok) throw result.error;
       this.proven = true;
       this.pace.bytes += entry.size;
-      this.done(entry);
+      this.done(entry, result.leftOut && leftOutText(result.leftOut));
       await this.work.uploaded(result.url).catch(() => {});
     } catch (error) {
       this.failed(entry, error);
     }
   }
-  private done(entry: Entry) {
+  private done(entry: Entry, reason?: string) {
     // The file is no longer needed: a few hundred would fill a phone's memory.
     delete entry.file;
     this.forget([entry]);
-    this.set(entry, "done");
+    this.set(entry, "done", reason);
   }
   private failed(entry: Entry, error: unknown) {
     const offline = typeof navigator !== "undefined" && navigator.onLine === false;

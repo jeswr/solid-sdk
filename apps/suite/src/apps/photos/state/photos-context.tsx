@@ -877,6 +877,12 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
                 return (s) => s;
               },
             );
+            const partly = results.filter((result) => result.ok && result.leftOut).length;
+            if (partly)
+              toast(
+                `${plural(partly, "video")} imported without subtitles or chapters that hold a location, or that can't be checked for one.`,
+                { duration: 15_000 },
+              );
             return items.map((item, index): string | TakeoutFailure => {
               const result = results[index];
               if (!result) return { kind: "pod" };

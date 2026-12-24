@@ -69,8 +69,10 @@ export function UploadPanel({
     done.reduce((sum, { size }) => sum + size, 0) + active.reduce((sum, { sent }) => sum + sent, 0);
   const percent = total ? Math.round((sent / total) * 100) : 0;
   const problems = failed.length + missing.length;
+  /** Uploaded, but without something the file had. */
+  const partly = done.filter(({ reason }) => reason);
   // Opens by itself for what only the person can settle.
-  const open = opened ?? (!going && problems > 0);
+  const open = opened ?? (!going && problems + partly.length > 0);
   const title = going
     ? paused
       ? `Paused at ${done.length.toLocaleString()} of ${count.toLocaleString()}`
@@ -88,6 +90,7 @@ export function UploadPanel({
         : undefined,
     failed.length ? `${failed.length.toLocaleString()} couldn't be uploaded` : undefined,
     missing.length ? `${missing.length.toLocaleString()} to choose again` : undefined,
+    partly.length ? `${plural(partly.length, "video")} without some details` : undefined,
     duplicate.length ? `${duplicate.length.toLocaleString()} already in your library` : undefined,
   ].filter(Boolean);
   const Icon = going
@@ -167,6 +170,11 @@ export function UploadPanel({
                   Choose files
                 </Button>
               }
+            />
+            <Names
+              title={`${plural(partly.length, "video")} uploaded without some details`}
+              note="Anything that could tell where a video was taken is removed from it. The file on this device still has it all."
+              items={partly}
             />
             <Names
               title={`${duplicate.length} already in your library`}
