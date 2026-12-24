@@ -10,6 +10,7 @@ import {
   FileTypeIcon,
   toast,
 } from "@jeswr/suite-ui";
+import { downloadBlobUrl, rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { boundedBlob } from "@/apps/drive/lib/preview/image-resolver";
@@ -42,7 +43,7 @@ function RemoteFile({ url, name }: { url: string; name: string }) {
         toast.error(`${name} is too large to download here.`);
         return setState("ready");
       }
-      const src = URL.createObjectURL(new Blob([blob], { type: "application/octet-stream" }));
+      const src = downloadBlobUrl(new Blob([blob]));
       const link = document.createElement("a");
       link.href = src;
       link.download = name;
@@ -134,7 +135,7 @@ function useInlineImage(url: string) {
       }
       const blob = await boundedBlob(response, MAX_INLINE_IMAGE_BYTES, controller.signal);
       if (!blob || controller.signal.aborted) return "file";
-      src = URL.createObjectURL(new Blob([blob], { type }));
+      src = rasterBlobUrl(new Blob([blob], { type }));
       return { src };
     };
     void read()
