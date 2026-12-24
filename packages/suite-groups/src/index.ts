@@ -782,14 +782,20 @@ export class GroupDirectory {
       const id = `${entry.url}#this`;
       // An empty, not yet provisioned folder lists nothing; any group needs a sealed, safe folder.
       if (!found) await this.assertFolder("groups");
-      const safe = await this.inherits(this.document(id), this.container, publicReadModes).catch(
-        (error) => {
-          // Rules of its own that can't be understood are not the folder's.
-          if (isRoleError(error)) return false;
-          throw error;
-        },
-      );
-      const group = await this.readGroup(entry.url);
+      let document: string;
+      try {
+        document = this.document(id);
+      } catch {
+        // No group has such an address, so what is there is neither read nor trusted.
+        unreadable.push({ id, reason: "content" });
+        continue;
+      }
+      const safe = await this.inherits(document, this.container, publicReadModes).catch((error) => {
+        // Rules of its own that can't be understood are not the folder's.
+        if (isRoleError(error)) return false;
+        throw error;
+      });
+      const group = await this.readGroup(document);
       if (safe && group?.members)
         groups.push({
           id,

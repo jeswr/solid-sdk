@@ -1915,6 +1915,19 @@ describe("one odd document among the groups (sst-bbsh C-24)", () => {
     expect(addGrant).not.toHaveBeenCalled();
   });
 
+  it("lists the others beside a file whose address no group can have, without reading it", async () => {
+    const { directory, storage, good } = await pair();
+    const url = `${root}groups/book%20club.ttl`;
+    await storage.create(`${root}groups/`, "", {
+      name: "book club.ttl",
+      contentType: "text/turtle",
+    });
+    const { groups, unreadable } = await directory.listing();
+    expect(groups.map((group) => group.id)).toContain(good.id);
+    expect(unreadable).toEqual([{ id: `${url}#this`, reason: "content" }]);
+    expect(vi.mocked(storage.readRdf).mock.calls.some(([read]) => read === url)).toBe(false);
+  });
+
   it("names one with access rules of its own without trusting it", async () => {
     const { directory, good, odd, url } = await pair();
     roles.set(url, roles.get(`${root}groups/`) ?? []);

@@ -102,7 +102,12 @@ export function NotificationsTray({
           {clearable && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <IconButton label="Notification options" size="icon-sm" ref={menuButton}>
+                <IconButton
+                  label="Notification options"
+                  variant="ghost"
+                  size="icon-sm"
+                  ref={menuButton}
+                >
                   <MoreVertical size={16} aria-hidden="true" />
                 </IconButton>
               </DropdownMenuTrigger>
