@@ -99,6 +99,12 @@ export function privateImage(
         let anchor: HTMLAnchorElement | undefined;
         let prompt: HTMLElement | undefined;
         let current = node;
+        let selected = false;
+        /** A picture waiting for consent is hidden, so it has no size to change. */
+        const offerResize = () => {
+          if (selected && editor.isEditable && !dom.hidden) handle.show();
+          else handle.hide();
+        };
         const present = () => {
           const alt = String(current.attrs.alt ?? "");
           dom.alt =
@@ -157,6 +163,7 @@ export function privateImage(
           if (!alive || !src) return;
           dom.dataset.docsImageState = "loading";
           present();
+          offerResize();
           void readPodImage(src, fetchImpl, abort.signal)
             .then((blob) => {
               if (alive) {
@@ -208,18 +215,19 @@ export function privateImage(
           update(next) {
             if (next.type !== current.type || next.attrs.src !== current.attrs.src) return false;
             current = next;
-            const resizing = handle.element.isConnected;
             present();
-            if (resizing) handle.show();
+            offerResize();
             return true;
           },
           selectNode() {
             wrapper.classList.add("ProseMirror-selectednode");
-            if (editor.isEditable) handle.show();
+            selected = true;
+            offerResize();
           },
           deselectNode() {
             wrapper.classList.remove("ProseMirror-selectednode");
-            handle.hide();
+            selected = false;
+            offerResize();
           },
           // The handle and the prompt's buttons are controls, so the editor ignores their events.
           stopEvent: ({ target }) =>

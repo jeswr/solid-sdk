@@ -17,8 +17,9 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { useEffect, useRef, useState } from "react";
-import { useDisplayNames } from "@/lib/profile/use-display-names";
 import { ContactPicker } from "@/shell/share/contact-picker";
+import { MissingAccounts } from "@/shell/share/missing-accounts";
+import { useAccountCheck } from "@/shell/share/use-account-check";
 import { type Audience, type FormAccess, FormAccessError, MAX_PEOPLE } from "../lib/data/access";
 import { fillLink } from "../lib/form-url";
 import { unfinished } from "../lib/questions";
@@ -75,8 +76,6 @@ export function ShareDialog({
   const [busy, setBusy] = useState(true);
   const [problem, setProblem] = useState<FormAccessError>();
   const content = useRef<HTMLDivElement>(null);
-  const nameOf = useDisplayNames(people.map(({ webId }) => webId));
-  const useProfile = (webId: string) => ({ displayName: nameOf(webId), loading: false });
   const show = (next: FormAccess) => {
     setAccess(next);
     put({ ...form, access: next });
@@ -110,10 +109,20 @@ export function ShareDialog({
   const open = access?.status === "open" ? access.audience : undefined;
   // The owner can always answer, so naming them adds nobody.
   const others = people.flatMap(({ webId }) => (webId === session.webId ? [] : [webId]));
+  const accounts = useAccountCheck(
+    people.map(({ webId }) => webId),
+    // People from Contacts come with a name, and people who can answer already were chosen before.
+    new Set([
+      ...people.flatMap(({ webId, displayName }) => (displayName ? [webId] : [])),
+      ...(open?.kind === "people" ? open.webIds : []),
+    ]),
+  );
+  const unknown = kind === "people" ? accounts.missing : [];
   const wanted: Audience = kind === "people" ? { kind, webIds: others } : { kind };
   const changed = JSON.stringify(wanted) !== JSON.stringify(open);
   const ready =
-    !issues.length && (kind !== "people" || (others.length > 0 && others.length <= MAX_PEOPLE));
+    !issues.length &&
+    (kind !== "people" || (!accounts.checking && others.length > 0 && others.length <= MAX_PEOPLE));
   const link = fillLink(window.location.origin, shape);
   return (
     <Dialog open onOpenChange={(value) => !value && !busy && close()}>
@@ -219,13 +228,16 @@ export function ShareDialog({
               ))}
             </RadioGroup>
             {kind === "people" && (
-              <ContactPicker
-                value={people}
-                onChange={setPeople}
-                query={query}
-                onQueryChange={setQuery}
-                useProfile={useProfile}
-              />
+              <>
+                <ContactPicker
+                  value={people}
+                  onChange={setPeople}
+                  query={query}
+                  onQueryChange={setQuery}
+                  useProfile={accounts.profile}
+                />
+                <MissingAccounts webIds={unknown} />
+              </>
             )}
             <div className="fm-actions">
               {(!open || changed) && (
@@ -238,7 +250,15 @@ export function ShareDialog({
                     }, "The form is open for answers")
                   }
                 >
-                  {busy ? "Working…" : open ? "Change who can answer" : "Open for answers"}
+                  {busy
+                    ? "Working…"
+                    : unknown.length
+                      ? open
+                        ? "Change anyway"
+                        : "Open anyway"
+                      : open
+                        ? "Change who can answer"
+                        : "Open for answers"}
                 </Button>
               )}
               {open && (

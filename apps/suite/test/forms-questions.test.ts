@@ -49,6 +49,7 @@ import {
 } from "../src/apps/forms/lib/questions";
 import { buildForm, templates } from "../src/apps/forms/lib/templates";
 import { formatDay } from "../src/lib/dates";
+import { allowDeviceWrites, discardUnsavedKeys } from "../src/lib/session/device-storage";
 
 const SHAPE = "https://pod.example/forms/a.ttl#form";
 const literal = (...values: string[]) => ({
@@ -565,6 +566,16 @@ describe("drafts on this device", () => {
     expect(localStorage).toHaveLength(1);
     dropDraft("https://a.example/#me", SHAPE);
     expect(localStorage).toHaveLength(0);
+  });
+  it("puts nothing back after the person discarded their unsent work", () => {
+    const webId = "https://a.example/#me";
+    discardUnsavedKeys(webId);
+    keepDraft(webId, SHAPE, draft);
+    expect(localStorage).toHaveLength(0);
+    allowDeviceWrites({ webId });
+    keepDraft(webId, SHAPE, draft);
+    expect(localStorage).toHaveLength(1);
+    dropDraft(webId, SHAPE);
   });
   it("ignores anything it did not write, and a device that keeps nothing", () => {
     const at = `forms:answers:visitor:${SHAPE}`;

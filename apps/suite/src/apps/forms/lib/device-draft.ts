@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { deviceWritesEnded } from "@/lib/session/device-storage";
 import type { Inputs } from "./answers";
 
 /**
@@ -12,7 +13,7 @@ export interface AnswerDraft {
 }
 const KEEP_MS = 14 * 86_400_000;
 const MAX_CHARS = 200_000;
-/** Also known to `src/lib/session/app-draft-cleanup.tsx`, which removes them at sign-out. */
+/** Also known to `src/lib/session/device-storage.ts`: sign-out counts them and offers Discard. */
 const PREFIX = "forms:answers:";
 const key = (person: string | undefined, shape: string) =>
   `${PREFIX}${person ?? "visitor"}:${shape}`;
@@ -51,6 +52,7 @@ export function keepDraft(
   draft: AnswerDraft,
   now = Date.now(),
 ): void {
+  if (person && deviceWritesEnded({ webId: person })) return;
   attempt(() => {
     const body = JSON.stringify({ ...draft, at: now });
     if (body.length <= MAX_CHARS) localStorage.setItem(key(person, shape), body);

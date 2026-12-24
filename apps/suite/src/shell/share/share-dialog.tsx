@@ -56,6 +56,7 @@ import { RequiresOnline, useNeedsConnection } from "../sync/requires-online";
 import { bounded, SAVE_WRITE_TIMEOUT_MS, ShareTimeoutError } from "./bounded";
 import { ContactPicker } from "./contact-picker";
 import { clearInside, type InsideOptions } from "./inside-access";
+import { MissingAccounts } from "./missing-accounts";
 import { RequestAccess } from "./request-access";
 import styles from "./share.module.css";
 import {
@@ -702,20 +703,7 @@ function SharingContent({
                 onQueryChange={setQuery}
                 useProfile={useProfile ?? accounts.profile}
               />
-              {accounts.missing.length > 0 && (
-                <div role="alert" className={styles.unknown}>
-                  <p>Couldn't find an account at:</p>
-                  <ul>
-                    {accounts.missing.map((webId) => (
-                      <li key={webId}>{webId}</li>
-                    ))}
-                  </ul>
-                  <p>
-                    Check the address with the person before you add it. If it's wrong, they won't
-                    get access, and someone else might.
-                  </p>
-                </div>
-              )}
+              <MissingAccounts webIds={accounts.missing} />
               <RoleSelect
                 label="New person's role"
                 value={roles.includes(role) ? role : "viewer"}

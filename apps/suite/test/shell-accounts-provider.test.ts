@@ -8,6 +8,7 @@ import { I18nProvider } from "@jeswr/suite-i18n/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Doc, encodeStateAsUpdate } from "yjs";
 import { pinScope } from "../src/apps/drive/state/saved-items";
+import { openedWorkbooks, rememberWorkbook } from "../src/apps/sheets/lib/opened-shared";
 import { registerOpenCopy } from "../src/lib/session/open-copies";
 import {
   AccountsProvider,
@@ -1928,6 +1929,10 @@ describe("what sign-out leaves on the device", () => {
     }),
     [`publish:editor:1:${JSON.stringify([one.webId, `solid:${one.storageUrl}`, "p"])}`]:
       JSON.stringify({ draft: { title: "Post" } }),
+    [`forms:answers:${one.webId}:https://host.example/f.ttl#form`]: JSON.stringify({
+      id: "1",
+      inputs: { name: "Ash" },
+    }),
   };
   it.each([
     "signOut",
@@ -1939,10 +1944,25 @@ describe("what sign-out leaves on the device", () => {
     for (const key of Object.keys(appDrafts)) expect(localStorage.getItem(key), key).not.toBeNull();
     await vi.waitFor(() => expect(notice()).toBeDefined());
     expect(notice()?.[0]).toBe(
-      "2 whiteboards with unsaved changes, 1 presentation with unsaved changes and 1 Publish page with unsaved changes are still waiting on this device. They will be there when you sign in again.",
+      "2 whiteboards with unsaved changes, 1 presentation with unsaved changes, 1 Publish page with unsaved changes and 1 form with unsent answers are still waiting on this device. They will be there when you sign in again.",
     );
     await act(async () => notice()?.[1].action.onClick());
     for (const key of Object.keys(appDrafts)) expect(localStorage.getItem(key), key).toBeNull();
+  });
+
+  // The list was cleared only at sign-out, so Discard deleted the edits and left the names behind.
+  it("keeps other people's spreadsheets listed only while their edits are unsent", async () => {
+    const theirs = "https://pal.example/sheets/plan/";
+    const read = "https://pal.example/sheets/read/";
+    rememberWorkbook(one.webId, theirs, "Pal's plan");
+    rememberWorkbook(one.webId, read, "Only read");
+    await mirror(`suite.sheets.workbook:${JSON.stringify([one.webId, theirs])}`, true);
+    await render();
+    await act(() => accounts.signOut("one"));
+    await vi.waitFor(() => expect(notice()).toBeDefined());
+    expect(openedWorkbooks(one.webId).map(({ container }) => container)).toEqual([theirs]);
+    await act(async () => notice()?.[1].action.onClick());
+    expect(localStorage.getItem(`suite.sheets.opened.v1:${one.webId}`)).toBeNull();
   });
 
   it("withdraws Discard once the account signs in again in another tab", async () => {

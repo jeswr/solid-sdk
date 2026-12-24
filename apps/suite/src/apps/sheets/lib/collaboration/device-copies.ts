@@ -85,12 +85,13 @@ export async function clearSentCopy(webId: string, workbook: string): Promise<bo
     }
   };
   const namespace = workbookMirrorName(webId, workbook);
-  const { active, retired } = await inspect(namespace, async (registry) => ({
+  const { active, retired, unsent } = await inspect(namespace, async (registry) => ({
     active: await registry.get("activeMirror"),
     // Copies of earlier incarnations are kept only for the unsent edits in them.
     retired: String((await registry.get("retiredMirrors")) ?? "[]") !== "[]",
+    unsent: await hasUnconfirmedLocalState(registry),
   }));
-  if (retired) return false;
+  if (retired || unsent) return false;
   if (typeof active === "string" && (await inspect(active, (it) => hasUnconfirmedLocalState(it))))
     return false;
   await clearLocalMirrors(namespace);

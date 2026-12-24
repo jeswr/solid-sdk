@@ -5,7 +5,6 @@ import { toast } from "@jeswr/suite-ui";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { openedWorkbooks, rememberWorkbook } from "../src/apps/sheets/lib/opened-shared";
 import {
   AppDraftCleanup,
   isAccountRecordKey,
@@ -24,7 +23,6 @@ const account: SuiteAccount = {
 const mine = [
   `publish:outdated:1:${JSON.stringify([account.webId, "solid:https://alice.example/"])}`,
   `events:reply:${account.webId}:https://host.example/events/e/index.ttl`,
-  `forms:answers:${account.webId}:https://host.example/forms/f.ttl#form`,
   `recipes:device:${account.webId}:timers`,
 ];
 const others = [
@@ -36,6 +34,7 @@ const others = [
   `publish:outdated:1:${JSON.stringify([account.webId, "demo:https://alice.example/"])}`,
   "events:reply:anonymous:https://host.example/events/e/index.ttl",
   "events:reply:https://bob.example/#me:https://host.example/events/e/index.ttl",
+  `forms:answers:${account.webId}:https://host.example/forms/f.ttl#form`,
   "forms:answers:visitor:https://host.example/forms/f.ttl#form",
   "recipes:device:https://bob.example/#me:timers",
   `whiteboard.drafts.v1:${encodeURIComponent("https://bob.example/#me")}:${encodeURIComponent(account.storageUrl)}`,
@@ -61,10 +60,8 @@ it("runs on sign-out once mounted, and not after unmounting", async () => {
   const root = createRoot(host);
   await act(async () => root.render(<AppDraftCleanup />));
   localStorage.setItem(mine[0] as string, "{}");
-  rememberWorkbook(account.webId, "https://bob.example/sheets/plan/", "Bob's plan");
   await beforeSignOut(account);
   expect(localStorage.getItem(mine[0] as string)).toBeNull();
-  expect(openedWorkbooks(account.webId)).toEqual([]);
   localStorage.setItem(mine[0] as string, "{}");
   const blocked = vi.spyOn(globalThis, "localStorage", "get").mockImplementation(() => {
     throw new Error("blocked");

@@ -15,12 +15,14 @@ import {
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { FormsProvider } from "../src/apps/forms/components/forms-context";
 import { FormsHome } from "../src/apps/forms/components/forms-home";
+import { ShareDialog } from "../src/apps/forms/components/share-dialog";
 import { openForms } from "../src/apps/forms/lib/data/open-store";
 import * as storeModule from "../src/apps/forms/lib/data/store";
 import { answersFolder, formParam } from "../src/apps/forms/lib/form-url";
 import { asked, type FormModel } from "../src/apps/forms/lib/questions";
 import { buildForm } from "../src/apps/forms/lib/templates";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { SessionContext } from "../src/lib/session/shell-pod-session";
 import { BOB, createWacPod } from "./forms-pod";
 
 const at = vi.hoisted(() => ({ query: "" }));
@@ -253,4 +255,47 @@ it("pages through many answers, and explains when there are too many to list", a
   fireEvent.click(screen.getByRole("button", { name: "Check for new answers" }));
   await screen.findByRole("heading", { name: "Too much was sent to this form to show it" });
   expect(screen.getByRole("button", { name: "Close the form" })).toBeTruthy();
+});
+
+// The address was shown as if it were a person's name, and whoever has it could then answer.
+it("warns before opening a form to an account that can't be found, but not to a contact", async () => {
+  const { session, form, access } = await setup();
+  const publicFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 404 }));
+  const ready = {
+    status: "ready",
+    session: { ...session, publicFetch },
+    extension: { status: "absent" } as never,
+    connectExtension: async () => {},
+  } as const;
+  const { useForms } = await import("../src/apps/forms/components/forms-context");
+  const Share = () => (useForms().library ? <ShareDialog form={form} close={vi.fn()} /> : null);
+  render(
+    <SessionContext.Provider value={ready}>
+      <FormsProvider session={session}>
+        <Share />
+      </FormsProvider>
+    </SessionContext.Provider>,
+  );
+  fireEvent.click(await screen.findByRole("radio", { name: /^Only people I name/ }));
+  const picker = await screen.findByRole("combobox");
+  const enter = (webId: string) => {
+    fireEvent.change(picker, { target: { value: webId } });
+    fireEvent.keyDown(picker, { key: "Enter" });
+  };
+  await waitFor(() => expect(contacts).toHaveBeenCalled());
+  await waitFor(() => {
+    enter(BOB);
+    expect(screen.getAllByText("Bob Meadow").length).toBeGreaterThan(0);
+  });
+  const typo = "https://people.example/sage/card#mee";
+  const named = () => screen.queryByRole("button", { name: "Open for answers" });
+  expect((named() as HTMLButtonElement).disabled).toBe(false);
+  enter(typo);
+  expect(await screen.findByText("Couldn't find an account at:")).toBeTruthy();
+  expect(named()).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open anyway" }));
+  await screen.findByText("Open to 2 people");
+  expect(await access.read(form.model.shape)).toMatchObject({ status: "open" });
+  // Chosen already, so it isn't questioned again.
+  expect(screen.queryByText("Couldn't find an account at:")).toBeNull();
 });
