@@ -1154,9 +1154,8 @@ describe("registration is best-effort discovery metadata (C14, C15)", () => {
       ifMatch: card.etag ?? "missing",
       contentType: "text/turtle",
     });
-    await expect(f.repo.initialize()).resolves.toMatchObject({
-      registrationWarning: expect.any(String),
-    });
+    // A new account has no index to be missing from, so there is nothing to warn about.
+    await expect(f.repo.initialize()).resolves.toEqual({});
     expect(
       vi.mocked(f.storage.create).mock.calls.some(([parent]) => parent === `${root}settings/`),
     ).toBe(false);
@@ -1166,6 +1165,37 @@ describe("registration is best-effort discovery metadata (C14, C15)", () => {
     expect(
       await checkOwnerOnly({ storage: f.storage, url: `${root}places/`, ownerWebId: owner }),
     ).toEqual({ private: true });
+  });
+  const Prefs = `${root}settings/prefs.ttl`;
+  it.each([
+    [
+      "name an index",
+      `<${owner}> <http://www.w3.org/ns/solid/terms#privateTypeIndex> <${root}settings/privateTypeIndex.ttl>.`,
+      true,
+    ],
+    ["name none", `<${owner}> <http://xmlns.com/foaf/0.1/name> "Alice".`, false],
+    ["are gone", undefined, false],
+  ])("warns about an unusable index only if there is one: preferences that %s", async (_name, body, warns) => {
+    const f = await fixture();
+    const card = await f.memory.read(`${root}profile/card`);
+    await f.memory.write(
+      `${root}profile/card`,
+      `<${owner}> <http://www.w3.org/ns/pim/space#preferencesFile> <${Prefs}>.`,
+      { ifMatch: card.etag ?? "missing", contentType: "text/turtle" },
+    );
+    if (body)
+      await f.memory.create(`${root}settings/`, body, {
+        name: "prefs.ttl",
+        contentType: "text/turtle",
+      });
+    vi.mocked(f.storage.writeRdf).mockRejectedValue(new Error("Refused"));
+    vi.mocked(f.storage.create).mockImplementation(async (parent, ...rest) => {
+      if (parent === `${root}settings/`) throw new Error("Refused");
+      return f.memory.create(parent, ...rest);
+    });
+    expect(await f.repo.initialize()).toEqual(
+      warns ? { registrationWarning: expect.stringContaining("Type Index") } : {},
+    );
   });
   it("reports no warning when registration succeeds", async () => {
     const f = await fixture();

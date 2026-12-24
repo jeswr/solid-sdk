@@ -10,7 +10,7 @@ import { CreateButton } from "@/components/create-button";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { parseRoute, type RecipesRoute } from "../lib/address";
+import { HOME, parseRoute, type RecipesRoute } from "../lib/address";
 import { listDays, plannedDays } from "../lib/recipes";
 import { isElsewhere } from "../lib/shared-recipe";
 import type { RemovedRecipe } from "../state/recipe-state";
@@ -56,6 +56,7 @@ const VIEWS = [
 interface Editing {
   title: string;
   data?: RecipeData;
+  picture?: Blob | undefined;
   record?: RecipeRecord;
   unsaved?: boolean;
   /** Other people can open the recipe. */
@@ -163,7 +164,27 @@ function useUndo(actions: ReturnType<typeof useRecipes>["actions"], go: Go) {
         },
       });
     });
-  return { remove, copy };
+  /** Says how many recipes of a file were added, and takes them all out again on Undo. */
+  const added = (saved: readonly RecipeRecord[], chosen: number) => {
+    const count = (n: number) => `${n} ${n === 1 ? "recipe" : "recipes"}`;
+    if (!saved.length) return;
+    const undo = {
+      label: "Undo",
+      onClick: () => {
+        for (const { url } of saved) actions.remove(url);
+        toast.success(`Took out ${count(saved.length)}`);
+      },
+    };
+    const id =
+      saved.length === chosen
+        ? toast.success(`Added ${count(chosen)}`, { action: undo })
+        : toast.warning(`Added ${saved.length} of ${count(chosen)}`, {
+            description: "Import the file again to add the rest. It skips the ones you have.",
+            action: undo,
+          });
+    open.current.add(id);
+  };
+  return { remove, copy, added };
 }
 
 function Workspace() {
@@ -174,7 +195,7 @@ function Workspace() {
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
   const openedCooking = useRef(false);
-  const { remove, copy } = useUndo(actions, go);
+  const { remove, copy, added } = useUndo(actions, go);
   useAlarms();
   usePagePosition(route, status === "ready");
   const record = recipes.find((item) => item.url === route.recipe);
@@ -366,6 +387,7 @@ function Workspace() {
           offline={offline}
           saving={saving}
           initial={editing.data}
+          picture={editing.picture}
           unsaved={editing.unsaved ?? false}
           shared={editing.shared ?? false}
           onClose={() => setEditing(undefined)}
@@ -389,10 +411,25 @@ function Workspace() {
       {importing && (
         <ImportDialog
           offline={offline}
+          box={recipes}
           onClose={() => setImporting(false)}
-          onImport={(data) => {
+          onImport={(data, picture) => {
             setImporting(false);
-            setEditing({ title: "Check your recipe", data, unsaved: true });
+            setEditing({ title: "Check your recipe", data, picture, unsaved: true });
+          }}
+          onSave={(data, picture) =>
+            new Promise((settle) =>
+              actions.save(data, {
+                picture,
+                onSaved: settle,
+                onFailed: () => settle(undefined),
+              }),
+            )
+          }
+          onAdded={(saved, chosen) => {
+            setImporting(false);
+            added(saved, chosen);
+            if (saved.length) go({ ...HOME });
           }}
         />
       )}

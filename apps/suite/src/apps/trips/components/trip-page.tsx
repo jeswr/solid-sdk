@@ -19,6 +19,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { ArrowLeft, MoreHorizontal, Users } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
@@ -28,11 +29,13 @@ import { useNeedsConnection } from "@/shell/sync/requires-online";
 import { readView, viewHref, viewLabels } from "../lib/address";
 import { tripEntries } from "../lib/calendar-entries";
 import { countdown, localDay } from "../lib/when";
-import { useTrips } from "../state/trips-context";
+import { useReadOnly, useTrips } from "../state/trips-context";
 import { BookingActions, Unverified } from "./booking-actions";
 import { Itinerary } from "./itinerary";
 import { offerUndo } from "./offer-undo";
 import { ShareTrip, SharingNotice } from "./share-trip";
+
+const TripMap = dynamic(() => import("./trip-map"), { ssr: false });
 
 export function TripPage({
   trip,
@@ -58,9 +61,11 @@ export function TripPage({
   const away = countdown(trip, today);
   const readers = trip.id.startsWith("pending:") ? undefined : store.readers(trip.id);
   const [sharing, setSharing] = useState(false);
+  const [mapping, setMapping] = useState(false);
+  const online = !useNeedsConnection().disabled;
   // Access is changed on what the pod holds, so a change on its way there goes first.
   const busy = saving > 0 || trip.id.startsWith("pending:");
-  const connection = useNeedsConnection();
+  const connection = useReadOnly();
   const share = {
     disabled: busy || connection.disabled,
     title: connection.disabled ? connection.reason : undefined,
@@ -117,12 +122,18 @@ export function TripPage({
               >
                 Share
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={edit}>Edit trip</DropdownMenuItem>
+              <DropdownMenuItem disabled={connection.disabled} onSelect={edit}>
+                Edit trip
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!online} onSelect={() => setMapping(true)}>
+                Show on a map
+              </DropdownMenuItem>
               {/* Once the menu has gone, so that it is not on the paper. */}
               <DropdownMenuItem onSelect={() => setTimeout(() => window.print(), 100)}>
                 Print or save as PDF
               </DropdownMenuItem>
               <DropdownMenuItem
+                disabled={connection.disabled}
                 onSelect={() => {
                   const archived = !trip.archived;
                   state.edit(trip.id, { archived });
@@ -139,6 +150,7 @@ export function TripPage({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant="destructive"
+                disabled={connection.disabled}
                 onSelect={() => {
                   const undo = state.removeTrip(trip.id);
                   leave(viewHref(back));
@@ -162,7 +174,20 @@ export function TripPage({
           <BookingActions item={item} trip={trip} edit={(booking) => book({ booking })} />
         )}
         add={(day) => book({ day })}
+        disabled={connection.disabled}
+        write={(change) => {
+          const now = state.getSnapshot().trips.find(({ id }) => id === state.resolveId(trip.id));
+          state.edit(trip.id, { notes: change((now ?? trip).notes) });
+        }}
       />
+      {mapping && (
+        <TripMap
+          trip={trip}
+          bookings={bookings}
+          webId={session.webId}
+          close={() => setMapping(false)}
+        />
+      )}
       {sharing && <ShareTrip trip={trip} close={() => setSharing(false)} />}
     </div>
   );

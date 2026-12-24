@@ -23,6 +23,7 @@ import {
   purgeCacheKey,
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
 } from "@/apps/tasks/state/offline-cache-key";
+import { SAVED_TRIPS_PREFIX } from "@/apps/trips/lib/data/saved";
 import type { SuiteAccount } from "@/shell/session/types";
 
 export type DeviceAccount = Pick<SuiteAccount, "id" | "webId" | "storageUrl" | "kind">;
@@ -212,6 +213,13 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   },
   // Other people's recipes opened here (`lib/other-pods/opened-items.ts`).
   { prefix: "recipes:opened:", owns: byWebId, shared: true, atSignOut: "delete" },
+  {
+    prefix: SAVED_TRIPS_PREFIX,
+    owns: byWebId,
+    shared: true,
+    atSignOut: "delete",
+    copy: true,
+  },
   // Other people's presentations opened here (`lib/other-pods/opened-items.ts`).
   { prefix: "trips:shared:", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "solid-slides:shared:", owns: byKindAndWebId, shared: true, atSignOut: "delete" },
@@ -376,6 +384,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite:calendar:default-reminder:", byWebId, "a Calendar setting"],
       ["suite:calendar:second-zone:", byWebId, "a Calendar setting"],
       ["suite:calendar:show-tasks:", byWebId, "a Calendar setting"],
+      ["suite:calendar:default-view:", byWebId, "a Calendar setting"],
+      ["suite:calendar:settings:", byWebId, "which of those settings the pod already has"],
       ["suite:calendar:", byWebId, "Calendar view settings"],
       ["suite.connectors.v2:", byJson, "what was imported, so an import never repeats it"],
       ["suite.app-folder.kept:", byJson, "folders the person chose to keep sharing"],

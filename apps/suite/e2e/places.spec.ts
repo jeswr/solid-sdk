@@ -722,7 +722,6 @@ test("filters and sorts places, and puts a deleted place back with its visits", 
   await expect(details.getByRole("heading", { name: /^\d+ visits?$/ })).toBeVisible();
   await details.getByRole("button", { name: "Delete place" }).click();
   await expect(names).toHaveCount(all - 1);
-  await page.waitForTimeout(1000); console.log("DBG", at, await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200)), await names.allTextContents());
   // On to the next place in the list, rather than back to the top of the page.
   await expect(placeRows(page).getByRole("button").nth(at)).toBeFocused();
   await show(page, "Stats");
@@ -782,6 +781,181 @@ test("imports a Google export and saved places, without repeating them", async (
     await expect(placeRows(page).getByRole("button", { name })).toHaveCount(1);
   await expect(placeRows(page).getByRole("button", { name: "Heath bothy" })).toHaveCount(0);
   expect(outside).toEqual([]);
+});
+
+test("saves a place from the map, and from where you are", async ({ page, context }) => {
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 51.0545, longitude: 3.7207, accuracy: 20 });
+  await page.goto("/places?view=map");
+  const map = page.getByRole("application", { name: /^Map of \d+ places$/ });
+  const box = await map.boundingBox();
+  if (!box) throw new Error("No map");
+  await map.click({ position: { x: box.width * 0.4, y: box.height * 0.8 } });
+  await expect(map.getByRole("img", { name: "Pin" })).toBeVisible();
+  // Two clicks zoom in, as on any map.
+  await map.dblclick({ position: { x: box.width * 0.4, y: box.height * 0.8 } });
+  await expect(map.getByRole("img", { name: "Pin" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Show where I am" }).click();
+  await expect(page.getByText("You are here, within 20 m")).toBeVisible();
+  await check(page);
+  await page.getByRole("button", { name: "New place here" }).click();
+  const add = page.getByRole("dialog", { name: "New place" });
+  await expect(add.getByText("51.0545, 3.7207", { exact: true })).toBeVisible();
+  await add.getByLabel("Name", { exact: true }).fill("Quay steps");
+  await add.getByRole("button", { name: "Save place" }).click();
+  await expect(
+    page.getByRole("region", REGION).getByRole("heading", { name: "Quay steps" }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/view=map/);
+  // A very long name is cut in the list, which keeps its width.
+  await page.getByRole("region", REGION).getByRole("button", { name: "Edit place" }).click();
+  const edit = page.getByRole("region", { name: "Edit place" });
+  await edit.getByLabel("Name", { exact: true }).fill("Steps by the quay ".repeat(14).trim());
+  await edit.getByRole("button", { name: "Save changes" }).click();
+  await closeDetails(page);
+  await show(page, "Places");
+  const list = await placeRows(page).boundingBox();
+  const row = await placeRows(page).getByRole("listitem").first().boundingBox();
+  expect(row?.width).toBeLessThanOrEqual(list?.width ?? 0);
+  expect(list?.width).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
+  expect(outside).toEqual([]);
+});
+
+test("says why it can't find you", async ({ page, context }) => {
+  await context.clearPermissions();
+  await page.goto("/places?view=map");
+  await page.getByRole("button", { name: "Show where I am" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(/location/);
+});
+
+test("takes the name and position from a link pasted as the name", async ({ page }) => {
+  await page.goto("/places");
+  await page.getByRole("button", { name: "New place" }).first().click();
+  const add = page.getByRole("dialog", { name: "New place" });
+  const name = add.getByLabel("Name", { exact: true });
+  const pasteLink = (link: string) =>
+    name.evaluate((field, text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text", text);
+      field.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+    }, link);
+  await pasteLink("https://maps.app.goo.gl/abc123");
+  await expect(add.getByRole("alert")).toContainText("Short links");
+  await pasteLink("https://www.google.com/maps/place/Heron+bridge/@51.0543,3.7205,17z");
+  await expect(name).toHaveValue("Heron bridge");
+  await expect(add.getByRole("alert")).toHaveCount(0);
+  await add.getByRole("button", { name: "Save place" }).click();
+  const details = page.getByRole("region", REGION);
+  await expect(details.getByRole("heading", { name: "Heron bridge" })).toBeVisible();
+  // Asking the way is a link: nothing is sent before it is followed.
+  await details.getByRole("button", { name: "Directions" }).click();
+  await expect(page.getByRole("menuitem", { name: "Google Maps" })).toHaveAttribute(
+    "href",
+    /destination=51\.0543%2C3\.7205$/,
+  );
+  await page.keyboard.press("Escape");
+  await expect(details.getByRole("button", { name: "Directions" })).toBeFocused();
+  expect(outside).toEqual([]);
+});
+
+test("keeps the visit being written while its place is added", async ({ page }) => {
+  await page.goto("/places");
+  await page.getByRole("button", { name: "New visit" }).first().click();
+  const visit = page.getByRole("dialog", { name: "New visit" });
+  await visit.getByLabel("Notes").fill("Scones");
+  await visit.getByLabel("Arrival time").fill("00:00");
+  await visit.getByPlaceholder("Search your places").fill("Heron bridge");
+  await visit.getByRole("button", { name: "It’s a new place" }).click();
+  const add = page.getByRole("dialog", { name: "New place" });
+  await expect(add.getByLabel("Name", { exact: true })).toHaveValue("Heron bridge");
+  await add.getByRole("button", { name: "Cancel" }).click();
+  await expect(add).toHaveCount(0);
+  await expect(visit.getByLabel("Notes")).toHaveValue("Scones");
+  await visit.getByRole("button", { name: "It’s a new place" }).click();
+  await paste(add, "52.1, 1.5");
+  await add.getByRole("button", { name: "Save place" }).click();
+  await expect(add).toHaveCount(0);
+  await expect(visit.getByText("Heron bridge")).toBeVisible();
+  await expect(visit.getByLabel("Arrival time")).toHaveValue("00:00");
+  await visit.getByRole("button", { name: "Save visit" }).click();
+  const row = events(page).getByRole("listitem").filter({ hasText: "Heron bridge" });
+  await expect(row).toContainText("Scones");
+});
+
+test("lists the places that were not visited yet, and keeps that after a reload", async ({
+  page,
+}) => {
+  await page.goto("/places?view=places");
+  await page.getByLabel("Filter by visits").click();
+  await page.getByRole("option", { name: "Not visited yet" }).click();
+  const items = placeRows(page).getByRole("listitem");
+  const shown = await items.count();
+  await expect(page.getByText("Not visited", { exact: true })).toHaveCount(shown);
+  await page.reload();
+  await expect(page.getByLabel("Filter by visits")).toHaveText("Not visited yet");
+  await expect(items).toHaveCount(shown);
+  await check(page);
+});
+
+test("imports a list from Google Takeout, and helps to find what has no position", async ({
+  page,
+}) => {
+  await page.goto("/places?view=import");
+  await page.getByLabel("File to import").setInputFiles({
+    name: "Want to go.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      [
+        "Title,Note,URL,Tags,Comment",
+        "Heron bridge,At dusk,https://www.google.com/maps/place/x/data=!4m2!3m1!1s0x1:0x2,,",
+        'Seal rock,,"https://www.google.com/maps/search/52.26,1.59",,',
+      ].join("\n"),
+    ),
+  });
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Imported" })).toBeVisible();
+  expect(outside).toEqual([]);
+  await check(page);
+  await page.getByRole("button", { name: "Find Heron bridge" }).click();
+  const add = page.getByRole("dialog", { name: "New place" });
+  await expect(add.getByLabel("Search for a place or address")).toHaveValue("Heron bridge");
+  await add.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(add.getByLabel("Notes")).toHaveValue("At dusk");
+  await expect(add.getByText("It goes into your list “Want to go”.")).toBeVisible();
+  await add.getByRole("button", { name: "Save place" }).click();
+  await expect(add).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Places without a position" })).toContainText(
+    "Heron bridgeSaved",
+  );
+  await show(page, "Places");
+  await page.getByLabel("Filter by list").click();
+  await page.getByRole("option", { name: "Want to go" }).click();
+  await expect(placeRows(page).getByRole("heading")).toHaveText(["Heron bridge", "Seal rock"]);
+});
+
+test("offers a first step when there is nothing yet", async ({ page }) => {
+  await page.goto("/places?view=places");
+  const details = page.getByRole("region", REGION);
+  const items = placeRows(page).getByRole("listitem");
+  await expect(items.first()).toBeVisible();
+  for (let left = await items.count(); left > 0; left--) {
+    await items.first().getByRole("button").click();
+    await details.getByRole("button", { name: "Delete place" }).click();
+    await expect(items).toHaveCount(left - 1);
+  }
+  await expect(page.getByRole("heading", { name: "No places yet" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Filters" })).toHaveCount(0);
+  await check(page);
+  await page.getByRole("button", { name: "Import places" }).click();
+  await expect(page.getByLabel("File to import")).toBeVisible();
+  // Without places there is nothing to choose from: a visit starts with its place.
+  await show(page, "Map");
+  await page.getByRole("button", { name: "New visit" }).filter({ visible: true }).first().click();
+  const visit = page.getByRole("dialog", { name: "New visit" });
+  await visit.getByRole("button", { name: "Add the place you visited" }).click();
+  await expect(page.getByRole("dialog", { name: "New place" })).toBeVisible();
 });
 
 test("closes the details to return to the list", async ({ page }) => {

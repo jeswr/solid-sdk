@@ -12,6 +12,7 @@ import {
   obj,
   type TimelineImport,
   text,
+  type UnplacedPlace,
 } from "./values.js";
 
 /** Collects saved places and tracks under the same limits and identity rules as a Timeline. */
@@ -26,7 +27,13 @@ function collector() {
         throw new RangeError("This file has too many records (maximum 50,000)");
     },
     skip: () => void skipped++,
-    place(point: Point | undefined, name?: string, address?: string, notes?: string) {
+    place(
+      point: Point | undefined,
+      name?: string,
+      address?: string,
+      notes?: string,
+      lists: string[] = [],
+    ) {
       // Some exports write 0,0 for a place without a known position.
       if (!point || (point[0] === 0 && point[1] === 0)) return void skipped++;
       const label = name ?? `Place near ${point[0].toFixed(5)}, ${point[1].toFixed(5)}`;
@@ -47,6 +54,7 @@ function collector() {
           saved: true,
           ...(address ? { address } : {}),
           ...(notes ? { notes } : {}),
+          ...(lists.length ? { lists } : {}),
         },
       });
     },
@@ -110,6 +118,77 @@ export function parseGeoJsonPlaces(root: Obj): TimelineImport {
     );
   }
   return found.result();
+}
+
+/** A comma, quotes and line breaks may stand inside quotes, where a quote is written twice. */
+const CELL = /(?:"((?:[^"]+|"")*)"|([^",\r\n]*))[ \t]*(,|\r\n|\n|\r|$)/y;
+const COLUMNS = 64;
+function* csvRows(source: string): Generator<string[]> {
+  let row: string[] = [];
+  CELL.lastIndex = source.startsWith("\uFEFF") ? 1 : 0;
+  while (CELL.lastIndex < source.length || row.length) {
+    const cell = CELL.exec(source);
+    if (!cell) throw new TypeError("This file is not valid CSV");
+    const [, quoted, bare, end] = cell;
+    // The rest of a row that is too long says nothing a list of places has.
+    if (row.length < COLUMNS) row.push(quoted?.replaceAll('""', '"') ?? (bare as string));
+    if (end === ",") continue;
+    const { lastIndex } = CELL;
+    yield row;
+    CELL.lastIndex = lastIndex;
+    row = [];
+    if (!end) return;
+  }
+}
+/** The position in a map link: Google writes that of a place as !3d…!4d…. */
+const LINKED =
+  /(?:!3d|\/@|\/search\/|[?&](?:q|query|ll)=)([+-]?\d{1,3}\.\d+)(?:!4d|,|%2C)([+-]?\d{1,3}\.\d+)/i;
+/** The names of lists, each once whatever its capitals. */
+function listsOf(names: readonly string[]): string[] {
+  const lists = new Map<string, string>();
+  for (const item of names) {
+    const name = text(item.replace(/\s+/g, " "), 60);
+    if (name && !lists.has(name.toLowerCase())) lists.set(name.toLowerCase(), name);
+  }
+  return [...lists.values()].slice(0, 20);
+}
+
+/**
+ * One list of saved places as Google Takeout writes it: Title, Note, URL, Tags and Comment. The
+ * list, called what the file is called, and the tags become lists of the person's own. Google seldom says
+ * where a place is; one without a position is handed back as `unplaced`.
+ */
+export function parseCsvPlaces(source: string, filename: string): TimelineImport {
+  const found = collector();
+  const unplaced = new Map<string, UnplacedPlace>();
+  const list = filename.replace(/^.*[\\/]/, "").replace(/\.csv$/i, "");
+  let columns: Map<string, number> | undefined;
+  let before = 0;
+  for (const cells of csvRows(source)) {
+    if (!columns) {
+      const names = cells.map((cell) => cell.trim().toLowerCase());
+      // A list with a description has it above the names of the columns.
+      if (names.includes("url") || (names.includes("latitude") && names.includes("longitude")))
+        columns = new Map(names.map((name, index) => [name, index]));
+      else if (++before > 10) break;
+      continue;
+    }
+    if (!cells.some((cell) => cell.trim())) continue;
+    found.next();
+    const read = (name: string) => cells[columns?.get(name) ?? -1];
+    // The first column has the name in every language, whatever it is called.
+    const name = text(read("title") ?? read("name") ?? cells[0]);
+    const link = LINKED.exec(read("url") ?? "");
+    const at = point(link?.[1] ?? read("latitude"), link?.[2] ?? read("longitude"));
+    const lists = listsOf([list, ...(read("tags") ?? "").split(",")]);
+    const words = [read("note"), read("comment")].map((value) => text(value, NOTES / 2));
+    const notes = text(words.filter(Boolean).join("\n"), NOTES);
+    if (at) found.place(at, name, text(read("address"), ADDRESS), notes, lists);
+    else if (name) unplaced.set(name.toLowerCase(), { name, ...(notes ? { notes } : {}), lists });
+    else found.skip();
+  }
+  if (!columns) throw new TypeError("This file has no list of places: it needs a URL column");
+  return { ...found.result(), unplaced: [...unplaced.values()] };
 }
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };

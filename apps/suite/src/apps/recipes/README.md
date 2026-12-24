@@ -23,6 +23,12 @@ pod uses.
   "Save a copy of the picture to my pod".
 - `lib/kitchen.ts`: where each recipe has got to, and the running timers. `components/alarm.ts`
   sounds them while Recipes is open.
+- `lib/own-items.ts`: things to buy that no recipe asks for. They belong to the next shop rather
+  than a week, and go twelve hours after they are ticked.
+- `lib/import-file.ts`: files to import, Paprika's included, unpacked on this device with bounds.
+  Several recipes are listed first and added one after the other; those in the box are skipped.
+- `components/notes.tsx`: the cook's notes, kept at the end of the method (see `splitNotes` in the
+  package). They are never a step in cook mode, and are shared with the recipe.
 - `lib/sharing.ts`: who can open a recipe and its picture, from each file's own access rules.
   `components/share-recipe.tsx` holds the dialog and what the recipe's page says about sharing.
 - `lib/shared-recipe.ts` and `components/shared-recipe.tsx`: a recipe in someone else's pod, to cook
@@ -38,7 +44,8 @@ pod uses.
   them, and removes its picture once no other recipe uses it. A duplicate shares the picture.
 - Importing from a link happens on a click and tells the person plainly when the site refuses;
   most recipe sites do, because browsers need their permission. The alternatives are the page's
-  text, its source, or a saved file. Every import opens in the form before it is saved.
+  text, its source, or a saved file. One recipe opens in the form before it is
+  saved; several are listed to choose from.
 - The box, plans, new recipes and new pictures need verified owner-only access. A single recipe or
   picture may also be open to people, groups or the link that its owner chose in the Share dialog.
   Anything else, and access that can't be read, refuses the save.

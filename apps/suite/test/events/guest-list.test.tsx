@@ -1,0 +1,301 @@
+// AUTHORED-BY Claude Opus 5.6
+import {
+  createEventsRepository,
+  EVENT_STATUS,
+  type GuestList,
+  type Invitation,
+  type ListedGuest,
+  type Reply,
+  RSVP_RESPONSE,
+  readGuestList,
+  readReplies,
+} from "@jeswr/solid-events";
+import { DataFactory } from "n3";
+import type { ReactNode } from "react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { GuestListSwitch, SeenGuests } from "../../src/apps/events/components/guest-list";
+import {
+  bringUpToDate,
+  type HostedList,
+  useHostedList,
+  useSeenList,
+} from "../../src/apps/events/state/guest-list";
+import type { RepliesState } from "../../src/apps/events/state/replies";
+import { createDemoPod } from "../../src/lib/demo-pod/pod";
+import { act, click, deferred, h, mount } from "../drive-ui-dom";
+
+vi.mock("@jeswr/solid-events", async (original) => ({
+  ...(await original<typeof import("@jeswr/solid-events")>()),
+  readReplies: vi.fn(),
+  readGuestList: vi.fn(),
+}));
+// Portals are suite-ui's own; these tests need what they contain.
+vi.mock("@jeswr/suite-ui", async (original) => {
+  const box = ({ children }: { children: ReactNode }) => h("div", null, children);
+  return {
+    ...(await original<typeof import("@jeswr/suite-ui")>()),
+    AlertDialog: ({ open, children }: { open?: boolean; children: ReactNode }) =>
+      open ? h("div", { role: "dialog" }, children) : null,
+    AlertDialogContent: box,
+    AlertDialogHeader: box,
+    AlertDialogFooter: box,
+    AlertDialogTitle: box,
+    AlertDialogDescription: box,
+    AlertDialogAction: ({ children, onClick }: { children: ReactNode; onClick(): void }) =>
+      h("button", { type: "button", onClick }, children),
+    AlertDialogCancel: box,
+  };
+});
+const { yes, no, maybe } = RSVP_RESPONSE;
+const SINCE = new Date("2027-01-01T12:00:00Z");
+const event: Invitation = {
+  url: "https://host.example/events/e/index.ttl",
+  etag: '"one"',
+  name: "Supper",
+  startDate: new Date("2099-02-01T18:00:00Z"),
+  organizer: "https://host.example/me",
+  eventStatus: EVENT_STATUS.scheduled,
+  visibility: "link",
+  guestListVisible: true,
+  publication: "published",
+  created: new Date(),
+  modified: new Date(),
+};
+const reply = (name: string, minutes = 1): Reply => ({
+  url: `${event.url}/${name}`,
+  event: `${event.url}#it`,
+  displayName: name,
+  guestKey: name,
+  response: yes,
+  additionalGuests: 0,
+  repliedAt: new Date(+SINCE + minutes * 60_000),
+});
+const loaded = (patch: Partial<RepliesState> = {}): RepliesState => ({
+  status: "ready",
+  replies: [],
+  invalid: 0,
+  total: 0,
+  nextOffset: null,
+  listingLimited: false,
+  members: [],
+  more: "idle",
+  ...patch,
+});
+beforeEach(() => {
+  vi.mocked(readReplies).mockReset();
+  vi.mocked(readGuestList).mockReset();
+  vi.useFakeTimers({ now: new Date("2027-01-02T12:00:00Z"), toFake: ["Date"] });
+  return () => vi.useRealTimers();
+});
+/** A repository whose list holds what was last written to it. */
+function store(list: GuestList | undefined = { since: SINCE, guests: [] }) {
+  const state: { list: GuestList | undefined } = { list };
+  const updateGuestList = vi.fn(
+    async (_: Invitation, guests: (list: GuestList) => readonly ListedGuest[]) => {
+      if (state.list) state.list = { ...state.list, guests: [...guests(state.list)] };
+      return state.list;
+    },
+  );
+  return { state, controller: { repository: { updateGuestList } } as never, updateGuestList };
+}
+
+it("writes every page of answers, and counts the ones from before the list", async () => {
+  vi.mocked(readReplies)
+    .mockResolvedValueOnce({ ...loaded(), replies: [reply("Bo")], nextOffset: 400 })
+    .mockResolvedValueOnce({ ...loaded(), replies: [reply("Early", -5)] });
+  const { state, controller } = store();
+  const fetch = vi.fn();
+  const replies = loaded({ replies: [reply("Cleo")], nextOffset: 200, members: ["m"] });
+  expect(await bringUpToDate(controller, fetch, event, replies)).toEqual({
+    status: "shown",
+    earlier: 1,
+  });
+  expect(vi.mocked(readReplies).mock.calls.map(([, , options]) => options)).toEqual([
+    { offset: 200, members: ["m"] },
+    { offset: 400, members: ["m"] },
+  ]);
+  expect(state.list?.guests).toEqual([
+    { name: "Bo", response: yes },
+    { name: "Cleo", response: yes },
+  ]);
+});
+
+let hosted: HostedList & { retry(): void };
+const fetch = vi.fn();
+function Host(props: {
+  controller: never;
+  event: Invitation;
+  replies: RepliesState;
+  settled?: boolean;
+}) {
+  hosted = useHostedList(
+    props.controller,
+    fetch,
+    props.event,
+    props.replies,
+    props.settled ?? true,
+  );
+  return null;
+}
+it("follows the replies, and stays away from events that show no list", async () => {
+  const { controller, updateGuestList, state } = store();
+  const view = await mount(
+    h(Host, { controller, event: { ...event, guestListVisible: false }, replies: loaded() }),
+  );
+  expect(hosted).toMatchObject({ status: "off" });
+  for (const patch of [{ publication: "draft" }, { etag: null }] as const)
+    await view.render(h(Host, { controller, event: { ...event, ...patch }, replies: loaded() }));
+  expect(updateGuestList).not.toHaveBeenCalled();
+  await view.render(h(Host, { controller, event, replies: loaded({ status: "loading" }) }));
+  await view.render(h(Host, { controller, event, replies: loaded(), settled: false }));
+  await view.render(h(Host, { controller, event, replies: loaded({ listingLimited: true }) }));
+  expect(updateGuestList).not.toHaveBeenCalled();
+  expect(hosted.status).toBe("loading");
+  await view.render(h(Host, { controller, event, replies: loaded({ replies: [reply("Bo")] }) }));
+  await vi.waitFor(() => expect(hosted.status).toBe("shown"));
+  expect(state.list?.guests).toEqual([{ name: "Bo", response: yes }]);
+  // Hidden in another tab: it says so, and isn't made again from here.
+  state.list = undefined;
+  await act(() => hosted.retry());
+  await vi.waitFor(() => expect(hosted.status).toBe("missing"));
+});
+it("tries once more, then says that the list couldn't be updated", async () => {
+  const { controller, updateGuestList } = store();
+  updateGuestList.mockRejectedValueOnce(new Error("changed"));
+  const view = await mount(h(Host, { controller, event, replies: loaded() }));
+  await vi.waitFor(() => expect(hosted.status).toBe("shown"));
+  expect(updateGuestList).toHaveBeenCalledTimes(2);
+  updateGuestList.mockRejectedValue(new Error("offline"));
+  await act(() => hosted.retry());
+  await vi.waitFor(() => expect(hosted.status).toBe("error"));
+  // An answer that arrives after it closed changes nothing.
+  const slow = deferred<never>();
+  updateGuestList.mockReturnValue(slow.promise);
+  await act(() => hosted.retry());
+  await view.unmount();
+  await act(async () => slow.reject(new Error("late")));
+  expect(hosted.status).toBe("loading");
+});
+
+function Guest({ on = true }: { on?: boolean }) {
+  return h(SeenGuests, { list: useSeenList(fetch, event.url, on) });
+}
+it("shows a guest who's coming, or why there is nothing to see", async () => {
+  const read = vi.mocked(readGuestList);
+  read.mockResolvedValueOnce({
+    since: SINCE,
+    guests: [
+      { name: "Bo", response: yes },
+      { name: "Bo", response: yes },
+      { response: yes },
+      { response: yes },
+      { response: maybe },
+      { name: "Zed", response: no },
+    ],
+  });
+  const view = await mount(h(Guest, { on: false }));
+  expect(read).not.toHaveBeenCalled();
+  await view.render(h(Guest));
+  expect(read).toHaveBeenCalledWith(fetch, event.url, DataFactory);
+  await vi.waitFor(() => expect(view.host.textContent).toContain("Zed"));
+  expect(view.host.querySelector("dl")?.textContent).toBe("Going4Maybe1Can't go1");
+  expect(view.host.textContent).toContain("2 others without a name");
+  expect(view.host.textContent).toContain("1 guest without a name");
+  await view.unmount();
+
+  for (const [answer, words] of [
+    [Promise.resolve(undefined), "isn't here yet"],
+    [Promise.resolve({ since: SINCE, guests: [] }), "Nobody is on the list yet"],
+  ] as const) {
+    read.mockReturnValueOnce(answer);
+    const other = await mount(h(Guest));
+    await vi.waitFor(() => expect(other.host.textContent).toContain(words));
+    await other.unmount();
+  }
+  read.mockRejectedValueOnce(new Error("offline"));
+  const failed = await mount(h(Guest));
+  await vi.waitFor(() => expect(failed.host.querySelector("button")).not.toBeNull());
+  read.mockResolvedValueOnce({ since: SINCE, guests: [{ name: "Bo", response: yes }] });
+  await click(failed.host.querySelector("button") as HTMLElement);
+  await vi.waitFor(() => expect(failed.host.textContent).toContain("Bo"));
+  // Closed before it was read.
+  const slow = deferred<undefined>();
+  read.mockReturnValueOnce(slow.promise);
+  const gone = await mount(h(Guest));
+  await gone.unmount();
+  await act(async () => slow.resolve(undefined));
+});
+
+it("asks before it shows the list, and says who isn't on it", async () => {
+  const onShow = vi.fn();
+  const onHide = vi.fn();
+  const retry = vi.fn();
+  const show = (shown: boolean, list: HostedList, answered = 0) =>
+    h(GuestListSwitch, {
+      shown,
+      list: { ...list, retry },
+      answered,
+      disabled: false,
+      onShow,
+      onHide,
+    });
+  const press = async (name: string) => {
+    const button = [...document.querySelectorAll("button")]
+      .filter((one) => one.textContent === name)
+      .at(-1);
+    if (!button) throw new Error(`No ${name}`);
+    await click(button);
+  };
+  const off = { status: "off", earlier: 0 } as const;
+  const view = await mount(show(false, off, 3));
+  expect(view.host.textContent).toContain("Only you see this list");
+  await press("Show to guests");
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    "The 3 people who have already answered won't be on the list unless they answer again",
+  );
+  expect(onShow).not.toHaveBeenCalled();
+  await press("Show to guests");
+  expect(onShow).toHaveBeenCalledTimes(1);
+  await view.render(show(true, { status: "shown", earlier: 1 }));
+  expect(view.host.textContent).toContain("1 person answered before you showed the list, so isn't");
+  await view.render(show(true, { status: "shown", earlier: 2 }));
+  expect(view.host.textContent).toContain("so aren't on it");
+  await press("Hide from guests");
+  expect(onHide).toHaveBeenCalledTimes(1);
+  await view.render(show(true, { status: "missing", earlier: 0 }));
+  await press("Try again");
+  expect(onShow).toHaveBeenCalledTimes(2);
+  await view.render(show(true, { status: "error", earlier: 0 }));
+  await press("Try again");
+  expect(retry).toHaveBeenCalledTimes(1);
+});
+
+it("works from the host's switch to the guest's page on one pod", async () => {
+  const real = await vi.importActual<typeof import("@jeswr/solid-events")>("@jeswr/solid-events");
+  vi.mocked(readReplies).mockImplementation(real.readReplies);
+  const Root = "https://host.example/";
+  const pod = createDemoPod({ root: Root });
+  const repository = createEventsRepository({
+    fetch: pod.fetch,
+    storageRoot: Root,
+    owner: `${Root}me`,
+    demo: true,
+    factory: DataFactory,
+  });
+  const { url: _url, etag: _etag, ...details } = event;
+  const plain = await repository.create(
+    { ...details, organizer: `${Root}me`, guestListVisible: false },
+    [],
+    "e",
+  );
+  const listed = await repository.showGuestList(plain);
+  vi.setSystemTime(Date.now() + 60_000);
+  await real.appendRsvp(pod.fetch, listed, { ...reply("Cleo"), repliedAt: new Date() }, "one");
+  const { replies } = await real.readReplies(pod.fetch, listed.url);
+  await bringUpToDate({ repository } as never, pod.fetch, listed, loaded({ replies }));
+  expect((await real.readGuestList(pod.fetch, listed.url, DataFactory))?.guests).toEqual([
+    { name: "Cleo", response: yes },
+  ]);
+  await repository.hideGuestList(listed);
+  expect(await real.readGuestList(pod.fetch, listed.url, DataFactory)).toBeUndefined();
+});

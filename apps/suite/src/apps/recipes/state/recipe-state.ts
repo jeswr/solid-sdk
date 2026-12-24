@@ -6,6 +6,7 @@ import {
   DAYS,
   type Day,
   type DeletedRecipe,
+  joinNotes,
   type PlanRecord,
   type RecipeData,
   type RecipeListing,
@@ -14,6 +15,7 @@ import {
   type RecipeStore,
   recipeSubject,
   type SkippedRecipeEntry,
+  splitNotes,
 } from "@jeswr/solid-recipe";
 import { StorageError } from "@jeswr/storage-client";
 import { ownWrites } from "@/shell/lib/own-writes";
@@ -519,6 +521,12 @@ export function createRecipeState(
     },
     rate(url: string, rating: number | undefined) {
       touch(url, { rating });
+    },
+    /** Replace the notes after the method. */
+    annotate(url: string, notes: readonly string[]) {
+      const record = snapshot.recipes.find((item) => item.url === url);
+      if (record)
+        touch(url, { instructions: joinNotes(splitNotes(record.data.instructions).method, notes) });
     },
     /**
      * Delete a recipe and take it out of every meal plan. Its picture waits until the person can

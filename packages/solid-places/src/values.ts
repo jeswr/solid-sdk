@@ -19,6 +19,14 @@ export interface TimelineImport {
   skipped: number;
   /** Raw path-only location traces, ignored by design rather than invalid. */
   traces: number;
+  /** Saved places that the file names without saying where they are. */
+  unplaced?: UnplacedPlace[];
+}
+export interface UnplacedPlace {
+  name: string;
+  notes?: string;
+  /** The lists of the person's own that the file has it in. */
+  lists?: string[];
 }
 export type Obj = Record<string, unknown>;
 export function obj(value: unknown): Obj {

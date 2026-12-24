@@ -11,25 +11,29 @@ export interface PlacesFilter {
   saved: boolean;
   /** Only the places in this list of the person's own. */
   list?: string | undefined;
-  sort: "name" | "visits" | "recent";
+  visited: "all" | "been" | "never";
+  sort: "name" | "visits" | "recent" | "added";
 }
 export const NO_FILTER: PlacesFilter = {
   category: "all",
   saved: false,
   list: undefined,
+  visited: "all",
   sort: "name",
 };
 /** A filter as a part of the address, which says nothing about what is not filtered. */
-export const routeFilter = ({ category, saved, list, sort }: PlacesFilter) => ({
+export const routeFilter = ({ category, saved, list, visited, sort }: PlacesFilter) => ({
   category: category === "all" ? undefined : category,
   saved: saved || undefined,
   list,
+  visited: visited === "all" ? undefined : visited,
   sort: sort === "name" ? undefined : sort,
 });
-export const filterOf = ({ category, saved, list, sort }: PlacesRoute): PlacesFilter => ({
+export const filterOf = ({ category, saved, list, visited, sort }: PlacesRoute): PlacesFilter => ({
   category: category ?? "all",
   saved: !!saved,
   list,
+  visited: visited ?? "all",
   sort: sort ?? "name",
 });
 export interface PlacesRoute extends Partial<ReturnType<typeof routeFilter>> {
@@ -63,6 +67,7 @@ export function readRoute(query: Query): PlacesRoute {
   const day = query.get("day") ?? "";
   const period = query.get("period") ?? "";
   const sort = query.get("sort");
+  const visited = query.get("visited");
   return {
     view,
     place,
@@ -72,13 +77,14 @@ export function readRoute(query: Query): PlacesRoute {
     category: CATEGORIES.find((name) => name === query.get("category")),
     saved: query.get("saved") === "1" || undefined,
     list: cleanName(query.get("list") ?? "") || undefined,
-    sort: sort === "visits" || sort === "recent" ? sort : undefined,
+    visited: visited === "been" || visited === "never" ? visited : undefined,
+    sort: sort === "visits" || sort === "recent" || sort === "added" ? sort : undefined,
   };
 }
 /** The address of a view. Only what the view uses is kept. */
 export function routeHref(
   pathname: string,
-  { view, place, day, period, query, category, saved, list, sort }: PlacesRoute,
+  { view, place, day, period, query, category, saved, list, visited, sort }: PlacesRoute,
 ): string {
   const params = new URLSearchParams();
   if (view !== "timeline") params.set("view", view);
@@ -89,6 +95,7 @@ export function routeHref(
     if (list) params.set("list", list);
     if (saved) params.set("saved", "1");
     if (category) params.set("category", category);
+    if (visited) params.set("visited", visited);
     if (sort) params.set("sort", sort);
   }
   if (place) params.set("place", place);

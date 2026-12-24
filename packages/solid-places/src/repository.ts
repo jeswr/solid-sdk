@@ -73,6 +73,8 @@ export type RestoredRecord = {
 }[RecordKind];
 const DERIVED_NAME = /^[0-9a-f]{64}\.ttl$/;
 const time = (value: Date) => value.getTime();
+const SOLID = "http://www.w3.org/ns/solid/terms#";
+const PREFERENCES = "http://www.w3.org/ns/pim/space#preferencesFile";
 /** Whether a stored record is the same imported item as `next`: by the key its import kept, which
  * outlasts another name or position, and without one on both sides by the fields that key is built
  * from. Used only for records a server stored under a name of its own choosing. */
@@ -531,7 +533,30 @@ export function createPlacesRepository(
       }).register(PLACE_CLASS, { container: collection }, { index: "private" });
       return undefined;
     } catch {
+      // Places never makes an index. An account without one has nothing to be told about.
+      if (!(await listsPrivateIndex(indexStorage))) return undefined;
       return "Places is open, but it couldn't be added to your private Type Index, so other apps may not find it.";
+    }
+  }
+  /** Whether the profile, or its preferences, name a private Type Index. Unknown counts as yes. */
+  async function listsPrivateIndex(from: StorageClient): Promise<boolean> {
+    const named = async (url: string, predicate: string) => {
+      const { dataset } = await from.readRdf(url.replace(/#.*$/s, ""));
+      return [...dataset].flatMap(({ subject, predicate: { value }, object }) =>
+        subject.value === owner && value === predicate ? [object.value] : [],
+      );
+    };
+    try {
+      if ((await named(owner, `${SOLID}privateTypeIndex`)).length) return true;
+      for (const preferences of await named(owner, PREFERENCES))
+        if (
+          (await head(preferences)) &&
+          (await named(preferences, `${SOLID}privateTypeIndex`)).length
+        )
+          return true;
+      return false;
+    } catch {
+      return true;
     }
   }
   function ready() {

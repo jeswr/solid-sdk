@@ -15,6 +15,8 @@ import {
   type RsvpData,
 } from "@jeswr/solid-events";
 
+import { period } from "./format";
+
 const MAX_ADDRESS = 2000;
 /** Where an event's document is in its pod: `events/<id>/<document>`. */
 const EVENT_PATH = /\/events\/[^/]+\/[^/]+$/;
@@ -103,13 +105,13 @@ const knownKey = (webId: string) => `events:reply:${webId}:@known`;
 export const receiptKey = (webId: string | undefined, url: string) =>
   `events:reply:${webId ?? "anonymous"}:${url}`;
 
+function dateFrom(input: unknown): Date | undefined {
+  const parsed = typeof input === "string" ? new Date(input) : undefined;
+  return parsed && Number.isFinite(+parsed) ? parsed : undefined;
+}
 function parseKnown(value: unknown): KnownInvitation | undefined {
   const row = value as Record<string, unknown> | null;
-  const date = (input: unknown) => {
-    const parsed = typeof input === "string" ? new Date(input) : undefined;
-    return parsed && Number.isFinite(+parsed) ? parsed : undefined;
-  };
-  const startDate = date(row?.startDate);
+  const startDate = dateFrom(row?.startDate);
   if (
     !row ||
     !startDate ||
@@ -122,7 +124,7 @@ function parseKnown(value: unknown): KnownInvitation | undefined {
     url: row.url,
     name: row.name,
     startDate,
-    endDate: date(row.endDate),
+    endDate: dateFrom(row.endDate),
     location: typeof row.location === "string" ? row.location : undefined,
     organizer: row.organizer,
     cancelled: row.cancelled === true,
@@ -172,6 +174,46 @@ export function setHidden(
   return writeKnown(webId, [{ ...known, hidden }, ...others]);
 }
 
+/** When and where an event is: what somebody who said yes is counting on. */
+export interface Plan {
+  startDate: Date;
+  endDate?: Date | undefined;
+  where?: string | undefined;
+}
+export const planOf = (event: Invitation): Plan => ({
+  startDate: event.startDate,
+  endDate: event.endDate,
+  where: [event.location, event.address, event.onlineUrl].filter(Boolean).join(", ") || undefined,
+});
+/** What is different now from the plan somebody saw before, or undefined when nothing is. */
+export function planChange(
+  before: Plan | undefined,
+  event: Invitation,
+): { when: boolean; where: boolean } | undefined {
+  if (!before) return undefined;
+  const now = planOf(event);
+  const when =
+    +before.startDate !== +now.startDate || +(before.endDate ?? 0) !== +(now.endDate ?? 0);
+  const where = before.where !== now.where;
+  return when || where ? { when, where } : undefined;
+}
+
+/** The same in words, for somebody who answered the earlier plan. */
+export function changeText(
+  before: Plan | undefined,
+  event: Invitation,
+  now = new Date(),
+): { title: string; before: string } | undefined {
+  const change = planChange(before, event);
+  if (!before || !change) return undefined;
+  const { when, where } = change;
+  const place = before.where ? `at ${before.where}` : "without a place";
+  return {
+    title: `The ${[when && "time", where && "place"].filter(Boolean).join(" and ")} ${when && where ? "have" : "has"} changed since you replied.`,
+    before: `It was ${[when && period(before, now), where && place].filter(Boolean).join(", ")}.`,
+  };
+}
+
 /** The reply this device sent, kept because nobody but the host can read it from the pod. */
 export interface Receipt {
   guestKey?: string;
@@ -179,6 +221,8 @@ export interface Receipt {
   displayName?: string;
   additionalGuests?: number;
   comment?: string;
+  /** The event as it was when they answered. */
+  plan?: Plan;
 }
 export function readReceipt(webId: string | undefined, url: string): Receipt | undefined {
   try {
@@ -196,14 +240,32 @@ export function readReceipt(webId: string | undefined, url: string): Receipt | u
       ...(Number.isSafeInteger(value.additionalGuests) && value.additionalGuests >= 0
         ? { additionalGuests: value.additionalGuests }
         : {}),
+      ...parsePlan(value.plan),
     };
   } catch {
     return undefined;
   }
 }
-export function writeReceipt(webId: string | undefined, url: string, reply: RsvpData): void {
+function parsePlan(value: unknown): Pick<Receipt, "plan"> {
+  const row = value as Record<string, unknown> | null | undefined;
+  const startDate = dateFrom(row?.startDate);
+  if (!row || !startDate) return {};
+  return {
+    plan: {
+      startDate,
+      endDate: dateFrom(row.endDate),
+      where: typeof row.where === "string" ? row.where : undefined,
+    },
+  };
+}
+export function writeReceipt(
+  webId: string | undefined,
+  url: string,
+  reply: RsvpData,
+  event: Invitation,
+): void {
   try {
-    localStorage.setItem(receiptKey(webId, url), JSON.stringify(reply));
+    localStorage.setItem(receiptKey(webId, url), JSON.stringify({ ...reply, plan: planOf(event) }));
   } catch {
     /* The reply is already with the host. */
   }

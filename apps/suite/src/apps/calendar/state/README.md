@@ -64,7 +64,7 @@ until the person agrees, for that calendar's document and folder.
 
 "Add to my calendars" writes a registration into the person's private Type Index (`added.ts`).
 Calendar reads that index anyway when it opens, only its owner can read it, and it follows them to
-another device. Hiding a calendar and turning its reminders on stay on the device, as for their own.
+another device. Whether it is hidden is one of the account's settings (below); its reminders are turned on for each device.
 
 Each added calendar is opened and read on its own (`shared-calendars.ts`), beside the person's own
 and never before it is shown, with limits on time, events and dates. After a new sign-in one
@@ -81,3 +81,20 @@ Deleting an event reads its document and its access rules first (`deletion.ts`).
 the same document with the same rules, the rules before the contents. When the rules can't be read,
 or the calendar is someone else's, there is no Undo and the message says so. A deletion that is
 still waiting in the outbox is taken out of it instead.
+
+Moving or resizing an event also offers Undo (`undo-change.ts`). It writes the event as it was over
+the version the move wrote, so a later change by anybody else is left alone. A repeat that became
+an event of its own is deleted once the series is whole again.
+
+## Settings
+
+`pod-settings.ts` keeps the account's settings (default view, first day of the week, default
+reminder, second time zone, tasks, hidden calendars) in `settings/suite/calendar.json` through
+`@/lib/app-settings`, which merges what two devices changed and writes only where nobody else is
+shown to be able to read. Each device keeps its own copy in localStorage and paints from it. The
+view last looked at, the calendar last used and reminders stay on the device.
+
+## The first calendar
+
+An account with no calendar is offered "My calendar" (`first-calendar.ts`) as the one to save in.
+`createFirst` makes it when the first event is saved or a file is imported, not before.

@@ -16,6 +16,7 @@ import {
 } from "../src/apps/places/lib/address";
 import {
   addDays,
+  brief,
   capital,
   clock,
   dayTitle,
@@ -61,6 +62,9 @@ describe("pasted positions", () => {
     ["https://www.google.com/maps/search/?api=1&query=51.0543%2C3.7205", ghent],
     ["https://www.google.com/maps/dir/?api=1&destination=51.0543,3.7205", ghent],
     ["https://maps.apple.com/?ll=51.0543,3.7205", ghent],
+    ["geo:0,0?q=51.0543,3.7205(Graslei)", ghent],
+    ["geo:0,0?z=9&q=51.0543%2C3.7205", ghent],
+    ["Graslei\nhttps://www.google.com/maps/@51.0543,3.7205,17z", ghent],
   ])("reads %s", (text, expected) => {
     const parsed = parsePosition(text);
     if (!("position" in parsed)) throw new Error(parsed.problem);
@@ -94,6 +98,8 @@ describe("pasted positions", () => {
       undefined,
     ],
     ["https://www.google.com/maps/place/%E0%A4%A/@51.0543,3.7205,17z", undefined],
+    ["https://www.google.com/maps/place/Fern&Finch/@51.0543,3.7205,17z", "Fern&Finch"],
+    [`https://www.google.com/maps/place/${"x".repeat(300)}/@51.0543,3.7205,17z`, "x".repeat(256)],
   ])("reads the name in %s", (text, name) => {
     const parsed = parsePosition(text);
     if (!("position" in parsed)) throw new Error(parsed.problem);
@@ -325,6 +331,10 @@ describe("words for dates, times and amounts", () => {
     ]);
     expect(journeyTitle({ activityType: "cycling", distance: 1500 }, gb)).toBe("Cycled 1.5 km");
   });
+  it("shortens only a very long name", () => {
+    expect(brief("Heron bridge")).toBe("Heron bridge");
+    expect(brief("word ".repeat(40))).toBe(`${"word ".repeat(12).trimEnd()}…`);
+  });
   it("mentions confidence only when there is reason to doubt", () => {
     expect(doubt({ confidence: 0.32 } as VisitData)).toBe("Uncertain: 32% likely to be this place");
     expect(doubt({ confidence: 0.9 } as VisitData)).toBeUndefined();
@@ -364,12 +374,24 @@ describe("addresses of views", () => {
     expect(placeKey("https://pod.example/places/places/abc.ttl")).toBe("abc");
   });
   it("keeps the filters of the list and the map, and ignores ones it doesn't know", () => {
-    const filter = { category: "food", saved: true, list: "Want to go", sort: "recent" } as const;
+    const filter = {
+      category: "food",
+      saved: true,
+      list: "Want to go",
+      visited: "never",
+      sort: "added",
+    } as const;
     const href = routeHref("/places", { view: "map", ...routeFilter(filter) });
-    expect(href).toBe("/places?view=map&list=Want+to+go&saved=1&category=food&sort=recent");
+    expect(href).toBe(
+      "/places?view=map&list=Want+to+go&saved=1&category=food&visited=never&sort=added",
+    );
     expect(filterOf(read(href.split("?")[1] as string))).toEqual(filter);
     expect(filterOf(read("sort=visits")).sort).toBe("visits");
-    expect(filterOf(read("list=+&saved=yes&category=pubs&sort=size"))).toEqual(NO_FILTER);
+    expect(filterOf(read("visited=been&sort=recent"))).toMatchObject({
+      visited: "been",
+      sort: "recent",
+    });
+    expect(filterOf(read("list=+&saved=yes&category=pubs&visited=1&sort=size"))).toEqual(NO_FILTER);
     expect(routeHref("/places", { view: "places", ...routeFilter(NO_FILTER) })).toBe(
       "/places?view=places",
     );

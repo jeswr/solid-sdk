@@ -26,6 +26,13 @@ it("the worker returns structured-clone-safe results and friendly parse failures
     new MessageEvent("message", { data: new File(["{"], "Timeline.json") }),
   );
   expect(context.postMessage.mock.lastCall?.[0].error).toContain("valid JSON");
+  // The name of a list is only in the name of its file.
+  await context.onmessage?.(
+    new MessageEvent("message", { data: new File(["Title,URL\nPier,x"], "Want to go.csv") }),
+  );
+  expect(context.postMessage.mock.lastCall?.[0].data.unplaced).toEqual([
+    { name: "Pier", lists: ["Want to go"] },
+  ]);
   await context.onmessage?.(
     new MessageEvent<File>("message", {
       data: { text: () => Promise.reject("Unreadable") } as File,

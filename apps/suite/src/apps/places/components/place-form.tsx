@@ -13,7 +13,7 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { LocateFixed, MapPinned, Search } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { currentPosition } from "../lib/locate";
@@ -33,6 +33,7 @@ const message = (error: unknown) =>
 const shortened = (text: string) => (text.length > 60 ? `${text.slice(0, 60)}…` : text);
 /** How near, in metres, a place with the same name is taken to be the same place. */
 const SAME_PLACE = 75;
+const NO_LISTS: readonly string[] = [];
 const known = (snapshot: PlacesSnapshot, name: string, position: Position) =>
   nearestPlaces(snapshot.places, position, SAME_PLACE).find(
     ({ place }) => place.data.name.toLowerCase() === name.trim().toLowerCase(),
@@ -77,23 +78,41 @@ function Matches({
   );
 }
 
-interface PlaceFormProps {
+type NewPlace = PlacePatch & Pick<PlaceData, "name" | "category" | "latitude" | "longitude">;
+/** What a new place's form held, as a record without empty fields. */
+export const placeFrom = (
+  { address, notes, lists, ...data }: NewPlace,
+  saved: boolean,
+): PlaceData => ({
+  name: data.name,
+  category: data.category,
+  latitude: data.latitude,
+  longitude: data.longitude,
+  saved,
+  ...(address ? { address } : {}),
+  ...(notes ? { notes } : {}),
+  ...(lists?.length ? { lists } : {}),
+});
+/** What is known of a new place already. */
+export interface PlaceStart {
+  position?: Position | undefined;
+  /** Words to search for. They are sent only when the person presses Search. */
+  query?: string | undefined;
+  notes?: string | undefined;
+  /** The lists it goes into. */
+  lists?: readonly string[] | undefined;
+}
+
+interface PlaceFormProps extends PlaceStart {
   webId: string;
   snapshot: PlacesSnapshot;
   /** The place being changed; absent for a new one. */
   place?: PlaceData | undefined;
-  position?: Position | undefined;
-  /** For a new place: words to search for. They are sent only when the person presses Search. */
-  query?: string | undefined;
-  /** The list a new place goes into, to say so. */
-  list?: string | undefined;
   /** Open a place that turns out to be there already. */
   openPlace?: ((url: string) => void) | undefined;
   offline: boolean;
   submitLabel: string;
-  submit: (
-    data: PlacePatch & Pick<PlaceData, "name" | "category" | "latitude" | "longitude">,
-  ) => Promise<void>;
+  submit: (data: NewPlace) => Promise<void>;
   cancel: () => void;
   /** Told whether closing the form would lose something. Must not change between renders. */
   onUnsaved: (unsaved: boolean) => void;
@@ -109,7 +128,8 @@ export function PlaceForm({
   place,
   position: initial,
   query: sought = "",
-  list,
+  notes: initialNotes = "",
+  lists = NO_LISTS,
   openPlace,
   offline,
   submitLabel,
@@ -120,15 +140,15 @@ export function PlaceForm({
   const id = useId();
   const save = useRef<HTMLButtonElement>(null);
   const ways = useRef<HTMLDivElement>(null);
-  const [fields, setFields] = useState<Fields>({
-    name: place?.name ?? "",
-    category: place?.category ?? "other",
-    address: place?.address ?? "",
-    notes: place?.notes ?? "",
-    position: place ? { latitude: place.latitude, longitude: place.longitude } : initial,
-  });
   // A native shell can't identify the app to these services, or ask for the location, yet.
   const web = !isNativeApp();
+  const [fields, setFields] = useState<Fields>({
+    name: place?.name ?? (web ? "" : sought),
+    category: place?.category ?? "other",
+    address: place?.address ?? "",
+    notes: place?.notes ?? initialNotes,
+    position: place ? { latitude: place.latitude, longitude: place.longitude } : initial,
+  });
   const adding = !place;
   const [words, setWords] = useState(sought);
   const [picking, setPicking] = useState(false);
@@ -344,6 +364,9 @@ export function PlaceForm({
             className="pl-quiet"
             onClick={() => {
               setOthers(true);
+              // What was typed to find it is most likely what it is called.
+              const typed = words.trim();
+              if (typed && !name.trim() && !isPositionText(typed)) change({ name: typed });
               // This button goes; the first of the other ways takes its place.
               setTimeout(() => ways.current?.querySelector("button")?.focus());
             }}
@@ -381,6 +404,7 @@ export function PlaceForm({
           notes: notes.trim() || undefined,
           latitude: position.latitude,
           longitude: position.longitude,
+          ...(lists.length ? { lists: [...lists] } : {}),
         });
         setBusy(null);
       }}
@@ -522,7 +546,12 @@ export function PlaceForm({
               onChange={(event) => change({ notes: event.target.value })}
             />
           </div>
-          {list && <p className="pl-hint">It goes into your list “{list}”.</p>}
+          {lists.length > 0 && (
+            <p className="pl-hint">
+              It goes into your {lists.length === 1 ? "list" : "lists"}{" "}
+              {lists.map((list) => `“${list}”`).join(", ")}.
+            </p>
+          )}
           {alert}
         </>
       )}

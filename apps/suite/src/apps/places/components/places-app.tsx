@@ -44,13 +44,12 @@ import {
   type View,
 } from "../lib/address";
 import { openPlaces } from "../lib/data";
-import { plural } from "../lib/format";
+import { brief, plural } from "../lib/format";
 import { allLists, inList, sameList } from "../lib/lists";
-import type { Position } from "../lib/map";
 import { type PlacesController, placesController } from "../state/controller";
 import { ImportView } from "./import-view";
 import { PlaceDetail } from "./place-detail";
-import { AddPlaceDialog } from "./place-form";
+import { AddPlaceDialog, type PlaceStart, placeFrom } from "./place-form";
 import { MapView, PlacesList } from "./places-list";
 import { StatsView } from "./stats-view";
 import { TimelineView } from "./timeline-view";
@@ -104,18 +103,15 @@ function ViewLinks({
   );
 }
 type Task =
-  | {
+  | (PlaceStart & {
       kind: "add-place";
-      position?: Position | undefined;
-      /** Words to search OpenStreetMap for. */
-      query?: string | undefined;
-      thenVisit?: boolean;
-    }
+      /** Another one follows, so stay where the person is. */
+      stay?: boolean;
+    })
   | {
       kind: "visit";
       visit?: RecordValue<VisitData>;
       place?: RecordValue<PlaceData> | undefined;
-      here?: boolean;
     };
 
 /** What to go back to after a dialog. A menu closes with the choice, so that is its button. */
@@ -325,7 +321,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
   };
   const deleteVisit = async (visit: RecordValue<VisitData>, name: string) => {
     const next = neighbour(openedFrom(document.activeElement));
-    deleted(await controller.removeVisit(visit), { what: `the visit to '${name}'` }, next);
+    deleted(await controller.removeVisit(visit), { what: `the visit to '${brief(name)}'` }, next);
   };
   const deleteJourney = async (journey: RecordValue<JourneyData>, name: string) => {
     const next = neighbour(openedFrom(document.activeElement));
@@ -340,7 +336,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
     // The place leaves the list, and its details close, before the server has answered.
     const goneTo = next ?? null;
     row.current = goneTo;
-    const { name } = target.data;
+    const name = brief(target.data.name);
     const records = await controller.removePlace(target);
     if (!records?.some(({ kind }) => kind === "Place") && row.current === goneTo)
       row.current = opened;
@@ -395,7 +391,8 @@ function Connected({ controller, session }: { controller: PlacesController; sess
   const ready = state.status === "ready";
   const locked = !ready || offline;
   const logVisit = () => setTask({ kind: "visit", place });
-  const newPlace = (query?: string) => setTask({ kind: "add-place", query });
+  const newPlace = (start: Pick<PlaceStart, "query" | "position"> = {}) =>
+    setTask({ kind: "add-place", ...start });
   const filter = filterOf(route);
   // A place that is added while a list is shown goes into it.
   const intoList = view === "places" || view === "map" ? route.list : undefined;
@@ -412,6 +409,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
     selected: place?.url,
     select,
     newPlace,
+    showImport: () => goTo("import"),
     offline,
   };
   return (
@@ -552,6 +550,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
                 offline={offline}
                 editVisit={(visit) => setTask({ kind: "visit", visit })}
                 removeVisit={(...visit) => void deleteVisit(...visit)}
+                showImport={() => goTo("import")}
                 removeJourney={(...journey) => void deleteJourney(...journey)}
               />
             )}
@@ -571,6 +570,10 @@ function Connected({ controller, session }: { controller: PlacesController; sess
                 offline={offline}
                 showDay={(day) => go({ view: "timeline", day, place: undefined })}
                 showMap={() => goTo("map")}
+                places={snapshot.places}
+                find={({ name: query, ...known }) =>
+                  setTask({ kind: "add-place", query, ...known, stay: true })
+                }
               />
             )}
           </>
@@ -590,53 +593,39 @@ function Connected({ controller, session }: { controller: PlacesController; sess
           snapshot={snapshot}
           position={task.position}
           query={task.query}
-          list={task.thenVisit ? undefined : intoList}
+          notes={task.notes}
+          lists={task.lists ?? (intoList ? [intoList] : [])}
           openPlace={(url) => {
             setTask(null);
             go({ place: placeKey(url) });
           }}
           offline={offline}
-          submit={async ({ address, notes, ...data }) => {
-            const added = await controller.addPlace({
-              name: data.name,
-              category: data.category,
-              latitude: data.latitude,
-              longitude: data.longitude,
-              saved: !task.thenVisit,
-              ...(address ? { address } : {}),
-              ...(notes ? { notes } : {}),
-              ...(intoList && !task.thenVisit ? { lists: [intoList] } : {}),
-            });
+          submit={async (data) => {
+            const added = await controller.addPlace(placeFrom(data, true));
             if (!added) return;
-            if (task.thenVisit) {
-              setTask({ kind: "visit", place: added, here: !!task.position });
-              return;
-            }
             setTask(null);
-            go({
-              place: placeKey(added.url),
-              view: view === "map" ? "map" : "places",
-              // Whatever was being shown, the new place is among it now.
-              query: undefined,
-              ...routeFilter({ ...NO_FILTER, list: intoList, sort: filter.sort }),
-            });
-            toast.success(`Added ${added.data.name}`);
+            if (!task.stay)
+              go({
+                place: placeKey(added.url),
+                view: view === "map" ? "map" : "places",
+                // Whatever was being shown, the new place is among it now.
+                query: undefined,
+                ...routeFilter({ ...NO_FILTER, list: intoList, sort: filter.sort }),
+              });
+            toast.success(`Added ${brief(added.data.name)}`);
           }}
         />
       )}
       {task?.kind === "visit" && (
         <VisitDialog
           key={task.visit?.url ?? "new"}
+          webId={webId}
           snapshot={snapshot}
           controller={controller}
           visit={task.visit}
           place={task.place}
-          here={task.here ?? false}
           offline={offline}
           close={() => setTask(null)}
-          addPlace={(position, query) =>
-            setTask({ kind: "add-place", position, query, thenVisit: true })
-          }
           saved={({ data }) => {
             setTask(null);
             if (!task.visit)

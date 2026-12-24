@@ -6,6 +6,7 @@ import {
   Image as ImageIcon,
   ImageOff,
   Map as MapIcon,
+  MapPin,
   Maximize2,
   Minus,
   Plus,
@@ -92,6 +93,10 @@ export function PlaceMap({
   selected,
   onSelect,
   onPick,
+  pin,
+  approach = false,
+  onPin,
+  tools,
   embedded = false,
 }: {
   webId: string;
@@ -102,6 +107,13 @@ export function PlaceMap({
   onSelect?: ((id: string) => void) | undefined;
   /** Choose a position: by clicking the map, or its middle with the keyboard. */
   onPick?: ((position: Position) => void) | undefined;
+  /** A position that is no place yet, and what a click on an empty part of the map does with it. */
+  pin?: Position | null | undefined;
+  /** Bring the pin into view, close by: it is where the person is, not where they clicked. */
+  approach?: boolean;
+  onPin?: ((position: Position | null) => void) | undefined;
+  /** More buttons beside the map's own. */
+  tools?: ReactNode;
   /** Part of a longer page: a one-finger drag up or down, and the wheel, still scroll the page. */
   embedded?: boolean;
 }) {
@@ -170,7 +182,7 @@ export function PlaceMap({
     return [...groupMarkers(rest, view.zoom), ...(chosen ? groupMarkers([chosen], 0) : [])];
   }, [markers, chosen, view.zoom]);
   // Another set of markers (a new day, say) is shown whole again.
-  const ids = markers.map(({ id }) => id).join();
+  const ids = [...markers, ...lines].map(({ id }) => id).join();
   const shown = useRef(ids);
   useEffect(() => {
     if (shown.current !== ids && !picking) setMoved(null);
@@ -178,10 +190,15 @@ export function PlaceMap({
   }, [ids, picking]);
   // Bring a place chosen elsewhere into view, close enough to tell it from its neighbours.
   const latest = useRef({ markers, size, picking });
-  latest.current = { markers, size, picking };
-  const [latitude, longitude] = [chosen?.latitude, chosen?.longitude];
+  latest.current = { markers, size, picking: picking || !!pin };
+  const target = pin ?? chosen;
+  const [latitude, longitude] = [target?.latitude, target?.longitude];
   useEffect(() => {
     if (latitude === undefined || longitude === undefined) return;
+    if (approach) {
+      change({ latitude, longitude, zoom: Math.max(current.current.zoom, 15) });
+      return;
+    }
     const { markers: all, size: room, picking: free } = latest.current;
     const at = offsetOf({ latitude, longitude }, current.current);
     const visible = Math.abs(at.x) < room.width / 2 - 20 && Math.abs(at.y) < room.height / 2 - 20;
@@ -194,7 +211,7 @@ export function PlaceMap({
       });
     if (visible && !crowded) return;
     change({ latitude, longitude, zoom: Math.max(current.current.zoom, 15) });
-  }, [latitude, longitude, change]);
+  }, [latitude, longitude, approach, change]);
 
   /** Whole zooms keep the images sharp, so a wheel or pinch settles on one. */
   const settling = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -331,14 +348,16 @@ export function PlaceMap({
         onPointerCancel={up}
         onKeyDown={keys}
         onDoubleClick={(event) => {
-          if (!onPick && !isControl(event.target))
-            change(
-              zoomAt(view, Math.round(view.zoom) + 1, fromCentre(event.clientX, event.clientY)),
-            );
+          if (onPick || isControl(event.target)) return;
+          // The first click of the two left a pin.
+          onPin?.(null);
+          change(zoomAt(view, Math.round(view.zoom) + 1, fromCentre(event.clientX, event.clientY)));
         }}
         onClick={(event) => {
-          if (dragged.current || !onPick || isControl(event.target)) return;
-          choose(fromCentre(event.clientX, event.clientY));
+          if (dragged.current || isControl(event.target)) return;
+          const at = fromCentre(event.clientX, event.clientY);
+          if (onPick) choose(at);
+          else if (event.detail === 1) onPin?.(positionAt(at, view));
         }}
       >
         <div className="pl-map-centre">
@@ -442,6 +461,19 @@ export function PlaceMap({
               </span>
             );
           })}
+          {pin && (
+            <span
+              className="pl-map-marker"
+              data-chosen
+              role="img"
+              aria-label="Pin"
+              style={offsetStyle(offsetOf(pin, view))}
+            >
+              <span className="pl-map-pin" aria-hidden="true">
+                <MapPin size={16} />
+              </span>
+            </span>
+          )}
           {onPick && <span className="pl-map-cross" aria-hidden="true" />}
         </div>
         <div className="pl-map-tools">
@@ -460,6 +492,7 @@ export function PlaceMap({
               <Maximize2 size={16} aria-hidden="true" />
             </IconButton>
           )}
+          {tools}
           {images && (
             <IconButton
               label="Turn off map images"

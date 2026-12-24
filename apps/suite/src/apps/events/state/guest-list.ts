@@ -1,0 +1,128 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * The guest list that people with an event's link can see (`showsGuestList`). Only the host can
+ * write it, so the host's own copy of this app keeps it up to date whenever it has read the
+ * replies; guests read what was written last.
+ */
+import {
+  type GuestList,
+  type Invitation,
+  type ListedGuest,
+  listedGuests,
+  type Reply,
+  readGuestList,
+  readReplies,
+  showsGuestList,
+  summariseRsvps,
+} from "@jeswr/solid-events";
+import { DataFactory } from "n3";
+import { useCallback, useEffect, useState } from "react";
+import type { EventsController } from "./controller";
+import type { RepliesState } from "./replies";
+
+export interface HostedList {
+  /** `missing`: the event says that there is a list, but guests can't see one. */
+  status: "off" | "loading" | "shown" | "missing" | "error";
+  /** Guests who answered before the list was turned on, and so aren't on it. */
+  earlier: number;
+}
+const OFF: HostedList = { status: "off", earlier: 0 };
+
+/** Every reply: the ones that are loaded, and the pages of the same listing that aren't. */
+async function everyReply(
+  fetch: typeof globalThis.fetch,
+  url: string,
+  state: RepliesState,
+): Promise<Reply[]> {
+  const replies = [...state.replies];
+  let offset = state.nextOffset;
+  while (offset !== null) {
+    const page = await readReplies(fetch, url, { offset, members: state.members });
+    replies.push(...page.replies);
+    offset = page.nextOffset;
+  }
+  return replies;
+}
+/** Write the current answers to the list guests see, unless it says so already. */
+export async function bringUpToDate(
+  { repository }: Pick<EventsController, "repository">,
+  fetch: typeof globalThis.fetch,
+  event: Invitation,
+  state: RepliesState,
+): Promise<HostedList> {
+  const replies = await everyReply(fetch, event.url, state);
+  const { latest, unverified } = summariseRsvps(replies, event);
+  const list = await repository.updateGuestList(event, ({ since }) =>
+    listedGuests(replies, event, since),
+  );
+  if (!list) return { status: "missing", earlier: 0 };
+  return {
+    status: "shown",
+    earlier: Math.max(0, latest.length + unverified.length - list.guests.length),
+  };
+}
+
+/** Keep the list of one of the person's own events up to date while it is open. */
+export function useHostedList(
+  controller: Pick<EventsController, "repository">,
+  fetch: typeof globalThis.fetch,
+  event: Invitation,
+  replies: RepliesState,
+  /** False while the event is being saved: the list is part of that. */
+  settled: boolean,
+): HostedList & { retry(): void } {
+  const shown = event.publication === "published" && event.etag !== null && showsGuestList(event);
+  const [state, setState] = useState(OFF);
+  const [attempt, setAttempt] = useState(0);
+  const ready = shown && settled && replies.status === "ready" && !replies.listingLimited;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: every change of the replies or the saved event, and a retry, check again
+  useEffect(() => {
+    if (!shown) setState(OFF);
+    else setState((before) => (before.status === "shown" ? before : { ...OFF, status: "loading" }));
+    if (!ready) return;
+    let live = true;
+    // Another tab that wrote the list just now makes this fail once.
+    bringUpToDate(controller, fetch, event, replies)
+      .catch(() => bringUpToDate(controller, fetch, event, replies))
+      .then(
+        (next) => live && setState(next),
+        () => live && setState({ ...OFF, status: "error" }),
+      );
+    return () => {
+      live = false;
+    };
+  }, [controller, fetch, event.url, event.etag, replies.replies, shown, ready, attempt]);
+  return { ...state, retry: useCallback(() => setAttempt((count) => count + 1), []) };
+}
+
+/** What a guest sees of it. */
+export interface SeenList {
+  status: "loading" | "shown" | "missing" | "error";
+  guests: readonly ListedGuest[];
+}
+const NOTHING: SeenList = { status: "loading", guests: [] };
+export function useSeenList(
+  fetch: typeof globalThis.fetch,
+  url: string,
+  enabled: boolean,
+): SeenList & { reload(): void } {
+  const [state, setState] = useState(NOTHING);
+  const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly reads again
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    readGuestList(fetch, url, DataFactory).then(
+      (list: GuestList | undefined) =>
+        live &&
+        setState(
+          list ? { status: "shown", guests: list.guests } : { ...NOTHING, status: "missing" },
+        ),
+      () => live && setState({ ...NOTHING, status: "error" }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [fetch, url, enabled, attempt]);
+  return { ...state, reload: useCallback(() => setAttempt((count) => count + 1), []) };
+}

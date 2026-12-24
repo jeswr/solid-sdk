@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { RecipeRecord } from "@jeswr/solid-recipe";
+import { type RecipeRecord, splitNotes } from "@jeswr/solid-recipe";
 import { Button } from "@jeswr/suite-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ShareDialog, wacShareCapabilities } from "@/shell/share";
@@ -26,6 +26,7 @@ const showing = (recipes: readonly RecipeRecord[], recipe: string, image: string
 export function shareNotice({ url, data }: RecipeRecord, pictureInPod: boolean) {
   const { image, rating, favourite } = data;
   const personal = [
+    splitNotes(data.instructions).notes.length > 0 && "your notes",
     rating !== undefined && "your rating",
     favourite && "that it's a favourite",
     "when you added and last changed it",

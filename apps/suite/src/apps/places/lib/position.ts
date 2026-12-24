@@ -49,17 +49,13 @@ function fromLink(url: URL): ParsedPosition | undefined {
   return undefined;
 }
 /** The name in a link: `/maps/place/<name>/` or, from Apple Maps, `q=<name>`. */
-function linkName(url: URL): string | undefined {
-  const path = /\/maps\/place\/([^/]+)/.exec(url.pathname)?.[1]?.replaceAll("+", " ");
-  let name = url.searchParams.get("q") ?? undefined;
-  try {
-    if (path) name = decodeURIComponent(path);
-  } catch {
-    return undefined;
-  }
-  name = name?.trim().slice(0, 256);
-  // A pin without a name is called by its position.
-  return name && !pair(name) && !name.includes("°") ? name : undefined;
+function linkName({ pathname, searchParams }: URL): string | undefined {
+  const part = /\/maps\/place\/([^/@]+)/.exec(pathname)?.[1];
+  // Reads + and %20 as spaces, and never fails on a broken escape.
+  const path = part && new URLSearchParams(`n=${part.replaceAll("&", "%26")}`).get("n");
+  const name = (path ?? searchParams.get("q"))?.trim().slice(0, 256);
+  // A pin without a name is called by its position. A broken escape reads as U+FFFD.
+  return name && !name.includes("\uFFFD") && !pair(name) && !DEGREES.test(name) ? name : undefined;
 }
 /** Whether text is a link or a position rather than words to search for. */
 export const isPositionText = (text: string) =>
@@ -71,7 +67,10 @@ export function parsePosition(text: string): ParsedPosition {
   const input = text.trim();
   if (!input) return { problem: "Paste coordinates or a map link." };
   if (input.length > 4096) return { problem: "That text is too long to be a map link." };
-  const plain = pair(/^geo:([^;?]*)/i.exec(input)?.[1] ?? input);
+  // Android shares a chosen place as geo:0,0?q=latitude,longitude(Name).
+  const plain =
+    pair(/^geo:[^?]*\?(?:[^#]*&)?q=([^&(#]*)/i.exec(input)?.[1]?.replace(/%2C/i, ",")) ??
+    pair(/^geo:([^;?]*)/i.exec(input)?.[1] ?? input);
   if (plain) return plain;
   const degrees = DEGREES.exec(input);
   if (degrees) {
@@ -93,8 +92,11 @@ export function parsePosition(text: string): ParsedPosition {
         problem:
           "Short links don’t contain the position. Search for the place by name, or open the link and copy the full address from your browser.",
       };
-    if (SITES.test(url.hostname))
-      return fromLink(url) ?? { problem: "This link doesn’t contain a position." };
+    if (SITES.test(url.hostname)) {
+      const found = fromLink(url) ?? { problem: "This link doesn’t contain a position." };
+      const name = linkName(url);
+      return "position" in found && name ? { ...found, name } : found;
+    }
   }
   return {
     problem:

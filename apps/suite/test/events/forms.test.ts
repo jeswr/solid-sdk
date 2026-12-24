@@ -44,13 +44,13 @@ it("parses form dates, trims text, supports optional fields and preserves creati
   value.set("guestListVisible", "on");
   value.set("publication", "draft");
   const detailed = invitationForm(value, owner, undefined, now);
-  // A link invitation cannot show a guest list: a link holder never reads raw replies.
+  // Shown to guests only because the host ticked it.
   expect(detailed).toMatchObject({
     capacity: 12,
     description: "A lovely time",
     publication: "draft",
     visibility: "link",
-    guestListVisible: false,
+    guestListVisible: true,
   });
   value.set("visibility", "invitees");
   expect(invitationForm(value, owner, undefined, now)).toMatchObject({
@@ -65,6 +65,16 @@ it("parses form dates, trims text, supports optional fields and preserves creati
     guestListVisible: false,
     publication: "published",
   });
+  // Only a draft for anyone with the link still has the choice in its form.
+  const stored = { ...detailed, url: "https://host.example/event", etag: '"a"' };
+  value.delete("guestListVisible");
+  expect(invitationForm(value, owner, stored).guestListVisible).toBe(false);
+  expect(
+    invitationForm(value, owner, { ...stored, publication: "published" }).guestListVisible,
+  ).toBe(true);
+  expect(invitationForm(value, owner, { ...stored, visibility: "invitees" }).guestListVisible).toBe(
+    true,
+  );
   value.set("capacity", "1.2");
   expect(() => invitationForm(value, owner)).toThrow();
 });

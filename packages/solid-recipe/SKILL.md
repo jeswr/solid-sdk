@@ -45,6 +45,10 @@ fractional. `durationFromMinutes` normalises numeric form input into whole hours
 minutes and decimal seconds at microsecond precision. `normalizeDuration` omits
 invalid, unsupported or unsafe-size optional imports.
 
+A cook's notes are the last lines of `instructions`, after "Notes:". Always go through
+`splitNotes` and `joinNotes`: showing `instructions` as they are lists the notes as steps.
+`fromPaprika` reads one unpacked Paprika recipe; the caller unpacks and bounds the file.
+
 `formatIngredient` scales and converts the amounts in a line, `shoppingList` adds them
 up across recipes, `findTimers` finds waits and `ingredientsInStep` matches a step to its
 ingredients. They read stored text and store nothing. Never convert between weight and

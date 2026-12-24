@@ -95,6 +95,10 @@ describe("Calendar references and quick drafts", () => {
     expect(
       quickDraft("Team check-in every Monday 1pm", timed, now, zone).recurrence?.frequency,
     ).toBe("WEEKLY");
+    // Words that make no time name the event; it stays where it was put.
+    for (const name of ["Review the 2027 plan", "Drinks tonight", "Call back in 5 minutes"])
+      expect(quickDraft(name, timed, now, zone)).toEqual({ ...timed, name });
+    expect(quickDraft("Lunch 1pm", timed, now, zone).start).toEqual(new Date("2026-10-18T12:00Z"));
     expect(() => quickDraft("", timed, now, zone)).toThrow();
   });
 });

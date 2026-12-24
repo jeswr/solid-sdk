@@ -6,6 +6,7 @@ import {
   AddressTakenError,
   type createEventsRepository,
   type EventData,
+  GuestListError,
   type Invitation,
   type InviteeData,
   InviteesError,
@@ -45,6 +46,7 @@ const EXPLAINED = [
   RepliesClosedError,
   UnshareError,
   InviteesError,
+  GuestListError,
   EventDeletionError,
   EventChangedError,
 ];
@@ -322,7 +324,14 @@ export class EventsController {
   unshare(existing: Invitation): Promise<boolean> {
     return this.sharing(existing, "unshare");
   }
-  private async sharing(existing: Invitation, action: "reshare" | "unshare"): Promise<boolean> {
+  /** Let people with the link see who is coming, or stop that and delete the list. */
+  showGuests(existing: Invitation, shown: boolean): Promise<boolean> {
+    return this.sharing(existing, shown ? "showGuestList" : "hideGuestList");
+  }
+  private async sharing(
+    existing: Invitation,
+    action: "reshare" | "unshare" | "showGuestList" | "hideGuestList",
+  ): Promise<boolean> {
     const done = await this.queued(existing, async (current) => {
       this.succeed(current.etag, await this.repository[action](current));
       return true;

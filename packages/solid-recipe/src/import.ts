@@ -123,6 +123,20 @@ export function fromSchemaOrgJsonLd(json: unknown, base?: string): RecipeData {
   }
   throw firstError ?? new TypeError("No schema.org Recipe found");
 }
+/** Every readable recipe in a file of them, such as another app's export. At least one, or throws. */
+export function recipesFromSchemaOrgJsonLd(json: unknown): RecipeData[] {
+  const found: RecipeData[] = [];
+  let firstError: unknown;
+  for (const row of recipes(typeof json === "string" ? JSON.parse(json) : json)) {
+    try {
+      found.push(readRecipe(row));
+    } catch (error) {
+      firstError ??= error;
+    }
+  }
+  if (!found.length) throw firstError ?? new TypeError("No schema.org Recipe found");
+  return found;
+}
 function readRecipe(row: JsonObject, base?: string): RecipeData {
   const name = text(row.name);
   if (!name) throw new TypeError("The recipe needs a name");

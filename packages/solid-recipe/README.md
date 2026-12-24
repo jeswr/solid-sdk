@@ -182,3 +182,13 @@ An explicitly configured `protocol: "solid"` uses the SDK's Solid backend for a 
 transport without discovery headers (the Suite demo pod). This is caller configuration,
 never a guessed fallback after failed live discovery. The default always discovers
 the storage protocol through `createPodClient`.
+
+## Notes and other apps' exports
+
+The model has no field for a cook's own notes. `joinNotes(method, notes)` puts them at the end of
+the method under a "Notes:" line, where any other app shows them, and `splitNotes(instructions)`
+takes them apart again. `recipeFromText` keeps a "Notes" part that follows the method.
+
+`fromPaprika(json)` reads one recipe of a Paprika export (`.paprikarecipe`), already unpacked, and
+returns its picture as base64. Categories become tags; difficulty and nutrition text become notes.
+`recipesFromSchemaOrgJsonLd(json)` returns every readable recipe in a file, not only the first.

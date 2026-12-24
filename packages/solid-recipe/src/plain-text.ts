@@ -2,6 +2,7 @@
 /** Turning copied pages and typed notes into a recipe. Nothing here runs or renders the input. */
 import { durationFromMinutes } from "./format.js";
 import { type RecipeData, validateRecipe } from "./model.js";
+import { joinNotes } from "./notes.js";
 import { readMeasures } from "./quantity.js";
 import { findTimers } from "./timers.js";
 
@@ -128,6 +129,8 @@ const METHOD =
   /^(?:(?:the )?(?:method|directions|instructions|preparation|steps|cooking instructions)|how to (?:make|cook|prepare)\b.{0,40}|what to do)\s*:?$/i;
 const END =
   /^(?:(?:recipe |cook(?:'|’)?s )?(?:notes?|tips?)|nutrition\b.{0,40}|.{0,12}reviews?|(?:\d+ )?comments?|related\b.{0,30}|you (?:may|might) also like|more recipes.{0,30}|did you make this.{0,20}|share this.{0,20}|advertisement|equipment|leave a (?:reply|comment))\s*:?$/i;
+const NOTES = /^(?:(?:recipe |cook(?:'|’)?s |my )?notes?)\s*:?$/i;
+const MOST_NOTES = 15;
 const NOISE =
   /^(?:skip to .*|menu|search|log ?in|sign ?in|sign up|subscribe|home|recipes|print|save|share|jump to recipe|advertisement|pin|rate)$/i;
 const BULLET = /^(?:[•·▢□☐◦‣*–—]|-(?=\s)|\[[ x]?\])\s*/;
@@ -194,16 +197,27 @@ export function recipeFromText(source: string): RecipeData {
     const end = part.findIndex((line) => END.test(line));
     return end < 0 ? part : part.slice(0, end);
   };
+  // Notes under their own heading after the method, up to whatever the page puts next.
+  const noted =
+    method < 0 ? -1 : lines.findIndex((line, index) => index > steps && NOTES.test(line));
+  const notes =
+    noted < 0
+      ? []
+      : section(noted + 1, -1)
+          .slice(0, MOST_NOTES)
+          .map(strip);
   const top = lines.slice(0, start >= 0 ? start : method);
   const data: RecipeData = {
     name: "",
     ingredients: start < 0 ? [] : section(from, method).map(strip).filter(Boolean),
-    instructions:
+    instructions: joinNotes(
       method < 0
         ? []
         : section(steps, -1)
             .map((line) => strip(line.replace(STEP, "")))
             .filter(Boolean),
+      notes,
+    ),
     keywords: [],
     favourite: false,
   };

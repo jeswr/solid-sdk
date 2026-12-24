@@ -11,22 +11,24 @@ import { isNativeApp } from "@jeswr/suite-native";
 import {
   Button,
   EmptyState,
+  IconButton,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@jeswr/suite-ui";
-import { Search, Star, X } from "lucide-react";
-import { useMemo } from "react";
-import { NO_FILTER, type PlacesFilter } from "../lib/address";
-import { plural, shortDate } from "../lib/format";
+import { LocateFixed, MapPinPlus, Search, Star, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import type { PlacesFilter } from "../lib/address";
+import { distance, plural, shortDate } from "../lib/format";
 import { inList, type PlaceList } from "../lib/lists";
+import { currentPosition } from "../lib/locate";
+import type { Position } from "../lib/map";
+import { formatPosition } from "../lib/position";
 import { CategoryIcon, CategorySelect, placeMarker } from "./common";
 import { ListOptions, ListSelect } from "./place-lists";
 import { PlaceMap } from "./place-map";
-
-export { NO_FILTER };
 
 interface Row {
   place: RecordValue<PlaceData>;
@@ -36,7 +38,7 @@ interface Row {
 function useRows(
   snapshot: PlacesSnapshot,
   query: string,
-  { category, saved, list, sort }: PlacesFilter,
+  { category, saved, visited, list, sort }: PlacesFilter,
 ): Row[] {
   const index = useMemo(() => placeVisitIndex(snapshot), [snapshot]);
   return useMemo(() => {
@@ -56,14 +58,17 @@ function useRows(
         const found = index.get(entities.Place.subject(place.url));
         return { place, visits: found?.count ?? 0, last: found?.last };
       })
+      .filter(({ visits }) => visited === "all" || (visited === "been") === visits > 0)
       .sort((a, b) =>
         sort === "visits"
           ? b.visits - a.visits || byName(a, b)
           : sort === "recent"
             ? +(b.last ?? 0) - +(a.last ?? 0) || byName(a, b)
-            : byName(a, b),
+            : sort === "added"
+              ? +(b.place.data.created ?? 0) - +(a.place.data.created ?? 0) || byName(a, b)
+              : byName(a, b),
       );
-  }, [snapshot.places, index, query, category, saved, list, sort]);
+  }, [snapshot.places, index, query, category, saved, visited, list, sort]);
 }
 function FilterRow({
   query,
@@ -94,6 +99,19 @@ function FilterRow({
         label="Filter by category"
         any="All categories"
       />
+      <Select
+        value={filter.visited}
+        onValueChange={(visited) => change({ visited: visited as PlacesFilter["visited"] })}
+      >
+        <SelectTrigger aria-label="Filter by visits">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">Visited or not</SelectItem>
+          <SelectItem value="never">Not visited yet</SelectItem>
+          <SelectItem value="been">Visited</SelectItem>
+        </SelectContent>
+      </Select>
     </div>
   );
 }
@@ -144,6 +162,7 @@ function Count({
             <SelectItem value="name">By name</SelectItem>
             <SelectItem value="visits">Most visited</SelectItem>
             <SelectItem value="recent">Recently visited</SelectItem>
+            <SelectItem value="added">Recently added</SelectItem>
           </SelectContent>
         </Select>
       )}
@@ -211,8 +230,9 @@ interface ViewProps {
   deleteList: (name: string) => void;
   selected: string | undefined;
   select: (url: string) => void;
-  /** With words to search OpenStreetMap for, when the person has typed them already. */
-  newPlace: (query?: string) => void;
+  /** With words to search OpenStreetMap for, or where it is. */
+  newPlace: (start?: { query?: string; position?: Position }) => void;
+  showImport: () => void;
   offline: boolean;
 }
 function Empty({
@@ -220,8 +240,9 @@ function Empty({
   query,
   clear,
   newPlace,
+  showImport,
   offline,
-}: Pick<ViewProps, "snapshot" | "query" | "clear" | "newPlace" | "offline">) {
+}: Pick<ViewProps, "snapshot" | "query" | "clear" | "newPlace" | "showImport" | "offline">) {
   if (snapshot.places.length) {
     const words = query.length > 40 ? `${query.slice(0, 40)}…` : query;
     const elsewhere = !!query && !offline && !isNativeApp();
@@ -238,7 +259,7 @@ function Empty({
         onClearFilters={clear}
         {...(elsewhere && {
           primaryAction: (
-            <Button onClick={() => newPlace(query)}>
+            <Button onClick={() => newPlace({ query })}>
               <Search size={16} aria-hidden="true" />
               <span className="pl-one-line">Look for “{words}” on OpenStreetMap</span>
             </Button>
@@ -262,12 +283,23 @@ function Empty({
           New place
         </Button>
       }
+      secondaryAction={
+        <Button variant="outline" onClick={showImport}>
+          Import places
+        </Button>
+      }
     />
   );
 }
 export function PlacesList(props: ViewProps) {
   const { snapshot, query, filter, setFilter, selected, select } = props;
   const rows = useRows(snapshot, query, filter);
+  if (!snapshot.places.length)
+    return (
+      <section aria-label="Your places">
+        <Empty {...props} />
+      </section>
+    );
   return (
     <section aria-label="Your places">
       <FilterRow {...props} change={(next) => setFilter({ ...filter, ...next })} />
@@ -281,32 +313,97 @@ export function PlacesList(props: ViewProps) {
   );
 }
 export function MapView(props: ViewProps & { webId: string }) {
-  const { webId, snapshot, query, filter, setFilter, selected, select } = props;
+  const { webId, snapshot, query, filter, setFilter, selected, select, newPlace, offline } = props;
   const rows = useRows(snapshot, query, filter);
+  /** Where the person clicked, or is. It is kept in this view and goes nowhere. */
+  const [pin, setPin] = useState<(Position & { accuracy?: number }) | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [problem, setProblem] = useState("");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: opening a place is what ends the pin
+  useEffect(() => {
+    setPin(null);
+    setProblem("");
+  }, [selected]);
+  const locate = async () => {
+    setLocating(true);
+    setProblem("");
+    try {
+      setPin(await currentPosition());
+    } catch (error) {
+      setProblem((error as Error).message);
+    } finally {
+      setLocating(false);
+    }
+  };
   const markers = useMemo(() => rows.map(({ place }) => placeMarker(place)), [rows]);
   return (
     <section aria-label="Map of your places">
-      <FilterRow {...props} change={(next) => setFilter({ ...filter, ...next })} />
       {snapshot.places.length === 0 ? (
         <Empty {...props} />
       ) : (
-        <div className="pl-map-view">
-          <PlaceMap
-            webId={webId}
-            label={`Map of ${plural(rows.length, "place")}`}
-            markers={markers}
-            selected={selected}
-            onSelect={select}
-          />
-          <div className="pl-map-list">
-            <Count {...props} count={rows.length} />
-            {rows.length ? (
-              <Rows rows={rows} selected={selected} select={select} />
-            ) : (
-              <Empty {...props} />
-            )}
+        <>
+          <FilterRow {...props} change={(next) => setFilter({ ...filter, ...next })} />
+          <div className="pl-map-view">
+            <div className="pl-map-stage">
+              {problem && (
+                <p role="alert" className="pl-problem">
+                  {problem}
+                </p>
+              )}
+              <PlaceMap
+                webId={webId}
+                label={`Map of ${plural(rows.length, "place")}`}
+                markers={markers}
+                selected={selected}
+                onSelect={select}
+                pin={pin}
+                approach={pin?.accuracy !== undefined}
+                onPin={setPin}
+                tools={
+                  !isNativeApp() && (
+                    <IconButton
+                      label={locating ? "Finding you…" : "Show where I am"}
+                      variant="outline"
+                      disabled={locating}
+                      onClick={() => void locate()}
+                    >
+                      <LocateFixed size={16} aria-hidden="true" />
+                    </IconButton>
+                  )
+                }
+              />
+              {pin && (
+                <div role="status" className="pl-map-pinned">
+                  <p>
+                    {pin.accuracy === undefined
+                      ? formatPosition(pin)
+                      : `You are here, within ${distance(Math.max(1, pin.accuracy))}`}
+                  </p>
+                  <Button size="sm" disabled={offline} onClick={() => newPlace({ position: pin })}>
+                    <MapPinPlus size={16} aria-hidden="true" />
+                    New place here
+                  </Button>
+                  <IconButton
+                    label="Remove the pin"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => setPin(null)}
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </IconButton>
+                </div>
+              )}
+            </div>
+            <div className="pl-map-list">
+              <Count {...props} count={rows.length} />
+              {rows.length ? (
+                <Rows rows={rows} selected={selected} select={select} />
+              ) : (
+                <Empty {...props} />
+              )}
+            </div>
           </div>
-        </div>
+        </>
       )}
     </section>
   );
