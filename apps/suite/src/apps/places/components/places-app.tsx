@@ -27,6 +27,7 @@ import { useDiscardQuestion } from "@/components/discard-question";
 import { askWhileSaving } from "@/lib/ask-while-saving";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
+import { reportUnsaved } from "@/shell/lib/unsaved";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { type PlacesRoute, placeKey, readRoute, routeHref, type View } from "../lib/address";
 import { openPlaces } from "../lib/data";
@@ -506,6 +507,7 @@ function AccountPlaces({ session }: { session: PodSession }) {
           (message) => toast.error(message),
           (message) => toast.warning(message),
           askWhileSaving(),
+          (unsaved) => reportUnsaved(session, unsaved),
         );
         setController(store);
         void store.open();

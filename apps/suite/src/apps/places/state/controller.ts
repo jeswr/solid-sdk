@@ -17,6 +17,8 @@ import {
   type VisitPatch,
 } from "@jeswr/solid-places";
 import { StorageError } from "@jeswr/storage-client";
+import { ownWrites } from "@/shell/lib/own-writes";
+import type { Unsaved } from "@/shell/lib/unsaved";
 import { sampleWeek } from "../demo/sample";
 import { readTimeline } from "../lib/import-worker";
 
@@ -27,6 +29,27 @@ const holds = (place: { data: PlaceData }, patch: PlacePatch) =>
 /** The storage could not be asked, which says nothing about the places or who may see them. */
 const unreachable = (error: unknown) =>
   error instanceof StorageError && (error.retryable || error.code === "server");
+/** Someone else's version is there now, so this one was not written. */
+const overtaken = (error: unknown) =>
+  error instanceof PlacesChangedError ||
+  (error instanceof StorageError && error.code === "precondition-failed");
+/** Whether a record holds all of what was to be saved. */
+const matches = (data: object, wanted: object) => {
+  const held = new Map<string, unknown>(Object.entries(data));
+  return Object.entries(wanted).every(
+    ([field, value]) => JSON.stringify(held.get(field)) === JSON.stringify(value),
+  );
+};
+const CLOSED = new DOMException("Places closed", "AbortError");
+/** One write, by what it changes for someone who has left Places when it fails. */
+interface Change<T> extends Pick<Unsaved, "what" | "act"> {
+  work(): Promise<T>;
+  /**
+   * `work` for another try once Places has closed, on places read afresh. It does only what is
+   * still missing and never replaces a newer change. Default: `work`.
+   */
+  again?(): Promise<unknown>;
+}
 const empty = (): PlacesSnapshot => ({ places: [], visits: [], journeys: [] });
 export interface PlacesState {
   status: "loading" | "ready" | "error";
@@ -44,7 +67,8 @@ export interface PlacesState {
 /**
  * One serialized mutation queue; confirmed values plus pending patches govern rollback. Changes
  * made before `dispose` are still saved, because the person has seen them; only an import stops.
- * `onBusy` is told when changes begin to wait for the storage, and when none does.
+ * `onBusy` is told when changes begin to wait for the storage, and when none does. `onLost` is told
+ * of a change that failed after `dispose`, when `failed` has nobody to tell.
  */
 export function placesController(
   repository: PlacesRepository,
@@ -52,6 +76,7 @@ export function placesController(
   failed: (message: string) => void,
   warn: (message: string) => void = () => {},
   onBusy: (busy: boolean) => void = () => {},
+  onLost: (unsaved: Unsaved) => void = () => {},
 ) {
   let state: PlacesState = {
     status: "loading",
@@ -89,6 +114,36 @@ export function placesController(
     if (!--waiting) onBusy(false);
     publish({ snapshot: visible(), saving: Math.max(0, state.saving - 1) });
   };
+  const own = ownWrites();
+  /** What to tell someone who has left Places, with the way to try again. */
+  function lost(change: Change<unknown>, error: unknown): Unsaved {
+    const { what, act } = change;
+    const unsaved: Unsaved = { app: "Places", what, act };
+    if (overtaken(error)) return { ...unsaved, changed: true };
+    return {
+      ...unsaved,
+      detail:
+        error instanceof PlacesPrivacyError
+          ? "We couldn't confirm that only you can see it. Check who can see your places in Drive, then try again."
+          : undefined,
+      async retry() {
+        if (!waiting++) onBusy(true);
+        const task = queue.then(async () => {
+          confirmed = await repository.load();
+          await (change.again ?? change.work)();
+        });
+        queue = task.catch(() => {});
+        try {
+          await task;
+          return undefined;
+        } catch (cause) {
+          return lost(change, cause);
+        } finally {
+          if (!--waiting) onBusy(false);
+        }
+      },
+    };
+  }
   const visible = () => {
     const byUrl = new Map(confirmed.places.map((place) => [place.url, place]));
     for (const { url, patch } of edits.values()) {
@@ -190,22 +245,35 @@ export function placesController(
     begin();
     let changed = false;
     let unanswered = false;
-    const task = queue.then(async () => {
-      const known = confirmed.places.find((item) => item.url === place.url);
-      if (!known && !form) throw new Error("Place no longer exists");
-      // Another device, or an attempt whose answer was lost, has saved the same already.
-      if (known && form && holds(known, patch)) return;
-      if (known && form && FORM_FIELDS.some((key) => known.data[key] !== place.data[key]))
-        throw new PlacesChangedError("Place");
+    const at = own.begin();
+    const base = confirmed.places.find((item) => item.url === place.url) ?? place;
+    const write = async (known: RecordValue<PlaceData> | undefined, change: PlacePatch) => {
       // A refresh can miss a place that a form is open on; the repository checks its version.
-      const written = await repository.savePlace(known ?? place, patch);
+      const written = await repository.savePlace(known ?? place, change);
+      own.saved(place.url, change, at);
       confirmed = {
         ...confirmed,
         places: known
           ? confirmed.places.map((item) => (item.url === place.url ? written : item))
           : [...confirmed.places, written],
       };
-    });
+    };
+    const work = async () => {
+      const known = confirmed.places.find((item) => item.url === place.url);
+      if (!known && !form) throw new Error("Place no longer exists");
+      // Another device, or an attempt whose answer was lost, has saved the same already.
+      if (known && form && holds(known, patch)) return;
+      if (known && form && FORM_FIELDS.some((key) => known.data[key] !== place.data[key]))
+        throw new PlacesChangedError("Place");
+      await write(known, patch);
+    };
+    const again = async () => {
+      const known = confirmed.places.find((item) => item.url === place.url);
+      const change = known && own.left(place.url, patch, base.data, known.data, at);
+      if (!change) throw new PlacesChangedError("Place");
+      if (Object.keys(change).length) await write(known, change);
+    };
+    const task = queue.then(work);
     queue = task.catch(() => {});
     return task
       .then(
@@ -226,6 +294,7 @@ export function placesController(
                     }`
                   : "Could not save this place. Your change was rolled back; reconnect or reload and try again.",
             );
+          else onLost(lost({ what: `place ${base.data.name}`, work, again }, error));
           return false;
         },
       )
@@ -241,11 +310,11 @@ export function placesController(
    * Run one write after those before it, then show what it confirmed. Resolves to its result, or
    * to undefined once `failed` has explained why there is none.
    */
-  async function write<T>(work: () => Promise<T>, problem: string): Promise<T | undefined> {
+  async function write<T>(change: Change<T>, problem: string): Promise<T | undefined> {
     if (!alive) return undefined;
     ++generation;
     begin();
-    const task = queue.then(work);
+    const task = queue.then(change.work);
     queue = task.then(
       () => {},
       () => {},
@@ -259,6 +328,7 @@ export function placesController(
             ? "Could not confirm that only you can see this. Check your storage permissions, then reload."
             : problem,
         );
+      else onLost(lost(change, error));
       return undefined;
     } finally {
       finish();
@@ -267,68 +337,159 @@ export function placesController(
   }
   const without = <T extends { url: string }>(records: T[], url: string) =>
     records.filter((record) => record.url !== url);
-  const addPlace = (data: Omit<PlaceData, "created" | "modified">) =>
-    write(async () => {
+  const visitName = (place: string) => {
+    const found = confirmed.places.find(({ url }) => entities.Place.subject(url) === place);
+    return found ? `visit to ${found.data.name}` : "visit";
+  };
+  const addPlace = (data: Omit<PlaceData, "created" | "modified">) => {
+    let before = confirmed.places;
+    const work = async () => {
+      before = confirmed.places;
       const place = await repository.addPlace(data);
       confirmed = { ...confirmed, places: [...confirmed.places, place] };
       return place;
-    }, "Could not add this place. Check your connection, then try again.");
-  const addVisit = (placeUrl: string, data: Omit<VisitData, "place">) =>
-    write(async () => {
+    };
+    const again = async () => {
+      // Its answer may have been all that was lost.
+      const there = confirmed.places.some(
+        (item) => matches(item.data, data) && !before.some(({ url }) => url === item.url),
+      );
+      if (there) return;
+      confirmed = { ...confirmed, places: [...confirmed.places, await repository.addPlace(data)] };
+    };
+    return write(
+      { what: `place ${data.name}`, work, again },
+      "Could not add this place. Check your connection, then try again.",
+    );
+  };
+  const addVisit = (placeUrl: string, data: Omit<VisitData, "place">) => {
+    const place = entities.Place.subject(placeUrl);
+    let before = confirmed.visits;
+    const work = async () => {
+      before = confirmed.visits;
       const visit = await repository.addVisit(placeUrl, data);
       confirmed = { ...confirmed, visits: [...confirmed.visits, visit] };
       return visit;
-    }, "Could not save this visit. Check your connection, then try again.");
-  const saveVisit = (visit: RecordValue<VisitData>, patch: VisitPatch) =>
-    write(async () => {
-      const written = await repository.saveVisit(visit, patch);
+    };
+    const again = async () => {
+      const there = confirmed.visits.some(
+        (item) =>
+          matches(item.data, { ...data, place }) && !before.some(({ url }) => url === item.url),
+      );
+      if (there) return;
+      const visit = await repository.addVisit(placeUrl, data);
+      confirmed = { ...confirmed, visits: [...confirmed.visits, visit] };
+    };
+    return write(
+      { what: visitName(place), work, again },
+      "Could not save this visit. Check your connection, then try again.",
+    );
+  };
+  const saveVisit = (visit: RecordValue<VisitData>, patch: VisitPatch) => {
+    const at = own.begin();
+    const save = async (on: RecordValue<VisitData>, change: VisitPatch) => {
+      const written = await repository.saveVisit(on, change);
+      own.saved(visit.url, change, at);
       confirmed = {
         ...confirmed,
         visits: confirmed.visits.map((item) => (item.url === visit.url ? written : item)),
       };
       return written;
-    }, "Could not change this visit. Reload in case it changed elsewhere, then try again.");
-  const removeVisit = (visit: RecordValue<VisitData>) =>
-    write(async () => {
+    };
+    const again = async () => {
+      const now = confirmed.visits.find(({ url }) => url === visit.url);
+      const change = now && own.left(visit.url, patch, visit.data, now.data, at);
+      if (!change) throw new PlacesChangedError("Visit");
+      if (Object.keys(change).length) await save(now, change);
+    };
+    return write(
+      { what: visitName(visit.data.place), work: () => save(visit, patch), again },
+      "Could not change this visit. Reload in case it changed elsewhere, then try again.",
+    );
+  };
+  /** Whether a record is still there to delete. One that has changed since is not. */
+  const stillThere = <T>(
+    records: readonly RecordValue<T>[],
+    seen: RecordValue<T>,
+    kind: "Place" | "Visit" | "Journey",
+  ) => {
+    const now = records.find(({ url }) => url === seen.url);
+    if (now && now.etag !== seen.etag) throw new PlacesChangedError(kind);
+    return !!now;
+  };
+  const removeVisit = (visit: RecordValue<VisitData>) => {
+    const work = async () => {
       const deleted = await repository.removeVisit(visit);
       confirmed = { ...confirmed, visits: without(confirmed.visits, visit.url) };
       return [deleted];
-    }, "Could not delete this visit. Reload in case it changed elsewhere, then try again.");
-  const removeJourney = (journey: RecordValue<JourneyData>) =>
-    write(async () => {
+    };
+    return write(
+      {
+        what: visitName(visit.data.place),
+        act: "delete",
+        work,
+        again: async () => stillThere(confirmed.visits, visit, "Visit") && work(),
+      },
+      "Could not delete this visit. Reload in case it changed elsewhere, then try again.",
+    );
+  };
+  const removeJourney = (journey: RecordValue<JourneyData>) => {
+    const work = async () => {
       const deleted = await repository.removeJourney(journey);
       confirmed = { ...confirmed, journeys: without(confirmed.journeys, journey.url) };
       return [deleted];
-    }, "Could not delete this journey. Reload in case it changed elsewhere, then try again.");
+    };
+    return write(
+      {
+        what: "journey",
+        act: "delete",
+        work,
+        again: async () => stillThere(confirmed.journeys, journey, "Journey") && work(),
+      },
+      "Could not delete this journey. Reload in case it changed elsewhere, then try again.",
+    );
+  };
   /**
    * Deletes the visits to the place too: a visit is nothing without its place. After a failure
    * part of the way it still resolves to what was deleted, so that this can be put back.
    */
-  const removePlace = async ({ url }: RecordValue<PlaceData>) => {
+  const removePlace = async (target: RecordValue<PlaceData>) => {
+    const { url } = target;
     const deleted: DeletedRecord[] = [];
-    const all = await write(async () => {
+    const subject = entities.Place.subject(url);
+    const visits = () => confirmed.visits.filter(({ data }) => data.place === subject);
+    let seen = { place: target, visits: visits() };
+    const work = async () => {
       const place = confirmed.places.find((item) => item.url === url);
       if (!place) return deleted;
-      const subject = entities.Place.subject(url);
-      await repository.removePlace(
-        place,
-        confirmed.visits.filter(({ data }) => data.place === subject),
-        (record) => {
-          deleted.push(record);
-          confirmed = {
-            ...confirmed,
-            places: without(confirmed.places, record.url),
-            visits: without(confirmed.visits, record.url),
-          };
-        },
-      );
+      seen = { place, visits: visits() };
+      await repository.removePlace(place, seen.visits, (record) => {
+        deleted.push(record);
+        confirmed = {
+          ...confirmed,
+          places: without(confirmed.places, record.url),
+          visits: without(confirmed.visits, record.url),
+        };
+      });
       return deleted;
-    }, "Could not delete all of this place. Check your connection, then try again.");
+    };
+    const again = async () => {
+      if (!stillThere(confirmed.places, seen.place, "Place")) return;
+      // A visit that came since would go too, and the person hasn't seen it.
+      if (visits().some((visit) => !seen.visits.some((old) => old.url === visit.url)))
+        throw new PlacesChangedError("Place");
+      await work();
+    };
+    const all = await write(
+      { what: `place ${target.data.name}`, act: "delete", work, again },
+      "Could not delete all of this place. Check your connection, then try again.",
+    );
     return all ?? (deleted.length ? deleted : undefined);
   };
   /** Undo a deletion. Doing it again after a failure only adds what is still missing. */
-  const restore = (deleted: readonly DeletedRecord[]) =>
-    write(async () => {
+  const restore = (deleted: readonly DeletedRecord[]) => {
+    const place = deleted.find((record) => record.kind === "Place");
+    const work = async () => {
       await repository.restore(deleted, ({ kind, record }) => {
         const { places, visits, journeys } = confirmed;
         confirmed =
@@ -339,7 +500,12 @@ export function placesController(
               : { ...confirmed, journeys: [...without(journeys, record.url), record] };
       });
       return true;
-    }, "Could not put everything back. Check your connection, then try again.");
+    };
+    return write(
+      { what: place ? `place ${place.data.name}` : "deleted history", act: "put back", work },
+      "Could not put everything back. Check your connection, then try again.",
+    );
+  };
   const publishImport = (next: Partial<PlacesState["import"]>) =>
     publish({ import: { ...state.import, ...next } });
   async function readFile(file: File) {
@@ -402,6 +568,12 @@ export function placesController(
       });
       if (alive && !active.signal.aborted)
         failed("Some history could not be saved. You can safely retry this file.");
+      if (!alive && (!active.signal.aborted || active.signal.reason === CLOSED))
+        onLost({
+          app: "Places",
+          what: "location history",
+          detail: "What was saved already is kept. Open Places and import the same file again.",
+        });
       throw reason;
     } finally {
       finish();
@@ -431,7 +603,7 @@ export function placesController(
     cancelImport: () => operation?.abort(),
     dispose: () => {
       alive = false;
-      operation?.abort();
+      operation?.abort(CLOSED);
       generation++;
       listeners.clear();
     },
