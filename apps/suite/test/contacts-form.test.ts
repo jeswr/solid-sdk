@@ -654,6 +654,7 @@ describe("the photo", () => {
     await click(view.button("Remove photo"));
     expect((document.activeElement as HTMLInputElement).type).toBe("file");
     expect(text(view)).toContain("Choose a photo");
+    await click(view.button("Use a link to a picture"));
     expect(view.field("photo").value).toBe("");
     mutations.update.mockResolvedValue(undefined);
     await submit(view.form);

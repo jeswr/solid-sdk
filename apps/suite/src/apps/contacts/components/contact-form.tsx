@@ -265,8 +265,8 @@ function ContactDraft({
   /** The box for a picture's address, which few people have, is there once it is asked for. */
   const [linking, setLinking] = useState(false);
   useEffect(() => {
-    if (linking) form.setFocus("photo");
-  }, [linking, form]);
+    if (linking) formElement.current?.querySelector<HTMLElement>("#con-photo")?.focus();
+  }, [linking]);
   const [discard, setDiscard] = useState(false);
   const [conflict, setConflict] = useState<{ error: EditConflictError; mine: ContactPatch }>();
   // A picture chosen here is stored only when the form is saved.

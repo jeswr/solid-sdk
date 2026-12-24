@@ -342,13 +342,13 @@ describe("finding a number the way it was typed", () => {
 });
 
 describe("search results in order", () => {
-  it("puts the person whose name was typed first, before names one letter away", () => {
-    // Used to list Dara, Yara, Zara.
+  it("lists the person whose name was typed, and names one letter away only without one", () => {
     const names = ["Dara Reed", "Yara Finch", "Zara Moss"].map((displayName) => ({
       id: displayName,
       displayName,
     }));
-    expect(ids(searchContacts(names, "zara"))).toEqual(["Zara Moss", "Dara Reed", "Yara Finch"]);
+    expect(ids(searchContacts(names, "zara"))).toEqual(["Zara Moss"]);
+    expect(ids(searchContacts(names, "mara"))).toEqual(["Dara Reed", "Yara Finch", "Zara Moss"]);
   });
 
   it("prefers the whole name, then a whole word, then the start of the name", () => {

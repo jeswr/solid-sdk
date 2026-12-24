@@ -6,6 +6,7 @@ import { ContactListError, context, type ListContext, text, validateContacts } f
 
 /** Below this a match is a guess: a name one letter away, or a number in another country. */
 const SURE = 70;
+const TYPO = 50;
 
 interface Match {
   score: number;
@@ -167,7 +168,7 @@ function matches(contact: ListContact, search: Term, ctx: ListContext): Hit | un
           range: range(term.length),
         });
       } else if (Array.from(term).length >= 3 && oneEdit(term, mapped.folded)) {
-        hits.push({ score: 50, range: range() });
+        hits.push({ score: TYPO, range: range() });
       }
     }
     hits.push(...substring(contact, field, term, ctx, 100));
@@ -239,8 +240,8 @@ function queryTerms(query: string, ctx: ListContext): Term[] {
 }
 
 /**
- * AND search, strongest field per term, best match first. Guesses are listed only when nothing
- * matches for sure. An empty query returns all contacts alphabetically.
+ * AND search, strongest field per term, best match first. Names one letter away are listed only
+ * when nothing matches for sure. An empty query returns all contacts alphabetically.
  */
 export function searchContacts(
   contacts: readonly ListContact[],
@@ -266,8 +267,9 @@ export function searchContacts(
       close: hits.reduce((sum, hit) => sum + hit.close, 0),
     });
   }
-  const sure = results.filter(({ result }) => result.score >= SURE);
-  return (terms.length && sure.length ? sure : results)
+  const sure = terms.length > 0 && results.some(({ result }) => result.score >= SURE);
+  return results
+    .filter(({ result }) => !sure || result.score !== TYPO)
     .sort(
       (a, b) =>
         b.result.score - a.result.score ||
