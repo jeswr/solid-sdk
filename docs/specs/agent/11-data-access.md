@@ -29,8 +29,8 @@ registry name it.
 
 Revised 28 December 2026: in `aggregate-mpc`, the signed question names the kind of
 completeness statement the receiver needs (DA-7), the holder's policy names its input kinds
-(DA-8), and an attestation has a size limit (DA-9). These are version 0.2 of that profile, as
-its section says.
+(DA-8), and an attestation has a size limit (DA-9). DA-8 also states what accepting or refusing
+an opening reveals. These are version 0.2 of that profile, as its section says.
 
 **Question: how does the content get there?**
 
@@ -364,11 +364,12 @@ output before it leaves (DER-21).
 
 ### `aggregate-mpc`
 
-*Versions.* The completeness kind in the question, the input kinds in the holder's policy and
-the size limit of an attestation, added on 28 December 2026, are version 0.2 of
-`aggregate-mpc`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and it is
-unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by them. Version
-0.2 has no description in the registry on 28 December 2026, so it cannot yet be selected.
+*Versions.* The completeness kind in the question, the input kinds in the holder's policy, the
+limit stated in DA-8 and the size limit of an attestation, added on 28 December 2026, are
+version 0.2 of `aggregate-mpc`. Version 0.1 is the text its registry entry pins
+(`ans:definedAt`), and it is unchanged (CORE-L-15): a configuration that selects version 0.1 is
+not bound by them. Version 0.2 has no description in the registry on 28 December 2026, so it
+cannot yet be selected.
 
 Several holders work out one answer together, such as a total across accounts. This is a
 derivation assured `joint`: the rule is the sum, and no party sees another's input. Each holder
@@ -385,21 +386,25 @@ partial sums and gets the total. No share and no partial sum says anything on it
   item (DER-25), or that it needs none; and, where the receiver sets one, the earliest
   observation time it will accept. An opening with no question, or a question missing one of
   these, is not an opening.
-- **DA-8. Admitting an opening.** A holder MUST admit the opening through its inbound
-  gate before it contributes, and whether it admits is decided by the holder's own
-  policy, never by how the exchange is labelled. The holder MUST refuse unless: its
-  policy accepts this rule, method and purpose for joint computation; the receiver is
-  one its policy accepts for them; the session's stated minimums are at least its own;
-  and every input it would commit is a statement it holds about the question's subject,
-  of the kind its policy maps to the question's item. The policy MUST name those kinds in
-  every entry that accepts a joint computation: for each item, the kinds of the holder's own
-  statements that can supply its value. An entry that names none for the question's item
-  accepts nothing for it, and the holder refuses. Where the question names a kind of
-  completeness statement, the holder also refuses unless it holds one of that kind that DA-9
-  lets it refer to. A party that only computes checks
-  the first three. The refusal sent to the requester MUST NOT show which test failed,
-  because the difference would tell the requester whether the holder has records about
-  the subject. The holder records the failed test in its own record.
+- **DA-8. Admitting an opening.** A holder MUST admit the opening through its inbound gate
+  before it contributes, and whether it admits is decided by the holder's own policy, never by
+  how the exchange is labelled. The holder MUST refuse unless: its policy accepts this rule,
+  method and purpose for joint computation; the receiver is one its policy accepts for them;
+  the session's stated minimums are at least its own; and every input it would commit is a
+  statement it holds about the question's subject, of the kind its policy maps to the
+  question's item. The policy MUST name those kinds in every entry that accepts a joint
+  computation: for each item, the kinds of the holder's own statements that can supply its
+  value. An entry that names none for the question's item accepts nothing for it, and the
+  holder refuses. Where the question names a kind of completeness statement, the holder also
+  refuses unless it holds one of that kind that DA-9 lets it refer to. A party that only
+  computes checks the first three. The refusal sent to the requester MUST NOT show which test
+  failed, because the difference would tell the requester whether the holder has records about
+  the subject. The holder records the failed test in its own record. *Limit.* One reason for
+  every refusal does not hide the answer itself. A requester whose openings a holder accepts
+  for one subject and refuses for another can infer that the holder has no records about the
+  second. This version does not prevent that, and it is part of what the requester learns
+  (DA-2). A later version is expected to require the subject's authorization, checked before
+  the holder looks for records, so that a requester without it learns nothing.
 - **DA-9. Input attestation.** Each holder that commits an input MUST sign, with the key
   that identifies it to the receiver, an input attestation for the session. It states:
   the session; a digest of the question (DA-7); the item and the subject, which MUST be
