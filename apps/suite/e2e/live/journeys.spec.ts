@@ -526,10 +526,14 @@ test.describe("two people", () => {
     await theirs.keyboard.press("Control+Enter");
     await page.bringToFront();
     await expect(card(page).getByText("Good, thank you")).toBeVisible();
+    const kept = page.waitForResponse(
+      (answer) => /\.versions\/.+\.ttl$/.test(answer.url()) && answer.status() === 201,
+    );
     await canvas(page).focus();
     await page.keyboard.press("o");
     await page.keyboard.press("Enter");
     await expect(page.locator(".wb-save")).toHaveText("Saved");
+    await kept;
     // What Alice draws next replaces a version that is kept beside the board, and a deleted board takes both folders along.
     await page.getByRole("button", { name: "Board menu", exact: true }).click();
     await page.getByRole("menuitem", { name: "Version history…" }).click();
