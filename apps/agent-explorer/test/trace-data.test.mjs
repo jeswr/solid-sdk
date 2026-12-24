@@ -402,10 +402,17 @@ test("overview views render from the index without fetching event data", () => {
       diffSteps: {},
     },
   };
+  const once = { ...index, key: "alone--baseline", scenario: { id: "alone", title: "Run once" } };
+  const byEmail = {
+    ...index,
+    key: "mortgage-main--transport-email",
+    configuration: { id: "transport-email", layers: { transport: "email" } },
+    summary: { ...index.summary, eventCount: 9, diffSteps: { 2: true } },
+  };
   const window = {
     AGENT_EXPLORER_DATA: {
       model,
-      traces: [index],
+      traces: [index, byEmail, once],
       useCases: JSON.parse(
         readFileSync(new URL("../data/use-cases.json", import.meta.url), "utf8"),
       ),
@@ -450,7 +457,11 @@ test("overview views render from the index without fetching event data", () => {
     output[view] = container.innerHTML;
   }
   assert.match(output.architecture, /seq=2/);
-  assert.match(output.tests, /7<small>events, 3 checks/);
+  // Only a scenario with runs to compare is listed, one row for each configuration.
+  assert.equal(output.tests.match(/<details/g).length, 1);
+  assert.doesNotMatch(output.tests, /Run once/);
+  assert.match(output.tests, /2 configurations/);
+  assert.match(output.tests, />Transport: Email<\/a>.*?<td class="num">9<\/td>.*?<td>1 step</s);
   assert.match(
     output.layers,
     new RegExp("<h1>" + model.layers.length + " layers, one profile each</h1>"),

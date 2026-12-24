@@ -22,7 +22,7 @@ A no-build static site that replays `agent-trace/0.1` traces of software agents 
 The page loads a metadata index in `data/bundle.js`. Explore fetches the selected
 `data/traces/<scenario>--<configuration>.json` by relative URL through `AX.loadTrace`.
 In-flight and completed loads share a memory cache. Loading and retryable errors are
-visible; navigating away prevents a late response from repainting the view. The matrix,
+visible; navigating away prevents a late response from repainting the view. The evaluation page,
 catalogue, architecture and requirements links use summaries computed when bundling,
 so they do not fetch event data. Tours wait for the selected trace before placing a stop.
 Publish the per-trace files beside the page, preserving their relative paths.
@@ -56,6 +56,6 @@ checks, decisions, reasons, captions, and settlement `objects` and `facts` remai
 apart from the stated attachment-byte omission. This shrinks the published copy while
 leaving the engine record untouched.
 
-The explorer includes **336 recorded runs**. Both static build scripts print the
-total bytes, file count and largest file.
+The build prints how many recorded runs it indexed, with the total bytes, file count
+and largest file.
 Run regression checks with `pnpm test` (Node 24 and Python 3).

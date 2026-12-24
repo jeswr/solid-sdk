@@ -107,6 +107,15 @@ test("navigation anchors exist in the bundled production views", async (t) => {
       if (unscored === 1) assert.match(html, /not counting the task the benchmark's checker fails/);
       assert.match(html, /94 of 94 requests received simulated approval/);
       assert.doesNotMatch(html, /every ask was one the person would have granted/i);
+      // Section 10 reports differences between totals, never counts of particular lost tasks.
+      const model = JSON.parse(read("data/eval-agentdojo-e2.json"));
+      assert.doesNotMatch(html, /tasks were lost|evidence for that/i);
+      for (const id of ["none", "fitted", "standing"]) {
+        const c = model.conditions.find((condition) => condition.id === id);
+        const done = c.benign.numerator + c.under_attack.numerator;
+        const scored = c.benign.denominator + c.under_attack.denominator;
+        assert.ok(html.includes(`${done} of ${scored} scored tasks`), id);
+      }
     },
   );
 

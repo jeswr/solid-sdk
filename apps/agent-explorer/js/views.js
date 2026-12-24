@@ -313,37 +313,33 @@
   };
 
   // ================= Tests =================
+  // Scenarios recorded under more than one configuration, one row per run. A grid of every
+  // scenario against every configuration would be almost all empty cells.
+  function configurationRow(t) {
+    var counts = t.summary.checkCounts;
+    var diff = Object.keys(AX.diffSteps(t)).length;
+    var pills = ['pass', 'not-applicable', 'ask-more', 'ask-principal', 'fail', 'indeterminate'].filter(function (v) { return counts[v]; }).map(function (v) {
+      var label = AX.verdicts[v].label;
+      return '<span class="pill v-' + AX.verdicts[v].cls + '" title="' + esc(label) + '">' + AX.glyphSvg(v, 12) + '<span class="sr-only">' + esc(label) + ': </span>' + counts[v] + '</span>';
+    }).join('');
+    var outline = t.expected && typeof t.expected.matches === 'boolean'
+      ? (t.expected.matches ? ' <span class="tag ok">Matches outline</span>' : ' <span class="tag bad">Departs from outline</span>') : '';
+    return '<tr><th scope="row"><a href="' + AX.buildHash('explore', { scenario: t.scenario.id, config: t.configuration.id }) + '">' + esc(AX.configLabel(t) || t.configuration.id) + '</a>' + outline + (t.isFixture ? ' <span class="tag fx">Fixture</span>' : '') + '</th>' +
+      '<td class="num">' + t.summary.eventCount + '</td><td><span class="counts">' + pills + '</span></td><td>' + (t.isBaseline ? 'The baseline' : diff + (diff === 1 ? ' step' : ' steps')) + '</td></tr>';
+  }
   R.tests = function (root) {
-    var configs = [];
-    AX.traces.forEach(function (t) { if (configs.indexOf(t.configuration.id) < 0) configs.push(t.configuration.id); });
-    configs.sort(function (a, b) { return a === 'baseline' ? -1 : b === 'baseline' ? 1 : a.localeCompare(b); });
+    var groups = AX.scenarioIds.map(function (id) {
+      return AX.traces.filter(function (t) { return t.scenario.id === id; })
+        .sort(function (a, b) { return b.isBaseline - a.isBaseline || a.configuration.id.localeCompare(b.configuration.id); });
+    }).filter(function (runs) { return runs.length > 1; });
     var h = '<div class="page">';
-    h += '<header><p class="eyebrow">Tests</p><h1>Every scenario in every configuration</h1><p class="lede">One cell per loaded trace: how many events it has, the checks by verdict, and whether it matches its committed outline.</p></header>';
-    h += '<div class="table-wrap"><table class="data matrix"><thead><tr><th>Scenario</th>' + configs.map(function (c) {
-      var t = AX.traces.filter(function (x) { return x.configuration.id === c; })[0];
-      return '<th>' + esc(c) + '<div class="small muted" style="text-transform:none;letter-spacing:0;font-weight:500">' + esc(AX.configLabel(t)) + '</div></th>';
-    }).join('') + '</tr></thead><tbody>';
-    AX.scenarioIds.forEach(function (sc) {
-      h += '<tr><td><strong>' + esc(AX.scenarioTitle(sc)) + '</strong><div class="small muted"><code>' + esc(sc) + '</code></div></td>';
-      configs.forEach(function (c) {
-        var t = AX.traceByKey[sc + '--' + c];
-        if (!t) { h += '<td><span class="cell na-cell">Not run</span></td>'; return; }
-        var counts = t.summary.checkCounts;
-        var nChecks = Object.keys(counts).reduce(function (a, k) { return a + counts[k]; }, 0);
-        var exp = t.expected && typeof t.expected.matches === 'boolean' ? (t.expected.matches ? '<span class="tag ok">Matches outline</span>' : '<span class="tag bad">Departs from outline</span>') : '<span class="tag">Outline not checked</span>';
-        var diff = Object.keys(AX.diffSteps(t)).length;
-        h += '<td><a class="cell" href="' + AX.buildHash('explore', { scenario: sc, config: c }) + '" style="color:inherit;text-decoration:none">';
-        h += '<span class="big">' + t.summary.eventCount + '<small>events, ' + nChecks + ' checks</small></span>';
-        h += '<span class="counts">' + ['pass', 'not-applicable', 'ask-more', 'ask-principal', 'fail', 'indeterminate'].filter(function (v) { return counts[v]; }).map(function (v) {
-          return '<span class="pill v-' + AX.verdicts[v].cls + '" title="' + esc(AX.verdicts[v].label) + '">' + AX.glyphSvg(v, 12) + counts[v] + '</span>';
-        }).join('') + '</span>';
-        h += '<span class="chips">' + exp + (t.isFixture ? '<span class="tag fx">Fixture</span>' : '') + (diff ? '<span class="tag">' + diff + ' steps differ from baseline</span>' : '') + '</span>';
-        h += '</a></td>';
-      });
-      h += '</tr>';
+    h += '<header><p class="eyebrow">Tests</p><h1>Runs under more than one configuration</h1><p class="lede">' + groups.length + ' scenarios have been run under more than one configuration.</p></header>';
+    groups.forEach(function (runs) {
+      var id = runs[0].scenario.id;
+      h += '<details class="uc configurations"><summary><span class="uc-title">' + esc(AX.scenarioTitle(id)) + '</span> <span class="small muted">' + runs.length + ' configurations</span></summary>' +
+        '<div class="table-wrap"><table class="data"><thead><tr><th>Configuration</th><th>Events</th><th>Checks, by verdict</th><th>Differs from the baseline in</th></tr></thead><tbody>' + runs.map(configurationRow).join('') + '</tbody></table></div></details>';
     });
-    h += '</tbody></table></div>';
-    h += '<p class="small muted" style="margin-top:12px">A trace file can carry <code>expected: { matches: true }</code> once the runtime compares it with its committed outline. Fixtures are not compared.</p></div>';
+    h += '</div>';
     root.innerHTML = h;
   };
 
