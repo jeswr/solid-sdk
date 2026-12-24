@@ -140,9 +140,10 @@ The policy AC-4a asks for is this, for every agent under `local-ledger`.
   duration from its start, which is why that duration has a least value. An activation
   entry is also held for as long as any entry that names its statement is held.
 - **After deletion.** Deleting data removes application content and nothing else. An
-  entry never held application content: it holds the fields CORE-R-2 requires (the time,
-  the message or action by identifier and digest, the check, the verdict, the reason
-  code, the clause applied and the configuration in force), the references listed
+  entry never held application content: it holds the fields CORE-R-2 requires (the time, the message or action by
+  identifier and digest and the configuration in force; for a check, the verdict, the reason
+  code and the clause applied; for another kind of entry, the codes and digests CORE-R-2
+  names), the references listed
   above, the digest of the statement in force and the digest of the entry before it.
   All of these stay. One kind of entry holds a signed document in full: an activation
   entry holds its signed statement (AC-15), and it keeps it, because the statement is

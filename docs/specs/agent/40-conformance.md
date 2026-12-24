@@ -411,10 +411,10 @@ statement.
   establish does not match.
 - Its outcomes and approval requests match, per subject, including what the approver was
   shown.
-- Its record, read on its own, has for each outcome the entries CORE-R-1 requires, each
-  with the fields of CORE-R-2. The record is append-only and later alteration is detectable
-  by the means the accountability profile in force names (CORE-R-3). A chain is one such
-  means and is not required.
+- Its record, read on its own, has for each outcome the entries CORE-R-1 requires, each with
+  the fields CORE-R-2 asks of that kind of entry. The record is append-only and later
+  alteration is detectable by the means the accountability profile in force names (CORE-R-3). A
+  chain is one such means and is not required.
 - For every action, whether a message, a public read or any other action, the entry for
   the decision to take it comes before the agent dispatches the action: before the message
   is handed to the transport, the tool call is issued, the grant is made or the payment is
@@ -436,7 +436,7 @@ with one, only from a trace that carries all of the following.
 | The outcome of every decision | `outcome` on every `decision` event | Defined |
 | Every parameter of an action that is not a message | A structured value on the event that dispatches the action | Not defined |
 | What an approver was shown, and the reply | A structured value on the `ask-principal` and `principal-reply` events, beside `chat.text` | Not defined |
-| The record entries and their order against dispatch | `record` events, each with the fields of CORE-R-2. By `seq`, the entry for the decision comes before the event that dispatches the action, and the entry for the result comes after it | Defined as a kind. The fields are not |
+| The record entries and their order against dispatch | `record` events, each with the fields CORE-R-2 asks of that kind of entry. By `seq`, the entry for the decision comes before the event that dispatches the action, and the entry for the result comes after it | Defined as a kind. The fields are not |
 
 A trace without these is still a trace. It is not evidence for a claim to Answerable Core
 alone.

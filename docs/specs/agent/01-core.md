@@ -504,14 +504,20 @@ check that gives several verdicts in one evaluation has several entries.
   every question it takes up about a message or an action (section 5), whether the result is
   established, not established or not decided, and one for every outcome, every request to its
   principal and the reply, every action taken and every result observed.
-- **CORE-R-2.** Each entry MUST state the time, the message or action it concerns by identifier
-  and digest, the question, its result, the reason code, the rule applied, and the
-  configuration in force. Messages refused for the rate limit alone (CORE-E-12) are the one
-  exception to an entry of their own. The agent MAY record a run of them in one entry, which
-  MUST state how many there were, the times of the first and the last, the reason, and the
-  digests of at least the most recent, up to a bound the agent sets, which is at least one. The
-  entry says how many digests were left out, if any were. No message that passed the rate limit
-  may be recorded this way.
+- **CORE-R-2.** Each entry MUST state what kind of entry it is, the time, the message or action
+  it concerns by identifier and digest, and the configuration in force. An entry for a question
+  MUST also state the question, its result, the reason code and the rule applied. An entry for
+  an outcome MUST also state the outcome, the reason code and the rule applied. The other
+  entries of CORE-R-1 record something that happened, not something the agent decided: a
+  request to the principal and the reply, an action taken, or a result observed. Each of them
+  MUST identify, by code or digest, what was asked, answered, done or observed. A request also
+  states who was asked, the rule that requires the approval and the reason code of the hold. A
+  reply also states who gave it, and an observed result its reason code where it has one. Messages refused for the rate limit
+  alone (CORE-E-12) are the one exception to an entry of their own. The agent MAY record a run
+  of them in one entry, which MUST state how many there were, the times of the first and the
+  last, the reason, and the digests of at least the most recent, up to a bound the agent sets,
+  which is at least one. The entry says how many digests were left out, if any were. No message
+  that passed the rate limit may be recorded this way.
 - **CORE-R-3.** The record MUST be append-only and MUST make later alteration detectable, for
   example by chaining each entry to the one before it.
 - **CORE-R-4.** The integrity of a record shows that its entries were not changed. It does
@@ -763,8 +769,8 @@ CORE-E-1a is not met (CF-10). The rest of CORE-E-1a applies under every version.
 code's IRI sits beside the IRIs of the group concepts, such as
 `https://answerableagents.org/ns/reason-codes/pass`; a code is never given a group's name.
 
-A question that is established carries a code from the Pass group, so that every entry in
-the record has a reason code (CORE-R-2). The codes in the last group are the only ones a
+A question that is established carries a code from the Pass group, so that every entry for a
+question has a reason code (CORE-R-2). The codes in the last group are the only ones a
 question that does not arise can carry (CORE-E-8): the message proposes no action; it
 carries no claim to rely on; it is made on no one's behalf; it carries no data that needs
 terms; it carries no personal data. A question never fails to arise because of the
@@ -892,6 +898,8 @@ The draft number stays at 0.7 until the configurations that name this document
   points to it.
 - Section 9 says that reliance can give `assurance-insufficient` (DER-13a), and that a check
   which fails because of an earlier failure reports the earlier reason.
+- CORE-R-2 says which facts each kind of entry states. It asked for a question, a result, a
+  reason and a rule on every entry, and an entry for a reply or an observed result has none.
 - CORE-R-2 lets messages refused under a flood share one entry in the record. CORE-R-1 asked
   for one entry each, which gives a flood a way to fill the record.
 - CORE-M-12 says that an agent can decline to describe itself, and what follows.
