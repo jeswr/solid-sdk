@@ -372,6 +372,32 @@
   font-size: var(--text-sm);
   line-height: var(--lh-sm);
 }
+/* What to do with a pin, over the map's corner. */
+.pl-map-stage {
+  position: relative;
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+  min-width: 0;
+}
+.pl-map-pinned {
+  position: absolute;
+  z-index: 5;
+  top: var(--space-2);
+  left: var(--space-2);
+  max-width: calc(100% - 72px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2);
+  padding-inline-start: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  font-size: var(--text-sm);
+}
 .pl-map-view {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -433,6 +459,7 @@
 }
 .pl-rows {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 .pl-rows > li {
   position: relative;
@@ -694,6 +721,33 @@
 .pl-notes {
   white-space: pre-line;
 }
+/* A tag stays in its line; what it answers to is larger. */
+.pl-notes .pl-tag {
+  position: relative;
+  min-height: 0;
+  color: var(--primary);
+}
+.pl-notes .pl-tag::after {
+  content: "";
+  position: absolute;
+  inset: -4px -2px;
+}
+.pl-notes .pl-tag:hover {
+  text-decoration: underline;
+}
+.pl-directions a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  color: var(--foreground);
+}
+.pl-directions [data-slot="dropdown-menu-label"] {
+  max-width: 200px;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
 .pl-link {
   display: inline-flex;
   align-items: center;
@@ -722,6 +776,8 @@
 
 /* Forms */
 .pl-dialog {
+  /* A field that takes the keyboard is not left behind the buttons. */
+  scroll-padding-bottom: 80px;
   max-height: calc(100dvh - 2rem);
   overflow-y: auto;
 }
@@ -741,6 +797,19 @@
 }
 .pl-field > [data-slot="select-trigger"] {
   width: 100%;
+}
+/* Always in reach: a form is longer than the screen of a phone. */
+.pl-dialog .pl-form-end {
+  position: sticky;
+  z-index: 6;
+  bottom: calc(-1 * var(--space-6));
+  margin: 0 calc(-1 * var(--space-6)) calc(-1 * var(--space-6));
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.dark .pl-dialog .pl-form-end {
+  background: var(--surface-3);
 }
 .pl-form-end {
   display: flex;
@@ -946,4 +1015,23 @@
   gap: var(--space-3);
   max-width: 65ch;
   margin-top: var(--space-4);
+}
+.pl-preview h3 {
+  margin-top: var(--space-2);
+  font-weight: 600;
+}
+.pl-unplaced {
+  width: 100%;
+}
+.pl-unplaced li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 48px;
+  border-bottom: 1px solid var(--border);
+}
+.pl-unplaced li > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

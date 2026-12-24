@@ -2,21 +2,29 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { localDay } from "@jeswr/solid-places";
+import { localDay, type PlacesSnapshot, type UnplacedPlace } from "@jeswr/solid-places";
 import { Button, EmptyState, Input, Label, toast } from "@jeswr/suite-ui";
-import { useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { plural } from "../lib/format";
 import type { PlacesController } from "../state/controller";
+
+/** A list this long is found one by one, so more would only slow the page. */
+const SHOWN = 200;
 export function ImportView({
   controller,
   offline,
   showDay,
   showMap,
+  places,
+  find,
 }: {
   controller: PlacesController;
   offline: boolean;
   showDay: (day: string) => void;
   showMap: () => void;
+  places: PlacesSnapshot["places"];
+  /** Open the new place form for one that the file gives no position for. */
+  find: (place: UnplacedPlace) => void;
 }) {
   const state = useSyncExternalStore(
     controller.subscribe,
@@ -24,16 +32,35 @@ export function ImportView({
     controller.getSnapshot,
   );
   const { preview, stage, progress, error, filename } = state.import;
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
+  // A phone shows the instructions first, with what was found in the file below them.
+  const [first] = useState(preview);
+  const found = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (preview && preview !== first) found.current?.scrollIntoView({ block: "nearest" });
+  }, [preview, first]);
   const importPreview = async () => {
     if (!preview || offline) return;
     try {
       await controller.importTimeline(preview);
-      toast.success("Import complete.");
+      // This view says so itself.
+      if (left.current) toast.success("Import complete.");
     } catch {
       /* The controller retains the resumable failure notice across views. */
     }
   };
   const busy = stage === "reading" || stage === "saving";
+  const known = useMemo(() => new Set(places.map(({ data }) => data.name.toLowerCase())), [places]);
+  const unplaced = preview?.unplaced ?? [];
+  const records = preview
+    ? preview.places.length + preview.visits.length + preview.journeys.length
+    : 0;
   const lastDay = preview?.visits.reduce(
     (latest, { data }) => (localDay(data.startTime) > latest ? localDay(data.startTime) : latest),
     "",
@@ -56,7 +83,7 @@ export function ImportView({
           <Input
             id="pl-import-file"
             type="file"
-            accept=".json,.geojson,.gpx,.kml"
+            accept=".json,.geojson,.gpx,.kml,.csv"
             disabled={busy}
             aria-describedby="pl-import-files"
             onChange={(event) => {
@@ -74,6 +101,7 @@ export function ImportView({
         <ul>
           <li>Google Timeline: Timeline.json, location-history.json, or a month from Takeout</li>
           <li>Saved places: Google Takeout’s Saved Places.json, or any GeoJSON or KML file</li>
+          <li>Your own lists: the .csv files in Google Takeout’s Saved folder</li>
           <li>GPX waypoints and recorded tracks</li>
         </ul>
         <p className="pl-hint">
@@ -119,18 +147,22 @@ export function ImportView({
         </p>
       )}
       {preview && (
-        <div className="pl-preview">
+        <div ref={found} className="pl-preview">
           <h2>{filename}</h2>
           <p>
-            {plural(preview.places.length, "place")}, {plural(preview.visits.length, "visit")} and{" "}
-            {plural(preview.journeys.length, "journey")}.
+            {[
+              plural(preview.places.length, "place"),
+              ...(preview.visits.length ? [plural(preview.visits.length, "visit")] : []),
+              ...(preview.journeys.length ? [plural(preview.journeys.length, "journey")] : []),
+            ].join(", ")}
+            {unplaced.length > 0 && " with a position"}
           </p>
           <p className="pl-muted">
             {preview.skipped > 0 && `${plural(preview.skipped, "record")} could not be used. `}
             {preview.traces > 0 && `${plural(preview.traces, "raw location trace")} left out. `}
             Anything you imported before is kept as it is, with your names and notes.
           </p>
-          {preview.places.length + preview.visits.length + preview.journeys.length === 0 ? (
+          {records === 0 && unplaced.length ? null : records === 0 ? (
             <EmptyState
               title="Nothing to import in this file"
               body="It has no places, visits or journeys that Places can read. Try another file."
@@ -142,6 +174,40 @@ export function ImportView({
             >
               {stage === "done" ? "Imported" : "Import"}
             </Button>
+          )}
+          {unplaced.length > 0 && (
+            <>
+              <h3>{plural(unplaced.length, "place")} without a position</h3>
+              <p className="pl-muted">
+                Google leaves most positions out of its lists. Find a place to look it up, or to
+                paste its link, and save it with its notes.
+              </p>
+              <ul className="pl-unplaced" aria-label="Places without a position">
+                {unplaced.slice(0, SHOWN).map((place) => (
+                  <li key={place.name}>
+                    <span>{place.name}</span>
+                    {known.has(place.name.toLowerCase()) ? (
+                      <span className="pl-muted">Saved</span>
+                    ) : (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={offline}
+                        aria-label={`Find ${place.name}`}
+                        onClick={() => find(place)}
+                      >
+                        Find
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {unplaced.length > SHOWN && (
+                <p className="pl-muted">
+                  The first {SHOWN} are shown. Choose the file again after saving these.
+                </p>
+              )}
+            </>
           )}
         </div>
       )}
