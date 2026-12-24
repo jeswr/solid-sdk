@@ -1,10 +1,16 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { assertWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
-import { untilAborted } from "./access-detect.js";
-import { checkOwnerOnly, checkOwnerOnlyAuto, checkPresetAccess } from "./owner-only.js";
+import { type OwnerOnlySweep, shared, untilAborted } from "./access-detect.js";
+import {
+  checkOwnerOnly,
+  checkOwnerOnlyAuto,
+  checkPresetAccess,
+  createOwnerOnlySweep,
+} from "./owner-only.js";
 
 /** Returns a rejection when the session has refused further mutations. */
 export type MutationGuard = () => Promise<never> | undefined;
@@ -59,6 +65,17 @@ interface DestinationOptions {
 const CONFIRMATION_TIMEOUT_MS = 30_000;
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 const STRONG_ETAG = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
+
+/**
+ * What one look at the pod has read, so that its checks of the folder and of the document ask for
+ * each policy once. One verification or one confirmation is one look. It is never handed on: every
+ * write is preceded and followed by looks of its own. A verification starts a new look after each
+ * folder it makes, so what it answers rests only on what was read after its last change.
+ */
+interface Look {
+  sweep: OwnerOnlySweep;
+}
+const look = (): Look => ({ sweep: createOwnerOnlySweep() });
 
 /** Open scoped storage lazily for pre-write verification and independent confirmation. */
 export function createOwnerOnlyDestinationChecks(
@@ -117,17 +134,24 @@ function destinationChecks(
     url: string,
     kind: "container" | "resource",
     signal?: AbortSignal,
+    at?: Look,
   ) {
     signal?.throwIfAborted();
-    const head = await storage.head(url, { revalidate: true, ...(signal && { signal }) });
+    const ask = () => storage.head(url, { revalidate: true, ...(signal && { signal }) });
+    const head = await (at ? shared(at.sweep.heads, url, ask) : ask());
     if (head.status !== 200 || head.url !== url || head.kind !== kind)
       throw new Error("Unexpected destination metadata.");
     return head;
   }
 
-  async function exists(storage: StorageClient, url: string, kind: "container" | "resource") {
+  async function exists(
+    storage: StorageClient,
+    url: string,
+    kind: "container" | "resource",
+    at: Look,
+  ) {
     try {
-      await exactHead(storage, url, kind, signal);
+      await exactHead(storage, url, kind, signal, at);
       return true;
     } catch (error) {
       if (error instanceof StorageError && error.status === 404) return false;
@@ -138,12 +162,13 @@ function destinationChecks(
   async function privateAccess(
     storage: StorageClient,
     url: string,
+    { sweep }: Look,
     signal?: AbortSignal,
     forNewMember = false,
   ) {
     signal?.throwIfAborted();
     const check = {
-      ...{ storage, url, ownerWebId, forNewMember, publicFetch },
+      ...{ storage, url, ownerWebId, forNewMember, publicFetch, sweep },
       ...(signal && { signal }),
     };
     if (acpDialect === "detect") return (await checkOwnerOnlyAuto(check)).private;
@@ -187,22 +212,24 @@ function destinationChecks(
   }
 
   /**
-   * Whether `url` exists, or was created, as an owner-only container. A pod root that only has to
-   * take a new container (`holdsMembers`) needs private member defaults, not a private listing:
-   * servers commonly publish the root itself (Community Solid Server does by default), and the
-   * container created in it is verified in full before anything is written there.
+   * Whether the container `url` exists, or was created below containers proven owner-only. It says
+   * nothing yet about who can reach `url` itself. A pod root that only has to take a new container
+   * needs private member defaults, not a private listing: servers commonly publish the root itself
+   * (Community Solid Server does by default), and the container created in it is verified in full
+   * before anything is written there.
    */
   async function ensureContainer(
     storage: StorageClient,
     url: string,
     created: string[],
+    at: Look,
     guard?: MutationGuard,
-    holdsMembers = false,
   ): Promise<boolean> {
-    if (!(await exists(storage, url, "container"))) {
+    if (!(await exists(storage, url, "container", at))) {
       if (url === root) return false;
       const parent = new URL("../", url).href;
-      if (!(await ensureContainer(storage, parent, created, guard, true))) return false;
+      if (!(await ensureContainer(storage, parent, created, at, guard))) return false;
+      if (!(await privateAccess(storage, parent, at, signal, parent === root))) return false;
       signal?.throwIfAborted();
       const refused = guard?.();
       if (refused) return refused;
@@ -221,8 +248,9 @@ function destinationChecks(
       } catch (error) {
         if (!(error instanceof StorageError && error.status === 412)) throw error;
       }
+      at.sweep = createOwnerOnlySweep();
     }
-    return privateAccess(storage, url, signal, holdsMembers && url === root);
+    return true;
   }
 
   async function verifyPrivateDestination(url: string, guard?: MutationGuard): Promise<boolean> {
@@ -231,21 +259,27 @@ function destinationChecks(
     // Containers this call creates. A refusal removes them again, so a refused write leaves no
     // empty folder behind; one somebody else created (a 412 on create) is never listed.
     const created: string[] = [];
+    const at = look();
     let verified: boolean;
     try {
-      // A stored document may have its own policy even in an owner-only container.
+      // A stored document may have its own policy even in an owner-only container. It is looked at
+      // first, so that the policies which cover them both are read last, just before the write.
+      const folder = new URL(".", url).href;
+      const reached = await ensureContainer(storage, folder, created, at, guard);
+      const stored = reached && (await exists(storage, url, "resource", at));
       verified =
-        (await ensureContainer(storage, new URL(".", url).href, created, guard)) &&
-        ((await exists(storage, url, "resource"))
-          ? await privateAccess(storage, url, signal)
-          : !preset ||
-            (await checkPresetAccess({
-              storage,
-              url,
-              ownerWebId,
-              acpDialect,
-              ...(signal && { signal }),
-            })));
+        reached &&
+        (!stored || (await privateAccess(storage, url, at, signal))) &&
+        (await privateAccess(storage, folder, at, signal)) &&
+        (stored ||
+          !preset ||
+          (await checkPresetAccess({
+            storage,
+            url,
+            ownerWebId,
+            acpDialect,
+            ...(signal && { signal }),
+          })));
     } catch (error) {
       // A rejection after a create (a failed HEAD or create, a conflict, an abort) is a refusal
       // too: take the created containers away, then rethrow. Clean-up uses the unsignalled
@@ -276,7 +310,8 @@ function destinationChecks(
     }
     if (etag !== undefined && head.etag !== etag) return false;
     const container = new URL(".", url).href;
-    await exactHead(storage, container, "container", deadline);
+    const at = look();
+    await exactHead(storage, container, "container", deadline, at);
     // Bind the policy discovery HEAD to the written version as well as the final HEAD.
     let sameVersion = true;
     const versionedStorage: StorageClient = {
@@ -294,8 +329,8 @@ function destinationChecks(
       },
     };
     if (
-      !(await privateAccess(versionedStorage, url, deadline)) ||
-      !(await privateAccess(storage, container, deadline))
+      !(await privateAccess(versionedStorage, url, at, deadline)) ||
+      !(await privateAccess(versionedStorage, container, at, deadline))
     )
       return false;
     const last = await exactHead(storage, url, "resource", deadline);
