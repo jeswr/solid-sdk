@@ -169,7 +169,12 @@ async function open(search = `?deck=${encodeURIComponent(url)}`, elsewhere?: Sto
     remove: vi.fn(),
   } as unknown as DeckRepository;
   const store = new SlidesStore(repository, [stored()], vi.fn());
-  const session = { mode: "demo", webId: "https://pod.example/me", storageUrl: container };
+  const session = {
+    mode: "demo",
+    webId: "https://pod.example/me",
+    storageUrl: container,
+    subscribe: () => () => {},
+  };
   const view = await mount(
     h(
       SlidesContext,

@@ -1117,3 +1117,131 @@ describe("presentations outside the collection", () => {
     expect(report).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("edited by two people", () => {
+  const seen = (store: SlidesStore) => store.getSnapshot().decks[0] as StoredDeck;
+  /** One presentation with the slides "a" and "b", as the pod holds it. */
+  const shared = (): StoredDeck => ({
+    ...item(),
+    deck: {
+      ...newDeck("Plan", new Date(0)),
+      slides: [newSlide("a"), { ...newSlide("b"), position: 1 }],
+    },
+  });
+  const write = (deck: Deck, id: string, body: string): Deck => ({
+    ...deck,
+    slides: deck.slides.map((slide) => (slide.id === id ? { ...slide, body } : slide)),
+  });
+  const bodies = (deck: Deck | undefined) => deck?.slides.map(({ body }) => body);
+  /** A pod that keeps what is saved and, like a real one, refuses a save over a newer version. */
+  function together() {
+    let held = shared();
+    let version = 1;
+    const put = (deck: Deck) => {
+      held = { ...held, deck, etag: `"${++version}"` };
+      return held;
+    };
+    const { store, repo, report, persist } = setup([shared(), other()]);
+    vi.mocked(repo.save).mockImplementation(async (current, deck) => {
+      if (current.etag !== held.etag) throw new DeckConflictError(deck, held);
+      return put(deck);
+    });
+    repo.read = vi.fn(async () => held);
+    return { store, repo, report, persist, put, held: () => held };
+  }
+  it("saves over someone else's newer version with both people's changes, asking nothing", async () => {
+    const { store, put, held, report } = together();
+    put(write(shared().deck, "b", "Theirs"));
+    store.edit(item().url, write(seen(store).deck, "a", "Mine"));
+    await store.flush();
+    expect(bodies(held().deck)).toEqual(["Mine", "Theirs"]);
+    expect(bodies(seen(store).deck)).toEqual(["Mine", "Theirs"]);
+    expect(store.getSnapshot()).toMatchObject({ conflict: null, pending: 0, error: false });
+    expect(report).not.toHaveBeenCalled();
+    // Undo takes back this person's change alone.
+    store.undoEdit(item().url);
+    await store.flush();
+    expect(bodies(held().deck)).toEqual(["", "Theirs"]);
+    store.dispose();
+  });
+  it("shows what someone else saved, and keeps what is being typed here", async () => {
+    const { store, put, held } = together();
+    await store.refresh(item().url);
+    expect(bodies(seen(store).deck)).toEqual(["", ""]);
+    put(write(shared().deck, "b", "Theirs"));
+    await store.refresh(item().url);
+    expect(bodies(seen(store).deck)).toEqual(["", "Theirs"]);
+    expect(store.getSnapshot().pending).toBe(0);
+    store.edit(item().url, write(seen(store).deck, "a", "Mine"));
+    put(write(held().deck, "b", "Theirs, longer"));
+    await Promise.all([store.refresh(item().url), store.refresh(item().url)]);
+    expect(bodies(seen(store).deck)).toEqual(["Mine", "Theirs, longer"]);
+    expect(store.getSnapshot().pending).toBe(1);
+    await store.flush();
+    expect(bodies(held().deck)).toEqual(["Mine", "Theirs, longer"]);
+    store.dispose();
+  });
+  it("looks again when a save lands while it reads, and leaves an unsaved one alone", async () => {
+    const { store, repo, held } = together();
+    const slow = deferred<StoredDeck>();
+    vi.mocked(repo.read).mockImplementationOnce(() => slow.promise);
+    const looking = store.refresh(item().url);
+    await Promise.resolve();
+    store.edit(item().url, write(seen(store).deck, "a", "Mine"));
+    await store.flush();
+    slow.resolve(shared());
+    await looking;
+    expect(bodies(seen(store).deck)).toEqual(["Mine", ""]);
+    expect(bodies(held().deck)).toEqual(["Mine", ""]);
+    expect(repo.read).toHaveBeenCalledTimes(2);
+    const url = store.add(newDeck("New"));
+    await store.refresh(url);
+    await store.refresh("unknown");
+    expect(repo.read).toHaveBeenCalledTimes(2);
+    store.dispose();
+  });
+  it("recognises its own save when the answer to it was lost", async () => {
+    const { store, repo, put, held } = together();
+    vi.mocked(repo.save).mockImplementationOnce(async (_current, deck) => {
+      put(deck);
+      throw new Error("connection lost");
+    });
+    store.edit(item().url, write(seen(store).deck, "a", "By the gate"));
+    await store.flush();
+    store.edit(item().url, write(seen(store).deck, "a", "At the shed"));
+    await store.refresh(item().url);
+    expect(bodies(seen(store).deck)).toEqual(["At the shed", ""]);
+    await store.flush();
+    expect(bodies(held().deck)).toEqual(["At the shed", ""]);
+    store.dispose();
+  });
+  it("joins edits left on this device by a closed tab with what was saved since", async () => {
+    const { store, repo, persist } = together();
+    vi.mocked(repo.save).mockRejectedValue(new Error("offline"));
+    store.edit(item().url, write(seen(store).deck, "a", "Written offline"));
+    await store.flush();
+    const left = persist.mock.calls.at(-1)?.[0] as string;
+    store.dispose();
+    const later = together();
+    later.put(write(shared().deck, "b", "Theirs"));
+    later.store.restore(left);
+    await later.store.flush();
+    expect(bodies(later.held().deck)).toEqual(["Written offline", "Theirs"]);
+    expect(later.store.getSnapshot().conflict).toBeNull();
+    later.store.dispose();
+  });
+  it("turns read-only when its owner takes the editing away, unless something waits to be saved", async () => {
+    const url = "https://bea.example/slides/one.ttl";
+    const { store, repo } = setup([]);
+    store.adopt({ ...shared(), url, canWrite: true });
+    repo.read = vi.fn(async () => ({ ...shared(), url, etag: '"5"', canWrite: false }));
+    store.edit(url, write(seen(store).deck, "a", "Mine"));
+    await store.refresh(url);
+    expect(seen(store)).toMatchObject({ canWrite: true, etag: '"5"' });
+    await store.flush();
+    vi.mocked(repo.read).mockResolvedValue({ ...shared(), url, etag: '"6"', canWrite: false });
+    await store.refresh(url);
+    expect(seen(store)).toMatchObject({ canWrite: false, etag: '"6"' });
+    store.dispose();
+  });
+});

@@ -21,6 +21,7 @@ import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { deckFromSearch, deckHref } from "../lib/deck-link";
 import { UNTITLED } from "../lib/templates";
 import { type SlidesOpening, useSlides } from "../state/slides-context";
+import { useLiveDeck } from "../state/use-live-deck";
 import { DeckEditor } from "./deck-editor";
 import { DeckLibrary } from "./deck-library";
 import { OpenDeck, Opening } from "./open-deck";
@@ -38,6 +39,7 @@ function LinkedDeck({ linked }: { linked: string }) {
     if (url !== linked) history.replaceState(null, "", deckHref(url));
   }, [linked, url, decks]);
   const item = decks.find((entry) => entry.url === url);
+  useLiveDeck(url, item !== undefined);
   // One key while a presentation is open, even when saving gives it a new address: remounting
   // would lose the cursor.
   const shown = useRef(url);

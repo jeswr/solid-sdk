@@ -16,6 +16,7 @@ import {
   serializeDeck,
 } from "@jeswr/solid-slides";
 import { DeckHistory } from "./history";
+import { mergeDecks } from "./merge";
 export interface DeckConflict {
   url: string;
   local: Deck;
@@ -47,6 +48,8 @@ interface Removal {
 const SENT_LIMIT = 4;
 /** Retries from a version this store wrote itself before a mismatch counts as a conflict. */
 const OWN_VERSION_RETRIES = 2;
+/** How often other people's newer versions are taken in before one save gives up. */
+const MERGE_RETRIES = 5;
 /** Whether a pod turned a save away because of who is asking. */
 const turnedAway = (error: unknown) =>
   error instanceof Error &&
@@ -74,6 +77,9 @@ export class SlidesStore {
    * steps describe a deck that is no longer the one on screen.
    */
   private history = new Map<string, DeckHistory>();
+  /** What the pod held at the version each presentation is on: what both sides' edits start from. */
+  private base = new Map<string, Deck>();
+  private refreshing = new Map<string, Promise<void>>();
   /**
    * Unsaved edits to presentations outside the collection, found on this device. They wait here
    * until the presentation is opened again: only then may its pod be asked for anything.
@@ -95,6 +101,7 @@ export class SlidesStore {
       conflict: null,
       refused: [],
     };
+    for (const { url, deck } of decks) this.base.set(url, deck);
   }
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => {
@@ -120,7 +127,7 @@ export class SlidesStore {
               .filter((entry) => this.dirty.has(entry.url))
               .map((entry) => (this.unsaved.has(entry.url) ? { ...entry, unsaved: true } : entry)),
             ...this.parked.values(),
-          ],
+          ].map((entry) => ({ ...entry, base: this.base.get(entry.url) })),
           conflicts: this.state.conflicts,
           trash: [...this.trash].map(([url, removed]) => ({
             url,
@@ -176,6 +183,9 @@ export class SlidesStore {
     for (const draft of list(saved.drafts)) {
       try {
         const restored = this.decodeStored(draft, true);
+        // Without it, a change made elsewhere meanwhile can't be told from one made here.
+        if (draft.base) this.base.set(restored.url, decodeDeck(JSON.stringify(draft.base)));
+        else this.base.delete(restored.url);
         if (!this.inCollection(restored.url)) {
           this.parked.set(restored.url, restored);
           continue;
@@ -269,6 +279,7 @@ export class SlidesStore {
       this.parked.delete(url);
       this.dirty.set(url, ++this.generation);
     } else if (this.dirty.has(url)) return;
+    else this.base.set(url, opened.deck);
     this.history.delete(url);
     this.publish({
       decks: [
@@ -416,8 +427,7 @@ export class SlidesStore {
     this.sent.set(url, [deck, ...(this.sent.get(url) ?? [])].slice(0, SENT_LIMIT));
   }
   private async sentBefore(url: string, body: string) {
-    // Every save remembers its snapshot before it can conflict.
-    for (const deck of this.sent.get(url) as Deck[])
+    for (const deck of this.sent.get(url) ?? [])
       if ((await serializeDeck(url, { ...deck, slides: renumber(deck.slides) })) === body)
         return true;
     return false;
@@ -479,11 +489,20 @@ export class SlidesStore {
           this.settleSaved(url, error.remote, latestVersion);
           return true;
         }
-        if (attempt < OWN_VERSION_RETRIES && (await this.sentBefore(url, remote))) {
+        const ours = await this.sentBefore(url, remote);
+        if (ours && attempt < OWN_VERSION_RETRIES) {
           // The pod holds a snapshot this store sent (say, an overlapping keepalive save):
           // carry on from that version instead of reporting a conflict with ourselves.
+          this.base.set(url, error.remote.deck);
           current = { ...error.remote, deck: latest };
           version = latestVersion;
+          continue;
+        }
+        // Someone else saved meanwhile: save both people's changes.
+        const joined = !ours && attempt < MERGE_RETRIES && this.join(url, error.remote);
+        if (joined) {
+          current = joined;
+          version = this.dirty.get(url);
           continue;
         }
         // Edits typed during the comparisons above are part of the local copy too: read the
@@ -492,6 +511,7 @@ export class SlidesStore {
         this.dirty.delete(url);
         // The pod's version replaces the deck on screen, so its earlier steps no longer apply.
         this.history.delete(url);
+        this.base.set(url, error.remote.deck);
         const conflicts = this.withConflict(this.state.conflicts, {
           url,
           local,
@@ -519,6 +539,8 @@ export class SlidesStore {
       }
     }
     this.unsaved.delete(url);
+    this.base.delete(url);
+    this.base.set(saved.url, saved.deck);
     if (this.dirty.get(url) === version || !this.dirty.has(url)) this.dirty.delete(url);
     else {
       this.dirty.delete(url);
@@ -534,6 +556,58 @@ export class SlidesStore {
     // A deck deleted while creation was in flight stays deleted, with its actual URL.
     const removed = this.trash.get(url);
     if (removed) removed.item = { ...saved, deck: removed.item.deck };
+  }
+  /**
+   * Puts what someone else saved under the edits made here, and moves on to that version.
+   * Undefined when the two can't be joined.
+   */
+  private join(url: string, remote: StoredDeck): StoredDeck | undefined {
+    const base = this.base.get(url);
+    const item = this.state.decks.find((entry) => entry.url === url);
+    if (!base || !item) return;
+    const over = (mine: Deck) => mergeDecks(base, mine, remote.deck);
+    const deck = this.dirty.has(url) ? over(item.deck) : remote.deck;
+    if (!deck) return;
+    this.history.get(url)?.rebase(over);
+    this.base.set(url, remote.deck);
+    // While edits wait here, a save finds out for itself whether it is still allowed.
+    const { canWrite = item.canWrite } = this.dirty.has(url) ? item : remote;
+    const joined = {
+      url,
+      etag: remote.etag,
+      deck,
+      ...(canWrite === undefined ? {} : { canWrite }),
+    };
+    this.publish({
+      decks: this.state.decks.map((entry) => (entry.url === url ? joined : entry)),
+    });
+    return joined;
+  }
+  /** Shows what others have saved since, with the edits made here. Fails when it can't be read. */
+  refresh(url: string): Promise<void> {
+    url = this.resolveUrl(url);
+    const again = this.refreshing.get(url);
+    if (again) return again;
+    const run = this.takeLatest(url).finally(() => this.refreshing.delete(url));
+    this.refreshing.set(url, run);
+    return run;
+  }
+  private async takeLatest(url: string) {
+    const version = () => this.state.decks.find((entry) => entry.url === url)?.etag;
+    for (let attempt = 0; attempt < MERGE_RETRIES; attempt++) {
+      // A save under way settles what the pod holds by itself.
+      await this.saving;
+      const before = version();
+      if (before === undefined || this.unsaved.has(url)) return;
+      const remote = await this.repository.read(url);
+      const own =
+        this.dirty.has(url) && (await this.sentBefore(url, await serializeDeck(url, remote.deck)));
+      if (this.saving || version() !== before) continue;
+      // The pod may have taken a save that this page never heard back about.
+      if (own) this.base.set(url, remote.deck);
+      if (remote.etag !== before) this.join(url, remote);
+      return;
+    }
   }
   /** Resolves the oldest conflict. */
   resolveConflict(keepCopy: boolean): string | undefined {

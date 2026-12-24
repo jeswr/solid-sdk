@@ -62,6 +62,7 @@ import { shortcutKeys } from "./shortcut-keys";
 import { SlideSessionContext } from "./slide-picture";
 import { type SlideField, SlideStage, type UpdateSlide, ViewedSlide } from "./slide-stage";
 import { useCopyDeck } from "./use-copy-deck";
+import { useSteadyCaret } from "./use-steady-caret";
 
 /** Marks a field whose text is the deck itself; see `historyShortcut` for what that changes. */
 const deckField = { [DECK_FIELD]: "" };
@@ -229,6 +230,7 @@ export function DeckEditor({
     [],
   );
   const slide = deck.slides.find((entry) => entry.id === selected) ?? deck.slides[0];
+  const { typed: notesTyped, ...notesCaret } = useSteadyCaret(slide?.notes ?? "");
   const latest = () =>
     store.getSnapshot().decks.find((entry) => entry.url === store.resolveUrl(url));
   /** Every edit starts from the store's deck, not this render's: a save may have landed since. */
@@ -717,6 +719,7 @@ export function DeckEditor({
             <div className="sld-notes">
               <Label htmlFor={notesId}>Speaker notes</Label>
               <Textarea
+                {...notesCaret}
                 id={notesId}
                 rows={3}
                 readOnly={readOnly}
@@ -727,7 +730,10 @@ export function DeckEditor({
                 }
                 value={slide.notes ?? ""}
                 {...deckField}
-                onChange={(event) => update({ notes: event.target.value }, "notes")}
+                onChange={(event) => {
+                  notesTyped(event);
+                  update({ notes: event.target.value }, "notes");
+                }}
               />
             </div>
           </section>

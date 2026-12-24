@@ -44,6 +44,16 @@ export class DeckHistory {
     this.last = undefined;
     return previous;
   }
+  /**
+   * Carries every step over to a version someone else saved, so that undoing never takes their
+   * changes out. Without a way to do that for some step, none is kept.
+   */
+  rebase(over: (step: Deck) => Deck | undefined) {
+    const steps = [this.past, this.future].map((list) => list.map(over));
+    const [past, future] = steps.some((list) => list.includes(undefined)) ? [[], []] : steps;
+    this.past = past as Deck[];
+    this.future = future as Deck[];
+  }
   redo(current: Deck): Deck | undefined {
     const next = this.future.at(-1);
     if (!next) return;

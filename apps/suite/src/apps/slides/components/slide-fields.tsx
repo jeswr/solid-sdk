@@ -8,6 +8,7 @@ import { slideTextExtensions } from "../lib/text/extensions";
 import { typeOverAll } from "../lib/text/formatting";
 import { DECK_FIELD, historyShortcut } from "../state/history";
 import { RefitContext } from "./slide-canvas";
+import { useSteadyCaret } from "./use-steady-caret";
 
 export function SlideTitleField({
   value,
@@ -20,16 +21,21 @@ export function SlideTitleField({
   onEnter: () => void;
 }) {
   const placeholder = "Click to add a title";
+  const { typed, ...caret } = useSteadyCaret(value);
   return (
     // The hidden copy of the text gives the field its height, line by line.
     <div className="sld-title-edit" data-value={`${value || placeholder} `}>
       <textarea
         rows={1}
+        {...caret}
         aria-label="Slide title"
         placeholder={placeholder}
         value={value}
         {...{ [DECK_FIELD]: "" }}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => {
+          typed(event);
+          onChange(event.target.value);
+        }}
         onKeyDown={(event: KeyboardEvent) => {
           if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
           event.preventDefault();
