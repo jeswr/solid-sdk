@@ -326,7 +326,11 @@ it('does not resolve focus into a closed root', () => {
   expect(dom.window.document.activeElement?.localName).toBe('x-field');
   openMenu(dom.window.document.activeElement!);
   receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
-  expect(roots).toHaveLength(0);
+  // Nothing is filled, and a line says so instead of the menu seeming broken.
+  expect(dom.window.document.querySelectorAll('[data-solid-formfill=""]')).toHaveLength(0);
+  expect(roots.map((root) => root.querySelector('p')?.textContent)).toEqual([
+    'There’s nothing in this field that can be filled from your pod.',
+  ]);
   expect(send).not.toHaveBeenCalled();
 });
 
@@ -690,6 +694,34 @@ it('drops a field hidden during a review on a busy page, though it is shown agai
   await finished(1);
   expect(deep('name')!.value).toBe('Alex');
   expect(deep('other')!.value).toBe('');
+});
+
+it('says when the details are slow or can’t be read, and nothing otherwise', async () => {
+  mount();
+  const note = () => {
+    const shown = dom.window.document.querySelector('[data-solid-formfill="note"]');
+    return shown && roots.at(-1)?.querySelector('[role="status"]')?.textContent;
+  };
+  let answer!: (reply: FormFillResponse) => void;
+  const wait = () =>
+    send.mockImplementationOnce(
+      () => new Promise<FormFillResponse>((resolve) => (answer = resolve)),
+    );
+  wait();
+  trigger();
+  expect(note()).toBeNull();
+  await vi.waitFor(() => expect(note()).toBe('Getting your details…'), { timeout: 3_000 });
+  answer({ values: [], failed: true });
+  await vi.waitFor(() => expect(note()).toMatch(/^Your details couldn’t be read/));
+  // The review's own window takes over as soon as it opens.
+  onWindow.get('blur')!({});
+  expect(note()).toBeNull();
+  await settle();
+  wait();
+  trigger();
+  answer({ values: [] });
+  await settle();
+  expect(note()).toBeNull();
 });
 
 it('takes itself out of the page when nobody is signed in, and when the extension is gone', async () => {

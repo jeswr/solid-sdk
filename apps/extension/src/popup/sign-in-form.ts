@@ -75,6 +75,8 @@ export function mountSignInForm(
   // Static markup only; everything variable below is set as text.
   root.innerHTML = `
     <h2 id="sign-in-title">Sign in</h2>
+    <p class="form-hint">Save pages, recipes and events to your own pod: a place for your things online
+      that you control and other apps can use.</p>
     <div id="sign-in-recent" hidden>
       <h3>Used before</h3>
       <ul class="provider-list" aria-label="Accounts used before"></ul>

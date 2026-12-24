@@ -359,6 +359,8 @@ export interface FormFillPreview {
 export interface FormFillResponse {
   readonly origin?: string;
   readonly values: readonly FormFillValue[];
+  /** The person's details could not be read, so there was nothing to review. */
+  readonly failed?: true;
 }
 export interface FormFillReport {
   readonly type: 'SOLID_FORMFILL_REPORT';

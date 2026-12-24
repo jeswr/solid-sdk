@@ -33,9 +33,12 @@ async function saveActiveTab(): Promise<void> {
 
 // First-run pin nudge (extensions can't self-pin) — popup-only onboarding.
 const pinNudge = el('pin-nudge');
-chrome.storage.local.get('solid:show-pin-nudge').then((result) => {
-  if (result['solid:show-pin-nudge']) pinNudge.hidden = false;
-});
+void (async () => {
+  if (!(await chrome.storage.local.get('solid:show-pin-nudge'))['solid:show-pin-nudge']) return;
+  // Somebody who has pinned it already needs no reminder. Not every browser can say.
+  const settings = await chrome.action?.getUserSettings?.().catch(() => undefined);
+  if (!settings?.isOnToolbar) pinNudge.hidden = false;
+})();
 el<HTMLButtonElement>('pin-nudge-dismiss').addEventListener('click', () => {
   pinNudge.hidden = true;
   void chrome.storage.local.remove('solid:show-pin-nudge');

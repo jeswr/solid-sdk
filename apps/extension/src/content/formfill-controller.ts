@@ -37,6 +37,10 @@ export const ICON_WINDOW_MS = 5_000;
 export const SCAN_REST = 30;
 export const SCAN_REST_MAX_MS = 2_000;
 const ICON_SIZE = 24;
+/** A slow pod is only mentioned once the wait is long enough to wonder about. */
+const SLOW_MS = 700;
+const NOTE_MS = 6_000;
+const SVG = 'http://www.w3.org/2000/svg';
 const OFFSET_X = '--solid-fill-x';
 const OFFSET_Y = '--solid-fill-y';
 
@@ -146,6 +150,34 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
     pending = null;
   }
   view.addEventListener('pagehide', invalidate);
+  let note: HTMLElement | undefined;
+  let noteTimer: number | undefined;
+  /**
+   * A line at the foot of the page for what would otherwise look like nothing happening. It is
+   * the extension's own fixed text: nothing from the person's account, and nothing from the page.
+   */
+  function say(text: string | null, forMs?: number): void {
+    view.clearTimeout(noteTimer);
+    note?.remove();
+    note = undefined;
+    const body = prop(document, 'body');
+    if (!text || !body) return;
+    note = call(document, 'createElement', 'div');
+    note.setAttribute(OWN_HOST_ATTRIBUTE, 'note');
+    const shadow = note.attachShadow({ mode: 'closed' });
+    const style = call(document, 'createElement', 'style');
+    style.textContent =
+      ':host{all:initial!important;position:fixed!important;z-index:2147483647!important;inset:auto 16px 16px auto!important;pointer-events:none!important}p{margin:0;max-width:320px;padding:12px 16px;border-radius:8px;background:#12262b;color:#fff;font:14px/20px system-ui;box-shadow:0 4px 16px #0005}';
+    const line = call(document, 'createElement', 'p');
+    line.setAttribute('role', 'status');
+    shadow.append(style, line);
+    call(body, 'append', note);
+    line.textContent = text;
+    if (forMs) noteTimer = view.setTimeout(() => say(null), forMs);
+  }
+  // The review opens in a window of its own, which says the rest.
+  const quiet = (): void => say(null);
+  view.addEventListener('blur', quiet);
   async function fill(selection: Selection): Promise<void> {
     if (pending || !selection) return;
     const { group, before, fields } = selection;
@@ -156,8 +188,16 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
       fields: fields.map(({ field, category }) => ({ field, category })),
     };
     pending = request;
+    say(null);
+    noteTimer = view.setTimeout(() => say('Getting your details…', NOTE_MS), SLOW_MS);
     try {
       const response = (await chrome.runtime.sendMessage(request)) as FormFillResponse | undefined;
+      say(null);
+      if (response?.failed)
+        say(
+          'Your details couldn’t be read. Check that you’re signed in and online, then try again.',
+          NOTE_MS,
+        );
       if (
         pending !== request ||
         !response ||
@@ -236,7 +276,10 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
     if (message?.type !== 'SOLID_FORMFILL_TRIGGER') return;
     const selection = menu;
     menu = null;
-    if (!selection) return;
+    if (!selection) {
+      say('There’s nothing in this field that can be filled from your pod.', NOTE_MS);
+      return;
+    }
     catchUp();
     const { group, anchor, before } = selection;
     const fields = scanPass(() =>
@@ -328,8 +371,12 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
     scan();
   }
   /** Moving the extension's own button is not a change to the page. */
-  const relevant = ({ type, target }: MutationRecord): boolean =>
-    type !== 'attributes' || !call(target as Element, 'hasAttribute', OWN_HOST_ATTRIBUTE);
+  const relevant = ({ type, target, addedNodes, removedNodes }: MutationRecord): boolean =>
+    type === 'attributes'
+      ? !call(target as Element, 'hasAttribute', OWN_HOST_ATTRIBUTE)
+      : [...addedNodes, ...removedNodes].some((node) => node !== note && !isNote(node));
+  const isNote = (node: Node): boolean =>
+    node instanceof view.Element && call(node, 'getAttribute', OWN_HOST_ATTRIBUTE) === 'note';
   /**
    * Lay each button over the end of its field. It is out of the page's flow, so nothing
    * around it moves. Read every position before writing any, so the page is laid out once.
@@ -405,6 +452,20 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
       return { stale, chosen };
     });
   }
+  /** The key of the extension's mark, so the button can be told from the page's own. */
+  function keyIcon(): SVGElement {
+    const svg = call(document, 'createElementNS', SVG, 'svg') as SVGElement;
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = call(document, 'createElementNS', SVG, 'path') as SVGElement;
+    // Lucide "key-round", ISC licence.
+    path.setAttribute(
+      'd',
+      'M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z',
+    );
+    svg.append(path);
+    return svg;
+  }
   function rescan(): void {
     // Mutations inside a shadow root do not reach a document observer: watch each open
     // root found. Observing a root again only replaces its options.
@@ -425,10 +486,10 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
       host.setAttribute(OWN_HOST_ATTRIBUTE, '');
       const shadow = host.attachShadow({ mode: 'closed' });
       const style = call(document, 'createElement', 'style');
-      style.textContent = `:host{all:initial!important;display:block!important;position:absolute!important;z-index:1!important;margin:var(${OFFSET_Y},0px) 0 0 var(${OFFSET_X},0px)!important;width:${ICON_SIZE}px!important;height:${ICON_SIZE}px!important}button{box-sizing:border-box;margin:0;padding:0;font:13px/1 system-ui;cursor:pointer;border:1px solid #fff;border-radius:50%;width:100%;height:100%;color:#fff;background:#6554c0}button:focus-visible{outline:3px solid #1785d1;outline-offset:2px}`;
+      style.textContent = `:host{all:initial!important;display:block!important;position:absolute!important;z-index:1!important;margin:var(${OFFSET_Y},0px) 0 0 var(${OFFSET_X},0px)!important;width:${ICON_SIZE}px!important;height:${ICON_SIZE}px!important}button{box-sizing:border-box;margin:0;padding:0;color:#fff;cursor:pointer;border:1px solid #fff;border-radius:50%;width:100%;height:100%;background:#00666e}svg{display:block;margin:auto;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}button:focus-visible{outline:3px solid #1785d1;outline-offset:2px}`;
       const button = call(document, 'createElement', 'button') as HTMLButtonElement;
       button.type = 'button';
-      button.textContent = '✦';
+      button.append(keyIcon());
       button.setAttribute('aria-label', 'Fill from pod');
       button.title = 'Fill from pod';
       button.addEventListener('click', (event) => {
@@ -487,6 +548,8 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
     invalidate();
     view.removeEventListener('pagehide', invalidate);
     observer.disconnect();
+    quiet();
+    view.removeEventListener('blur', quiet);
     view.clearTimeout(queued);
     view.clearTimeout(waiting);
     call(document, 'removeEventListener', 'focusin', scanWhenRested, true);
