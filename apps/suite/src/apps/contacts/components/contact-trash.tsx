@@ -16,6 +16,7 @@ import {
 import { RotateCcw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { formatDay } from "@/lib/dates";
 import type { Snapshot } from "../lib/model";
 import { TRASH_RETENTION_DAYS, type TrashData } from "../lib/model/trash";
 import { useAddressBook, useContactMutations, useGroups } from "../state/contacts-context";
@@ -24,7 +25,6 @@ import { ContactAvatar } from "./contacts-list";
 
 type Item = Snapshot<TrashData>;
 type Confirm = { kind: "one"; item: Item } | { kind: "all"; count: number; urls: string[] };
-const dateFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
 
 function displayName(item: Item) {
   return projectContact({ ...item, url: item.data.original, data: item.data.contact }).displayName;
@@ -186,7 +186,7 @@ export function ContactTrash() {
                     <p className="con-trash-meta">
                       Deleted{" "}
                       <time dateTime={item.data.deletedAt.toISOString()}>
-                        {dateFormat.format(item.data.deletedAt)}
+                        {formatDay(item.data.deletedAt)}
                       </time>
                       {labels.length ? ` · ${labels.join(", ")}` : ""}
                     </p>

@@ -14,6 +14,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
 import { ensureEventsSample } from "../demo/sample";
 import { EventsController, explain } from "./controller";
 
@@ -124,6 +125,7 @@ export function EventsProvider({
   );
 }
 export function useEvents() {
+  useDateRefresh();
   const value = useContext(Context);
   if (!value) throw new Error("EventsProvider is required");
   const state = useSyncExternalStore(

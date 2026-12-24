@@ -17,6 +17,7 @@ import {
 } from "react";
 import { appFolderFetch } from "@/lib/app-folder";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
 import {
   accountPreferenceKey,
   legacyMailAccountKey,
@@ -216,6 +217,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
   return <Context value={value}>{children}</Context>;
 }
 export function useMail() {
+  useDateRefresh();
   const value = useContext(Context);
   if (!value) throw new Error("MailProvider is required");
   return value;

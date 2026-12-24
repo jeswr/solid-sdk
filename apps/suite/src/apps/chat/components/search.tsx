@@ -6,6 +6,7 @@ import { Button, LoadingSkeleton } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect } from "react";
+import { formatDateTime } from "@/lib/dates";
 import { encodeIdentifierRef, encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import type { ChatSearchRoom } from "../lib/client";
@@ -157,12 +158,7 @@ export function ChatSearchPage({ query }: { query: string }) {
                           <SearchRoomName room={room} fallback="Untitled conversation" />
                         </span>
                         <time dateTime={message.published}>
-                          {message.published
-                            ? new Date(message.published).toLocaleString(undefined, {
-                                dateStyle: "medium",
-                                timeStyle: "short",
-                              })
-                            : "Unknown time"}
+                          {message.published ? formatDateTime(message.published) : "Unknown time"}
                         </time>
                       </span>
                       <Snippet snippet={snippet} />

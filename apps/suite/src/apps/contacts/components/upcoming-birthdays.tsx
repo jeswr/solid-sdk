@@ -2,11 +2,12 @@
 "use client";
 import { Cake } from "lucide-react";
 import Link from "next/link";
+import { dateLocale } from "@/lib/dates";
 import { useAddressBook } from "../state/contacts-context";
 import { encodeContactRef, upcomingBirthdays } from "../state/data";
 
 const SHOWN = 3;
-export function birthdayWhen(date: string, days: number, locale?: string): string {
+export function birthdayWhen(date: string, days: number, locale = dateLocale()): string {
   if (days === 0) return "today";
   if (days === 1) return "tomorrow";
   return new Intl.DateTimeFormat(locale, {
