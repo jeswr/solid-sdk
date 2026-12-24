@@ -10,7 +10,7 @@
 import { visibleSharedItems } from "@jeswr/suite-sdk/shared";
 import { Alert, AlertDescription, Button, FileTypeIcon, IconButton } from "@jeswr/suite-ui";
 import { OnlineGate } from "@jeswr/suite-ui/sync";
-import { Clock, FolderOpen, HardDrive, Search, Star, Trash2, Users } from "lucide-react";
+import { Clock, FolderOpen, FolderX, HardDrive, Search, Star, Trash2, Users } from "lucide-react";
 import Link from "next/link";
 import { notFound, useSearchParams } from "next/navigation";
 import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -197,6 +197,8 @@ function useTreeFiles(query?: string) {
     checking?: boolean;
     /** Documents whose titles could not be compared with the search. */
     unread?: number;
+    /** Folders left out of the scan. */
+    left?: readonly LeftOut[];
   }>();
   const [tick, setTick] = useState(0);
   const generation = useRef(0);
@@ -222,7 +224,7 @@ function useTreeFiles(query?: string) {
       previous.root === driveRoot &&
       previous.query === query &&
       previous.items
-        ? { items: previous.items }
+        ? { items: previous.items, ...(previous.left ? { left: previous.left } : {}) }
         : {}),
     }));
     // The operations' scan API does not expose cancellation. Bind its list seam to
@@ -253,6 +255,11 @@ function useTreeFiles(query?: string) {
     let settled = needle === "";
     let failure: unknown;
     let unread = 0;
+    const left: LeftOut[] = [];
+    const onUnread = (url: string, error: unknown) => {
+      controller.signal.throwIfAborted();
+      left.push({ url, refused: error instanceof DriveError && error.kind === "forbidden" });
+    };
     const show = () => {
       if (!own || !isLive()) return;
       const urls = new Set(own.map((item) => item.url));
@@ -273,6 +280,7 @@ function useTreeFiles(query?: string) {
         items,
         checking: !settled,
         unread,
+        left,
         ...(failure ? { error: failure } : {}),
       });
     };
@@ -306,8 +314,8 @@ function useTreeFiles(query?: string) {
           show();
         });
     (query === undefined
-      ? recentFiles(scoped, [driveRoot])
-      : searchByName(scoped, driveRoot, query)
+      ? recentFiles(scoped, [driveRoot], { onUnread })
+      : searchByName(scoped, driveRoot, query, { onUnread })
     ).then(
       (items) => {
         own = items;
@@ -332,8 +340,44 @@ function useTreeFiles(query?: string) {
     error: current?.error,
     checking: current?.checking === true,
     unread: current?.unread ?? 0,
+    left: current?.left ?? [],
     load,
   };
+}
+
+interface LeftOut {
+  readonly url: string;
+  /** The storage refused; otherwise reading failed and may work next time. */
+  readonly refused: boolean;
+}
+
+/** Says which folders a scan of Drive left out, so a short list is not taken for all there is. */
+function LeftOutFolders({
+  folders,
+  onRetry,
+}: {
+  folders: readonly LeftOut[];
+  onRetry: () => void;
+}) {
+  const [first] = folders;
+  if (!first) return null;
+  const refused = folders.every((folder) => folder.refused);
+  const many = folders.length > 1;
+  const which = many ? `${folders.length} folders` : `"${nameOf(first.url)}"`;
+  return (
+    <Alert className="drv-banner">
+      <FolderX aria-hidden="true" size={16} />
+      <AlertDescription role="status">
+        {refused ? `You don't have access to ${which}` : `${which} couldn't be read`}, so{" "}
+        {many ? "their" : "its"} files aren't listed here.
+        {refused ? null : (
+          <Button variant="outline" size="sm" onClick={onRetry}>
+            Retry
+          </Button>
+        )}
+      </AlertDescription>
+    </Alert>
+  );
 }
 
 /** Recent's Today / Yesterday / Earlier this week / Earlier headers (04-drive §2.3). */
@@ -342,10 +386,11 @@ function groupByDay(items: readonly BrowserItem[]) {
 }
 
 export function RecentView() {
-  const { items, error, load } = useTreeFiles();
+  const { items, error, left, load } = useTreeFiles();
   return (
     <FileBrowser
       title="Recent"
+      banner={<LeftOutFolders folders={left} onRetry={load} />}
       items={items}
       error={error}
       onRetry={load}
@@ -562,10 +607,11 @@ export function SharedView() {
 
 export function SearchView() {
   const query = useSearchParams().get("q") ?? "";
-  const { items, error, checking, unread, load } = useTreeFiles(query);
+  const { items, error, checking, unread, left, load } = useTreeFiles(query);
   return (
     <FileBrowser
       title={query ? `Results for "${query}"` : "Search"}
+      banner={<LeftOutFolders folders={left} onRetry={load} />}
       items={items}
       error={error}
       onRetry={load}

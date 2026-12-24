@@ -126,7 +126,8 @@ function NameDialog({
   const input = useRef<HTMLInputElement>(null);
   const rename = dialog?.kind === "rename" ? dialog.item : undefined;
   const parent = dialog?.kind === "new-folder" ? dialog.parent : undefined;
-  const initial = rename?.name ?? "Untitled folder";
+  const typed = dialog?.kind === "rename" ? dialog.name : undefined;
+  const initial = typed ?? rename?.name ?? "Untitled folder";
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -136,7 +137,10 @@ function NameDialog({
     if (!open) return;
     setValue(initial);
     setError(undefined);
-    setConfirmExt(undefined);
+    // A name typed in the listing only needs the question about its type.
+    const change = typed && rename ? extensionChange(rename.name, typed) : undefined;
+    setConfirmExt(change);
+    if (change) return;
     // Select the stem so typing replaces the name but keeps the extension (§2.9).
     requestAnimationFrame(() => {
       const element = input.current;
@@ -145,23 +149,24 @@ function NameDialog({
       const dot = rename?.kind === "file" ? initial.lastIndexOf(".") : -1;
       element.setSelectionRange(0, dot > 0 ? dot : initial.length);
     });
-  }, [open, initial, rename?.kind]);
+  }, [open, initial, typed, rename]);
 
   const commit = async (name: string) => {
     setBusy(true);
-    if (rename) await actions.rename(rename, name);
-    else if (parent) {
-      let taken = "";
-      await actions.newFolder(parent, name, (message) => {
-        taken = message;
-      });
-      if (taken) {
-        // The name stays, ready to be changed.
-        setBusy(false);
-        setError(taken);
-        input.current?.focus();
-        return;
-      }
+    let taken = "";
+    const onTaken = (message: string) => {
+      taken = message;
+    };
+    if (rename) await actions.rename(rename, name, onTaken);
+    else if (parent) await actions.newFolder(parent, name, onTaken);
+    if (taken) {
+      // The name stays, ready to be changed.
+      setBusy(false);
+      setConfirmExt(undefined);
+      setValue(name);
+      setError(taken);
+      input.current?.focus();
+      return;
     }
     setBusy(false);
     closeDialog();

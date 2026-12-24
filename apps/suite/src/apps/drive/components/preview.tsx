@@ -330,6 +330,7 @@ export function PreviewBody({
   const actions = useDriveActions();
   const { state: loaded, reload } = useLoadedFile(client, item, metadataStatus);
   const [textEditing, setTextEditing] = useState(false);
+  const [undrawable, setUndrawable] = useState<string>();
   const kind = filePreviewKind(item);
   if (item.protectionRequired) return <ProtectionBanner key={item.url} item={item} />;
   const type = resolveContentType(item.name, item.contentType);
@@ -364,13 +365,20 @@ export function PreviewBody({
   }
   if (loaded.status === "loading")
     return <Skeleton className="drv-preview-skeleton" aria-label="Loading preview" />;
-  if (loaded.status === "error") {
+  // Some pictures, such as an iPhone's HEIC, only open in some browsers; a damaged one opens in none.
+  if (loaded.status === "error" || (loaded.status === "blob" && loaded.url === undrawable)) {
     return (
       <div className="drv-state">
         <div className="drv-state-icon" aria-hidden="true">
           <ItemIcon item={item} size={48} />
         </div>
         <h2>Can't preview this file</h2>
+        {loaded.status === "blob" && (
+          <p>
+            This browser can't show the picture. It may be a kind this browser doesn't know, or the
+            file may be damaged. Download it to open it in another app.
+          </p>
+        )}
         {/\.(docx?|xlsx?|pptx?|docm|xlsm|pptm)$/i.test(item.name) && (
           <p>
             Only readable DOCX, XLSX and PPTX files up to 8 MB support local preview. Download this
@@ -456,7 +464,15 @@ export function PreviewBody({
   }
   switch (kind) {
     case "image":
-      return <ImageStage key="stage" src={loaded.url} name={item.name} onStep={onStep} />;
+      return (
+        <ImageStage
+          key="stage"
+          src={loaded.url}
+          name={item.name}
+          onStep={onStep}
+          onUndrawable={setUndrawable}
+        />
+      );
     case "pdf":
       // Chromium blocks its native PDF viewer in sandboxed frames. The loader
       // verifies the PDF signature and forces application/pdf before creating this URL.

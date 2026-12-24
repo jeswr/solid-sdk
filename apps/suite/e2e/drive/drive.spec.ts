@@ -222,9 +222,9 @@ test("creates Reports 2026 and F2 rename confirms a changed extension", async ({
   await expect(row(page, "Reports 2026")).toHaveAttribute("data-url", `${DRIVE}Reports%202026/`);
   await row(page, "notes.md").focus();
   await page.keyboard.press("F2");
-  const rename = page.getByRole("dialog", { name: "Rename", exact: true });
-  await rename.getByRole("textbox", { name: "Name", exact: true }).fill("notes.txt");
-  await rename.getByRole("button", { name: "Rename", exact: true }).click();
+  // A phone has a dialog, a wider screen the name in its row.
+  await page.getByRole("textbox", { name: /^(Name|New name for notes\.md)$/ }).fill("notes.txt");
+  await page.keyboard.press("Enter");
   const extension = page.getByRole("alertdialog", {
     name: "Change the file type to .txt?",
     exact: true,

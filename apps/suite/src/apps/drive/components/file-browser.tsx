@@ -76,6 +76,7 @@ import {
   TYPE_FILTERS,
   type TypeFilter,
 } from "../lib/list";
+import { extensionChange, validateName } from "../lib/operations/operations";
 import { type InboxShareFields, sharedRowTime } from "../lib/sharing/inbox-rows";
 import { gridRowStep } from "../lib/view/grid-nav";
 import {
@@ -116,6 +117,7 @@ import {
   useItemMenu,
 } from "./item-menu";
 import { ProtectionBanner } from "./protection-banner";
+import { RenameField } from "./rename-field";
 import { isTyping } from "./shortcut-targets";
 import { Thumbnail } from "./thumbnail";
 
@@ -355,8 +357,28 @@ export function FileBrowser(props: FileBrowserProps) {
     previousIds.current = ids;
   }, [ids, selection]);
   const listingFocus = useDriveListingFocus(ids, container);
+  const [renaming, setRenaming] = useState<{ url: string; value?: string; error?: string }>();
+  /** Names being saved, by the address the item still has. */
+  const [saving, setSaving] = useState<ReadonlyMap<string, string>>(new Map());
+  /** Items this listing made or renamed: selected once they are all in it. */
+  const [awaited, setAwaited] = useState<readonly string[]>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: folder change is the event
+  useEffect(() => {
+    setRenaming(undefined);
+    setAwaited(undefined);
+  }, [folder]);
 
-  const { setDetailsItems, setCurrentFolder, uploadRequest } = ui;
+  const { setDetailsItems, setCurrentFolder, uploadRequest, registerRename } = ui;
+  useEffect(
+    () =>
+      registerRename((item) => {
+        // A phone's keyboard covers most of a listing: it keeps the dialog.
+        if (phone || touch || !ids.includes(item.url)) return false;
+        if (!saving.has(item.url)) setRenaming({ url: item.url });
+        return true;
+      }),
+    [registerRename, phone, touch, ids, saving],
+  );
   // Details lives above route bodies. Release this listing's targets when its
   // route unmounts, including navigation to views without another FileBrowser.
   useLayoutEffect(() => () => setDetailsItems([]), [setDetailsItems]);
@@ -425,6 +447,7 @@ export function FileBrowser(props: FileBrowserProps) {
   const dispatch = useCallback(
     (action: Parameters<typeof selectionReducer>[1]) => {
       selectionRequest.current += 1;
+      setAwaited(undefined);
       setSelection((current) =>
         selectionReducer(reconcileSelection(current, ids, previousIds.current), action, ids),
       );
@@ -454,6 +477,56 @@ export function FileBrowser(props: FileBrowserProps) {
     const row = container.current?.querySelector<HTMLElement>(`[data-url="${CSS.escape(url)}"]`);
     row?.focus();
   }, []);
+
+  useEffect(() => {
+    const [first] = awaited ?? [];
+    if (!awaited || !first || !awaited.every((url) => ids.includes(url))) return;
+    setAwaited(undefined);
+    select(awaited);
+    // Typing or a control elsewhere keeps the keyboard.
+    const active = document.activeElement;
+    if (!active || active === document.body || container.current === active) focusRow(first);
+    else if (container.current?.contains(active) && !isTyping(active)) focusRow(first);
+  }, [awaited, ids, select, focusRow]);
+
+  /** Take on a new name, or say what is wrong with it. */
+  const submitName = (item: BrowserItem, typed: string, leaving: boolean): string | undefined => {
+    const name = typed.trim();
+    const problem =
+      validateName(typed) ??
+      (folder && items?.some((other) => other.url !== item.url && other.name === name)
+        ? `There is already an item named ${name} here`
+        : undefined);
+    if (problem && !leaving) return problem;
+    setRenaming(undefined);
+    if (problem || name === item.name) {
+      if (problem && name && name !== item.name) toast.error(problem);
+      return undefined;
+    }
+    if (item.kind === "file" && extensionChange(item.name, name)?.from) {
+      ui.openDialog({ kind: "rename", item, name });
+      return undefined;
+    }
+    setSaving((current) => new Map(current).set(item.url, name));
+    void actions
+      .rename(item, name, (error) => setRenaming({ url: item.url, value: name, error }))
+      .then((url) => url && folder && setAwaited([url]))
+      .finally(() =>
+        setSaving((current) => new Map([...current].filter(([url]) => url !== item.url))),
+      );
+    return undefined;
+  };
+  const nameField = (item: BrowserItem) =>
+    renaming?.url === item.url ? (
+      <RenameField
+        key={renaming.error}
+        item={item}
+        {...(renaming.value === undefined ? {} : { value: renaming.value })}
+        {...(renaming.error === undefined ? {} : { error: renaming.error })}
+        onSubmit={(name, leaving) => submitName(item, name, leaving)}
+        onCancel={() => setRenaming(undefined)}
+      />
+    ) : undefined;
 
   // Switching view with `v` replaces every row element, so focus moves to the same item
   // in the new view (or the listing) instead of falling back to the document body.
@@ -597,7 +670,7 @@ export function FileBrowser(props: FileBrowserProps) {
         targets.length === 1 &&
         rules.canMove(targets):
         event.preventDefault();
-        return ui.openDialog({ kind: "rename", item: targets[0] as DriveItem });
+        return ui.startRename(targets[0] as DriveItem);
       case event.key === "m" && !mod && targets.length > 0 && rules.canMove(targets):
         event.preventDefault();
         return ui.openDialog({ kind: "move", items: [...targets] });
@@ -635,6 +708,11 @@ export function FileBrowser(props: FileBrowserProps) {
     }
   };
 
+  const pasteHere = async (copied: readonly DriveItem[], target: string) => {
+    const created = await actions.pasteCopies(copied, target);
+    if (created.length > 0) setAwaited(created);
+  };
+
   // Cmd/Ctrl+V (04-drive §4.1.1, §8): files on the clipboard upload here; otherwise items
   // copied with Cmd/Ctrl+C are pasted as copies. Text fields, dialogs and menus keep paste.
   const onPaste = useRef<(event: ClipboardEvent) => void>(() => {});
@@ -657,7 +735,7 @@ export function FileBrowser(props: FileBrowserProps) {
       const copied = pastableDriveItems(client, event.clipboardData);
       if (copied.length === 0) return;
       event.preventDefault();
-      void actions.pasteCopies(copied, writableFolder);
+      void pasteHere(copied, writableFolder);
     };
   });
   useEffect(() => {
@@ -762,7 +840,7 @@ export function FileBrowser(props: FileBrowserProps) {
         label: copied.length > 1 ? `Paste ${copied.length} items` : "Paste",
         icon: ClipboardPaste,
         disabled: copied.length === 0,
-        onSelect: () => void actions.pasteCopies(copied, writableFolder),
+        onSelect: () => void pasteHere(copied, writableFolder),
       },
       {
         id: "select-all",
@@ -1027,6 +1105,14 @@ export function FileBrowser(props: FileBrowserProps) {
       </div>
     );
   } else if (view === "grid") {
+    const thumbnail = (item: BrowserItem) => (
+      <Thumbnail
+        item={item}
+        place="card"
+        scoped={scoped(item)}
+        colour={actions.colours?.[item.url]}
+      />
+    );
     const card = (item: BrowserItem) => (
       <ItemShell
         key={item.url}
@@ -1049,47 +1135,51 @@ export function FileBrowser(props: FileBrowserProps) {
             data-drop={dropTarget === item.url || undefined}
             {...folderDropProps(item)}
           >
-            <button
-              type="button"
-              className="drv-card-main"
-              data-url={item.url}
-              aria-pressed={selection.selected.includes(item.url)}
-              tabIndex={
-                selection.focus === item.url || (!selection.focus && item === visible[0]) ? 0 : -1
-              }
-              draggable={Boolean(folder) && !isWorkbookLike(item)}
-              onDragStart={(event) => onDragStart(event, item)}
-              onDragEnd={() => clearDragItems(client)}
-              onClick={(event) => onItemClick(event, item)}
-              onDoubleClick={(event) =>
-                fromRow(event) && actions.open(item, visible, ui.setPreview)
-              }
-            >
-              <Thumbnail
-                item={item}
-                place="card"
-                scoped={scoped(item)}
-                colour={actions.colours?.[item.url]}
-              />
-              <span className="drv-card-name">
-                {actions.starred.has(item.url) ? (
-                  <Star aria-label="Starred" className="drv-star-mark" size={14} />
-                ) : null}
-                {item.name}
-                <UnreadMark item={item} />
-              </span>
-              <span className="drv-card-meta">
-                {isTile(item)
-                  ? null
-                  : item.app
-                    ? `${documentNoun(item.app)} · ${formatModified(item.modified)}`
-                    : item.workbook
-                      ? "Spreadsheet"
-                      : item.kind === "folder"
-                        ? "Folder"
-                        : `Modified ${formatModified(item.modified)}`}
-              </span>
-            </button>
+            {/* A field can't be inside a button. */}
+            {renaming?.url === item.url ? (
+              <div className="drv-card-main" data-url={item.url}>
+                {thumbnail(item)}
+                {nameField(item)}
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="drv-card-main"
+                aria-busy={saving.has(item.url) || undefined}
+                data-url={item.url}
+                aria-pressed={selection.selected.includes(item.url)}
+                tabIndex={
+                  selection.focus === item.url || (!selection.focus && item === visible[0]) ? 0 : -1
+                }
+                draggable={Boolean(folder) && !isWorkbookLike(item)}
+                onDragStart={(event) => onDragStart(event, item)}
+                onDragEnd={() => clearDragItems(client)}
+                onClick={(event) => onItemClick(event, item)}
+                onDoubleClick={(event) =>
+                  fromRow(event) && actions.open(item, visible, ui.setPreview)
+                }
+              >
+                {thumbnail(item)}
+                <span className="drv-card-name" data-saving={saving.has(item.url) || undefined}>
+                  {actions.starred.has(item.url) ? (
+                    <Star aria-label="Starred" className="drv-star-mark" size={14} />
+                  ) : null}
+                  {saving.get(item.url) ?? item.name}
+                  <UnreadMark item={item} />
+                </span>
+                <span className="drv-card-meta">
+                  {isTile(item)
+                    ? null
+                    : item.app
+                      ? `${documentNoun(item.app)} · ${formatModified(item.modified)}`
+                      : item.workbook
+                        ? "Spreadsheet"
+                        : item.kind === "folder"
+                          ? "Folder"
+                          : `Modified ${formatModified(item.modified)}`}
+                </span>
+              </button>
+            )}
             {menuButton}
           </li>
         )}
@@ -1129,9 +1219,10 @@ export function FileBrowser(props: FileBrowserProps) {
             <tr
               data-url={item.url}
               aria-selected={isSelected}
+              aria-busy={saving.has(item.url) || undefined}
               data-drop={dropTarget === item.url || undefined}
               tabIndex={isActive ? 0 : -1}
-              draggable={Boolean(folder) && !isWorkbookLike(item)}
+              draggable={Boolean(folder) && !isWorkbookLike(item) && renaming?.url !== item.url}
               onDragStart={(event) => onDragStart(event, item)}
               onDragEnd={() => clearDragItems(client)}
               onClick={(event) => onItemClick(event, item)}
@@ -1149,10 +1240,12 @@ export function FileBrowser(props: FileBrowserProps) {
                     colour={actions.colours?.[item.url]}
                   />
                   <span className="drv-name-text">
-                    <span className="drv-name">
-                      {item.name}
-                      <UnreadMark item={item} />
-                    </span>
+                    {nameField(item) ?? (
+                      <span className="drv-name" data-saving={saving.has(item.url) || undefined}>
+                        {saving.get(item.url) ?? item.name}
+                        <UnreadMark item={item} />
+                      </span>
+                    )}
                     <span className="drv-name-meta">
                       {shared
                         ? sharedMeta(item, sharers)

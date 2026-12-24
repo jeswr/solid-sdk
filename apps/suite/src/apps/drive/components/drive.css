@@ -354,6 +354,28 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A new name shows at once; it is quiet until the storage has it. */
+.drv-name[data-saving],
+.drv-card-name[data-saving] {
+  color: var(--foreground-muted);
+}
+.drv-rename {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.drv-cell-name .drv-rename {
+  width: min(36ch, 40vw);
+}
+.drv-cell-name .drv-rename input {
+  height: 32px;
+}
+.drv-card .drv-rename {
+  padding-inline: var(--space-3) 40px;
+}
+.drv-card[data-kind="folder"] .drv-rename {
+  padding: 0;
+}
 /* DRV-12: a share the user has not opened since it arrived. */
 .drv-unread {
   margin-inline-start: 0.5rem;

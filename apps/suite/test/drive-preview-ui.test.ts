@@ -464,3 +464,22 @@ it("round 56: unrelated uploads preserve a video player and its playback positio
   await view.unmount();
   client.stat.mockRejectedValue(new Error("Metadata unavailable"));
 });
+
+// A picture the browser can't decode used to show as a tiny broken mark with zoom buttons.
+it("offers the download when the browser can't draw a picture", async () => {
+  client.read.mockResolvedValue(new Blob(["heic"], { type: "image/heic" }));
+  const view = await mount(
+    h(PreviewBody, { item: { ...item, name: "IMG_1.heic", contentType: "image/heic" } }),
+  );
+  const picture = view.host.querySelector("img.drv-stage-image");
+  await act(async () => {
+    picture?.dispatchEvent(new Event("error"));
+  });
+  expect(view.host.textContent).toContain("Can't preview this file");
+  expect(view.host.textContent).toContain("This browser can't show the picture.");
+  expect(view.host.querySelector("img.drv-stage-image")).toBeNull();
+  expect(
+    [...view.host.querySelectorAll("button")].map((button) => button.textContent?.trim()),
+  ).toEqual(["Download"]);
+  await view.unmount();
+});

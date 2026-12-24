@@ -244,7 +244,7 @@ export function useItemMenu(
         label: "Rename",
         icon: Pencil,
         shortcut: "F2",
-        onSelect: () => ui.openDialog({ kind: "rename", item: first }),
+        onSelect: () => ui.startRename(first),
       });
   }
   // A workbook is a container of Sheets' internal files: as for one, never zipped.
