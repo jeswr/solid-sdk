@@ -227,7 +227,11 @@ export function Composer({
   useSentDraft(storageKey, reset);
   const requestClose = () => {
     dictation.cancel();
-    if (text.trim() || description.trim() || batch) setDiscard(true);
+    // Entered and on its way: nothing would be discarded. If it fails, its message offers Retry
+    // and the words are still here when the form opens again.
+    const sending =
+      busyRef.current && !batch && preparedSave.current?.revision === revision.current;
+    if (!sending && (text.trim() || description.trim() || batch)) setDiscard(true);
     else onClose();
   };
   requestCloseRef.current = requestClose;
