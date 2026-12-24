@@ -483,9 +483,13 @@ export function ThreadList({
                 </Link>
               </td>
               <td className="mail-row-meta">
-                <time dateTime={row.latest.toISOString()} title={formatDateTime(row.latest)}>
-                  {dateLabel(row.latest)}
-                </time>
+                {row.undated ? (
+                  <span>No date</span>
+                ) : (
+                  <time dateTime={row.latest.toISOString()} title={formatDateTime(row.latest)}>
+                    {dateLabel(row.latest)}
+                  </time>
+                )}
                 {row.hasAttachment && <Paperclip size={16} aria-label="Has attachment" />}
               </td>
             </tr>

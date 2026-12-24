@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import { AccessCheck } from "./who-else";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -58,7 +59,6 @@ import { messageResource, roomContainer, roomSettings } from "../lib/model";
 import { messagePreview, personLabel } from "../lib/text";
 import { threadRoots } from "../lib/timeline";
 import {
-  useAccessUnchecked,
   useChat,
   useChatActions,
   useMessages,
@@ -280,8 +280,6 @@ export function RoomView({
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   // Adding people here started and was never confirmed: the creator is asked to check access.
-  const accessUnchecked = useAccessUnchecked(url);
-  const [checking, setChecking] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const read = useRef(0);
   const readSaved = useRef(0);
@@ -734,28 +732,7 @@ export function RoomView({
           </DropdownMenuContent>
         </DropdownMenu>
       </header>
-      {accessUnchecked && !adding && runs && data.memberContainers !== undefined && (
-        <div className="chat-access-check">
-          <p role="status">Couldn't confirm who has access to this room.</p>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={checking}
-            onClick={() => {
-              setChecking(true);
-              void actions
-                .repairAccess(url)
-                .then(
-                  () => toast.success("Access now matches the member list"),
-                  () => toast.error("Couldn't confirm access. Try again."),
-                )
-                .finally(() => setChecking(false));
-            }}
-          >
-            {checking ? "Checking…" : "Check access"}
-          </Button>
-        </div>
-      )}
+      {!adding && runs && data.memberContainers !== undefined && <AccessCheck url={url} />}
       {(offline || (away && !data.remote)) && (
         <AwayNote writes={canWrite} offline={offline} retry={retryAll} />
       )}

@@ -144,13 +144,17 @@ function MessageCard({
               : message.text.replace(/\s+/g, " ").trim().slice(0, 140)}
           </span>
         </span>
-        <time
-          className="mail-muted"
-          dateTime={message.date.toISOString()}
-          title={formatDateTime(message.date)}
-        >
-          {formatDateTime(message.date)}
-        </time>
+        {message.undated ? (
+          <span className="mail-muted">No date</span>
+        ) : (
+          <time
+            className="mail-muted"
+            dateTime={message.date.toISOString()}
+            title={formatDateTime(message.date)}
+          >
+            {formatDateTime(message.date)}
+          </time>
+        )}
       </button>
       {visible && (
         <div className="mail-message-content">
@@ -234,7 +238,7 @@ function MessageCard({
                     </>
                   )}
                   <dt>Date</dt>
-                  <dd>{formatDateTime(message.date)}</dd>
+                  <dd>{message.undated ? "No date" : formatDateTime(message.date)}</dd>
                 </dl>
               }
             />

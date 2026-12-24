@@ -63,10 +63,22 @@ function PeopleNames({ webIds }: { webIds: readonly string[] }) {
     </span>
   ));
 }
-/** `/chat/new`; `?with=<account>` opens the direct message with that person, or offers to start it. */
+/** The most people a link can put in the form: enough for a group, and a page still quick to load. */
+const LINKED_PEOPLE = 50;
+/**
+ * `/chat/new`; `?with=<account>` opens the direct message with that person, or offers to start it.
+ * Given several times, it offers a room with those people.
+ */
 export function NewRoomPage() {
   const { client, session } = useChat();
-  const partner = linkedPerson(useSearchParams().get("with"), session.webId);
+  const linked = [
+    ...new Set(
+      useSearchParams()
+        .getAll("with")
+        .flatMap((value) => linkedPerson(value, session.webId) ?? []),
+    ),
+  ].slice(0, LINKED_PEOPLE);
+  const partner = linked.length === 1 ? linked[0] : undefined;
   const router = useRouter();
   const rooms = useRooms();
   // Once the form is up it stays: the direct message it creates joins the list too, and must not
@@ -87,12 +99,16 @@ export function NewRoomPage() {
   // Wait for the list rather than show a form for a conversation that may already exist.
   if (existing || (partner && !rooms.data && rooms.status === "loading"))
     return <LoadingSkeleton preset="list" label="Opening conversation" />;
-  return <NewConversation key={partner} partner={partner} onShown={setForm} />;
+  return (
+    <NewConversation key={linked.join(" ")} linked={linked} partner={partner} onShown={setForm} />
+  );
 }
 function NewConversation({
+  linked,
   partner,
   onShown,
 }: {
+  linked: readonly string[];
   partner: string | undefined;
   onShown: (partner: string | undefined) => void;
 }) {
@@ -118,7 +134,9 @@ function NewConversation({
   // also start with nobody or one person, for others to join later.
   const [asRoom, setAsRoom] = useState(false);
   const [name, setName] = useState("");
-  const [people, setPeople] = useState<SharingPerson[]>(partner ? [{ webId: partner }] : []);
+  const [people, setPeople] = useState<SharingPerson[]>(() =>
+    linked.map((webId) => ({ webId })),
+  );
   const [query, setQuery] = useState("");
   const group = people.length > 1;
   const isRoom = group || asRoom;
