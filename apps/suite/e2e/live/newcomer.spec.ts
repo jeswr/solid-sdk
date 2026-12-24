@@ -65,10 +65,18 @@ for (const [what, status] of [
       await expect(main.getByText(said).first()).toBeVisible();
       await expect(main.getByRole("button", { name: /^(Retry|Try again)$/ }).first()).toBeVisible();
       // The notice about the sign-in ran past the right edge of a phone.
-      for (const notice of await page.getByRole("status").filter({ hasText: "sign-in" }).all()) {
-        const box = await notice.boundingBox();
-        if (box) expect(box.x + box.width).toBeLessThanOrEqual(375 - box.x + 1);
-      }
+      if (status !== 503) continue;
+      const hide = page.getByRole("button", { name: "Hide", exact: true });
+      await expect(hide).toBeVisible();
+      const [left, right] = await hide.evaluate((button) => {
+        let box: Element = button;
+        while (getComputedStyle(box).position !== "fixed" && box.parentElement)
+          box = box.parentElement;
+        const { left, right } = box.getBoundingClientRect();
+        return [left, right];
+      });
+      expect(left).toBeGreaterThan(0);
+      expect(right).toBeLessThan(375);
     }
     await context.close();
   });

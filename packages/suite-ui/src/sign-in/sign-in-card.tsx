@@ -155,7 +155,7 @@ export function SignInCard({
         {t("signin.newHere")}
       </h3>
       {newcomer}
-      {signUpLinks && providers.length > 0 && (
+      {signUpLinks && providers.some(({ signInOnly }) => !signInOnly) && (
         <>
           <p>{text("getAccount")}</p>
           <SignUpLinks providers={providers} />

@@ -452,7 +452,7 @@ function failureMessage(error: unknown, fallback: string): string {
         return "Sign in again to continue";
       case "failed":
         if (error.status === 507)
-          return "Your pod is full. Delete something, or ask your provider for more space.";
+          return "Your pod is full. Empty the Trash, or ask your provider for more space.";
         return fallback;
       default:
         return fallback;

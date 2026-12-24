@@ -9,18 +9,20 @@ export function SignUpLinks({ providers }: { providers: readonly SignInProvider[
   const text = useSignInText();
   return (
     <ul className="su-sign-in-providers">
-      {providers.map((provider) => (
-        <li key={provider.id}>
-          <a
-            href={safeHref(provider.signUpUrl) ?? safeHref(provider.issuer)}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {provider.name}
-            <span className="suite-sr-only"> ({text("newTab")})</span>
-          </a>
-        </li>
-      ))}
+      {providers
+        .filter(({ signInOnly }) => !signInOnly)
+        .map((provider) => (
+          <li key={provider.id}>
+            <a
+              href={safeHref(provider.signUpUrl) ?? safeHref(provider.issuer)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {provider.name}
+              <span className="suite-sr-only"> ({text("newTab")})</span>
+            </a>
+          </li>
+        ))}
     </ul>
   );
 }

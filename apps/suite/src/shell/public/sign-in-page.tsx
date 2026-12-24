@@ -184,7 +184,7 @@ function SignIn() {
           }
           // /signup says where to get an account: a second list of providers here, above the
           // buttons of the same names, left people unsure which to press.
-          // It waits for the answer, so that no button moves under a finger.
+          // It waits for the answer, which seldom comes after someone has reached for a button.
           signUpLinks={registration.ready && !registration.available}
           footer={
             <div className="shell-public-actions">

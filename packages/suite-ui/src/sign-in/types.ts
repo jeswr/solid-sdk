@@ -8,6 +8,8 @@ export interface SignInProvider {
   /** @deprecated Kept for compatibility; provider pills show only the name or label. */
   description?: string;
   signUpUrl?: string;
+  /** Offered to people who have an account there, but not suggested for a new one. */
+  signInOnly?: boolean;
   label?: string;
   iconUrl?: string;
   /** Brand colour override. Only six-digit #rrggbb colours are accepted. */

@@ -152,11 +152,13 @@ export function signUpChoices(
 }
 
 /** Offered to people who have an account there, but not suggested to someone choosing a first one. */
-const SIGN_IN_ONLY: ReadonlySet<string> = new Set(["https://login.inrupt.com/"]);
+const SIGN_IN_ONLY: ReadonlySet<string> = new Set(["https://login.inrupt.com"]);
+
+export const isSignInOnly = (issuer: string): boolean => SIGN_IN_ONLY.has(new URL(issuer).origin);
 
 /** The providers to suggest where a deployment names none as its own. */
 export const firstAccountChoices: typeof signUpChoices = (known, directory) =>
-  signUpChoices(known, directory).filter(({ issuer }) => !SIGN_IN_ONLY.has(issuer));
+  signUpChoices(known, directory).filter(({ issuer }) => !isSignInOnly(issuer));
 
 /** Account creation (account, password, pod) is the pod step; the WebID check is the account ID. */
 export function shellStepFor(step: ProviderStep): RegistrationStepId {

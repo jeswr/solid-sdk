@@ -5,6 +5,8 @@ import { act, h, mount } from "./drive-ui-dom";
 const fixture = vi.hoisted(() => ({
   replace: vi.fn(),
   registration: { ready: true, available: false },
+  own: "https://login.inrupt.com/" as string | undefined,
+  known: ["https://pods.example/"],
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: fixture.replace, push: vi.fn(), prefetch: vi.fn() }),
@@ -12,9 +14,9 @@ vi.mock("next/navigation", () => ({
 vi.mock("../src/shell/environment", () => ({
   useSuiteEnvironment: () => ({
     NEXT_PUBLIC_SUITE_DEMO: true,
-    NEXT_PUBLIC_SUITE_IDP: "https://login.inrupt.com/",
+    NEXT_PUBLIC_SUITE_IDP: fixture.own,
     NEXT_PUBLIC_SUITE_IDP_NAME: "Inrupt",
-    NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS: ["https://pods.example/"],
+    NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS: fixture.known,
   }),
 }));
 vi.mock("../src/shell/session/accounts-context", () => ({
@@ -48,6 +50,14 @@ it("says where to get an account instead of leading back to sign-in", async () =
     ["I have an account", "/signin"],
   ]);
   expect(view.host.querySelector("button")?.textContent).toBe("Try it with a demo pod");
+});
+
+it("doesn't suggest Inrupt for a first account unless it is the suite's own provider", async () => {
+  fixture.own = undefined;
+  fixture.known = ["https://login.inrupt.com/", "https://pods.example/"];
+  const view = await mount(h(SignupFlow));
+  expect(view.host.textContent).toContain("pods.example");
+  expect(view.host.innerHTML).not.toContain("inrupt");
 });
 
 it("explains a pod in the small sheet at the bottom", async () => {
