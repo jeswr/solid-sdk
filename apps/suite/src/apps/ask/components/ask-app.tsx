@@ -13,6 +13,7 @@ import {
   DialogTitle,
   EmptyState,
   ErrorState,
+  IconButton,
   Label,
   LoadingSkeleton,
   Switch,
@@ -22,7 +23,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@jeswr/suite-ui";
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { subscribeDateLocale } from "@/lib/dates";
 import { type PodSession, PodSessionProvider } from "@/lib/session/pod-session";
@@ -86,6 +87,8 @@ function HowThisWorks({ onRefresh }: { onRefresh: () => void }) {
   );
 }
 
+const isTouch = () => matchMedia("(pointer: coarse) and (hover: none)").matches;
+
 /** With `retry`, the pod could not be read: a question asked meanwhile stays, and waits for it. */
 export function AskWorkspace({
   retry,
@@ -102,12 +105,30 @@ export function AskWorkspace({
   const online = connection === "online";
   const { status, reading, progress, answer } = state;
   const hasModel = controller.model !== undefined;
-  const ask = (value: string, scope?: string) => {
+  const ask = (value: string, how?: { scope?: string | undefined; leans?: boolean }) => {
     if (!value.trim()) return;
     setQuestion(value);
-    history.replaceState(history.state, "", `${HASH}${encodeURIComponent(value.trim())}`);
-    void controller.ask(value, noAi, online, scope);
+    void controller.ask(value, noAi, online, how);
   };
+  // Each question has its own address, so that Back goes to the one before. It holds the whole
+  // question, which can be opened by itself.
+  const whole = status === "idle" ? "" : (answer?.asked ?? state.question);
+  useEffect(() => {
+    if (whole && savedQuestion() !== whole)
+      history.pushState(null, "", `${HASH}${encodeURIComponent(whole)}`);
+  }, [whole]);
+  useEffect(() => {
+    const page = location.pathname;
+    const back = () => {
+      if (location.pathname !== page) return;
+      const saved = savedQuestion();
+      setQuestion(saved);
+      if (saved.trim()) void controller.ask(saved, true, true);
+      else controller.clear();
+    };
+    addEventListener("popstate", back);
+    return () => removeEventListener("popstate", back);
+  }, [controller]);
   /** A question that was chosen, not typed: show its answer from the top. */
   const choose = (value: string) => {
     ask(value);
@@ -144,7 +165,7 @@ export function AskWorkspace({
           className="ask-question"
           onSubmit={(event) => {
             event.preventDefault();
-            ask(question);
+            ask(question, { leans: true });
           }}
         >
           <Label htmlFor="ask-question" className="ask-sr">
@@ -157,15 +178,38 @@ export function AskWorkspace({
             value={question}
             maxLength={2000}
             enterKeyHint="search"
-            placeholder="Ask about plans or people"
+            placeholder={
+              started ? "Ask a follow-up, or something new" : "Ask about plans or people"
+            }
             onChange={(event) => setQuestion(event.target.value)}
+            onFocus={(event) => {
+              if (isTouch() && started) event.currentTarget.select();
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
-                ask(question);
+                if (event.repeat) return;
+                ask(question, { leans: true });
+                // Typing the next question replaces this one. On a phone the keyboard would cover
+                // the answer, so it goes, and the question is selected when the box is next used.
+                if (isTouch()) event.currentTarget.blur();
+                else event.currentTarget.select();
               }
             }}
           />
+          {started && question && (
+            <IconButton
+              type="button"
+              variant="ghost"
+              label="Clear the question"
+              onClick={() => {
+                setQuestion("");
+                input.current?.focus();
+              }}
+            >
+              <X size={18} aria-hidden="true" />
+            </IconButton>
+          )}
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -262,7 +306,7 @@ export function AskWorkspace({
               clock={controller.clock()}
               repeated={question.trim() === state.question}
               onAsk={choose}
-              onScope={(app) => ask(state.question, app)}
+              onScope={(scope) => ask(whole, { scope })}
             />
           )}
         </div>
