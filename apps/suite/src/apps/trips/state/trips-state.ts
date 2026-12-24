@@ -14,10 +14,13 @@ import {
   UnconfirmedWriteError,
 } from "@jeswr/solid-trips";
 import { StorageError } from "@jeswr/storage-client";
+import type { Unsaved } from "@/shell/lib/unsaved";
 
 class PartialMoveError extends Error {}
 /** The record is no longer what the person was looking at when they began to change it. */
 class ChangedSinceOpenedError extends Error {}
+/** The record was deleted somewhere else. */
+class GoneError extends Error {}
 /** A deleted booking has no trip to go back to. */
 class NoTripError extends Error {
   /** `kept`: the booking's own document was never removed. */
@@ -34,10 +37,22 @@ export interface TripsView extends TripSnapshot {
 type Pending = {
   apply(snapshot: TripSnapshot): TripSnapshot;
   persist(snapshot: TripSnapshot): Promise<TripSnapshot>;
+  /** What this changes, for someone who has left Trips when it fails. */
+  of: Pick<Unsaved, "what" | "act">;
+  /**
+   * `persist` for another try once Trips has closed, when nobody sees what the first one left.
+   * It gets the records read afresh, does only what is still missing and never replaces a newer
+   * change. Default: `persist`.
+   */
+  again?(snapshot: TripSnapshot): Promise<TripSnapshot>;
   /** This puts back something that was deleted. */
   restores?: boolean;
+  /** Notes a failure for a later try, also once Trips has closed. */
+  failed?(cause: unknown): void;
   onSaved?: (() => void) | undefined;
-  onFailed?: ((cause: unknown) => void) | undefined;
+  onFailed?: (() => void) | undefined;
+  /** Takes the result of a try made once Trips has closed. */
+  settle?(unsaved?: Unsaved): void;
 };
 /** Puts back what was deleted. It can be called again after it fails, and adds nothing twice. */
 export type Undo = (onSaved?: () => void, onFailed?: () => void) => void;
@@ -52,6 +67,8 @@ interface Deletion {
    * until a removed booking is written again, it exists only on this page.
    */
   undone?: boolean;
+  /** Nothing was deleted: these are new, and may never have reached the pod. */
+  unsaved?: boolean;
 }
 /** Someone (or another tab) changed the document first, so this change was refused. */
 const overtaken = (cause: unknown) =>
@@ -81,6 +98,8 @@ function explain(cause: unknown, restores: boolean, latest: boolean): string {
     }`;
   return "Couldn't save this change. Your itinerary has been restored.";
 }
+const bookingName = ({ title, provider }: ReservationInput) =>
+  ["booking", title ?? provider].filter(Boolean).join(" ");
 const sameTrip = (a: Trip, b: Trip) =>
   (["name", "destination", "startDate", "endDate", "notes", "cover"] as const).every(
     (field) => a[field] === b[field],
@@ -98,6 +117,8 @@ export function createTripsState(
   onFailure: (message: string) => void,
   /** Told when changes begin to wait for the pod, and when none does, even after `dispose`. */
   onBusy: (busy: boolean) => void = () => {},
+  /** Told of a change that failed after `dispose`, when `onFailure` has nobody to tell. */
+  onLost: (unsaved: Unsaved) => void = () => {},
 ) {
   let confirmed = initial;
   let pending: Pending[] = [];
@@ -145,6 +166,45 @@ export function createTripsState(
     compare(({ trips }) => trips, sameTrip);
     compare(({ reservations }) => reservations, sameBooking);
   }
+  /** The order in which this page's changes were made, by the last one saved of each field. */
+  const saved = new Map<string, number>();
+  let order = 0;
+  const wrote = (id: string, fields: readonly string[], at: number) => {
+    for (const field of fields) saved.set(`${actual(id)} ${field}`, at);
+  };
+  /** Whether a field has not been saved again since the change made at `at`. */
+  const newest = (id: string, field: string, at: number) =>
+    (saved.get(`${actual(id)} ${field}`) ?? 0) <= at;
+  const tripName = (id: string) =>
+    `trip ${view.trips.find((trip) => is(trip, id))?.name ?? ""}`.trim();
+  /** A trip that isn't there: deleted somewhere else, unless it was never saved to begin with. */
+  const missing = (id: string, message: string) =>
+    actual(id).startsWith("pending:") ? new Error(message) : new GoneError(message);
+  /** What to tell someone who has left Trips, with the way to try again. */
+  function lost(operation: Pending, cause: unknown): Unsaved {
+    const unsaved: Unsaved = { app: "Trips", ...operation.of };
+    if (overtaken(cause) || cause instanceof GoneError) return { ...unsaved, changed: true };
+    return {
+      ...unsaved,
+      detail:
+        cause instanceof TripsPrivacyError
+          ? "Your Trips folder is shared, or its sharing couldn't be checked. Look at its sharing in Drive, then try again."
+          : cause instanceof NoTripError
+            ? "Its trip has been deleted. Put the trip back first."
+            : undefined,
+      retry: () =>
+        new Promise((settle) => {
+          enqueue({
+            ...operation,
+            settle,
+            persist: async (before) => {
+              if (!operation.restores) await reload(operation.apply(before));
+              return (operation.again ?? operation.persist)(confirmed);
+            },
+          });
+        }),
+    };
+  }
   const publish = (error?: string) => {
     if (!alive) return;
     view = {
@@ -157,6 +217,7 @@ export function createTripsState(
   async function drain(next: Pending) {
     let error: string | undefined;
     let settled = () => next.onSaved?.();
+    let unsaved: Unsaved | undefined;
     try {
       confirmed = await next.persist(confirmed);
     } catch (cause) {
@@ -175,13 +236,17 @@ export function createTripsState(
         }
       }
       error = explain(cause, !!next.restores, latest);
+      next.failed?.(cause);
       if (alive) onFailure(error);
-      settled = () => next.onFailed?.(cause);
+      else unsaved = lost(next, cause);
+      settled = () => next.onFailed?.();
     }
     pending = pending.slice(1);
     if (!pending.length) onBusy(false);
     publish(error);
     if (alive) settled();
+    if (next.settle) next.settle(unsaved);
+    else if (unsaved) onLost(unsaved);
     const following = pending[0];
     if (following) void drain(following);
   }
@@ -194,23 +259,33 @@ export function createTripsState(
   }
   /** `opened` is the `version` of the trip that the person was shown when they began. */
   function edit(id: string, patch: Partial<Omit<Trip, "id" | "etag">>, opened?: number) {
-    const apply = (snapshot: TripSnapshot): TripSnapshot => ({
-      ...snapshot,
-      trips: snapshot.trips.map((trip) =>
-        trip.id === actual(id) || trip.id === id ? { ...trip, ...patch } : trip,
-      ),
-    });
+    const at = ++order;
+    const seen = opened ?? versionOf(id);
+    const save = async (snapshot: TripSnapshot, change: typeof patch, expected?: number) => {
+      const trip = snapshot.trips.find((trip) => trip.id === actual(id));
+      if (!trip) throw missing(id, "Trip no longer exists");
+      if (expected !== undefined && expected !== versionOf(id)) throw new ChangedSinceOpenedError();
+      const written = await store.saveTrip({ ...trip, ...change });
+      wrote(id, Object.keys(change), at);
+      return {
+        ...snapshot,
+        trips: snapshot.trips.map((trip) => (trip.id === actual(id) ? written : trip)),
+      };
+    };
     enqueue({
-      apply,
-      persist: async (snapshot) => {
-        const draft = apply(snapshot).trips.find((trip) => trip.id === actual(id));
-        if (!draft) throw new Error("Trip no longer exists");
-        if (opened !== undefined && opened !== versionOf(id)) throw new ChangedSinceOpenedError();
-        const saved = await store.saveTrip(draft);
-        return {
-          ...snapshot,
-          trips: snapshot.trips.map((trip) => (trip.id === actual(id) ? saved : trip)),
-        };
+      of: { what: tripName(id) },
+      apply: (snapshot) => ({
+        ...snapshot,
+        trips: snapshot.trips.map((trip) =>
+          trip.id === actual(id) || trip.id === id ? { ...trip, ...patch } : trip,
+        ),
+      }),
+      persist: (snapshot) => save(snapshot, patch, opened),
+      again: async (snapshot) => {
+        const change = Object.fromEntries(
+          Object.entries(patch).filter(([field]) => newest(id, field, at)),
+        );
+        return Object.keys(change).length ? save(snapshot, change, seen) : snapshot;
       },
     });
   }
@@ -267,11 +342,28 @@ export function createTripsState(
   }
   /** Put bookings on a trip, shown at once. */
   function put(tripId: string, create: readonly Reservation[], link: readonly Reservation[]) {
+    const all = [...create, ...link];
+    const [first] = all;
+    const withThese = (snapshot: TripSnapshot): TripSnapshot => ({
+      ...snapshot,
+      reservations: [...snapshot.reservations, ...create],
+    });
+    const lost: Deletion = { before: withThese(view), unsure: true, unsaved: true };
     enqueue({
+      of: {
+        // A trip that isn't saved yet is what they wait for, so they are retried after it.
+        what: actual(tripId).startsWith("pending:")
+          ? tripName(tripId)
+          : all.length === 1
+            ? bookingName(first as Reservation)
+            : `${all.length} bookings for ${tripName(tripId)}`,
+      },
+      again: () => wayBack(tripId, all, false, lost)(),
       apply: (snapshot) => showOn(snapshot, tripId, [...create, ...link]),
       persist: async (snapshot) => {
         const trip = snapshot.trips.find((entry) => entry.id === actual(tripId));
-        if (!trip) throw new Error("Trip no longer exists");
+        if (!trip) throw missing(tripId, "Trip no longer exists");
+        lost.before = withThese(snapshot);
         return saveOn(snapshot, trip, create, link);
       },
     });
@@ -287,6 +379,40 @@ export function createTripsState(
     whole: boolean,
     deletion: Deletion,
   ): Undo {
+    const [first] = bookings;
+    const trip = deletion.before.trips.find((item) => is(item, tripId));
+    const what = whole && trip ? `trip ${trip.name}` : first ? bookingName(first) : "booking";
+    return (onSaved, onFailed) => {
+      deletion.undone = true;
+      enqueue({
+        of: { what, act: "put back" },
+        restores: true,
+        onSaved,
+        onFailed,
+        failed: () => {
+          deletion.unsure = true;
+        },
+        apply: (snapshot) => {
+          const trip = deletion.before.trips.find(({ id }) => id === actual(tripId));
+          return showOn(
+            whole && trip && !snapshot.trips.some(({ id }) => id === actual(tripId))
+              ? { ...snapshot, trips: [...snapshot.trips, trip] }
+              : snapshot,
+            tripId,
+            bookings.map((item) => ({ ...item, id: actual(item.id) })),
+          );
+        },
+        persist: wayBack(tripId, bookings, whole, deletion),
+      });
+    };
+  }
+  /** Writes what is missing of these, as `undoFor` says. */
+  function wayBack(
+    tripId: string,
+    bookings: readonly Reservation[],
+    whole: boolean,
+    deletion: Deletion,
+  ): () => Promise<TripSnapshot> {
     const has = (records: readonly { id: string }[], id: string) =>
       records.some((record) => record.id === actual(id));
     /** One that an earlier try made: it looks right and wasn't there before the deletion. */
@@ -330,13 +456,14 @@ export function createTripsState(
       const link: Reservation[] = [];
       for (const item of shown()) {
         // One that never reached the pod has nothing to go back to.
-        if (item.id.startsWith("pending:")) continue;
+        const pending = item.id.startsWith("pending:");
+        if (pending && !deletion.unsaved) continue;
         // As it was in the pod, which can differ from what was on screen. One that had gone
         // from there before the deletion was deleted somewhere else, and stays deleted.
         const original = deletion.before.reservations.find(({ id }) => id === item.id);
         const found =
           confirmed.reservations.find(({ id }) => id === item.id) ??
-          (store.owns(item)
+          (pending || store.owns(item)
             ? original &&
               made(
                 confirmed.reservations.filter((other) => !link.includes(other)),
@@ -358,37 +485,16 @@ export function createTripsState(
           { ...confirmed, reservations: merged(confirmed.reservations, there ? [] : link) }
         : saveOn(confirmed, trip, create, link);
     }
-    return (onSaved, onFailed) => {
-      deletion.undone = true;
-      enqueue({
-        restores: true,
-        onSaved,
-        onFailed: () => {
-          deletion.unsure = true;
-          onFailed?.();
-        },
-        apply: (snapshot) => {
-          const trip = deletedTrip();
-          return showOn(
-            whole && trip && !has(snapshot.trips, tripId)
-              ? { ...snapshot, trips: [...snapshot.trips, trip] }
-              : snapshot,
-            tripId,
-            shown(),
-          );
-        },
-        persist: async () => {
-          try {
-            return await putBack();
-          } catch (cause) {
-            if (!overtaken(cause)) throw cause;
-            // The trip was changed somewhere else, or here after leaving Trips and coming back,
-            // when nobody would see this fail. Once more, on the trip as it is now.
-            deletion.unsure = true;
-            return putBack();
-          }
-        },
-      });
+    return async () => {
+      try {
+        return await putBack();
+      } catch (cause) {
+        if (!overtaken(cause)) throw cause;
+        // The trip was changed somewhere else, or here after leaving Trips and coming back,
+        // when nobody would see this fail. Once more, on the trip as it is now.
+        deletion.unsure = true;
+        return putBack();
+      }
     };
   }
   function addBookings(tripId: string, inputs: readonly ReservationInput[]) {
@@ -448,7 +554,8 @@ export function createTripsState(
     };
     const deletion: Deletion = { before: view, unsure: false };
     enqueue({
-      onFailed: (cause) => {
+      of: { what: selected ? bookingName(selected) : "booking", act: "delete" },
+      failed: (cause) => {
         deletion.unsure = cause instanceof UnconfirmedWriteError;
       },
       apply: (snapshot) => ({
@@ -457,7 +564,7 @@ export function createTripsState(
       }),
       persist: async (snapshot) => {
         const before = snapshot.trips.find((entry) => entry.id === actual(tripId));
-        if (!before) throw new Error("Trip no longer exists");
+        if (!before) throw missing(tripId, "Trip no longer exists");
         deletion.before = snapshot;
         if (deletion.undone) return snapshot;
         const saved = await store.saveTrip(without(before));
@@ -525,9 +632,13 @@ export function createTripsState(
     },
     edit,
     add(trip: Trip) {
+      const lost: Deletion = { before: view, unsure: true };
       enqueue({
+        of: { what: `trip ${trip.name}` },
+        again: wayBack(trip.id, [], true, lost),
         apply: (snapshot) => ({ ...snapshot, trips: [...snapshot.trips, trip] }),
         persist: async (snapshot) => {
+          lost.before = { ...snapshot, trips: [...snapshot.trips, trip] };
           const saved = await store.saveTrip(trip);
           moved(trip.id, saved.id);
           return { ...snapshot, trips: [...snapshot.trips, saved] };
@@ -540,7 +651,22 @@ export function createTripsState(
     link: (tripId: string, items: readonly Reservation[]) => put(tripId, [], items),
     removeBooking,
     editBooking(reservationId: string, input: ReservationInput, opened?: number) {
+      const at = ++order;
+      const seen = opened ?? versionOf(reservationId);
+      const save = async (snapshot: TripSnapshot, expected?: number) => {
+        const current = snapshot.reservations.find((item) => item.id === actual(reservationId));
+        if (!current) throw missing(reservationId, "Booking no longer exists");
+        if (expected !== undefined && expected !== versionOf(reservationId))
+          throw new ChangedSinceOpenedError();
+        const written = await store.updateReservation(current, input);
+        wrote(reservationId, ["booking"], at);
+        return {
+          ...snapshot,
+          reservations: snapshot.reservations.map((item) => (item === current ? written : item)),
+        };
+      };
       enqueue({
+        of: { what: bookingName(input) },
         apply: (snapshot) => ({
           ...snapshot,
           reservations: snapshot.reservations.map((item) =>
@@ -549,17 +675,9 @@ export function createTripsState(
               : item,
           ),
         }),
-        persist: async (snapshot) => {
-          const current = snapshot.reservations.find((item) => item.id === actual(reservationId));
-          if (!current) throw new Error("Booking no longer exists");
-          if (opened !== undefined && opened !== versionOf(reservationId))
-            throw new ChangedSinceOpenedError();
-          const saved = await store.updateReservation(current, input);
-          return {
-            ...snapshot,
-            reservations: snapshot.reservations.map((item) => (item === current ? saved : item)),
-          };
-        },
+        persist: (snapshot) => save(snapshot, opened),
+        again: async (snapshot) =>
+          newest(reservationId, "booking", at) ? save(snapshot, seen) : snapshot,
       });
     },
     /**
@@ -570,17 +688,24 @@ export function createTripsState(
       const shown = view.trips.find((trip) => is(trip, id));
       const bookings = view.reservations.filter((item) => shown?.reservations.includes(item.id));
       const deletion: Deletion = { before: view, unsure: false };
-      enqueue({
-        onFailed: (cause) => {
+      const seen = versionOf(id);
+      const operation: Pending = {
+        of: { what: tripName(id), act: "delete" },
+        failed: (cause) => {
           deletion.unsure = cause instanceof UnconfirmedWriteError;
         },
         apply: (snapshot) => ({
           ...snapshot,
           trips: snapshot.trips.filter((trip) => !is(trip, id)),
         }),
+        again: async (snapshot) => {
+          if (!snapshot.trips.some((trip) => trip.id === actual(id))) return snapshot;
+          if (seen !== versionOf(id)) throw new ChangedSinceOpenedError();
+          return operation.persist(snapshot);
+        },
         persist: async (snapshot) => {
           const trip = snapshot.trips.find((entry) => entry.id === actual(id));
-          if (!trip) throw new Error("Trip no longer exists");
+          if (!trip) throw missing(id, "Trip no longer exists");
           deletion.before = snapshot;
           if (deletion.undone) return snapshot;
           await store.deleteTrip(trip);
@@ -611,7 +736,8 @@ export function createTripsState(
             reservations: snapshot.reservations.filter((item) => !removed.includes(item)),
           };
         },
-      });
+      };
+      enqueue(operation);
       return shown ? undoFor(id, bookings, true, deletion) : () => {};
     },
     move(reservationId: string, fromId: string, toId: string) {
@@ -637,12 +763,23 @@ export function createTripsState(
               : trip,
         ),
       });
-      enqueue({
+      const operation: Pending = {
+        of: { what: selected ? bookingName(selected) : "booking", act: "move" },
         apply,
+        again: async (snapshot) => {
+          const holds = (id: string) =>
+            !!snapshot.trips
+              .find((trip) => trip.id === actual(id))
+              ?.reservations.some((entry) => equivalent(entry));
+          // Off the first trip already: this move did it, or someone took it somewhere else.
+          if (holds(fromId)) return operation.persist(snapshot);
+          if (holds(toId)) return snapshot;
+          throw new ChangedSinceOpenedError();
+        },
         persist: async (snapshot) => {
           const from = snapshot.trips.find((trip) => trip.id === actual(fromId));
           const to = snapshot.trips.find((trip) => trip.id === actual(toId));
-          if (!from || !to) throw new Error("Trip no longer exists");
+          if (!from || !to) throw missing(from ? toId : fromId, "Trip no longer exists");
           const target = await store.saveTrip({
             ...to,
             reservations: [...new Set([...to.reservations, actual(reservationId)])],
@@ -670,11 +807,15 @@ export function createTripsState(
             throw error;
           }
         },
-      });
+      };
+      enqueue(operation);
     },
     accept(trip: Trip, reservations: TripSnapshot["reservations"]) {
       const draft = { ...trip, id: `pending:${crypto.randomUUID()}` };
+      const lost: Deletion = { before: view, unsure: true };
       enqueue({
+        of: { what: `trip ${trip.name}` },
+        again: wayBack(draft.id, [], true, lost),
         apply: (snapshot) => ({
           trips: [...snapshot.trips, draft],
           reservations: [
@@ -684,6 +825,7 @@ export function createTripsState(
           ],
         }),
         persist: async (snapshot) => {
+          lost.before = { ...snapshot, trips: [...snapshot.trips, draft] };
           const saved = await store.saveTrip(draft);
           moved(draft.id, saved.id);
           return {
