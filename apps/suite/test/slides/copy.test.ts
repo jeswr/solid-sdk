@@ -27,12 +27,13 @@ const uploadImage = vi.fn(async (_file: Blob, _name: string, _deck?: string) => 
 });
 const repository = { uploadImage } as unknown as DeckRepository;
 const store = { whenSaved: vi.fn(), replacePictures: vi.fn() };
-const run = (pictures: string[]) =>
+const run = (pictures: string[], copied?: (pictures: readonly string[]) => void) =>
   copyPictures(
     { store: store as unknown as SlidesStore, repository, session },
     theirs,
     "draft",
     pictures,
+    copied,
   );
 const beside = (at: number) => `https://alice.example/slides/${at}.png`;
 beforeEach(() => {
@@ -57,7 +58,9 @@ it("copies pictures kept with the original, and leaves every other one where it 
 });
 it("uploads them to the copy, and counts the ones that couldn't be read", async () => {
   read.mockRejectedValueOnce(new Error("gone"));
-  await expect(run([beside(1), beside(2)])).resolves.toBe(1);
+  const copied = vi.fn();
+  await expect(run([beside(1), beside(2)], copied)).resolves.toBe(1);
+  expect(copied).toHaveBeenCalledWith(["https://bob.example/slides/1.png"]);
   expect(uploadImage.mock.calls).toEqual([[picture().picture, "picture.png", copy]]);
   expect(store.replacePictures).toHaveBeenCalledWith(
     copy,

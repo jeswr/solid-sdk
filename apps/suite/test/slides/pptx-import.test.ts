@@ -655,7 +655,7 @@ it("keeps the numbers of the lines in a table's cell", () => {
       ]),
     ),
   );
-  expect(slide.body.split("\n").at(-1)).toBe(
+  expect(slide.body?.split("\n").at(-1)).toBe(
     "| 1. Open<br>1. Look<br>2. Close<br>Then<br>4. Rest | 3. Third |",
   );
 });

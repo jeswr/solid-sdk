@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
-import { type Deck, isUploadedTo, slidePictures } from "@jeswr/solid-slides";
+import { type Deck, isUploadedTo, newDeck, newSlide, slidePictures } from "@jeswr/solid-slides";
 import { DependentSharingAdapter } from "../../../shell/share/dependent-adapter";
 import type { SharingAdapter, SharingState } from "../../../shell/share/types";
 import { VerifiedWacSharingAdapter } from "../../../shell/share/verified-wac-adapter";
@@ -97,6 +97,26 @@ export class DeckSharingAdapter extends DependentSharingAdapter {
     }
     this.unsettled.set(key, left);
   }
+}
+/**
+ * Gives pictures that were just uploaded to a presentation the readers it has, so that a shared
+ * slide shows them to everyone at once. Only its owner can upload to it.
+ */
+export async function shareNewPictures(
+  session: ConstructorParameters<typeof DeckSharingAdapter>[0],
+  url: string,
+  pictures: readonly string[],
+  files?: SharingAdapter,
+): Promise<void> {
+  const slides = pictures.map((image) => ({ ...newSlide(), image }));
+  const added = new DeckSharingAdapter(
+    session,
+    url,
+    { ...newDeck(), slides },
+    async () => [],
+    files,
+  );
+  await added.shareDependents(new AbortController().signal);
 }
 /** Those of these files that are in the signed-in pod, each listed once. */
 const linkedFiles = (storageUrl: string, urls: readonly string[]): string[] => [

@@ -60,6 +60,7 @@ import { isPlaced, LAYOUT_LABELS } from "../lib/design";
 import { downloadMarkdown, downloadPptx } from "../lib/export";
 import type { Point } from "../lib/objects";
 import { PICTURE_TYPES, pictureFiles, pictureProblem } from "../lib/picture-files";
+import { shareNewPictures } from "../lib/sharing";
 import { blankDeck, UNTITLED } from "../lib/templates";
 import { changedSlide, DECK_FIELD, historyShortcut } from "../state/history";
 import { useSlides } from "../state/slides-context";
@@ -75,6 +76,9 @@ import { SlideSessionContext } from "./slide-picture";
 import { type SlideField, SlideStage, type UpdateSlide, ViewedSlide } from "./slide-stage";
 import { useCopyDeck } from "./use-copy-deck";
 import { layoutPicture, readClipboard, useObjects, writeClipboard } from "./use-objects";
+
+/** How often an open presentation is checked for what others saved, in milliseconds. */
+const LOOK_AGAIN = 10_000;
 
 /** Marks a field whose text is the deck itself; see `historyShortcut` for what that changes. */
 const deckField = { [DECK_FIELD]: "" };
@@ -217,6 +221,22 @@ export function DeckEditor({
   const own = repository.isOwn(url);
   const { copying, copy } = useCopyDeck();
   const readOnly = item.canWrite === false;
+  // What someone else saves shows here too, without a reload.
+  useEffect(() => {
+    const look = () => {
+      // Offline or refused: the next look, or the next save, says more.
+      if (document.visibilityState === "visible") void store.refresh(url).catch(() => {});
+    };
+    look();
+    const timer = setInterval(look, LOOK_AGAIN);
+    addEventListener("focus", look);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      clearInterval(timer);
+      removeEventListener("focus", look);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [store, url]);
   const sessionForPictures = useContext(SlideSessionContext);
   const [selected, setSelected] = useState(deck.slides[0]?.id);
   const [presenting, setPresenting] = useState<string>();
@@ -417,6 +437,13 @@ export function DeckEditor({
           : "Picture replaced",
     );
   };
+  /** Whoever the presentation is shared with sees new pictures too. */
+  const shareNew = (pictures: readonly string[]) =>
+    void shareNewPictures(session, store.resolveUrl(url), pictures).catch(() =>
+      toast.warning(
+        "If you've shared this presentation, others may not see the new picture yet. Open Share and choose Share pictures.",
+      ),
+    );
   const addPictures = async (files: File[], at?: Point) => {
     const target = slide?.id;
     const replace = replacing.current;
@@ -445,7 +472,9 @@ export function DeckEditor({
           url: await repository.uploadImage(file, file.name, saved),
           ...(await pictureSize(file)),
         });
+      shareNew(pictures.map(({ url }) => url));
     } catch {
+      if (pictures.length) shareNew(pictures.map(({ url }) => url));
       toast.error(
         pictures.length
           ? `${good.length - pictures.length} of ${good.length} pictures couldn't be uploaded. Check your connection and try again.`
@@ -501,7 +530,7 @@ export function DeckEditor({
     );
     if (!pictures.length) return;
     const left = own
-      ? await copyPictures(slides, from, store.resolveUrl(url), pictures)
+      ? await copyPictures(slides, from, store.resolveUrl(url), pictures, shareNew)
       : pictures.length;
     if (left)
       toast.warning(
