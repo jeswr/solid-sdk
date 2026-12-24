@@ -240,7 +240,7 @@ export async function createOutboundGate(
       text,
     });
     try {
-      // The raw text, before JSON escaping, as the strictest human-text carriage shows it.
+      // The raw text, before JSON escaping. A binding's own, stricter limits are not checked here.
       assertPreviewableText(text);
       composeApprovalPreview(summary, "");
     } catch {

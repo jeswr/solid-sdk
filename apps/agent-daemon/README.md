@@ -504,7 +504,8 @@ without granting approval.
 Free-text replies are **off by default**. The operation exists only when the host
 composition supplies `outbound.reply`; no shipped composition does. Leave it off until
 the reference engine can treat an answer to the peer's own request as clear
-(sst-ans.293): until then, no prose reply completes end to end (see Limits).
+(sst-ans.293) and the gate checks a draft against its binding's own limits before it
+signs (see Limits).
 
 `outbound.reply(proposal)` is the explicit free-text reply operation (UNS-13a). It
 returns `{ inReplyTo, text, action, recipient? }` for a draft that answers one peer
@@ -526,7 +527,7 @@ deliver body or the intent. The gate builds them:
   must set `proseReply`; its `maxBytes` is enforced by the runtime.
 - the approval preview carries the text up to three times (gate summary, signed
   payload, human text). Before anything is signed, the gate refuses as `malformed` any
-  raw text, checked before JSON escaping, that the strictest human-text carriage would
+  raw text, checked before JSON escaping, that the preview would
   reject (control characters such as NUL or CR, line separators, invisible or layout
   characters, any preview heading such as `What the recipient sees:`; executor
   `assertPreviewableText`), and text whose worst-case preview would exceed the proposal record's
@@ -556,11 +557,13 @@ recipient; the peer's own request always enters the context with default terms, 
 in practice every prose reply stops until the engine treats an answer to that request
 as clear. The suite message schema and the shipped send bindings carry a prose payload,
 except the bindings with a 256-byte human-text limit (Bluesky, iMessage, Mastodon, SMS
-and Telegram), which refuse it. The checks before signing don't know the binding's own
-limits. Text that only the binding refuses (Discord and Teams refuse tabs and invisible
-joiners, Discord holds 2,000 characters and a Slack section 3,000) is refused after the
-release is signed, and the request can then no longer be answered. A host that turns
-prose replies on must keep drafts within its binding's limits. See
+and Telegram), which refuse every one. The checks before signing don't know the binding's
+own limits. What only the binding refuses is refused after the release is signed, and the
+request can then no longer be answered: any reply on those five bindings, tabs and
+invisible joiners on Discord and Teams, and text that makes the whole rendered message
+longer than 2,000 characters on Discord or a section longer than 3,000 on Slack. The
+rendered message also holds the summary, the attribution, a prefix on each line (Discord)
+and JSON escapes (Slack), so the draft itself must be well below that. See
 `BRIEF-60-80f-REPORT.md`.
 
 Pass `gate.verifyOwn` as the `verify` option of **every** send half. It checks the

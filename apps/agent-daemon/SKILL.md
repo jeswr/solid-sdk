@@ -223,7 +223,8 @@ gate cannot sign. Channel previews start with the destination the wire names
 
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80f) -->
 Prose replies and memory writes. `OutboundMapping.reply` is the only way to send free
-text, and it stays off (no composition supplies it) until sst-ans.293 lands. The gate, never the host, builds the content part, digest, deliver body and
+text, and it stays off (no composition supplies it) until sst-ans.293 lands
+and the gate checks a draft against its binding's own limits before it signs. The gate, never the host, builds the content part, digest, deliver body and
 intent, checks the raw text with `assertPreviewableText` and the worst-case preview length before signing, and rechecks
 the peer pin in `verifyOwn`. The executor always requires an owner approval for a
 payload with `authorship` or `content`. Keep the recipient bound to the conversation's pinned peer party and the

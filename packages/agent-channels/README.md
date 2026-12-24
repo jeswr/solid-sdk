@@ -785,7 +785,8 @@ and `m.bridge` / legacy `uk.half-shot.bridge` room state with `content.protocol.
 Matrix MXIDs, room IDs remain thread keys, and raw event bytes remain the provenance
 anchor. Double-puppeted senders are classified using room state. Conflicting
 or unsupported bridge state refuses the events it leaves unattributed; a malformed state
-event refuses the room and retains the checkpoint.
+event (not an object, or without a `state_key`) refuses the room and retains the
+checkpoint.
 
 Sync requests include bridge state and `full_state=true`, so incremental polls do
 not depend on a process-local state cache. Timeline state changes apply in order;
