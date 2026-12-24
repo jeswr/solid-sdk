@@ -2,9 +2,9 @@
 // AUTHORED-BY Claude Opus 5.6
 import { extractMediaType, fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { containedResources } from "@jeswr/ldp-container";
 import { currentFolderIri, currentFolderNames } from "@jeswr/pod-connectors/mail";
 import type { DatasetCore } from "@rdfjs/types";
-import { ContainerDataset } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { mapConcurrent } from "@/lib/parallel";
 import { MailboxDataset } from "./mailbox.js";
@@ -244,8 +244,7 @@ export class MailStore {
   }
   async list(url: string): Promise<string[]> {
     const { dataset } = await fetchRdf(url, { fetch: this.fetch });
-    const container = new ContainerDataset(dataset, DataFactory).container;
-    const children = [...(container?.contains ?? [])].map((resource) => resource.value);
+    const children = containedResources(dataset, url).map((resource) => resource.value);
     if (!url.endsWith("/folders/")) return children;
     const listed = new Set(children);
     const older = new Map<string, { url: string; both: boolean }>();

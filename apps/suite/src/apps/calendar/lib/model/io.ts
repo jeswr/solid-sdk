@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { containedResources } from "@jeswr/ldp-container";
 import type { Calendar, CalendarEvent, StoredItem } from "@jeswr/solid-scheduling/events";
 import {
   buildCalendar,
@@ -18,7 +19,6 @@ import {
 } from "@jeswr/solid-scheduling/events";
 import { canonicalize, NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
-import { ContainerDataset } from "@solid/object";
 import { DataFactory } from "n3";
 import { createConcurrentMapper } from "@/lib/parallel";
 
@@ -84,8 +84,7 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
   }
   async function listResources(containerUrl: string): Promise<string[]> {
     const { dataset } = await fetchRdf(containerUrl, { fetch: scoped });
-    const container = new ContainerDataset(dataset, DataFactory).container;
-    return [...(container?.contains ?? [])]
+    return containedResources(dataset, containerUrl)
       .map((r) => r.id)
       .filter((url) => {
         assertWithinPodScope(containerUrl, url, { allowRoot: false });
