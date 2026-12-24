@@ -186,6 +186,8 @@ it("names senders without vouching for them, and deletes several answers at once
   at.query = query("&show=table");
   show(session);
   const table = await screen.findByRole("table");
+  // Names from contacts arrive after the answers.
+  await waitFor(() => expect(table.textContent).toContain("Bob Meadow"));
   expect(table.textContent).not.toContain(BOB);
   expect(table.textContent).toContain("(not checked)");
   fireEvent.click(screen.getByRole("checkbox", { name: "Select all answers on this page" }));
