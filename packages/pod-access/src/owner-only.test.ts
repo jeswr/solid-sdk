@@ -1091,7 +1091,7 @@ describe("a CSS-dialect ACP resource without its own access document", () => {
   });
 });
 
-// A stock Community Solid Server with ACP gives everyone Read, Write and Control over everything
+// A Community Solid Server with ACP and a public root gives everyone Read, Write and Control over everything
 // below the server's root, pods included. The check used to stop at the pod and answer private.
 describe("rules above a CSS-dialect ACP pod", () => {
   const answering = (status: number) =>
