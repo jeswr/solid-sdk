@@ -5,7 +5,10 @@ import { formatLocal } from "../../src/apps/tasks/lib/format/locale";
 import { projectCounts } from "../../src/apps/tasks/lib/views/counts";
 import type { TaskView } from "../../src/apps/tasks/lib/views/types";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("dates in a long list", () => {
   const options = { day: "numeric", month: "short", year: "numeric" } as const;
@@ -30,14 +33,14 @@ describe("dates in a long list", () => {
   it("builds a formatter once, not once for every task", () => {
     let built = 0;
     const Native = Intl.DateTimeFormat;
-    vi.spyOn(Intl, "DateTimeFormat", "get").mockReturnValue(
-      class extends Native {
-        constructor(...values: ConstructorParameters<typeof Native>) {
-          super(...values);
+    vi.stubGlobal("Intl", {
+      DateTimeFormat: class extends Native {
+        constructor(locales?: string, options?: Intl.DateTimeFormatOptions) {
+          super(locales, options);
           built += 1;
         }
-      } as unknown as typeof Native,
-    );
+      },
+    });
     const native = vi.spyOn(Date.prototype, "toLocaleDateString");
     const now = new Date(2026, 0, 1);
     for (let day = 0; day < 300; day += 1)

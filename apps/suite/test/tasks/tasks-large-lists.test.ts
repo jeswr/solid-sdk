@@ -101,7 +101,7 @@ async function seeded() {
   if (!inbox) throw new Error("Missing Inbox");
   const items = [];
   for (const title of ["One", "Two", "Three"])
-    items.push(await first.store.createTask(inbox, { title }));
+    items.push(await first.store.createTask(inbox, { title, state: "open" }));
   for (const item of items) pod.modified.set(item.url, hourAgo);
   pod.requests.length = 0;
   return { pod, inbox, items, first };
