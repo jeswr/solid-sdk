@@ -54,6 +54,7 @@ it("shows the active key's state after a failed replacement and when device stor
     (b) => b.textContent === "Make a new key",
   );
   if (!replace) throw new Error("Missing replacement button");
+  replace.focus();
   await click(replace);
   await until(() => Boolean(document.querySelector('[role="dialog"]')));
   const setup = [...document.querySelectorAll('[role="dialog"] button')].find(
@@ -69,6 +70,8 @@ it("shows the active key's state after a failed replacement and when device stor
   if (!close) throw new Error("Missing close button");
   await click(close);
   await until(() => Boolean(view.host.textContent?.includes("This device can approve")));
+  // Closing the sheet puts the reader back on the button that opened it.
+  await until(() => document.activeElement === replace);
   expect(localStorage.getItem("agent.approvalKey")).toBe(old);
   await act(async () => {
     await new ApprovalKeyStore().delete(old);

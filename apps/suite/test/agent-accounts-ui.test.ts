@@ -212,6 +212,30 @@ it("shows a disconnected account as off and offers to reconnect it", async () =>
   await view.unmount();
 });
 
+it("keeps the focus on Connect again while a disconnect is saved", async () => {
+  let saved = () => {};
+  const persist = vi
+    .spyOn(accounts, "persistAccountPatch")
+    .mockImplementation(() => new Promise((done) => (saved = () => done(account))));
+  const view = await screen([account], [descriptor], "mail");
+  await act(() => button("Disconnect", view.host)?.click());
+  await until(() => !!document.querySelector('[role="alertdialog"]'));
+  const dialog = document.querySelector('[role="alertdialog"]') as HTMLElement;
+  await act(() => button("Disconnect", dialog)?.click());
+  await until(() => persist.mock.calls.length === 1);
+  const again = () => button("Connect again", view.host) as HTMLButtonElement;
+  await until(() => document.activeElement === again());
+  // A disabled button can't hold the focus, and this one does nothing until the change is saved.
+  expect(again().disabled).toBe(false);
+  expect(again().getAttribute("aria-disabled")).toBe("true");
+  await act(() => again().click());
+  expect(persist).toHaveBeenCalledTimes(1);
+  await act(async () => saved());
+  await until(() => !again().hasAttribute("aria-disabled"));
+  expect(document.activeElement).toBe(again());
+  await view.unmount();
+});
+
 it.each([
   [200, false],
   [20, true],

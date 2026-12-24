@@ -10,7 +10,7 @@ import {
   Input,
 } from "@jeswr/suite-ui";
 import Link from "next/link";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
 import { ConflictError } from "../lib/client";
 import { useAgentQuery, useAgentWorkspace, useSteady } from "../lib/hooks";
 import { memoryCategoryLabel } from "../lib/mandate-rules";
@@ -146,6 +146,15 @@ export function MemoryScreen() {
   const [forgetting, setForgetting] = useState<KeptMemory>();
   const [forgetError, setForgetError] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const said = useRef<HTMLParagraphElement>(null);
+  const opener = useRef<HTMLElement>(null);
+  // Every button waits while a change is saved, so the one that was pressed loses the focus.
+  const next = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (busy || !next.current) return;
+    next.current.focus();
+    next.current = null;
+  }, [busy]);
   const kept = query.status === "ready" ? loadedRecords(query.data) : [];
   const verifier = createAgentVerifier(session);
   const waiting =
@@ -153,26 +162,38 @@ export function MemoryScreen() {
       ? waitingForOwner([], loadedRecords(work.memories.data)).memories.length
       : 0;
   const { signMemory } = createAgentSigner(session, client);
-  const run = (task: () => Promise<void>, done: string, failure: string) =>
+  const run = (
+    task: () => Promise<void>,
+    done: string,
+    failure: string,
+    place: RefObject<HTMLElement | null>,
+  ) => {
+    const pressed = document.activeElement as HTMLElement | null;
     void device.requireKey(() => {
       setBusy(true);
       setProblem("");
       setStatus("");
       void task()
         .then(
-          () => setStatus(done),
-          (error) =>
+          () => {
+            next.current = place.current;
+            setStatus(done);
+          },
+          (error) => {
+            next.current = pressed;
             setProblem(
               error instanceof ConflictError
                 ? "It changed while you were looking at it. Check it and try again."
                 : failure,
-            ),
+            );
+          },
         )
         .finally(() => {
           setBusy(false);
           query.reload();
         });
     });
+  };
   const add = async (event: FormEvent) => {
     event.preventDefault();
     const fact = text.trim();
@@ -190,6 +211,7 @@ export function MemoryScreen() {
       },
       "Your agent will remember that.",
       "Couldn't save that. Your agent may not be set up yet. Try again.",
+      input,
     );
   };
   const ask = (memory: KeptMemory) => {
@@ -205,6 +227,7 @@ export function MemoryScreen() {
     setStatus("");
     try {
       await forgetMemory(client, memory, verifier, signed ? signMemory : undefined);
+      opener.current = said.current;
       setForgetting(undefined);
       setStatus(memory.approved && signed ? "Forgotten." : "Deleted.");
     } catch (error) {
@@ -251,7 +274,12 @@ export function MemoryScreen() {
           </p>
         )}
       </form>
-      <p role="status" className={status ? "agent-muted" : "sr-only"}>
+      <p
+        ref={said}
+        role="status"
+        tabIndex={-1}
+        className={status ? "agent-muted agent-focus-target" : "sr-only"}
+      >
         {status}
       </p>
       {waiting > 0 && (
@@ -274,12 +302,16 @@ export function MemoryScreen() {
           <MemoryLists
             rows={rows}
             busy={busy}
-            onForget={ask}
+            onForget={(row) => {
+              opener.current = document.activeElement as HTMLElement | null;
+              ask(row);
+            }}
             onApprove={(row) =>
               run(
                 () => renewMemory(client, row, signMemory),
                 "Your agent will remember that.",
                 "Couldn't save your approval. Try again.",
+                said,
               )
             }
           />
@@ -291,7 +323,14 @@ export function MemoryScreen() {
           if (!open && !busy) setForgetting(undefined);
         }}
       >
-        <AlertDialogContent className="agent-app" aria-busy={busy}>
+        <AlertDialogContent
+          className="agent-app"
+          aria-busy={busy}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            opener.current?.focus();
+          }}
+        >
           {forgetting && (
             <>
               <AlertDialogTitle>

@@ -116,6 +116,8 @@ const named = (host: ParentNode, name: string) =>
   ) as HTMLElement;
 const press = async (host: ParentNode, name: string) => {
   await until(() => Boolean(named(host, name)));
+  // A press focuses a button in a browser.
+  await act(() => named(host, name).focus());
   await act(() => click(named(host, name)));
 };
 const says = (host: HTMLElement, text: string) =>
@@ -166,6 +168,16 @@ it("keeps a declined card in place although the words are gone from the pod", as
   await says(host, "Declined. Your agent won't remember this.");
   expect((await f.pod.fetch(f.request.id)).status).toBe(404);
   expect(host.textContent).toContain("I prefer afternoon meetings");
+});
+
+it("doesn't promise to save a memory soon when the agent has no permissions", async () => {
+  const f = await fixture();
+  vi.spyOn(mandates, "loadVerifiedMandate").mockResolvedValue(undefined);
+  const host = await f.show(h(ApprovalsScreen, {}));
+  await press(host, `Approve: ${ASKED}`);
+  await says(host, "Approved, but your agent has no permissions, so it can't use this yet.");
+  expect(host.textContent).not.toContain("within a minute");
+  expect(named(host, "Choose its permissions").getAttribute("href")).toBe("/agent/permissions");
 });
 
 it("offers only Decline for something it can't show, as text", async () => {
@@ -235,6 +247,7 @@ it("shows the request in the conversation where it was made, and what became of 
   expect(named(card(), "Change")).toBeUndefined();
   await press(card(), "Approve");
   await says(host, "Approved. Your agent will save it within a minute.");
+  await until(() => document.activeElement === card().querySelector('footer [role="status"]'));
   // The agent keeps it.
   const { target, trig } = f.request.terms;
   await f.client.create(target, trig, "application/trig");
@@ -264,6 +277,7 @@ it("lists what the agent remembers, adds to it and forgets", async () => {
   await says(host, "Your agent will remember that.");
   await until(() => Boolean(named(host, "Forget: I like tea")));
   expect((host.querySelector("#agent-remember") as HTMLInputElement).value).toBe("");
+  await until(() => document.activeElement === host.querySelector("#agent-remember"));
 
   await press(host, `Forget: ${KEPT}`);
   const dialog = () => document.querySelector('[role="alertdialog"]') as HTMLElement;
@@ -271,6 +285,7 @@ it("lists what the agent remembers, adds to it and forgets", async () => {
   expect(dialog().textContent).toContain(KEPT);
   await press(dialog(), "Keep it");
   expect(dialog()).toBeNull();
+  await until(() => document.activeElement === named(host, `Forget: ${KEPT}`));
   await press(host, `Forget: ${KEPT}`);
   const forget = vi.spyOn(memories, "forgetMemory").mockRejectedValueOnce(new Error("offline"));
   await press(dialog(), "Forget it");
@@ -279,6 +294,8 @@ it("lists what the agent remembers, adds to it and forgets", async () => {
   await press(dialog(), "Forget it");
   await says(host, "Forgotten.");
   await until(() => named(host, `Forget: ${KEPT}`) === undefined);
+  // The button that was pressed is gone, so the reader's place is what came of it.
+  await until(() => document.activeElement?.textContent === "Forgotten.");
   expect(named(host, "Forget: I like tea")).toBeDefined();
 });
 
@@ -298,6 +315,7 @@ it("shows a memory nobody approved apart from the others, without saying whose i
   await press(host, "Approve: I prefer afternoon meetings");
   await says(host, "Your agent will remember that.");
   await until(() => section() === null);
+  await until(() => document.activeElement?.textContent === "Your agent will remember that.");
   expect(approved()?.textContent).toContain("I prefer afternoon meetings");
   expect((await f.pod.fetch(approvalEvidenceUrl(kept.target))).status).toBe(200);
 });

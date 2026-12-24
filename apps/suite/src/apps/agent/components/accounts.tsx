@@ -366,8 +366,11 @@ function AccountCard({
     // The owner turned this account off, so only their own signed change turns it back on.
     <Button
       ref={connectButton}
-      disabled={queue.busy}
-      onClick={() => change({ bindingState: "connected" })}
+      // Not `disabled`: it has the focus while a disconnect is saved, and would lose it.
+      aria-disabled={queue.busy || undefined}
+      onClick={() => {
+        if (!queue.busy) change({ bindingState: "connected" });
+      }}
     >
       Connect again
     </Button>

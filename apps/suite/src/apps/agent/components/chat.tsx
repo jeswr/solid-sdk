@@ -71,6 +71,7 @@ import { useRequestRecords } from "../lib/use-requests";
 import { createAgentVerifier } from "../lib/verify";
 import { AgentControl } from "./agent-control";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
+import { useOutlook } from "./approved-note";
 import { Composer } from "./chat-composer";
 import { ConversationList } from "./chat-list";
 import { Thread, type ThreadRequests } from "./chat-thread";
@@ -368,6 +369,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   useEffect(() => {
     if (remember.failed) toast.error("Your decision wasn't saved. Try again.");
   }, [remember.failed]);
+  const outlook = useOutlook(status, accounts);
   const requests = useMemo((): Omit<ThreadRequests, "memories"> => {
     const all = proposals.status === "ready" ? loadedRecords(proposals.data) : [];
     const newer = new Set(all.map(({ intent }) => intent.parameters.replaces));
@@ -379,7 +381,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
       lookup,
       reload: records.reload,
       replaced: (ref) => newer.has(ref) && all.find((row) => row.id === ref)?.state === "expired",
-      agent: status.state,
+      outlook,
       accounts: accounts.status === "ready" ? loadedRecords(accounts.data) : [],
       busy: deciding,
       decide,
@@ -388,7 +390,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
         composer.current?.focus();
       },
     };
-  }, [proposals, progress, lookup, records.reload, status.state, accounts, deciding, decide, work]);
+  }, [proposals, progress, lookup, records.reload, outlook, accounts, deciding, decide, work]);
 
   const waiting = latest?.role === "owner" && unsent.length === 0;
   const stopped = status.state === "stopped";

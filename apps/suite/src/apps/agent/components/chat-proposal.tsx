@@ -6,8 +6,8 @@ import { Brain, Check, CircleAlert, Clock, Mail, X } from "lucide-react";
 import Link from "next/link";
 import {
   approvalKind,
-  approvedLabel,
   failureLabel,
+  type Outlook,
   proposalSentence,
 } from "../lib/approval-details";
 import { resourceSlug } from "../lib/paths";
@@ -17,7 +17,7 @@ import {
   type ProposalCardState,
   type ProposalProgress,
 } from "../lib/proposal-state";
-import type { AgentStatus } from "../lib/status";
+import { ApprovedNote, useKeptPlace } from "./approved-note";
 import { RequestPreview } from "./request-preview";
 
 const STATE_ICONS = {
@@ -35,7 +35,7 @@ export function ProposalCard({
   proposal,
   accounts,
   progress: { state, problem, overdue },
-  agent,
+  outlook,
   replaced,
   busy,
   decide,
@@ -44,8 +44,8 @@ export function ProposalCard({
   proposal: ActionProposal;
   accounts: Account[];
   progress: ProposalProgress;
-  /** What the agent is doing, which decides when it can act on an approval. */
-  agent: AgentStatus["state"];
+  /** What decides when the agent can act on an approval. */
+  outlook: Outlook;
   /** A newer version of this request stands further down. */
   replaced: boolean;
   busy: boolean;
@@ -57,12 +57,17 @@ export function ProposalCard({
   const forbidden = proposal.intent.parameters.prohibited === true;
   const slug = resourceSlug(proposal.id);
   const decidable = DECIDABLE_STATES.includes(state) && !replaced;
+  const kept = useKeptPlace<HTMLParagraphElement>(decidable);
+  const act = (decision: "approve" | "deny") => {
+    kept.act();
+    decide(decision);
+  };
   const Icon = kind === "remember" ? Brain : Mail;
   const StateIcon = STATE_ICONS[state];
   const label = replaced
     ? "Replaced by a newer version"
     : state === "approved"
-      ? approvedLabel(proposal.intent.action, agent, overdue)
+      ? undefined
       : state === "failed"
         ? failureLabel(proposal.intent.action, problem)
         : state === "sent" && kind === "remember"
@@ -77,9 +82,8 @@ export function ProposalCard({
           {detail && <p>{detail}</p>}
         </div>
       </header>
-      {kind !== "remember" && !replaced && (
-        <RequestPreview proposal={proposal} accounts={accounts} />
-      )}
+      {/* In full, whatever it asks for: an approval signs all of it as shown. */}
+      {!replaced && <RequestPreview proposal={proposal} accounts={accounts} />}
       {forbidden && (
         <p className="agent-proposal-never">
           Your permissions never allow this, so it can't be sent.
@@ -87,21 +91,21 @@ export function ProposalCard({
       )}
       {decidable && (
         <div className="agent-proposal-actions">
-          <Button size="sm" disabled={busy || forbidden} onClick={() => decide("approve")}>
+          <Button size="sm" disabled={busy || forbidden} onClick={() => act("approve")}>
             Approve
           </Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={change}>
             Change
           </Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => decide("deny")}>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => act("deny")}>
             Decline
           </Button>
         </div>
       )}
       <footer>
-        <p role="status">
+        <p ref={kept.place} role="status" tabIndex={-1} className="agent-focus-target">
           <StateIcon size={14} aria-hidden="true" />
-          {label}
+          {label ?? <ApprovedNote subject={proposal.intent} outlook={outlook} overdue={overdue} />}
         </p>
         {slug && (
           <Link

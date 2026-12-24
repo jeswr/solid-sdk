@@ -41,18 +41,64 @@ const WHEN: Record<AgentStatus["state"], string | undefined> = {
   offline: "once it is running again",
   unknown: undefined,
 };
-/** What an approved request shows until the agent acts on it, which it can't do while stopped. */
-export function approvedLabel(
-  action: string,
-  agent: AgentStatus["state"],
+/** What decides when an approval is acted on. Undefined is what this screen doesn't know. */
+export interface Outlook {
+  agent: AgentStatus["state"];
+  /** The owner stopped the agent here, so the owner can resume it here. */
+  ownerHalted: boolean;
+  /** Whether the agent has permissions at this moment. */
+  permitted: boolean | undefined;
+  /** The accounts with the owner's own changes applied. */
+  accounts: readonly Account[] | undefined;
+}
+/** What is approved: something to remember, or an action through one of the accounts. */
+export type ApprovedSubject = "memory" | Pick<ActionProposal["intent"], "action" | "binding">;
+/**
+ * What an approved request shows until the agent acts on it, and where to put right what stands in
+ * the way. It says when only if everything that is needed for it is known to be there.
+ */
+export function approvedNote(
+  subject: ApprovedSubject,
+  { agent, permitted, accounts }: Outlook,
   overdue = false,
-): string {
-  const send = approvalKind(action) === "send";
-  const when = WHEN[agent];
-  if (overdue && agent === "running")
-    return "Approved, but your agent hasn't acted on it. Its copy may differ from the one shown here. You can still decline it.";
-  if (!when) return `Approved. Your agent hasn't ${send ? "sent" : "done"} it yet.`;
-  return `Approved. Your agent will ${send ? "send" : "do"} it ${when}.`;
+): { text: string; fix?: "permissions" | "accounts" | "resume" } {
+  const kind = subject === "memory" ? "remember" : approvalKind(subject.action);
+  const [doing, done] =
+    kind === "send" ? ["send", "sent"] : kind === "remember" ? ["save", "saved"] : ["do", "done"];
+  if (permitted === false)
+    return {
+      text: `Approved, but your agent has no permissions, so it can't ${kind === "remember" ? "use this yet" : `${doing} it`}.`,
+      fix: "permissions",
+    };
+  // Something to remember goes through no account.
+  const through =
+    subject === "memory" || kind === "remember"
+      ? undefined
+      : accounts?.filter((account) => accountBinding(account) === subject.binding);
+  const connected = through?.filter(({ bindingState }) => bindingState === "connected");
+  if (through?.length && !connected?.length) {
+    const name = through.length === 1 ? through[0]?.label : undefined;
+    return {
+      text: `Approved, but ${name ?? "the account it uses"} isn't connected, so your agent can't ${doing} it.`,
+      fix: "accounts",
+    };
+  }
+  if (kind === "send" && connected?.length && !connected.some((a) => a.restrictions.send))
+    return {
+      text: `Approved, but sending is switched off for ${connected[0]?.label ?? "the account it uses"}, so your agent can't send it.`,
+      fix: "accounts",
+    };
+  const known = permitted && (kind === "remember" || through?.length);
+  if (overdue && agent === "running" && known)
+    return {
+      text: "Approved, but your agent hasn't acted on it. Its copy may differ from the one shown here. You can still decline it.",
+    };
+  const when = known || agent !== "running" ? WHEN[agent] : undefined;
+  if (!when) return { text: `Approved. Your agent hasn't ${done} it yet.` };
+  return {
+    text: `Approved. Your agent will ${doing} it ${when}.`,
+    ...(agent === "stopped" ? { fix: "resume" as const } : {}),
+  };
 }
 /** Why an approved request didn't go through, as far as the agent's own record says. */
 export function failureLabel(action: string, problem: Problem | undefined): string {
