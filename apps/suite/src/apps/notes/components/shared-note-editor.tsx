@@ -32,10 +32,13 @@ export function SharedNoteEditor({
   note: opened,
   ownerRoot,
   session,
+  images,
 }: {
   note: StoredNote;
   ownerRoot: string;
   session: PodSession;
+  /** Reads the note's pictures. */
+  images?: typeof fetch | undefined;
 }) {
   const [note, setNote] = useState(opened);
   const store = useMemo(
@@ -76,10 +79,10 @@ export function SharedNoteEditor({
     immediatelyRender: false,
     extensions: [
       ...notesExtensions(
-        "publicFetch" in session ? session.publicFetch : session.fetch,
+        images ?? ("publicFetch" in session ? session.publicFetch : session.fetch),
         ownerRoot,
       ).map((extension) =>
-        extension.name === "taskItem" ? NotesTaskItem.configure({ nested: true }) : extension,
+        extension.name === "taskItem" ? NotesTaskItem.configure(extension.options) : extension,
       ),
       ChecklistTools.configure({
         shown: () => showTicked.current,

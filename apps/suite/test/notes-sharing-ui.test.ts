@@ -125,10 +125,8 @@ it("uses the shell dialog with a memory adapter, WebID grants and an explicit im
   const close = vi.fn();
   await mount(h(ShareNote, { note, session, adapter, onClose: close }));
   await loaded();
-  expect(document.body.textContent).toContain("Images may also appear in other notes");
-  expect(document.body.textContent).toContain(
-    "Removing or reducing access also updates these images",
-  );
+  expect(document.body.textContent).toContain("its earlier versions, with words that were deleted");
+  expect(document.body.textContent).not.toContain("shared along with it");
   const input = document.querySelector<HTMLInputElement>(
     'input[role="combobox"]',
   ) as HTMLInputElement;
@@ -218,15 +216,11 @@ it("lists only the owner's Notes images and shares them only after the owner's e
     }),
   );
   await loaded();
-  const list = document.querySelector('[aria-label="Images to share"]');
-  expect(list?.textContent).toBe(image);
-  expect(list?.querySelectorAll("li")).toHaveLength(1);
-  expect(document.body.textContent).toContain("Images added later need you to open Share again");
-  expect(document.body.textContent).toContain(
-    "Collaborators can see and edit this note's labels and reminders",
-  );
+  expect(document.body.textContent).toContain("The picture in this note is shared along with it");
+  expect(document.body.textContent).toContain("1 picture belongs to a document in Docs and isn't");
+  expect(document.body.textContent).toContain("A picture added after you share isn't shared");
   expect(change).not.toHaveBeenCalled();
-  await click(button("Share listed images"));
+  await click(button("Share pictures"));
   await vi.waitFor(async () =>
     expect((await adapter.load(image, new AbortController().signal)).people).toContainEqual({
       webId: bob,
@@ -272,7 +266,7 @@ it("opens with grants disabled after an image read failure and still saves revoc
     )?.disabled,
   ).toBe(true);
   expect(button("Add").disabled).toBe(true);
-  expect(button("Share listed images").disabled).toBe(true);
+  expect(button("Share pictures").disabled).toBe(true);
   expect(button("Copy link").disabled).toBe(false);
   expect(changes).not.toHaveBeenCalled();
   async function open(label: string) {
@@ -432,7 +426,9 @@ it("opens a private shared note with the account only after the consent click", 
   );
   await click(button());
   await vi.waitFor(() => expect(document.body.textContent).toContain("Secret"));
-  expect(grant).toHaveBeenLastCalledWith(url);
+  // The pictures are files of their own, in the folder that the consent names too.
+  expect(document.body.textContent).toContain("Secret");
+  expect(grant.mock.calls.slice(-2)).toEqual([[url], ["https://pod.example/bob/notes/media/"]]);
   expect(accountFetch).toHaveBeenCalledWith(url, expect.objectContaining({ redirect: "manual" }));
   expect(document.body.textContent).toContain("View only");
   expect(revoke).not.toHaveBeenCalled();
@@ -448,7 +444,7 @@ it("opens a private shared note with the account only after the consent click", 
   expect(nextFetch).not.toHaveBeenCalled();
   expect(document.body.textContent).not.toContain("Secret");
   await click(button());
-  expect(nextGrant).toHaveBeenCalledExactlyOnceWith(url);
+  expect(nextGrant.mock.calls).toEqual([[url], ["https://pod.example/bob/notes/media/"]]);
 });
 
 it("offers to change a public note only to someone with an account to ask with", async () => {
@@ -487,7 +483,7 @@ it("tells a granted reader without access to ask the owner", async () => {
   await click(document.querySelector("button") as HTMLButtonElement);
   await vi.waitFor(() => expect(document.body.textContent).toContain("Ask its owner"));
   expect(document.querySelectorAll("button")).toHaveLength(0);
-  expect(revoke).toHaveBeenCalledOnce();
+  expect(revoke).toHaveBeenCalledTimes(2);
 });
 
 it.each([
@@ -516,7 +512,7 @@ it.each([
     }),
   );
   await click(button("Open with your account"));
-  await vi.waitFor(() => expect(revoke).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(2));
   expect(accountFetch).toHaveBeenCalled();
   expect(document.querySelector('[role="alert"]')).toBeTruthy();
 });
@@ -598,4 +594,56 @@ it("shows an unsupported link state before any insecure fetch", async () => {
     "This note link isn't supported",
   );
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["view", 'user="read",public=""'],
+  ["edit", 'user="read write",public=""'],
+])("shows the pictures of a note shared to %s with the account it was opened with", async (_, allow) => {
+  const url = "https://pod.example/bob/notes/pictures.ttl";
+  const picture = "https://pod.example/bob/notes/media/a.png";
+  const other = "https://pod.example/bob/docs/x/assets/b.png";
+  const body = await serializeTurtle(
+    buildNote(url, { title: "Pictures", body: `<img src="${picture}"><img src="${other}">` }),
+  );
+  const stranger = vi.fn(async (_input: unknown) => new Response(null, { status: 401 }));
+  vi.stubGlobal("fetch", stranger);
+  const accountFetch = vi.fn(async (input: unknown) =>
+    String(input) === url
+      ? new Response(body, { headers: { "content-type": "text/turtle", "wac-allow": allow } })
+      : new Response("pixels", { headers: { "content-type": "image/png" } }),
+  );
+  const revoke = vi.fn();
+  // Opening goes on when the pictures' folder can't be opened, too.
+  const grant = vi.fn(async (address: string) => {
+    if (address.endsWith("/") && allow.includes("write")) throw new Error("no");
+    return { revoke };
+  });
+  await mount(
+    h(SharedNote, {
+      reference: encodeRef(url),
+      podRoot: session.storageUrl,
+      account: { id: "alice", fetch: accountFetch as typeof fetch, grant, session },
+    }),
+  );
+  await click(button("Open with your account"));
+  const asked = (mock: typeof stranger) => mock.mock.calls.map(([input]) => String(input));
+  await vi.waitFor(() => expect(asked(accountFetch)).toContain(picture));
+  await vi.waitFor(() => expect(asked(stranger)).toContain(other));
+  expect(asked(stranger)).not.toContain(picture);
+  expect(asked(accountFetch)).not.toContain(other);
+});
+
+it("counts the pictures that are shared with a note, and those that are not", async () => {
+  const media = `${session.storageUrl}notes/media/`;
+  const assets = `${session.storageUrl}docs/document/assets/`;
+  const body = [`${media}a.png`, `${media}b.png`, `${assets}c.png`, `${assets}d.png`]
+    .map((src) => `<img src="${src}">`)
+    .join("");
+  await mount(
+    h(ShareNote, { note: { ...note, body }, session, adapter: memory(), onClose: vi.fn() }),
+  );
+  await loaded();
+  expect(document.body.textContent).toContain("The 2 pictures in this note are shared along");
+  expect(document.body.textContent).toContain("2 pictures belong to a document in Docs and aren't");
 });
