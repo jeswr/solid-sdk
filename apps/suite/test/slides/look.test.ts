@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { newDeck } from "@jeswr/solid-slides";
 import { strFromU8, unzipSync } from "fflate";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { sameLook } from "../../src/apps/slides/lib/design";
 import { readPptx } from "../../src/apps/slides/lib/import/pptx-read";
 import { lookName, readLookName, restyled } from "../../src/apps/slides/lib/look";
@@ -9,6 +9,7 @@ import { deckToPptx } from "../../src/apps/slides/lib/pptx";
 import { slideChanges } from "../../src/apps/slides/lib/version-changes";
 import "../drive-ui-dom";
 
+vi.stubGlobal("DOMParser", window.DOMParser);
 const deck = newDeck("Plan", new Date(0));
 it("changes a look, and goes back to the theme's own by leaving the field out", () => {
   const styled = restyled(deck, { accent: "#123456", fonts: "classic" as const });

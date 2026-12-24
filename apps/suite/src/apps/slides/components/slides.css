@@ -611,6 +611,44 @@
     0 0 0 3px var(--primary),
     var(--shadow-3);
 }
+.sld-film-slide[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+}
+.sld-film-slide[aria-pressed="true"] .sld-film-picture {
+  box-shadow: 0 0 0 2px var(--primary);
+}
+/* The others chosen, while one of them is dragged. */
+.sld-film > ol > li[data-together]:not([data-dragging]) {
+  opacity: 0.45;
+}
+.sld-film-count {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: auto;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+.sld-picking {
+  position: sticky;
+  inset: 0 auto auto 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+  padding: 0.375rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: var(--text-sm);
+}
 .sld-film-hidden {
   position: absolute;
   inset: 0;

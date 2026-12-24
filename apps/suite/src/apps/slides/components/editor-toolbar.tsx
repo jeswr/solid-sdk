@@ -52,7 +52,7 @@ import {
   type TextStyle,
   textStyle,
 } from "../lib/text/formatting";
-import type { SlideActions } from "./filmstrip";
+import { type SlideActions, slidesLabel } from "./filmstrip";
 import { shortcutKeys } from "./shortcut-keys";
 import {
   AccentChoices,
@@ -390,6 +390,7 @@ export function EditorToolbar({
   onLinkPicture,
   onMarkdown,
   actions,
+  picked,
 }: {
   deck: Deck;
   slide: Slide | undefined;
@@ -407,6 +408,8 @@ export function EditorToolbar({
   onLinkPicture: () => void;
   onMarkdown: () => void;
   actions: SlideActions;
+  /** Every slide chosen in the strip, which the slide options apply to. */
+  picked: ReadonlySet<string>;
 }) {
   const [open, setOpen] = useState<"new" | "layout" | "theme">();
   const toggle = (name: "new" | "layout" | "theme") => (next: boolean) =>
@@ -537,19 +540,24 @@ export function EditorToolbar({
         </DropdownMenuTrigger>
         {slide && (
           <DropdownMenuContent align="end" onCloseAutoFocus={afterMenu}>
+            {deck.slides.length > 1 && (
+              <DropdownMenuItem onSelect={() => actions.pickSeveral(true)}>
+                Choose several slides
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onSelect={() => actions.duplicate(slide.id)}>
-              Duplicate slide
+              {slidesLabel(picked.size, "Duplicate slide", (many) => `Duplicate ${many} slides`)}
             </DropdownMenuItem>
             <DropdownMenuItem
-              disabled={slide.position === 0}
-              onSelect={() => actions.move(slide.id, slide.position - 1)}
+              disabled={picked.has(deck.slides[0]?.id as string)}
+              onSelect={() => actions.nudge(slide.id, -1)}
             >
               Move earlier
               <DropdownMenuShortcut>{shortcutKeys("Alt ↑")}</DropdownMenuShortcut>
             </DropdownMenuItem>
             <DropdownMenuItem
-              disabled={slide.position === deck.slides.length - 1}
-              onSelect={() => actions.move(slide.id, slide.position + 1)}
+              disabled={picked.has(deck.slides.at(-1)?.id as string)}
+              onSelect={() => actions.nudge(slide.id, 1)}
             >
               Move later
               <DropdownMenuShortcut>{shortcutKeys("Alt ↓")}</DropdownMenuShortcut>
@@ -570,7 +578,7 @@ export function EditorToolbar({
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onSelect={() => actions.remove(slide.id)}>
-              Delete slide
+              {slidesLabel(picked.size, "Delete slide", (many) => `Delete ${many} slides`)}
             </DropdownMenuItem>
           </DropdownMenuContent>
         )}

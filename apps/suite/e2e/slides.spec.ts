@@ -422,6 +422,63 @@ test("slides are dragged into order, duplicated, skipped and deleted from the st
     page.getByRole("dialog", { name: "Presentation", exact: true }).getByRole("status"),
   ).toContainText(/1.*3/);
 });
+test("several slides are chosen and moved, copied, skipped and deleted together", async ({
+  page,
+  isMobile,
+}) => {
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "A greener neighbourhood", exact: true }).click();
+  const slides = strip(page).getByRole("button", { name: /^Slide / });
+  const names = () =>
+    slides.evaluateAll((all) =>
+      all.map((slide) => slide.getAttribute("aria-label")?.replace(/^Slide \d+: /, "")),
+    );
+  const [first, second, third, fourth] = await names();
+  const options = (name: string) => choose(page, "Slide options", name);
+  if (isMobile) {
+    await options("Choose several slides");
+    await slides.nth(1).tap();
+    await expect(
+      page.getByText("2 slides chosen. Tap more, then use Slide options."),
+    ).toBeVisible();
+  } else {
+    await slides.nth(0).click();
+    await slides.nth(1).click({ modifiers: ["Shift"] });
+  }
+  await expect(strip(page).getByRole("button", { pressed: true })).toHaveCount(2);
+  await options("Move later");
+  await expect.poll(names).toEqual([third, first, second, fourth]);
+  // They stay chosen, so the next key moves them on.
+  await slides.nth(2).press("Alt+End");
+  await expect.poll(names).toEqual([third, fourth, first, second]);
+  await options("Duplicate 2 slides");
+  await expect.poll(names).toEqual([third, fourth, first, second, first, second]);
+  await expect(strip(page).getByRole("button", { pressed: true })).toHaveCount(2);
+  await options("Delete 2 slides");
+  await expect.poll(names).toEqual([third, fourth, first, second]);
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await expect(slides).toHaveCount(6);
+  await page.getByRole("button", { name: /^Redo/ }).click();
+  await slides.nth(0).click();
+  await expect(strip(page).getByRole("button", { pressed: true })).toHaveCount(0);
+  await slides.nth(0).press("Control+a");
+  await expect(strip(page).getByRole("button", { pressed: true })).toHaveCount(4);
+  await accessible(page);
+  await page.keyboard.press("Escape");
+  await expect(strip(page).getByRole("button", { pressed: true })).toHaveCount(0);
+  if (isMobile) return;
+  // Dragging one of those chosen takes the others along.
+  await slides.nth(0).click();
+  await slides.nth(1).click({ modifiers: ["ControlOrMeta"] });
+  const from = (await slides.nth(1).boundingBox()) as { x: number; y: number; height: number };
+  const to = (await slides.nth(3).boundingBox()) as { x: number; y: number; height: number };
+  await page.mouse.move(from.x + 60, from.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 60, from.y + 60, { steps: 4 });
+  await page.mouse.move(to.x + 60, to.y + to.height / 2 + 10, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(names).toEqual([first, second, third, fourth]);
+});
 test("presenting advances by click, goes black, and returns to the slide shown", async ({
   page,
 }) => {

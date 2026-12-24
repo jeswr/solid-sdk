@@ -14,6 +14,7 @@ import { rectSortingStrategy, SortableContext, useSortable } from "@dnd-kit/sort
 import { CSS } from "@dnd-kit/utilities";
 import type { Deck, Slide } from "@jeswr/solid-slides";
 import {
+  Button,
   ContextMenu,
   ContextMenuCheckboxItem,
   ContextMenuContent,
@@ -24,20 +25,32 @@ import {
 } from "@jeswr/suite-ui";
 import { EyeOff } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useRef } from "react";
+import type { Pick } from "../lib/picking";
 import { shortcutKeys } from "./shortcut-keys";
 import { SlideCanvas } from "./slide-canvas";
 import { useCoarsePointer } from "./use-coarse-pointer";
 
-/** What can be done to one slide, from its thumbnail, the toolbar or the keyboard. */
+/**
+ * What can be done to a slide, from its thumbnail, the toolbar or the keyboard. When it is one of
+ * several chosen, it is done to all of them.
+ */
 export interface SlideActions {
-  select: (id: string) => void;
+  /** Chooses a slide alone, with the others, or with all from the last one chosen alone. */
+  pick: (id: string, how: Pick) => void;
+  /** Whether a tap adds a slide to those chosen. */
+  pickSeveral: (on: boolean) => void;
   add: (after: string) => void;
   duplicate: (id: string) => void;
   remove: (id: string) => void;
   /** Moves a slide to another position, counted from 0. */
   move: (id: string, to: number) => void;
+  /** Moves a slide, or all those chosen, one place earlier or later. */
+  nudge: (id: string, by: -1 | 1) => void;
   skip: (id: string, hidden: boolean) => void;
 }
+/** Names an action after what it will be done to. */
+export const slidesLabel = (count: number, one: string, several: (count: number) => string) =>
+  count > 1 ? several(count) : one;
 export const slideName = (slide: Slide) =>
   `Slide ${slide.position + 1}: ${slide.title?.trim() || "Untitled"}${slide.hidden ? ", skipped when presenting" : ""}`;
 
@@ -50,6 +63,8 @@ function FilmstripItem({
   help,
   coarse,
   comments = 0,
+  picked,
+  picking,
 }: {
   slide: Slide;
   deck: Deck;
@@ -60,7 +75,13 @@ function FilmstripItem({
   coarse: boolean;
   /** Conversations still open about this slide. */
   comments: number | undefined;
+  picked: ReadonlySet<string>;
+  picking: boolean;
 }) {
+  const chosen = picked.has(slide.id);
+  /** How many slides an action on this one applies to. */
+  const count = chosen ? picked.size : 1;
+  const positions = deck.slides.filter(({ id }) => (chosen ? picked.has(id) : id === slide.id));
   const sortable = useSortable({ id: slide.id, disabled: readOnly });
   const item = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -92,20 +113,27 @@ function FilmstripItem({
     const command = event.metaKey || event.ctrlKey;
     if (to !== undefined && !command) {
       event.preventDefault();
-      if (to < 0 || to > last) return;
-      if (!event.altKey) actions.select((deck.slides[to] as Slide).id);
+      if (!event.altKey && (to < 0 || to > last)) return;
+      if (!event.altKey)
+        actions.pick((deck.slides[to] as Slide).id, event.shiftKey && !readOnly ? "range" : "only");
       else if (!readOnly) {
         moving.current = true;
-        actions.move(slide.id, to);
+        if (step) actions.nudge(slide.id, step as -1 | 1);
+        else actions.move(slide.id, to);
       }
       return;
     }
     if (readOnly) return;
-    if (event.key === "Delete" || event.key === "Backspace") actions.remove(slide.id);
+    if (command && event.key.toLowerCase() === "a") {
+      actions.pick((deck.slides[0] as Slide).id, "only");
+      actions.pick((deck.slides[last] as Slide).id, "range");
+    } else if (event.key === "Escape" && picked.size > 1) actions.pick(slide.id, "only");
+    else if (event.key === "Delete" || event.key === "Backspace") actions.remove(slide.id);
     else if (command && event.key.toLowerCase() === "d") actions.duplicate(slide.id);
     else return;
     event.preventDefault();
   };
+  const dragging = sortable.isDragging;
   const thumbnail = (
     <button
       ref={item}
@@ -113,11 +141,15 @@ function FilmstripItem({
       className="sld-film-slide"
       aria-current={selected ? "true" : undefined}
       aria-label={`${slideName(slide)}${comments ? `, ${comments} ${comments === 1 ? "comment" : "comments"}` : ""}`}
+      aria-pressed={picking || picked.size > 1 ? chosen : undefined}
       aria-describedby={readOnly ? undefined : help}
       // One stop for the whole strip: the arrow keys move within it.
       tabIndex={selected ? 0 : -1}
       data-slide={slide.id}
-      onClick={() => actions.select(slide.id)}
+      onClick={(event) => {
+        const several = !readOnly && (picking || event.metaKey || event.ctrlKey);
+        actions.pick(slide.id, !readOnly && event.shiftKey ? "range" : several ? "toggle" : "only");
+      }}
       onKeyDown={onKeyDown}
       {...(readOnly ? {} : sortable.listeners)}
     >
@@ -131,6 +163,7 @@ function FilmstripItem({
             <EyeOff size={14} />
           </span>
         )}
+        {dragging && count > 1 && <span className="sld-film-count">{count}</span>}
         {comments > 0 && <span className="sld-film-comments">{comments}</span>}
       </span>
     </button>
@@ -138,7 +171,10 @@ function FilmstripItem({
   return (
     <li
       ref={sortable.setNodeRef}
-      data-dragging={sortable.isDragging || undefined}
+      data-dragging={dragging || undefined}
+      data-together={
+        (sortable.active && picked.has(String(sortable.active.id)) && chosen) || undefined
+      }
       style={{
         transform: CSS.Translate.toString(sortable.transform),
         transition: sortable.transition,
@@ -155,20 +191,20 @@ function FilmstripItem({
           <ContextMenuContent className="[&_[role=menuitem]]:pl-8">
             <ContextMenuItem onSelect={() => actions.add(slide.id)}>New slide</ContextMenuItem>
             <ContextMenuItem onSelect={() => actions.duplicate(slide.id)}>
-              Duplicate
+              {slidesLabel(count, "Duplicate", (many) => `Duplicate ${many} slides`)}
               <ContextMenuShortcut>{shortcutKeys("Ctrl D")}</ContextMenuShortcut>
             </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem
-              disabled={slide.position === 0}
-              onSelect={() => actions.move(slide.id, slide.position - 1)}
+              disabled={positions[0]?.position === 0}
+              onSelect={() => actions.nudge(slide.id, -1)}
             >
               Move up
               <ContextMenuShortcut>{shortcutKeys("Alt ↑")}</ContextMenuShortcut>
             </ContextMenuItem>
             <ContextMenuItem
-              disabled={slide.position === last}
-              onSelect={() => actions.move(slide.id, slide.position + 1)}
+              disabled={positions.at(-1)?.position === last}
+              onSelect={() => actions.nudge(slide.id, 1)}
             >
               Move down
               <ContextMenuShortcut>{shortcutKeys("Alt ↓")}</ContextMenuShortcut>
@@ -182,7 +218,7 @@ function FilmstripItem({
             </ContextMenuCheckboxItem>
             <ContextMenuSeparator />
             <ContextMenuItem variant="destructive" onSelect={() => actions.remove(slide.id)}>
-              Delete slide
+              {slidesLabel(count, "Delete slide", (many) => `Delete ${many} slides`)}
               <ContextMenuShortcut>Del</ContextMenuShortcut>
             </ContextMenuItem>
           </ContextMenuContent>
@@ -195,12 +231,18 @@ function FilmstripItem({
 export function Filmstrip({
   deck,
   selected,
+  picked,
+  picking,
   readOnly = false,
   actions,
   comments,
 }: {
   deck: Deck;
   selected: string | undefined;
+  /** Every slide chosen, the selected one included. */
+  picked: ReadonlySet<string>;
+  /** Set while taps add to the slides chosen. */
+  picking: boolean;
   readOnly?: boolean;
   actions: SlideActions;
   /** How many conversations are open on each slide. */
@@ -215,7 +257,10 @@ export function Filmstrip({
   );
   const position = (id: unknown) => deck.slides.findIndex((slide) => slide.id === id);
   const announcements: Announcements = {
-    onDragStart: ({ active }) => `Moving slide ${position(active.id) + 1}`,
+    onDragStart: ({ active }) =>
+      picked.has(String(active.id)) && picked.size > 1
+        ? `Moving ${picked.size} slides`
+        : `Moving slide ${position(active.id) + 1}`,
     onDragOver: ({ over }) => (over ? `Position ${position(over.id) + 1}` : undefined),
     // The editor says where the slide ended up.
     onDragEnd: () => undefined,
@@ -224,13 +269,34 @@ export function Filmstrip({
   return (
     <nav className="sld-film" aria-label="Slides">
       <p id={help} className="sr-only">
-        Use the arrow keys to choose a slide, and Alt with an arrow key to move it.
+        Use the arrow keys to choose a slide, Shift with an arrow key to choose several, and Alt
+        with an arrow key to move what is chosen.
       </p>
+      {picking && (
+        <div className="sld-picking">
+          <span>
+            {picked.size === 1 ? "1 slide chosen" : `${picked.size} slides chosen`}. Tap more, then
+            use Slide options.
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              if (selected) actions.pick(selected, "only");
+              else actions.pickSeveral(false);
+            }}
+          >
+            Done
+          </Button>
+        </div>
+      )}
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
         accessibility={{ announcements, screenReaderInstructions: { draggable: "" } }}
-        onDragStart={({ active }) => actions.select(String(active.id))}
+        onDragStart={({ active }) => {
+          if (!picked.has(String(active.id))) actions.pick(String(active.id), "only");
+        }}
         onDragEnd={({ active, over }) => {
           if (over && active.id !== over.id) actions.move(String(active.id), position(over.id));
         }}
@@ -251,6 +317,8 @@ export function Filmstrip({
                 help={help}
                 coarse={coarse}
                 comments={comments?.get(slide.id)}
+                picked={picked}
+                picking={picking}
               />
             ))}
           </ol>

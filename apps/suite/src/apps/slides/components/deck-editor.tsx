@@ -6,11 +6,11 @@
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import {
   type Deck,
-  deleteSlide,
-  duplicateSlide,
+  duplicateSlides,
   insertSlide,
+  moveSlides,
   newSlide,
-  reorderSlides,
+  renumber,
   type Slide,
   type StoredDeck,
 } from "@jeswr/solid-slides";
@@ -66,6 +66,7 @@ import { choosePicture } from "../lib/data/pictures";
 import { LAYOUT_LABELS } from "../lib/design";
 import { downloadMarkdown, downloadPptx } from "../lib/export";
 import { restyled } from "../lib/look";
+import { type Picked, pick, slidesCalled, together } from "../lib/picking";
 import { PICTURE_TYPES, pictureProblem } from "../lib/picture-files";
 import { blankDeck, UNTITLED } from "../lib/templates";
 import { changedSlide, DECK_FIELD, historyShortcut } from "../state/history";
@@ -228,7 +229,19 @@ export function DeckEditor({
   const { copying, copy } = useCopyDeck();
   const readOnly = item.canWrite === false;
   const sessionForPictures = useContext(SlideSessionContext);
-  const [selected, setSelected] = useState(deck.slides[0]?.id);
+  const [picks, setPicks] = useState<Picked>({
+    current: deck.slides[0]?.id,
+    ids: new Set(deck.slides.slice(0, 1).map(({ id }) => id)),
+  });
+  /** Where a range of slides starts: the last one chosen by itself. */
+  const anchor = useRef<string>(undefined);
+  /** On a touch screen, where there is no Shift key to hold. */
+  const [picking, setPicking] = useState(false);
+  const setSelected = useCallback((id: string | undefined) => {
+    anchor.current = id;
+    setPicking(false);
+    setPicks({ current: id, ids: new Set(id ? [id] : []) });
+  }, []);
   const [presenting, setPresenting] = useState<string>();
   const [dialog, setDialog] = useState<"share" | "markdown" | "picture-address" | "history">();
   const [printing, setPrinting] = useState<"ask" | "notes" | "browser">();
@@ -276,7 +289,10 @@ export function DeckEditor({
     (text: string) => setAnnouncement((previous) => (previous === text ? `${text}\u00a0` : text)),
     [],
   );
-  const slide = deck.slides.find((entry) => entry.id === selected) ?? deck.slides[0];
+  const slide = deck.slides.find((entry) => entry.id === picks.current) ?? deck.slides[0];
+  const order = deck.slides.map(({ id }) => id);
+  /** Without slides that are gone, and always with the one being edited. */
+  const picked = new Set(order.filter((id) => id === slide?.id || picks.ids.has(id)));
   const latest = () =>
     store.getSnapshot().decks.find((entry) => entry.url === store.resolveUrl(url));
   /** Every edit starts from the store's deck, not this render's: a save may have landed since. */
@@ -342,36 +358,68 @@ export function DeckEditor({
       if (focusTitle) stage?.querySelector("textarea")?.focus({ preventScroll: true });
       stage?.scrollIntoView?.({ block: "nearest" });
     });
+  const told = (ids: ReadonlySet<string>) => slidesCalled(order, ids);
   const actions: SlideActions = {
-    select: setSelected,
+    pick: (id, how) => {
+      if (how === "only") {
+        setSelected(id);
+        return;
+      }
+      const next = pick(order, { current: slide?.id, ids: picked }, id, how, anchor.current);
+      if (how === "toggle") anchor.current = id;
+      setPicks(next);
+      announce(next.ids.size === 1 ? "1 slide chosen" : `${next.ids.size} slides chosen`);
+    },
+    pickSeveral: setPicking,
     add: (after) => {
       add(after);
       showSlide(true);
     },
     duplicate: (id) => {
-      const copy = crypto.randomUUID();
-      const at = position(id);
-      edit(({ slides }) => ({ slides: duplicateSlide(slides, at, copy) }));
-      setSelected(copy);
-      announce(`Duplicated slide ${at + 1}`);
-      focusSlide(copy);
+      const ids = together(picked, id);
+      const copies = new Map([...ids].map((original) => [original, crypto.randomUUID()]));
+      edit(({ slides }) => ({
+        slides: duplicateSlides(slides, ids, (original) => copies.get(original) as string),
+      }));
+      const current = copies.get(id);
+      anchor.current = current;
+      setPicks({ current, ids: new Set(copies.values()) });
+      announce(`Duplicated ${told(ids)}`);
+      focusSlide(current);
     },
     remove: (id) => {
-      const at = position(id);
-      const next = (deck.slides[at + 1] ?? deck.slides[at - 1])?.id;
-      edit(({ slides }) => ({ slides: deleteSlide(slides, at) }));
+      const ids = together(picked, id);
+      const last = order.findLastIndex((entry) => ids.has(entry));
+      const next = order[last + 1] ?? order.findLast((entry) => !ids.has(entry));
+      edit(({ slides }) => ({ slides: renumber(slides.filter((entry) => !ids.has(entry.id))) }));
       setSelected(next);
-      announce(`Deleted slide ${at + 1}`);
+      announce(`Deleted ${told(ids)}`);
       focusSlide(next);
     },
     move: (id, to) => {
-      edit(({ slides }) => ({ slides: reorderSlides(slides, position(id), to) }));
-      setSelected(id);
-      announce(`Moved to position ${to + 1} of ${deck.slides.length}`);
+      const ids = together(picked, id);
+      const moved = moveSlides(deck.slides, ids, to);
+      edit(({ slides }) => ({ slides: moveSlides(slides, ids, to) }));
+      if (!picked.has(id)) setSelected(id);
+      const first = moved.findIndex((entry) => ids.has(entry.id)) + 1;
+      announce(
+        ids.size === 1
+          ? `Moved to position ${first} of ${order.length}`
+          : `Moved ${ids.size} slides to positions ${first} to ${first + ids.size - 1} of ${order.length}`,
+      );
       focusSlide(id);
     },
+    nudge: (id, by) => {
+      const ids = together(picked, id);
+      const edge = (by < 0 ? order.find : order.findLast).call(order, (entry) => ids.has(entry));
+      const to = order.indexOf(edge as string) + by;
+      if (to >= 0 && to < order.length) actions.move(id, to);
+    },
     skip: (id, hidden) => {
-      changeSlide(id, { hidden });
+      const ids = together(picked, id);
+      edit(({ slides }) => ({
+        slides: slides.map((entry) => (ids.has(entry.id) ? { ...entry, hidden } : entry)),
+      }));
       announce(hidden ? "Skipped when presenting" : "Shown when presenting");
     },
   };
@@ -504,11 +552,14 @@ export function DeckEditor({
       // Presenting fills the window instead.
     });
   };
-  const stopPresenting = useCallback((shown: string | undefined) => {
-    setPresenting(undefined);
-    if (shown) setSelected(shown);
-    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-  }, []);
+  const stopPresenting = useCallback(
+    (shown: string | undefined) => {
+      setPresenting(undefined);
+      if (shown) setSelected(shown);
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    },
+    [setSelected],
+  );
   const exportPptx = () => {
     // The ref stops a second click that lands before the disabled state renders.
     if (exportingNow.current) return;
@@ -733,11 +784,14 @@ export function DeckEditor({
             onLinkPicture={() => setDialog("picture-address")}
             onMarkdown={() => setDialog("markdown")}
             actions={actions}
+            picked={picked}
           />
         )}
         <Filmstrip
           deck={deck}
           selected={slide?.id}
+          picked={picked}
+          picking={picking}
           readOnly={readOnly}
           actions={actions}
           comments={comments.counts}
