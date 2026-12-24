@@ -319,6 +319,7 @@ describe("other servers and other pods", () => {
     const http = view();
     const response = await http(FILE);
     expect(response).toBe(await server.mock.results[0]?.value);
+    expect(server.mock.calls[0]).toEqual([FILE]);
     requests = [];
     await http(`${FILE}.acl`);
     await http(FOLDER);

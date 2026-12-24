@@ -440,7 +440,8 @@ export function createWacView({
         return answer(response, null, headers, address);
       }
     }
-    const response = await fetch(input, init);
+    // A plain call stays one: the transport sees exactly what the caller sent.
+    const response = await (init === undefined ? fetch(input) : fetch(input, init));
     return wac ? response : translateLinks(address, response, method === "HEAD");
   };
 }
