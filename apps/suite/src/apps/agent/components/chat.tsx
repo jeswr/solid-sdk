@@ -33,12 +33,12 @@ import {
 import { proposalSentence } from "../lib/approval-details";
 import {
   asChange,
-  backInBox,
   chatWork,
   dropChatWork,
   focusNew,
   openChatWork,
   type PendingTurn,
+  takenBack,
   turnTime,
   withoutChange,
 } from "../lib/chat-work";
@@ -433,15 +433,15 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   }, [proposals, progress, lookup, records.reload, outlook, accounts, deciding, decide, work]);
 
   const takeBack = ({ text: words, about: request }: Pick<PendingTurn, "text" | "about">) => {
-    work.set((current) => ({
-      text: backInBox(words, current.text),
-      about: current.about ?? request,
-    }));
+    work.set((current) => takenBack(current, words, request));
     composer.current?.focus();
   };
-  // "Change: make it shorter" stays about the draft that it was about.
-  const again = ({ text: words, refersToProposal: [ref] }: ConversationTurn) =>
-    takeBack({ text: words, about: ref ? requests.find(ref)?.proposal : undefined });
+  // "Change: make it shorter" stays about the draft that it was about. When that can't be read,
+  // the words come back alone, so that they never change another draft.
+  const again = ({ text: words, refersToProposal: [ref] }: ConversationTurn) => {
+    const request = ref ? requests.find(ref)?.proposal : undefined;
+    takeBack({ text: ref && !request ? withoutChange(words) : words, about: request });
+  };
   const discard = (turn: PendingTurn) => {
     work.set((current) => ({
       pending: current.pending.filter(({ key }) => key !== turn.key),

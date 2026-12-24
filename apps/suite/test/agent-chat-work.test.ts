@@ -20,6 +20,7 @@ import {
   type PendingTurn,
   searchedFor,
   takeFocusNew,
+  takenBack,
   turnTime,
   withoutChange,
 } from "../src/apps/agent/lib/chat-work";
@@ -116,6 +117,22 @@ describe("what is being written in a conversation", () => {
     expect(withoutChange("Change: make it shorter")).toBe("make it shorter");
     expect(backInBox("First", " ")).toBe("First");
     expect(backInBox("First", "Second")).toBe("First\n\nSecond");
+    const box = { pending: [], saved: [] };
+    const one = { id: "one" } as ActionProposal;
+    const two = { id: "two" } as ActionProposal;
+    // With nothing else written, the message brings its own request, or none.
+    for (const text of ["", "Change: "]) {
+      expect(takenBack({ ...box, text, about: two }, "Hi", one)).toEqual({
+        text: "Hi",
+        about: one,
+      });
+      expect(takenBack({ ...box, text, about: two }, "Hi", undefined).about).toBeUndefined();
+    }
+    expect(takenBack({ ...box, text: "Yes", about: two }, "Hi", one)).toEqual({
+      text: "Hi\n\nYes",
+      about: two,
+    });
+    expect(takenBack({ ...box, text: "Yes" }, "Hi", one).about).toBe(one);
     // Asked for twice, it is there once.
     expect(backInBox("First", "First")).toBe("First");
     expect(backInBox("First", "First\n\nSecond")).toBe("First\n\nSecond");
