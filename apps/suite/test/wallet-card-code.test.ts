@@ -50,6 +50,8 @@ it("says why something can't be in a code of its kind", () => {
   expect(problem("qr", " ")).toContain("Type what the code holds");
   for (const kind of ["qr", "aztec", "pdf417", "data-matrix"] as const)
     expect(problem(kind, "zoë ☃")).toBeUndefined();
+  expect(problem("qr", "one\ntwo\tthree")).toBeUndefined();
+  expect(problem("qr", "one\u001dtwo")).toContain("hidden signs");
   expect(problem("code128", "GYM 108")).toBeUndefined();
   expect(problem("code128", "CAFÉ")).toContain("plain letters");
   expect(problem("ean", "5012345678900")).toBeUndefined();

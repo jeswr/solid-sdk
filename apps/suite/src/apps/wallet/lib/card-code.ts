@@ -125,6 +125,9 @@ export function parseCode(token: string | undefined): CardCode | undefined {
 /** Why a code can't be drawn, or nothing when it can. */
 export function codeProblem({ kind, content }: CardCode): string | undefined {
   if (!content.trim()) return "Type what the code holds, or remove the code.";
+  // Some licences and parcels use separators no document in the pod can hold: they would be dropped.
+  if (/(?![\t\n\r])\p{Cc}/u.test(content))
+    return "This code has hidden signs in it that Wallet can't keep.";
   return CODE_RULES[kind].problem?.(content);
 }
 /** A code of the chosen kind for a number typed as the card prints it. */

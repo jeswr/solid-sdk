@@ -119,6 +119,27 @@ it("refuses a code that holds data instead of text", async () => {
   expect(await engine.readCode(picture, true)).toEqual({ state: "inexact" });
 });
 
+// The pod's documents lose these separators without a word, and the code with them.
+it("refuses a code with separators that would be lost on the way to the pod", async () => {
+  const { writeBarcode } = await import("zxing-wasm/writer");
+  await engine.drawCode({ kind: "qr", content: "loads the module" });
+  const { symbol } = await writeBarcode("ID\u001dWILDER\u001eALICE", {
+    format: "QRCode",
+    scale: 1,
+  });
+  let path = "";
+  for (let y = 0; y < symbol.height; y++)
+    for (let x = 0; x < symbol.width; x++)
+      if (!symbol.data[y * symbol.width + x]) path += `M${x + 4} ${y + 4}h1v1h-1z`;
+  const picture = photograph({
+    shape: "matrix",
+    path,
+    width: symbol.width + 8,
+    height: symbol.height + 8,
+  });
+  expect(await engine.readCode(picture, true)).toEqual({ state: "inexact" });
+});
+
 it("keeps the drawing module for offline use, through the service worker", async () => {
   // jsdom has none.
   await engine.keepDrawingOffline();

@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import AxeBuilder from "@axe-core/playwright";
 import { credentialToJsonLd, generateKeyPairForSuite, issue } from "@jeswr/solid-vc";
 import { expect, type Page, test } from "@playwright/test";
@@ -142,6 +144,102 @@ test("holds a membership up as a barcode, and the back button closes an open car
   // The address opens the same card again.
   await page.goto("/wallet?card=demo-passport.ttl");
   await expect(detail).toBeVisible();
+});
+/** A picture of a code, as a person's screenshot of a ticket would be. */
+async function codePicture(content: string, format: "QRCode" | "AztecCode") {
+  const { prepareZXingModule, writeBarcode } = await import("zxing-wasm/writer");
+  const file = createRequire(import.meta.url).resolve("zxing-wasm/writer/zxing_writer.wasm");
+  const wasmBinary = new Uint8Array(await readFile(file)).buffer;
+  prepareZXingModule({ overrides: { wasmBinary } });
+  const { image, error } = await writeBarcode(content, { format, scale: 8 });
+  if (!image) throw new Error(error);
+  return Buffer.from(await image.arrayBuffer());
+}
+test("shows the sample ticket's own code large and square, in black on white", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/wallet?card=demo-flight.ttl&view=show");
+  const show = page.getByRole("dialog", { name: "Flight to Lisbon", exact: true });
+  const code = show.getByRole("img", { name: "Aztec code for Flight to Lisbon" });
+  await expect(code).toBeVisible();
+  const box = await code.boundingBox();
+  expect(box?.width).toBe(box?.height);
+  expect(box?.width).toBeGreaterThan(280);
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(375);
+  await axe(page);
+  await page.goto("/wallet?card=demo-loyalty.ttl&view=show");
+  await expect(page.getByRole("img", { name: "EAN barcode for Green Lane Market" })).toBeVisible();
+});
+test("reads a ticket's code from a photo, shows it again after a reload and removes it", async ({
+  page,
+}) => {
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(request.url()));
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("button", { name: /^Ticket or booking/ }).click();
+  const add = page.getByRole("dialog", { name: "Add ticket or booking", exact: true });
+  await add.getByLabel("From a photo").setInputFiles({
+    name: "garden.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jqQoAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
+  await expect(add.getByRole("alert")).toContainText("No code was found in that picture");
+  await add.getByLabel("From a photo").setInputFiles({
+    name: "ticket.png",
+    mimeType: "image/png",
+    buffer: await codePicture("https://tickets.example/t/AB34", "QRCode"),
+  });
+  await expect(add.getByRole("img", { name: "QR code" })).toBeVisible();
+  await expect(add.getByLabel("Kind of code")).toHaveValue("qr");
+  await expect(add.getByLabel("What it holds")).toHaveValue("https://tickets.example/t/AB34");
+  await axe(page);
+  await add.getByLabel("Name for this card").fill("Meadow concert");
+  await add.getByRole("button", { name: "Add to wallet", exact: true }).click();
+  await expect(add).toBeHidden();
+  await saved(page);
+  await page.reload();
+  await page.getByRole("button", { name: "Meadow concert", exact: true }).click();
+  const detail = page.getByRole("dialog", { name: "Meadow concert", exact: true });
+  await detail.getByRole("button", { name: "Show code" }).click();
+  await expect(page.getByRole("img", { name: "QR code for Meadow concert" })).toBeVisible();
+  // ZXing comes from the suite itself, never from the CDN it would use by default.
+  const modules = requests.filter((url) => url.includes(".wasm") && url.includes("zxing"));
+  expect(modules.length).toBeGreaterThan(0);
+  for (const url of modules) expect(new URL(url).origin).toBe(new URL(page.url()).origin);
+  await page.goBack();
+  await detail.getByRole("button", { name: "Edit" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit Meadow concert", exact: true });
+  await edit.getByRole("button", { name: "Remove code" }).click();
+  await edit.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(detail.getByRole("button", { name: "Show code" })).toHaveCount(0);
+});
+test("draws a card's code without a connection once the card has been opened", async ({
+  page,
+  context,
+}) => {
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await page.goto("/wallet?card=demo-flight.ttl");
+  await expect(page.getByRole("button", { name: "Show code" })).toBeVisible();
+  const kept = () =>
+    page.evaluate(async () => {
+      for (const name of await caches.keys())
+        for (const { url } of await (await caches.open(name)).keys())
+          if (/zxing_writer\.[^/]*wasm$/.test(url)) return true;
+      return false;
+    });
+  await expect.poll(kept).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await page.getByRole("button", { name: "Show code" }).click();
+  await expect(page.getByRole("img", { name: "Aztec code for Flight to Lisbon" })).toBeVisible();
+  await context.setOffline(false);
 });
 test("filters by kind and puts a renewal in Tasks", async ({ page }) => {
   await page.getByRole("button", { name: "Memberships 3" }).click();
