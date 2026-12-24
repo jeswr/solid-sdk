@@ -1664,11 +1664,34 @@ export async function deleteForever(
   driveRoot: string,
   entries: readonly TrashEntry[],
 ): Promise<BatchResult<TrashEntry>> {
-  return exclusiveBatch(
+  const result = await exclusiveBatch(
     client,
     entries.map((entry) => entry.url),
     (scoped) => deleteForeverUnlocked(scoped, driveRoot, entries),
   );
+  for (const { original } of result.done)
+    result.failed.push(...(await removePresentationPictures(client, original)));
+  return result;
+}
+
+/** The pictures uploaded to a presentation lie beside it, and are of no use once it is gone. */
+async function removePresentationPictures(
+  client: DriveClient,
+  original: string,
+): Promise<{ url: string; error: unknown }[]> {
+  const folder = new URL("slides/", client.storageUrl).href;
+  if (!original.startsWith(folder)) return [];
+  try {
+    const { isUploadedTo } = await import("@jeswr/solid-slides");
+    if (await exists(client, original)) return [];
+    const failed: { url: string; error: unknown }[] = [];
+    for (const { url } of await client.list(folder))
+      if (isUploadedTo(original, url))
+        await removeTrashItem(client, url).catch((error: unknown) => failed.push({ url, error }));
+    return failed;
+  } catch (error) {
+    return [{ url: original, error }];
+  }
 }
 
 async function deleteForeverUnlocked(
