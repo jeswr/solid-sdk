@@ -488,3 +488,74 @@ it("tells the principal's trace that a pre-stop trust approval is refused (sst-a
     }),
   ]);
 });
+
+it("binds the step in progress when a stop arrives behind a slow handler (sst-ans.59)", async () => {
+  const f = await controlsFixture();
+  let finish = () => {};
+  const waiting = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let entered = () => {};
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const onInvoke = vi.fn(async (ctx: Parameters<typeof f.onInvoke>[0]) => {
+    entered();
+    await waiting;
+    return f.onInvoke(ctx);
+  });
+  const runtime = await f.make({ handlers: [{ ...f.handler, onInvoke }] });
+  const received = runtime.receive(await f.signed(1));
+  await started;
+  const signing = vi.spyOn(authenticity, "sign");
+  try {
+    const stopped = runtime.stop(await f.instruction("stop", 1));
+    // The instruction is judged when it arrives, not when the slow handler lets it through.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    f.advance(2 * 3600_000);
+    finish();
+    expect(await received).toMatchObject({ reason: "stopped-by-principal", outbound: [] });
+    expect(await stopped).toMatchObject({ disposition: "local" });
+    expect(signing).not.toHaveBeenCalled();
+  } finally {
+    signing.mockRestore();
+  }
+  expect(Object.keys(f.store.load().outbox)).toHaveLength(0);
+  expect(runtime.principalControl()).toMatchObject({ stopped: true, sequence: 1 });
+  await runtime.resume(await f.instruction("resume", 2));
+  expect((await f.start(runtime)).outbound).toHaveLength(1);
+});
+
+it("does not stop work in progress for an instruction it refuses (sst-ans.59)", async () => {
+  const f = await controlsFixture();
+  let finish = () => {};
+  const waiting = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const handler = {
+    ...f.handler,
+    onInvoke: async (ctx: Parameters<typeof f.onInvoke>[0]) => {
+      await waiting;
+      return f.onInvoke(ctx);
+    },
+  };
+  const runtime = await f.make({ handlers: [handler] });
+  const received = runtime.receive(await f.signed(1));
+  const stopped = runtime.stop(await f.instruction("stop", 1, f.peer.ownerKey));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  finish();
+  expect((await received).outbound).toHaveLength(1);
+  expect(await stopped).toMatchObject({ disposition: "rejected", reason: "not-authorised" });
+  expect((await f.start(runtime)).outbound).toHaveLength(1);
+});
+
+it("signs no protocol statement for another party while stopped (sst-ans.58)", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ sourceKey: f.receiver.ownerKey });
+  const state = () => runtime.protocolStatement("joint.message", {}, "urn:purpose:fictional");
+  expect((await state()).jws).toEqual(expect.any(String));
+  await runtime.stop(await f.instruction("stop", 1));
+  await expect(state()).rejects.toMatchObject({ reason: "stopped-by-principal" });
+  await runtime.resume(await f.instruction("resume", 2));
+  expect((await state()).jws).toEqual(expect.any(String));
+});

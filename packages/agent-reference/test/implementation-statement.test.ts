@@ -756,3 +756,37 @@ it("preserves the activation before each retained statement interval through rep
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("withholds a receipt when the stop arrives while the adapter is answering (sst-ans.59)", async () => {
+  const f = await controlsFixture();
+  const id = "urn:test:slow-adapter-effect";
+  const conversation = await owedReceipt(f, id);
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  let asked = () => {};
+  const started = new Promise<void>((resolve) => {
+    asked = resolve;
+  });
+  const reconcile = vi.fn(async () => {
+    asked();
+    await answered;
+    return { conclusion: "not-executed" as const, reason: "fixture" };
+  });
+  const runtime = await f.make({ effects: [{ id, execute: vi.fn(), reconcile }] });
+  const step = runtime.reconcile();
+  await started;
+  const stopped = runtime.stop(await f.instruction("stop", 1));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  answer();
+  expect((await step).outbound).toEqual([]);
+  expect(await stopped).toMatchObject({ disposition: "local" });
+  // The outcome is recorded; only the receipt waits for the principal.
+  expect(f.store.load().effects[id]).toMatchObject({
+    conclusion: "not-executed",
+    receiptSent: false,
+  });
+  await runtime.resume(await f.instruction("resume", 2));
+  expect((await runtime.reconcile()).outbound).toMatchObject([{ kind: "receipt", conversation }]);
+});

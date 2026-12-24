@@ -891,6 +891,17 @@ it("signs the available completeness references without marking the joint result
   expect(result.ok && result.statement).not.toHaveProperty("partial");
 });
 
+it("signs no joint result once the principal has stopped the agent (sst-ans.58)", async () => {
+  const f = await jointSender({ requireCompleteness: true });
+  const joint = required((f.statement.derivation as JsonObject).joint) as JsonObject;
+  const runtime = f.runtime as unknown as { state: { principalControl?: unknown } };
+  runtime.state.principalControl = { stopped: true, sequence: 1 };
+  expect(await f.runtime.jointResult(f.fixed.rule, joint)).toEqual({
+    ok: false,
+    reason: "stopped-by-principal",
+  });
+});
+
 it("admits no total when the requester signs different subjects under one session ID", async () => {
   const root = new URL("..", import.meta.url).pathname;
   const { profile, scenario } = loadCase(root, "cohort-count");

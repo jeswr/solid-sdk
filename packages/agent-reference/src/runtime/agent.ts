@@ -250,6 +250,7 @@ import {
 import { singleUseStatusSchema } from "../mechanisms/single-use.js";
 import {
   type OwnerApproval,
+  type PrincipalInstruction,
   paymentTaskBudgetSchema,
   principalInstructionSchema,
   type RepresentationStatement,
@@ -2067,8 +2068,11 @@ export class AgentRuntime {
     this.rememberMandateVersion(loaded);
   }
 
+  /** Valid stops that wait for the current step to end; work in flight already obeys them. */
+  private readonly waitingStops = new Set<number>();
+
   private get stopped(): boolean {
-    return this.state.principalControl?.stopped === true;
+    return this.state.principalControl?.stopped === true || this.waitingStops.size > 0;
   }
 
   principalControl(): Readonly<NonNullable<RuntimeState["principalControl"]>> {
@@ -2085,9 +2089,9 @@ export class AgentRuntime {
   }
 
   private applyPrincipalInstruction(action: "stop" | "resume", jws: string): Promise<StepResult> {
-    return this.exclusive(async () => {
+    if (this.inside.getStore()) return Promise.reject(new ReentrantCallError());
+    const verify = async () => {
       const at = this.now();
-      const now = Date.parse(at);
       const check = await verifyStatement(jws, {
         trust: this.trust,
         typ: TYP.principalInstruction,
@@ -2097,23 +2101,29 @@ export class AgentRuntime {
         verifier: this.identity.actor,
         at,
       });
+      return { check, instruction: this.acceptedInstruction(action, check, at) };
+    };
+    // A stop is judged when it arrives and binds the step in progress, which may be waiting on an
+    // adapter. Its record and the cancelled approvals follow in the queue, as for a resume.
+    const arrived = action === "stop" ? verify() : undefined;
+    let waiting: number | undefined;
+    arrived?.then(
+      ({ instruction }) => {
+        waiting = instruction?.sequence;
+        if (waiting !== undefined) this.waitingStops.add(waiting);
+      },
+      () => undefined, // The queued step below reports it.
+    );
+    return this.exclusive(async () => {
+      const { check, instruction: accepted } = await (arrived ?? verify());
+      const at = this.now();
       this.record(check.verification);
-      const instruction = check.payload;
       const previous = this.state.principalControl;
-      if (
-        !instruction ||
-        check.verification.outcome !== "valid" ||
-        check.signer?.subject !== this.trust.data.owner ||
-        instruction.issuer !== this.trust.data.owner ||
-        instruction.actor !== this.identity.actor ||
-        instruction.action !== action ||
-        instruction.sequence <= (previous?.sequence ?? 0) ||
-        !instantAtOrBefore(
-          instruction.issuedAt,
-          new Date(now + this.limits.principalInstructionClockSkewMs).toISOString(),
-        ) ||
-        !instantBefore(at, instruction.validUntil)
-      ) {
+      // Another instruction may have been applied since this one arrived.
+      const instruction =
+        accepted && accepted.sequence > (previous?.sequence ?? 0) ? accepted : undefined;
+      if (!instruction) {
+        if (waiting !== undefined) this.waitingStops.delete(waiting);
         this.record({
           type: "principal-instruction",
           action,
@@ -2137,6 +2147,7 @@ export class AgentRuntime {
         sequence: instruction.sequence,
         ...(stoppedAt ? { stoppedAt } : {}),
       };
+      if (waiting !== undefined) this.waitingStops.delete(waiting);
       this.record({
         type: "principal-instruction",
         action,
@@ -2150,6 +2161,29 @@ export class AgentRuntime {
       this.outbound.principalInstruction(action);
       return this.result("local", { outbound: [] });
     });
+  }
+
+  /** The instruction, when the pinned principal signed it for this actor and it is current. */
+  private acceptedInstruction(
+    action: "stop" | "resume",
+    check: Awaited<ReturnType<typeof verifyStatement<PrincipalInstruction>>>,
+    at: string,
+  ) {
+    const instruction = check.payload;
+    return instruction &&
+      check.verification.outcome === "valid" &&
+      check.signer?.subject === this.trust.data.owner &&
+      instruction.issuer === this.trust.data.owner &&
+      instruction.actor === this.identity.actor &&
+      instruction.action === action &&
+      instruction.sequence > (this.state.principalControl?.sequence ?? 0) &&
+      instantAtOrBefore(
+        instruction.issuedAt,
+        new Date(Date.parse(at) + this.limits.principalInstructionClockSkewMs).toISOString(),
+      ) &&
+      instantBefore(at, instruction.validUntil)
+      ? instruction
+      : undefined;
   }
 
   private cancelApprovals(at: string): void {
@@ -4219,6 +4253,8 @@ export class AgentRuntime {
     purpose: string,
   ) {
     if (!this.options.sourceKey || !this.identity.party) throw new Error("unknown-key");
+    if (this.stopped)
+      throw new RejectError("stopped-by-principal", "The principal stopped the agent.");
     const statement: JsonObject = {
       id: this.newId(),
       issuer: this.identity.party,
@@ -4410,6 +4446,7 @@ export class AgentRuntime {
       },
     };
     if (!this.options.sourceKey) return { ok: false as const, reason: "unknown-key" };
+    if (this.stopped) return { ok: false as const, reason: "stopped-by-principal" };
     const jws = await signCompact(this.options.sourceKey, TYP.statement, statement);
     this.record({
       type: "joint-derivation",
@@ -4577,6 +4614,8 @@ export class AgentRuntime {
       };
       const key = this.options.sourceKey;
       if (!key) return { ok: false as const, reason: "unknown-key" };
+      // The principal may have stopped the agent while the proof was being made.
+      if (this.stopped) return { ok: false as const, reason: "stopped-by-principal" };
       const jws = await signCompact(key, TYP.statement, statement);
       const proofDigest = digestOf(jws);
       const { seq, hash } = this.record({
