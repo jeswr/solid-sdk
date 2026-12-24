@@ -10,7 +10,6 @@ import { policyToRdf } from "@jeswr/solid-odrl";
 import { termsEqual } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { Store } from "n3";
-import { isGrantableTarget } from "../roles/targets.js";
 import {
   accessModel,
   applyGrant,
@@ -35,8 +34,15 @@ import {
   scoped,
   transport,
 } from "./http.js";
-import { type AccessRequestEntry, type ParsedRequest, project, type RequestMode } from "./inbox.js";
+import {
+  type AccessRequestEntry,
+  type ParsedRequest,
+  project,
+  type RequestEntry,
+  type RequestMode,
+} from "./inbox.js";
 import { set, turtle, values } from "./rdf.js";
+import { assertGrantable, assertSharable, requestedResources } from "./resources.js";
 import { resolveTargets } from "./targets.js";
 import { ACCM, DCT, DPV, LDP, RDF } from "./vocab.js";
 
@@ -72,6 +78,25 @@ export interface DecideOptions {
   signal?: AbortSignal;
   /** Refuse changed consent scope before any writes. May be JSON round-tripped. */
   expected?: DecisionPreview;
+  /**
+   * For a request naming one of the owner's files or folders: the other files the owner's app needs
+   * to open it (a document's folder, a note's pictures), from the owner's own code. Each is checked
+   * like the resource, never gets a wider role than it, and is listed in the preview, the records and
+   * the receipt, so revoking covers it. One that no longer exists is left out. Not asked when an
+   * approval already recorded is resumed.
+   */
+  companions?: (resource: string, role: "viewer" | "editor") => Promise<readonly Companion[]>;
+  /**
+   * The owner's own name for the one resource asked for. Sent to the requester with an approval,
+   * never with a denial.
+   */
+  resourceName?: string;
+}
+
+/** Another file an approved resource can't be opened without. */
+export interface Companion {
+  url: string;
+  role: "viewer" | "editor";
 }
 
 export interface DecisionTarget {
@@ -136,8 +161,13 @@ export interface RecordedChoices {
   expiresAt?: Date;
 }
 
-/** A readable request, as decide() projects it. */
-export type RequestEntry = Exclude<AccessRequestEntry, { status: "unreadable" }>;
+export type { RequestEntry } from "./inbox.js";
+
+/**
+ * How `modesByType` was read when a decision was recorded: 2 is the rule since sst-03f1, where only
+ * a class's own rules apply to it. Records written before the stamp (sst-50a2) carry none.
+ */
+export const PROJECTION_VERSION = 2;
 
 export interface Snapshot {
   grantId: string;
@@ -156,6 +186,10 @@ export interface Snapshot {
   purpose?: string;
   expiresAt?: string;
   decidedAt: string;
+  /** Which rule read the request (PROJECTION_VERSION); absent on records from before the stamp. */
+  projection?: typeof PROJECTION_VERSION;
+  /** The modes the request asked for per type, as read then; present exactly when stamped. */
+  asked?: Record<string, RequestMode[]>;
   /** The owner's own choices, so a resumed approval can refuse different ones. */
   chosen: { dataTypes: string[]; viewer: boolean; role?: "viewer" | "editor" | null };
 }
@@ -472,6 +506,21 @@ function recordedChoices(snapshot: Snapshot): RecordedChoices {
   };
 }
 
+/** The same types with the same modes, whatever their order. */
+function sameModes(left: unknown, right: Record<string, RequestMode[]>): boolean {
+  const canonical = (asked: Record<string, RequestMode[]>) =>
+    JSON.stringify(
+      Object.entries(asked)
+        .map(([type, modes]) => [type, [...modes].sort().join()])
+        .sort(),
+    );
+  try {
+    return canonical(left as Record<string, RequestMode[]>) === canonical(right);
+  } catch {
+    return false;
+  }
+}
+
 export async function validateSnapshot(
   snapshot: Snapshot,
   entry: RequestEntry,
@@ -481,6 +530,11 @@ export async function validateSnapshot(
   if (
     !withinRequest(snapshot, entry) ||
     snapshot.schemaVersion !== "1" ||
+    // A stamp names a rule this version knows, and the modes that rule read from this request.
+    (snapshot.projection === undefined
+      ? snapshot.asked !== undefined
+      : snapshot.projection !== PROJECTION_VERSION ||
+        !sameModes(snapshot.asked, entry.modesByType)) ||
     (snapshot.expiresAt !== undefined && !isIsoInstant(snapshot.expiresAt)) ||
     // The owner's choices are a sorted set of requested types, holding every granted type.
     !isSortedSet(snapshot.chosen?.dataTypes) ||
@@ -526,17 +580,6 @@ export async function validateSnapshot(
   }
   agentUrl(snapshot.agent);
   for (const target of snapshot.targets) assertGrantable(target, options.storage);
-}
-
-/**
- * Targets an approval may never grant: see `isGrantableTarget` (outside storage, the storage
- * root, the owner's settings, access-control and metadata documents and ambiguous encodings).
- */
-function assertGrantable(target: string, storage: string): void {
-  // scoped() refuses any other origin with its own error first.
-  scoped(storage, target);
-  if (!isGrantableTarget(target, storage))
-    throw new Error(`${target} can't be shared through an access request`);
 }
 
 /** Exactly the grant checks shared by previews, initial decisions and recovery. */
@@ -739,8 +782,7 @@ async function complete(
 }
 
 async function notify(
-  id: string,
-  requester: string,
+  { id, requester, ...entry }: RequestEntry,
   approved: boolean,
   options: DecideOptions,
 ): Promise<boolean> {
@@ -760,6 +802,14 @@ async function notify(
     set(activity, subject, RDF.type, `${as}${approved ? "Accept" : "Reject"}`, true);
     set(activity, subject, `${as}actor`, options.webId, true);
     set(activity, subject, `${as}object`, id, true);
+    set(activity, subject, `${as}published`, (options.now ?? (() => new Date()))());
+    // The requester can't read their request back, so say which of their questions this answers.
+    const [resource, ...more] = requestedResources(entry, options.storage);
+    if (resource !== undefined && more.length === 0 && entry.dataTypes.length === 1) {
+      set(activity, subject, `${as}target`, resource, true);
+      if (approved && options.resourceName)
+        set(activity, subject, `${as}summary`, options.resourceName);
+    }
     const response = await fetchFn(inbox, {
       method: "POST",
       headers: { "content-type": "text/turtle" },
@@ -882,7 +932,7 @@ async function runDecision(
     return {
       status: "denied",
       receiptUrl,
-      notified: await notify(id, parsed.requester, false, options),
+      notified: await notify(parsed, false, options),
       expiryEnforced: false,
     };
   }
@@ -926,13 +976,20 @@ async function runDecision(
     const perTarget = new Map<string, Set<RequestMode>>();
     const targetDataTypes: Record<string, string[]> = {};
     const granted: string[] = [];
+    // A file or folder asked for by its own address resolves to itself and nothing else.
+    const resources = new Set(requestedResources(parsed, storage));
+    const sharing = { storage, webId: owner, request: id };
     for (const type of dataTypes) {
       const typeModes = (parsed.modesByType[type] ?? []).filter(
         (mode) => !viewer || mode === "read",
       );
       if (typeModes.length === 0) continue;
       granted.push(type);
-      for (const target of await resolveTargets([type], options, fetchFn, publicFetch)) {
+      if (resources.has(type)) assertSharable(type, sharing);
+      const found = resources.has(type)
+        ? [type]
+        : await resolveTargets([type], options, fetchFn, publicFetch);
+      for (const target of found) {
         assertGrantable(target, storage);
         const modes = perTarget.get(target) ?? new Set<RequestMode>();
         for (const mode of typeModes) modes.add(mode);
@@ -941,6 +998,26 @@ async function runDecision(
         targetDataTypes[target].push(type);
       }
     }
+    if (options.companions)
+      for (const type of granted.filter((candidate) => resources.has(candidate))) {
+        const role = roleFor([...(perTarget.get(type) as Set<RequestMode>)]);
+        const seen = new Set<string>();
+        for (const companion of await options.companions(type, role)) {
+          if (companion.url === type || seen.has(companion.url)) continue;
+          seen.add(companion.url);
+          if (seen.size > MAX_MEMBERS) throw new RangeError("Too many files to share");
+          assertSharable(companion.url, sharing);
+          const head = await fetchFn(companion.url, { method: "HEAD" });
+          if (head.status === 404 || head.status === 410) continue;
+          const modes = perTarget.get(companion.url) ?? new Set<RequestMode>();
+          for (const mode of ROLE_MODES[role === "editor" ? companion.role : "viewer"])
+            modes.add(mode);
+          perTarget.set(companion.url, modes);
+          targetDataTypes[companion.url] = [
+            ...new Set([...(targetDataTypes[companion.url] ?? []), type]),
+          ];
+        }
+      }
     if (perTarget.size === 0) throw new Error("Decision grants no requested modes");
     if (perTarget.size > MAX_MEMBERS) throw new RangeError("Invalid resolved target count");
     const targets = [...perTarget.keys()].sort();
@@ -964,6 +1041,8 @@ async function runDecision(
       schemaVersion: "1",
       model,
       decidedAt: now,
+      projection: PROJECTION_VERSION,
+      asked: structuredClone(parsed.modesByType),
       chosen: { dataTypes, viewer, role: decision.role ?? null },
       ...(parsed.purpose !== undefined && { purpose: parsed.purpose }),
       ...(decision.expiresAt !== undefined && { expiresAt: decision.expiresAt.toISOString() }),
@@ -1023,7 +1102,7 @@ async function runDecision(
       ...(snapshot.expiresAt !== undefined && { expiresAt: new Date(snapshot.expiresAt) }),
     },
     ...locations,
-    notified: await notify(id, snapshot.agent, true, options),
+    notified: await notify(parsed, true, options),
     expiryEnforced: false,
   };
 }

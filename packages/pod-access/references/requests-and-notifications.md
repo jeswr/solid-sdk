@@ -27,6 +27,16 @@ For approval and record matching, `modesByType` includes only rules targeting th
 or a known alias. Never spread explicit resource permissions onto declared classes or add
 mixed-offer resource URLs to the approvable classes. Reject ambiguous policies and ambiguous target or
 action values on one permission. Deduplicate repeated rules for display.
+
+A request with no declared class whose target is inside `storage` is for that resource only
+(`requestedResources`, `assertSharable` in `requests-solid/resources.ts`). Never look it up in the
+Type Index, never combine it with a class, and never let it reach the owner's WebID document or
+inbox. `companions` come from the owner's app, not the request, and are capped at the resource's
+role. New snapshots carry `projection` and `asked`; keep reading unstamped ones, and bump
+`PROJECTION_VERSION` if `modesByType` is ever read differently.
+`ownerFromProfile` (servers that name no owner) reads candidates only with `publicFetch` and
+believes one only if it names the storage above the file.
+
 Approvals pinned before that rule (sst-03f1) may be wider than asked: find them with the
 read-only `auditClassApprovals` (README "Auditing approvals made under the old rule"). Keep
 it read-only and fail-closed: unmatched, unvalidated or provenance-less records, requests

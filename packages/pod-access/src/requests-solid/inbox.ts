@@ -18,6 +18,7 @@ import {
   transport,
 } from "./http.js";
 import { values } from "./rdf.js";
+import { requestedResources } from "./resources.js";
 import { ACCM, DCT, DPV, FOAF, LDP, ODRL, RDF } from "./vocab.js";
 
 export type RequestMode = "read" | "write" | "append";
@@ -39,6 +40,12 @@ export type AccessRequestEntry =
       declaredDataTypes?: string[];
       /** Original ODRL targets other than declared classes. Never resolved by listing. */
       targets?: string[];
+      /**
+       * The files and folders this request asks for exactly: data types that are inside the owner's
+       * storage, when no class is declared. Approving one shares that resource, never what a Type
+       * Index says. Present only on listings, and only when there is one.
+       */
+      resources?: string[];
       /** Recognised modes per original ODRL target, including class IRIs, before projection. */
       modesByTarget?: Record<string, RequestMode[]>;
       /** All requested modes, including those on explicit resources. */
@@ -55,6 +62,9 @@ export type AccessRequestEntry =
        */
       recorded?: RecordedChoices;
     };
+
+/** A readable request, as decide() projects it. */
+export type RequestEntry = Exclude<AccessRequestEntry, { status: "unreadable" }>;
 
 export interface ListRequestsOptions {
   fetch: typeof fetch;
@@ -289,11 +299,14 @@ export async function listInbox(options: ListRequestsOptions): Promise<AccessReq
     try {
       const id = scoped(options.storage, member);
       const notification = await read(id, fetchFn);
-      out.push(
-        notification
-          ? project(id, notification.dataset, notification.etag).entry
-          : { id, status: "unreadable" },
-      );
+      const entry: AccessRequestEntry = notification
+        ? project(id, notification.dataset, notification.etag).entry
+        : { id, status: "unreadable" };
+      if (entry.status !== "unreadable") {
+        const resources = requestedResources(entry, options.storage);
+        if (resources.length > 0) entry.resources = resources;
+      }
+      out.push(entry);
     } catch {
       options.signal?.throwIfAborted();
       out.push({ id: member, status: "unreadable" });

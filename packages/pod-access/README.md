@@ -1416,8 +1416,7 @@ URL; the member is not changed, nobody is notified, and repeating the call retur
 Requester side: `request(req, options)` (see **Sending a request** below) is the one sender. With
 a session `fetch` it reads storage discovery on the first target's origin and uses the session
 only inside the targets' described storage root; everything else goes through `publicFetch` or
-is refused with `no-inbox`. Known limit: `decide()` resolves data types through the owner's Type
-Index, so a single-resource request is listed and can be denied but not yet approved.
+is refused with `no-inbox`.
 
 ```ts
 import { listRequests, previewDecision, decide, accessModel } from "@jeswr/pod-access/requests-solid";
@@ -1440,6 +1439,27 @@ if (request) {
 // Deny: await decide(request, { approve: false }, options).
 // Detect: await accessModel({ fetch: authenticatedFetch, storage, target? }).
 ```
+
+**Requests for one file or folder.** A request that declares no `accm:dataClass` and whose target
+lies inside the owner's `storage` asks for exactly that resource. It is listed under `resources`
+(and in `dataTypes`, with its own `modesByType`), resolves to itself and never through the Type
+Index, and every rule below applies to it unchanged. A request that declares any class keeps the
+class meaning: a resource named beside the class is shown, never granted. Beyond the refusals for
+every approval, such a request can never share the owner's own WebID document, the inbox holding the
+request, anything in that inbox, or a folder that contains either. A target that no longer exists
+(404 or 410) is refused with `RequestTargetMissingError` (`target` names it), in the preview and
+again before anything is written. A folder's role covers everything inside it, now and later: say so
+to the owner (`target.url` ends in `/`). A grant is for an address, so whatever the owner later keeps
+at that address is what the requester reads. Show the owner the file's name as *they* store it, never
+text from the request.
+
+An app may need more than the file itself to open it (a document's folder, a note's pictures).
+`options.companions(resource, role)` returns those as `{ url, role }[]`, from the owner's own code.
+Each passes the same checks as the resource, never gets a wider role than it, is listed in the
+preview and pinned with it, and is written to the grant and receipt, so revoking covers it. Ones that
+no longer exist are left out, and at most 100 targets are shared. It is not called when a recorded
+approval is resumed. `options.resourceName`, the owner's own name for the file, is sent to the
+requester with an approval and never with a denial.
 
 `listRequests({ fetch, webId, storage, inbox?, profile?, publicFetch?, signal? })` discovers
 `ldp:inbox` unless supplied. A WebID profile inside `storage` is read with `fetch`; one hosted
@@ -1466,8 +1486,8 @@ In mixed offers only declared classes enter `dataTypes`. Use `modesByTarget` to 
 the individual rules, `modesByType` for class permissions and `previewDecision` for the
 actual resolved grants. A Write rule
 on an explicit document cannot elevate a class with only Read. A class with no rule of
-its own receives no modes. Approving only such classes fails before any write. No listed
-URL is granted directly. The mixed-offer fix changes the decision key for in-flight
+its own receives no modes. Approving only such classes fails before any write. No URL listed
+beside a class is granted. The mixed-offer fix changes the decision key for in-flight
 approvals where a resource permission previously widened a declared class. Those
 approvals cannot resume under the narrower key. Existing grants are unchanged.
 
@@ -1481,7 +1501,8 @@ rejects unless the records folder is owner-only as `decide()` requires. It retur
 `{ findings, truncated }`, one `ApprovalAuditFinding` per approving or approved decision
 record (at most `MAX_AUDIT_RECORDS`, 300; `truncated` when there are more). Each record is
 matched to its request by recomputing the record's address under the old and the current
-projection, so `legacy: true` means it was pinned under the old rule. Each target reports
+projection (a record stamped with its projection, below, is instead checked from what it says it was
+asked, whatever became of the request since), so `legacy: true` means it was pinned under the old rule. Each target reports
 `grantedRole`, the `allowedRole` its classes' own rules give (null for none), the
 `excessModes`, the requester's `currentModes` from the roles layer, and `status`:
 `widened` (excess still held, or current access unreadable), `narrowed` (excess no longer
@@ -1491,7 +1512,7 @@ verified, unrevoked, completed (`approved`, not `approving`) approval for the sa
 on that URL (null: none needed); it does not consider shares made outside access requests,
 and still counts an approval whose access the owner removed outside History. A record that does not validate,
 whose request is gone, unreadable or changed, or a legacy record without per-target class
-provenance is `unverifiable` with a `reason`: all its granted modes count as excess. Records
+provenance is `unverifiable` with a `reason`: all its granted modes count as excess. Unstamped records
 keep the granted modes, their classes and the decision time, but not what each class asked (nor
 which projection produced it), so the old-or-current match and `allowedRole` rest on the request
 as it reads at audit time. The audit therefore trusts a request only while nobody but the owner
@@ -1614,7 +1635,8 @@ IP literals, single-label names, trailing dots, empty labels and local-name host
 only the URL: a public name can still resolve to a private address. On a server (Node), pass a DNS-checking fetch
 such as `createGuardedFetch()` from `@jeswr/guarded-fetch` as `publicFetch`; in a browser, where
 names cannot be resolved, the URL check is the only guard. Failures and a missing `publicFetch`
-return `notified: false` without rollback.
+return `notified: false` without rollback. The activity carries `as:published`, and `as:target` when the
+request was for one resource, since the requester can't read their request back.
 
 Grant records, consent receipts and each approval's pinned decision live in
 `<storage>settings/access-records/`. Before writing there, `decide` creates the folder with an
@@ -1655,6 +1677,11 @@ and never reuses the old decision. A pinned decision must name this requester, s
 its request maps to, and pass the same target checks as a new one. After 32 decisions at one
 request URL, `decide` refuses that URL.
 
+An approval's pinned snapshot is stamped with `projection` (`PROJECTION_VERSION`, the rule that read
+the request) and `asked` (the modes read per type). A stamp from an unknown rule, or modes that differ
+from the request's, make the record invalid. Records from before the stamp have neither and are read
+as before.
+
 One limit follows from the request status being requester-authored. If a new notification at a
 reused URL, asking for the same thing as an earlier approved one, itself claims `approved`, it
 matches the earlier `approved` record: `decide` returns that earlier grant and grants nothing new.
@@ -1683,7 +1710,11 @@ purpose and `requesterName` are capped at `MAX_PURPOSE_LENGTH` (500), `message` 
 `MAX_REQUEST_TARGETS` (100) classes plus targets. Everything, including a given `inbox`, is
 validated before any I/O. The inbox is `inbox`, else the single NamedNode `ldp:inbox` of the
 owner's profile (`owner`, else the targets' storage description's `solid:owner`), and must be a
-container without query or fragment. Transport: the session `fetch` (optional) reads storage
+container without query or fragment. Community Solid Server names no owner, and links no storage from
+a refusal: then `<root>profile/card#me` is read through `publicFetch` only, for the described root or
+else for up to three folders above the targets, outermost first, and is believed only when that
+profile itself names exactly that root as its `pim:storage`. Its inbox is reached without the
+session. Transport: the session `fetch` (optional) reads storage
 discovery only on the first target's origin, and reads the profile and POSTs only inside the
 targets' storage root as its storage description establishes it (an ancestor advertising
 `rel="type"` pim:Storage within the description walk, never an assumed origin root; every target

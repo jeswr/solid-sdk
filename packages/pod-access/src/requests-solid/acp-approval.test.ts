@@ -135,6 +135,36 @@ function intercept(
 }
 
 describe("ACP approval and sealed owner records", () => {
+  it("approves one file asked for by its address, with what its app adds, on ACP", async () => {
+    const pod = await acpPod();
+    const report = `${POD}docs/report.ttl`;
+    pod.delete(`${report}.acl`);
+    pod.seed(`${POD}docs/pictures/a.png`, "");
+    pod.seed(
+      REQUEST,
+      accessRequestTurtle(REQUEST)
+        .replaceAll(`<${CONTACTS_CLASS}>`, `<${report}>`)
+        .replace(/accm:dataClass <[^>]*> ;/, ""),
+    );
+    const settings = {
+      ...options(pod),
+      companions: async () => [{ url: `${POD}docs/pictures/`, role: "viewer" as const }],
+    };
+    const expected = await previewDecision({ id: REQUEST }, { approve: true }, settings);
+    expect(expected).toMatchObject({ model: "acp", dataTypes: [report] });
+    await decide({ id: REQUEST }, { approve: true }, { ...settings, expected });
+    for (const url of [report, `${POD}docs/pictures/`]) {
+      const { grants } = await readGrants(url, {
+        fetch: pod.fetch,
+        root: POD,
+        kind: url.endsWith("/") ? "folder" : "resource",
+      });
+      expect(grants).toContainEqual(
+        expect.objectContaining({ agent: { type: "webid", id: REQUESTER }, role: "viewer" }),
+      );
+    }
+    expect(pod.has(`${ALICE}.acr`)).toBe(false);
+  });
   it("approves, seals before recording, preserves control, and replays additively", async () => {
     for (const relation of ["acl", `${ACP}accessControl`]) {
       const pod = await acpPod(relation);

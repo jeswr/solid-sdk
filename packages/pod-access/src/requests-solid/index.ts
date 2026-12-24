@@ -4,6 +4,7 @@
 /** Solid request sending (request), inbox and forward-only, conditional WAC/CSS ACP approval pipeline. */
 export { accessModel, roleFor, UnsupportedAccessModelError } from "./acl.js";
 export type {
+  Companion,
   DecideOptions,
   DecisionPreview,
   DecisionResult,
@@ -11,7 +12,7 @@ export type {
   RecordedChoices,
   RequestDecision,
 } from "./approval.js";
-export { decide, deriveGrantId, previewDecision } from "./approval.js";
+export { decide, deriveGrantId, PROJECTION_VERSION, previewDecision } from "./approval.js";
 export type {
   ApprovalAudit,
   ApprovalAuditFinding,
@@ -20,7 +21,11 @@ export type {
 } from "./audit.js";
 export { auditClassApprovals, MAX_AUDIT_RECORDS } from "./audit.js";
 export { accmAliases, accmTerm, canonicalizeAccmDataset } from "./canonical-vocab.js";
-export { ApprovalRevokedError, DecisionPreviewConflictError } from "./errors.js";
+export {
+  ApprovalRevokedError,
+  DecisionPreviewConflictError,
+  RequestTargetMissingError,
+} from "./errors.js";
 export {
   MAX_MEMBERS,
   MAX_NOTIFICATION_BYTES,
@@ -52,6 +57,7 @@ export {
   request,
   requestTurtle,
 } from "./request.js";
+export { requestedResources } from "./resources.js";
 export type { UnreadableDenial } from "./unreadable.js";
 export { denyUnreadable } from "./unreadable.js";
 export { ACCM, ACL, DCT, DPV, FOAF, LDP, ODRL, PIM, PROV, RDF, RDFS, SOLID, XSD } from "./vocab.js";

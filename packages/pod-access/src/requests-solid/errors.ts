@@ -7,6 +7,14 @@ export class UnsupportedAccessModelError extends Error {
   }
 }
 
+/** Something this approval would share is not at its address any more. Nothing was written. */
+export class RequestTargetMissingError extends Error {
+  constructor(readonly target: string) {
+    super(`${target} no longer exists, so it can't be shared`);
+    this.name = "RequestTargetMissingError";
+  }
+}
+
 /** The decision no longer grants exactly the scope shown on the consent screen. */
 export class DecisionPreviewConflictError extends Error {
   constructor() {
