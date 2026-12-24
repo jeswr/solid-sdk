@@ -11,9 +11,12 @@ import { serializeScene as describeScene } from "@jeswr/solid-drawing";
 import { StorageError } from "@jeswr/storage-client";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import "./drive-ui-dom";
+// After the page above: menus and dialogs look for one as they load.
+import { Toaster } from "@jeswr/suite-ui";
 import { BoardEditor } from "../src/apps/whiteboard/components/editor";
 import { SharedBoardView } from "../src/apps/whiteboard/components/shared-board";
 import { WhiteboardApp } from "../src/apps/whiteboard/components/whiteboard-app";
+import { reply, startThread } from "../src/apps/whiteboard/lib/comments";
 import { activateDraftOwner, BoardDrafts, PICTURE_ROOM } from "../src/apps/whiteboard/lib/drafts";
 import { BoardCanvasError } from "../src/apps/whiteboard/lib/drawing-io";
 import type { Board, BoardAccess } from "../src/apps/whiteboard/lib/repository";
@@ -61,7 +64,7 @@ vi.mock("@/lib/session/pod-session", () => ({
   usePodSessionState: () => ({ status: "ready", session }),
 }));
 
-const { act, cleanup, fireEvent, render, screen } = createRequire(
+const { act, cleanup, fireEvent, render, screen, within } = createRequire(
   new URL("../../../packages/suite-ui/package.json", import.meta.url),
 )(
   "@testing-library/react",
@@ -130,6 +133,46 @@ it("tells the app what someone else's drawing has replaced, for the board's hist
   await vi.waitFor(() => expect(replaced).toHaveBeenCalledTimes(1));
   const [, before, now] = replaced.mock.calls[0] as [Board, Board["scene"], Board["scene"]];
   expect([before.elements.length, now.elements.length]).toEqual([1, 0]);
+});
+
+it("lets an answer show in the open conversation without a message over it", async () => {
+  // The message once covered the box for the answer on a phone.
+  const place = { id: "t", x: 5, y: 5, resolved: false };
+  const asked = startThread(board.scene, place, session.webId, "Why here?");
+  const version = vi.fn(async () => '"1"');
+  const read = vi.fn();
+  let check = () => {};
+  render(
+    <>
+      <Toaster />
+      <BoardEditor
+        board={{ ...board, scene: asked, etag: '"1"' }}
+        repository={{ save: vi.fn(), version, read }}
+        onBack={() => {}}
+        onChange={() => {}}
+        retain={() => {}}
+        onCopy={() => {}}
+        hasDraft={false}
+        watch={(look) => {
+          check = look;
+          return () => {};
+        }}
+      />
+    </>,
+  );
+  const arrives = async (etag: string, scene: Board["scene"]) => {
+    version.mockResolvedValue(etag);
+    read.mockResolvedValue({ ...board, etag, scene });
+    await act(async () => check());
+  };
+  fireEvent.click(screen.getByRole("button", { name: "Comments (1)" }));
+  const list = screen.getByRole("region", { name: "Comments on this board" });
+  fireEvent.click(within(list).getByRole("button", { name: /Why here/ }));
+  await arrives('"2"', reply(asked, "t", session.webId, "It faces south"));
+  expect(await screen.findByText("It faces south")).toBeTruthy();
+  expect(screen.queryByText("New changes were added to this board.")).toBeNull();
+  await arrives('"3"', emptyScene());
+  expect(await screen.findByText("New changes were added to this board.")).toBeTruthy();
 });
 
 it("keeps the selection and undo history when a new board gets its address in the pod", () => {

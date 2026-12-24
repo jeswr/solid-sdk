@@ -153,6 +153,7 @@ import {
   commit,
   type History,
   history,
+  isSameScene,
   pasteScene,
   redo,
   restored,
@@ -816,6 +817,11 @@ export function BoardEditor({
       setState(next);
       const live = new Set(next.present.elements.map((e) => e.id));
       setSelection((chosen) => chosen.filter((id) => live.has(id)));
+      // An answer shows in the open conversation, whose box the message would cover on a phone.
+      const drawn = waiting.some(
+        ({ base, theirs }) => !isSameScene(withoutComments(base), withoutComments(theirs)),
+      );
+      if (talk && !drawn) return;
       if (Date.now() - mentioned.current > MENTION_AGAIN)
         toast("New changes were added to this board.", { id: "whiteboard-arrived" });
       mentioned.current = Date.now();
