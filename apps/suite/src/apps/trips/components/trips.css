@@ -93,7 +93,8 @@
 .tr-tabs a:hover {
   background: var(--surface-2);
 }
-.tr-tabs {
+.tr-tabs,
+.tr-share-item {
   display: none;
 }
 .tr-tabs a[aria-current] {
@@ -574,6 +575,66 @@
   color: var(--foreground-muted);
 }
 
+.tr-shared {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tr-sharing {
+  display: grid;
+  gap: 16px;
+  line-height: 1.5;
+}
+.tr-sharing > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.tr-sharing > div > p {
+  flex: 1 1 320px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tr-sharing ul {
+  flex-basis: 100%;
+}
+.tr-sharing li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+}
+.tr-sharing li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tr-share-notice {
+  display: grid;
+  gap: 8px;
+}
+.tr-share-notice li {
+  overflow-wrap: anywhere;
+}
+.tr-share-notice small {
+  display: block;
+  color: var(--foreground-muted);
+  font-size: 13px;
+}
+.tr-opened {
+  margin-top: 40px;
+}
+.tr-opened h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 600;
+}
+span.tr-unverified {
+  cursor: default;
+  text-decoration: none;
+}
+
 @media (max-width: 1023px) {
   .tr-tabs {
     display: flex;
@@ -587,8 +648,12 @@
   .tr-page {
     padding-bottom: calc(56px + var(--space-6));
   }
-  .tr-new {
+  .tr-new,
+  .tr-share {
     display: none;
+  }
+  .tr-share-item {
+    display: flex;
   }
   /* "Add bookings", "Add to calendar" and the menu share one line. */
   .tr-trip-actions {

@@ -201,6 +201,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   // Shopping ticks, cooking progress, timers and choices (`recipes/state/device.ts`).
   { prefix: "recipes:device:", owns: byWebId, shared: true, atSignOut: "delete" },
   // Other people's presentations opened here (`lib/other-pods/opened-items.ts`).
+  { prefix: "trips:shared:", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "solid-slides:shared:", owns: byKindAndWebId, shared: true, atSignOut: "delete" },
   // Text being typed in this tab, in its session storage.
   { prefix: "suite.tasks.draft.v1:", owns: byWebId, shared: true, atSignOut: "delete" },

@@ -221,7 +221,7 @@ it("tells which bookings the trip's readers can't open, and which others can", (
     [item("both").id, { people: [ANNA, BEN], link: false }],
   ]);
   const store = {
-    owns: ({ id }: Reservation) => id.startsWith(pod),
+    owns: ({ id }: Pick<Reservation, "id">) => id.startsWith(pod),
     readers: (id: string) => readers.get(id),
   };
   const names = (items: Reservation[]) => items.map(({ title }) => title);
