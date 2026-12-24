@@ -217,6 +217,8 @@ describe("install and activate", () => {
       [module, "module"],
       [chunk, "chunk"],
       ["/other.js", "no asset"],
+      // The new build brought this one along itself.
+      ["/_next/static/chunks/shared.js", "old copy"],
     ]);
     const calls = context.fetcher.mock.calls.length;
     await context.dispatch("activate");
