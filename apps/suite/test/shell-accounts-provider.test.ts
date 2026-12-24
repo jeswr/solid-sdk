@@ -28,10 +28,14 @@ import type { SessionBackend, SignOutNotice, SuiteAccount } from "../src/shell/s
 import { OfflineProvider } from "../src/shell/sync/offline-provider";
 import { act, h, mount } from "./drive-ui-dom";
 
-const notices = vi.hoisted(() => ({ toast: vi.fn(), dismiss: vi.fn() }));
+const notices = vi.hoisted(() => ({
+  toast: vi.fn(),
+  dismiss: vi.fn(),
+  shown: vi.fn((): { id: string | number }[] => []),
+}));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
-  toast: Object.assign(notices.toast, { dismiss: notices.dismiss }),
+  toast: Object.assign(notices.toast, { dismiss: notices.dismiss, getToasts: notices.shown }),
 }));
 
 const nativeCache = vi.hoisted(() => ({ purge: vi.fn() }));
@@ -1417,6 +1421,32 @@ it("dismisses the previous account's toasts on an in-place switch only (sst-78ot
   expect(accounts.active).toEqual(two);
 });
 
+it("takes away the messages of an account that signs out, and keeps sign-out notices", async () => {
+  const leaving = {
+    ...backend(one),
+    signOut: vi.fn(async () => ({ notice: "Close the other window", persistent: true })),
+  };
+  await mount(h(AccountsProvider, { backends: [leaving, backend(two)], children: h(Probe) }));
+  await act(() => accounts.switchTo(one.id));
+  notices.toast.mockReturnValue("sign-out-notice");
+  notices.shown.mockReturnValue([{ id: "undo" }]);
+  try {
+    await act(() => accounts.signOut(one.id));
+    expect(notices.dismiss.mock.calls).toEqual([["undo"]]);
+    await vi.waitFor(() =>
+      expect(notices.toast).toHaveBeenCalledWith("Close the other window", expect.anything()),
+    );
+    // The next account's own messages go when it leaves; the notice still stands.
+    notices.shown.mockReturnValue([{ id: "sign-out-notice" }, { id: "saved" }]);
+    notices.dismiss.mockClear();
+    await act(() => accounts.signOutAll());
+    expect(notices.dismiss.mock.calls).toEqual([["saved"]]);
+  } finally {
+    notices.toast.mockReset();
+    notices.shown.mockReturnValue([]);
+  }
+});
+
 it("waits, bounded, for before-switch work of the account being left", async () => {
   await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
   await act(() => accounts.switchTo(one.id));
@@ -1473,6 +1503,33 @@ it("waits, bounded, for before-switch work of the account being left", async () 
   await act(() => accounts.switchTo(two.id));
   expect(handler).not.toHaveBeenCalled();
   expect(accounts.active).toEqual(two);
+});
+
+// The notice went with the other account's toasts when that account signed out.
+it("keeps a notice about unfinished work when that account then signs out", async () => {
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(async () => {});
+  await act(() => accounts.switchTo(one.id));
+  const stop = onBeforeSwitch(
+    async () => false,
+    () => "unfinished",
+  );
+  try {
+    await act(async () => {
+      accounts.switchTo(two.id);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(accounts.active).toEqual(two);
+    notices.dismiss.mockClear();
+    notices.shown.mockReturnValue([{ id: "unfinished" }, { id: "undo" }]);
+    await act(() => accounts.signOut(two.id));
+    expect(notices.dismiss).toHaveBeenCalledWith("undo");
+    expect(notices.dismiss).not.toHaveBeenCalledWith("unfinished");
+  } finally {
+    stop();
+    notices.shown.mockReturnValue([]);
+    notices.dismiss.mockReset();
+  }
 });
 
 it("tells the person, after switching, about before-switch work that did not finish", async () => {
