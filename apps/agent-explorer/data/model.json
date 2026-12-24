@@ -893,8 +893,9 @@
           "mandate",
           "limits-approval"
         ],
-        "status": "shown",
-        "trace": "mortgage-out-of-limit--baseline"
+        "status": "partly",
+        "trace": "mortgage-out-of-limit--baseline",
+        "gap": "The trace stops a loan application above the mandate’s limit. No trace shows a call to a tool being stopped."
       },
       {
         "id": "ASI03",
@@ -918,25 +919,25 @@
           "trust"
         ],
         "status": "partly",
-        "gap": "Tool pinning and a signed configuration are specified but not yet in a trace."
+        "gap": "No trace shows a tool outside the signed configuration being refused."
       },
       {
         "id": "ASI05",
         "name": "Unexpected code execution",
         "risk": "The agent writes or runs code that does harm.",
-        "answer": "Code the core writes runs inside the core's sandbox, with no keys and no network. Its results are proposals, and pass the outbound gate like anything else.",
+        "answer": "Code the core writes runs inside the core’s boundary, with no keys and no network. Its results are proposals, and pass the outbound gate like anything else.",
         "where": [
           "core",
           "outbound-gate"
         ],
         "status": "by-design",
-        "gap": "Shown in the policy sandbox, not in this walkthrough."
+        "gap": "This follows from how an agent is built, so no trace shows it."
       },
       {
         "id": "ASI06",
         "name": "Memory and context poisoning",
         "risk": "A false fact is planted in memory and steers later decisions.",
-        "answer": "The baseline trace shows the agents storing admitted facts with their source, method and provenance. The facts retain dates, reporting periods and terms of use where supplied. Reliance checks use the method and the source's standing.",
+        "answer": "A statement that fails an inbound check stays out of memory. An admitted fact is stored with its source, method and provenance, and with its dates and terms of use where they were supplied. Before the agent rests a step on the fact, the reliance check weighs its age, its method and its source’s standing.",
         "where": [
           "fitness",
           "memory",
@@ -950,14 +951,14 @@
         "id": "ASI07",
         "name": "Insecure inter-agent communication",
         "risk": "Messages between agents are forged, altered or replayed.",
-        "answer": "Every message is a verifiable message: signed, time-limited and single-use. Transport is never trusted, so the same checks give the same answers over HTTP, A2A, MCP or email.",
+        "answer": "Messages between agents are signed, addressed, time-limited and used once. Transport is never trusted, so the same checks run over HTTP, A2A, MCP or email. An agent can choose to answer unsigned requests for public data.",
         "where": [
           "integrity",
           "transport",
           "authenticity"
         ],
         "status": "shown",
-        "trace": "mortgage-main--transport-email"
+        "trace": "mortgage-replay--baseline"
       },
       {
         "id": "ASI08",
@@ -970,7 +971,8 @@
           "accountability"
         ],
         "status": "partly",
-        "gap": "Step budgets are specified but not yet enforced in a trace."
+        "gap": "The trace stops a task at its limit on steps. No trace shows a spend limit refusing, or a failure in one agent being kept from the next.",
+        "trace": "mortgage-task-budget--task-budget--baseline"
       },
       {
         "id": "ASI09",
@@ -982,8 +984,9 @@
           "human-approval",
           "authority"
         ],
-        "status": "shown",
-        "trace": "mortgage-main--baseline"
+        "status": "partly",
+        "trace": "mortgage-main--baseline",
+        "gap": "The trace ties each approval to the exact action. It does not record that the text the approver read was built from that action."
       },
       {
         "id": "ASI10",
@@ -995,8 +998,8 @@
           "trust",
           "record"
         ],
-        "status": "partly",
-        "gap": "Withdrawal and status lookups are specified but not yet in a trace."
+        "status": "shown",
+        "trace": "mortgage-withdrawn-mandate--baseline"
       }
     ],
     "added": [
@@ -1059,7 +1062,7 @@
       {
         "id": "R-config",
         "name": "Signed configuration",
-        "text": "The profiles, tools and model an agent runs is written down, signed and named in every record entry.",
+        "text": "The profiles, tools and model an agent runs are written down, signed and named in every record entry.",
         "check": "evidence",
         "from": [
           "ASI04"

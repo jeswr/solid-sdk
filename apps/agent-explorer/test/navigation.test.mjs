@@ -145,6 +145,27 @@ test("navigation anchors exist in the bundled production views", async (t) => {
     assert.doesNotMatch(memory.answer, /confidence/);
   });
 
+  await t.test("the risk page points at the traces the requirements spec cites", () => {
+    const risks = Object.fromEntries(
+      ax.model.requirements.owaspAgentic.map((risk) => [risk.id, risk]),
+    );
+    const spec = ax.data.specs.find(({ id }) => id === "50-requirements").markdown;
+    for (const [id, trace, reason] of [
+      ["ASI07", "mortgage-replay", "replay-conflict"],
+      ["ASI08", "mortgage-task-budget--task-budget", "budget-exceeded"],
+      ["ASI10", "mortgage-withdrawn-mandate", "mandate-withdrawn"],
+    ]) {
+      assert.equal(risks[id].trace, `${trace}--baseline`);
+      assert.match(spec, new RegExp(`\\| ${id}.*\`${trace}\`.*\`${reason}\``));
+      const target = ax.traceByKey[risks[id].trace].summary.requirements[id];
+      assert.ok(target, `${id} opens at an event`);
+    }
+    // A risk that a trace shows in full has no gap to report; every other status says why.
+    for (const risk of Object.values(risks)) {
+      assert.equal(risk.status === "shown", !risk.gap, risk.id);
+    }
+  });
+
   await t.test("property documents and configuration layers follow the paper's identifiers-first order", async () => {
     const properties = [
       ["identifiers", "12-identity", "identity", "Identity"],
