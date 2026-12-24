@@ -26,6 +26,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { type CodedItem, codeProblem, drawsNumber, parseCode } from "../lib/card-code";
 import {
   CARD_TYPES,
   type CardType,
@@ -35,27 +36,47 @@ import {
   storedTags,
 } from "../lib/card-types";
 import { claimLabel } from "../lib/claims";
-import { addYears, localDay, storedDay } from "../lib/dates";
+import { drawCode } from "../lib/code-engine";
+import { addYears, localDay, renewsFrom, storedDay } from "../lib/dates";
+import { whyFileStays } from "../lib/files";
 import { useWallet } from "../state/wallet-context";
 import { useBlobUrl } from "./attached-file";
 import { CardIcon, cardColour } from "./card-face";
+import { CodeField } from "./code-field";
 
 const FILE_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
 const MAX_FILE_BYTES = 10_485_760;
 const conflicted = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "precondition-failed";
 
+/**
+ * With a mouse and keyboard the first box is ready to type in. On a touch screen that would bring
+ * up the keys over the Scan button, so there the dialog itself is read out first.
+ */
+function startForm(dialog: HTMLElement | null) {
+  const box =
+    window.matchMedia("(pointer: fine)").matches &&
+    dialog?.querySelector<HTMLElement>("form .wallet-first input");
+  (box || dialog)?.focus();
+}
+
 export function ItemForm({
   item,
+  renew = false,
   type: initialType,
   added,
   close,
+  closed,
 }: {
   item?: WalletRecord | undefined;
+  /** The card has a new one in its place: its dates start empty. */
+  renew?: boolean;
   type?: CardType | undefined;
   /** Told of a new card once it is saved. */
   added?: ((item: WalletRecord) => void) | undefined;
   close: () => void;
+  /** The form has gone: puts the keyboard where the person was. */
+  closed?: (() => void) | undefined;
 }) {
   const { state } = useWallet();
   const [type, setType] = useState(initialType ?? (item && cardType(item)));
@@ -65,7 +86,7 @@ export function ItemForm({
   const title = item
     ? step === "pick"
       ? "What kind of card is it?"
-      : `Edit ${item.name}`
+      : `${renew ? "Renew" : "Edit"} ${item.name}`
     : step === "pick"
       ? "What would you like to add?"
       : `Add ${type?.label.toLowerCase()}`;
@@ -93,11 +114,23 @@ export function ItemForm({
       shown.current = false;
     };
   }, []);
+  const dialog = useRef<HTMLDivElement>(null);
+  const opened = useRef(step);
+  // The kind that was pressed has gone, so the keyboard goes on to the form.
+  useEffect(() => {
+    if (opened.current === step) return;
+    opened.current = step;
+    startForm(dialog.current);
+  }, [step]);
+  // A second press can come before the first has drawn the button as busy.
+  const saving = useRef(false);
   /** Saves, then closes. A failure keeps everything typed on screen. */
   async function save(
     data: WalletItemData,
     options: { file?: Blob | undefined; credential?: string } = {},
   ) {
+    if (saving.current) return;
+    saving.current = true;
     setBusy(true);
     settled.current = true;
     let saved: WalletRecord;
@@ -105,6 +138,7 @@ export function ItemForm({
       saved = await state.save(data, item, options.file, options.credential);
     } catch (error) {
       settled.current = false;
+      saving.current = false;
       setBusy(false);
       void state.refresh();
       throw new Error(
@@ -119,7 +153,19 @@ export function ItemForm({
   }
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && discard.close()}>
-      <DialogContent className="wallet-dialog">
+      <DialogContent
+        ref={dialog}
+        className="wallet-dialog"
+        onOpenAutoFocus={(event) => {
+          if (step === "pick") return;
+          event.preventDefault();
+          startForm(dialog.current);
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          closed?.();
+        }}
+      >
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription className={step === "import" ? "wallet-muted" : "wallet-sr"}>
           {step === "import"
@@ -166,8 +212,10 @@ export function ItemForm({
           <div hidden={step !== "fields"}>
             <CardForm
               item={item}
+              renew={renew}
               type={type}
               busy={busy}
+              hidden={step !== "fields"}
               save={save}
               changeType={() => setPicking(true)}
               onUnsaved={setUnsaved}
@@ -193,46 +241,76 @@ function useUnsaved(unsaved: boolean, onUnsaved: (unsaved: boolean) => void) {
   }, [unsaved, onUnsaved]);
 }
 
-function useOnline() {
-  const { session } = useWallet();
-  const connection = useConnectionState();
-  return session.mode === "demo" || connection === "online";
-}
+const useOnline = () => useConnectionState() === "online";
 const message = (reason: unknown) =>
   reason instanceof Error ? reason.message : "Couldn't read this. Check it and try again.";
 
+/** Why a card's own code can't be saved as it stands. */
+async function unfit(token: string): Promise<string | undefined> {
+  const code = parseCode(token);
+  if (!code) return undefined;
+  const problem = codeProblem(code);
+  if (problem) return problem;
+  // Without the drawing module there is no telling, and that is no reason not to save.
+  const drawing = await drawCode(code).catch(() => undefined);
+  return drawing?.shape === "none" ? drawing.problem : undefined;
+}
+
 function CardForm({
   item,
+  renew,
   type,
   busy,
+  hidden,
   save,
   changeType,
   onUnsaved,
   close,
 }: {
-  item?: WalletRecord | undefined;
+  item?: (WalletRecord & CodedItem) | undefined;
+  renew: boolean;
   type: CardType;
   busy: boolean;
+  /** Behind the picker of another kind. */
+  hidden: boolean;
   save: Save;
   changeType: () => void;
   onUnsaved: (unsaved: boolean) => void;
   close: () => void;
 }) {
   const online = useOnline();
+  const { session, snapshot } = useWallet();
+  const stays =
+    item?.file && whyFileStays({ ...item, file: item.file }, snapshot, session.storageUrl);
   const prefix = useId();
   const signed = !!item?.credential;
   const [name, setName] = useState(item?.name ?? "");
   const [identifier, setIdentifier] = useState(item?.identifier ?? "");
+  const [code, setCode] = useState(item?.code ?? "");
   const [issuer, setIssuer] = useState(item?.issuerName ?? "");
   const [holder, setHolder] = useState(item?.holderName ?? "");
-  const [from, setFrom] = useState(item?.validFrom ? storedDay(item.validFrom) : "");
-  const [expires, setExpires] = useState(item?.expires ? storedDay(item.expires) : "");
+  const [from, setFrom] = useState(item?.validFrom && !renew ? storedDay(item.validFrom) : "");
+  const [expires, setExpires] = useState(item?.expires && !renew ? storedDay(item.expires) : "");
   const [notes, setNotes] = useState(item?.notes ?? "");
   const [tags, setTags] = useState((item ? ownTags(item) : []).join(", "));
   const [file, setFile] = useState<File>();
-  const typed = JSON.stringify([name, identifier, issuer, holder, from, expires, notes, tags]);
+  const [attached, setAttached] = useState(item?.file);
+  const fileField = useRef<HTMLFieldSetElement>(null);
+  const typed = JSON.stringify([
+    name,
+    identifier,
+    code,
+    issuer,
+    holder,
+    from,
+    expires,
+    notes,
+    tags,
+    attached,
+  ]);
   const [asOpened] = useState(typed);
   useUnsaved(typed !== asOpened || !!file, onUnsaved);
+  const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
   const alert = useRef<HTMLParagraphElement>(null);
   const picture = useBlobUrl(file?.type.startsWith("image/") ? file : undefined);
@@ -240,7 +318,9 @@ function CardForm({
   // saved out of sight.
   const hasFrom = !signed && (type.from || !!item?.validFrom || !!from);
   const hasHolder = !signed && (type.holder || !!item?.holderName || !!holder);
-  const start = from || localDay(new Date());
+  const hasCode = !signed && (type.scannable || !!item?.code || !!code);
+  const today = localDay(new Date());
+  const start = from || (renew ? renewsFrom(type, item?.expires, new Date()) : today);
   function fail(text: string) {
     setError(text);
     requestAnimationFrame(() => alert.current?.scrollIntoView({ block: "nearest" }));
@@ -258,28 +338,31 @@ function CardForm({
     // A signed card's dates are what its issuer said, times included.
     const validFrom = signed ? item.validFrom : inputDate(from);
     const until = signed ? item.expires : inputDate(expires);
+    if (renew && !until)
+      throw new Error("Enter the new expiry date, so Wallet can warn you before it runs out.");
     if (validFrom && until && validFrom > until)
       throw new Error("The expiry date is before the start date.");
+    const problem = code !== (item?.code ?? "") ? await unfit(code) : undefined;
+    if (problem) throw new Error(problem);
     const now = new Date();
-    await save(
-      {
-        created: item?.created ?? now,
-        modified: now,
-        name: name.trim() || defaultName(type, issuer),
-        kind: type.kind,
-        identifier: identifier.trim() || undefined,
-        issuerName: issuer.trim() || undefined,
-        holderName: holder.trim() || undefined,
-        validFrom,
-        expires: until,
-        notes: notes.trim() || undefined,
-        tags: storedTags(tags),
-        favourite: item?.favourite ?? false,
-        file: item?.file,
-        credential: item?.credential,
-      },
-      { file },
-    );
+    const data: CodedItem = {
+      created: item?.created ?? now,
+      modified: now,
+      name: name.trim() || defaultName(type, issuer),
+      kind: type.kind,
+      identifier: identifier.trim() || undefined,
+      code: code || undefined,
+      issuerName: issuer.trim() || undefined,
+      holderName: holder.trim() || undefined,
+      validFrom,
+      expires: until,
+      notes: notes.trim() || undefined,
+      tags: storedTags(tags),
+      favourite: item?.favourite ?? false,
+      file: attached,
+      credential: item?.credential,
+    };
+    await save(data, { file });
   }
   const text = (
     key: string,
@@ -320,7 +403,27 @@ function CardForm({
           </Button>
         </div>
       )}
-      {!signed && text("identifier", type.numberLabel, identifier, setIdentifier)}
+      {renew && (
+        <p className="wallet-muted">
+          Enter the new dates. Change the number, the code or the photo if they are different.
+        </p>
+      )}
+      {!signed && (
+        <div className="wallet-first">
+          {text("identifier", type.numberLabel, identifier, setIdentifier)}
+        </div>
+      )}
+      {hasCode && (
+        <CodeField
+          code={code}
+          setCode={setCode}
+          number={identifier}
+          setNumber={setIdentifier}
+          fromNumber={drawsNumber(type)}
+          hidden={hidden}
+          onReading={setReading}
+        />
+      )}
       {!signed && text("issuer", type.issuerLabel, issuer, setIssuer, type.issuerExample)}
       {text("name", "Name for this card", name, setName, defaultName(type, issuer))}
       {hasHolder && text("holder", "Name on the card", holder, setHolder)}
@@ -349,7 +452,11 @@ function CardForm({
           {type.years && (
             <fieldset className="wallet-quick">
               <legend>
-                {from && hasFrom ? "Expires after its start date" : "Expires from today"}
+                {from && hasFrom
+                  ? "Expires after its start date"
+                  : start > today
+                    ? "Expires after the old one ends"
+                    : "Expires from today"}
               </legend>
               {type.years.map((years) => (
                 <button
@@ -368,8 +475,30 @@ function CardForm({
         </div>
       )}
       {!signed && (
-        <fieldset className="wallet-attach">
-          <legend>{item?.file ? "Replace the photo or PDF" : "Photo or PDF"}</legend>
+        <fieldset className="wallet-attach" ref={fileField} tabIndex={-1}>
+          <legend>Photo or PDF</legend>
+          {attached && !file && (
+            <div className="wallet-attached">
+              <FileText size={28} aria-hidden="true" />
+              <span>One is attached to this card</span>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setAttached(undefined);
+                  fileField.current?.focus();
+                }}
+              >
+                <X aria-hidden="true" /> Remove
+              </Button>
+            </div>
+          )}
+          {item?.file && (file || !attached) && (
+            <p className="wallet-muted">
+              {stays
+                ? `The old one stays, because ${stays}.`
+                : "The old one is deleted when you save."}
+            </p>
+          )}
           {file ? (
             <div className="wallet-attached">
               {picture ? (
@@ -379,7 +508,13 @@ function CardForm({
                 <FileText size={28} aria-hidden="true" />
               )}
               <span>{file.name}</span>
-              <Button variant="ghost" onClick={() => setFile(undefined)}>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setFile(undefined);
+                  fileField.current?.focus();
+                }}
+              >
                 <X aria-hidden="true" /> Remove
               </Button>
             </div>
@@ -395,7 +530,8 @@ function CardForm({
                 />
               </label>
               <label className="wallet-file">
-                <Paperclip size={20} aria-hidden="true" /> Choose a file
+                <Paperclip size={20} aria-hidden="true" />{" "}
+                {attached ? "Choose another" : "Choose a file"}
                 <input
                   type="file"
                   accept={FILE_TYPES.join(",")}
@@ -435,7 +571,7 @@ function CardForm({
         <Button variant="outline" onClick={close} disabled={busy}>
           Cancel
         </Button>
-        <Button type="submit" disabled={!online || busy}>
+        <Button type="submit" disabled={!online || busy || reading}>
           {busy ? "Saving…" : item ? "Save changes" : "Add to wallet"}
         </Button>
       </div>

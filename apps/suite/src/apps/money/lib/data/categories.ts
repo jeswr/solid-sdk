@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { refuseRedirects } from "@jeswr/guarded-fetch";
@@ -14,6 +15,7 @@ import {
 } from "@jeswr/solid-money";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
+import { assertIncomeKept } from "./budget";
 import { type MoneyClient, storeOf } from "./container";
 import { allTransactions, bulkCategorise } from "./ledger";
 import { reconcileMutation } from "./mutations";
@@ -107,6 +109,24 @@ export function usesCategory(row: CategoryLinked, id: string): boolean {
 }
 export const CATEGORY_IN_UNREADABLE_RECORD =
   "A transaction that uses this category holds links Money can't read. Repair it in the pod first.";
+export const CATEGORY_IN_USE = "This category is in use. Choose a replacement category.";
+/** Everything filed under the category, or an error when some of it can't be filed elsewhere. */
+export async function assertCategoryMovable(client: MoneyClient, id: string) {
+  const rows = await allTransactions(client);
+  const affected = rows.filter((row) => row.category === id);
+  // A record using this category that Money can't rewrite, or whose category link is
+  // unreadable but still names it, would either block the re-file with a selection
+  // message or be left pointing at a deleted category (int6 money F1).
+  if (affected.some((row) => !isTransactionWritable(row)))
+    throw new Error(CATEGORY_IN_UNREADABLE_RECORD);
+  const store = storeOf(client);
+  for (const row of rows.filter((row) => row.unreadableLinks?.includes("category"))) {
+    const { document } = await store.read(row.id.slice(0, row.id.indexOf("#")));
+    if (document.linkIris(row.id, "category").includes(id))
+      throw new Error(CATEGORY_IN_UNREADABLE_RECORD);
+  }
+  return affected;
+}
 export async function deleteCategory(client: MoneyClient, id: string, replacement?: string) {
   const loaded = await storeOf(client).read("categories.ttl");
   const categories = loaded.document.categories();
@@ -119,21 +139,9 @@ export async function deleteCategory(client: MoneyClient, id: string, replacemen
         (replacement !== undefined && !categories.some((c) => c.id === replacement))
       )
         throw new Error("Choose another category");
-      const rows = await allTransactions(client);
-      const affected = rows.filter((row) => row.category === id);
-      // A record using this category that Money can't rewrite, or whose category link is
-      // unreadable but still names it, would either block the re-file with a selection
-      // message or be left pointing at a deleted category (int6 money F1).
-      if (affected.some((row) => !isTransactionWritable(row)))
-        throw new Error(CATEGORY_IN_UNREADABLE_RECORD);
-      const store = storeOf(client);
-      for (const row of rows.filter((row) => row.unreadableLinks?.includes("category"))) {
-        const { document } = await store.read(row.id.slice(0, row.id.indexOf("#")));
-        if (document.linkIris(row.id, "category").includes(id))
-          throw new Error(CATEGORY_IN_UNREADABLE_RECORD);
-      }
-      if (affected.length && !replacement)
-        throw new Error("This category is in use. Choose a replacement category.");
+      assertIncomeKept(categories, id);
+      const affected = await assertCategoryMovable(client, id);
+      if (affected.length && !replacement) throw new Error(CATEGORY_IN_USE);
       const next = categories
         .filter((c) => c.id !== id)
         .map((c) =>
@@ -145,6 +153,7 @@ export async function deleteCategory(client: MoneyClient, id: string, replacemen
           client,
           affected.map((row) => row.id),
           replacement,
+          true,
         );
       await writeCategories(client, loaded, next);
     },

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { countQueuedContactChanges } from "@/apps/contacts/state/offline-cache";
 import { countQueuedNotesFor } from "@/apps/notes/lib/offline/keys";
 import { KEPT_DATABASES, settleCopies, type UnsavedCopies } from "@/lib/session/device-databases";
@@ -130,7 +131,7 @@ export async function clearSavedCopies({
   databaseFactory?: Pick<IDBFactory, "databases" | "deleteDatabase"> &
     Partial<Pick<IDBFactory, "open">>;
   storage?: Pick<Storage, "length" | "key" | "getItem" | "setItem" | "removeItem">;
-  /** Signed-in accounts whose Tasks, Contacts, Notes and Calendar copies are removed. */
+  /** Signed-in accounts whose Tasks, Contacts, Notes, Calendar and Wallet copies are removed. */
   webIds?: readonly string[];
   /** "blocked" only means another connection must close first; give it this long. */
   blockedTimeoutMs?: number;

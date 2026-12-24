@@ -29,7 +29,13 @@ import {
 } from "../lib/data/figures";
 import { overview } from "../lib/data/overview";
 import { recurringPayments } from "../lib/data/recurring";
-import { presetPeriods, reportCurrencies, reportRows, skippedIn } from "../lib/data/reports";
+import {
+  presetPeriods,
+  recordedIn,
+  reportCurrencies,
+  reportRows,
+  skippedIn,
+} from "../lib/data/reports";
 import { formatMoney, type Money, money as moneyOf } from "../lib/reports";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { useAddTransaction } from "./add-transaction";
@@ -39,6 +45,7 @@ import { PaceChart, WorthChart } from "./charts";
 import { dayHeading, dayText, monthName, monthTitle, untilText } from "./format";
 import { AccountDialog, Amount, amountText, MoneySelect } from "./money-forms";
 import { IncompleteNotice, SkippedNotice, WithheldBalance } from "./money-states";
+import { PriceChange } from "./recurring";
 import { TransactionList } from "./transaction-list";
 
 const ACCOUNT_ICONS = { savings: PiggyBank, "credit card": CreditCard, cash: Banknote };
@@ -261,11 +268,15 @@ function TopCategories({ currency }: { currency: string }) {
   const { transactions, categories, today } = useMoney();
   const month = today.slice(0, 7);
   const before = monthName(shiftMonth(month, -1));
-  const rows = useMemo(() => {
+  const { rows, comparable } = useMemo(() => {
     try {
-      return categoryChanges(reportRows(transactions, categories, currency, true), currency, today);
+      const all = reportRows(transactions, categories, currency, true);
+      return {
+        rows: categoryChanges(all, currency, today),
+        comparable: recordedIn(all, presetPeriods("month", today).previous).recorded === "all",
+      };
     } catch {
-      return undefined;
+      return {};
     }
   }, [transactions, categories, currency, today]);
   const largest = Math.max(1, ...(rows ?? []).map((row) => row.spent.minor));
@@ -293,13 +304,15 @@ function TopCategories({ currency }: { currency: string }) {
                   <div className="mon-bar-track" aria-hidden="true">
                     <span style={{ width: `${(row.spent.minor / largest) * 100}%` }} />
                   </div>
-                  <p className="mon-hint">
-                    {row.change.minor === 0
-                      ? `Same as this point in ${before}`
-                      : row.previous.minor === 0
-                        ? `None by this point in ${before}`
-                        : `${text(size(row.change))} ${row.change.minor > 0 ? "more" : "less"} than this point in ${before}`}
-                  </p>
+                  {comparable && (
+                    <p className="mon-hint">
+                      {row.change.minor === 0
+                        ? `Same as this point in ${before}`
+                        : row.previous.minor === 0
+                          ? `None by this point in ${before}`
+                          : `${text(size(row.change))} ${row.change.minor > 0 ? "more" : "less"} than this point in ${before}`}
+                    </p>
+                  )}
                 </div>
               </li>
             );
@@ -416,6 +429,11 @@ export function OverviewScreen() {
                                     : ""
                                 }`}
                           </p>
+                          <PriceChange
+                            payment={recurring.find(
+                              ({ key }) => payment.key === `${key}@${payment.date}`,
+                            )}
+                          />
                         </div>
                         <Sum value={payment.amount} signed={payment.amount.minor > 0} />
                       </li>

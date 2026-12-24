@@ -49,7 +49,8 @@ async function alreadyDone(write: () => Promise<unknown>) {
 }
 async function seed(session: PodSession, current: Date) {
   if (session.mode !== "demo") return;
-  const store = createHealthDataStore(session.fetch, session.storageUrl, session.webId);
+  const sample = { demoSample: true };
+  const store = createHealthDataStore(session.fetch, session.storageUrl, session.webId, sample);
   const exists = async (path: string) => {
     const response = await session.fetch(`${store.base}${path}`, {
       method: "HEAD",
@@ -108,7 +109,7 @@ async function seed(session: PodSession, current: Date) {
       await goals.save({ steps: 8000, sleep: 7.5 * 3600 }, { create: true });
   });
   for (const run of sampleRuns(now)) await alreadyDone(() => importGpx(store, run.id, runGpx(run)));
-  const diary = createDiaryStore(session.fetch, session.storageUrl, session.webId);
+  const diary = createDiaryStore(session.fetch, session.storageUrl, session.webId, sample);
   for (const { id, entry } of sampleDiary(now)) await diary.save(entry, id);
   await alreadyDone(() => store.write(COMPLETE, emptyHealthDocument(), { create: true }));
 }

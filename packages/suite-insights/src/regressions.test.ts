@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   alignDailyPoints,
+  beyondChance,
   calendarDay,
   dailySeries,
   insights,
@@ -158,4 +159,34 @@ describe("analysis regression coverage", () => {
     expect(performance.now() - before).toBeLessThan(10_000);
     expect(result.length).toBeGreaterThan(0);
   });
+});
+
+// AUTHORED-BY Claude Opus 5.6
+it("tells a link from chance the same way for one pair as among many", () => {
+  const pairs = (days: number, y: (i: number) => number) =>
+    Array.from({ length: days }, (_, i) => ({
+      day: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10),
+      x: (i * 11) % 35,
+      y: y(i),
+    }));
+  const same = pairs(35, (i) => (i * 11) % 35);
+  expect(beyondChance(same, 1, 100)).toBe(true);
+  expect(beyondChance(same.slice(0, 13), 1, 1)).toBe(false);
+  // A link that goes the other way once the drift is gone, or that has nothing left, isn't one.
+  expect(beyondChance(same, -1, 1)).toBe(false);
+  expect(
+    beyondChance(
+      pairs(35, () => 3),
+      0.5,
+      1,
+    ),
+  ).toBe(false);
+  // The same link says less the more of them are looked at.
+  const rough = pairs(35, (i) => ((i * 11) % 35) + ((i * 17) % 35) * 1.1);
+  const { coefficient } = pearson(
+    rough.map((p) => p.x),
+    rough.map((p) => p.y),
+  );
+  expect(beyondChance(rough, coefficient as number, 1)).toBe(true);
+  expect(beyondChance(rough, coefficient as number, 1e6)).toBe(false);
 });

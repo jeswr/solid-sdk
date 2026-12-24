@@ -114,8 +114,21 @@ export type HealthFolderState =
 /** The suite's RDF parse cap: a Health document or GPX route is never buffered beyond it. */
 const READ_CONCURRENCY = 12;
 export const MAX_HEALTH_BODY_BYTES = 16 * 1024 * 1024;
+export interface HealthStoreOptions {
+  /**
+   * Only for filling the demo pod in the browser, which nobody else can reach, with its sample.
+   * Folders are set up once instead of before every save, and a stored document isn't checked a
+   * second time. Its folder is still checked to be owner-only before it is written.
+   */
+  demoSample?: boolean;
+}
 /** Explicit pod scope + injected authenticated fetch; never uses a global transport. */
-export function createHealthStore(fetch: typeof globalThis.fetch, storage: string, owner: string) {
+export function createHealthStore(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  owner: string,
+  { demoSample = false }: HealthStoreOptions = {},
+) {
   if (safeHttpIri(owner) !== owner) throw new TypeError("Invalid owner IRI");
   const base = assertWithinPodScope(normalizePodBase(storage), "health/");
   const storageFetch = refuseRedirects(fetch);
@@ -189,7 +202,7 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
   }
   /** Containers' own policies are checked when they are made and before each write into them. */
   async function confirm(url: string, written: Response | undefined) {
-    if (!url.endsWith("/")) await confirmWrite(url, written);
+    if (!demoSample && !url.endsWith("/")) await confirmWrite(url, written);
   }
   async function put(
     path: string,
@@ -298,14 +311,18 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
       return;
     checked(response, "delete");
   }
+  let initialized = false;
   async function initialize() {
-    if (await foldersReady()) return;
-    await createContainer(base);
-    // Each is made, sealed and checked on its own below a folder that is already sealed.
-    const made = await Promise.allSettled(
-      HEALTH_FOLDERS.slice(0, 6).map((path) => createContainer(path)),
-    );
-    for (const result of made) if (result.status === "rejected") throw result.reason;
+    if (initialized) return;
+    if (!(await foldersReady())) {
+      await createContainer(base);
+      // Each is made, sealed and checked on its own below a folder that is already sealed.
+      const made = await Promise.allSettled(
+        HEALTH_FOLDERS.slice(0, 6).map((path) => createContainer(path)),
+      );
+      for (const result of made) if (result.status === "rejected") throw result.reason;
+    }
+    initialized = demoSample;
   }
   /**
    * Why the Health folder failed its owner-only check, read fail closed. Only the Health folder's

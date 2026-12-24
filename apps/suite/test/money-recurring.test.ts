@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
   describeRecurrence,
@@ -24,6 +25,7 @@ const row = (
   currency: "GBP",
   ...extra,
 });
+const formatOf = (amount: string | undefined) => Number(amount).toFixed(2);
 const monthly = (description: string, day: string, amount: string, months: string[]) =>
   months.map((month) => row(description, `2026-${month}-${day}`, amount));
 
@@ -324,8 +326,16 @@ describe("recurring payments", () => {
       ...monthly("Energy", "12", "-80", ["06", "07", "08", "09"]),
       row("Energy", "2026-10-12", "-110"),
     ];
+    // What comes next costs what the last one did, as the change beside it says.
     expect(recurringPayments(energy, "2026-10-18")).toMatchObject([
-      { amount: "-80.00", count: 5, lastDate: "2026-10-12", nextDate: "2026-11-12", late: false },
+      {
+        amount: "-110.00",
+        change: { from: "-80.00", to: "-110.00", up: true, by: "30.00" },
+        count: 5,
+        lastDate: "2026-10-12",
+        nextDate: "2026-11-12",
+        late: false,
+      },
     ]);
   });
 
@@ -445,5 +455,216 @@ describe("recurring payments", () => {
         describeRecurrence({ frequency: "monthly", day }).replace("Monthly on the ", ""),
       ),
     ).toEqual(["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "31st"]);
+  });
+});
+
+describe("a price that changed", () => {
+  const change = (amounts: string[]) =>
+    recurringPayments(
+      amounts.map((amount, index) => row("Songbird Music", `2026-0${index + 1}-03`, amount)),
+      `2026-0${amounts.length}-20`,
+    )[0]?.change;
+  it("says what it was, what it is and since when", () => {
+    expect(change(["-9.99", "-9.99", "-9.99", "-11.99"])).toEqual({
+      from: "-9.99",
+      to: "-11.99",
+      up: true,
+      by: "2.00",
+      date: "2026-04-03",
+    });
+    expect(change(["-9.99", "-9.99", "-7.99", "-7.99"])).toMatchObject({
+      up: false,
+      by: "2.00",
+      date: "2026-03-03",
+    });
+    expect(change(["100", "100", "100", "110"])).toMatchObject({ up: true, by: "10.00" });
+  });
+  it("says nothing of a steady price, an old change or a bill that always varies", () => {
+    expect(change(["-9.99", "-9.99", "-9.99"])).toBeUndefined();
+    expect(change(["-9.99", "-9.99", "-11.99", "-11.99", "-11.99", "-11.99"])).toBeUndefined();
+    expect(change(["-80", "-84", "-88", "-91"])).toBeUndefined();
+  });
+  it("lists the price it announces, however large the rise and in every later payment", () => {
+    for (const amounts of [
+      ["-20", "-20", "-20", "-20", "-20", "-20", "-28"],
+      ["-20", "-20", "-20", "-25", "-25"],
+      ["-9.99", "-9.99", "-9.99", "-11.99"],
+      ["-100", "-100", "-100", "-60", "-60"],
+    ]) {
+      const [found] = recurringPayments(
+        amounts.map((amount, index) => row("Gym", `2026-0${index + 1}-03`, amount)),
+        `2026-0${amounts.length}-20`,
+      );
+      expect(found?.change?.to).toBe(formatOf(amounts.at(-1)));
+      expect(found?.amount).toBe(found?.change?.to);
+    }
+  });
+  it("tells two steady payments to one payee on one day apart, in whatever order they are read", () => {
+    const months = ["01", "02", "03", "04", "05", "06", "07"];
+    for (const [low, high] of [
+      ["-2.99", "-6.99"],
+      ["-100", "-120"],
+    ] as const)
+      for (let order = 0; order < 2 ** months.length; order++) {
+        const rows = months.flatMap((month, index) => {
+          const first = (order >> index) & 1;
+          return [low, high].map((amount, at) =>
+            row("Apple", `2026-${month}-03`, amount, {
+              id: `${month}-${at === first ? "a" : "b"}`,
+            }),
+          );
+        });
+        const found = recurringPayments(rows, "2026-07-20");
+        expect(found.map((value) => [value.amount, value.change, value.count]).sort()).toEqual(
+          [
+            [formatOf(high), undefined, 7],
+            [formatOf(low), undefined, 7],
+          ].sort(),
+        );
+      }
+  });
+  it("says nothing when the old or the new amount is another payment to them", () => {
+    const steady = monthly("Sam", "01", "-100", ["03", "04", "05", "06"]);
+    const extra = (date: string, amount: string) =>
+      recurringPayments(
+        [...steady, row("Sam", "2026-07-01", "-110"), row("Sam", date, amount)],
+        "2026-07-20",
+      ).map((value) => [value.amount, value.count, Boolean(value.change)]);
+    expect(extra("2026-07-10", "-5")).toEqual([["-110.00", 5, true]]);
+    expect(extra("2026-07-10", "-100")).toEqual([["-110.00", 5, false]]);
+    expect(extra("2026-04-15", "-110")).toEqual([["-110.00", 5, false]]);
+    // A second order on the 3rd carries on after the longer first one stops: it isn't a rise of
+    // the first, and is there once.
+    const two = [
+      ...monthly("Alex", "01", "-100", ["01", "02", "03", "04", "05", "06"]),
+      ...monthly("Alex", "03", "-140", ["03", "04", "05", "06", "07"]),
+    ];
+    expect(
+      recurringPayments(two, "2026-07-05").map((value) => [
+        value.amount,
+        value.nextDate,
+        value.count,
+        value.change,
+      ]),
+    ).toEqual([
+      ["-100.00", "2026-07-01", 6, undefined],
+      ["-140.00", "2026-08-03", 5, undefined],
+    ]);
+    // A one-off on the day of the usual one, whichever is read first.
+    for (const id of ["a", "zz"]) {
+      const [found, ...others] = recurringPayments(
+        [
+          ...steady.slice(0, 3),
+          row("Sam", "2026-06-01", "-100", { id: "m" }),
+          row("Sam", "2026-06-01", "-110", { id }),
+        ],
+        "2026-06-20",
+      );
+      expect(found).toMatchObject({ amount: "-100.00", count: 4 });
+      expect(found?.change).toBeUndefined();
+      expect(others).toEqual([]);
+    }
+  });
+  it("stops calling an old change news, also for a bill that comes once a year", () => {
+    const insurance = (last: number) =>
+      recurringPayments(
+        [2021, 2022, 2023, 2024, 2025, 2026]
+          .filter((year) => year <= last)
+          .map((year) => row("Insurance", `${year}-05-02`, year < 2024 ? "-200" : "-230")),
+        `${last}-12-24`,
+      )[0];
+    // The latest payment is what the next one will be like, even half a year on.
+    expect(insurance(2024)?.change).toMatchObject({ date: "2024-05-02", up: true });
+    expect(insurance(2025)?.change).toBeUndefined();
+    expect(insurance(2026)).toMatchObject({ amount: "-230.00", count: 6 });
+    expect(insurance(2026)?.change).toBeUndefined();
+  });
+});
+
+describe("one payment that differs", () => {
+  const found = (rows: Transaction[], today: string) =>
+    recurringPayments(rows, today).map((value) => [value.amount, value.nextDate, value.count]);
+  const gym = (amounts: string[]) =>
+    amounts.map((amount, index) =>
+      row("Gym", `2026-${String(index + 1).padStart(2, "0")}-05`, amount),
+    );
+
+  it("keeps a bill whose new price is what a one-off cost before", () => {
+    const rows = [
+      ...monthly("Gym", "05", "-20", ["04", "05", "06", "07", "08", "09", "10"]),
+      row("Gym", "2026-08-19", "-28"),
+      row("Gym", "2026-11-05", "-28"),
+    ];
+    // It used to leave the list a week after 5 November.
+    expect(found(rows, "2026-11-20")).toEqual([["-28.00", "2026-12-05", 8]]);
+    // It may be two different things, so no price rise is announced.
+    expect(recurringPayments(rows, "2026-11-20")[0]?.change).toBeUndefined();
+  });
+
+  it("keeps a weekly bill whose new price is what a one-off cost before", () => {
+    const weekly = ["09-07", "09-14", "09-21", "09-28", "10-05", "10-12"].map((date) =>
+      row("Class", `2026-${date}`, "-10"),
+    );
+    const rows = [...weekly, row("Class", "2026-09-24", "-12"), row("Class", "2026-10-19", "-12")];
+    expect(found(rows, "2026-10-22")).toEqual([["-12.00", "2026-10-26", 7]]);
+    expect(found([...rows, row("Class", "2026-10-26", "-12")], "2026-10-30")).toEqual([
+      ["-12.00", "2026-11-02", 8],
+    ]);
+  });
+
+  it("keeps a bill whose price changes on 29 February, when four years earlier had none", () => {
+    const rows = [
+      ...["2103-10-31", "2103-11-30", "2103-12-31", "2104-01-31"].map((date) =>
+        row("Gym", date, "-20"),
+      ),
+      row("Gym", "2104-02-29", "-28"),
+    ];
+    expect(found(rows, "2104-03-02")).toEqual([["-28.00", "2104-03-31", 5]]);
+  });
+
+  it("still leaves another schedule's payment to that schedule", () => {
+    const rows = [
+      ...monthly("Alex", "01", "-100", ["01", "02", "03", "04", "05", "06", "07"]),
+      ...monthly("Alex", "03", "-140", ["06", "07", "08"]),
+    ];
+    expect(found(rows, "2026-08-05")).toEqual([
+      ["-100.00", "2026-08-01", 7],
+      ["-140.00", "2026-09-03", 3],
+    ]);
+  });
+
+  it("expects the higher bill and the lower income until a second payment agrees", () => {
+    const next = (amounts: string[]) =>
+      found(gym(amounts), `2026-0${amounts.length}-20`).map(([amount]) => amount);
+    expect(next(["-20", "-20", "-20", "-12"])).toEqual(["-20.00"]);
+    expect(next(["-20", "-20", "-20", "-17"])).toEqual(["-20.00"]);
+    expect(next(["-20", "-20", "-20", "-12", "-12"])).toEqual(["-12.00"]);
+    expect(next(["-20", "-20", "-20", "-12", "-20"])).toEqual(["-20.00"]);
+    expect(next(["-20", "-20", "-20", "-28"])).toEqual(["-28.00"]);
+    expect(next(["-20", "-20", "-20", "-28", "-20"])).toEqual(["-20.00"]);
+    expect(next(["2000", "2000", "2000", "2900"])).toEqual(["2000.00"]);
+    expect(next(["2000", "2000", "2000", "2900", "2900"])).toEqual(["2900.00"]);
+    expect(next(["2000", "2000", "2000", "1500"])).toEqual(["1500.00"]);
+    // A bill that varies has no usual price to go back to.
+    expect(next(["-80", "-84", "-88", "-83"])).toEqual(["-83.00"]);
+  });
+
+  it("keeps a bill or income after one payment of quite another size", () => {
+    const steady = Array.from({ length: 6 }, () => "-20");
+    // Before, it left the list a week later, and for three months.
+    expect(found(gym([...steady, "-50"]), "2026-07-20")).toEqual([["-50.00", "2026-08-05", 7]]);
+    expect(found(gym([...steady, "-50", "-20"]), "2026-08-20")).toEqual([
+      ["-20.00", "2026-09-05", 8],
+    ]);
+    expect(found(gym([...steady, "-50", "-50"]), "2026-08-20")).toEqual([
+      ["-50.00", "2026-09-05", 8],
+    ]);
+    expect(found(gym(["2000", "2000", "2000", "2000", "4500"]), "2026-05-20")).toEqual([
+      ["2000.00", "2026-06-05", 5],
+    ]);
+    // Until the usual one is overdue it may still come.
+    expect(found(gym([...steady, "-50"]), "2026-07-07")).toEqual([["-20.00", "2026-07-05", 6]]);
+    // Two that agree with nothing are no bill.
+    expect(found(gym([...steady, "-50", "-200"]), "2026-08-20")).toEqual([]);
   });
 });

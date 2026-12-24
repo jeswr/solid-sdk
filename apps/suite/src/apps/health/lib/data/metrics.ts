@@ -69,9 +69,12 @@ export function metricRange(range: "7d" | "30d" | "1y", now: Date): Range {
   const days = range === "7d" ? 7 : range === "30d" ? 30 : 365;
   return { start: shift(now, 1 - days), end: shift(now, 1) };
 }
-/** Apple Health records when each stretch of sleep began; every other reading, when it was noted. */
-const IMPORTED = /#apple-[^#]*$/;
+/** Readings from a file have the same address each time that file is imported. */
+const IMPORTED = /#(?:apple|csv)-[^#]*$/;
 export const isImported = ({ iri }: Pick<Measurement, "iri">) => IMPORTED.test(iri);
+/** Apple Health records when each stretch of sleep began; every other reading, when it was noted. */
+const APPLE = /#apple-[^#]*$/;
+export const startsAsleep = ({ iri }: Pick<Measurement, "iri">) => APPLE.test(iri);
 const HOUR = 3_600_000;
 const EVENING = 18;
 const SAME_NIGHT = 4 * HOUR;
@@ -89,7 +92,7 @@ export function sleepDays(
   const days = new Map<Measurement, string>();
   let next: { start: number; day: string } | undefined;
   const latestFirst = entries
-    .filter(isImported)
+    .filter(startsAsleep)
     .sort((a, b) => b.at.getTime() - a.at.getTime() || b.value - a.value);
   for (const entry of latestFirst) {
     const start = entry.at.getTime();
@@ -104,9 +107,52 @@ export function sleepDays(
   for (const entry of entries) if (!days.has(entry)) days.set(entry, dayOf(entry.at.getTime()));
   return days;
 }
+const EDITED = " (edited in Health)";
+/** What the source of a reading from a file says once its value or time was corrected. */
+export const editedSource = (source: string) => `${source}${EDITED}`;
+/** Whether an imported reading was corrected since: its file no longer has the last word. */
+export const isEdited = ({ source }: Pick<Measurement, "source">) => source.endsWith(EDITED);
+/** Kept as the note of a reading from a file that gives its day alone. */
+export const NO_TIME = "Time not recorded";
+/**
+ * Steps and sleep, each with the day it counts towards. A phone and a watch both count the same
+ * walk, so a day has one source: the one with the highest total. What that source recorded in
+ * parts, however many, still adds up. `overlapping` is how many days had another source as well.
+ */
+export function oneSourceADay(
+  entries: readonly Measurement[],
+  kind: "steps" | "sleep",
+  timeZone = localZone(),
+): { counted: Map<Measurement, string>; overlapping: number } {
+  const nights = kind === "sleep" ? sleepDays(entries, timeZone) : null;
+  const dayOf = createBucketer({ period: "day", timeZone });
+  const days = new Map<string, Map<string, { total: number; own: Measurement[] }>>();
+  for (const entry of entries) {
+    const day = nights?.get(entry) ?? dayOf(entry.at.getTime());
+    const sources = days.get(day) ?? new Map<string, { total: number; own: Measurement[] }>();
+    days.set(day, sources);
+    // A corrected reading is still one of those its device or file gave.
+    const source = isEdited(entry) ? entry.source.slice(0, -EDITED.length) : entry.source;
+    const found = sources.get(source) ?? { total: 0, own: [] };
+    sources.set(source, found);
+    found.total += entry.value;
+    found.own.push(entry);
+  }
+  const counted = new Map<Measurement, string>();
+  let overlapping = 0;
+  for (const [day, sources] of days) {
+    if (sources.size > 1) overlapping++;
+    const most = [...sources.values()].reduce((best, next) =>
+      next.total > best.total ? next : best,
+    );
+    for (const entry of most.own) counted.set(entry, day);
+  }
+  return { counted, overlapping };
+}
 /**
  * Days and weeks are the reader's own: a late walk belongs to the day it was taken. A week of a
  * daily total is the average of its days, so a week that is still going reads like the others.
+ * Every reading is in `entries`; for a daily total, one source a day is in the buckets.
  */
 export function summarizeMetric(
   entries: readonly Measurement[],
@@ -118,15 +164,17 @@ export function summarizeMetric(
     (a, b) => a.at.getTime() - b.at.getTime() || a.iri.localeCompare(b.iri),
   );
   const sum = METRICS[kind].sum;
-  // Sleep counts towards a day worked out above, held as that day's noon in UTC.
-  const nights = kind === "sleep" ? sleepDays(sorted, timeZone) : null;
-  const samples = sorted.map((entry) => ({
-    timestamp: nights ? Date.parse(`${nights.get(entry)}T12:00:00Z`) : entry.at.getTime(),
-    value: displayValue(kind, entry.value),
-  }));
+  const total = kind === "steps" || kind === "sleep" ? oneSourceADay(sorted, kind, timeZone) : null;
+  // A total counts towards a day worked out above, held as that day's noon in UTC.
+  const samples = total
+    ? [...total.counted].map(([{ value }, day]) => ({
+        timestamp: Date.parse(`${day}T12:00:00Z`),
+        value: displayValue(kind, value),
+      }))
+    : sorted.map(({ at, value }) => ({ timestamp: at.getTime(), value }));
   const days = aggregateObservations(
     samples,
-    { period: sum ? "day" : period, timeZone: nights ? "UTC" : timeZone },
+    { period: sum ? "day" : period, timeZone: total ? "UTC" : timeZone },
     sum ? "sum" : "mean",
   );
   const buckets =
@@ -141,6 +189,8 @@ export function summarizeMetric(
   return {
     entries: sorted.reverse(),
     buckets,
+    /** Days of a daily total that more than one source recorded. */
+    overlapping: total?.overlapping ?? 0,
     latest: sorted[0],
     min: values.length ? Math.min(...values) : null,
     max: values.length ? Math.max(...values) : null,
@@ -175,15 +225,16 @@ export async function readShard(store: HealthStore, path: string) {
   }
 }
 const ATTEMPTS = 4;
+type MaybePromise<T> = T | Promise<T>;
 /**
  * One month's document, changed by re-reading it whenever somebody else wrote it first, so what
  * another device saved at the same moment is kept rather than overwritten. `edit` says whether
- * there is anything to write; `folder` is made first when it is one that opening Health doesn't.
+ * there is anything to write, or returns the document to write instead; `folder` is made first when it is one that opening Health doesn't.
  */
 export async function changeShard(
   store: HealthStore,
   path: string,
-  edit: (document: HealthDocument) => boolean,
+  edit: (document: HealthDocument) => MaybePromise<boolean | HealthDocument>,
   folder?: "doses/",
 ): Promise<void> {
   for (let attempt = 1; ; attempt++) {
@@ -194,11 +245,12 @@ export async function changeShard(
       condition = { etag: found.etag };
     }
     const document = found?.document ?? emptyHealthDocument();
-    if (!edit(document)) return;
+    const edited = await edit(document);
+    if (!edited) return;
     await store.initialize();
     if (!found && folder) await store.ensureFolder(folder);
     try {
-      await store.write(path, document, condition);
+      await store.write(path, edited === true ? document : edited, condition);
       return;
     } catch (error) {
       const raced = error instanceof HealthIoError && error.status === 412;
@@ -206,8 +258,15 @@ export async function changeShard(
     }
   }
 }
-/** Read each monthly document once, sharing it across all dashboard cards. */
-export async function loadMeasurements(store: HealthStore, range: Range): Promise<Measurement[]> {
+/**
+ * Read each monthly document once, sharing it across all dashboard cards. Without `foreign`, a
+ * reading in a unit that isn't Health's own is an error.
+ */
+export async function loadMeasurements(
+  store: HealthStore,
+  range: Range,
+  foreign?: (iri: string, at: Date) => void,
+): Promise<Measurement[]> {
   const entries: Measurement[] = [];
   const shards = await mapConcurrent(
     monthKeys(range),
@@ -217,7 +276,7 @@ export async function loadMeasurements(store: HealthStore, range: Range): Promis
   for (const shard of shards) {
     if (shard)
       for (const kind of Object.keys(METRICS) as MetricKind[])
-        entries.push(...measurements(shard.document, kind, range));
+        entries.push(...measurements(shard.document, kind, range, foreign));
   }
   return entries;
 }

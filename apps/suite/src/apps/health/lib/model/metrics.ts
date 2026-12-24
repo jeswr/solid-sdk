@@ -1,11 +1,12 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import { NS } from "@jeswr/suite-vocab";
 import type { Term } from "@rdfjs/types";
 import { LiteralAs, LiteralFrom, OptionalAs, OptionalFrom } from "@rdfjs/wrapper";
 import { HealthTerm } from "./canonical-vocab.js";
-import type { HealthDocument, ObservationKind } from "./model.js";
+import type { HealthDocument, Observation, ObservationKind } from "./model.js";
 
 export const METRICS = {
   heartRate: {
@@ -132,57 +133,65 @@ export function addMeasurement(document: HealthDocument, input: Measurement): vo
 import { DataFactory as documentFactory } from "n3";
 
 /** Reject missing/foreign units instead of silently combining incomparable readings. */
+/** The reading one observation makes, if it is of this kind, complete and in the range. */
+export function measurementOf(
+  document: HealthDocument,
+  observation: Observation,
+  kind: MetricKind,
+  range: Range,
+  foreign?: (iri: string, at: Date) => void,
+): Measurement | undefined {
+  const metric = METRICS[kind];
+  const matches =
+    (observation.code !== undefined &&
+      ((observation.code.termType === "NamedNode" &&
+        observation.code.value === `http://loinc.org/rdf/${metric.code}`) ||
+        (document.codeableConcept(observation.code).code === metric.code &&
+          document.codeableConcept(observation.code).scheme === "http://loinc.org"))) ||
+    (metric.kind !== "Observation" && observation.kind === metric.kind);
+  if (!matches) return undefined;
+  const at =
+    observation.effectiveTime === undefined
+      ? undefined
+      : document.instant(observation.effectiveTime).dateTime;
+  const value = observation.measuredValue;
+  if (
+    at === undefined ||
+    !Number.isFinite(at.getTime()) ||
+    value === undefined ||
+    !Number.isFinite(value) ||
+    at < range.start ||
+    at >= range.end
+  )
+    return undefined;
+  if (observation.unit !== `${NS.UNIT}${metric.unit}` || observation.unitCode !== metric.unitCode) {
+    if (!foreign) throw new TypeError("Measurement unit needs normalization");
+    foreign(observation.value, at);
+    return undefined;
+  }
+  const details = new Details(observation as Term, document, documentFactory);
+  const entry: Measurement = {
+    iri: observation.value,
+    kind,
+    at,
+    value,
+    source: details.source ?? "Unknown",
+  };
+  if (details.note !== undefined) entry.note = details.note;
+  return entry;
+}
 export function measurements(
   document: HealthDocument,
   kind: MetricKind,
   range: Range,
   /** Told of a reading in a unit that is not Health's own, and the rest is returned without it. */
-  foreign?: (iri: string) => void,
+  foreign?: (iri: string, at: Date) => void,
 ): Measurement[] {
   validateRange(range);
-  const metric = METRICS[kind];
   const result: Measurement[] = [];
   for (const observation of document.observations) {
-    const matches =
-      (observation.code !== undefined &&
-        ((observation.code.termType === "NamedNode" &&
-          observation.code.value === `http://loinc.org/rdf/${metric.code}`) ||
-          (document.codeableConcept(observation.code).code === metric.code &&
-            document.codeableConcept(observation.code).scheme === "http://loinc.org"))) ||
-      (metric.kind !== "Observation" && observation.kind === metric.kind);
-    if (!matches) continue;
-    const at =
-      observation.effectiveTime === undefined
-        ? undefined
-        : document.instant(observation.effectiveTime).dateTime;
-    const value = observation.measuredValue;
-    if (
-      at === undefined ||
-      !Number.isFinite(at.getTime()) ||
-      value === undefined ||
-      !Number.isFinite(value) ||
-      at < range.start ||
-      at >= range.end
-    )
-      continue;
-    if (
-      observation.unit !== `${NS.UNIT}${metric.unit}` ||
-      observation.unitCode !== metric.unitCode
-    ) {
-      if (!foreign) throw new TypeError("Measurement unit needs normalization");
-      foreign(observation.value);
-      continue;
-    }
-    const details = new Details(observation as Term, document, documentFactory);
-    const entry: Measurement = {
-      iri: observation.value,
-      kind,
-      at,
-      value,
-      source: details.source ?? "Unknown",
-    };
-    if (details.note !== undefined) entry.note = details.note;
-    result.push(entry);
+    const entry = measurementOf(document, observation, kind, range, foreign);
+    if (entry) result.push(entry);
   }
   return result.sort((a, b) => a.at.getTime() - b.at.getTime() || a.iri.localeCompare(b.iri));
 }

@@ -14,6 +14,7 @@ import { capital } from "../lib/format";
 import { useDiary } from "../state/diary-context";
 import { useDiaryMode } from "../state/diary-mode-context";
 import { useHealth } from "../state/health-context";
+import { CoeliacDiagnosis, CoeliacForm, useCoeliacDiagnosis } from "./coeliac-diagnosis";
 import { DiaryReadNote } from "./diary-read-note";
 
 const NO_ENTRIES: readonly never[] = [];
@@ -27,6 +28,8 @@ export function DiaryPatterns() {
   const { state, failures, retry } = useDiary();
   const { clock } = useHealth();
   const mode = useDiaryMode();
+  const diagnosis = useCoeliacDiagnosis();
+  const diagnosed = diagnosis === "yes";
   const { forVisit } = mode;
   const coeliacVisit = useSearchParams().get("mode") === "coeliac";
   useEffect(() => {
@@ -36,6 +39,7 @@ export function DiaryPatterns() {
     [maximum, setMaximum] = useState("24");
   const [window, setWindow] = useState({ min: 2, max: 24 });
   const [error, setError] = useState("");
+  const [adding, setAdding] = useState(false);
   const entries = state.status === "ready" || state.status === "empty" ? state.data : NO_ENTRIES;
   // The pairwise analysis reruns only when the entries, the window or the minute clock change,
   // not on every render (Diary F4). One time source serves the table and the likely triggers,
@@ -45,14 +49,26 @@ export function DiaryPatterns() {
     return {
       rows: diaryPatterns(entries, window.min, window.max, now),
       strongest: strongestPatterns(entries, window.min, window.max, now),
-      insights: likelyDiaryTriggers(entries, now),
+      insights: likelyDiaryTriggers(entries, now, { coeliacDiagnosed: diagnosed }),
     };
-  }, [entries, window.min, window.max, clock]);
+  }, [entries, window.min, window.max, clock, diagnosed]);
   // Emergency guidance does not depend on intolerance tracking (H6); the rest of the rails and
   // the ranked triggers belong to the tracking section.
   const safetyRails = mode.enabled
-    ? insights.safetyRails
+    ? // Advice for before a diagnosis waits until Health knows whether there is one.
+      insights.safetyRails.filter(
+        (rail) => rail.kind !== "pre-diagnosis-gluten" || diagnosis !== "loading",
+      )
     : insights.safetyRails.filter((rail) => rail.kind === "emergency-anaphylaxis");
+  const aboutGluten =
+    mode.trigger === "gluten" ||
+    entries.some(
+      (entry) =>
+        entry.kind === "meal" &&
+        entry.exposures?.some(
+          ({ trigger, exposureLevel }) => trigger === "gluten" && exposureLevel !== "absent",
+        ),
+    );
   const triggers = mode.enabled ? insights.suspicions : [];
   const ready = state.status !== "loading" && state.status !== "error";
   const rails = safetyRails.map((rail) =>
@@ -95,6 +111,7 @@ export function DiaryPatterns() {
         <section aria-label="Likely triggers">
           <h2>Likely triggers</h2>
           {rails}
+          {aboutGluten && <CoeliacDiagnosis onAdd={() => setAdding(true)} />}
           <aside role="note" aria-label="Not medical advice">
             <p>
               This is information, not medical advice — decision support, not diagnosis. Always
@@ -139,7 +156,11 @@ export function DiaryPatterns() {
         <EmptyState
           title="No patterns yet"
           body="Log meals and symptoms for a few days. A meal is counted once a full day has passed."
-          primaryAction={<Link href="/health/diary">Log in your diary</Link>}
+          primaryAction={
+            <Button asChild>
+              <Link href="/health/diary">Open your diary</Link>
+            </Button>
+          }
         />
       ) : (
         <>
@@ -257,6 +278,7 @@ export function DiaryPatterns() {
           </details>
         </>
       )}
+      {adding && <CoeliacForm onClose={() => setAdding(false)} />}
     </div>
   );
 }

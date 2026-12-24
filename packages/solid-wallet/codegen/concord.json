@@ -20,15 +20,16 @@
       },
       "http://purl.org/dc/terms/created": "created",
       "http://purl.org/dc/terms/modified": "modified",
-      "https://jeswr.org/ns/wallet#favourite": "favourite"
+      "https://jeswr.org/ns/wallet#favourite": "favourite",
+      "https://schema.org/ticketToken": "code"
     }
   },
   "release": {
     "ontology": "https://jeswr.org/ns/wallet",
-    "version": "0.2.0",
+    "version": "1.0.0",
     "sha256": {
-      "ontology.ttl": "fd74e9b90b1f6f3f0a63398586b71006fb3f198c8e27a41b485537d7cf55a4d6",
-      "ontology.shacl.ttl": "9bd9b575117b322ea5db00397c71d95ab93efd2bc8770ed950aaad19e3d74fc7"
+      "ontology.ttl": "a26ef03da46b77283a50c437e3345d986c9b8caaeccbea994ddc0324f474db13",
+      "ontology.shacl.ttl": "ca3c8dd304e75cd17c9906fe739312794f3c9c6ad5a0bddc4935777018da9c9f"
     }
   }
 }

@@ -9,32 +9,53 @@ import { DateTimeField } from "@jeswr/suite-ui/date-time";
 import {
   ArrowDownToLine,
   ArrowLeftRight,
+  ChartColumn,
   CheckCheck,
+  Download,
   Pencil,
   Plus,
   SlidersHorizontal,
+  Trash2,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useCreateIntent } from "@/shell/create-intent";
-import { type AccountSummary, renameAccount } from "../lib/data/accounts";
-import { isTransfer, lastDayOf, shiftDays, shiftMonth } from "../lib/data/figures";
 import {
-  deleteTransaction,
-  type LedgerFilters,
-  ledgerRows,
-  matchesFilters,
-} from "../lib/data/ledger";
-import { storedMoney } from "../lib/data/reports";
+  type AccountSummary,
+  deleteAccount,
+  renameAccount,
+  restoreAccount,
+} from "../lib/data/accounts";
+import { deleteTransactions, deletionItems, SOME_RESTORED } from "../lib/data/deletions";
+import { csvFileName, transactionsCsv } from "../lib/data/download";
+import {
+  isTransfer,
+  lastDayOf,
+  monthlyTotals,
+  shiftDays,
+  shiftMonth,
+  titleOf,
+} from "../lib/data/figures";
+import { type LedgerFilters, ledgerRows, matchesFilters, restoreRecords } from "../lib/data/ledger";
+import { reportCurrencies, reportRows, storedMoney } from "../lib/data/reports";
 import { addMoney, formatMoney, money as zero } from "../lib/reports";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { useAddTransaction } from "./add-transaction";
+import { BankCheck } from "./bank-check";
 import { categoryLook } from "./category-look";
+import { MonthBars } from "./charts";
+import { saveCsv } from "./download";
 import { monthTitle } from "./format";
 import { Amount, amountText, CategorySelect, Modal, MoneySelect } from "./money-forms";
-import { focusMoneyHeading, IncompleteNotice, WithheldBalance } from "./money-states";
+import {
+  focusMoneyHeading,
+  IncompleteNotice,
+  SkippedNotice,
+  WithheldBalance,
+} from "./money-states";
 import { readOnly, TransactionList, useCategorise } from "./transaction-list";
+import { useUndoable } from "./undoable";
 
 /** Rows shown at first, and with each "Show more". */
 const PAGE = 100;
@@ -72,7 +93,7 @@ function sums(rows: readonly Transaction[]) {
 
 /**
  * Whether to show the list rather than its first-use empty. It stays up while a deletion of the
- * last rows is still being saved, so one that fails can be tried again from the same dialog.
+ * last rows is still being saved, so one that fails leaves the filters and the choice as they were.
  */
 function useListed(count: number) {
   const { saving } = useMoney();
@@ -92,10 +113,32 @@ export function TransactionsScreen() {
       return true;
     },
   });
-  // A link here with other filters starts the view again.
-  return <Transactions key={params.toString()} params={params} />;
+  // A link here with other filters starts the view again; the view's own changes don't.
+  const address = params.toString();
+  const seen = useRef({ address, own: "", view: 0 });
+  if (seen.current.address !== address) {
+    const { own, view } = seen.current;
+    seen.current = { address, own, view: address === own ? view : view + 1 };
+  }
+  return (
+    <Transactions
+      key={seen.current.view}
+      params={params}
+      onAddress={(own) => {
+        seen.current.own = own;
+      }}
+    />
+  );
 }
-function Transactions({ params }: { params: URLSearchParams }) {
+/** The filters that an address can carry, so that Back, a reload and a bookmark keep the view. */
+const FILTER_PARAMS = ["period", "from", "to", "category", "account", "direction", "q"];
+function Transactions({
+  params,
+  onAddress,
+}: {
+  params: URLSearchParams;
+  onAddress: (own: string) => void;
+}) {
   const money = useMoney();
   const add = useAddTransaction();
   const listed = useListed(money.transactions.length);
@@ -117,7 +160,7 @@ function Transactions({ params }: { params: URLSearchParams }) {
         </div>
       </header>
       {listed ? (
-        <LedgerView params={params} />
+        <LedgerView params={params} onAddress={onAddress} />
       ) : (
         <section className="mon-panel">
           <EmptyState
@@ -141,6 +184,8 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
   const add = useAddTransaction();
   const account = money.accounts.find((a) => a.id === accountId);
   const listed = useListed(money.transactions.filter((row) => row.account === accountId).length);
+  const router = useRouter();
+  const undoable = useUndoable();
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState("");
   if (!account)
@@ -183,6 +228,23 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
         </section>
       </>
     );
+  const used = money.transactions.filter((row) =>
+    [row.account, row.debitAccount, row.creditAccount].includes(account.id),
+  ).length;
+  const remove = () =>
+    undoable({
+      // Another device may have been first; then Undo has nothing to bring back.
+      message: (gone) =>
+        gone ? `Deleted “${account.label}”` : `“${account.label}” was already deleted`,
+      write: async () => {
+        const gone = await deleteAccount(money.session, account.id);
+        router.push("/money/accounts");
+        return gone;
+      },
+      after: (rows) => rows,
+      undo: (gone) => restoreAccount(money.session, gone),
+      before: (rows) => rows,
+    });
   return (
     <>
       <header className="mon-heading">
@@ -211,6 +273,7 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
               <Amount amount={account.currentBalance} currency={account.currency} />
             )}
           </p>
+          {!incomplete.balances && <BankCheck account={account} />}
           <IncompleteNotice figures="balances" />
         </div>
         <div className="mon-actions">
@@ -279,18 +342,49 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
             Save name
           </Button>
         </form>
+        <div className="mon-account-delete">
+          {used > 0 ? (
+            <p className="mon-hint">
+              To delete this account, first move or delete its{" "}
+              {used === 1 ? "1 transaction" : `${used.toLocaleString()} transactions`}.
+            </p>
+          ) : (
+            <Button
+              variant="ghost"
+              disabled={money.saving || incomplete.balances}
+              onClick={() => void remove()}
+            >
+              <Trash2 size={16} aria-hidden="true" />
+              Delete account
+            </Button>
+          )}
+        </div>
       </Modal>
     </>
   );
+}
+
+/** What a category cost in each month, or nothing when it can't be added up exactly. */
+function categoryMonths(rows: readonly Transaction[], currency: string, today: string) {
+  const skipped: string[] = [];
+  try {
+    const months = monthlyTotals(reportRows(rows, [], currency, false, skipped), currency, today);
+    return { months, skipped: skipped.length };
+  } catch {
+    return undefined;
+  }
 }
 
 /** The searchable, filterable list, for one account (with its balance after each row) or all. */
 function LedgerView({
   account,
   params,
+  onAddress,
 }: {
   account?: AccountSummary;
   params?: URLSearchParams | undefined;
+  /** Told of an address before it is shown, so that it isn't taken for a new view. */
+  onAddress?: (own: string) => void;
 }) {
   const money = useMoney();
   const categoriseRows = useCategorise();
@@ -302,15 +396,44 @@ function LedgerView({
   });
   const [category, setCategory] = useState(params?.get("category") ?? undefined);
   const [owner, setOwner] = useState(params?.get("account") ?? "all");
-  const [sign, setSign] = useState("all");
-  const router = useRouter();
+  const [sign, setSign] = useState(() => {
+    const direction = params?.get("direction");
+    return direction === "in" || direction === "out" ? direction : "all";
+  });
   const [query, setQuery] = useState(params?.get("q")?.trim() ?? "");
   const [limit, setLimit] = useState(PAGE);
   const [showFilters, setShowFilters] = useState(false);
   const [choosing, setChoosing] = useState(false);
-  const [deleteTargets, setDeleteTargets] = useState<Transaction[]>();
+  const [history, setHistory] = useState(false);
+  const [historyChoice, setHistoryChoice] = useState("");
+  const undoable = useUndoable();
+  const incomplete = useIncompleteFigures();
   const selection = useSelection();
   const { start, end } = periodDates(period, today, custom);
+  // A request to add something is still in the address; it is taken out before this is written.
+  const waiting = params?.has("create") ?? true;
+  const address = params?.toString() ?? "";
+  useEffect(() => {
+    if (waiting) return;
+    const next = new URLSearchParams(address);
+    const values: Record<string, string | undefined> = {
+      period: period === "all" ? undefined : period,
+      ...(period === "custom" ? { from: custom.start, to: custom.end } : {}),
+      category,
+      account: owner === "all" ? undefined : owner,
+      direction: sign === "all" ? undefined : sign,
+      q: query || undefined,
+    };
+    for (const name of FILTER_PARAMS) {
+      const value = values[name];
+      if (value === undefined) next.delete(name);
+      else next.set(name, value);
+    }
+    const own = next.toString();
+    if (own === new URLSearchParams(address).toString()) return;
+    onAddress?.(own);
+    window.history.replaceState(null, "", own ? `?${own}` : window.location.pathname);
+  }, [waiting, address, period, custom, category, owner, sign, query, onAddress]);
   const filters: LedgerFilters = {
     category,
     query,
@@ -323,7 +446,13 @@ function LedgerView({
     const date = row.postingTime.slice(0, 10);
     return date >= start && date <= end;
   };
-  const rows: (Transaction & { runningBalance?: string })[] = account
+  /** Both sides of a transfer are stored; across accounts the list shows it once. */
+  const isSecondSide = (row: Transaction) =>
+    !account &&
+    owner === "all" &&
+    row.account === row.creditAccount &&
+    Boolean(row.debitAccount && known.has(row.debitAccount));
+  const matching: (Transaction & { runningBalance?: string })[] = account
     ? ledgerRows(account, money.transactions, ALWAYS, filters, money.categories)
         .filter(inPeriod)
         .reverse()
@@ -332,16 +461,10 @@ function LedgerView({
           (row) =>
             inPeriod(row) &&
             (owner === "all" || row.account === owner) &&
-            // Both sides of a transfer are listed; across accounts it is one event.
-            !(
-              owner === "all" &&
-              row.account === row.creditAccount &&
-              row.debitAccount &&
-              known.has(row.debitAccount)
-            ) &&
             matchesFilters(row, filters, money.categories),
         )
         .sort((a, b) => b.postingTime.localeCompare(a.postingTime) || b.id.localeCompare(a.id));
+  const rows = matching.filter((row) => !isSecondSide(row));
   const shown = rows.slice(0, limit);
   // The selection covers only rows in the current view.
   const visible = rows.map((row) => row.id).join("|");
@@ -353,7 +476,51 @@ function LedgerView({
     setLimit(PAGE);
   }, [visible]);
   const ids = [...selection.selectedKeys];
-  const selectedReadOnly = mine.some((row) => ids.includes(row.id) && readOnly(row));
+  const chosen = rows.filter((row) => selection.selectedKeys.has(row.id));
+  const selectedReadOnly = chosen.some(readOnly);
+  const removeChosen = () => {
+    const items = deletionItems(money.transactions, chosen);
+    const gone = items.flat();
+    const goneIds = new Set(gone.map((row) => row.id));
+    const others = (all: Transaction[]) => all.filter((row) => !goneIds.has(row.id));
+    const [only] = chosen;
+    // The button goes away with the rows; the keyboard carries on from the heading.
+    focusMoneyHeading();
+    void undoable({
+      message:
+        only && chosen.length === 1
+          ? `Deleted “${titleOf(only)}”`
+          : `Deleted ${items.length.toLocaleString()} transactions`,
+      count: chosen.length,
+      write: () => deleteTransactions(money.session, items),
+      after: others,
+      undo: (deleted) => restoreRecords(money.session, deleted, SOME_RESTORED),
+      before: (all) => [...others(all), ...gone],
+    });
+  };
+  const download = () => {
+    // One row for each account, so that every account's rows add up and can be imported again.
+    const sides = new Set(
+      deletionItems(money.transactions, chosen)
+        .flat()
+        .map((row) => row.id),
+    );
+    const lines = chosen.length ? matching.filter((row) => sides.has(row.id)) : matching;
+    const listed = chosen.length || rows.length;
+    void saveCsv(
+      transactionsCsv(
+        lines,
+        money.accounts,
+        money.categories,
+        Boolean(account) && !incomplete.balances,
+      ),
+      csvFileName(account?.label ?? "transactions", today),
+      incomplete.balances || Boolean(money.incomplete?.categories),
+      lines.length > listed
+        ? `Saved ${lines.length.toLocaleString()} rows for ${listed === 1 ? "1 transaction" : `${listed.toLocaleString()} transactions`}: a transfer has one for each of its accounts`
+        : undefined,
+    );
+  };
   const unfiled = mine.filter((row) =>
     matchesFilters(row, { category: "uncategorised" }, money.categories),
   ).length;
@@ -381,10 +548,21 @@ function LedgerView({
     setOwner("all");
     setSign("all");
     setQuery("");
-    // Otherwise a reload, or the same search again, would find it still in the address.
-    if (params?.has("q")) router.replace("/money/transactions");
   };
   const totals = sums(rows);
+  // Every month of the chosen category, whatever period the list shows.
+  const inCategory = category
+    ? mine.filter(
+        (row) =>
+          (owner === "all" || row.account === owner) &&
+          !isTransfer(row) &&
+          matchesFilters(row, { category }, money.categories),
+      )
+    : [];
+  const historyCurrencies = reportCurrencies([], inCategory);
+  const historyCurrency =
+    historyCurrencies.find((currency) => currency === historyChoice) ?? historyCurrencies[0];
+  const past = historyCurrency ? categoryMonths(inCategory, historyCurrency, today) : undefined;
   return (
     <section className="mon-panel mon-ledger">
       <h2 className="sr-only">Transactions</h2>
@@ -490,6 +668,17 @@ function LedgerView({
               {unfiled} without a category
             </Button>
           )}
+          {past && (
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-expanded={history}
+              onClick={() => setHistory(!history)}
+            >
+              <ChartColumn size={16} aria-hidden="true" />
+              Month by month
+            </Button>
+          )}
           {(active > 0 || query) && rows.length > 0 && (
             <Button variant="ghost" size="sm" onClick={clear}>
               Clear filters
@@ -509,8 +698,37 @@ function LedgerView({
               {choosing ? "Done" : "Select"}
             </Button>
           )}
+          {rows.length > 0 && (
+            <Button variant="ghost" size="sm" onClick={download}>
+              <Download size={16} aria-hidden="true" />
+              {ids.length ? "Download selected" : "Download"}
+            </Button>
+          )}
         </div>
       </div>
+      {history && past && historyCurrency && (
+        <div className="mon-ledger-history">
+          {historyCurrencies.length > 1 && (
+            <MoneySelect
+              label="Currency"
+              value={historyCurrency}
+              onChange={setHistoryChoice}
+              options={historyCurrencies.map((currency) => ({ value: currency, label: currency }))}
+            />
+          )}
+          <SkippedNotice
+            count={past.skipped}
+            currency={historyCurrency}
+            period="in this category"
+          />
+          <MonthBars
+            months={past.months}
+            currency={historyCurrency}
+            income={past.months.some((row) => row.income.minor > 0)}
+            marked={(month) => month >= start.slice(0, 7) && month <= end.slice(0, 7)}
+          />
+        </div>
+      )}
       {choosing && (
         <div className="mon-bulk" role="toolbar" aria-label="Selection actions">
           <label className="mon-select-all">
@@ -533,10 +751,18 @@ function LedgerView({
                   Deselect read-only transactions to categorise the rest.
                 </span>
               )}
-              <Button
-                variant="outline"
-                onClick={() => setDeleteTargets(mine.filter((row) => ids.includes(row.id)))}
-              >
+              {selectedReadOnly && (
+                <span className="mon-hint">
+                  Some selected transactions hold links Money can&apos;t read; deleting removes them
+                  too.
+                </span>
+              )}
+              {chosen.some(isTransfer) && (
+                <span className="mon-hint">
+                  A transfer is deleted from both its accounts, and has no category.
+                </span>
+              )}
+              <Button variant="outline" onClick={removeChosen}>
                 Delete selected
               </Button>
             </>
@@ -572,50 +798,6 @@ function LedgerView({
           }
         />
       )}
-      <Modal
-        open={Boolean(deleteTargets)}
-        onOpenChange={(open) => {
-          if (!open && !money.saving) setDeleteTargets(undefined);
-        }}
-        title={`Delete ${deleteTargets?.length ?? 0} transactions?`}
-        description={`This can't be undone. Transfers can't be deleted here.${
-          deleteTargets?.some(readOnly)
-            ? " Some selected transactions hold links Money can't read; deleting removes them too."
-            : ""
-        }`}
-      >
-        <Button
-          variant="destructive"
-          disabled={money.saving || !deleteTargets?.length}
-          onClick={async () => {
-            if (!deleteTargets?.length) return;
-            const targets = deleteTargets;
-            if (
-              await money.mutate(
-                async () => {
-                  if (targets.some(isTransfer))
-                    throw new Error("Leave transfers out of your selection, then delete the rest.");
-                  for (const [index, row] of targets.entries()) {
-                    await deleteTransaction(money.session, row);
-                    setDeleteTargets(targets.slice(index + 1));
-                  }
-                },
-                (snapshot) => ({
-                  ...snapshot,
-                  transactions: snapshot.transactions.filter(
-                    (row) => !targets.some((target) => target.id === row.id),
-                  ),
-                }),
-              )
-            ) {
-              setDeleteTargets(undefined);
-              selection.clear();
-            }
-          }}
-        >
-          Delete transactions
-        </Button>
-      </Modal>
     </section>
   );
 }

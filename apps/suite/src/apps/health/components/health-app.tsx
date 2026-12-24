@@ -138,10 +138,15 @@ function Chrome({ children }: { children: ReactNode }) {
     );
   const [measurement, setMeasurement] = useState<{
     metric: MetricId;
+    chosen: boolean;
     editing?: readonly Measurement[] | undefined;
   } | null>(null);
   return (
-    <MeasurementContext value={(metric = "weight", editing) => setMeasurement({ metric, editing })}>
+    <MeasurementContext
+      value={(metric, editing) =>
+        setMeasurement({ metric: metric ?? "weight", chosen: metric !== undefined, editing })
+      }
+    >
       <AppFrame
         app="health"
         flush
@@ -155,13 +160,13 @@ function Chrome({ children }: { children: ReactNode }) {
           !ownAction && (
             <Button
               size="sm"
+              className="hlt-main-action"
               aria-label="Add measurement"
-              onClick={() => setMeasurement({ metric: "weight" })}
+              onClick={() => setMeasurement({ metric: "weight", chosen: false })}
               disabled={boot.status !== "ready"}
             >
               <Plus size={16} aria-hidden="true" />
-              <span className="hlt-add-label">Add measurement</span>
-              <span className="hlt-add-short">Add</span>
+              <span>Add measurement</span>
             </Button>
           )
         }
@@ -192,6 +197,7 @@ function Chrome({ children }: { children: ReactNode }) {
         </div>
         <MeasurementSheet
           metric={measurement?.metric ?? null}
+          chosen={measurement?.chosen}
           editing={measurement?.editing}
           onClose={() => setMeasurement(null)}
         />

@@ -39,7 +39,7 @@
 	<true/>
 	<!-- File pickers in the page offer the camera, and a video records sound. -->
 	<key>NSCameraUsageDescription</key>
-	<string>Take a photo or video to add to your suite.</string>
+	<string>Take a photo or video to add to your suite, or scan the code on a card for Wallet.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Record sound with a video you take to add to your suite.</string>
 	<!-- "Save Image" in the share sheet. Choosing photos needs no permission. -->

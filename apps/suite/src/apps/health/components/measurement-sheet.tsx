@@ -23,6 +23,7 @@ import {
   isImported,
   isUnusual,
   type MetricId,
+  startsAsleep,
 } from "../lib/data/metrics";
 import { changesTo } from "../lib/data/readings";
 import { isToCome } from "../lib/diary-time";
@@ -112,7 +113,7 @@ export function openedBy(): HTMLElement | null {
   const active = document.activeElement;
   const menu = active?.closest('[role="menu"]')?.getAttribute("aria-labelledby");
   const opener = menu ? document.getElementById(menu) : active;
-  return opener instanceof HTMLElement ? opener : null;
+  return opener instanceof HTMLElement && opener !== document.body ? opener : null;
 }
 export function useSheetSide() {
   const [side, setSide] = useState<"bottom" | "right">("right");
@@ -127,10 +128,13 @@ export function useSheetSide() {
 }
 export function MeasurementSheet({
   metric,
+  chosen = false,
   editing,
   onClose,
 }: {
   metric: MetricId | null;
+  /** Whether what to measure was picked already, so that the value is what comes next. */
+  chosen?: boolean | undefined;
   /** The saved reading to change; two for blood pressure, systolic first. */
   editing?: readonly Measurement[] | undefined;
   onClose(): void;
@@ -218,8 +222,11 @@ export function MeasurementSheet({
       <SheetContent
         className="hlt-sheet"
         side={side}
-        onOpenAutoFocus={() => {
+        onOpenAutoFocus={(event) => {
           trigger.current = openedBy();
+          if (!chosen) return;
+          event.preventDefault();
+          document.getElementById("hlt-value")?.focus();
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -232,7 +239,7 @@ export function MeasurementSheet({
           {!editing
             ? "Save a reading to your private Health records."
             : imported
-              ? "This reading was imported. Importing the same file again puts back what it said, as a second reading if you moved this one to another month."
+              ? "This reading was imported. If you correct it, importing the same file again keeps your correction."
               : "Correct this reading or its note."}
         </SheetDescription>
         <form
@@ -335,7 +342,7 @@ export function MeasurementSheet({
                 label={
                   selected !== "sleep"
                     ? "Date and time"
-                    : imported
+                    : editing?.some(startsAsleep)
                       ? "When you fell asleep"
                       : "When you woke up"
                 }

@@ -32,9 +32,13 @@ function subject(patientUrl: string | undefined): Subject {
 }
 
 function observation(input: unknown, patientUrl: string | undefined): ObservationResource {
-  const value = record(input, ["id", "metric", "value", "unit", "effective", "source"]);
+  const value = record(input, ["id", "metric", "value", "unit", "effective", "source"], ["detail"]);
+  const described = Object.hasOwn(value, "detail");
   requireValid(
-    id(value.id) && date(value.effective, false) && markdown(value.source, "Source: ".length),
+    id(value.id) &&
+      date(value.effective, false) &&
+      markdown(value.source, "Source: ".length) &&
+      (!described || markdown(value.detail, `Source: ${value.source}\n`.length)),
     "INVALID_INPUT",
     "Invalid observation fields",
   );
@@ -58,7 +62,7 @@ function observation(input: unknown, patientUrl: string | undefined): Observatio
     code: concept(mapping.code),
     ...(patientUrl === undefined ? {} : { subject: subject(patientUrl) }),
     effectiveDateTime: value.effective,
-    note: [{ text: `Source: ${value.source}` }],
+    note: [{ text: `Source: ${value.source}${described ? `\n${value.detail}` : ""}` }],
   };
   if (metric === "bloodPressure") {
     const pressure = record(value.value, ["systolic", "diastolic"]);
@@ -89,18 +93,27 @@ function effective(resource: FhirResource): string {
   )
     return resource.effectiveDateTime;
   if (resource.resourceType === "MedicationStatement") return resource.effectivePeriod.start;
+  if (resource.resourceType === "Immunization") return resource.occurrenceDateTime;
   return resource.onsetDateTime;
 }
 
 /** Build fresh JSON data. All records validate before clock/UUID callbacks run. */
 export function buildFhirBundle(input: HealthRecords, options: FhirExportOptions): FhirBundle {
-  const data = record(input, ["observations", "medications", "conditions"], ["administrations"]);
+  const data = record(
+    input,
+    ["observations", "medications", "conditions"],
+    ["administrations", "immunizations"],
+  );
   const given = Object.hasOwn(data, "administrations") ? data.administrations : [];
+  const vaccines = Object.hasOwn(data, "immunizations") ? data.immunizations : [];
   const observationCount = arrayLength(data.observations, "INVALID_INPUT");
   const medicationCount = arrayLength(data.medications, "INVALID_INPUT");
   const conditionCount = arrayLength(data.conditions, "INVALID_INPUT");
   const administrationCount = arrayLength(given, "INVALID_INPUT");
-  checkCount(observationCount + medicationCount + conditionCount + administrationCount);
+  const immunizationCount = arrayLength(vaccines, "INVALID_INPUT");
+  checkCount(
+    observationCount + medicationCount + conditionCount + administrationCount + immunizationCount,
+  );
   const injected = record(options, ["uuid", "clock"], ["patientReference"], "INVALID_OPTIONS");
   const { uuid: generateUuid, clock } = injected;
   requireValid(
@@ -118,6 +131,7 @@ export function buildFhirBundle(input: HealthRecords, options: FhirExportOptions
   const medications = array(data.medications, "INVALID_INPUT", medicationCount);
   const conditions = array(data.conditions, "INVALID_INPUT", conditionCount);
   const administrations = array(given, "INVALID_INPUT", administrationCount);
+  const immunizations = array(vaccines, "INVALID_INPUT", immunizationCount);
   const resources: FhirResource[] = [];
   for (const value of observations) resources.push(observation(value, patientUrl));
   for (const item of medications) {
@@ -178,6 +192,22 @@ export function buildFhirBundle(input: HealthRecords, options: FhirExportOptions
       medicationCodeableConcept: { text: value.name },
       subject: subject(patientUrl),
       effectiveDateTime: value.effective,
+    });
+  }
+  for (const item of immunizations) {
+    const value = record(item, ["id", "name", "occurrence"]);
+    requireValid(
+      id(value.id) && text(value.name) && date(value.occurrence),
+      "INVALID_INPUT",
+      "Invalid immunization fields",
+    );
+    resources.push({
+      resourceType: "Immunization",
+      id: value.id,
+      status: "completed",
+      vaccineCode: { text: value.name },
+      patient: subject(patientUrl),
+      occurrenceDateTime: value.occurrence,
     });
   }
   const ids = new Set<string>();

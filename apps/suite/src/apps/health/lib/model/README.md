@@ -30,7 +30,9 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   allowing callers to derive identities independent of export filename, ordering and chunking.
   HLT-01 fingerprints sorted attributes with injected SHA-256 before persistence, so repeated or
   overlapping exports replace the same observations without saving the XML or its attributes.
-- `createHealthStore(fetch, storageRoot, owner)`: pod-scoped, redirect-refusing I/O.
+- `createHealthStore(fetch, storageRoot, owner)`: pod-scoped, redirect-refusing I/O;
+  a fourth argument `{ demoSample: true }` is only for filling the in-browser demo pod: it sets
+  folders up once and skips the check after each write, but not the one before it.
   Inline JSON-LD contexts are supported; external contexts/imports are rejected on resource
   reads. Privacy is `@jeswr/pod-access`'s (sst-3uu8): `initialize()` creates the fixed layout
   and gives only a container it created owner-only grants (`ensurePrivateContainerAccess`); an

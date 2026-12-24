@@ -20,7 +20,8 @@ const seams = vi.hoisted(() => ({
 }));
 vi.mock("@/apps/wallet/lib/data/client", () => ({ openWallet: seams.open }));
 vi.mock("@/apps/wallet/demo/sample", () => ({ ensureWalletSample: seams.seed }));
-vi.mock("@jeswr/suite-ui", () => ({
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast: { error: seams.failure, warning: seams.warning },
   LoadingSkeleton: () => createElement("p", { role: "status" }, "Loading"),
   ErrorState: ({
@@ -400,4 +401,87 @@ it("shows documents before registration settles and ignores one that settles aft
   await act(async () => settle({ state: "failed" }));
   expect(seams.warning).not.toHaveBeenCalled();
   root = createRoot(container);
+});
+it("says where a photo may be left when nobody can check whether its card went", async () => {
+  const card = {
+    name: "Passport",
+    kind: "passport" as const,
+    created: new Date(),
+    modified: new Date(),
+    url: "https://pod.example/wallet/one.ttl",
+    etag: '"v1"',
+    file: "https://pod.example/wallet/files/scan",
+  };
+  const away = new StorageError("network", { method: "DELETE", url: card.url });
+  const repository = {
+    initialise: vi.fn(async () => {}),
+    retryRegistration: vi.fn(async () => ({ state: "registered" })),
+    list: vi.fn(async () => [card]),
+    remove: vi.fn().mockRejectedValue(away),
+    read: vi.fn().mockRejectedValue(away),
+  };
+  seams.open.mockResolvedValue({ repository });
+  await act(async () => {
+    root.render(
+      <WalletProvider session={session}>
+        <Content />
+      </WalletProvider>,
+    );
+  });
+  seams.failure.mockClear();
+  observed?.state.remove(card);
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await vi.waitFor(() =>
+    expect(seams.failure).toHaveBeenLastCalledWith(
+      "Delete not completed. Open Wallet with the account where you started the delete to check whether you need to try again. If the card has gone, its photo or PDF may still be in your pod: open Drive and look in wallet, files.",
+    ),
+  );
+});
+it("says plainly that a removed photo is still there, and where", async () => {
+  const file = "https://pod.example/wallet/files/scan";
+  const card = {
+    name: "Passport",
+    kind: "passport" as const,
+    created: new Date(),
+    modified: new Date(),
+    url: "https://pod.example/wallet/one.ttl",
+    etag: '"v1"',
+  };
+  const repository = {
+    initialise: vi.fn(async () => {}),
+    retryRegistration: vi.fn(async () => ({ state: "registered" })),
+    list: vi.fn(async () => [card]),
+    save: vi.fn(async (data) => ({ ...card, ...data })),
+  };
+  const removeFile = vi.fn().mockRejectedValue(new Error("503"));
+  seams.open.mockResolvedValue({ repository, removeFile });
+  await act(async () => {
+    root.render(
+      <WalletProvider session={session}>
+        <Content />
+      </WalletProvider>,
+    );
+  });
+  seams.failure.mockClear();
+  await act(async () => void (await observed?.state.save(card, { ...card, file })));
+  expect(removeFile).toHaveBeenCalledExactlyOnceWith(file);
+  expect(seams.failure).toHaveBeenLastCalledWith(
+    "The photo or PDF you removed couldn't be deleted. It is still in your pod: open Drive and look in wallet, files.",
+  );
+  const elsewhere = "https://pod.example/photos/holiday.png";
+  await act(async () => void (await observed?.state.save(card, { ...card, file: elsewhere })));
+  expect(seams.failure).toHaveBeenLastCalledWith(
+    "The photo or PDF you removed is kept outside Wallet's folder, so Wallet didn't delete it.",
+  );
+  // The account it belongs to is no longer the one on the screen.
+  const saving = Promise.withResolvers<never>();
+  removeFile.mockReturnValueOnce(saving.promise);
+  await act(async () => void (await observed?.state.save(card, { ...card, file })));
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await act(async () => saving.reject(new Error("503")));
+  expect(seams.failure).toHaveBeenLastCalledWith(
+    "A photo or PDF you removed from Wallet couldn't be deleted. Open Drive with the account you removed it from, and look in wallet, files.",
+  );
 });

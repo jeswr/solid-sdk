@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, EmptyState } from "@jeswr/suite-ui";
+import { ArrowDownRight, ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { useMemo } from "react";
 import { encodeRef } from "@/lib/refs";
@@ -17,6 +18,24 @@ import { useMoney } from "../state/money-context";
 import { CategoryIcon, categoryLook } from "./category-look";
 import { dayText } from "./format";
 import { Amount, amountText } from "./money-forms";
+
+/** A price that went up or down: "Up £2.00, from £9.99 to £11.99 on Thu 3 Dec". */
+export function PriceChange({ payment }: { payment: RecurringPayment | undefined }) {
+  const { today } = useMoney();
+  if (!payment?.change) return null;
+  const { from, to, up, by, date } = payment.change;
+  const Icon = up ? ArrowUpRight : ArrowDownRight;
+  const size = (amount: string) => amountText(amount.replace("-", ""), payment.currency);
+  return (
+    <span className="mon-price-change">
+      <Icon size={16} aria-hidden="true" />
+      <span>
+        {up ? "Up" : "Down"} {size(by)}, from {size(from)} to {size(to)} on {dayText(date, today)}
+        {payment.amount !== to && `. Counted as ${size(payment.amount)} until it repeats.`}
+      </span>
+    </span>
+  );
+}
 
 function PaymentList({
   title,
@@ -45,18 +64,25 @@ function PaymentList({
               )}
             />
             <span className="mon-recurring-main">
-              <strong>{payment.payee}</strong>
+              <strong>
+                <Link
+                  href={`/money/transactions?q=${encodeURIComponent(payment.payee)}&account=${encodeURIComponent(payment.accountId)}`}
+                >
+                  {payment.payee}
+                </Link>
+              </strong>
               <span className="mon-recurring-meta">
                 {describeRecurrence(payment.recurrence)}
                 {accounts.get(payment.accountId) && (
-                  <>
-                    {" · "}
+                  <span className="mon-recurring-account">
+                    <span aria-hidden="true"> · </span>
                     <Link href={`/money/a/${encodeRef(payment.accountId)}`}>
                       {accounts.get(payment.accountId)}
                     </Link>
-                  </>
+                  </span>
                 )}
               </span>
+              <PriceChange payment={payment} />
             </span>
             <span className="mon-recurring-side">
               <Amount amount={payment.amount} currency={payment.currency} />
@@ -84,6 +110,7 @@ export function RecurringScreen() {
     [money.accounts],
   );
   const bills = payments.filter((payment) => payment.amount.startsWith("-"));
+  const risen = bills.filter((payment) => payment.change?.up).length;
   const income = payments.filter((payment) => !payment.amount.startsWith("-"));
   const due = useMemo(() => {
     const totals = new Map<string, Money>();
@@ -111,6 +138,7 @@ export function RecurringScreen() {
                     .map(([currency, total]) => amountText(formatMoney(total), currency))
                     .join(" and ")}`
                 : "No bills due in the next 30 days"}
+              {risen > 0 && ` · ${risen === 1 ? "1 went up" : `${risen} went up`}`}
             </p>
           )}
         </div>

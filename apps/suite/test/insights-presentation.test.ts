@@ -1,15 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
-import { type Finding, type Series, shiftDay } from "@jeswr/suite-insights";
+import { type Finding, laggedCorrelation, type Series, shiftDay } from "@jeswr/suite-insights";
 import { describe, expect, it } from "vitest";
-import { duration, metric } from "../src/apps/insights/lib/metrics";
+import { APPS, recordsLink } from "../src/apps/insights/lib/apps";
+import { drawn, duration, inSentence, metric } from "../src/apps/insights/lib/metrics";
 import {
   availableSeries,
   changeText,
   compareDays,
   describeFinding,
   lastSevenDays,
+  longEnough,
   notices,
   pairVerdict,
+  pickedPair,
   wholeDays,
 } from "../src/apps/insights/lib/presentation";
 
@@ -297,5 +300,127 @@ describe("measures in words", () => {
     expect(
       availableSeries([{ series: [full, daily("b", [])] }, { series: [] }], now, "UTC"),
     ).toEqual([full]);
+  });
+});
+
+describe("a pair someone picked", () => {
+  const pair = (x: number[], y: number[], lag = 0) =>
+    laggedCorrelation(daily("health.steps", x), daily("health.sleep", y), "UTC", lag);
+  const mixed = repeat(40, (i) => (i * 11) % 40);
+  it("is linked when that is beyond chance", () => {
+    expect(pickedPair(pair(mixed, mixed), 0, 9)).toEqual({
+      linked: true,
+      verdict: "A strong link.",
+    });
+  });
+  it("isn't called linked for what a few days of noise or a shared drift would give", () => {
+    // Fourteen days with r = 0.35: chance does that one time in five.
+    const few = pair(
+      [1, 9, 4, 7, 2, 8, 3, 6, 5, 10, 1, 7, 4, 9],
+      [3, 6, 7, 5, 2, 9, 8, 1, 4, 8, 6, 2, 3, 7],
+    );
+    expect(few.pearson.coefficient).toBeGreaterThan(0.3);
+    expect(pickedPair(few, 0, 2)).toMatchObject({
+      linked: false,
+      verdict: "This could be chance.",
+      why: expect.stringContaining("a slow drift in both"),
+    });
+    const rising = pair(
+      repeat(60, (i) => i + ((i * 7) % 5)),
+      repeat(60, (i) => i + ((i * 3) % 7)),
+    );
+    expect(rising.pearson.coefficient).toBeGreaterThan(0.9);
+    expect(pickedPair(rising, 0, 2).linked).toBe(false);
+  });
+  it("asks for more the more there is to compare, and the further apart the days", () => {
+    const rough = repeat(40, (i) => ((i * 11) % 40) + ((i * 17) % 40) * 2.8);
+    const result = pair(mixed, rough);
+    expect(pickedPair(result, 0, 2).linked).toBe(true);
+    expect(pickedPair(result, 0, 400).linked).toBe(false);
+    expect(pickedPair(result, -1, 9).linked).toBe(true);
+    expect(pickedPair(result, 2, 9).linked).toBe(false);
+  });
+  it("isn't linked by one odd day that the order of the days doesn't bear out", () => {
+    const odd = pair([...repeat(39, (i) => i % 5), 900], [...repeat(39, (i) => (i * 2) % 7), 900]);
+    expect(odd.pearson.coefficient).toBeGreaterThan(0.9);
+    expect(pickedPair(odd, 0, 2).linked).toBe(false);
+    expect(
+      pickedPair({ ...odd, spearman: { ...odd.spearman, coefficient: null } }, 0, 2).linked,
+    ).toBe(false);
+  });
+  it("says when there is no link, or too little to compare", () => {
+    expect(pickedPair(pair(mixed.slice(0, 5), mixed.slice(0, 5)), 0, 2).verdict).toMatch(/^Only 5/);
+    expect(
+      pickedPair(
+        pair(
+          mixed,
+          repeat(40, () => 3),
+        ),
+        0,
+        2,
+      ),
+    ).toMatchObject({ linked: false, verdict: expect.stringMatching(/hardly changes/) });
+    expect(
+      pickedPair(
+        pair(
+          mixed,
+          repeat(40, (i) => (i * 13) % 40),
+        ),
+        0,
+        2,
+      ),
+    ).toEqual({ linked: false, verdict: "No clear link." });
+  });
+});
+describe("ways on", () => {
+  it("opens the records behind a series, at the day where the app can", () => {
+    expect(recordsLink("health.heartRate", today).href).toBe("/health/m/heartRate");
+    expect(recordsLink("money.spending.GBP", today)).toEqual({
+      label: "Money",
+      day: true,
+      href: "/money/transactions?period=custom&from=2026-11-11&to=2026-11-11",
+    });
+    expect(recordsLink("money.spending.GBP")).toMatchObject({ day: false, href: "/money" });
+    expect(recordsLink("calendar.events", today).href).toBe("/calendar/day?d=2026-11-11");
+    expect(recordsLink("music.listens", today).href).toBe("/music/history");
+    expect(recordsLink("tasks.completed", today).href).toBe("/tasks/completed");
+    expect(recordsLink("journal.mood", today).href).toBe("/journal");
+    expect(recordsLink("later.thing").href).toBe("/home");
+  });
+  it("knows how to start in every app it reads", () => {
+    expect(Object.keys(APPS)).toEqual(["health", "money", "journal", "music", "tasks", "calendar"]);
+  });
+  it("draws sleep in whole hours and tells it to the minute", () => {
+    const sleep = drawn({ id: "health.sleep", label: "Sleep", unit: "min" });
+    expect(sleep.of(450)).toBe(7.5);
+    expect(sleep.axis(7.5)).toBe("7.5 h");
+    expect(sleep.value(7.2)).toBe("7 h 12 min");
+    expect(drawn({ id: "health.weight", label: "Weight", unit: "kg" }).of(70)).toBe(70);
+  });
+  it("puts a label in a sentence without spoiling a currency", () => {
+    expect(inSentence("Heart rate")).toBe("heart rate");
+    expect(inSentence("Spending (GBP)")).toBe("spending (GBP)");
+  });
+  it("knows when there are days enough to tell a change", () => {
+    expect(
+      longEnough(
+        daily(
+          "health.steps",
+          repeat(60, () => 1),
+        ),
+        now,
+        "UTC",
+      ),
+    ).toBe(true);
+    expect(
+      longEnough(
+        daily(
+          "health.steps",
+          repeat(40, () => 1),
+        ),
+        now,
+        "UTC",
+      ),
+    ).toBe(false);
   });
 });
