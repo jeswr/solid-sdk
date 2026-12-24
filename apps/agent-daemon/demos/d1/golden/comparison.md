@@ -7,11 +7,11 @@
 | Metric | Run A: structured bindings (`d1-run-a`) | Run B: browser agent (`d1-run-b`) |
 | --- | ---: | ---: |
 | Model calls | 4 | 25 |
-| Input tokens (estimate) | 5300 | 11387 |
+| Input tokens (estimate) | 5576 | 11387 |
 | Output tokens (estimate) | 897 | 831 |
 | Tool calls | 4 | 19 |
-| Model latency p50 ms (scripted) | 289 | 237 |
-| Model latency p95 ms (scripted) | 345 | 243 |
+| Model latency p50 ms (scripted) | 294 | 237 |
+| Model latency p95 ms (scripted) | 350 | 243 |
 | Tool latency p50 ms (scripted) | n/a | 50 |
 | Tool latency p95 ms (scripted) | n/a | 50 |
 | Human interrupts | 1 | 1 |
