@@ -182,6 +182,24 @@ describe("the view of the cells", () => {
     expect(g.held.dispose).toHaveBeenCalledTimes(2);
   });
 
+  // Firefox and Safari send no focusout for it, and the grid's shortcuts stayed off.
+  it("gives the shortcuts back when the chart with the keyboard is taken away", async () => {
+    const g = grid();
+    g.view.layout();
+    const chart = document.createElement("button");
+    g.view.host.append(chart);
+    chart.focus();
+    g.view.host.append(document.createElement("i"));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(g.held.dispose).not.toHaveBeenCalled();
+    const quiet = (event: Event) => event.stopImmediatePropagation();
+    window.addEventListener("focusout", quiet, true);
+    chart.remove();
+    window.removeEventListener("focusout", quiet, true);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(g.held.dispose).toHaveBeenCalledOnce();
+  });
+
   it("shows a cell of any sheet", () => {
     const g = grid();
     g.view.show("data", { row: 7, column: 2 });

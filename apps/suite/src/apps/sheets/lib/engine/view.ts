@@ -58,6 +58,11 @@ export function gridView(
     held ??= shortcuts.forceDisable();
   });
   host.addEventListener("focusout", release);
+  // Not every browser says that a focused chart lost the keyboard when it is taken off the page.
+  const taken = new MutationObserver(() => {
+    if (!host.contains(document.activeElement)) release();
+  });
+  taken.observe(host, { childList: true, subtree: true });
   const canvas = () =>
     container.querySelector<HTMLElement>('canvas[id^="univer-sheet-main-canvas"]') ?? undefined;
   const wheel = (event: WheelEventInit) => {
@@ -145,6 +150,7 @@ export function gridView(
     wheel,
     dispose() {
       release();
+      taken.disconnect();
       stopTouch();
       listeners.clear();
       scrolled?.unsubscribe();

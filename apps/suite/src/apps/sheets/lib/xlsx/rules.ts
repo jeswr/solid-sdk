@@ -67,13 +67,17 @@ const PERIODS = [
   "nextWeek",
 ];
 
-function threshold(element: Element): Threshold {
+/** Undefined for a limit that can't be read; the rule is then left out rather than broken. */
+function threshold(element: Element): Threshold | undefined {
   const type = element.getAttribute("type") as string;
   const value = element.getAttribute("val");
   if (type === "min" || type === "max" || value === null) return { type };
-  return type === "formula"
-    ? { type, value: `=${fromExcelFormula(value)}` }
-    : { type, value: Number(value) };
+  const number = value.trim() ? Number(value) : Number.NaN;
+  if (type !== "formula" && Number.isFinite(number)) return { type, value: number };
+  // Excel keeps a limit that is taken from a cell as a "num" with a reference in it.
+  return (type === "formula" || type === "num") && value.trim()
+    ? { type: "formula", value: `=${fromExcelFormula(value)}` }
+    : undefined;
 }
 
 /** One Excel rule in the engine's shape, or undefined for a kind it doesn't have. */
@@ -128,7 +132,12 @@ function readRule(
   if (scale) {
     const colors = children(scale, "color").map(color);
     const stops = children(scale, "cfvo").map(threshold);
-    if (stops.length < 2 || colors.length !== stops.length || colors.includes(undefined))
+    if (
+      stops.length < 2 ||
+      colors.length !== stops.length ||
+      colors.includes(undefined) ||
+      stops.includes(undefined)
+    )
       return undefined;
     return {
       type: "colorScale",
@@ -369,6 +378,17 @@ export function readValidations(doc: Document, context: RuleContext) {
   return { rules, skipped };
 }
 
+/** The choices of a list with commas between them, as Excel has them; the engine keeps JSON. */
+function choices(value: string): string {
+  try {
+    const list: unknown = JSON.parse(value);
+    if (Array.isArray(list)) return list.join(",");
+  } catch {
+    // Read from Excel, with its commas.
+  }
+  return value;
+}
+
 export function validationsXml(rules: readonly ISheetDataValidationRule[]): string {
   const written = rules.flatMap((rule) => {
     const type = rule.type === "listMultiple" ? "list" : rule.type;
@@ -377,7 +397,7 @@ export function validationsXml(rules: readonly ISheetDataValidationRule[]): stri
       const value = rule[name];
       if (value === undefined || value === "") return "";
       const inner =
-        type === "list" && !value.startsWith("=") ? quoted(value) : toExcelFormula(value);
+        type === "list" && !value.startsWith("=") ? quoted(choices(value)) : toExcelFormula(value);
       // Excel can't open a rule with more than 255 characters of written-out choices.
       return inner.length > 257 && type === "list" ? undefined : `<${name}>${xml(inner)}</${name}>`;
     };

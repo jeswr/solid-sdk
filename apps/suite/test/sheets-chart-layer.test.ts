@@ -14,8 +14,10 @@ vi.mock("../src/lib/native/save-file", () => ({ saveBlob: mocks.save }));
 
 import { ChartWorkspace } from "../src/apps/sheets/components/chart-workspace";
 import { chartPicture, pictureDrawing } from "../src/apps/sheets/lib/charts/picture";
+import { shiftChartRanges } from "../src/apps/sheets/lib/charts/range";
 import { type ChartSpec, readCharts, withCharts } from "../src/apps/sheets/lib/charts/spec";
 import type { GridLayout, GridView, SheetEngine, Snapshot } from "../src/apps/sheets/lib/contract";
+import type { StructuralEdit } from "../src/apps/sheets/lib/refs";
 import { act, click, h, mount } from "./drive-ui-dom";
 
 vi.stubGlobal("XMLSerializer", window.XMLSerializer);
@@ -71,6 +73,7 @@ async function open(charts: ChartSpec[], { readOnly = false, panel = false, widt
   };
   const layouts = new Set<() => void>();
   const values = new Set<() => void>();
+  const structures = new Set<(edit: StructuralEdit) => void>();
   const view: GridView = {
     host,
     layout: () => layout,
@@ -96,6 +99,10 @@ async function open(charts: ChartSpec[], { readOnly = false, panel = false, widt
     selection: () => ({ sheetId: "data", range: "A1:B3" }),
     commitEdit: vi.fn(() => false),
     focus: vi.fn(),
+    onStructure: (listener: (edit: StructuralEdit) => void) => {
+      structures.add(listener);
+      return () => structures.delete(listener);
+    },
   };
   const onOpen = vi.fn();
   const onClose = vi.fn();
@@ -124,6 +131,16 @@ async function open(charts: ChartSpec[], { readOnly = false, panel = false, widt
       }),
     change: (next: ChartSpec[]) => act(() => engine.setCharts(withCharts({}, next).charts)),
     charts: () => readCharts(data).charts,
+    structures,
+    /** Rows put in above everything, by this person or another. */
+    insertRows: (count: number, sheet = "data") =>
+      act(() => {
+        const edit = { sheet, axis: "row", kind: "insert", index: 1, count } as const;
+        engine.setCharts(
+          withCharts({}, shiftChartRanges(readCharts(data).charts, sheet, edit)).charts,
+        );
+        for (const listener of structures) listener(edit);
+      }),
     box: (id = "rent") => host.querySelector(`[data-chart="${id}"]`) as HTMLElement,
   };
 }
@@ -378,7 +395,9 @@ it("lists the charts of every sheet in the panel, and brings each on screen", as
   expect(o.view.show).not.toHaveBeenCalled();
   await o.look({ scroll: { left: 0, top: 500 } });
   await show(0);
-  expect(o.view.show).toHaveBeenLastCalledWith("data", spec.place);
+  await act(() =>
+    vi.waitFor(() => expect(o.view.show).toHaveBeenLastCalledWith("data", spec.place)),
+  );
   await show(1);
   expect(o.view.show).toHaveBeenLastCalledWith("other", far.place);
   await o.look({ sheetId: "other", scroll: { left: 0, top: 0 } });
@@ -389,6 +408,21 @@ it("lists the charts of every sheet in the panel, and brings each on screen", as
   await show(1);
   expect(o.onClose).toHaveBeenCalledOnce();
   vi.stubGlobal("matchMedia", undefined);
+});
+
+// The sheet used to jump to the chart, and its data left the screen, because the panel still took
+// its room when the chart was added.
+it("stays where it is for a chart that fits once the panel has closed", async () => {
+  const o = await open([spec], { panel: true });
+  await o.look({ cells: { left: 40, top: 20, width: 100, height: 600 } });
+  const show = [...document.querySelectorAll("button")].find(
+    ({ textContent }) => textContent === "Show on the sheet",
+  );
+  await click(show as Element);
+  await o.look({ cells: { left: 40, top: 20, width: 1000, height: 600 } });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+  expect(o.view.show).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(o.box());
 });
 
 it("brings a chart on screen when the Tab key reaches it", async () => {
@@ -454,6 +488,15 @@ it("downloads a chart as a picture, and says when it can't", async () => {
   context.mockReturnValue(null);
   blob = null;
   const chart = o.box().querySelector("svg") as SVGSVGElement;
+  // The label under the pointer is not a part of the picture.
+  const tip = document.createElementNS("http://www.w3.org/2000/svg", "text");
+  tip.setAttribute("class", "sht-chart-tip");
+  tip.textContent = "Under the pointer";
+  chart.append(tip);
+  expect(pictureDrawing(chart, { title: "", legend: [] }).markup).not.toContain(
+    "Under the pointer",
+  );
+  tip.remove();
   await expect(chartPicture(chart, { title: "", legend: [] })).rejects.toThrow("No picture");
   decode = () => Promise.reject(new Error("broken"));
   await choose(o, "Download as picture");
@@ -489,4 +532,33 @@ it("writes a picture's colours out, and wraps a long legend", () => {
   expect(holder.children).toHaveLength(1);
   chart.remove();
   expect(pictureDrawing(chart, { title: "", legend: [] }).height).toBe(296);
+});
+
+// Ctrl+Z used to put it on its old row numbers, away from its cells.
+it("takes a move back to the same cells after rows were added above", async () => {
+  const o = await open([spec]);
+  await press(o.box(), "ArrowRight");
+  await o.insertRows(5);
+  await o.insertRows(5, "other");
+  await press(o.box(), "z", { ctrlKey: true });
+  expect(o.charts()[0]?.place).toMatchObject({ row: 10, dx: 0 });
+});
+
+// Undo used to bring back a chart of whatever lies in its old cells now.
+it("brings a deleted chart back with its own cells after rows were added above", async () => {
+  const o = await open([spec]);
+  await press(o.box(), "Delete");
+  const [, options] = mocks.toast.mock.lastCall as unknown as [
+    string,
+    { action: { onClick(): void }; onAutoClose(): void },
+  ];
+  await o.insertRows(5);
+  await act(() => options.action.onClick());
+  expect(o.charts()).toMatchObject([{ range: "A6:B8", place: { row: 10 } }]);
+  expect(o.structures.size).toBe(1);
+  await press(o.box(), "Delete");
+  expect(o.structures.size).toBe(2);
+  const [, later] = mocks.toast.mock.lastCall as unknown as [string, { onAutoClose(): void }];
+  later.onAutoClose();
+  expect(o.structures.size).toBe(1);
 });

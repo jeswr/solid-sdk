@@ -24,8 +24,8 @@ Univer formula group (`si`), so every cell keeps its formula; a cell outside the
 group's range keeps only its cached value. Export does the reverse when the group's
 first cell holds the formula; other groups keep their cached values. An array
 formula keeps its formula in its first cell, and the cached results in the rest of
-its range are dropped so Univer can spill into them. On export, array formulas are
-written as ordinary formulas, so Excel shows only their first value. The
+its range are dropped so Univer can spill into them. A formula whose results cover more
+cells is written as a dynamic array formula with those results (`cm` and `metadata.xml`). The
 `_xlfn.`/`_xlws.` prefixes of newer Excel functions are removed on import and added
 back on export (outside string literals and quoted sheet names). LET/LAMBDA
 parameter names (`_xlpm.`) are not carried over. The engine has no tables, so references to
@@ -47,20 +47,24 @@ dark 1), pattern and gradient fills, diagonal borders and unknown border styles 
 rather than rejected. Every underline kind becomes a single underline. The size and typeface of
 the workbook's first font are its usual ones and are not set on each cell. Export writes explicit
 RGB colours and each distinct font, fill, border and format once; colours Univer stores in a form
-other than hex or `rgb()` are left out. Text rotation and indents are not carried over. Imported
+other than hex or `rgb()` are left out. Turned text and indents are kept,
+an Excel indent as 9 px of padding. Imported
 styles count towards the text limit per cell, apart from placement.
 
-Rules (`rules.ts`) are kept when both sides have them. Icon sets, and comparisons with another
-cell, have no counterpart in the engine's import shape and are counted as left out. Export skips a
+Rules (`rules.ts`) are kept when both sides have them. A limit of a colour scale or data bar
+that is taken from a cell becomes a formula. Icon sets, and comparisons with another cell, have no counterpart in the engine's import shape and are counted as left out. Export skips a
 rule or name that would stop Excel from opening the file, such as a written-out list longer than
 255 characters.
 
 Links (`extras.ts`) must pass the suite's `validLink`; others are never made clickable. A link on
-a number or a formula, or to a place in the workbook, is left out and the cell kept.
+a number or a formula, or to a place in the workbook, is left out and the cell kept. Each line of a
+cell's text gets the link. At most 5,000 defined names are read.
 
 Charts (`charts.ts`) of the kinds this app draws (column, bar, line, pie, scatter) are kept when
 their names, labels and values form one rectangle that this app reads the same way; otherwise they
-are left out rather than drawn wrongly. Stacked bars become plain ones and doughnuts pies.
+are left out rather than drawn wrongly. Stacked columns and bars stay stacked.
+Doughnuts become pies, 100% stacks show amounts and stacked lines start from zero, and each is
+listed for the person. At most 100 charts are read.
 A chart is written where it lies, or beside its data if it was never placed.
 
 `readXlsx` adds what it left out to `options.leftOut`, in words for the person: comments, pictures,

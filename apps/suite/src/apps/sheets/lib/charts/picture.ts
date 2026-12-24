@@ -46,6 +46,7 @@ export function pictureDrawing(chart: SVGSVGElement, { title, legend }: PictureT
     add("text", { x: MARGIN, y: 27, fill: ink, "font-size": 18, "font-weight": 600 }, title);
   const plot = add("g", { transform: `translate(0 ${top})` });
   for (const part of chart.querySelectorAll("rect, circle, path, text")) {
+    if (part.closest(".sht-chart-tip")) continue;
     const copy = part.cloneNode(true) as Element;
     for (const paint of ["fill", "stroke"]) {
       const colour = copy.getAttribute(paint);
