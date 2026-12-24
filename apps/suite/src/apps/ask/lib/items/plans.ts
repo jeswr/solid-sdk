@@ -143,7 +143,7 @@ class Comment extends TermWrapper {
 function commentsOn(task: string, source: PodSource): string[] {
   const all = source.once("comments", "", () => {
     const found = new Map<string, { created: string; line: string }[]>();
-    for (const { url, dataset } of source.documents) {
+    for (const { url, dataset } of source.kept(["tasks", "pod-tasks"], [`${NS.WF}Task`])) {
       if (!dataset || !/\/comments\/[^/]+$/.test(url)) continue;
       const comment = new Comment(`${url}#it`, dataset, DataFactory);
       const { target, body, created = "", removed } = comment;
@@ -215,12 +215,13 @@ const bookedAt = (value: string | undefined) =>
   value && /^\d{4}-\d{2}-\d{2}(?:Z|[+-]\d{2}:\d{2})?$/.test(value) ? value.slice(0, 10) : value;
 
 export function bookings(source: PodSource): PodItem[] {
-  const trips = source.documents.flatMap(({ url, dataset }) => {
+  const documents = source.kept(["trips"]);
+  const trips = documents.flatMap(({ url, dataset }) => {
     const trip = dataset && parseTrip(`${url}#it`, dataset);
     return trip ? [trip] : [];
   });
   const tripOf = new Map(trips.flatMap((trip) => trip.reservations.map((id) => [id, trip.name])));
-  const read = source.documents.flatMap(({ url, dataset }) =>
+  const read = documents.flatMap(({ url, dataset }) =>
     dataset ? parseReservations(dataset, url) : [],
   );
   return deduplicate(read).map((booking) => {
@@ -284,7 +285,7 @@ export const place: ItemReader = ({ url, dataset, modified }, source) => {
   if (!place) return [];
   const visits = source.once("visits", "", () => {
     const found = new Map<string, VisitData[]>();
-    for (const { url, dataset } of source.documents) {
+    for (const { url, dataset } of source.kept(["places"])) {
       const visit = dataset && places.Visit.parse(url, dataset);
       if (visit)
         found.set(documentOf(visit.place), [...(found.get(documentOf(visit.place)) ?? []), visit]);

@@ -563,3 +563,20 @@ it("says that a request can't be shown while what came of it can't be read", asy
   await until(() => f.state() === "Awaiting your approval");
   await f.view.unmount();
 });
+
+it("starts a message with the question after the # of a link, and never sends it by itself", async () => {
+  const f = await fixture();
+  try {
+    window.location.hash = `#q=${encodeURIComponent("When is the ferry & train?")}`;
+    await f.view.render(f.screen());
+    await until(() => f.box().value === "When is the ferry & train?");
+    expect(f.view.host.querySelectorAll(".agent-turns li")).toHaveLength(0);
+    // An address that is not a question leaves the box as it is.
+    window.location.hash = "#q=%";
+    await wait(20);
+    expect(f.box().value).toBe("When is the ferry & train?");
+  } finally {
+    window.location.hash = "";
+    await f.view.unmount();
+  }
+});

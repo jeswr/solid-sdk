@@ -3,7 +3,7 @@
 import type { PodItem } from "@jeswr/pod-ask";
 import { NS } from "@jeswr/suite-vocab";
 import { health } from "./health";
-import { chats, contact, email, learnNames } from "./people";
+import { CONTACTS, chats, contact, email, learnNames } from "./people";
 import {
   bookings,
   calendarEvent,
@@ -15,32 +15,45 @@ import {
   trip,
 } from "./plans";
 import { album, mediaLog, money, named, photos, walletCard } from "./records";
-import { type PodDocument, type PodOwner, PodSource, typedSubjects } from "./source";
+import {
+  type PodDocument,
+  type PodOwner,
+  PodSource,
+  type Registered,
+  typedSubjects,
+} from "./source";
 import { bookmark, deck, journal, recipe, textFile, workbook, writing } from "./writing";
 
-export type { PodDocument, PodOwner } from "./source";
+export type { PodDocument, PodOwner, Registered } from "./source";
 
-/** Classes are in the suite's current spelling: `typedSubjects` turns older ones into it. */
-const READERS: readonly (readonly [type: string, reader: ItemReader])[] = [
-  [`${NS.SCHEDULING}CalendarEvent`, calendarEvent],
-  [`${NS.CAL}Vevent`, calendarEvent],
-  [`${NS.SCHEMA}Event`, hostedEvent],
-  [`${NS.WF}Task`, task],
-  [`${NS.VCARD}Individual`, contact],
-  [`${NS.SCHEMA}EmailMessage`, email],
-  [`${NS.SCHEMA}Trip`, trip],
-  ["https://jeswr.org/ns/journal#Entry", journal],
-  [`${NS.SCHEMA}SpreadsheetDigitalDocument`, workbook],
-  [`${NS.SCHEMA}PresentationDigitalDocument`, deck],
-  [`${NS.POD_DOCS}Document`, writing],
-  [`${NS.SCHEMA}DigitalDocument`, walletCard],
-  [`${NS.SCHEMA}Place`, place],
-  [`${NS.SCHEMA}Recipe`, recipe],
-  [`${NS.BOOKMARK}Bookmark`, bookmark],
-  [`${NS.SCHEMA}ImageGallery`, album],
-  [`${NS.SCHEMA}Photograph`, photos],
-  [`${NS.SCHEMA}VideoObject`, photos],
-  ["https://jeswr.org/ns/media-log#LogEntry", mediaLog],
+/**
+ * Classes are in the suite's current spelling: `typedSubjects` turns older ones into it. Each is
+ * read in the folders where its app keeps it.
+ */
+const READERS: readonly (readonly [
+  type: string,
+  reader: ItemReader,
+  folders: readonly string[],
+])[] = [
+  [`${NS.SCHEDULING}CalendarEvent`, calendarEvent, ["calendar", "events"]],
+  [`${NS.CAL}Vevent`, calendarEvent, ["calendar", "events"]],
+  [`${NS.SCHEMA}Event`, hostedEvent, ["events", "calendar"]],
+  [`${NS.WF}Task`, task, ["tasks", "pod-tasks"]],
+  [`${NS.VCARD}Individual`, contact, CONTACTS],
+  [`${NS.SCHEMA}EmailMessage`, email, ["mail"]],
+  [`${NS.SCHEMA}Trip`, trip, ["trips"]],
+  ["https://jeswr.org/ns/journal#Entry", journal, ["journal"]],
+  [`${NS.SCHEMA}SpreadsheetDigitalDocument`, workbook, ["sheets"]],
+  [`${NS.SCHEMA}PresentationDigitalDocument`, deck, ["slides"]],
+  [`${NS.POD_DOCS}Document`, writing, ["notes", "pod-notes", "docs", "pod-docs"]],
+  [`${NS.SCHEMA}DigitalDocument`, walletCard, ["wallet"]],
+  [`${NS.SCHEMA}Place`, place, ["places"]],
+  [`${NS.SCHEMA}Recipe`, recipe, ["recipes"]],
+  [`${NS.BOOKMARK}Bookmark`, bookmark, ["bookmarks"]],
+  [`${NS.SCHEMA}ImageGallery`, album, ["photos"]],
+  [`${NS.SCHEMA}Photograph`, photos, ["photos"]],
+  [`${NS.SCHEMA}VideoObject`, photos, ["photos"]],
+  ["https://jeswr.org/ns/media-log#LogEntry", mediaLog, ["media"]],
 ];
 /** Files that belong to an item which another file stands for, or that no person would ask for. */
 const PARTS = new Set([
@@ -65,9 +78,13 @@ const isPart = (type: string) =>
 
 async function itemsOf(document: PodDocument, source: PodSource): Promise<PodItem[]> {
   const { dataset } = document;
+  // Chat reads its rooms itself, and knows who may write where.
+  if (source.path(document.url).startsWith("chat/")) return [];
   if (!dataset) return textFile(document, source);
   const types = new Set([...typedSubjects(dataset).values()].flatMap((found) => [...found]));
-  const readers = READERS.filter(([type]) => types.has(type)).map(([, reader]) => reader);
+  const readers = READERS.filter(
+    ([type, , folders]) => types.has(type) && source.isKept(document.url, folders, [type]),
+  ).map(([, reader]) => reader);
   const rdf: RdfDocument = { ...document, dataset };
   for (const reader of new Set(readers))
     try {
@@ -82,9 +99,13 @@ async function itemsOf(document: PodDocument, source: PodSource): Promise<PodIte
 export async function podItems(
   documents: readonly PodDocument[],
   owner: PodOwner,
-  { now, timeZone }: { now: Date; timeZone: string },
+  {
+    now,
+    timeZone,
+    registered,
+  }: { now: Date; timeZone: string; registered?: readonly Registered[] },
 ): Promise<PodItem[]> {
-  const source = new PodSource(documents, owner, now, timeZone);
+  const source = new PodSource(documents, owner, now, timeZone, registered);
   learnNames(source);
   const read: PodItem[] = [];
   for (const document of documents) read.push(...(await itemsOf(document, source)));

@@ -32,11 +32,13 @@ export function money(source: PodSource): PodItem[] {
   const categories = new Map<string, Category>();
   const accounts = new Map<string, { label: string; modified: string | undefined }>();
   const transactions: Transaction[] = [];
-  const documents = source.documents.flatMap(({ url, dataset, modified }) =>
-    dataset && [...typedSubjects(dataset).values()].some((types) => finance(types))
-      ? [{ url, modified, money: new MoneyDocument(dataset) }]
-      : [],
-  );
+  const documents = source
+    .kept(["money"])
+    .flatMap(({ url, dataset, modified }) =>
+      dataset && [...typedSubjects(dataset).values()].some((types) => finance(types))
+        ? [{ url, modified, money: new MoneyDocument(dataset) }]
+        : [],
+    );
   const attempt = <T>(work: () => T[]): T[] => {
     try {
       return work();
@@ -277,7 +279,9 @@ export const named: ItemReader = ({ url, dataset, modified }, source) => {
   return [...typedSubjects(dataset)].flatMap(([subject, types]) => {
     const thing = new Named(subject, dataset, DataFactory);
     const { name } = thing;
-    const music = [...types].some((type) => type === `${NS.SCHEMA}MusicRecording`);
+    const music =
+      [...types].some((type) => type === `${NS.SCHEMA}MusicRecording`) &&
+      /^(?:music|integrations)$/.test(folder);
     if (!name || !subject.startsWith(url)) return [];
     const app = music ? "music" : OWN_PAGES.has(folder) ? folder : "drive";
     return [

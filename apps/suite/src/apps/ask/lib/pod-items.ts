@@ -10,6 +10,7 @@ import {
 import type { PodSession } from "@/lib/session/pod-session";
 import { inInbox, profileInboxes } from "./inbox";
 import { type PodDocument, podItems } from "./items";
+import { registeredFolders } from "./registered";
 import { askSearchCapabilities } from "./storage-description";
 
 /** What people ask about most is read first, so that a limit is reached in the rest. */
@@ -239,11 +240,14 @@ export async function readPodItems(
     ),
     profileInboxes(session, signal),
   ]);
-  const { documents, limited } = await readDocuments(storage, inboxes.urls, signal, onProgress);
+  const [{ documents, limited }, registered] = await Promise.all([
+    readDocuments(storage, inboxes.urls, signal, onProgress),
+    registeredFolders(session, storage.root, signal),
+  ]);
   const items = await podItems(
     documents,
     { storageUrl: storage.root, webId: session.webId, name: session.displayName },
-    { now, timeZone: timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone },
+    { registered, now, timeZone: timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone },
   );
   signal.throwIfAborted();
   return { items, limited, inboxUnidentified: inboxes.unidentified };

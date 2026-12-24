@@ -21,6 +21,12 @@ export interface PodOwner {
   name: string;
 }
 
+/** A folder that the owner's Type Index names as the place for one class of thing. */
+export interface Registered {
+  forClass: string;
+  container: string;
+}
+
 /** Long enough for a real document, short enough that one file cannot fill the memory. */
 export const MAX_TEXT = 60_000;
 
@@ -99,11 +105,34 @@ export class PodSource {
     readonly owner: PodOwner,
     readonly now: Date,
     readonly timeZone: string,
+    readonly registered: readonly Registered[] = [],
   ) {
     this.#documents = new Map(documents.map((document) => [document.url, document]));
     this.name(owner.webId, owner.name);
   }
 
+  /**
+   * Whether an app keeps this document: it is in the app's own folder, or in one that the owner
+   * registered for a class of the app. A thing found anywhere else is a file, not the app's own.
+   * The folders of chat rooms have writers besides the owner, so nothing there is any app's but Chat's.
+   */
+  isKept(url: string, folders: readonly string[], classes: readonly string[] = []): boolean {
+    const folder = this.path(url).split("/", 1).join();
+    if (folder === "chat") return false;
+    return (
+      (folder !== "" && folders.includes(folder)) ||
+      this.registered.some(
+        ({ forClass, container }) =>
+          classes.includes(forClass) &&
+          container !== this.owner.storageUrl &&
+          url.startsWith(container),
+      )
+    );
+  }
+  /** The documents that an app keeps. */
+  kept(folders: readonly string[], classes?: readonly string[]): readonly PodDocument[] {
+    return this.documents.filter(({ url }) => this.isKept(url, folders, classes));
+  }
   /** The document that describes something, when it was read. */
   dataset(iri: string): DatasetCore | undefined {
     return this.#documents.get(documentOf(iri))?.dataset;

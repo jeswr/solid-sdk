@@ -326,7 +326,7 @@ describe("contacts", () => {
       ),
       rdf("contacts/b.ttl", `<#this> a vcard:Individual; vcard:organization-name "Example Rail".`),
       rdf(
-        "drive/card.ttl",
+        "contacts/people/e.ttl",
         `<#this> a vcard:Individual; vcard:hasEmail [ vcard:value <mailto:who@example.org> ].`,
       ),
       rdf(
@@ -348,7 +348,6 @@ describe("contacts", () => {
     });
     expect(items[0]?.href).toMatch(/^\/contacts\/c\//);
     expect(items[1]?.href).toMatch(/^\/contacts\/c\//);
-    expect(items[2]?.href).toBe("/contacts");
   });
   it("does not list the owner as one of their contacts", async () => {
     expect(
@@ -433,7 +432,7 @@ describe("email", () => {
     for (const key of ["text", "date", "group", "modified"]) expect(found).not.toHaveProperty(key);
     expect(facts(found)).toEqual({ status: "unread" });
   });
-  it("names people from the contacts, then the email, then their address", async () => {
+  it("names people from the contacts, or by the name in the email with their address", async () => {
     const found = await one(
       mail(
         `; schema:headline "Boat"; schema:text "See you there.\\n\\n> An older email"; schema:sender <mailto:sam@example.org>; schema:toRecipient <mailto:alice@example.org>, <mailto:kit@example.org>; schema:dateReceived "2026-12-21T08:00:00Z"^^xsd:dateTime; ${folder("Travel")}, <../folders/Gone.ttl#it>, <../folders/system:inbox.ttl#it> . <mailto:sam@example.org> schema:name "Sam Reed"`,
@@ -445,7 +444,7 @@ describe("email", () => {
       ),
     );
     expect(found).toMatchObject({
-      from: "Sam Reed",
+      from: "Sam Reed (sam@example.org)",
       people: ["alice@example.org", "kit@example.org"],
       text: "See you there.",
       date: "2026-12-21T08:00:00.000Z",
@@ -745,5 +744,110 @@ describe("photos, films and everything else", () => {
     ]);
     expect(items[1]?.href).toMatch(/^\/drive\/p\//);
     expect(facts(items[3])).toEqual({ type: "song", by: "The Buoys" });
+  });
+});
+
+describe("where a thing is kept", () => {
+  const planted = [
+    `<#this> a vcard:Individual; vcard:fn "Dana Finch"; vcard:hasEmail [ vcard:value <mailto:x@example.org> ].`,
+    `<#it> a wf:Task, wf:Open; dct:title "Pay the plumber"; wf:tracker <../x>.`,
+  ];
+  it.each([
+    "chat/rooms/r1/members/bob/x.ttl",
+    "drive/Shared/x.ttl",
+    "x.ttl",
+  ])("takes a contact or task only from its own app's folder, not from %s", async (path) => {
+    for (const turtle of planted) {
+      const items = await read(rdf(path, turtle));
+      expect(items.filter(({ app }) => app !== "drive")).toEqual([]);
+      if (path.startsWith("chat/")) expect(items).toEqual([]);
+    }
+  });
+  it("learns a name only from the owner's own contacts", async () => {
+    const letter = rdf(
+      "mail/alice/messages/m.ttl",
+      `<#it> a schema:EmailMessage; schema:headline "Boat"; schema:sender <mailto:x@example.org>.`,
+    );
+    const card = planted[0] as string;
+    expect((await one(letter)).from).toBe("x@example.org");
+    const [, elsewhere] = [...(await read(rdf("chat/r/members/b/x.ttl", card), letter)), undefined];
+    expect(elsewhere).toBeUndefined();
+    const own = await read(rdf("contacts/people/d.ttl", card), letter);
+    expect(own.find(({ kind }) => kind === "email")?.from).toBe("Dana Finch");
+  });
+  it("takes one from a folder that the owner registered for it, but never from a chat room", async () => {
+    const forClass = `${NS.VCARD}Individual`;
+    const at = (path: string, container = `${ROOT}people/`) =>
+      podItems(
+        [rdf(path, planted[0] as string)],
+        { storageUrl: ROOT, webId: ALICE, name: "Alice Wilder" },
+        { now, timeZone: "Europe/London", registered: [{ forClass, container }] },
+      );
+    expect(await at("people/d.ttl")).toMatchObject([
+      { kind: "contact", app: "contacts", href: "/contacts" },
+    ]);
+    expect(await at("chat/r/d.ttl", `${ROOT}chat/r/`)).toEqual([]);
+    // The whole pod is no place for one kind of thing.
+    expect(await at("other/d.ttl", ROOT)).toEqual([]);
+  });
+  it("gives the address of a sender who is not in the contacts, whatever name the email has", async () => {
+    const from = async (name: string, address = "x@example.org") =>
+      (
+        await one(
+          rdf(
+            "mail/alice/messages/m.ttl",
+            `<#it> a schema:EmailMessage; schema:headline "Boat"; schema:sender <mailto:${address}>; schema:toRecipient <mailto:me@example.org>. <mailto:${address}> schema:name "${name}". <mailto:me@example.org> schema:name "Alice Wilder".`,
+          ),
+        )
+      ).from;
+    expect(await from("Alice Wilder")).toBe("Alice Wilder (x@example.org)");
+    expect(await from("Dana (dana@example.com)")).toBe("Dana dana example.com (x@example.org)");
+    expect(await from("x@example.org")).toBe("x@example.org");
+    expect(await from("D".repeat(200))).toBe(`${"D".repeat(36)}… (x@example.org)`);
+    const long = `${"a".repeat(80)}@evil.example`;
+    expect(await from("Dana", long)).toBe(`Dana (…${long.slice(-60)})`);
+  });
+});
+
+describe("tables and boxes to tick", () => {
+  it("keeps the cells of a CSV file, and the folder that it is in", async () => {
+    const found = await one(
+      file("drive/Home/Meters.csv", "Reading, Gas\nFirst, 10\n,\nLatest, 12\n"),
+    );
+    expect(found).toMatchObject({
+      group: "Home",
+      text: "First, Gas: 10\nLatest, Gas: 12",
+      tables: [
+        {
+          columns: ["Reading", "Gas"],
+          rows: [
+            ["First", "10"],
+            ["Latest", "12"],
+          ],
+        },
+      ],
+    });
+    expect(found).not.toHaveProperty("checks");
+    expect(await one(file("Meters.csv", "A\n1"))).not.toHaveProperty("group");
+  });
+  it("reads the boxes of a Markdown file and of a note", async () => {
+    const expected = [
+      { text: "Flights", done: true },
+      { text: "Flat", done: false },
+    ];
+    expect(
+      (await one(file("drive/Book.md", "# Book\n\n- [x] Flights\n* [ ] Flat\n- Nothing\n"))).checks,
+    ).toEqual(expected);
+    const html = `<ul data-type='taskList'><li data-type='taskItem' data-checked='true'><p>Flights</p></li><li data-type='taskItem' data-checked='false'><p>Flat</p></li><li data-type='taskItem' data-checked='false'><p> </p></li></ul>`;
+    expect(
+      (
+        await one(
+          rdf(
+            "notes/n.ttl",
+            `<#it> a pd:Document; dct:title "Book"; pd:body "${html}"; dc:format "text/html".`,
+          ),
+        )
+      ).checks,
+    ).toEqual(expected);
   });
 });

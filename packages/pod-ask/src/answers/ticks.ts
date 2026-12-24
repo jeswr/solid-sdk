@@ -105,7 +105,9 @@ export const ticks: Answerer = ({ corpus, reading, claims }) => {
   }
 
   const [list, next] = lists;
-  if (!list) return undefined;
+  // "Have I packed yet?" is about the act, unless it says which list.
+  if (!list || (/^(?:have|has|did|is|are|was|were)\b/u.test(full) && !isCalled(list)))
+    return undefined;
   const unticked =
     /\bnot\b.*\b(?:done|ticked|checked|finished|packed|booked|bought|crossed)\b|\bunticked\b/u.test(
       full,
