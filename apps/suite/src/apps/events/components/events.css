@@ -49,6 +49,13 @@
   background: var(--surface-2);
   font-size: var(--text-sm);
 }
+.ev-kept {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
 .ev-error {
   color: var(--destructive);
   font-size: var(--text-sm);
@@ -189,10 +196,9 @@
 
 .ev-card-picture {
   flex: none;
-  align-self: stretch;
-  width: 5.5rem;
-  height: 0;
-  min-height: 100%;
+  align-self: flex-start;
+  width: 5rem;
+  aspect-ratio: 1;
   border-radius: var(--radius-md);
   object-fit: cover;
 }

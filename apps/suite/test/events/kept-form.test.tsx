@@ -1,0 +1,96 @@
+// AUTHORED-BY Claude Opus 5.6
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { type KeptForm, keepForm, keptForm } from "../../src/apps/events/lib/kept-form";
+import type { PodSession } from "../../src/lib/session/pod-session";
+import { act, h, mount } from "../drive-ui-dom";
+
+vi.mock("../../src/apps/events/state/contacts", () => {
+  const contacts = { status: "ready", people: [], withoutAccount: [] };
+  return { useContacts: () => contacts, emailsOf: async () => [] };
+});
+const ME = "https://host.example/me";
+const session = { webId: ME, storageUrl: "https://host.example/" } as PodSession;
+
+// After the DOM harness: suite-ui's dialogs pick their effects when they load.
+import { EventForm } from "../../src/apps/events/components/event-form";
+
+beforeEach(() => {
+  sessionStorage.clear();
+  vi.stubGlobal("FormData", window.FormData);
+});
+afterEach(() => vi.restoreAllMocks());
+
+const whole: KeptForm = {
+  id: "one",
+  template: {
+    name: "Supper",
+    startDate: new Date("2099-02-01T18:00:00Z"),
+    endDate: new Date("2099-02-01T21:00:00Z"),
+    rsvpDeadline: new Date("2099-01-20T18:00:00Z"),
+  },
+  invitees: [{ webId: "https://bob.example/#me", displayName: "Bob" }],
+};
+it("keeps a form for its own account until it is told to forget it", () => {
+  keepForm(ME, whole);
+  expect(keptForm(ME)).toEqual(whole);
+  expect(keptForm("https://bob.example/#me")).toBeUndefined();
+  keepForm(ME, { ...whole, template: { name: "Undated" } });
+  expect(keptForm(ME)?.template).toEqual({ name: "Undated" });
+  keepForm(ME, undefined);
+  expect(keptForm(ME)).toBeUndefined();
+});
+it("starts afresh from something it can't read, and goes on where nothing can be kept", () => {
+  for (const text of ["not json", "null", '{"id":"one","template":{}}']) {
+    sessionStorage.setItem(`events:form:${ME}`, text);
+    expect(keptForm(ME)).toBeUndefined();
+  }
+  vi.spyOn(Object.getPrototypeOf(sessionStorage), "setItem").mockImplementation(() => {
+    throw new Error("full");
+  });
+  expect(() => keepForm(ME, whole)).not.toThrow();
+});
+
+const type = (field: HTMLInputElement, value: string) =>
+  act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set?.call(
+      field,
+      value,
+    );
+    field.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+const input = (name: string) => document.querySelector<HTMLInputElement>(name) as HTMLInputElement;
+
+it("tells of all that a form holds as it is written, and opens with it again", async () => {
+  const onEdit = vi.fn();
+  const form = { session, onClose: vi.fn(), onSave: vi.fn() };
+  const first = await mount(h(EventForm, { ...form, onEdit, invitees: whole.invitees }));
+  expect(onEdit).not.toHaveBeenCalled();
+  await type(input("[name=name]"), "Supper");
+  await type(input("[name=location]"), "The Blue Door");
+  await type(input("[name=capacity]"), "12");
+  await type(input('[aria-label="End date"]'), "");
+  const [{ template, invitees }] = onEdit.mock.lastCall as [KeptForm];
+  expect(template).toMatchObject({
+    name: "Supper",
+    location: "The Blue Door",
+    capacity: 12,
+    visibility: "invitees",
+    guestListVisible: false,
+    startDate: expect.any(Date),
+    endDate: undefined,
+  });
+  expect(invitees).toEqual(whole.invitees);
+  await first.unmount();
+
+  const onRestart = vi.fn();
+  await mount(h(EventForm, { ...form, template, invitees: whole.invitees, kept: { onRestart } }));
+  expect(input("[name=name]").value).toBe("Supper");
+  expect(input("[name=capacity]").value).toBe("12");
+  expect(input('[aria-label="End date"]').value).toBe("");
+  expect(document.body.textContent).toContain("This is what you had written before.");
+  const again = [...document.querySelectorAll("button")].find(
+    (button) => button.textContent === "Start again",
+  );
+  await act(async () => again?.click());
+  expect(onRestart).toHaveBeenCalledOnce();
+});

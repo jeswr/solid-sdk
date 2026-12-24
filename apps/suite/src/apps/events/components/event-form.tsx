@@ -1,12 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import {
-  type EventData,
-  type Invitation,
-  type InviteeData,
-  isEventPicture,
-} from "@jeswr/solid-events";
+import { type EventData, type Invitation, isEventPicture } from "@jeswr/solid-events";
 import {
   Button,
   Dialog,
@@ -39,6 +34,7 @@ import {
   moveStart,
   readDates,
 } from "../lib/forms";
+import type { FormGuest, KeptForm } from "../lib/kept-form";
 import { guestPage, invitationEmail } from "../lib/links";
 import { explain, type GuestListChanges } from "../state/controller";
 import { GuestPicker } from "./guest-picker";
@@ -52,7 +48,7 @@ export interface GuestChanges extends GuestListChanges {
   /** Tell the new guests through their inboxes once the event is published. */
   send: boolean;
 }
-const asPeople = (invitees: readonly InviteeData[]): SharingPerson[] =>
+const asPeople = (invitees: readonly FormGuest[]): SharingPerson[] =>
   invitees.flatMap((guest) =>
     guest.webId ? [{ webId: guest.webId, displayName: guestName(guest) }] : [],
   );
@@ -127,6 +123,8 @@ export function EventForm({
   existing,
   template,
   invitees,
+  kept,
+  onEdit,
   onSave,
 }: {
   session: PodSession;
@@ -135,9 +133,13 @@ export function EventForm({
    * what is stored has moved on from it. */
   existing?: Invitation | undefined;
   /** Details to start a new event from, such as an event being duplicated. */
-  template?: Partial<Invitation> | undefined;
+  template?: KeptForm["template"] | undefined;
+  /** The details and guests are what the person had written before, and this starts afresh. */
+  kept?: { onRestart(): void } | undefined;
+  /** Told of everything in the form after each change to it, to keep it through a reload. */
+  onEdit?: ((form: Omit<KeptForm, "id">) => void) | undefined;
   /** Who is invited now, or to start with; undefined when an event's guest list is not known. */
-  invitees?: readonly InviteeData[] | undefined;
+  invitees?: readonly FormGuest[] | undefined;
   /** The form stays open, with everything in it, until this resolves, and explains a rejection.
    * Resolves to what was saved, or to nothing when it has told the person itself. It can be closed
    * meanwhile, which `isOpen` tells: saving carries on, and a message says how it ended. */
@@ -181,7 +183,9 @@ export function EventForm({
   const listed = visibility === "invitees" || linkGuests;
   const [error, setError] = useState<Problem>();
   const [pending, setPending] = useState<{ data: EventData; guests: GuestChanges }>();
-  const [dirty, setDirty] = useState(false);
+  const [edits, setEdits] = useState(kept ? 1 : 0);
+  const dirty = edits > 0;
+  const form = useRef<HTMLFormElement>(null);
   const [saving, setSaving] = useState<"Saving…" | "Publishing…">();
   const failure = useRef<HTMLParagraphElement>(null);
   const publication = useRef<"draft" | "published">("draft");
@@ -195,7 +199,34 @@ export function EventForm({
     if (error) failure.current?.focus();
   }, [error]);
   const wrong = (field: Problem["field"]) => (error?.field === field ? error : undefined);
-  const touch = () => setDirty(true);
+  const touch = () => setEdits((before) => before + 1);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: every change to the form counts as an edit.
+  useEffect(() => {
+    if (!edits || !onEdit || !form.current) return;
+    const fields = new FormData(form.current);
+    const text = (name: string) => String(fields.get(name) ?? "") || undefined;
+    const when = ({ day, time }: DateFields) => {
+      const date = new Date(`${day}T${time}`);
+      return Number.isNaN(+date) ? undefined : date;
+    };
+    onEdit({
+      template: {
+        name: text("name"),
+        startDate: when(start),
+        endDate: when(end),
+        rsvpDeadline: when(deadline),
+        location: text("location"),
+        address: text("address"),
+        onlineUrl: text("onlineUrl"),
+        description: text("description"),
+        capacity: Number(text("capacity")) || undefined,
+        image: picture,
+        visibility,
+        guestListVisible: fields.has("guestListVisible"),
+      },
+      invitees: people.map(({ webId, displayName }) => ({ webId, displayName })),
+    });
+  }, [edits]);
   const busy = useRef(false);
   const open = useRef(false);
   useEffect(() => {
@@ -315,7 +346,16 @@ export function EventForm({
             </div>
           </section>
         )}
+        {kept && !pending && (
+          <p className="ev-notice ev-kept">
+            This is what you had written before.
+            <Button variant="outline" size="sm" disabled={!!saving} onClick={kept.onRestart}>
+              Start again
+            </Button>
+          </p>
+        )}
         <form
+          ref={form}
           hidden={!!pending}
           aria-busy={!!saving}
           className="ev-form"

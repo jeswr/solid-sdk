@@ -7,6 +7,7 @@ import {
   validateEvent,
   validateInvitee,
 } from "@jeswr/solid-events";
+import { shortWebId } from "@/lib/profile/display-name";
 
 export function invitationForm(
   form: FormData,
@@ -47,6 +48,14 @@ export function invitationForm(
   ) as unknown as EventData;
   validateEvent(data);
   return data;
+}
+/** The people in a pasted list of account IDs, one to a line or with commas between them.
+ * Undefined unless it is two or more of them and nothing else. */
+export function pastedPeople(text: string): { webId: string; displayName: string }[] | undefined {
+  const words = text.split(/[\s,;]+/).filter(Boolean);
+  if (words.length < 2 || !words.every((word) => /^https?:\/\//i.test(word) && URL.canParse(word)))
+    return undefined;
+  return [...new Set(words)].map((webId) => ({ webId, displayName: shortWebId(webId) }));
 }
 /** The most people one event takes in one go. Those who are on its list already don't count. */
 export const MAX_INVITED = 50;

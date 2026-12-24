@@ -124,3 +124,21 @@ it("sends the invitation of a link event by email, and explains one for guests o
   expect(instead().textContent).toContain("To invite Paper Only, choose");
   expect(instead().querySelector("a")).toBeNull();
 });
+// Fifty guests had to be pasted in one by one.
+it("adds everyone in a pasted list at once, and leaves any other text to the field", async () => {
+  const onEdit = vi.fn();
+  await mount(h(EventForm, { session, onClose: vi.fn(), onSave: vi.fn(), onEdit }));
+  await choose("Cleo");
+  const paste = async (text: string) => {
+    const event = Object.assign(new window.Event("paste", { bubbles: true, cancelable: true }), {
+      clipboardData: { getData: () => text },
+    });
+    await act(async () => void document.querySelector('[role="combobox"]')?.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+  const people = ["https://cleo.example/me", "https://dee.example/me", "https://eli.example/me"];
+  expect(await paste(`${people.join(",\n")}\n${people[1]}`)).toBe(true);
+  expect(onEdit.mock.lastCall?.[0].invitees).toMatchObject(people.map((webId) => ({ webId })));
+  for (const text of ["https://fay.example/me", "Fay https://fay.example/me", "Fay and Gus"])
+    expect(await paste(text)).toBe(false);
+});

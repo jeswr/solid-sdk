@@ -92,6 +92,7 @@ const show = (events: Invitation[]) => {
 };
 beforeEach(() => {
   mocks.query = new URLSearchParams();
+  sessionStorage.clear();
   for (const mock of [mocks.push, mocks.error, mocks.send, controller.submit, controller.refresh])
     mock.mockReset();
 });
@@ -166,4 +167,54 @@ it("keeps an event that is being edited open when it is deleted somewhere else",
   expect(view.host.textContent).toContain("Open: Supper");
   await act(async () => editing(undefined));
   expect(view.host.textContent).toContain("This event isn't in your pod");
+});
+// Everything typed was lost with the page, and on a phone opening the camera can close the page.
+it("gives back what was being written after a reload, until it is saved, discarded or restarted", async () => {
+  type Form = Parameters<typeof EventForm>[0];
+  const props = () => mocks.form as Form;
+  const template = { name: "Supper", startDate: new Date("2099-02-01T18:00:00Z") };
+  const guests = [{ webId: "https://bob.example/#me", displayName: "Bob" }];
+  await form();
+  expect(props().kept).toBeUndefined();
+  await act(async () => props().onEdit?.({ template, invitees: guests }));
+
+  const save = await form();
+  expect(props()).toMatchObject({ template, invitees: guests });
+  // It goes to the address it had, in case the first one arrived.
+  controller.submit.mockResolvedValue(event);
+  await save(event, changes);
+  await act(async () => props().onEdit?.({ template, invitees: guests }));
+  await form();
+  const [first] = controller.submit.mock.calls.map((call) => call[3]);
+  await act(async () => props().kept?.onRestart());
+  expect(props()).toMatchObject({ template: undefined, invitees: undefined, kept: undefined });
+  await props().onSave(event, changes, () => true);
+  expect(controller.submit.mock.lastCall?.[3]).not.toBe(first);
+
+  await act(async () => props().onEdit?.({ template, invitees: guests }));
+  await act(async () => props().onClose());
+  await form();
+  expect(props().kept).toBeUndefined();
+});
+it("leaves what was being written alone while another event is duplicated", async () => {
+  type Form = Parameters<typeof EventForm>[0];
+  const props = () => mocks.form as Form;
+  await form();
+  await act(async () => props().onEdit?.({ template: { name: "Supper" }, invitees: [] }));
+  mocks.query = new URL(
+    eventsHref({ view: "upcoming", event: event.url }),
+    "https://suite.example",
+  ).searchParams;
+  await mount(show([event]));
+  const { onDuplicate } = mocks.detail as {
+    onDuplicate(event: Invitation, invitees: undefined): void;
+  };
+  await act(async () => onDuplicate({ ...event, name: "Dinner" }, undefined));
+  expect(props().template?.name).toBe("Dinner");
+  expect(props().kept).toBeUndefined();
+  await act(async () => props().onEdit?.({ template: { name: "Dinner again" }, invitees: [] }));
+  await act(async () => props().onClose());
+  mocks.query = new URLSearchParams();
+  await form();
+  expect(props().template?.name).toBe("Supper");
 });

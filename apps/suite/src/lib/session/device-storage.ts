@@ -226,6 +226,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "solid-slides:shared:", owns: byKindAndWebId, shared: true, atSignOut: "delete" },
   // Text being typed in this tab, in its session storage.
   { prefix: "suite.tasks.draft.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
+  { prefix: "events:form:", owns: byWebId, shared: true, atSignOut: "delete" },
   {
     prefix: "events:reply:",
     owns: byWebId,

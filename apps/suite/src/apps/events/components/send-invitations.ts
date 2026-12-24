@@ -21,10 +21,11 @@ export function openEmail(href: string): void {
   link.href = href;
   link.click();
 }
+/** Few enough that on a phone the message leaves the event's own buttons in reach. */
 const names = (guests: readonly InviteeData[]) =>
   nameList(
     guests.map((guest) => guest.displayName ?? shortWebId(guest.webId)),
-    8,
+    4,
   );
 /**
  * Say that an event is cancelled, and who knows. Inboxes are only written to when `tell` was

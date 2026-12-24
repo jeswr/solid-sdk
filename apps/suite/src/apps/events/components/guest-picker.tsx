@@ -4,12 +4,13 @@ import { PeoplePicker, type PersonWithoutAccount, type SharingPerson } from "@je
 import { type ReactNode, useState } from "react";
 import { keepPickerFocus } from "@/apps/chat/components/picker-focus";
 import type { PodSession } from "@/lib/session/pod-session";
+import { pastedPeople } from "../lib/forms";
 import { useContacts } from "../state/contacts";
 
 /** The picker never looks a profile up: that would tell its host who is about to be invited. */
 const useNoProfile = () => ({ loading: false });
 
-/** Choose guests from contacts by name, or paste a WebID. */
+/** Choose guests from contacts by name, or paste one WebID or a list. */
 export function GuestPicker({
   session,
   value,
@@ -30,7 +31,16 @@ export function GuestPicker({
   const contacts = useContacts(session, true);
   const [query, setQuery] = useState("");
   return (
-    <div onPointerDownCapture={keepPickerFocus}>
+    <div
+      onPointerDownCapture={keepPickerFocus}
+      onPasteCapture={(event) => {
+        const pasted = pastedPeople(event.clipboardData.getData("text"));
+        if (!pasted) return;
+        event.preventDefault();
+        const taken = new Set([...exclude, ...value.map(({ webId }) => webId)]);
+        onChange([...value, ...pasted.filter(({ webId }) => !taken.has(webId))]);
+      }}
+    >
       <PeoplePicker
         label={label}
         addLabel="Add"

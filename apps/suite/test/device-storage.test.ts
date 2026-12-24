@@ -188,6 +188,13 @@ describe("purging and counting", () => {
     expect(Object.keys(sessionStorage)).toEqual([typing(bob)]);
   });
 
+  it("removes the event an account was writing", () => {
+    const writing = ({ webId }: typeof alice) => `events:form:${webId}`;
+    for (const account of [alice, bob]) sessionStorage.setItem(writing(account), "{}");
+    purgeDeviceKeys(alice);
+    expect(Object.keys(sessionStorage)).toEqual([writing(bob)]);
+  });
+
   it("counts an unsaved board once, however many tabs kept a copy", () => {
     const shared = `whiteboard.drafts.v1:${encodeURIComponent(alice.webId)}:x`;
     const board = (id: string) => JSON.stringify({ boards: [{ id }] });

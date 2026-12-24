@@ -479,6 +479,56 @@ test.describe("organising and being invited", () => {
     await expect(map).toHaveAttribute("rel", /noreferrer/);
   });
 
+  // A reload lost it all, and a phone can close the page while its camera is open.
+  test("a new event that was being written is there again after a reload", async ({ page }) => {
+    await page.goto("/events");
+    await expect(card(page, OPEN_DAY)).toBeVisible({ timeout: 60_000 });
+    const start = () =>
+      page
+        .getByRole("button", { name: "New event", exact: true })
+        .filter({ visible: true })
+        .click();
+    const form = page.getByRole("dialog", { name: "New event" });
+    const name = form.getByLabel("Name", { exact: true });
+    const kept = form.getByText("This is what you had written before.");
+    await start();
+    await name.fill("Lantern making");
+    await form.getByLabel("Start date", { exact: true }).fill("2027-12-10");
+    await form.getByLabel("Place", { exact: true }).fill("The Glasshouse");
+    await form.getByLabel("Picture", { exact: true }).setInputFiles({
+      name: "photo.png",
+      mimeType: "image/png",
+      buffer: await photo(page),
+    });
+    await expect(form.getByRole("img", { name: "Chosen for this event" })).toBeVisible();
+    await form
+      .getByRole("combobox", { name: "Guests" })
+      .fill("https://carol.demo.pod/profile/card#me");
+    await form.getByRole("combobox", { name: "Guests" }).press("Enter");
+    page.on("dialog", (dialog) => void dialog.accept());
+    await page.reload();
+
+    await start();
+    await expect(kept).toBeVisible();
+    await expect(name).toHaveValue("Lantern making");
+    await expect(form.getByLabel("Start date", { exact: true })).toHaveValue("2027-12-10");
+    await expect(form.getByLabel("Place", { exact: true })).toHaveValue("The Glasshouse");
+    await expect(form.getByRole("img", { name: "Chosen for this event" })).toBeVisible();
+    await expect(form.getByLabel("Selected people")).toContainText("carol.demo.pod");
+    await accessible(page);
+    await form.getByRole("button", { name: "Start again", exact: true }).click();
+    await expect(kept).toHaveCount(0);
+    await expect(name).toHaveValue("");
+    await name.fill("Lantern making again");
+    await form.getByRole("button", { name: "Save draft", exact: true }).click();
+    await expect(form).toHaveCount(0);
+    await saved(page);
+    await page.goto("/events");
+    await start();
+    await expect(kept).toHaveCount(0);
+    await expect(name).toHaveValue("");
+  });
+
   test("the host copies who is coming, extra guests and notes included", async ({
     page,
     context,

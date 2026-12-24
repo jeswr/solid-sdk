@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { type Invitation, type InviteeData, PublicationError } from "@jeswr/solid-events";
+import { type Invitation, PublicationError } from "@jeswr/solid-events";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, Toaster, toast } from "@jeswr/suite-ui";
 import {
   ArrowLeft,
@@ -21,6 +21,7 @@ import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { count } from "../lib/format";
 import { duplicateOf, filterInvitations, filterOf } from "../lib/forms";
 import type { InvitedRow } from "../lib/invitations";
+import { type FormGuest, type KeptForm, keepForm, keptForm } from "../lib/kept-form";
 import { type EventsView, eventsHref, type Place, readPlace, VIEWS } from "../lib/links";
 import { EventsProvider, useEvents } from "../state/events-context";
 import { useInvited } from "../state/invited";
@@ -90,11 +91,20 @@ function EventsWorkspace() {
     /** The new event's own for as long as its form is open, so that saving it again after a lost
      * answer never makes a second one. */
     id: string;
-    template?: Partial<Invitation>;
-    invitees?: readonly InviteeData[];
+    template?: KeptForm["template"];
+    invitees?: readonly FormGuest[];
+    /** Whether it is one that was being written before the page was loaded again. */
+    kept?: boolean;
+    /** Whether it copies another event, which can be done again after a reload. */
+    copy?: boolean;
   }>();
   const create = (from: Omit<NonNullable<typeof creating>, "id"> = {}) =>
     setCreating({ ...from, id: crypto.randomUUID() });
+  const createNew = () => {
+    const kept = keptForm(session.webId);
+    if (kept) setCreating({ ...kept, kept: true });
+    else create();
+  };
   const [offline, setOffline] = useState(false);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -166,7 +176,7 @@ function EventsWorkspace() {
       app="events"
       sidebar={
         <div className="ev-sidebar">
-          <CreateButton label="New event" place="sidebar" onClick={() => create()} />
+          <CreateButton label="New event" place="sidebar" onClick={createNew} />
           <Views place={place.view} counts={counts} className="ev-links" />
         </div>
       }
@@ -199,7 +209,7 @@ function EventsWorkspace() {
             back={back(filterOf(event, now), labelOf(filterOf(event, now)))}
             focus={arrived.current}
             onDuplicate={(source, invitees) =>
-              create({ template: duplicateOf(source, now), invitees })
+              create({ template: duplicateOf(source, now), invitees, copy: true })
             }
             onEditing={setEditing}
             onDeleted={() => router.replace(eventsHref({ view: place.view }))}
@@ -226,7 +236,7 @@ function EventsWorkspace() {
             <div className="ev-list-heading">
               <AppHeading>{VIEWS.find(({ view }) => view === place.view)?.heading}</AppHeading>
               {/* For a window too narrow for the sidebar, or with it closed. */}
-              <Button className="ev-new suite-in-sidebar" onClick={() => create()}>
+              <Button className="ev-new suite-in-sidebar" onClick={createNew}>
                 <Plus size={16} aria-hidden="true" />
                 New event
               </Button>
@@ -280,7 +290,7 @@ function EventsWorkspace() {
                       icon={<CalendarDays aria-hidden="true" />}
                       primaryAction={
                         place.view === "upcoming" || place.view === "drafts" ? (
-                          <Button onClick={() => create()}>New event</Button>
+                          <Button onClick={createNew}>New event</Button>
                         ) : undefined
                       }
                     />
@@ -291,15 +301,30 @@ function EventsWorkspace() {
           </>
         )}
       </div>
-      {!open && !creating && (
-        <CreateButton label="New event" place="phone" onClick={() => create()} />
-      )}
+      {!open && !creating && <CreateButton label="New event" place="phone" onClick={createNew} />}
       {creating && (
         <EventForm
           session={session}
-          onClose={() => setCreating(undefined)}
+          key={creating.id}
+          onClose={() => {
+            if (!creating.copy) keepForm(session.webId, undefined);
+            setCreating(undefined);
+          }}
           template={creating.template}
           invitees={creating.invitees}
+          kept={
+            creating.kept
+              ? {
+                  onRestart: () => {
+                    keepForm(session.webId, undefined);
+                    create();
+                  },
+                }
+              : undefined
+          }
+          onEdit={(form) => {
+            if (!creating.copy) keepForm(session.webId, { ...form, id: creating.id });
+          }}
           onSave={async (data, { added, send }, isOpen) => {
             const { id } = creating;
             let saved: Invitation;
