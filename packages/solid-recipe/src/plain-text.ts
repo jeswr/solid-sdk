@@ -140,6 +140,18 @@ const LABELS = [
   ["author", /^(?:recipe )?by\s+/i],
 ] as const;
 
+/** Whether the numbered steps go on after a line such as "Notes": what counts on from the step
+ * before it is the method, and notes with numbers of their own start again at 1. */
+function goesOn(lines: readonly string[], at: number): boolean {
+  const number = (line: string) => Number(STEP.exec(line)?.[0].match(/\d+/)?.[0]);
+  const before = lines.slice(0, at).map(number).filter(Number).at(-1);
+  const after = lines
+    .slice(at + 1)
+    .map(number)
+    .find(Number);
+  return before !== undefined && after === before + 1;
+}
+
 /**
  * Read a recipe someone typed or copied: a title, then ingredients and method under their
  * headings. Without headings, the lines that start with an amount are the ingredients.
@@ -191,7 +203,7 @@ export function recipeFromText(source: string): RecipeData {
     );
   const section = (first: number, last: number) => {
     const part = lines.slice(first, last < 0 ? undefined : last);
-    const end = part.findIndex((line) => END.test(line));
+    const end = part.findIndex((line, index) => END.test(line) && !goesOn(part, index));
     return end < 0 ? part : part.slice(0, end);
   };
   const top = lines.slice(0, start >= 0 ? start : method);

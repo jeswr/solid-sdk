@@ -11,6 +11,7 @@ import {
   type FoundRecipes,
   fromRecipeKeeper,
   importRecipe,
+  MAX_BOX_DOCUMENTS,
   type RecipeData,
   RecipeInputError,
   recipesFromJson,
@@ -29,7 +30,7 @@ import {
 const MB = 1024 * 1024;
 export const IMPORT_LIMITS = {
   /** What a recipe box can show at once. */
-  recipes: 2_000,
+  recipes: MAX_BOX_DOCUMENTS,
   /** The files themselves. They stay on the disk and are read a part at a time. */
   file: 2_048 * MB,
   /** One recipe with its photo inside, or one document that lists many. */
@@ -136,6 +137,8 @@ export async function readCollection(
     if (budget < 0) throw new ImportError("There is too much in it to unpack.");
   };
 
+  const tooMany = (left: number) =>
+    `Only the first ${limits.recipes.toLocaleString("en")} recipes can be read at once. ${left.toLocaleString("en")} more ${left === 1 ? "was" : "were"} left out.`;
   /** The recipes of one document. */
   async function take(load: Load, beside: Beside, loose: boolean) {
     const text = await (await load(spend)).text();
@@ -153,11 +156,9 @@ export async function readCollection(
     }
     const alone = found.recipes.length === 1;
     result.unread.push(...found.unread);
-    for (const { data, problems, picture } of found.recipes) {
+    for (const [index, { data, problems, picture }] of found.recipes.entries()) {
       if (result.items.length >= limits.recipes)
-        throw new ImportError(
-          `Only the first ${limits.recipes.toLocaleString("en")} recipes can be read at once.`,
-        );
+        throw new ImportError(tooMany(found.recipes.length - index));
       result.items.push({ data, problems, ...pictureOf(picture, alone, load, beside) });
     }
   }
@@ -204,7 +205,13 @@ export async function readCollection(
         report(name.replace(/\.\w+$/, ""), error);
       }
       progress((index + 1) / reading.length);
-      if (budget < 0 || result.items.length >= limits.recipes) return;
+      const left = reading.length - index - 1;
+      if (!left) return;
+      if (result.items.length >= limits.recipes) throw new ImportError(tooMany(left));
+      if (budget < 0)
+        throw new ImportError(
+          `There is too much in it to unpack. ${left.toLocaleString("en")} more ${left === 1 ? "file was" : "files were"} left out.`,
+        );
     }
   }
   function besideOf(file: Blob, { name }: ZipEntry, byName: Map<string, ZipEntry>): Beside {

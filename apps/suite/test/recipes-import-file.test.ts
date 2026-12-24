@@ -178,6 +178,10 @@ describe("what a file can't do", () => {
     expect(names(heavy)).toEqual(["One"]);
     expect(heavy.unread).toEqual([
       { name: "Two 1", problem: "There is too much in it to unpack." },
+      {
+        name: "a.paprikarecipes",
+        problem: "There is too much in it to unpack. 1 more file was left out.",
+      },
     ]);
     const many = await read(
       paprikaCollection(recipes),
@@ -185,6 +189,19 @@ describe("what a file can't do", () => {
       limited({ recipes: 2 }),
     );
     expect(names(many)).toEqual(["One", "Two"]);
+    // The others were left out without a word.
+    expect(many.unread).toEqual([
+      {
+        name: "a.paprikarecipes",
+        problem: "Only the first 2 recipes can be read at once. 1 more was left out.",
+      },
+    ]);
+    const exact = await read(
+      paprikaCollection(recipes),
+      "a.paprikarecipes",
+      limited({ recipes: 3 }),
+    );
+    expect(exact.unread).toEqual([]);
     const list = await read(
       JSON.stringify(recipes.map(({ name }) => schemaRecipe(name))),
       "a.json",
@@ -192,8 +209,31 @@ describe("what a file can't do", () => {
     );
     expect(names(list)).toEqual(["One", "Two"]);
     expect(list.unread).toEqual([
-      { name: "a.json", problem: "Only the first 2 recipes can be read at once." },
+      {
+        name: "a.json",
+        problem: "Only the first 2 recipes can be read at once. 1 more was left out.",
+      },
     ]);
+  });
+  it("reads every recipe of an archive that has several under one name", async () => {
+    // Two entries of the same length and name: only the second name is patched to match.
+    const zip = zipSync(
+      Object.fromEntries(
+        ["Soup1", "Soup2"].map((name) => [
+          `${name}.json`,
+          strToU8(JSON.stringify(schemaRecipe(name))),
+        ]),
+      ),
+    );
+    const at = (name: string) => {
+      const found: number[] = [];
+      const bytes = strToU8(name);
+      for (let i = 0; i < zip.length; i++)
+        if (bytes.every((byte, k) => zip[i + k] === byte)) found.push(i);
+      return found;
+    };
+    for (const index of at("Soup2.json")) zip.set(strToU8("Soup1.json"), index);
+    expect(names(await read(zip, "a.zip"))).toEqual(["Soup1", "Soup2"]);
   });
   it("counts what was unpacked of files that are refused in the end", async () => {
     const files = ["a", "b", "c", "d"].map((name) => [`${name}.json`, strToU8(big)] as const);
@@ -202,8 +242,10 @@ describe("what a file can't do", () => {
       "a.zip",
       limited({ document: 50_000, total: 150_000 }),
     );
-    expect(unread.at(-1)?.problem).toBe("There is too much in it to unpack.");
-    expect(unread.length).toBeLessThan(files.length);
+    expect(unread.at(-1)).toEqual({
+      name: "a.zip",
+      problem: "There is too much in it to unpack. 2 more files were left out.",
+    });
   });
   it("reads a page whose parts are named after what every object has", async () => {
     const page = `<div class="recipe-details"><h2 itemprop="name">Jam</h2>

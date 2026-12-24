@@ -290,9 +290,9 @@ it("hides, recolours and removes a calendar, and can put it back", async () => {
   await click(labelled("Show Team calendar") as HTMLElement);
   await until(() => events("Allotment meeting").length === 1);
   await choose("Team", "Change colour…");
-  await click(await until(() => labelled("Colour 5")));
-  await submit((await until(() => labelled("Colour 5"))).closest("form"));
-  await until(() => !labelled("Colour 5"));
+  await click(await until(() => labelled("Red")));
+  await submit((await until(() => labelled("Red"))).closest("form"));
+  await until(() => !labelled("Red"));
   expect(await listed()).toMatchObject([{ url: team.url, colour: PALETTE[4] }]);
   await choose("Team", "Remove from my calendars");
   await until(() => events("Allotment meeting").length === 0);
@@ -314,10 +314,10 @@ it("says when the list couldn't be changed, and leaves it as it was", async () =
   pods.hooks.intercept = async (method, url) =>
     url.startsWith(OWN) && method === "PUT" ? new Response(null, { status: 500 }) : undefined;
   await choose("Team", "Change colour…");
-  await submit((await until(() => labelled("Colour 5"))).closest("form"));
+  await submit((await until(() => labelled("Red"))).closest("form"));
   await until(() => /Couldn't save the colour/.test(text()));
   await key(document.activeElement as HTMLElement, "Escape");
-  await until(() => !labelled("Colour 5"));
+  await until(() => !labelled("Red"));
   await choose("Team", "Remove from my calendars");
   await until(() => /Couldn't remove Team/.test(text()));
   expect(events("Allotment meeting")).toHaveLength(1);

@@ -89,6 +89,17 @@ export const PALETTE = [
   "--app-notes",
   "--app-photos",
 ].map((name) => (tokens.find((token) => token.name === name) as SuiteToken).light);
+/** What each colour of the palette is called, in the same order. */
+export const COLOUR_NAMES = [
+  "Brown",
+  "Blue",
+  "Green",
+  "Purple",
+  "Red",
+  "Teal",
+  "Olive",
+  "Pink",
+] as const;
 /** Only portable hex colours and our literal theme palette may reach CSS. */
 export function calendarColour(url: string, value?: string): string {
   if (

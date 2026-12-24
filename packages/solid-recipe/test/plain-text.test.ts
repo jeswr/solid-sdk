@@ -180,3 +180,17 @@ describe("page source", () => {
     });
   });
 });
+
+it("keeps the steps that go on after a note in the middle of the method", () => {
+  const read = (method: string) =>
+    recipeFromText(`Bread\nIngredients\n500 g flour\nMethod\n${method}`).instructions;
+  expect(read("1. Mix.\nNote:\nIt is sticky.\n2. Bake.\nNotes\nFreezes well.")).toEqual([
+    "Mix.",
+    "Note:",
+    "It is sticky.",
+    "Bake.",
+  ]);
+  // Notes with numbers of their own, and a method without any, still end there.
+  expect(read("1. Mix.\n2. Bake.\nNotes\n1. Freezes well.\n2. Keeps.")).toEqual(["Mix.", "Bake."]);
+  expect(read("Mix.\nBake.\nNotes\nFreezes well.")).toEqual(["Mix.", "Bake."]);
+});

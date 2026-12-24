@@ -74,6 +74,8 @@ import type { Reply } from "./summary.js";
 const INVITATION_BYTES = 2 * 1024 * 1024;
 const REPLY_BYTES = 64 * 1024;
 const LIST_CONCURRENCY = 8;
+/** Another tab that keeps a guest list up to date can write it just before it is deleted. */
+const REMOVAL_PASSES = 5;
 
 function boundedBody(body: string, maxBytes: number) {
   if (new TextEncoder().encode(body).byteLength > maxBytes)
@@ -577,6 +579,10 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
   /** What was sent to make each new invitation, by id, until an answer said that it was saved.
    * Only a document that says one of these is an unfinished attempt of our own. */
   const attempts = new Map<string, { data: EventData; invitees: readonly InviteeData[] }[]>();
+  /** Invitations whose guest list is being hidden: an update under way writes nothing more. */
+  const hiding = new Set<string>();
+  /** The writes to each event's guest list from here, which hiding the list waits for. */
+  const listWrites = new Map<string, Promise<unknown>>();
   const session = {
     fetch,
     storageUrl: storageRoot,
@@ -795,13 +801,13 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
   /** Delete the guest list that link holders can see, with whatever access it gave. */
   async function removeGuestList(storage: StorageClient, url: string): Promise<void> {
     const list = guestListUrl(url);
-    // Only the organiser writes it, and a tab that is just bringing it up to date must not keep it.
-    for (let tries = 3; tries; tries--)
+    for (let pass = 1; ; pass++)
       try {
         await discard(storage, list);
         break;
       } catch (error) {
-        if (tries === 1 || !isConflict(error)) throw error;
+        // Whatever it says by now, it goes. An update after that finds nothing to change.
+        if (!isConflict(error) || pass === REMOVAL_PASSES) throw error;
       }
     if (!(await isGone(storage, list))) throw new Error("Couldn't confirm the guest list is gone");
   }
@@ -830,6 +836,11 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       throw error;
     }
   }
+  /** Tell guests again, now, of a list that the invitation speaks of but that isn't there: those who
+   * answered while it was missing saw none, so it starts after them. */
+  async function announceAgain(storage: StorageClient, event: Invitation): Promise<Invitation> {
+    return (await storedGuestList(storage, event.url)) ? event : say(storage, event, true);
+  }
   /** Make the guest list of a published link invitation that says it has one. It starts empty:
    * only guests who answer from now on, having been told, are ever put on it. One that is already
    * there keeps its start, and is made readable if it wasn't. */
@@ -839,7 +850,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     const there = await storedGuestList(storage, url);
     if (there?.open) return;
     const at = guestListUrl(url);
-    // The invitation has told guests of the list since it was last written, at the latest. Both that
+    // Without a list, the invitation was only just written and told guests of it then. Both that
     // and the replies are dated by the server's clock, where it gives a date.
     const since = there?.list.since ?? (await storage.head(url)).lastModified ?? new Date();
     await removeGuestList(storage, url);
@@ -1137,6 +1148,30 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     await settleGuestList(storage, result as Invitation);
     return result as Invitation;
   }
+  async function hide(existing: Invitation): Promise<Invitation> {
+    const { storage, stored } = await judged(existing, "hide the guest list of");
+    if (stored.visibility !== "link")
+      throw new Error("Only a link invitation's guest list can be hidden this way");
+    try {
+      await removeGuestList(storage, stored.url);
+    } catch (cause) {
+      throw new GuestListError("hide", false, cause);
+    }
+    if (!stored.guestListVisible) return stored;
+    let saved: Invitation;
+    try {
+      saved = await say(storage, stored, false);
+    } catch (cause) {
+      throw new GuestListError("hide", true, cause);
+    }
+    try {
+      // Another tab may have made it again while the invitation still said so.
+      await removeGuestList(storage, stored.url);
+    } catch (cause) {
+      throw new GuestListError("hide", false, cause, true);
+    }
+    return saved;
+  }
   /** Change only whether an invitation says that its guests can see who is coming. */
   async function say(
     storage: StorageClient,
@@ -1153,7 +1188,8 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
   }
   async function discard(storage: StorageClient, url: string, recursive = false) {
     try {
-      const { etag } = await storage.head(url);
+      // Never the version of a copy that the browser kept.
+      const { etag } = await storage.head(url, { revalidate: true });
       if (!etag) throw new Error("A version is required to delete this");
       await storage.delete(url, { ifMatch: etag, recursive });
     } catch (error) {
@@ -1369,12 +1405,22 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
           throw changed(stored.url);
         result = again;
       });
-      if (stored.visibility === "link" && !stored.guestListVisible)
+      if (stored.visibility === "link" && !stored.guestListVisible) {
         await removeGuestList(storage, stored.url).catch((cause) => {
           throw new GuestListError("hide", false, cause, true);
         });
-      else await settleGuestList(storage, result as Invitation);
-      return result as Invitation;
+        return result as Invitation;
+      }
+      let saved = result as Invitation;
+      if (showsGuestList(saved))
+        try {
+          saved = await announceAgain(storage, saved);
+        } catch {
+          // As when the list can't be made: it stays missing until this is repeated.
+          return saved;
+        }
+      await settleGuestList(storage, saved);
+      return saved;
     },
     /** Delete one reply from the organiser's pod. An earlier one in the same name counts again. */
     async removeReply(event: Invitation, reply: string): Promise<void> {
@@ -1404,8 +1450,9 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       if (stored.publication !== "published" || stored.visibility !== "link")
         throw new Error("Only a published link invitation can show its guest list this way");
       listFactory();
-      const saved = stored.guestListVisible ? stored : await say(storage, stored, true);
+      let saved = stored.guestListVisible ? stored : await say(storage, stored, true);
       try {
+        if (saved === stored) saved = await announceAgain(storage, stored);
         await openGuestList(storage, saved);
       } catch (cause) {
         throw new GuestListError("show", false, cause);
@@ -1415,28 +1462,13 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     /** Take the guest list away from everyone: the list is deleted and confirmed gone, and then the
      * invitation stops saying that there is one. */
     async hideGuestList(existing: Invitation): Promise<Invitation> {
-      const { storage, stored } = await judged(existing, "hide the guest list of");
-      if (stored.visibility !== "link")
-        throw new Error("Only a link invitation's guest list can be hidden this way");
+      hiding.add(existing.url);
       try {
-        await removeGuestList(storage, stored.url);
-      } catch (cause) {
-        throw new GuestListError("hide", false, cause);
+        await listWrites.get(existing.url);
+        return await hide(existing);
+      } finally {
+        hiding.delete(existing.url);
       }
-      if (!stored.guestListVisible) return stored;
-      let saved: Invitation;
-      try {
-        saved = await say(storage, stored, false);
-      } catch (cause) {
-        throw new GuestListError("hide", true, cause);
-      }
-      try {
-        // Another tab may have made it again while the invitation still said so.
-        await removeGuestList(storage, stored.url);
-      } catch (cause) {
-        throw new GuestListError("hide", false, cause, true);
-      }
-      return saved;
     },
     /** The list as guests can see it, or undefined when they can't see one. */
     async guestList(event: Invitation): Promise<GuestList | undefined> {
@@ -1446,7 +1478,8 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       return there?.open ? there.list : undefined;
     },
     /** Write who is coming to a list that guests can see. `guests` is given what the list says now,
-     * and returns what it should say. Never makes a list: one that was taken away stays away. */
+     * and returns what it should say. Never makes a list: one that was taken away stays away, and one
+     * that is being hidden is left to go. */
     async updateGuestList(
       event: Invitation,
       guests: (list: GuestList) => readonly ListedGuest[],
@@ -1457,12 +1490,19 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       if (!there?.open) return undefined;
       const list = { ...there.list, guests: [...guests(there.list)] };
       if (sameGuests(list.guests, there.list.guests)) return there.list;
-      await storage.write(
-        guestListUrl(event.url),
-        await serializeGuestList(event.url, list, listFactory()),
-        { contentType: "text/turtle", ifMatch: there.etag },
-      );
-      return list;
+      const body = await serializeGuestList(event.url, list, listFactory());
+      if (hiding.has(event.url)) return undefined;
+      const writing = storage.write(guestListUrl(event.url), body, {
+        contentType: "text/turtle",
+        ifMatch: there.etag,
+      });
+      listWrites.set(event.url, Promise.allSettled([listWrites.get(event.url), writing]));
+      const { created } = await writing;
+      if (!created) return list;
+      // Hidden from another tab since it was read. Some servers (Community Solid Server) take a
+      // write that asks for a certain version when the document is gone, and make it anew.
+      await removeGuestList(storage, event.url);
+      return undefined;
     },
     /** Stop sharing a published invitation after creation (sst-4dzw): withdraw the audience's
      * access and confirm it is gone, then record the invitation as a private draft. Explicit and
