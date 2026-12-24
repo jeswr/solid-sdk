@@ -1,0 +1,270 @@
+// AUTHORED-BY Claude Opus 5.6
+import { parseRdf } from "@jeswr/fetch-rdf";
+import type { TypeIndex } from "@jeswr/pod-type-index";
+import { StorageError } from "@jeswr/storage-client";
+import { createMemoryStorage } from "@jeswr/storage-client/memory";
+import { describe, expect, it, vi } from "vitest";
+import {
+  editMediaList,
+  MAX_LIST_ITEMS,
+  type MediaListData,
+  type MediaListEdit,
+  type MediaListItem,
+  mediaWorkIri,
+  newListItem,
+  parseMediaList,
+  serializeMediaList,
+  validateList,
+} from "../src/lists.js";
+import type { MediaEntry } from "../src/model.js";
+import { MediaListGoneError, MediaPrivacyError, mediaRepository } from "../src/repository.js";
+
+const root = "https://pod.example/";
+const url = `${root}media/lists/with-sam`;
+const item = (name: string): MediaListItem => ({
+  id: `${url}#item-${name}`,
+  item: `${root}media/${name}#work`,
+  name,
+});
+const names = (list: MediaListData) => list.items.map(({ name }) => name);
+const list = (...items: string[]): MediaListData => ({
+  title: "To watch with Sam",
+  purpose: "collection",
+  items: items.map(item),
+});
+const read = async (body: string) =>
+  parseMediaList(url, await parseRdf(body, "text/turtle", { baseIRI: url }));
+
+describe("changes to a list", () => {
+  const edited = (edit: MediaListEdit, data = list("a", "b", "c")) =>
+    names(editMediaList(data, [edit]));
+  it("adds at the end or in a place, and each work once", () => {
+    expect(edited({ kind: "add", items: [item("d"), item("a")] })).toEqual(["a", "b", "c", "d"]);
+    expect(edited({ kind: "add", at: 1, items: [item("d"), item("e")] })).toEqual([
+      "a",
+      "d",
+      "e",
+      "b",
+      "c",
+    ]);
+  });
+  it("removes, and puts back where it was", () => {
+    expect(edited({ kind: "remove", ids: [item("b").id, "gone"] })).toEqual(["a", "c"]);
+    const back: MediaListEdit = {
+      kind: "restore",
+      items: [
+        { at: 2, item: item("y") },
+        { at: 0, item: item("x") },
+      ],
+    };
+    expect(edited(back)).toEqual(["x", "a", "y", "b", "c"]);
+    expect(editMediaList(editMediaList(list("a"), [back]), [back]).items).toHaveLength(3);
+  });
+  it("moves after another item, to the front, and to a place when that item is gone", () => {
+    const { id } = item("a");
+    expect(edited({ kind: "move", id, after: item("b").id, to: 1 })).toEqual(["b", "a", "c"]);
+    expect(edited({ kind: "move", id: item("c").id, after: null, to: 0 })).toEqual(["c", "a", "b"]);
+    expect(edited({ kind: "move", id, after: "gone", to: 2 })).toEqual(["b", "c", "a"]);
+    expect(edited({ kind: "move", id: "gone", after: null, to: 0 })).toEqual(["a", "b", "c"]);
+  });
+  it("finds an item that another device added first, under its own identifier", () => {
+    const theirs = { ...item("d"), id: `${url}#theirs` };
+    const data = { ...list("a", "b"), items: [...list("a", "b").items, theirs] };
+    const result = editMediaList(data, [
+      { kind: "add", items: [item("d")] },
+      { kind: "move", id: item("d").id, after: null, to: 0 },
+    ]);
+    expect(result.items.map(({ id }) => id)).toEqual([theirs.id, item("a").id, item("b").id]);
+  });
+  it("renames, describes and notes, and takes them away again", () => {
+    const named = editMediaList(list("a"), [
+      { kind: "details", title: " Sundays ", description: " Short ones. " },
+      { kind: "note", id: item("a").id, note: " His idea " },
+    ]);
+    expect(named).toMatchObject({ title: "Sundays", description: "Short ones." });
+    expect(named.items[0]?.note).toBe("His idea");
+    const plain = editMediaList(named, [
+      { kind: "details", description: "" },
+      { kind: "note", id: item("a").id, note: " " },
+    ]);
+    expect(plain).toMatchObject({ title: "Sundays", description: undefined });
+    expect(plain.items[0]?.note).toBeUndefined();
+  });
+  it("refuses what could not be kept", () => {
+    expect(() => validateList({ ...list(), title: " " })).toThrow("Enter a name");
+    expect(() => validateList({ ...list(), title: "x".repeat(501) })).toThrow("Enter a name");
+    expect(() => validateList({ ...list(), description: "x".repeat(20_001) })).toThrow("too long");
+    expect(() =>
+      validateList({ ...list(), items: Array(MAX_LIST_ITEMS + 1).fill(item("a")) }),
+    ).toThrow("up to 2000");
+    expect(() => validateList({ ...list(), items: [{ id: "x", item: "urn:x" }] })).toThrow(
+      "can't be put on a list",
+    );
+  });
+  it("names the work of an entry, and an imported original as it is", () => {
+    expect(mediaWorkIri({ id: "x", url: `${root}media/a` })).toBe(`${root}media/a#work`);
+    expect(mediaWorkIri({ id: `${root}netflix/1#it`, url: null })).toBe(`${root}netflix/1#it`);
+    const made = newListItem(url, "https://a.example/#work", "x".repeat(600));
+    expect(made.id).toMatch(/^https:\/\/pod\.example\/media\/lists\/with-sam#item-[\w-]{36}$/);
+    expect(made.name).toHaveLength(500);
+  });
+});
+
+describe("a list's file", () => {
+  it("round-trips everything, in order", async () => {
+    const data: MediaListData = {
+      ...list("c", "a", "b"),
+      description: "For rainy evenings.",
+      purpose: "up-next",
+    };
+    data.items[1] = { ...(data.items[1] as MediaListItem), note: "He likes the first season." };
+    expect(await read(await serializeMediaList(url, data))).toEqual({
+      ...data,
+      items: data.items.map((entry) => ({ note: undefined, ...entry })),
+    });
+  });
+  const written = `@prefix medialog: <https://jeswr.org/ns/media-log#> .
+@prefix sdo: <http://schema.org/> .
+<${url}#it> a medialog:List ; <http://purl.org/dc/terms/title> "To watch with Sam" ;
+  medialog:listPurpose "collection" ; <https://other.example/colour> "green" ;
+  sdo:itemListElement <${url}#z>, <${url}#b>, <${url}#a>, <${url}#half> .
+<${url}#z> a sdo:ListItem ; sdo:position 1 ; sdo:item <${root}media/z#work> .
+<${url}#a> a sdo:ListItem ; sdo:position 2 ; sdo:item <${root}media/a#work> ; sdo:url "https://other.example/a" .
+<${url}#b> a sdo:ListItem ; sdo:position 2 ; sdo:item <${root}media/b#work> .
+<${url}#half> a sdo:ListItem ; sdo:position 9 .`;
+  it("puts items that share a position in one steady order", async () => {
+    expect((await read(written))?.items.map(({ id }) => id)).toEqual([
+      `${url}#z`,
+      `${url}#a`,
+      `${url}#b`,
+    ]);
+  });
+  it("keeps what other apps wrote beside it, and takes a removed item away whole", async () => {
+    const before = await parseRdf(written, "text/turtle", { baseIRI: url });
+    const data = parseMediaList(url, before) as MediaListData;
+    const body = await serializeMediaList(
+      url,
+      editMediaList(data, [{ kind: "remove", ids: [`${url}#z`] }]),
+      before,
+    );
+    expect(body).toContain("https://other.example/colour");
+    expect(body).toContain("https://other.example/a");
+    expect(body).toContain("#half");
+    expect(body).not.toContain("media/z");
+    expect((await read(body))?.items).toHaveLength(2);
+  });
+  it("needs a purpose and a list", async () => {
+    expect(await read(written.replace('medialog:listPurpose "collection" ;', ""))).toBeUndefined();
+    await expect(
+      serializeMediaList(url, { ...list(), items: [{ id: "relative", item: `${root}a#work` }] }),
+    ).rejects.toThrow();
+  });
+});
+
+const index = {
+  find: async () => [],
+  findAll: async () => new Map(),
+  register: async () => undefined,
+};
+function repository(verify = async () => true) {
+  const storage = createMemoryStorage({ root, protocol: "solid" });
+  return { storage, repo: mediaRepository(storage, index as unknown as TypeIndex, verify) };
+}
+const film: MediaEntry = { title: "The Copper Shore", kind: "film", status: "want" };
+const make =
+  (purpose: MediaListData["purpose"], ...items: string[]) =>
+  (at: string) => ({
+    ...list(...items),
+    purpose,
+    items: items.map((name) => newListItem(at, item(name).item, name)),
+  });
+
+describe("lists in the pod", () => {
+  it("makes, reads, changes, deletes and puts back a list, beside the entries", async () => {
+    const { repo, storage } = repository();
+    await repo.save(film);
+    expect((await repo.load()).lists).toEqual([]);
+    const made = await repo.createList(make("collection", "a", "b"));
+    expect(made.url).toMatch(/\/media\/lists\/[\w-]{36}$/);
+    expect(made.etag).toBeTruthy();
+    const listing = await repo.load();
+    expect(listing.records).toHaveLength(1);
+    expect(listing.lists).toEqual([made]);
+
+    const changed = await repo.editList(made.url, [{ kind: "details", title: "Sundays" }]);
+    expect(changed.data.title).toBe("Sundays");
+    const deleted = await repo.removeList(made.url);
+    await expect(storage.head(made.url)).rejects.toMatchObject({ code: "not-found" });
+    await expect(repo.editList(made.url, [])).rejects.toThrow(MediaListGoneError);
+    await expect(repo.removeList(made.url)).rejects.toThrow(MediaListGoneError);
+    expect((await repo.restoreList(deleted)).data).toEqual(changed.data);
+  });
+  it("keeps both changes when another device saves first", async () => {
+    const { repo, storage } = repository();
+    const { url: at, data } = await repo.createList(make("collection", "a", "b"));
+    const write = storage.write.bind(storage);
+    let beaten = false;
+    vi.spyOn(storage, "write").mockImplementation(async (...args) => {
+      if (!beaten) {
+        beaten = true;
+        await repo.editList(at, [{ kind: "add", items: [newListItem(at, item("c").item, "c")] }]);
+      }
+      return write(...args);
+    });
+    const moved = await repo.editList(at, [
+      { kind: "move", id: data.items[1]?.id as string, after: null, to: 0 },
+    ]);
+    expect(names(moved.data)).toEqual(["b", "a", "c"]);
+    expect(names((await repo.load()).lists?.[0]?.data as MediaListData)).toEqual(["b", "a", "c"]);
+  });
+  it("gives up after a few times, and on any other refusal at once", async () => {
+    const { repo, storage } = repository();
+    const { url: at } = await repo.createList(make("collection"));
+    const refuse = (code: "precondition-failed" | "forbidden") =>
+      new StorageError(code, { url: at, method: "PUT", status: 412 });
+    const write = vi.spyOn(storage, "write").mockRejectedValue(refuse("precondition-failed"));
+    await expect(repo.editList(at, [])).rejects.toMatchObject({ code: "precondition-failed" });
+    expect(write).toHaveBeenCalledTimes(4);
+    write.mockClear().mockRejectedValue(refuse("forbidden"));
+    await expect(repo.editList(at, [])).rejects.toMatchObject({ code: "forbidden" });
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+  it("has one list for what is next, whichever device made it first", async () => {
+    const { repo } = repository();
+    const first = await repo.createList(make("up-next", "a"));
+    expect(first.url).toBe(`${root}media/lists/up-next`);
+    const second = await repo.createList(make("up-next", "a", "b"));
+    expect(names(second.data)).toEqual(["a", "b"]);
+    expect((await repo.load()).lists).toHaveLength(1);
+  });
+  it("shows the shelf without lists that can't be read, and names a file that is no list", async () => {
+    const { repo, storage } = repository();
+    await repo.save(film);
+    await repo.createList(make("collection", "a"));
+    await storage.create(`${root}media/lists/`, "<#x> a <#y> .", {
+      contentType: "text/turtle",
+      name: "other",
+    });
+    const listing = await repo.load();
+    expect(listing.lists).toHaveLength(1);
+    expect(listing.skipped).toEqual([
+      { url: `${root}media/lists/other`, reason: "invalid-media-list" },
+    ]);
+    const readRdf = storage.readRdf.bind(storage);
+    vi.spyOn(storage, "readRdf").mockImplementation(async (at, options) => {
+      if (at.includes("/lists/")) throw new StorageError("network", { url: at, method: "GET" });
+      return readRdf(at, options);
+    });
+    const without = await repo.load();
+    expect(without.records).toHaveLength(1);
+    expect(without.lists).toBeUndefined();
+  });
+  it("writes lists only to a folder of their own that is private", async () => {
+    const { repo } = repository(async () => false);
+    await expect(repo.createList(make("collection"))).rejects.toThrow(MediaPrivacyError);
+    const open = repository();
+    await open.repo.save(film);
+    await expect(open.repo.editList(`${root}notes/a`, [])).rejects.toThrow("media folder");
+    await expect(open.repo.removeList(`${root}media/lists/a.acl`)).rejects.toThrow("media folder");
+  });
+});

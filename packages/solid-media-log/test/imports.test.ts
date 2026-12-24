@@ -297,7 +297,7 @@ const storyGraphRow = (cells: Record<string, string>) =>
     .join(",");
 it("reads a full Goodreads row, with its formula-style ISBNs and HTML line breaks", () => {
   const { format, entries, issues } = parseMediaCsv(
-    `${GOODREADS}\n42,"The Clockwork Orchard (Orchard, #1)",Ada Fenn,"Fenn, Ada",,"=""0000000001""","=""9780000000019""",4,3.9,Small Press,Paperback,312,2021,2019,2026/12/16,2026/11/02,"book-club","book-club (#1)",read,"Loved it.<br/><br/>Even the ending.",,,2,1\n`,
+    `${GOODREADS}\n42,"The Clockwork Orchard (Orchard, #1)",Ada Fenn,"Fenn, Ada",,"=""0000000001""","=""9780000000019""",4,3.9,Small Press,Paperback,312,2021,2019,2026/12/16,2026/11/02,"book-club","book-club (#1)",read,"Loved it.<br/><br/>Even the ending.",,Lent to Sam.<br/>Ask for it,2,1\n`,
   );
   expect({ format, issues }).toEqual({ format: "goodreads", issues: [] });
   expect(entries).toEqual([
@@ -309,6 +309,10 @@ it("reads a full Goodreads row, with its formula-style ISBNs and HTML line break
       rating: 4,
       repeatCount: 1,
       review: "Loved it.\n\nEven the ending.",
+      added: "2026-11-02T12:00:00.000Z",
+      progressTotal: 312,
+      progressUnit: "page",
+      privateNote: "Lent to Sam.\nAsk for it",
     }),
   ]);
 });
@@ -320,6 +324,7 @@ it("reads StoryGraph shelves, dates and quarter-star ratings", () => {
         Title: "Tidewrack",
         Authors: "Nell Harrow",
         "Read Status": "read",
+        "Date Added": "2025/11/30",
         "Last Date Read": "2026/03/09",
         "Dates Read": "2024/01/01-2024/01/09, 2026/03/01-2026/03/09",
         "Read Count": "2",
@@ -341,6 +346,7 @@ it("reads StoryGraph shelves, dates and quarter-star ratings", () => {
   expect({ format, issues }).toEqual({ format: "storygraph", issues: [] });
   expect(entries[0]).toMatchObject({
     creator: "Nell Harrow",
+    added: "2025-11-30T12:00:00.000Z",
     started: "2026-03-01",
     finished: "2026-03-09",
     rating: 4.5,
@@ -412,6 +418,10 @@ it("exports everything an entry holds and reads it back unchanged", () => {
     cover: "https://pod.example/cover.webp",
     source: "Manual",
     origin: "https://tv.example/1",
+    season: 2,
+    progressTotal: 10,
+    privateNote: "=Sam's favourite, not for the review",
+    added: "2026-01-01T19:20:00.000Z",
   };
   const plain = { title: "-Minus", kind: "game" as const, status: "want" as const };
   const csv = serializeMediaCsv([full, plain]);
@@ -535,6 +545,7 @@ describe("Netflix's viewing history", () => {
         started: "2026-11-02",
         progress: 2,
         progressUnit: "episode",
+        season: 2,
         source: "Netflix",
       },
       {
@@ -550,7 +561,7 @@ describe("Netflix's viewing history", () => {
         status: "finished",
         finished: "2026-03-09",
       }),
-      expect.objectContaining({ title: "Tide Tables", kind: "tv" }),
+      expect.objectContaining({ title: "Tide Tables", kind: "tv", season: 4 }),
       expect.objectContaining({ title: "The Copper Shore: Part Two", finished: "2025-01-31" }),
     ]);
   });
@@ -594,4 +605,30 @@ describe("Netflix's viewing history", () => {
     expect(() => parseNetflixCsv("Title,Day\nA,1/1/26")).toThrow("Title, Date");
     expect(() => history("a,1/1/26\n".repeat(50_001))).toThrow("50,000 rows");
   });
+});
+
+it("keeps the day that Letterboxd and Goodreads say something was added, when it can be read", () => {
+  const letterboxd = parseLetterboxdCsv(
+    "Date,Name,Year,Letterboxd URI\n2026-10-04,Zero,2010,\nsoon,Heat,1995,",
+    "want",
+  );
+  expect(letterboxd.issues).toEqual([]);
+  expect(letterboxd.entries.map(({ added }) => added)).toEqual([
+    "2026-10-04T12:00:00.000Z",
+    undefined,
+  ]);
+  const goodreads = parseGoodreadsCsv(
+    "Title,Author,Exclusive Shelf,Number of Pages,Date Added\nA,B,to-read,0,\nC,D,to-read,many,x",
+  );
+  expect(goodreads.issues).toEqual([]);
+  for (const entry of goodreads.entries) {
+    expect(entry.progressTotal).toBeUndefined();
+    expect(entry.added).toBeUndefined();
+  }
+});
+it("takes an entry of its own export for the same one, whenever it was put on a shelf", () => {
+  const entry = { title: "Dune", kind: "book" as const, status: "want" as const };
+  const shelf = mediaImportIndex([{ ...entry, added: "2026-12-01T00:00:00.000Z" }]);
+  expect(shelf.has(entry, true)).toBe(true);
+  expect(shelf.has({ ...entry, privateNote: "From Maya" }, true)).toBe(false);
 });
