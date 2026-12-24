@@ -36,7 +36,8 @@ test("Tasks keeps a task in the Inbox", async ({ page }) => {
 // one used to close the box a task was being typed in, before the task was saved.
 test("Tasks keeps a task typed into a project that is still being created", async ({ page }) => {
   await page.goto("/tasks/inbox");
-  await expect(page.getByText("Your Inbox is empty")).toBeVisible({ timeout: 20_000 });
+  // The Inbox may hold an earlier test's task, so wait for the lists, not for an empty page.
+  await expect(page.getByLabel("New task", { exact: true })).toBeAttached({ timeout: 20_000 });
   let create = () => {};
   const held = new Promise<void>((resolve) => {
     create = resolve;
