@@ -7,7 +7,8 @@ import { useState } from "react";
 import { ShareDialog, wacShareCapabilities } from "@/shell/share";
 import { useNeedsConnection } from "@/shell/sync/requires-online";
 import { sharedTripHref } from "../lib/address";
-import { readNotes } from "../lib/packing";
+import { money } from "../lib/cost";
+import { readWords } from "../lib/packing";
 import { sharingOf, TripSharingAdapter } from "../lib/sharing";
 import { useTrips } from "../state/trips-context";
 
@@ -20,6 +21,14 @@ const reference = (item: Reservation) =>
   [
     item.reservationNumber && `confirmation ${item.reservationNumber}`,
     item.underName && `booked under ${item.underName}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+/** What someone wrote about it for themselves. */
+const personal = (item: Reservation) =>
+  [
+    item.price !== undefined && item.currency && `costs ${money(item.price, item.currency)}`,
+    item.notes && "with your notes on it",
   ]
     .filter(Boolean)
     .join(", ");
@@ -36,7 +45,7 @@ export function ShareTrip({ trip, close }: { trip: Trip; close: () => void }) {
     url,
     own.map(({ id }) => id),
   );
-  const { text, packing } = readNotes(trip.notes);
+  const { text, packing } = readWords(trip);
   const written = [text && "notes", packing.length > 0 && "packing list"].filter(Boolean);
   return (
     <ShareDialog
@@ -69,7 +78,9 @@ export function ShareTrip({ trip, close }: { trip: Trip; close: () => void }) {
                 {own.map((item) => (
                   <li key={item.id}>
                     {bookingName(item)}
-                    {reference(item) && <small>{reference(item)}</small>}
+                    {(reference(item) || personal(item)) && (
+                      <small>{[reference(item), personal(item)].filter(Boolean).join(", ")}</small>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -166,7 +177,7 @@ export function SharingNotice({
               {count(missing)} {missing.length === 1 ? "isn't" : "aren't"} shared yet:
             </strong>{" "}
             {named(missing)}. Sharing {missing.length === 1 ? "it" : "them"} includes any
-            confirmation number and name.
+            confirmation number, name, cost and notes.
           </p>
           <Button
             size="sm"

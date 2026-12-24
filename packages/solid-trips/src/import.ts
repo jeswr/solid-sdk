@@ -4,7 +4,7 @@
  * plain text. Pure functions over inert data. They never fetch, never render and never decide
  * trust; `importEmail` and the review step in the app do that.
  */
-import { parseReservationTime } from "./model.js";
+import { isPrice, parseReservationTime } from "./model.js";
 import { airport, atZone, isTimeZone, zonedTime, zoneOfPlace } from "./places.js";
 import { type ReservationInput, type ReservationKind, reservationKinds } from "./types.js";
 
@@ -156,6 +156,13 @@ export function bookingsFromMarkup(items: readonly MarkupNode[]): ReservationInp
             : [text(item, "startTime"), text(item, "endTime")];
       booking.start = time(start, zone);
       booking.end = time(end, zone);
+    }
+    const price = text(item, "totalPrice", "price");
+    const currency = text(item, "priceCurrency");
+    // Only a plain amount: "1.234" is a thousand to some senders, and "from 12" is no price.
+    if (price && /^\d{1,9}(?:\.\d{1,2})?$/.test(price) && isPrice(Number(price), currency)) {
+      booking.price = Number(price);
+      booking.currency = currency;
     }
     // Nothing to go on: no time, no reference and no name would only be an empty card.
     if (booking.start || booking.reservationNumber || booking.title || booking.number)

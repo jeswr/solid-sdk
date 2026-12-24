@@ -10,6 +10,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -25,6 +26,7 @@ import { MoreHorizontal, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { bookingEntry } from "../lib/calendar-entries";
+import { directionsTo, meetingPoint } from "../lib/directions";
 import { useReadOnly, useTrips } from "../state/trips-context";
 import { bookingInput } from "../state/trips-state";
 import { offerUndo } from "./offer-undo";
@@ -88,6 +90,7 @@ export function BookingActions({
   const { disabled } = useReadOnly();
   const name = bookingName(item);
   const entry = bookingEntry(item);
+  const place = meetingPoint(item);
   // Its own document goes with it, unless another trip or Mail still needs that.
   const deletes =
     store.owns(item) &&
@@ -117,6 +120,23 @@ export function BookingActions({
           )}
           {entry && (
             <DropdownMenuItem onSelect={() => setCalendar(true)}>Add to calendar</DropdownMenuItem>
+          )}
+          {place && (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>Directions</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <DropdownMenuLabel className="tr-menu-note">
+                  Opens a new tab. The site gets this address and nothing else from your trip.
+                </DropdownMenuLabel>
+                {directionsTo(place).map((site) => (
+                  <DropdownMenuItem key={site.name} asChild>
+                    <a href={site.href} target="_blank" rel="noopener noreferrer">
+                      {site.name}
+                    </a>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
           )}
           {others.length > 0 && (
             <DropdownMenuSub>

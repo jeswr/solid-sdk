@@ -58,13 +58,19 @@ function Workspace() {
   const view = readView(params.get("view"));
   // A link to a booking stands for the trip that holds it.
   const booked = params.get("booking");
-  const param = params.get("trip") ?? (booked && tripHolding(trips, booked)?.id);
+  const asked = params.get("trip") ?? (booked && tripHolding(trips, booked)?.id);
+  /** The trip that was just deleted: its address stays a moment longer than it does. */
+  const [left, setLeft] = useState<string>();
+  useEffect(() => {
+    if (!asked) setLeft(undefined);
+  }, [asked]);
+  const param = asked && asked === left ? undefined : asked;
   const current = param ? undefined : view;
   const trip = param ? findTrip(trips, param, state.resolveId) : undefined;
   // Each form keeps the trip it opened with: a refresh that drops or renames the trip on screen
   // must not close the form, or turn "Edit trip" into "New trip".
   const [editing, setEditing] =
-    useState<Pick<ComponentProps<typeof TripEditor>, "trip" | "unkept">>();
+    useState<Pick<ComponentProps<typeof TripEditor>, "trip" | "copyOf" | "unkept">>();
   const [booking, setBooking] =
     useState<Omit<ComponentProps<typeof BookingEditor>, "close" | "onRefused">>();
   const [importing, setImporting] = useState<{ file?: File }>();
@@ -129,6 +135,11 @@ function Workspace() {
         {trip && (
           <DropdownMenuItem onSelect={() => setBooking({ trip })}>
             Enter the details
+          </DropdownMenuItem>
+        )}
+        {trip && (
+          <DropdownMenuItem onSelect={() => setBooking({ trip, idea: true })}>
+            Something without a date
           </DropdownMenuItem>
         )}
         <DropdownMenuItem onSelect={() => setImporting({})}>From an email or file</DropdownMenuItem>
@@ -207,8 +218,12 @@ function Workspace() {
             now={now}
             add={addMenu}
             edit={() => setEditing({ trip })}
+            copy={() => setEditing({ copyOf: trip })}
             book={(what) => setBooking({ trip, ...what })}
-            leave={(list) => router.replace(list)}
+            leave={(list) => {
+              setLeft(param ?? undefined);
+              router.replace(list);
+            }}
           />
         ) : param ? (
           <>
@@ -284,6 +299,7 @@ function Workspace() {
           onRefused={(unkept) =>
             offerBack(unkept.message, () =>
               setEditing({
+                ...editing,
                 trip: editing.trip && latest(({ trips }) => trips, editing.trip),
                 unkept,
               }),

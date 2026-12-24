@@ -9,9 +9,11 @@ import {
   type ReservationInput,
   reservationKinds,
   type Trip,
+  tripBookings,
 } from "@jeswr/solid-trips";
 import {
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -28,6 +30,7 @@ import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import {
   type BookingDraft,
   bookingOf,
+  canWait,
   draftOf,
   KEPT,
   kindLabels,
@@ -38,7 +41,8 @@ import {
   twoClocks,
   zoneCity,
 } from "../lib/booking-form";
-import { readNotes, writeNotes } from "../lib/packing";
+import { currencies, likelyCurrency } from "../lib/cost";
+import { readWords, writeWords } from "../lib/packing";
 import { useTrips } from "../state/trips-context";
 import { bookingInput } from "../state/trips-state";
 
@@ -76,7 +80,7 @@ const tripDraft = (trip: Trip | undefined): TripDraft => ({
   start: trip?.startDate ?? "",
   end: trip?.endDate ?? "",
   // The packing list in them is changed on the page itself.
-  notes: readNotes(trip?.notes).text,
+  notes: readWords(trip ?? {}).text,
   cover: trip?.cover ?? "",
 });
 
@@ -91,12 +95,15 @@ function Field({ label, children }: { label: string; children: (id: string) => R
 }
 export function TripEditor({
   trip,
+  copyOf,
   unkept,
   close,
   created,
   onRefused,
 }: {
   trip?: Trip | undefined;
+  /** Start a new trip with what this one says, for other days and without its bookings. */
+  copyOf?: Trip | undefined;
   unkept?: Unkept<TripDraft> | undefined;
   close: () => void;
   /** Told when the changes can't be saved after the form has closed. */
@@ -105,11 +112,26 @@ export function TripEditor({
   created?: ((id: string) => void) | undefined;
 }) {
   const { state } = useTrips();
-  const [saved] = useState(() => tripDraft(trip));
+  const [saved] = useState(() =>
+    copyOf ? { ...tripDraft(copyOf), start: "", end: "" } : tripDraft(trip),
+  );
   const [draft, setDraft] = useState(unkept?.typed ?? saved);
   const { name, destination, start, end, notes, cover } = draft;
   const change = (patch: Partial<TripDraft>) => setDraft((old) => ({ ...old, ...patch }));
-  const [error, setError] = useState("");
+  const [problem, setProblem] = useState<{ field: keyof TripDraft; message: string }>();
+  const problemId = useId();
+  const form = useRef<HTMLFormElement>(null);
+  /** Says what is wrong, on the field that is, and takes the keyboard there. */
+  const refuse = (field: keyof TripDraft, message: string) => {
+    setProblem({ field, message });
+    form.current?.querySelector<HTMLElement>(`[name="${field}"]`)?.focus();
+  };
+  const field = (name: keyof TripDraft, hint?: string) => ({
+    name,
+    "aria-invalid": problem?.field === name || undefined,
+    "aria-describedby":
+      [hint, problem?.field === name && problemId].filter(Boolean).join(" ") || undefined,
+  });
   const dirty = (Object.keys(saved) as (keyof TripDraft)[]).some(
     (field) => draft[field] !== saved[field],
   );
@@ -124,9 +146,15 @@ export function TripEditor({
     <Dialog open onOpenChange={(open) => !open && discard.close()}>
       <DialogContent className="tr-dialog" aria-describedby={undefined}>
         {discard.question}
-        <DialogTitle>{trip ? "Edit trip" : "New trip"}</DialogTitle>
+        <DialogTitle>{trip ? "Edit trip" : copyOf ? "Copy trip" : "New trip"}</DialogTitle>
+        {copyOf && (
+          <p className="tr-hint">
+            The notes and the packing list come along, with nothing ticked off. Bookings don't.
+          </p>
+        )}
         {unkept && <Refusal message={unkept.message} replaces={!!trip} />}
         <form
+          ref={form}
           className="tr-form"
           // The browser's own messages differ from one to the next.
           noValidate
@@ -134,24 +162,29 @@ export function TripEditor({
             event.preventDefault();
             const place = destination.trim();
             const title = name.trim() || (place && `Trip to ${place}`);
-            if (!title) return setError("Give the trip a destination or a name.");
-            if (!start || !end) return setError("Choose the dates of your trip.");
-            if (start > end) return setError("The last day must be on or after the first.");
+            if (!title) return refuse("destination", "Give the trip a destination or a name.");
+            if (!start || !end)
+              return refuse(start ? "end" : "start", "Choose the dates of your trip.");
+            if (start > end) return refuse("end", "The last day must be on or after the first.");
             if (cover.trim() && !/^https?:\/\/[^/\s]/i.test(cover.trim()))
-              return setError("The picture's address must start with https://.");
+              return refuse("cover", "The picture's address must start with https://.");
+            const words = readWords(trip ?? copyOf ?? {});
+            const packing = copyOf
+              ? words.packing.map((item) => ({ ...item, done: false }))
+              : words.packing;
             const patch = {
               name: title,
               destination: place || undefined,
               startDate: start,
               endDate: end,
-              notes: writeNotes(notes, readNotes(trip?.notes).packing),
+              ...writeWords({ ...words, text: notes, packing }),
               cover: cover.trim() || undefined,
             };
             const refused =
               onRefused && ((message: string) => onRefused({ typed: draft, message }));
             if (trip) {
               const refusal = state.refusal(trip.id, opened);
-              if (refusal) return setError(refusals("trip")[refusal]);
+              if (refusal) return refuse("destination", refusals("trip")[refusal]);
               state.edit(trip.id, patch, opened, refused);
             } else {
               const id = `pending:${crypto.randomUUID()}`;
@@ -165,6 +198,7 @@ export function TripEditor({
             {(id) => (
               <Input
                 id={id}
+                {...field("destination")}
                 value={destination}
                 onChange={(event) => change({ destination: event.target.value })}
               />
@@ -174,6 +208,7 @@ export function TripEditor({
             {(id) => (
               <Input
                 id={id}
+                {...field("name")}
                 value={name}
                 placeholder={destination.trim() && `Trip to ${destination.trim()}`}
                 onChange={(event) => change({ name: event.target.value })}
@@ -186,6 +221,7 @@ export function TripEditor({
                 <Input
                   id={id}
                   type="date"
+                  {...field("start")}
                   value={start}
                   onChange={(event) => {
                     const day = event.target.value;
@@ -199,6 +235,7 @@ export function TripEditor({
                 <Input
                   id={id}
                   type="date"
+                  {...field("end")}
                   value={end}
                   min={start}
                   onChange={(event) => change({ end: event.target.value })}
@@ -229,6 +266,7 @@ export function TripEditor({
               {(id) => (
                 <Input
                   id={id}
+                  {...field("cover")}
                   type="url"
                   placeholder="https://"
                   value={cover}
@@ -237,9 +275,9 @@ export function TripEditor({
               )}
             </Field>
           </details>
-          {error && (
-            <p role="alert" className="tr-error">
-              {error}
+          {problem && (
+            <p id={problemId} role="alert" className="tr-error">
+              {problem.message}
             </p>
           )}
           <div className="tr-form-actions">
@@ -340,8 +378,12 @@ export function BookingForm({
   useEffect(() => warnBeforeLeaving(() => dirty), [dirty]);
   // Before the next key press: an effect came too late for a quick Escape, which lost the text.
   useLayoutEffect(() => onDirty?.(dirty), [dirty, onDirty]);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<{ message: string; field?: string }>();
+  const form = useRef<HTMLFormElement>(null);
   const list = useId();
+  const problemId = `${list}-problem`;
+  const invalid = (field: string) =>
+    error?.field === field && { "aria-invalid": true, "aria-describedby": problemId };
   const layout = layouts[draft.kind];
   const change = (patch: Partial<BookingDraft>) => setDraft((old) => ({ ...old, ...patch }));
   const text = ([field, label]: [TextField, string]) => (
@@ -367,28 +409,44 @@ export function BookingForm({
     return (
       <fieldset className="tr-moment">
         <legend>{label}</legend>
-        <div className="tr-fields">
-          <Input
-            type="date"
-            aria-label={`${label}: date`}
-            value={draft[day]}
-            onChange={(event) => {
-              const value = event.target.value;
-              // The end follows the start until it is set to a later day by hand.
-              const follows = draft.endDay === draft.startDay || draft.endDay < value;
-              change(
-                end === "start" && follows ? { startDay: value, endDay: value } : { [day]: value },
-              );
-            }}
-          />
-          <Input
-            type="time"
-            aria-label={`${label}: time`}
-            value={draft[time]}
-            onChange={(event) => change({ [time]: event.target.value })}
-          />
-        </div>
-        {draft[time] && (end === "start" || !oneClock) && (
+        {end === "start" && (canWait(draft.kind) || draft.undated) && (
+          <div className="tr-check">
+            <Checkbox
+              id={`${list}-undated`}
+              checked={draft.undated}
+              onCheckedChange={(checked) => change({ undated: checked === true })}
+            />
+            <Label htmlFor={`${list}-undated`}>No date yet</Label>
+          </div>
+        )}
+        {!draft.undated && (
+          <div className="tr-fields">
+            <Input
+              type="date"
+              name={end}
+              {...invalid(end)}
+              aria-label={`${label}: date`}
+              value={draft[day]}
+              onChange={(event) => {
+                const value = event.target.value;
+                // The end follows the start until it is set to a later day by hand.
+                const follows = draft.endDay === draft.startDay || draft.endDay < value;
+                change(
+                  end === "start" && follows
+                    ? { startDay: value, endDay: value }
+                    : { [day]: value },
+                );
+              }}
+            />
+            <Input
+              type="time"
+              aria-label={`${label}: time`}
+              value={draft[time]}
+              onChange={(event) => change({ [time]: event.target.value })}
+            />
+          </div>
+        )}
+        {!draft.undated && draft[time] && (end === "start" || !oneClock) && (
           <ZoneHint
             key={end}
             draft={draft}
@@ -400,17 +458,27 @@ export function BookingForm({
       </fieldset>
     );
   };
+  const shown = typed ?? initial;
   const outside =
-    draft.startDay && (draft.startDay < trip.startDate || draft.startDay > trip.endDate);
+    !draft.undated &&
+    draft.startDay &&
+    (draft.startDay < trip.startDate || draft.startDay > trip.endDate);
   return (
     <form
+      ref={form}
       className="tr-form"
       onSubmit={(event) => {
         event.preventDefault();
         const { submitter } = event.nativeEvent as SubmitEvent;
         const another = (submitter as HTMLButtonElement | null)?.value === "another";
         const result = bookingOf(draft, trip, original);
-        setError(("error" in result ? result.error : save(result.booking, draft, another)) ?? "");
+        if ("error" in result) {
+          setError({ message: result.error, field: result.field });
+          form.current?.querySelector<HTMLElement>(`[name="${result.field}"]`)?.focus();
+          return;
+        }
+        const refusal = save(result.booking, draft, another);
+        setError(refusal ? { message: refusal } : undefined);
       }}
     >
       {!fixedKind && (
@@ -423,11 +491,14 @@ export function BookingForm({
                 name={`${list}-kind`}
                 checked={draft.kind === kind}
                 onChange={() => {
-                  setError("");
+                  setError(undefined);
                   // Keep what was typed; the times start again, because each type has its own.
                   setDraft({
-                    ...newDraft(kind, trip, draft.startDay || undefined),
+                    ...newDraft(kind, trip, draft.startDay || undefined, draft.currency),
                     text: draft.text,
+                    price: draft.price,
+                    notes: draft.notes,
+                    undated: draft.undated && canWait(kind),
                   });
                 }}
               />
@@ -444,7 +515,7 @@ export function BookingForm({
         </div>
       )}
       {moment("start", layout.start)}
-      {layout.end && moment("end", layout.end)}
+      {layout.end && !draft.undated && moment("end", layout.end)}
       {outside && (
         <p className="tr-hint">
           This is outside your trip, {formatDays(trip.startDate, trip.endDate)}.
@@ -453,14 +524,54 @@ export function BookingForm({
       {text(["reservationNumber", "Confirmation number"])}
       <details
         className="tr-more"
-        open={layout.more.some(([field]) => !!(typed ?? initial).text[field])}
+        open={!!shown.price || !!shown.notes || layout.more.some(([field]) => !!shown.text[field])}
       >
-        <summary>More details</summary>
+        <summary>Cost, notes and more</summary>
+        <div className="tr-fields">
+          <Field label="Cost">
+            {(id) => (
+              <Input
+                id={id}
+                name="price"
+                {...invalid("price")}
+                inputMode="decimal"
+                autoComplete="off"
+                value={draft.price}
+                onChange={(event) => change({ price: event.target.value })}
+              />
+            )}
+          </Field>
+          <Field label="Currency">
+            {(id) => (
+              <select
+                id={id}
+                className="tr-select"
+                value={draft.currency}
+                onChange={(event) => change({ currency: event.target.value })}
+              >
+                {currencies(draft.currency).map((code) => (
+                  <option key={code}>{code}</option>
+                ))}
+              </select>
+            )}
+          </Field>
+        </div>
+        <Field label="Notes">
+          {(id) => (
+            <Textarea
+              id={id}
+              value={draft.notes}
+              rows={3}
+              maxLength={10_000}
+              onChange={(event) => change({ notes: event.target.value })}
+            />
+          )}
+        </Field>
         {layout.more.map(text)}
       </details>
       {error && (
-        <p role="alert" className="tr-error">
-          {error}
+        <p id={problemId} role="alert" className="tr-error">
+          {error.message}
         </p>
       )}
       <div className="tr-form-actions">
@@ -483,6 +594,7 @@ export function BookingEditor({
   trip,
   booking,
   day,
+  idea = false,
   unkept,
   close,
   onRefused,
@@ -494,12 +606,20 @@ export function BookingEditor({
   onRefused?: OnRefused<BookingDraft> | undefined;
   /** The day whose "add" was pressed. */
   day?: string | undefined;
+  /** Start with something that has no date yet. */
+  idea?: boolean | undefined;
   close: () => void;
 }) {
-  const { state } = useTrips();
+  const { state, reservations } = useTrips();
+  const [currency] = useState(() => likelyCurrency(tripBookings(trip, reservations)));
   const original = booking && bookingInput(booking);
   const [initial, setInitial] = useState(() =>
-    original ? draftOf(original, trip) : newDraft("FlightReservation", trip, day),
+    original
+      ? draftOf(original, trip, false, currency)
+      : {
+          ...newDraft(idea ? "EventReservation" : "FlightReservation", trip, day, currency),
+          undated: idea,
+        },
   );
   /** The bookings added so far without closing the form. */
   const [added, setAdded] = useState<string[]>([]);
@@ -552,7 +672,10 @@ export function BookingEditor({
             if (another) {
               setAdded([...added, bookingName(input)]);
               // The next one is usually later on the same day.
-              setInitial(newDraft(input.kind, trip, typed.startDay));
+              setInitial({
+                ...newDraft(input.kind, trip, typed.startDay || undefined, typed.currency),
+                undated: typed.undated,
+              });
               return undefined;
             }
             close();
