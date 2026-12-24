@@ -106,3 +106,65 @@ test("the export page opens at any moment, not only on a whole second", async ({
   expect((icon?.y ?? 0) - (text?.y ?? 0)).toBeLessThan(8);
   await expect(note).toHaveCSS("display", "flex");
 });
+
+test("a medicine taken twice a day has a row for each time", async ({ page }) => {
+  await ready(page, "/health/medications", "Medications");
+  await page.getByRole("button", { name: "Add medication", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Add medication", exact: true });
+  await sheet.getByLabel("Name", { exact: true }).fill("Eye drops");
+  await sheet.getByRole("button", { name: "Add another time", exact: true }).click();
+  const second = sheet.getByLabel("Reminder time 2", { exact: true });
+  await expect(second).toHaveValue("20:00");
+  await expect(second).toBeFocused();
+  await second.fill("08:00");
+  await sheet.getByRole("button", { name: "Save record", exact: true }).click();
+  await expect(sheet.getByText(/is already in the list/)).toBeVisible();
+  await accessible(page);
+  await second.fill("11:00");
+  await sheet.getByRole("button", { name: "Save record", exact: true }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByText("Every day at 8:00 and 11:00")).toBeVisible();
+  await ready(page, "/health", "Summary");
+  const today = medication(page);
+  await today.getByRole("button", { name: "Taken Eye drops, 11:00", exact: true }).click();
+  await expect(
+    today.getByRole("button", { name: "Undo Eye drops, 11:00", exact: true }),
+  ).toBeFocused();
+  await expect(
+    today.getByRole("button", { name: "Taken Eye drops, 8:00", exact: true }),
+  ).toBeVisible();
+  await accessible(page);
+});
+
+test("a saved reading is corrected, deleted at once and brought back", async ({ page }) => {
+  await ready(page, "/health/m/weight", "Weight");
+  await page.getByRole("button", { name: "Add weight", exact: true }).click();
+  const add = page.getByRole("dialog", { name: "Add measurement", exact: true });
+  await add.getByLabel("Value", { exact: true }).fill("91.5");
+  await add.getByRole("button", { name: "Save measurement", exact: true }).click();
+  await expect(add).toBeHidden();
+  await page.getByRole("button", { name: /^Actions for 91\.5 kg/ }).click();
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "Edit measurement", exact: true });
+  await expect(edit.getByLabel("Value", { exact: true })).toHaveValue("91.5");
+  await edit.getByLabel("Value", { exact: true }).fill("92.5");
+  await accessible(page);
+  await edit.getByRole("button", { name: "Save measurement", exact: true }).click();
+  await expect(edit).toBeHidden();
+  const corrected = page.locator(".hlt-entry").filter({ hasText: "92.5 kg" });
+  await expect(corrected).toHaveCount(1);
+  await expect(page.locator(".hlt-entry").filter({ hasText: "91.5 kg" })).toHaveCount(0);
+  await corrected.getByRole("button", { name: /^Actions for/ }).click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(corrected).toHaveCount(0);
+  await page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: "Deleted “92.5 kg”" })
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await expect(corrected).toHaveCount(1);
+  await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+  await page.reload();
+  await expect(corrected).toHaveCount(1, { timeout: 30000 });
+  await accessible(page);
+});

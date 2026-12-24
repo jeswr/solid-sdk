@@ -331,7 +331,7 @@ test("Trips keeps a trip and its booking, and Undo brings a deleted one back", a
   await button(page, "Actions for Flight to Funchal").click();
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await expect(flight).toHaveCount(0);
-  await settled(page);
+  // Undo is offered for eight seconds, so press it as a person would, not once the pod is quiet.
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(flight).toBeVisible();
   await reload(page);
@@ -483,7 +483,7 @@ test("Places keeps a place, brings a deleted one back, and keeps an imported vis
   await row.click();
   await details.getByRole("button", { name: "Delete place" }).click();
   await expect(row).toHaveCount(0);
-  await settled(page);
+  // Undo is offered for eight seconds, and waiting for a quiet pod can outlast that on a busy day.
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(row).toBeVisible();
   await settled(page);
@@ -528,7 +528,9 @@ test("Music keeps a playlist", async ({ page }) => {
   await expect(page.getByText("Digging songs").first()).toBeVisible();
 });
 
-test("Health keeps a diary entry, a goal and a dose, and Insights reads them", async ({ page }) => {
+test("Health keeps a diary entry, a goal, a dose and a corrected reading, and Insights reads them", async ({
+  page,
+}) => {
   await page.goto("/health/diary");
   await button(page, "Log meal").click();
   const sheet = page.getByRole("dialog");
@@ -546,16 +548,37 @@ test("Health keeps a diary entry, a goal and a dose, and Insights reads them", a
   await page.goto("/health/medications");
   await button(page, "Add medication").click();
   await sheet.getByLabel("Name", { exact: true }).fill("Vitamin C");
-  // Due from the start of the day: at the usual 08:00, a run before then has no dose to take yet.
-  await sheet.getByLabel("Reminder time").fill("00:00");
-  await sheet.getByRole("button", { name: /^(Save|Add)/ }).click();
+  // Due from the first minute of the day, so there is a dose to answer whenever this runs.
+  await sheet.getByLabel("Reminder time", { exact: true }).fill("00:00");
+  await sheet.getByRole("button", { name: "Add another time" }).click();
+  await expect(sheet.getByLabel("Reminder time 2", { exact: true })).toHaveValue("12:00");
+  await sheet.getByRole("button", { name: "Save record" }).click();
   await expect(sheet).toBeHidden();
   await button(page, /Vitamin C/).click();
-  await sheet.getByRole("button", { name: /as taken/ }).click();
+  await expect(sheet.getByText(/Every day at .+ and .+/)).toBeVisible();
+  await sheet
+    .getByRole("button", { name: /as taken/ })
+    .last()
+    .click();
   await expect(sheet.getByText(/^Taken/).first()).toBeVisible();
   await reload(page);
   await button(page, /Vitamin C/).click();
   await expect(sheet.getByText(/^Taken/).first()).toBeVisible();
+  await expect(sheet.getByText(/Every day at .+ and .+/)).toBeVisible();
+
+  await page.goto("/health/m/weight");
+  await button(page, "Add weight").click();
+  await sheet.getByLabel("Value", { exact: true }).fill("71");
+  await sheet.getByRole("button", { name: "Save measurement" }).click();
+  await expect(sheet).toBeHidden();
+  await button(page, /^Actions for 71 kg/).click();
+  await page.getByRole("menuitem", { name: "Edit" }).click();
+  await sheet.getByLabel("Value", { exact: true }).fill("72.5");
+  await sheet.getByRole("button", { name: "Save measurement" }).click();
+  await expect(sheet).toBeHidden();
+  await reload(page);
+  await expect(button(page, /^Actions for 72.5 kg/)).toBeVisible();
+  await expect(button(page, /^Actions for 71 kg/)).toHaveCount(0);
 
   const writes: string[] = [];
   page.on("request", (request) => {

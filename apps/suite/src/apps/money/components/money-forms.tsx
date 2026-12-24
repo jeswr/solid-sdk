@@ -21,7 +21,7 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { accountTypes, createAccount } from "../lib/data/accounts";
 import { resolveCategory } from "../lib/data/categories";
-import { parseMoney } from "../lib/reports";
+import { minorUnits, parseMoney } from "../lib/reports";
 import { useMoney } from "../state/money-context";
 import { CategoryIcon, type CategoryLook, categoryLook } from "./category-look";
 export function MoneySelect({
@@ -143,6 +143,20 @@ export function Modal({
 export const decimal = z
   .string()
   .regex(/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/, "Enter a decimal amount, such as 12.50");
+export const positiveDecimal = decimal.refine(
+  (value) => !value.startsWith("-") && Number(value) > 0,
+  "Enter an amount above zero",
+);
+/** Says when an amount is more exact than its currency, which nothing can store. */
+export function amountProblem(currency: string, amount: string): { message: string } | undefined {
+  const digits = minorUnits(currency);
+  if ((amount.split(".")[1] ?? "").length <= digits) return undefined;
+  return {
+    message: digits
+      ? `Enter an amount in ${currency} with ${digits} decimal places at most`
+      : `Enter an amount in ${currency} without decimals`,
+  };
+}
 export const date = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date")

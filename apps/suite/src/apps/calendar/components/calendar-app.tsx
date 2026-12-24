@@ -42,6 +42,7 @@ import { CalendarPrivacyError } from "../state/repository";
 import { isSelected, loadSelection, SELECTION_PARAMS, selectionHref } from "../state/selection";
 import { localZone } from "../state/time-zone";
 import {
+  type CalendarInfo,
   type CalendarView,
   calendarHref,
   dateKey,
@@ -167,10 +168,32 @@ export function CreateCalendar({ compact = false }: { compact?: boolean }) {
     </>
   );
 }
+/** A calendar's name and colour, with the box that shows or hides its events. */
+function CalendarChoice({ calendar }: { calendar: CalendarInfo }) {
+  const { prefs, setPrefs } = useCalendarState();
+  return (
+    <label className="cal-calendar-choice" htmlFor={`cal-${calendar.url}`}>
+      <Checkbox
+        id={`cal-${calendar.url}`}
+        checked={!prefs.hidden.includes(calendar.url)}
+        onCheckedChange={(checked) =>
+          setPrefs((current) => ({
+            ...current,
+            hidden: checked
+              ? current.hidden.filter((id) => id !== calendar.url)
+              : [...current.hidden, calendar.url],
+          }))
+        }
+        aria-label={`Show ${calendar.title} calendar`}
+      />
+      <span className="cal-swatch" style={{ backgroundColor: calendar.colour }} />
+      <span>{calendar.title}</span>
+    </label>
+  );
+}
 function Sidebar({ onCreate }: { onCreate: () => void }) {
   const { date, view, navigate, weekStart } = useCalendarNavigation();
   const calendars = useCalendars();
-  const { prefs, setPrefs } = useCalendarState();
   return (
     <div className="cal-sidebar">
       <CreateButton label="New event" place="sidebar" onClick={onCreate} shortcut="C" />
@@ -189,27 +212,21 @@ function Sidebar({ onCreate }: { onCreate: () => void }) {
       {calendars.status === "ready" &&
         calendars.calendars.map((calendar) => (
           <div className="cal-calendar-row" key={calendar.url}>
-            <label className="cal-calendar-choice" htmlFor={`cal-${calendar.url}`}>
-              <Checkbox
-                id={`cal-${calendar.url}`}
-                checked={!prefs.hidden.includes(calendar.url)}
-                onCheckedChange={(checked) =>
-                  setPrefs((current) => ({
-                    ...current,
-                    hidden: checked
-                      ? current.hidden.filter((id) => id !== calendar.url)
-                      : [...current.hidden, calendar.url],
-                  }))
-                }
-                aria-label={`Show ${calendar.title} calendar`}
-              />
-              <span className="cal-swatch" style={{ backgroundColor: calendar.colour }} />
-              <span>{calendar.title}</span>
-            </label>
+            <CalendarChoice calendar={calendar} />
             <CalendarMenu calendar={calendar} />
           </div>
         ))}
       <ShowTasksSetting />
+      {calendars.status === "ready" && calendars.imported.length > 0 && (
+        <>
+          <h3>Imported from Google</h3>
+          {calendars.imported.map((calendar) => (
+            <div className="cal-calendar-row" key={calendar.url}>
+              <CalendarChoice calendar={calendar} />
+            </div>
+          ))}
+        </>
+      )}
       <h3>Shared with me</h3>
       <Link href="/shared?app=calendar">View shared calendars</Link>
       <Link className="cal-settings-link" href="/calendar/settings">
@@ -242,7 +259,8 @@ function useSelectionFromAddress() {
   const { session, calendars, selected, showEvent } = useCalendarState();
   const latest = useRef(selected);
   latest.current = selected;
-  const list = calendars.status === "ready" ? calendars.calendars : undefined;
+  const list =
+    calendars.status === "ready" ? [...calendars.calendars, ...calendars.imported] : undefined;
   const ready = Boolean(list);
   // biome-ignore lint/correctness/useExhaustiveDependencies: only the address decides; a selection made on the page has already written it
   useEffect(() => {

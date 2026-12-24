@@ -63,6 +63,9 @@ export class CalendarReadCache {
     this.copy = new OfflineReadCache(storage, calendarCacheKey(account.webId, account.storageUrl), {
       ...options,
       evict: true,
+      // An import can be larger than everything else together: it never costs the person the
+      // copy of their own calendars.
+      expendable: (url) => url.startsWith(new URL("integrations/", account.storageUrl).href),
     });
     this.account = {
       ...account,

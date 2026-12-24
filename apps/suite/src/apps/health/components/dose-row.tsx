@@ -41,11 +41,14 @@ export function DoseRow({
   entry,
   now,
   doses,
+  several = false,
   onOpen,
 }: {
   entry: ScheduledDose;
   now: Date;
   doses: Pick<ReturnType<typeof useDoses>, "log" | "undo">;
+  /** The medication has another dose today, so the buttons say which one they are for. */
+  several?: boolean;
   onOpen?(): void;
 }) {
   const { record, scheduledAt, dose, state } = entry;
@@ -65,6 +68,7 @@ export function DoseRow({
   };
   const Icon = ICONS[state];
   const name = record.name;
+  const which = several ? `${name}, ${timeLabel(scheduledAt)}` : name;
   return (
     <li className="hlt-dose" data-state={state}>
       <span className="hlt-dose-icon">
@@ -90,7 +94,7 @@ export function DoseRow({
             ref={undoButton}
             size="sm"
             variant="ghost"
-            aria-label={`Undo ${name}`}
+            aria-label={`Undo ${which}`}
             onClick={(event) => run(event, () => doses.undo(dose))}
           >
             <Undo2 size={16} aria-hidden="true" />
@@ -102,7 +106,7 @@ export function DoseRow({
               <Button
                 size="sm"
                 variant="ghost"
-                aria-label={`Skip ${name}`}
+                aria-label={`Skip ${which}`}
                 onClick={(event) => run(event, () => doses.log(record, scheduledAt, "skipped"))}
               >
                 Skip
@@ -112,7 +116,7 @@ export function DoseRow({
               ref={takenButton}
               size="sm"
               variant={state === "due" ? "default" : "outline"}
-              aria-label={`Taken ${name}`}
+              aria-label={`Taken ${which}`}
               onClick={(event) => run(event, () => doses.log(record, scheduledAt, "taken"))}
             >
               <Check size={16} aria-hidden="true" />

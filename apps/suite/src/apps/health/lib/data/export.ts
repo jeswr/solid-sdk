@@ -46,7 +46,8 @@ const SIMPLE = {
 
 function schedule(record: ClinicalRecord) {
   const zone = record.timeZone.trim();
-  const at = zone ? `${record.time} (${zone})` : record.time;
+  const times = new Intl.ListFormat("en-GB").format(record.times);
+  const at = zone ? `${times} (${zone})` : times;
   if (record.frequency === "daily") return `Daily at ${at}`;
   if (record.frequency === "weekly") return `Weekly at ${at}`;
   if (record.frequency === "other") return `Repeats as recorded elsewhere (${record.repeat})`;

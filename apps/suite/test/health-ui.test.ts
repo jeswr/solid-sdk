@@ -109,7 +109,7 @@ it("keeps historical dates in the record form while enforcing the medication sch
     dose: "",
     date: "1987-04-11",
     frequency: "none",
-    time: "08:00",
+    times: ["08:00"],
     timeZone: "UTC",
   };
   expect(recordSchema("conditions").safeParse(draft).success).toBe(true);
