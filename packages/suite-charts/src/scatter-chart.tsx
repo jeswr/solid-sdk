@@ -78,11 +78,10 @@ function ScatterPlot({
     right = width - 16,
     top = 36,
     bottom = height - 64;
-  const { domain: xd, ticks: xTicks } = niceDomain(
-      extent(points.map((p) => p.x)),
-      width < 480 ? 3 : 5,
-    ),
+  const { domain: xd, ticks: xTicks } = niceDomain(extent(points.map((p) => p.x))),
     { domain: yd, ticks: yTicks } = niceDomain(extent(points.map((p) => p.y)));
+  // The trend is drawn only as far as there are dots.
+  const [from, to] = extent(points.map((p) => p.x));
   const x = linearScale(xd, [left, right]),
     y = linearScale(yd, [bottom, top]);
   const marks: Mark[] = points.map((p) => ({
@@ -134,10 +133,10 @@ function ScatterPlot({
           <line
             className="sc-trend"
             clipPath={`url(#${clip})`}
-            x1={x(xd[0])}
-            x2={x(xd[1])}
-            y1={y(fit.slope * xd[0] + fit.intercept)}
-            y2={y(fit.slope * xd[1] + fit.intercept)}
+            x1={x(from)}
+            x2={x(to)}
+            y1={y(fit.slope * from + fit.intercept)}
+            y2={y(fit.slope * to + fit.intercept)}
           />
         )}
         {marks.map((mark, i) => (

@@ -54,6 +54,13 @@ export function timeScale(domain: readonly [XValue, XValue], range: readonly [nu
   return (value: XValue) => scale(toTime(value));
 }
 
+/** The round distance, one of 1, 2 or 5 times a power of ten, that `raw` comes up to. */
+function niceStep(raw: number): number {
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const fraction = raw / power;
+  return (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10) * power;
+}
+
 /** About count inclusive, human-readable ticks within the domain. */
 export function niceTicks(min: number, max: number, count = 5): number[] {
   if (![min, max, count].every(Number.isFinite))
@@ -63,9 +70,7 @@ export function niceTicks(min: number, max: number, count = 5): number[] {
   if (min > max) return niceTicks(max, min, count).reverse();
   const raw = (max - min) / Math.max(1, Math.min(1000, Math.floor(count)) - 1);
   if (!Number.isFinite(raw) || raw === 0) return [min, max];
-  const power = 10 ** Math.floor(Math.log10(raw));
-  const fraction = raw / power;
-  const step = (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10) * power;
+  const step = niceStep(raw);
   if (!Number.isFinite(step) || step === 0) return [min, max];
   // Allow for floating-point error at step-aligned endpoints (e.g. 0.3 / 0.1).
   const epsilon = (ratio: number) =>
@@ -86,25 +91,20 @@ export function niceDomain(
   [min, max]: readonly [number, number],
   count = 5,
 ): { domain: [number, number]; ticks: number[] } {
-  const inner = niceTicks(min, max, count);
-  const [first, second] = inner;
-  const last = inner.at(-1);
-  if (first === undefined || second === undefined || last === undefined)
-    return { domain: [min, max], ticks: inner };
-  const step = second - first;
-  const round = (value: number) => {
-    const tick = Number(value.toPrecision(14));
+  const bare = { domain: [min, max] as [number, number], ticks: niceTicks(min, max, count) };
+  const step = niceStep((max - min) / Math.max(1, count - 1));
+  if (!(min < max) || !Number.isFinite(step) || step === 0) return bare;
+  // A tick already at an end, give or take a rounding error, is the end.
+  const slack = 1e-9;
+  const first = Math.floor(min / step + slack);
+  const last = Math.ceil(max / step - slack);
+  const ticks = Array.from({ length: last - first + 1 }, (_, i) => {
+    const tick = Number(((first + i) * step).toPrecision(14));
     return Object.is(tick, -0) ? 0 : tick;
-  };
-  const ticks = [...inner];
-  const slack = step * 1e-9;
-  if (first - min > slack) ticks.unshift(round(first - step));
-  if (max - last > slack) ticks.push(round(last + step));
-  const domain: [number, number] = [ticks[0] as number, ticks.at(-1) as number];
-  // Ticks that fell back to the bare ends, or steps lost to rounding, leave the domain as it was.
-  if (!domain.every(Number.isFinite) || domain[0] > min || domain[1] < max || step <= 0)
-    return { domain: [min, max], ticks: inner };
-  return { domain, ticks };
+  });
+  return new Set(ticks).size === ticks.length
+    ? { domain: [ticks[0] as number, ticks.at(-1) as number], ticks }
+    : bare;
 }
 
 function moments(xs: readonly number[], ys: readonly number[]) {

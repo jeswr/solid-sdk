@@ -183,6 +183,8 @@ describe("niceDomain", () => {
       [0, 4],
       [0, 1, 2, 3, 4],
     ],
+    // Only 10,000 is a round value inside at three ticks: a single label would give no scale.
+    [[5010, 11012], [5000, 10000, 15000], 3],
     [
       [-3, 12],
       [-5, 0, 5, 10, 15],
@@ -191,8 +193,8 @@ describe("niceDomain", () => {
       [6.1, 7.9],
       [6, 6.5, 7, 7.5, 8],
     ],
-  ] as const)("widens %j to round, labelled ends", ([min, max], ticks) => {
-    expect(niceDomain([min, max])).toEqual({ domain: [ticks[0], ticks.at(-1)], ticks });
+  ] as const)("widens %j to round, labelled ends", ([min, max], ticks, count: number = 5) => {
+    expect(niceDomain([min, max], count)).toEqual({ domain: [ticks[0], ticks.at(-1)], ticks });
   });
   it("leaves a domain that can't be rounded as it is", () => {
     expect(niceDomain([5, 5])).toEqual({ domain: [5, 5], ticks: [5] });
