@@ -89,16 +89,18 @@ export function SheetPresence({
 
   return (
     <>
-      <PresenceAvatars
-        size="sm"
-        // A phone's header has room for one.
-        max={phone ? 1 : 3}
-        people={people.map((peer) => ({
-          id: peer.webId,
-          name: peer.name,
-          activity: peer.editing ? "editing" : "viewing",
-        }))}
-      />
+      <div className="sht-people">
+        <PresenceAvatars
+          size="sm"
+          // A phone's header has room for one.
+          max={phone ? 1 : 3}
+          people={people.map((peer) => ({
+            id: peer.webId,
+            name: peer.name,
+            activity: peer.editing ? "editing" : "viewing",
+          }))}
+        />
+      </div>
       {engine && people.length > 0 && <Selections engine={engine} people={people} />}
     </>
   );

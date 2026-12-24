@@ -14,6 +14,9 @@ test("offers ready-made spreadsheets to somebody who has none, and opens one tha
   await page.goto("/sheets");
   await expect(page.getByRole("heading", { name: "No spreadsheets yet" })).toBeVisible();
   await expect(start(page).getByRole("link", { name: "Blank spreadsheet" })).toBeVisible();
+  // Its picture was once as small as the plus in it.
+  const blank = await start(page).locator("[data-blank]").boundingBox();
+  expect(blank?.height).toBeGreaterThan(70);
   await accessible(page, info, "first-visit");
   for (const [name, text, total] of [
     ["Monthly budget", "Left over,,825,886,61", undefined],
@@ -123,4 +126,18 @@ test("shows an older version straight away and goes back to it", async ({ page }
   await page.reload();
   await waitForEngine(page);
   await expect.poll(() => csv(page)).toBe("First\r\n");
+});
+
+test("draws the cells of an older version, on a phone too", async ({ page }) => {
+  await page.goto("/sheets");
+  await start(page).getByRole("button", { name: "Monthly budget", exact: true }).click();
+  await waitForEngine(page);
+  await chooseFrom(page, "File", "Name current version");
+  const history = page.getByRole("dialog", { name: "Version history" });
+  await history.getByLabel("Version name", { exact: true }).fill("Agreed");
+  await history.getByRole("button", { name: "Save name", exact: true }).click();
+  await history.getByRole("button", { name: /^Agreed/ }).click();
+  // On a phone only the formula bar and the sheet's tab were there, with nothing between them.
+  const cells = history.locator('canvas[id^="univer-sheet-main-canvas"]');
+  await expect.poll(async () => (await cells.boundingBox())?.height ?? 0).toBeGreaterThan(150);
 });

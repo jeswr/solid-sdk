@@ -69,10 +69,13 @@
   top: 0;
   margin: 0;
   padding: var(--space-2);
-  background: var(--popover, var(--surface));
+  background: var(--surface);
   color: var(--foreground-muted);
   font-size: var(--text-xs);
   font-weight: 600;
+}
+.dark .sht-version-list h3 {
+  background: var(--surface-3);
 }
 .sht-version-list ul {
   margin: 0;
@@ -123,6 +126,10 @@
   overflow: hidden;
   border: 1px solid var(--border);
 }
+/* A version is only looked at. */
+.sht-version-grid [data-u-comp="sheet-bar-append-button"] {
+  display: none;
+}
 .sht-version-actions {
   display: flex;
   flex-wrap: wrap;
@@ -150,5 +157,10 @@
   }
   .sht-version-list {
     max-height: 25vh;
+  }
+  /* The engine fills what it is given, and a column that scrolls gives it nothing. */
+  .sht-version-grid {
+    flex: none;
+    height: max(280px, 50dvh);
   }
 }

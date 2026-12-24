@@ -22,10 +22,14 @@ test("shows who else has the spreadsheet open and the cells they are on", async 
   await expect(marks(page)).toHaveCount(0);
   await expect(people).toHaveCount(0);
 
+  const grid = page.getByRole("region", { name: "Spreadsheet grid" });
+  const before = await grid.boundingBox();
   const other = await page.context().newPage();
   await other.goto(page.url());
   await waitForEngine(other);
   await expect(marks(page)).toHaveAttribute("data-cells", "A1");
+  // Somebody arriving moves nothing: on a phone the header once grew a line for them.
+  expect(await grid.boundingBox()).toEqual(before);
   if (info.project.name.startsWith("375")) {
     // Phones have no name box: the avatar and the first cell are enough to see that it works.
     await accessible(page, info, "presence");
