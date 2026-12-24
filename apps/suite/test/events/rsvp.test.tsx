@@ -35,7 +35,7 @@ it("shows closed and sign-in states without fetching replies", async () => {
   await view.render(
     h(RsvpPanel, { event: { ...event, visibility: "invitees" }, fetch, onReply: vi.fn() }),
   );
-  expect(view.host.textContent).toContain("Sign in with your invited WebID");
+  expect(view.host.textContent).toContain("Sign in with the account that was invited");
   expect(fetch).not.toHaveBeenCalled();
 });
 it("hydrates its scoped guest receipt, submits optimistically and rolls back on failure", async () => {
@@ -52,22 +52,53 @@ it("hydrates its scoped guest receipt, submits optimistically and rolls back on 
   const fetch = vi.fn().mockReturnValue(pending.promise);
   const onReply = vi.fn();
   const view = await mount(h(RsvpPanel, { event, fetch, onReply }));
-  expect(view.host.textContent).toContain("Your reply is in");
+  expect(view.host.textContent).toContain("You replied: Maybe");
   const form = view.host.querySelector("form");
   if (!form) throw new Error("Missing RSVP form");
   // Native FormData differs between jsdom and Node; use the browser's form implementation.
   const BrowserFormData = window.FormData;
   vi.stubGlobal("FormData", BrowserFormData);
   await act(() => submit(form));
-  expect(view.host.textContent).toContain("Sending your reply");
+  expect(view.host.textContent).toContain("Sending…");
   await act(async () => {
     pending.resolve(new Response(null, { status: 403 }));
   });
   await vi.waitFor(() => expect(notices.error).toHaveBeenCalled());
   expect(onReply).not.toHaveBeenCalled();
+  expect(view.host.textContent).toContain("You replied: Maybe");
+  expect(view.host.textContent).toContain("Update reply");
+});
+it("sends the note and extra guests, and fills them in again on the next visit", async () => {
+  localStorage.clear();
+  const fetch = vi.fn(async (input: RequestInfo | URL) => {
+    return new Response(null, {
+      status: 201,
+      headers: { location: new URL("one.ttl", String(input)).href },
+    });
+  });
+  const onReply = vi.fn();
+  localStorage.setItem(
+    `events:reply:anonymous:${event.url}`,
+    JSON.stringify({ guestKey: "k", displayName: "Tavi", additionalGuests: 2, comment: "No nuts" }),
+  );
+  const view = await mount(h(RsvpPanel, { event, fetch, onReply }));
+  expect(view.host.textContent).toContain("Will you be there?");
+  await act(() => submit(view.host.querySelector("form") as HTMLFormElement));
+  await vi.waitFor(() => expect(onReply).toHaveBeenCalled());
+  expect(onReply.mock.lastCall?.[0]).toMatchObject({
+    displayName: "Tavi",
+    additionalGuests: 2,
+    comment: "No nuts",
+    response: RSVP_RESPONSE.yes,
+  });
+  await view.unmount();
+  const again = await mount(h(RsvpPanel, { event, fetch, onReply }));
+  expect(again.host.textContent).toContain("You replied: Going");
+  expect(again.host.querySelector("textarea")?.value).toBe("No nuts");
 });
 
 it("limits additional guests to twenty in the RSVP form", async () => {
+  localStorage.clear();
   const view = await mount(h(RsvpPanel, { event, fetch: vi.fn(), onReply: vi.fn() }));
   expect(view.host.querySelector<HTMLInputElement>('input[name="additionalGuests"]')?.max).toBe(
     "20",

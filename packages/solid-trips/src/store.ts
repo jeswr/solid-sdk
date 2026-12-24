@@ -94,6 +94,36 @@ export class UnconfirmedWriteError extends Error {
     this.name = "UnconfirmedWriteError";
   }
 }
+/** The booking was edited somewhere else since it was read, so nothing was written over it. */
+export class BookingChangedError extends Error {
+  constructor() {
+    super("This booking has changed since it was opened");
+    this.name = "BookingChangedError";
+  }
+}
+/**
+ * The same booking details, wherever and whenever each was saved and whether or not it is
+ * trusted. A booking that was put back at a new address has the same details as the one deleted.
+ */
+export function sameDetails(a: Reservation, b: Reservation): boolean {
+  const facts = ({
+    id: _id,
+    etag: _etag,
+    origin: _origin,
+    trust: _trust,
+    modified: _modified,
+    ...rest
+  }: Reservation) =>
+    JSON.stringify(
+      Object.entries(rest)
+        .filter(([, value]) => value !== undefined)
+        .sort(([x], [y]) => x.localeCompare(y)),
+    );
+  return facts(a) === facts(b);
+}
+/** Equal in every field the document states; where it was read from does not matter. */
+const sameBooking = (a: Reservation, b: Reservation) =>
+  a.id === b.id && a.modified === b.modified && sameDetails(a, b);
 /** A definite refusal: the request never ran (scope, unsupported) or a 4xx other than 408. */
 function definiteRefusal(error: unknown): boolean {
   if (!(error instanceof StorageError)) return false;
@@ -369,7 +399,11 @@ export function createTripsStore(ports: StorePorts) {
     };
     return { container, document };
   }
-  async function load(): Promise<TripSnapshot> {
+  /**
+   * Read every trip and booking. With `last` (what was read before), a record that can't be read
+   * now stays as it was in `last`; it goes only when the server says that it is gone.
+   */
+  async function load(last?: TripSnapshot): Promise<TripSnapshot> {
     const trips: Trip[] = [],
       reservations: Reservation[] = [];
     const notice: ReadNotice = { skipped: 0, capped: false };
@@ -383,23 +417,49 @@ export function createTripsStore(ports: StorePorts) {
       manualExists ? documents(manual, notice, signal, Infinity, budget.maxPages) : [],
       documents(base, notice, signal, Infinity, budget.maxPages),
     ]);
+    let incomplete = notice.skipped > 0;
+    let outdated = false as boolean;
+    /** What is left of `known` when a read fails: all of it, unless the document is gone. */
+    const kept = <T>(error: unknown, listed: boolean, known: T[]): T[] => {
+      const gone = error instanceof StorageError && error.code === "not-found";
+      if (signal.aborted || (error instanceof StorageError && !definiteRefusal(error)))
+        incomplete = true;
+      notice.capped ||= signal.aborted;
+      if (gone ? listed : !known.length) notice.skipped++;
+      if (gone || !known.length) return [];
+      outdated = true;
+      return known;
+    };
+    // The lists may have failed too, so what was known is asked for by its address.
+    const tripsBefore = last?.trips ?? [];
+    const listedTrips = new Set(itineraries);
     const docs = new Set(bookings);
-    const found = await mapLimited(itineraries, LOAD_CONCURRENCY, async (url) => {
+    const known = (last?.reservations ?? []).filter((item) => owns(item));
+    for (const { id } of known) docs.add(documentOf(id));
+    const listedDocs = new Set(bookings);
+    const tripUrls = new Set([...itineraries, ...tripsBefore.map(({ id }) => documentOf(id))]);
+    const found = await mapLimited([...tripUrls], LOAD_CONCURRENCY, async (url) => {
       try {
         const { dataset, etag } = await read(url, signal);
         const trip = parseTrip(`${url}#it`, dataset);
         if (trip) return { ...trip, etag };
         notice.skipped++;
-      } catch {
-        notice.skipped++;
-        notice.capped ||= signal.aborted;
+      } catch (error) {
+        return kept(
+          error,
+          listedTrips.has(url),
+          tripsBefore.filter(({ id }) => documentOf(id) === url),
+        )[0];
       }
       return undefined;
     });
     for (const trip of found) {
       if (!trip) continue;
       trips.push(trip);
-      for (const id of trip.reservations) docs.add(documentOf(id));
+      for (const id of trip.reservations) {
+        docs.add(documentOf(id));
+        listedDocs.add(documentOf(id));
+      }
     }
     const booked = await mapLimited([...docs], LOAD_CONCURRENCY, async (url) => {
       try {
@@ -415,15 +475,23 @@ export function createTripsStore(ports: StorePorts) {
         });
         if (!parsed.length) notice.skipped++;
         return parsed;
-      } catch {
-        notice.skipped++;
-        notice.capped ||= signal.aborted;
-        return [];
+      } catch (error) {
+        return kept(
+          error,
+          listedDocs.has(url),
+          (last?.reservations ?? []).filter(({ id }) => documentOf(id) === url),
+        );
       }
     });
     reservations.push(...booked.flat());
     await refreshed;
-    return { trips, reservations, notice };
+    return {
+      trips,
+      reservations,
+      notice,
+      ...(incomplete && { incomplete }),
+      ...(outdated && { outdated }),
+    };
   }
   async function saveTrip(trip: Trip): Promise<Trip> {
     if (trip.etag === null) throw new Error("A version is required to edit this trip safely");
@@ -508,6 +576,99 @@ export function createTripsStore(ports: StorePorts) {
       throw error;
     }
   }
+  /**
+   * The booking document as it is now, if it still says what `reservation` says. A manual
+   * booking is one document of its own, so its version is read here rather than carried by
+   * every loaded booking.
+   */
+  async function currentBooking(reservation: Reservation) {
+    const url = documentOf(reservation.id);
+    if (!owns(reservation))
+      throw new TypeError("Only a booking added in Trips can be changed; its source is elsewhere");
+    await requirePrivate(manual);
+    await protect(url, false, false);
+    const { dataset, etag } = await read(url, AbortSignal.timeout(budget.timeoutMs), {
+      "Cache-Control": "no-cache",
+    });
+    if (!etag || !strongEtag(etag)) throw new Error("A version is required to change safely");
+    const found = parseReservations(dataset, url, { manual: true });
+    if (found.length !== 1 || !sameBooking(found[0] as Reservation, reservation))
+      throw new BookingChangedError();
+    return { url, etag };
+  }
+  /** Whether a booking is a document of its own in `trips/reservations/`, so Trips may edit it. */
+  function owns(reservation: Pick<Reservation, "id">) {
+    const url = documentOf(reservation.id);
+    return reservation.id === `${url}#it` && isManualDocument(url);
+  }
+  async function updateReservation(
+    reservation: Reservation,
+    input: ReservationInput,
+  ): Promise<Reservation> {
+    const { url, etag } = await currentBooking(reservation);
+    const { graph, reservation: prepared } = prepareReservation(url, {
+      ...input,
+      modified: new Date().toISOString(),
+    });
+    const body = checkDocumentSize(await entities[input.kind].storeToTurtle(graph));
+    try {
+      const result = await storage.write(url, body, { contentType: "text/turtle", ifMatch: etag });
+      return { ...prepared, etag: result.etagSource === "response" ? result.etag : null };
+    } catch (error) {
+      throw definiteRefusal(error) ? error : new UnconfirmedWriteError(error);
+    }
+  }
+  /** Deletes `url` at `etag`. One that is already gone counts as deleted. */
+  async function remove(url: string, etag: string) {
+    try {
+      await storage.delete(url, { ifMatch: etag });
+    } catch (error) {
+      if (error instanceof StorageError && error.code === "not-found") return;
+      throw definiteRefusal(error) ? error : new UnconfirmedWriteError(error);
+    }
+  }
+  /** Delete a booking the person added, unless it has changed since they saw it. */
+  async function removeReservation(reservation: Reservation) {
+    let current: Awaited<ReturnType<typeof currentBooking>>;
+    try {
+      current = await currentBooking(reservation);
+    } catch (error) {
+      if (error instanceof StorageError && error.code === "not-found") return;
+      throw error;
+    }
+    await remove(current.url, current.etag);
+  }
+  /** Delete a trip's own document. Its bookings are documents of their own and stay. */
+  async function deleteTrip(trip: Trip) {
+    if (!trip.etag) throw new Error("A version is required to delete this trip safely");
+    const url = assertWithinPodScope(base, documentOf(trip.id), { allowRoot: false });
+    await requirePrivate(base);
+    await protect(url, false, false);
+    await remove(url, trip.etag);
+  }
+  /**
+   * The bookings that trips point at now, read afresh: ask before deleting a booking's document,
+   * because another tab or device may have put it on a trip since. `complete` is false when a trip
+   * could not be read, so a booking missing from `ids` may still be in use.
+   */
+  async function bookingsInUse(): Promise<{ ids: ReadonlySet<string>; complete: boolean }> {
+    const ids = new Set<string>();
+    const notice: ReadNotice = { skipped: 0, capped: false };
+    const signal = AbortSignal.timeout(budget.timeoutMs);
+    const urls = await documents(base, notice, signal, Infinity, budget.maxPages);
+    let complete = !notice.skipped;
+    await mapLimited(urls, LOAD_CONCURRENCY, async (url) => {
+      try {
+        const { dataset } = await read(url, signal, { "Cache-Control": "no-cache" });
+        for (const id of parseTrip(`${url}#it`, dataset)?.reservations ?? []) ids.add(id);
+      } catch (error) {
+        // One deleted since it was listed uses nothing.
+        if (!(error instanceof StorageError && error.code === "not-found")) complete = false;
+      }
+    });
+    return { ids, complete };
+  }
+  /** Compensation for a booking this store has just added; people use `removeReservation`. */
   async function deleteReservation(reservation: Reservation) {
     const url = assertWithinPodScope(manual, documentOf(reservation.id), { allowRoot: false });
     if (!reservation.etag) throw new Error("A version is required to remove a booking safely");
@@ -611,7 +772,12 @@ export function createTripsStore(ports: StorePorts) {
     load,
     saveTrip,
     addReservation,
+    updateReservation,
+    removeReservation,
     deleteReservation,
+    deleteTrip,
+    bookingsInUse,
+    owns,
     scan,
     /** Type Index registration outcome; a failure is recoverable with {@link retryRegistration}. */
     get registration(): TripsRegistration {
@@ -724,11 +890,11 @@ export function verifiedOwnerOnly(
           );
   };
 }
+/** Bookings from one email. Whoever sent it, an import is never trusted: it starts unverified. */
 export async function importEmail(
   html: string,
-  extract?: ExtractMarkup,
+  extract: ExtractMarkup,
 ): Promise<ReservationInput[]> {
-  if (!extract) throw new Error("Coming soon: email import needs the mail markup connector");
   if (new TextEncoder().encode(html).length > 1024 * 1024)
     throw new Error("Email is larger than 1 MiB");
   const items = await extract(html);

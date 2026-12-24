@@ -1,425 +1,255 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { isAllDay, isTrusted, itinerary, type Reservation, type Trip } from "@jeswr/solid-trips";
+import type { Trip } from "@jeswr/solid-trips";
 import {
-  Badge,
   Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   EmptyState,
   ErrorState,
-  IconButton,
   LoadingSkeleton,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   Toaster,
-  toast,
 } from "@jeswr/suite-ui";
-import {
-  ArrowLeft,
-  Bus,
-  Car,
-  Check,
-  Copy,
-  Hotel,
-  LockKeyhole,
-  MapPin,
-  Plane,
-  Plus,
-  ScanLine,
-  Ticket,
-  TrainFront,
-  Utensils,
-} from "lucide-react";
-import { useState } from "react";
-import { formatDays } from "@/lib/dates";
+import { Archive, CalendarDays, ChevronDown, History, Plus } from "lucide-react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { type ComponentProps, useEffect, useState } from "react";
+import { CreateButton } from "@/components/create-button";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { RequiresOnline } from "@/shell/sync/requires-online";
+import { useNeedsConnection } from "@/shell/sync/requires-online";
+import { findTrip, readView, tripHref, tripsIn, viewHref, viewLabels, views } from "../lib/address";
+import { localDay } from "../lib/when";
 import { TripsProvider, useTrips } from "../state/trips-context";
-import { BookingEditor, kindLabels, TripEditor } from "./editors";
+import { BookingEditor, TripEditor } from "./editors";
+import { ImportDialog } from "./import-dialog";
 import { ReadNotice } from "./read-notice";
+import { type Scan, ScanResults } from "./scan-results";
 import { StorageNotice } from "./storage-notice";
-import { TripCover } from "./trip-cover";
+import { TripList } from "./trip-list";
+import { TripPage } from "./trip-page";
 import "./trips.css";
 
-const icons = {
-  FlightReservation: Plane,
-  TrainReservation: TrainFront,
-  BusReservation: Bus,
-  LodgingReservation: Hotel,
-  RentalCarReservation: Car,
-  FoodEstablishmentReservation: Utensils,
-  EventReservation: Ticket,
+const viewIcons = { upcoming: CalendarDays, past: History, archive: Archive };
+/** The time, kept fresh so that "next" and "in 3 days" stay true on a page left open. */
+function useNow(): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const tick = () => setNow(new Date());
+    const timer = setInterval(tick, 60_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, []);
+  return now;
+}
+const empty = {
+  upcoming: {
+    title: "No trips planned",
+    body: "Create a trip, or start from a confirmation email and Trips will set one up around it.",
+  },
+  past: { title: "No past trips", body: "A trip moves here the day after it ends." },
+  archive: { title: "Nothing archived", body: "Trips you archive are kept here, out of the way." },
 };
-function LocalTime({ value }: { value?: string | undefined }) {
-  // HTML date strings carry no zone, so a zoned xsd:date keeps only its calendar day.
-  if (value && isAllDay(value)) return <time dateTime={value.slice(0, 10)}>All day</time>;
-  return value ? (
-    <time dateTime={value}>
-      {value.slice(11, 16)}
-      {value.endsWith("Z")
-        ? " UTC"
-        : /[+-]\d{2}:\d{2}$/.test(value)
-          ? ` UTC${value.slice(-6)}`
-          : " local time"}
-    </time>
-  ) : (
-    <span>Time not provided</span>
-  );
-}
-function BookingCard({ item, trip }: { item: Reservation; trip: Trip }) {
-  const { trips, state } = useTrips();
-  const Icon = icons[item.kind];
-  return (
-    <article className="tr-booking" aria-label={item.title ?? kindLabels[item.kind]}>
-      <div className="tr-type-icon">
-        <Icon size={22} aria-hidden="true" />
-      </div>
-      <div className="tr-booking-main">
-        <div className="tr-card-top">
-          <span className="tr-eyebrow">{kindLabels[item.kind]}</span>
-          {!isTrusted(item) && <Badge variant="outline">Unverified sender</Badge>}
-        </div>
-        <h3>
-          {item.title ??
-            (item.from || item.to
-              ? `${item.from ?? item.fromCode ?? "Departure"} → ${item.to ?? item.toCode ?? "Arrival"}`
-              : kindLabels[item.kind])}
-        </h3>
-        <p>
-          {item.provider}
-          {item.number ? ` · ${item.number}` : ""}
-        </p>
-        {(item.fromCode || item.toCode) && (
-          <p>
-            {item.fromCode} → {item.toCode}
-          </p>
-        )}
-        <p className="tr-time">
-          <LocalTime value={item.start} />
-          {item.end && (
-            <>
-              {" "}
-              → <LocalTime value={item.end} />
-              {item.end.slice(0, 10) !== item.start?.slice(0, 10) && ` (${item.end.slice(0, 10)})`}
-            </>
-          )}
-        </p>
-        {item.address && <p>{item.address}</p>}
-        {item.underName && <p>Booked under {item.underName}</p>}
-        {item.reservationNumber && (
-          <div className="tr-confirmation">
-            <span>
-              Confirmation <strong>{item.reservationNumber}</strong>
-            </span>
-            <IconButton
-              variant="ghost"
-              label={`Copy confirmation ${item.reservationNumber}`}
-              onClick={() => {
-                void navigator.clipboard.writeText(item.reservationNumber as string).then(
-                  () => toast.success("Confirmation copied"),
-                  () => toast.error("Couldn't copy. You can select the confirmation number."),
-                );
-              }}
-            >
-              <Copy size={16} aria-hidden="true" />
-            </IconButton>
-          </div>
-        )}
-        {trips.filter((entry) => entry.id !== trip.id && !entry.archived).length > 0 && (
-          <Select value="" onValueChange={(target) => state.move(item.id, trip.id, target)}>
-            <SelectTrigger
-              aria-label={`Move ${item.reservationNumber ?? item.title ?? "booking"} to another trip`}
-            >
-              <SelectValue placeholder="Move to another trip" />
-            </SelectTrigger>
-            <SelectContent>
-              {trips
-                .filter((entry) => entry.id !== trip.id && !entry.archived)
-                .map((entry) => (
-                  <SelectItem key={entry.id} value={entry.id}>
-                    {entry.name}
-                  </SelectItem>
-                ))}
-            </SelectContent>
-          </Select>
-        )}
-      </div>
-    </article>
-  );
-}
 function Workspace() {
-  const { trips, reservations, store, state, saving, error, session, notice } = useTrips();
-  const [tab, setTab] = useState<"upcoming" | "past" | "archive">("upcoming");
-  const [selected, setSelected] = useState<string>();
-  const [editing, setEditing] = useState<Trip | "new">();
-  const [booking, setBooking] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [scan, setScan] = useState<Awaited<ReturnType<typeof store.scan>>>();
-  const [scanning, setScanning] = useState(false);
-  const [scanError, setScanError] = useState(false);
-  const [dismissed, setDismissed] = useState<Set<string>>(new Set());
+  const { trips, reservations, store, state, saving, error, notice } = useTrips();
+  const router = useRouter();
+  const params = useSearchParams();
+  const now = useNow();
+  const today = localDay(now);
+  const view = readView(params.get("view"));
+  const param = params.get("trip");
+  const trip = param ? findTrip(trips, param, state.resolveId) : undefined;
+  // Each form keeps the trip it opened with: a refresh that drops or renames the trip on screen
+  // must not close the form, or turn "Edit trip" into "New trip".
+  const [editing, setEditing] = useState<{ trip?: Trip }>();
+  const [booking, setBooking] = useState<Omit<ComponentProps<typeof BookingEditor>, "close">>();
+  const [importing, setImporting] = useState<{ file?: File }>();
+  const [scan, setScan] = useState<Scan>();
   const online = useConnectionState() === "online";
-  const today = new Date().toISOString().slice(0, 10);
-  const trip = trips.find((item) => item.id === (selected ? state.resolveId(selected) : undefined));
-  const visible = trips
-    .filter((item) =>
-      tab === "archive"
-        ? item.archived
-        : !item.archived && (tab === "past" ? item.endDate < today : item.endDate >= today),
-    )
-    .sort((a, b) =>
-      tab === "past"
-        ? b.startDate.localeCompare(a.startDate)
-        : a.startDate.localeCompare(b.startDate),
-    );
-  const suggestions =
-    scan?.suggestions.filter(
-      (item) =>
-        !dismissed.has(item.id) &&
-        !item.reservations.some((id) => trips.some((entry) => entry.reservations.includes(id))),
-    ) ?? [];
+  const connection = useNeedsConnection();
+  // A new trip opens at a temporary address; once saved, the page takes its lasting one.
+  const address = trip && !trip.id.startsWith("pending:") ? tripHref(trip.id) : undefined;
+  useEffect(() => {
+    if (param?.startsWith("pending:") && address) router.replace(address);
+  }, [param, address, router]);
+  const visible = tripsIn(view, trips, today);
   function runScan() {
-    setScanning(true);
-    setScanError(false);
-    void store
-      .scan(trips, reservations)
-      .then(setScan, () => {
-        setScanError(true);
-      })
-      .finally(() => setScanning(false));
+    setScan({ status: "running" });
+    void store.scan(trips, reservations).then(
+      (found) => setScan({ status: "done", found }),
+      () => setScan({ status: "failed" }),
+    );
   }
-  const sidebar = (
-    <div className="tr-sidebar">
-      <nav aria-label="Trips views">
-        {(["upcoming", "past", "archive"] as const).map((value) => (
-          <Button
-            key={value}
-            variant={tab === value ? "secondary" : "ghost"}
-            aria-pressed={tab === value}
-            onClick={() => {
-              setTab(value);
-              setSelected(undefined);
-            }}
-          >
-            {value === "upcoming" ? "Upcoming" : value === "past" ? "Past trips" : "Archive"}
-          </Button>
-        ))}
-      </nav>
-      <div className="tr-private">
-        <LockKeyhole size={16} aria-hidden="true" />
-        <span>Stored in your pod</span>
-        {session.mode === "demo" && <p>Fictional sample trips</p>}
-      </div>
-    </div>
+  const addMenu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant={trip ? "default" : "outline"}>
+          Add bookings
+          <ChevronDown size={16} aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        {trip && (
+          <DropdownMenuItem onSelect={() => setBooking({ trip })}>
+            Enter the details
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem onSelect={() => setImporting({})}>From an email or file</DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={runScan}
+          disabled={connection.disabled || scan?.status === "running"}
+        >
+          Find bookings in my pod
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
+  const tabs = (className: string) => (
+    <nav aria-label="Trips views" className={className}>
+      {views.map((value) => {
+        const Icon = viewIcons[value];
+        return (
+          <Link
+            key={value}
+            href={viewHref(value)}
+            aria-current={!param && view === value ? "page" : undefined}
+          >
+            <Icon size={18} aria-hidden="true" />
+            {viewLabels[value]}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+  const create = () => setEditing({});
   return (
     <AppFrame
       app="trips"
-      sidebar={sidebar}
+      sidebar={
+        <div className="tr-sidebar">
+          <CreateButton label="New trip" place="sidebar" onClick={create} />
+          {tabs("tr-views")}
+        </div>
+      }
       actions={
-        <Button onClick={() => setEditing("new")}>
-          <Plus size={16} aria-hidden="true" />
-          New trip
-        </Button>
+        trip ? undefined : (
+          // For the widths between: no docked sidebar, and no floating button either.
+          <Button className="tr-new suite-in-sidebar" onClick={create}>
+            <Plus size={16} aria-hidden="true" />
+            New trip
+          </Button>
+        )
       }
     >
-      <div className="tr-page">
-        <div className="tr-toolbar">
-          <div>
-            <p className="tr-eyebrow">A little less travel admin</p>
-            <AppHeading>
-              {trip?.name ??
-                (tab === "upcoming"
-                  ? "Where to next?"
-                  : tab === "past"
-                    ? "Places you've been"
-                    : "Archived trips")}
-            </AppHeading>
-            <p className="tr-muted">
-              {trip
-                ? `${formatDays(trip.startDate, trip.endDate)} · ${trip.destination ?? "Your itinerary"}`
-                : "Keep confirmations close and enjoy the journey."}
-            </p>
-          </div>
-          <div className="tr-actions">
-            <RequiresOnline>
-              <Button variant="outline" onClick={runScan} disabled={scanning}>
-                <ScanLine size={16} aria-hidden="true" />
-                {scanning ? "Scanning…" : "Scan my pod"}
-              </Button>
-            </RequiresOnline>
-            <Button variant="ghost" onClick={() => setImporting(true)}>
-              Paste an email
-            </Button>
-          </div>
-        </div>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: dropping a file is a shortcut for the "From an email or file" menu item. */}
+      <div
+        className="tr-page"
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+        }}
+        onDrop={(event) => {
+          const file = event.dataTransfer.files[0];
+          if (!file) return;
+          event.preventDefault();
+          setImporting({ file });
+        }}
+      >
         {!online && (
           <p className="tr-notice" role="status">
-            You're offline. You can view this itinerary. Changes that cannot reach your pod will be
-            rolled back.
+            You're offline. You can read your trips; wait until you're back online to change them.
           </p>
         )}
         <ReadNotice notice={notice} />
         <StorageNotice store={store} />
-        <p className="tr-save" role="status" aria-live="polite">
-          {saving ? "Saving to your pod…" : (error ?? "")}
-        </p>
-        {scanning && <LoadingSkeleton preset="list" label="Looking for booking confirmations" />}
-        {scanError && (
-          <ErrorState error="unknown">
-            <p>
-              The booking source list could not be read. Check your connection and access, then try
-              again.
-            </p>
-            <Button onClick={runScan}>Try scanning again</Button>
-          </ErrorState>
-        )}
-        {scan && !scanning && (
-          <section className="tr-suggestions" aria-label="Suggested trips">
-            <h2>Suggested trips</h2>
-            <ReadNotice notice={scan.notice} scan />
-            {!suggestions.length ? (
-              <p>
-                {scan.notice.skipped || scan.notice.capped
-                  ? "No new trips in the sources read so far. Some sources were skipped."
-                  : scan.sources
-                    ? "You're all caught up. No new trips to suggest."
-                    : "No registered booking sources yet. Connect your mail when reservation extraction becomes available."}
-              </p>
-            ) : (
-              suggestions.map((suggestion) => (
-                <article key={suggestion.id}>
-                  <div>
-                    <h3>{suggestion.name}</h3>
-                    <p>
-                      {formatDays(suggestion.startDate, suggestion.endDate)} ·{" "}
-                      {suggestion.reservations.length} bookings
-                    </p>
-                  </div>
-                  <div className="tr-actions">
-                    <Button onClick={() => state.accept(suggestion, scan.reservations)}>
-                      <Check size={16} aria-hidden="true" />
-                      Accept trip
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      onClick={() =>
-                        setDismissed((previous) => new Set([...previous, suggestion.id]))
-                      }
-                    >
-                      Dismiss
-                    </Button>
-                  </div>
-                </article>
-              ))
-            )}
-          </section>
-        )}
+        {scan && <ScanResults scan={scan} again={runScan} close={() => setScan(undefined)} />}
         {trip ? (
+          <TripPage
+            key={state.resolveId(trip.id)}
+            trip={trip}
+            now={now}
+            add={addMenu}
+            edit={() => setEditing({ trip })}
+            book={(what) => setBooking({ trip, ...what })}
+            leave={(list) => router.replace(list)}
+          />
+        ) : param ? (
           <>
-            <div className="tr-detail-actions">
-              <Button variant="ghost" onClick={() => setSelected(undefined)}>
-                <ArrowLeft size={16} aria-hidden="true" />
-                All trips
-              </Button>
-              <Button variant="outline" onClick={() => setEditing(trip)}>
-                Edit trip
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => state.edit(trip.id, { archived: !trip.archived })}
-              >
-                {trip.archived ? "Restore trip" : "Archive trip"}
-              </Button>
-              <Button onClick={() => setBooking(true)}>Add booking</Button>
-            </div>
-            {trip.notes && <p className="tr-notes">{trip.notes}</p>}
-            {itinerary(trip, reservations).length ? (
-              itinerary(trip, reservations).map((day) => (
-                <section className="tr-day" key={day.date}>
-                  <h2>
-                    {day.date === "Undated"
-                      ? "Date not provided"
-                      : new Intl.DateTimeFormat("en-GB", {
-                          weekday: "long",
-                          day: "numeric",
-                          month: "long",
-                          timeZone: "UTC",
-                        }).format(new Date(`${day.date}T12:00:00Z`))}
-                  </h2>
-                  {day.items.map((item) => (
-                    <BookingCard key={item.id} item={item} trip={trip} />
-                  ))}
-                </section>
-              ))
+            <AppHeading>Trip not found</AppHeading>
+            <EmptyState
+              headingLevel={2}
+              title="This trip isn't here"
+              body="It may have been deleted, or it belongs to another account."
+              primaryAction={
+                <Button asChild>
+                  <Link href="/trips">See your trips</Link>
+                </Button>
+              }
+            />
+          </>
+        ) : (
+          <>
+            {tabs("tr-tabs")}
+            <header className="tr-head">
+              <AppHeading>
+                {view === "upcoming"
+                  ? "Upcoming trips"
+                  : view === "past"
+                    ? "Past trips"
+                    : "Archive"}
+              </AppHeading>
+              {view === "upcoming" && <div className="tr-actions">{addMenu}</div>}
+            </header>
+            {visible.length ? (
+              <TripList trips={visible} now={now} />
             ) : (
               <EmptyState
-                title="A fresh itinerary"
-                body="Add your first booking, then keep the rest of your plans here."
-                primaryAction={<Button onClick={() => setBooking(true)}>Add booking</Button>}
+                headingLevel={2}
+                {...empty[view]}
+                {...(view === "upcoming" && {
+                  primaryAction: <Button onClick={create}>Create a trip</Button>,
+                  secondaryAction: (
+                    <Button variant="outline" onClick={() => setImporting({})}>
+                      Use a confirmation
+                    </Button>
+                  ),
+                })}
               />
             )}
           </>
-        ) : visible.length ? (
-          <div className="tr-grid">
-            {visible.map((item) => (
-              <article key={item.id} className="tr-trip">
-                <div className="tr-trip-art">
-                  {item.cover && /^https?:\/\//.test(item.cover) && <TripCover url={item.cover} />}
-                  <MapPin size={36} strokeWidth={1.25} aria-hidden="true" />
-                  <span>{item.destination ?? "Your next adventure"}</span>
-                </div>
-                <div className="tr-trip-body">
-                  <p className="tr-eyebrow">{formatDays(item.startDate, item.endDate)}</p>
-                  <h2>
-                    <button type="button" onClick={() => setSelected(item.id)}>
-                      {item.name}
-                    </button>
-                  </h2>
-                  <p>
-                    {item.reservations.length}{" "}
-                    {item.reservations.length === 1 ? "booking" : "bookings"}
-                  </p>
-                </div>
-              </article>
-            ))}
-          </div>
-        ) : (
-          <EmptyState
-            title={
-              tab === "past" ? "Memories start with a trip" : "Your next adventure starts here"
-            }
-            body="Create a trip or scan your pod for booking confirmations."
-            primaryAction={<Button onClick={() => setEditing("new")}>Create a trip</Button>}
-          />
         )}
+        <p className="tr-save" role="status" aria-live="polite">
+          {saving ? "Saving to your pod…" : (error ?? "")}
+        </p>
       </div>
+      {!param && !editing && !importing && (
+        <CreateButton label="New trip" place="phone" onClick={create} />
+      )}
       {editing && (
         <TripEditor
-          trip={editing === "new" ? undefined : editing}
+          trip={editing.trip}
           close={() => setEditing(undefined)}
+          created={(id) => router.push(tripHref(id))}
         />
       )}
-      {booking && trip && <BookingEditor trip={trip} close={() => setBooking(false)} />}
-      <Dialog open={importing} onOpenChange={setImporting}>
-        <DialogContent>
-          <DialogTitle>Email import is coming soon</DialogTitle>
-          <DialogDescription>
-            The mail connector will safely extract booking details from your confirmations. You can
-            add a booking manually today.
-          </DialogDescription>
-          <Button onClick={() => setImporting(false)}>Got it</Button>
-        </DialogContent>
-      </Dialog>
+      {booking && <BookingEditor {...booking} close={() => setBooking(undefined)} />}
+      {importing && (
+        <ImportDialog
+          trip={trip}
+          file={importing.file}
+          close={() => setImporting(undefined)}
+          added={(id) => {
+            if (id !== trip?.id) router.push(tripHref(id));
+          }}
+        />
+      )}
       <Toaster />
     </AppFrame>
   );
@@ -428,13 +258,13 @@ function Opening({ failed = false, retry }: { failed?: boolean; retry?: () => vo
   return (
     <AppFrame app="trips" sidebar={<div />}>
       <div className="tr-page">
-        <AppHeading>Your trips</AppHeading>
+        <AppHeading>Trips</AppHeading>
         {failed ? (
           <ErrorState error="unreachable" actions={retry ? { retry } : undefined}>
-            <p>We couldn't open private Trips storage. Check your connection and permissions.</p>
+            <p>We couldn't open your trips. Check your connection, then try again.</p>
           </ErrorState>
         ) : (
-          <LoadingSkeleton preset="grid" label="Opening your private itinerary" />
+          <LoadingSkeleton preset="grid" label="Opening your trips" />
         )}
       </div>
     </AppFrame>

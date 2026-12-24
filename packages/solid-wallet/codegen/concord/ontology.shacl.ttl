@@ -13,7 +13,7 @@
 
 <https://jeswr.org/ns/wallet/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Wallet"@en ;
-    dcterms:source <https://jeswr.org/ns/wallet/0.1.0> .
+    dcterms:source <https://jeswr.org/ns/wallet/0.2.0> .
 
 #################################################################
 ### Shapes
@@ -67,7 +67,10 @@ walletsh:DigitalDocumentShape a sh:NodeShape ;
                     "driving-licence"
                     "residence-permit"
                     "insurance"
+                    "health-card"
                     "membership"
+                    "loyalty-card"
+                    "library-card"
                     "ticket"
                     "vaccination"
                     "certificate"

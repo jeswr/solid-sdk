@@ -17,6 +17,7 @@ import {
   closeReplies,
   publishAccess,
   revokeAccess,
+  revokeGuests,
   sealNewResource,
   withdrawReplyRead,
 } from "../src/access.js";
@@ -91,6 +92,9 @@ const modesFor = (policy: EffectivePolicy, pick: (kind: string, webId?: string) 
 const publicModes = (policy: EffectivePolicy) =>
   modesFor(policy, (kind) => kind === "public" || kind === "authenticated");
 
+const unique = (calls: unknown[][]) => [
+  ...new Map(calls.map((call) => [JSON.stringify(call), call])).values(),
+];
 describe("sealing goes through pod-access", () => {
   it("seals a container it created and verifies it owner-only", async () => {
     const { storage, fetch, writes } = pod();
@@ -263,7 +267,7 @@ describe("publishAccess never gives the public Read on RSVPs", () => {
     const { storage } = await layout();
     vi.mocked(createAccessClient).mockReturnValue({ model: () => "acp" } as AccessClient);
     await expect(publishAccess(storage, eventUrl, baseEvent(), [])).rejects.toThrow("WAC");
-    await expect(revokeAccess(storage, eventUrl, baseEvent(), [])).rejects.toThrow("WAC");
+    await expect(revokeAccess(storage, eventUrl, OWNER)).rejects.toThrow("WAC");
     await expect(withdrawReplyRead(storage, eventUrl, baseEvent())).rejects.toThrow("WAC");
     await expect(closeReplies(storage, eventUrl, OWNER)).rejects.toThrow("WAC");
   });
@@ -330,18 +334,31 @@ describe("revokeAccess", () => {
       { agent: CLEO, id: "#safe", modes: ["read"] },
       { agent: CLEO, id: "#safe", modes: ["read"] },
     ]);
-    await expect(
-      revokeAccess(
-        storage,
-        eventUrl,
-        baseEvent({ visibility: "invitees" }),
-        [invitee(CLEO)],
-        "css",
-      ),
-    ).rejects.toThrow("confirm");
-    expect(access.revoke.mock.calls).toEqual([
+    await expect(revokeAccess(storage, eventUrl, OWNER, "css")).rejects.toThrow("confirm");
+    // It looks again before giving up, and still never tries an ambiguous one.
+    expect(unique(access.revoke.mock.calls)).toEqual([
       [eventUrl, "#safe"],
       [replies, "#safe"],
+    ]);
+  });
+  it("leaves an ACP policy that a guest shares with somebody else, and says so", async () => {
+    const { storage } = pod();
+    const access = accessFixture();
+    access.model.mockReturnValue("acp");
+    access.revoke.mockRejectedValue(new Error("offline"));
+    access.grants.mockResolvedValue([
+      { agent: OWNER, id: "#owner", modes: ["read", "write", "control"] },
+      { agent: TAVI, id: "#both", modes: ["read"] },
+      { agent: CLEO, id: "#both", modes: ["read"] },
+      { agent: CLEO, modes: ["read"] },
+      { agent: CLEO, id: "#own", modes: ["read"] },
+    ]);
+    await expect(revokeGuests(storage, eventUrl, OWNER, [CLEO, OWNER], "css")).rejects.toThrow(
+      "confirm that access was withdrawn",
+    );
+    expect(unique(access.revoke.mock.calls)).toEqual([
+      [eventUrl, "#own"],
+      [replies, "#own"],
     ]);
   });
   it("withdraws every grant for the audience and confirms by re-reading", async () => {
@@ -352,7 +369,7 @@ describe("revokeAccess", () => {
     ] as const) {
       const event = baseEvent({ visibility, guestListVisible: visibility === "invitees" });
       await publishAccess(storage, eventUrl, event, [invitee(CLEO)]);
-      await revokeAccess(storage, eventUrl, event, [invitee(CLEO)]);
+      await revokeAccess(storage, eventUrl, OWNER);
       for (const url of [eventUrl, replies]) {
         const policy = await policyOf(storage, url);
         expect(publicModes(policy).size).toBe(0);
@@ -365,8 +382,8 @@ describe("revokeAccess", () => {
   });
   it("tolerates a rule that was never granted", async () => {
     const { storage } = await layout();
-    await revokeAccess(storage, eventUrl, baseEvent(), []);
-    await revokeAccess(storage, eventUrl, baseEvent({ visibility: "invitees" }), [invitee(CLEO)]);
+    await revokeAccess(storage, eventUrl, OWNER);
+    await revokeAccess(storage, eventUrl, OWNER);
   });
   it("throws when it cannot confirm the withdrawal", async () => {
     const { storage } = await layout();
@@ -376,7 +393,7 @@ describe("revokeAccess", () => {
       if (url.endsWith(".acl")) throw new Error("offline");
       return write(url, ...rest);
     };
-    await expect(revokeAccess(storage, eventUrl, baseEvent(), [])).rejects.toThrow("confirm");
+    await expect(revokeAccess(storage, eventUrl, OWNER)).rejects.toThrow("confirm");
   });
 });
 

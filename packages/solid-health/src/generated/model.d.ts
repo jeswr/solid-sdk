@@ -131,6 +131,44 @@ export interface ObservationEntity {
   ): Promise<ObservationData | undefined>;
 }
 
+export interface DoseData {
+  "created"?: Date;
+  "statement": string;
+  "medication"?: string;
+  "status": "https://schema.org/CompletedActionStatus" | "https://schema.org/FailedActionStatus";
+  "scheduledTime"?: Date;
+  "startTime"?: Date;
+}
+
+export interface DoseWrapper extends EntityWrapper {
+  "created"?: Date;
+  "statement"?: string;
+  "medication"?: string;
+  "status"?: "https://schema.org/CompletedActionStatus" | "https://schema.org/FailedActionStatus";
+  "scheduledTime"?: Date;
+  "startTime"?: Date;
+}
+
+export interface DoseEntity {
+  readonly name: "Dose";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => DoseWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: DoseData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): DoseData | undefined;
+  serialize(resourceUrl: string, data: DoseData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<DoseData | undefined>;
+}
+
 /** A typed view handle onto ONE sub-node of a composite entity. */
 export interface CompositeNodeHandle<W extends EntityWrapper> {
   readonly name: string;
@@ -170,12 +208,30 @@ export interface ObservationPatientNodeWrapper extends EntityWrapper {
 
 }
 
+export interface DoseDoseNodeWrapper extends EntityWrapper {
+  "created"?: Date;
+  "statement"?: string;
+  "medication"?: string;
+  "patient"?: string;
+  "status"?: "https://schema.org/CompletedActionStatus" | "https://schema.org/FailedActionStatus";
+  "scheduledTime"?: Date;
+  "startTime"?: Date;
+}
+
+export interface DosePatientNodeWrapper extends EntityWrapper {
+
+}
+
 export declare const nodes: {
   readonly "Observation": {
     readonly "observation": CompositeNodeHandle<ObservationObservationNodeWrapper>;
     readonly "code": CompositeNodeHandle<ObservationCodeNodeWrapper>;
     readonly "instant": CompositeNodeHandle<ObservationInstantNodeWrapper>;
     readonly "patient": CompositeNodeHandle<ObservationPatientNodeWrapper>;
+  };
+  readonly "Dose": {
+    readonly "dose": CompositeNodeHandle<DoseDoseNodeWrapper>;
+    readonly "patient": CompositeNodeHandle<DosePatientNodeWrapper>;
   };
 };
 
@@ -187,6 +243,7 @@ export interface GeneratedModel {
   readonly Sleep: SleepEntity;
   readonly Steps: StepsEntity;
   readonly Observation: ObservationEntity;
+  readonly Dose: DoseEntity;
   };
 }
 

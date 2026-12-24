@@ -12,6 +12,7 @@ import {
   limitedText,
   WalletPrivacyError,
   WalletUnsupportedError,
+  walletItem,
 } from "../src/index.js";
 
 const owner = "https://pod.example/profile#me";
@@ -163,6 +164,27 @@ it("creates, reads, conditionally updates and deletes independent records", asyn
   const latest = await repository.read(updated.url);
   await repository.remove({ ...latest, etag: null });
   expect(await repository.list()).toEqual([]);
+});
+it("skips and reports an item of an unknown kind, leaves its file as it is and never writes one", async () => {
+  const { repository, storage } = fixture();
+  await repository.initialise();
+  const known = await repository.save(data);
+  const body = (await walletItem.serialize(known.url, data)).replace('"passport"', '"gift-card"');
+  expect(body).toContain('"gift-card"');
+  const newer = await storage.create(repository.base, body, {
+    name: "newer.ttl",
+    contentType: "text/turtle",
+  });
+  const skipped: string[] = [];
+  expect((await repository.list((url) => skipped.push(url))).map(({ url }) => url)).toEqual([
+    known.url,
+  ]);
+  expect(skipped).toEqual([newer.url]);
+  await expect(repository.read(newer.url)).rejects.toThrow(/invalid metadata/);
+  const kept = await storage.read(newer.url);
+  expect(await new Response(kept.body).text()).toBe(body);
+  const unknown = { ...data, kind: "gift-card" } as unknown as typeof data;
+  await expect(repository.save(unknown)).rejects.toThrow(/valid kind/);
 });
 it("rejects invalid metadata and non-wallet item addresses", async () => {
   const { storage, repository } = fixture();

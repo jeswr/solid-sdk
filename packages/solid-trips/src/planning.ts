@@ -1,15 +1,23 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
-import type { Reservation, Trip } from "./types.js";
+// AUTHORED-BY Claude Opus 5.6
+import { isAllDay } from "./model.js";
+import { airport, placeIn } from "./places.js";
+import type { Reservation, ReservationInput, Trip } from "./types.js";
 
 const DAY = 86_400_000;
 /** Three clear days between bookings starts a new suggestion. */
 export const DEFAULT_GAP_DAYS = 3;
 const key = (value: string) => value.trim().toLocaleLowerCase("en-GB");
-export function bookingKey(item: Reservation): string {
-  return item.reservationNumber?.trim() && item.provider?.trim()
-    ? JSON.stringify([key(item.reservationNumber), key(item.provider)])
+const referenceKey = (item: Reservation, ...leg: string[]) =>
+  item.reservationNumber?.trim() && item.provider?.trim()
+    ? JSON.stringify([key(item.reservationNumber), key(item.provider), ...leg])
     : item.id;
+/** One reference often covers the way out and the way back: each leg is a booking of its own. */
+export function bookingKey(item: Reservation): string {
+  const from = item.fromCode ?? item.from;
+  const to = item.toCode ?? item.to;
+  return from?.trim() && to?.trim() ? referenceKey(item, key(from), key(to)) : referenceKey(item);
 }
 /**
  * Trusted means a verified email markup sender, or the user's own manual record that
@@ -18,20 +26,27 @@ export function bookingKey(item: Reservation): string {
 export function isTrusted(item: Pick<Reservation, "trust" | "origin">): boolean {
   return item.trust === "verified" || (item.origin === "manual" && item.trust !== "unverified");
 }
+/** Whether `shown` is what {@link deduplicate} shows in place of `item` (or is the item itself). */
+export function standsFor(shown: Reservation, item: Reservation): boolean {
+  return (
+    bookingKey(shown) === bookingKey(item) ||
+    (isTrusted(shown) && !isTrusted(item) && referenceKey(shown) === referenceKey(item))
+  );
+}
 /**
  * A trusted copy always beats an untrusted one, whatever its timestamp, so a spoofed
  * later email cannot replace a verified booking. Within a trust rank the newest
  * `modified` wins; equal timestamps use the lexical identifier for stable results.
+ * Under a trusted booking's reference an untrusted one is left out even for another journey:
+ * otherwise a spoofed "change of route" would show up beside it.
  */
 export function deduplicate(reservations: readonly Reservation[]): Reservation[] {
+  const vouched = new Set(reservations.filter(isTrusted).map((item) => referenceKey(item)));
   const byKey = new Map<string, Reservation>();
   for (const item of reservations) {
+    if (!isTrusted(item) && vouched.has(referenceKey(item))) continue;
     const k = bookingKey(item);
     const old = byKey.get(k);
-    if (old && isTrusted(old) !== isTrusted(item)) {
-      if (isTrusted(item)) byKey.set(k, item);
-      continue;
-    }
     const parsedTime = Date.parse(item.modified ?? "");
     const parsedPrevious = Date.parse(old?.modified ?? "");
     const time = Number.isFinite(parsedTime) ? parsedTime : Number.NEGATIVE_INFINITY;
@@ -47,13 +62,19 @@ function clock(value: string | undefined): string {
   if (local.length === 5) return `${local}:00`;
   return local.includes(".") ? local.replace(/0+$/, "").replace(/\.$/, "") : local;
 }
+/** A trip's bookings, one per confirmation: the copy {@link deduplicate} prefers. */
+export function tripBookings(
+  trip: Pick<Trip, "reservations">,
+  reservations: readonly Reservation[],
+): Reservation[] {
+  const ids = new Set(trip.reservations);
+  const linked = reservations.filter((item) => ids.has(item.id));
+  return deduplicate(reservations).filter((entry) => linked.some((item) => standsFor(entry, item)));
+}
 /** Keep calendar dates and local clock spelling; never infer a zone from a place. */
 export function itinerary(trip: Pick<Trip, "reservations">, reservations: readonly Reservation[]) {
-  const ids = new Set(trip.reservations);
-  const members = reservations.filter((item) => ids.has(item.id));
-  const keys = new Set(members.map(bookingKey));
   const days = new Map<string, Reservation[]>();
-  for (const item of deduplicate(reservations).filter((entry) => keys.has(bookingKey(entry)))) {
+  for (const item of tripBookings(trip, reservations)) {
     const date = item.start?.slice(0, 10) ?? "Undated";
     days.set(date, [...(days.get(date) ?? []), item]);
   }
@@ -65,6 +86,117 @@ export function itinerary(trip: Pick<Trip, "reservations">, reservations: readon
         (a, b) => clock(a.start).localeCompare(clock(b.start)) || a.id.localeCompare(b.id),
       ),
     }));
+}
+/** A stay or a hire has two moments worth a line of their own: taking it up and giving it back. */
+const HELD: ReadonlySet<string> = new Set(["LodgingReservation", "RentalCarReservation"]);
+export interface TripMoment {
+  item: Reservation;
+  /** `end` is a check-out or a car's return; every other booking is only its `start`. */
+  phase: "start" | "end";
+}
+export interface TripDay {
+  date: string;
+  moments: TripMoment[];
+  /** Stays that began on an earlier day and end on a later one. */
+  staying: Reservation[];
+  /** The day is outside the trip's own dates, and shown because something is booked on it. */
+  outside: boolean;
+}
+/** Longer trips list only the days with something on them. */
+export const MAX_LISTED_DAYS = 92;
+/** Every day of a trip in order, free ones included, with what happens on it. */
+export function tripDays(
+  trip: Pick<Trip, "reservations" | "startDate" | "endDate">,
+  reservations: readonly Reservation[],
+): { days: TripDay[]; undated: Reservation[] } {
+  const items = tripBookings(trip, reservations);
+  const undated = items.filter((item) => !item.start);
+  const byDate = new Map<string, TripMoment[]>();
+  const put = (date: string, moment: TripMoment) =>
+    byDate.set(date, [...(byDate.get(date) ?? []), moment]);
+  for (const item of items) {
+    if (!item.start) continue;
+    put(item.start.slice(0, 10), { item, phase: "start" });
+    if (HELD.has(item.kind) && item.end && item.end.slice(0, 10) >= item.start.slice(0, 10))
+      put(item.end.slice(0, 10), { item, phase: "end" });
+  }
+  const first = dayNumber(trip.startDate);
+  const length = (dayNumber(trip.endDate) - first) / DAY + 1;
+  if (length >= 1 && length <= MAX_LISTED_DAYS)
+    for (let day = 0; day < length; day++) {
+      const date = new Date(first + day * DAY).toISOString().slice(0, 10);
+      if (!byDate.has(date)) byDate.set(date, []);
+    }
+  const time = ({ item, phase }: TripMoment) => clock(phase === "start" ? item.start : item.end);
+  const days = [...byDate]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, moments]) => ({
+      date,
+      moments: moments.sort(
+        (a, b) =>
+          time(a).localeCompare(time(b)) ||
+          // Out of one room before into the next, when neither gives a time.
+          a.phase.localeCompare(b.phase) ||
+          a.item.id.localeCompare(b.item.id),
+      ),
+      staying: items.filter(
+        (item) =>
+          item.kind === "LodgingReservation" &&
+          !!item.start &&
+          !!item.end &&
+          item.start.slice(0, 10) < date &&
+          item.end.slice(0, 10) > date,
+      ),
+      outside: date < trip.startDate || date > trip.endDate,
+    }));
+  return { days, undated };
+}
+const place = (code: string | undefined, name: string | undefined) =>
+  airport(code)?.city ?? name ?? code;
+/** What to call a booking: its own name, or one made from what it is and where it goes. */
+export function bookingName(item: ReservationInput): string {
+  if (item.title?.trim()) return item.title;
+  const to = place(item.toCode, item.to);
+  const from = place(item.fromCode, item.from);
+  const journey = (kind: string) =>
+    to
+      ? `${kind} to ${to}`
+      : from
+        ? `${kind} from ${from}`
+        : item.number
+          ? `${kind} ${item.number}`
+          : kind;
+  switch (item.kind) {
+    case "FlightReservation":
+      return journey("Flight");
+    case "TrainReservation":
+      return journey("Train");
+    case "BusReservation":
+      return journey("Bus");
+    case "LodgingReservation":
+      return item.provider ?? "Somewhere to stay";
+    case "FoodEstablishmentReservation":
+      return item.provider ?? "Table reservation";
+    case "RentalCarReservation":
+      return item.provider ? `Hire car from ${item.provider}` : "Hire car";
+    default:
+      return item.provider ?? "Event";
+  }
+}
+/**
+ * How long a booking lasts, in minutes. Two offsets give the real length. Without both, only
+ * something that stays in one place can be measured, because a journey may change clocks.
+ */
+export function bookingMinutes(item: Pick<ReservationInput, "kind" | "start" | "end">) {
+  const { start, end } = item;
+  if (!start || !end || isAllDay(start) || isAllDay(end)) return undefined;
+  const zoned = /(?:Z|[+-]\d{2}:\d{2})$/;
+  const both = zoned.test(start) && zoned.test(end);
+  const travels = ["FlightReservation", "TrainReservation", "BusReservation"].includes(item.kind);
+  if (!both && travels) return undefined;
+  const stamp = (value: string) => Date.parse(both ? value : `${value.replace(zoned, "")}Z`);
+  const minutes = Math.round((stamp(end) - stamp(start)) / 60_000);
+  return minutes > 0 ? minutes : undefined;
 }
 function dayNumber(value: string | undefined): number {
   return Date.parse(`${value?.slice(0, 10)}T00:00:00Z`);
@@ -139,11 +271,20 @@ export function groupIntoTrips(
   return groups.map((members) => {
     const first = members[0] as Reservation;
     const end = Math.max(...members.map(lastDay));
-    const place = destination(first);
+    // A hotel read from a confirmation may say only its dates: the flight after it says where.
+    const placed = members.find((item) => item.toCode ?? item.to ?? item.location ?? item.address);
+    // The code stays the thing compared above; people read the city.
+    const where =
+      placed &&
+      (airport(placed.toCode)?.city ??
+        (placed.toCode || placed.to || placed.location
+          ? undefined
+          : placeIn(placed.address)?.name) ??
+        destination(placed));
     return {
       id: `suggestion:${encodeURIComponent(first.id)}`,
-      name: `Trip to ${place}`,
-      destination: place,
+      name: where ? `Trip to ${where}` : bookingName(first),
+      destination: where,
       startDate: first.start?.slice(0, 10) as string,
       endDate: new Date(end).toISOString().slice(0, 10),
       reservations: members.map((entry) => entry.id),

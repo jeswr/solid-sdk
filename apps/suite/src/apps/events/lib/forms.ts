@@ -9,10 +9,6 @@ import {
   validateInvitee,
 } from "@jeswr/solid-events";
 
-export function localDateTime(date?: Date): string {
-  if (!date) return "";
-  return new Date(+date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-}
 export function invitationForm(
   form: FormData,
   owner: string,
@@ -57,41 +53,115 @@ export function invitationForm(
   validateEvent(data);
   return data;
 }
-export function inviteesFromText(value: string, now = new Date()): InviteeData[] {
-  const values = [
-    ...new Set(
-      value
-        .split(/\r?\n/)
-        .map((s) => s.trim())
-        .filter(Boolean),
-    ),
-  ];
-  if (values.length > 50) throw new TypeError("Invite up to 50 people at a time");
-  return values.map((webId) => {
-    const invitee = { webId, event: "https://invitation.example/pending#it", invitedAt: now };
+/** The most people one event takes in one go. */
+export const MAX_INVITED = 50;
+/** People chosen in the guest picker, or pasted into it as WebIDs, as guest records. */
+export function inviteesFrom(
+  people: readonly { webId: string; displayName?: string | undefined }[],
+  now = new Date(),
+): InviteeData[] {
+  const chosen = [...new Map(people.map((person) => [person.webId, person])).values()];
+  if (chosen.length > MAX_INVITED)
+    throw new TypeError(`Invite up to ${MAX_INVITED} people at a time`);
+  return chosen.map(({ webId, displayName }) => {
+    const invitee = {
+      webId,
+      ...(displayName?.trim() ? { displayName: displayName.trim() } : {}),
+      // The repository replaces this with the event's own address when it saves the record.
+      event: "https://invitation.example/pending#it",
+      invitedAt: now,
+    };
     validateInvitee(invitee);
     return invitee;
   });
 }
-export type EventFilter = "Upcoming" | "Past" | "Drafts" | "Cancelled";
+
+const DAY = 86_400_000;
+const HOUR = 3_600_000;
+/** The same wall-clock time `days` later, whatever the clocks do in between. */
+function daysLater(date: Date, days: number): Date {
+  const moved = new Date(date);
+  moved.setDate(moved.getDate() + days);
+  return moved;
+}
+/** Where a new event starts: Saturday at 19:00 for three hours, at least two days away. */
+export function defaultTimes(now: Date): { start: Date; end: Date } {
+  const start = daysLater(now, 2);
+  start.setDate(start.getDate() + ((6 - start.getDay() + 7) % 7));
+  start.setHours(19, 0, 0, 0);
+  return { start, end: new Date(+start + 3 * HOUR) };
+}
+/** The end that keeps an event's length when its start moves. */
+function followStart(end: Date, from: Date, to: Date): Date {
+  if (end <= from) return end <= to ? new Date(+to + 3 * HOUR) : end;
+  return new Date(+end + (+to - +from));
+}
+/** A date and time input's values, in local time. Either is empty until it is filled in. */
+export interface DateFields {
+  day: string;
+  time: string;
+}
+const two = (value: number) => String(value).padStart(2, "0");
+export function dateFields(date: Date | undefined | null): DateFields {
+  if (!date) return { day: "", time: "" };
+  return {
+    day: `${String(date.getFullYear()).padStart(4, "0")}-${two(date.getMonth() + 1)}-${two(date.getDate())}`,
+    time: `${two(date.getHours())}:${two(date.getMinutes())}`,
+  };
+}
+/** What two inputs mean; undefined while they are empty. `original` is what they started from:
+ * untouched, they keep it exactly, with any seconds and the second of two equal clock times. */
+export function readDate(
+  { day, time }: DateFields,
+  what: string,
+  original?: Date,
+): Date | undefined {
+  if (!day && !time) return undefined;
+  if (!time) throw new TypeError(`Add a time to ${what}.`);
+  if (!day) throw new TypeError(`Add a date to ${what}.`);
+  const first = dateFields(original);
+  if (original && first.day === day && first.time === time) return original;
+  return new Date(`${day}T${time}`);
+}
+/** Change the start. The end moves with it, by `last`, the start before it was cleared to type
+ * another, so that the event keeps its length. */
+export function moveStart(
+  start: DateFields,
+  end: DateFields,
+  last: Date,
+): { end: DateFields; last: Date } {
+  if (!start.day || !start.time) return { end, last };
+  const next = new Date(`${start.day}T${start.time}`);
+  const until = end.day && end.time ? new Date(`${end.day}T${end.time}`) : null;
+  return { end: until ? dateFields(followStart(until, last, next)) : end, last: next };
+}
+/** The details of another event to start a new one from: same weekday and time, in the future. */
+export function duplicateOf(event: Invitation, now: Date): Partial<Invitation> {
+  let days = 7;
+  while (+daysLater(event.startDate, days) < +now + DAY) days += 7;
+  const { url: _url, etag: _etag, endDate, rsvpDeadline, ...details } = event;
+  return {
+    ...details,
+    startDate: daysLater(event.startDate, days),
+    ...(endDate ? { endDate: daysLater(endDate, days) } : {}),
+    ...(rsvpDeadline ? { rsvpDeadline: daysLater(rsvpDeadline, days) } : {}),
+  };
+}
+export type EventFilter = "upcoming" | "past" | "drafts" | "cancelled";
 export function filterInvitations(
   events: readonly Invitation[],
   filter: EventFilter,
   now: Date,
 ): Invitation[] {
   return events
-    .filter((e) =>
-      filter === "Cancelled"
-        ? e.eventStatus === EVENT_STATUS.cancelled
-        : filter === "Drafts"
-          ? e.publication === "draft" && e.eventStatus !== EVENT_STATUS.cancelled
-          : e.publication === "published" &&
-            e.eventStatus !== EVENT_STATUS.cancelled &&
-            (filter === "Past"
-              ? (e.endDate ?? e.startDate) < now
-              : (e.endDate ?? e.startDate) >= now),
-    )
+    .filter((e) => filterOf(e, now) === filter)
     .sort((a, b) =>
-      filter === "Past" ? +b.startDate - +a.startDate : +a.startDate - +b.startDate,
+      filter === "past" ? +b.startDate - +a.startDate : +a.startDate - +b.startDate,
     );
+}
+/** The one list an event belongs to. */
+export function filterOf(event: Invitation, now: Date): EventFilter {
+  if (event.eventStatus === EVENT_STATUS.cancelled) return "cancelled";
+  if (event.publication === "draft") return "drafts";
+  return (event.endDate ?? event.startDate) < now ? "past" : "upcoming";
 }

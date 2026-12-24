@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 
+import "./helpers/british-dates";
 import { tokens } from "@jeswr/suite-ui/tokens";
 import { describe, expect, it } from "vitest";
 import type { CalendarEvent, RecurrenceRule } from "../src/apps/calendar/lib/model";
@@ -8,6 +9,7 @@ import {
   addDays,
   addMonths,
   agendaGroups,
+  browserWeekStart,
   calendarColour,
   calendarHref,
   dateKey,
@@ -16,8 +18,10 @@ import {
   eventTime,
   isView,
   localDate,
+  newEventTimes,
   type Occurrence,
   occursOn,
+  openingMinute,
   PALETTE,
   parseDate,
   preferencesKey,
@@ -28,7 +32,9 @@ import {
   reconcileOccurrence,
   recurrenceSummary,
   reminderSummary,
+  spansDays,
   stepDate,
+  storedPreferences,
   viewForKey,
   visibleRange,
 } from "../src/apps/calendar/state/view";
@@ -131,6 +137,7 @@ describe("Calendar view and preference pure logic", () => {
       hidden: ["work"],
       view: "day",
       weekStart: 0,
+      weekStartChosen: true,
     });
     for (const weekStart of [-1, 7, 2.5, "1"])
       expect(readPreferences(JSON.stringify({ weekStart }), 1)).toEqual(defaults);
@@ -176,7 +183,7 @@ describe("Calendar view and preference pure logic", () => {
     );
     expect(
       recurrenceSummary({ frequency: "DAILY", interval: 1, until: "2026-12-01", byDay: [] }),
-    ).toBe("Daily · until 2026-12-01");
+    ).toBe("Daily · until 1 Dec 2026");
     for (const frequency of ["DAILY", "MONTHLY", "YEARLY"] as RecurrenceRule["frequency"][]) {
       expect(recurrenceSummary({ frequency })).toMatch(/Daily|Monthly|Yearly/);
       expect(recurrenceSummary({ frequency, interval: 2 })).toMatch(/Every 2 (days|months|years)/);
@@ -217,8 +224,8 @@ describe("Calendar view and preference pure logic", () => {
 it("groups only visible agenda days and repeats multi-day events on each day", () => {
   const trip = occurrence({ name: "trip", start: "2026-10-31", end: "2026-11-03" });
   expect(agendaGroups([trip], "2026-11-01", "2026-11-04")).toEqual([
-    { day: "2026-11-01", events: [trip] },
-    { day: "2026-11-02", events: [trip] },
+    { day: "2026-11-01", events: [trip], tasks: [] },
+    { day: "2026-11-02", events: [trip], tasks: [] },
   ]);
   expect(agendaGroups([], "2026-11-01", "2026-11-01")).toEqual([]);
 });
@@ -292,5 +299,71 @@ describe("viewForKey", () => {
     expect(viewForKey("week", { key: "Enter" })).toBeUndefined();
     for (const modifier of ["altKey", "ctrlKey", "metaKey", "shiftKey"])
       expect(viewForKey("week", { key: "ArrowRight", [modifier]: true })).toBeUndefined();
+  });
+});
+
+describe("phone and new-event helpers", () => {
+  it("shortens a phone's title to the days it shows", () => {
+    expect(rangeTitle("month", "2026-12-23", 1, true)).toBe("December 2026");
+    expect(rangeTitle("day", "2026-12-23", 1, true)).toBe("Wed 23 Dec");
+    expect(rangeTitle("week", "2026-12-23", 1, true)).toBe("21 – 27 Dec");
+    expect(rangeTitle("week", "2026-12-30", 1, true)).toBe("28 Dec – 3 Jan");
+  });
+  it("takes the first day of the week from the first language that names a region", () => {
+    expect(browserWeekStart(["en-GB"])).toBe(1);
+    expect(browserWeekStart(["en-US", "en-GB"])).toBe(0);
+    expect(browserWeekStart(["en", "not a tag", "en-US"])).toBe(0);
+    expect(browserWeekStart(["en"])).toBe(1);
+    expect(browserWeekStart([])).toBe(1);
+  });
+  it("stores the first day of the week only once someone chose it", () => {
+    const base = { hidden: [], view: "week", weekStart: 0 } as const;
+    expect(storedPreferences({ ...base, hidden: [] })).toBe('{"hidden":[],"view":"week"}');
+    const chosen = storedPreferences({ ...base, hidden: [], weekStartChosen: true });
+    expect(readPreferences(chosen, 1)).toEqual({ ...base, weekStartChosen: true });
+    // Stored by an earlier version that always wrote it: follows the browser again.
+    expect(readPreferences(chosen, 0)).toEqual(base);
+  });
+  it("starts a new event at the next full hour today and at 09:00 on another day", () => {
+    const now = new Date(2026, 11, 23, 18, 20);
+    expect(newEventTimes("2026-12-23", now)).toEqual({
+      start: new Date(2026, 11, 23, 19),
+      end: new Date(2026, 11, 23, 20),
+    });
+    expect(newEventTimes("2026-12-24", now).start).toEqual(new Date(2026, 11, 24, 9));
+    expect(newEventTimes("2020-01-01").start).toEqual(new Date(2020, 0, 1, 9));
+  });
+  it("opens a time grid near now, else before the first timed event, else at eight", () => {
+    const days = ["2026-12-23", "2026-12-24"];
+    const events = [
+      occurrence({ name: "x", start: "2026-12-24", end: "2026-12-25" }),
+      occurrence({
+        name: "x",
+        start: new Date(2026, 11, 24, 10, 15),
+        end: new Date(2026, 11, 24, 11),
+      }),
+    ];
+    const elsewhere = new Date(2026, 0, 1);
+    expect(openingMinute(events, days, new Date(2026, 11, 23, 18, 20))).toBe(18 * 60 + 20 - 90);
+    expect(openingMinute(events, days, new Date(2026, 11, 23, 0, 20))).toBe(0);
+    expect(openingMinute(events, days, elsewhere)).toBe(9 * 60 + 45);
+    expect(openingMinute(events.slice(0, 1), days, elsewhere)).toBe(480);
+  });
+  it("gives whole-day rows to all-day events and timed ones of a day or longer", () => {
+    const start = new Date(2026, 11, 23, 12);
+    expect(spansDays({ name: "a", start: "2026-12-23" })).toBe(true);
+    expect(spansDays({ name: "a", start })).toBe(false);
+    expect(spansDays({ name: "a", start, end: new Date(2026, 11, 24, 6) })).toBe(false);
+    expect(spansDays({ name: "a", start, end: new Date(2026, 11, 24, 12) })).toBe(true);
+  });
+  it("lists tasks in the agenda on the day they are due", () => {
+    const task = { url: "t", title: "Pay", projectTitle: "Home", due: "2026-12-24", href: "/t" };
+    expect(agendaGroups([], "2026-12-23", "2026-12-26", [task])).toEqual([
+      { day: "2026-12-24", events: [], tasks: [task] },
+    ]);
+  });
+  it("says when a series ends by a date or an instant", () => {
+    const until = new Date(2026, 11, 1, 23, 59);
+    expect(recurrenceSummary({ frequency: "DAILY", until })).toBe("Daily · until 1 Dec 2026");
   });
 });

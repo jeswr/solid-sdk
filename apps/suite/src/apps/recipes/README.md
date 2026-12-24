@@ -1,36 +1,41 @@
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Codex GPT-6 -->
-# Recipes first cut (sst-889p)
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+# Recipes
 
-`/recipes` uses AppFrame, the shell pod session and @jeswr/solid-recipe. Demo mode
-seeds fictional recipes and a weekly plan through the same SDK store used for live
-pods. The recipe box supports search, category/cuisine/favourite filters and
-opt-in external images fetched without credentials. Cook mode has larger text,
-ingredient and step checklists, quantity scaling and optional screen wake lock.
-The editor includes durations, yield, source, nutrition, rating and metadata; import
-previews pasted HTML/JSON-LD in the editor before saving. Weekly plans link recipes
-to days and support week navigation.
+`/recipes` holds a recipe box, a meal plan and a shopping list over
+[`@jeswr/solid-recipe`](../../../../../packages/solid-recipe/README.md). Demo mode seeds
+fictional recipes, their illustrations and a week's plan through the same store that a live
+pod uses.
 
-The state controller paints optimistically and serialises writes. It removes failed
-intents from the queue and recomputes from confirmed data, shows a toast on failure,
-fences stale refreshes and disposes account-specific work on unmount. The editor
-keeps its starting version and stays open on failure. Recipe and meal plan writes
-require verified owner-only access.
+## Where things are
 
-Already-open recipes and cook-mode checklists remain usable offline. Save controls
-require reconnection; this first cut has no durable recipe cache or offline write queue.
-Keep an unfinished form open while reconnecting. The shell service worker supplies
-its own route fallback. This app does not copy another app's cache or store code.
+- `lib/address.ts`: the address is the state. The view, open recipe, cook mode, servings, week,
+  filters and sort are query parameters, changed through the history API so that moving about
+  needs no request and works without a connection.
+- `state/recipe-state.ts`: paints changes at once and saves them one at a time. A failed change
+  is dropped and the rest are recomputed from what the pod confirmed.
+- `state/device.ts`: what belongs to this device and not the pod, kept per account in
+  localStorage and removed on signing out: shopping ticks and choices, cooking progress, timers,
+  units, and whether to load web pictures.
+- `state/pictures.ts`: pictures in the pod show by themselves. Pictures on other websites are
+  fetched, without credentials or a referrer, only after the person chooses "Load pictures" or
+  "Save a copy of the picture to my pod".
+- `lib/kitchen.ts`: where each recipe has got to, and the running timers. `components/alarm.ts`
+  sounds them while Recipes is open.
+- `lib/shopping.ts`: which meals to shop for, and "Send to Tasks", which adds tasks to a project
+  called Shopping through the Tasks store and skips items already open there.
 
-The standard ingredient and instruction predicates carry clean text; private ordered
-copies preserve positions and duplicates (see the package's "Exact divergences").
-Generated repeated step composites are not admitted. New meal plans use their own
-Type Index registration and container; legacy co-located plans remain readable.
-Unreadable files produce a quiet notice while valid recipes remain available.
-Favouriting preserves cook mode, scale and checklists. No other app's production
-code was copied or required for extraction.
+## Behaviour to keep
 
-`test/recipes*` covers lib, state, provider and demo behavior. The Playwright spec
-`e2e/recipes.spec.ts` covers demo import, persisted creation, cooking, scaling and
-planning at 375/768/1280 pixels with axe checks. Run that spec outside the port-restricted
-sandbox. The package diff still needs the mandatory Claude review before merge.
+- One recipe per day: that is the stored meal plan. Moving a meal onto a planned day swaps them.
+- Deleting a recipe asks first, names the days it is planned for, clears them, and removes its
+  picture once no other recipe uses it. A duplicate shares the picture.
+- Importing from a link happens on a click and tells the person plainly when the site refuses;
+  most recipe sites do, because browsers need their permission. The alternatives are the page's
+  text, its source, or a saved file. Every import opens in the form before it is saved.
+- Recipe, plan and picture writes need verified owner-only access.
+- Recipes that are open stay usable offline. Saving waits for a connection.
+
+`test/recipes*` covers `lib`, `state` and the main journeys; `e2e/recipes.spec.ts` drives them
+in a browser on a phone and a desktop, with axe checks.

@@ -2626,6 +2626,9 @@ importers:
       '@jeswr/solid-events':
         specifier: workspace:*
         version: link:../../packages/solid-events
+      '@jeswr/solid-health':
+        specifier: workspace:*
+        version: link:../../packages/solid-health
       '@jeswr/solid-health-diary':
         specifier: workspace:*
         version: link:../../packages/solid-health-diary

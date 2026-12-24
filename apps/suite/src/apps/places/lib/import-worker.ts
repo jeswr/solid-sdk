@@ -1,6 +1,9 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import { IMPORT_LIMITS, type TimelineImport } from "@jeswr/solid-places/timeline";
-/** A dedicated worker keeps JSON parsing cancellable without freezing the page. */
+
+const ACCEPTED = /\.(?:json|geojson|gpx|kml)$/i;
+/** A dedicated worker keeps parsing cancellable without freezing the page. */
 export function readTimeline(
   file: File,
   signal: AbortSignal,
@@ -11,8 +14,12 @@ export function readTimeline(
       reject(new RangeError("Choose a file smaller than 32 MiB."));
       return;
     }
-    if (!file.name.toLowerCase().endsWith(".json")) {
-      reject(new TypeError("Extract the JSON files from your Takeout zip first."));
+    if (/\.(?:zip|kmz|tgz)$/i.test(file.name)) {
+      reject(new TypeError("This is a compressed file. Extract it, then choose the file inside."));
+      return;
+    }
+    if (!ACCEPTED.test(file.name)) {
+      reject(new TypeError("Choose a .json, .geojson, .gpx or .kml file."));
       return;
     }
     if (signal.aborted) {
@@ -38,11 +45,11 @@ export function readTimeline(
     worker.onmessage = (event: MessageEvent<{ data?: TimelineImport; error?: string }>) => {
       cleanup();
       if (event.data.data) resolve(event.data.data);
-      else reject(new Error(event.data.error ?? "Could not read this Timeline file."));
+      else reject(new Error(event.data.error ?? "Could not read this file."));
     };
     worker.onerror = () => {
       cleanup();
-      reject(new Error("Could not read this Timeline file."));
+      reject(new Error("Could not read this file."));
     };
     worker.postMessage(file);
   });
