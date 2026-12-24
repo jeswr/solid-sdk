@@ -96,10 +96,11 @@ function Origin({ url, joined }: { url: string; joined: boolean }) {
 }
 
 function ClosedRoom({ url, joined }: { url: string; joined: JoinedRoom | undefined }) {
-  const { local } = useChat();
+  const { local, outbox } = useChat();
   const actions = useChatActions();
   const [busy, setBusy] = useState(false);
   const known = local.knownRoom(url);
+  const unsent = outbox.some((item) => item.room === url && item.status === "failed");
   return (
     <div className="chat-state chat-consent">
       <AppHeading>{known?.name || "Open a conversation in another pod?"}</AppHeading>
@@ -112,6 +113,11 @@ function ClosedRoom({ url, joined }: { url: string; joined: JoinedRoom | undefin
         Whoever runs that pod can see that you opened it, and stores what you write in it. They can
         change or delete it. Your other files stay private.
       </p>
+      {unsent && (
+        <p role="status">
+          You wrote something here that wasn't sent. Open the conversation to send or discard it.
+        </p>
+      )}
       <RoomConsent rooms={[url]} />
       <div className="chat-consent-actions">
         <Link href="/chat">Not now</Link>
@@ -125,7 +131,15 @@ function ClosedRoom({ url, joined }: { url: string; joined: JoinedRoom | undefin
               void actions
                 .leave(url)
                 .then(
-                  () => toast("Removed from your list"),
+                  (undo) =>
+                    toast("Removed from your list", {
+                      action: {
+                        label: "Undo",
+                        onClick: () => {
+                          void undo().catch(() => toast.error("Couldn't undo"));
+                        },
+                      },
+                    }),
                   () => toast.error("Couldn't remove it"),
                 )
                 .finally(() => setBusy(false));
@@ -208,8 +222,10 @@ export function RemoteFailure({
 }
 
 /** One consent for every joined room that is closed, listing each address. */
-export function ReopenRooms({ rooms }: { rooms: readonly string[] }) {
+export function ReopenRooms({ rooms: joined }: { rooms: readonly string[] }) {
   const { session } = useChat();
+  // All open or none, so an address Chat would not open on its own is left out of the group.
+  const rooms = joined.filter((room) => remoteRoom(room, session.storageUrl) === room);
   const [asking, setAsking] = useState(false);
   if (rooms.length < 2 || !roomGrantOf(session)) return null;
   return (

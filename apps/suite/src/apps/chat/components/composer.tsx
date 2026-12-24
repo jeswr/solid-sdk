@@ -118,13 +118,20 @@ export function Composer({
   // Files can be dropped anywhere on the conversation, not only on the message field.
   const accept = useRef(addFiles);
   accept.current = addFiles;
+  const refusal = useRef("");
+  refusal.current = uploading
+    ? "Wait for the upload to finish, then drop the file again."
+    : editing
+      ? "Finish your edit before attaching a file."
+      : "You can't attach a file here.";
   useEffect(() => {
     const area = form.current?.closest<HTMLElement>(".chat-room, .chat-thread");
-    if (!area || !canAttach) return;
+    if (!area) return;
+    // Taken in hand even when it can't be attached: the browser would leave Chat to open the file.
     const over = (event: DragEvent) => {
       if (!hasFiles(event.dataTransfer)) return;
       event.preventDefault();
-      setDropping(true);
+      setDropping(canAttach);
     };
     const leave = (event: DragEvent) => {
       if (!(event.relatedTarget instanceof Node && area.contains(event.relatedTarget)))
@@ -134,7 +141,8 @@ export function Composer({
       setDropping(false);
       if (!hasFiles(event.dataTransfer)) return;
       event.preventDefault();
-      void accept.current([...(event.dataTransfer?.files ?? [])]);
+      if (canAttach) void accept.current([...(event.dataTransfer?.files ?? [])]);
+      else toast(refusal.current);
     };
     area.addEventListener("dragover", over);
     area.addEventListener("dragleave", leave);

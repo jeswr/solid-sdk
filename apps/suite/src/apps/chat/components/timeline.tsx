@@ -48,6 +48,7 @@ import { PersonMenu } from "./person-menu";
 type TimelineMessage = Message & {
   status?: "sending" | "failed" | undefined;
   unsaved?: true | undefined;
+  kept?: true | undefined;
   stale?: true | undefined;
   queueId?: string | undefined;
 };
@@ -279,9 +280,11 @@ function MessageArticle({
             <span>
               {message.stale
                 ? "Not sent: this message was written over a day ago, and the room may have changed since. Retry sends it to the room as it is now."
-                : message.unsaved
-                  ? "Couldn't send message. It wasn't saved for offline sending."
-                  : "Couldn't send message."}
+                : message.kept
+                  ? "Not sent. It's kept on this device until you retry or discard it."
+                  : message.unsaved
+                    ? "Couldn't send message. It wasn't saved for offline sending."
+                    : "Couldn't send message."}
             </span>
             <Button size="sm" variant="outline" onClick={() => retry(message.id)}>
               Retry

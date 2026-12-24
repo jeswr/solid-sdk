@@ -199,7 +199,11 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   (`moderate`) for other members’ messages. Joining records a room locally and
   never grants remote posting rights.
 - Profiles are parsed by the model and cached per client. Profiles outside the storage path
-  use the separately injected public transport with credentials omitted and redirects refused.
+  use the separately injected public transport with credentials omitted and redirects refused,
+  and 5 s to answer. Asking somebody's server tells it who is reading, and when, so a person only a
+  room in another pod or an unverifiable author names (see “Rooms in other pods”) is asked about
+  only on the room's host, one's own host, or when they are in Contacts (`inContacts`). Anyone else
+  shows as `personLabel`. People in one's own rooms, or whom the reader chose to write to, are asked.
   Message URLs are linkified;
   preview metadata, images and arbitrary link destinations are never fetched.
 - `search(source, { days = 30, maxRooms = 50, timeZone, signal? })` searches only joined rooms,
@@ -275,10 +279,22 @@ Chat sends nothing to another pod until the person agrees to open that exact roo
   what is on its way. The outbox sends through the same call, so a retry after leaving goes nowhere.
 - **What is read is hostile.** 1 MiB a document (a larger one is dropped like unreadable data), 200
   members and files, 5,000 messages a page, 20,000 characters a message, one-line names without
-  direction overrides, times held to the day a message is stored under, and only messages inside
-  the room. Creator controls (add, remove, moderate, repair access) need the room to be in one's
-  own pod. Profile names are never asked of a private or local address (`publicHost`).
+  direction overrides, times held to the day a message is stored under and never later than now, and
+  only messages inside the room. Creator controls (add, remove, moderate, repair access) need the room to be in one's
+  own pod. A profile is never asked of a private or local address (`publicHost`), nor of a host
+  that only the room's member list, creator or message authors name (see Profiles above). The same
+  goes for authors in old-format rooms in one's own pod, and for members of SolidOS chats.
   At most 500 people are asked in a session (`MAX_PROFILES`).
+- **Whose conversation it is.** Whoever keeps a room writes its member list, so a room elsewhere is
+  the direct conversation with somebody only when it is inside a storage (`pim:storage`) that their
+  own profile declares. `directOf` alone decides, and sets `isDirect` for the list, avatars,
+  `createDirect` and the new-conversation page. Until it is known, or when the profile says nothing,
+  the room is an ordinary one named by its host (`roomTitle`), and `claimedPartner` keeps what it
+  says of itself. A profile that failed is asked for again after a minute. Choosing to write to
+  somebody lets their profile be asked for, so `createDirect` decides again. List rows show the host.
+- **Unsent messages** to a room elsewhere are never queued. Their text is kept on the device from the
+  moment of sending until delivery or Discard. After a reload the row shows as not sent, and only
+  Retry, with the room open, sends it.
 - **Isolation.** `joinedRooms` never waits for another pod. `RemoteRooms` (state) reads each open
   room on its own and asks a failing one after 30 s, doubling to 10 minutes. The name shown while a
   room is closed is this device's copy (`ChatLocalState.knownRoom`), removed on leaving.
@@ -293,12 +309,20 @@ on failure), and the list every minute. A demo pod reports its own changes and i
 
 ## Blocking and reporting
 
-- Blocks are `as:Block` activities in `settings/chat-blocked.ttl` in the owner's pod (model README),
-  with a copy in localStorage so nothing shows while they load. `setBlocked` leaves blocked people
+- Blocks are `as:Block` activities in `settings/chat-blocked/people.ttl` in the owner's pod (model
+  README), with a copy in localStorage so nothing shows while they load. The folder is shown to be
+  the owner's alone before each write (`src/lib/private-container.ts`). When it can't be, nothing is
+  written: the block is kept on this device only, the interface says so, and the next block the pod
+  can keep takes it along. `setBlocked` leaves blocked people
   out of unread counts, previews, reactions and search. Their messages stay in `messages()`; the
-  timeline collapses them. A direct conversation with them, and invitations that name them alone,
-  are not listed. The person is not told and keeps whatever access they have.
+  timeline collapses them. A direct conversation with them, a room elsewhere that claims to be one,
+  and invitations that name them alone, are not listed. The person is not told and keeps whatever
+  access they have.
   The name they had when blocked is kept on this device, so the list does not ask their server.
+- Anything outside Chat that shows what people send calls `loadBlockedWebIds(session)`
+  (`state/blocked-list.ts`) and leaves out senders in the set. It adds this device's blocks to the
+  pod's, and answers from this device's copy when the pod can't be read. It never rejects.
 - `report` sends one `as:Announce` of the message to the room's creator through the shared
   notifier, with the reason, note, address and quoted text as its content. There is no flag verb
-  in the notifier's vocabulary. Nothing goes to anyone else.
+  in the notifier's vocabulary. Nothing goes to anyone else. A room elsewhere names its own creator,
+  so it is offered only when the room is in that person's declared storage (`keeps`).

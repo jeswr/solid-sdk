@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { Room } from "../lib/client";
+import { type Room, roomTitle } from "../lib/client";
 import { avatarTone, initials, personLabel } from "../lib/text";
 import { useChat } from "../state/chat-context";
 import { useProfile } from "./chat-app";
@@ -41,6 +41,6 @@ export function RoomAvatar({ room }: { room: Room }) {
   return room.isDirect ? (
     <ChatAvatar id={partner} name={displayName || personLabel(partner)} />
   ) : (
-    <ChatAvatar id={room.url} name={room.name || "Untitled room"} room />
+    <ChatAvatar id={room.url} name={roomTitle(room)} room />
   );
 }

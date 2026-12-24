@@ -50,7 +50,7 @@ export async function settleRoomDismissal(client: ChatClient, room: string): Pro
   const rooms = [...new Set([...store.load(), ...items])].filter((key) => key !== room);
   window.dispatchEvent(new CustomEvent(DISMISSALS_CHANGED, { detail: { webId, rooms } }));
 }
-type Kind = "outbox" | "draft" | "access" | "room" | "blocked" | "blocked-name";
+type Kind = "outbox" | "draft" | "access" | "room" | "blocked" | "blocked-here" | "blocked-name";
 const keyFor = (kind: Kind, webId: string, room: string) =>
   `${PREFIX}${kind}:${JSON.stringify([webId, room])}`;
 
@@ -203,15 +203,20 @@ export class ChatLocalState {
   };
   /** What a room in another pod was called when it was last open here, to name it until it is. */
   knownRoom(room: string): KnownRoom | undefined {
-    const value = this.read("room", room) as KnownRoom | undefined;
-    return typeof value?.name === "string"
-      ? { name: value.name, ...(typeof value.partner === "string" && { partner: value.partner }) }
-      : undefined;
+    const value = this.read("room", room) as (KnownRoom & { proven?: unknown }) | undefined;
+    if (typeof value?.name !== "string") return undefined;
+    if (value.partner === undefined) return { name: value.name };
+    // Written before Chat checked whose storage a room is in: only the room's own word for it.
+    if (typeof value.partner !== "string" || value.proven !== true) return undefined;
+    return { name: value.name, partner: value.partner };
   }
   setKnownRoom(room: string, known: KnownRoom | undefined): void {
     if (known) {
       if (JSON.stringify(this.knownRoom(room)) !== JSON.stringify(known))
-        this.write("room", room, known);
+        this.write("room", room, {
+          ...known,
+          ...(known.partner !== undefined && { proven: true }),
+        });
       return;
     }
     try {
@@ -222,7 +227,21 @@ export class ChatLocalState {
   }
   /** The blocked list as last read, so blocked people never show while it loads. */
   blocked(storage: string): string[] {
-    const value = this.read("blocked", storage);
+    return this.people("blocked", storage);
+  }
+  /** Whether the blocked list has ever been read on this device. */
+  hasBlocked(storage: string): boolean {
+    return this.read("blocked", storage) !== undefined;
+  }
+  /** People blocked on this device only, because the pod could not keep the list private. */
+  blockedHere(storage: string): string[] {
+    return this.people("blocked-here", storage);
+  }
+  setBlockedHere(storage: string, people: readonly string[]): void {
+    this.write("blocked-here", storage, people);
+  }
+  private people(kind: Kind, storage: string): string[] {
+    const value = this.read(kind, storage);
     return Array.isArray(value) ? value.filter((id) => typeof id === "string") : [];
   }
   setBlocked(storage: string, people: readonly string[]): void {

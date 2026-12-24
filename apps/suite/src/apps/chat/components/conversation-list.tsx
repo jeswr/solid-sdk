@@ -89,6 +89,7 @@ function ConversationRow({
               </time>
             )}
           </span>
+          {room.remote && <span className="chat-room-host">Kept at {roomHost(room.url)}</span>}
           {(latest || unread > 0) && (
             <span className="chat-room-line">
               <span className="chat-room-preview">
@@ -104,10 +105,11 @@ function ConversationRow({
 }
 /** A joined room that shows no messages for now, and why. */
 function UnreadableRow({ room }: { room: UnreadableRoom }) {
-  const { client } = useChat();
+  const { client, outbox } = useChat();
   const own = client.canOpen(room.url);
   const host = roomHost(room.url);
   const name = room.known?.name || (own ? "Unavailable room" : `Conversation at ${host}`);
+  const unsent = outbox.some((item) => item.room === room.url && item.status === "failed");
   const category = classifyChatError(room.error);
   const state = own
     ? undefined
@@ -134,7 +136,10 @@ function UnreadableRow({ room }: { room: UnreadableRoom }) {
             />
             <span className="chat-room-text">
               <span className="chat-room-label">{name}</span>
-              <span className="chat-room-preview">{state}</span>
+              <span className="chat-room-preview">
+                {state}
+                {unsent && " · Message not sent"}
+              </span>
             </span>
           </>
         )}

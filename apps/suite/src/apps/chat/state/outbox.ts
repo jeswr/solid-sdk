@@ -113,8 +113,13 @@ export interface Outgoing extends Message {
   room: string;
   draft: string;
   queueId?: string | undefined;
-  /** Held only in memory (a room outside the user's storage): a failure fails the row. */
+  /**
+   * For a room outside the user's storage, so never queued: a failure fails the row, and after a
+   * reload only the person's Retry sends it.
+   */
   unsaved?: true | undefined;
+  /** An `unsaved` row whose text this device keeps until it is sent or discarded. */
+  kept?: true | undefined;
   /** Failed because it was written over a day ago and waits for the user's Retry (#601 F7). */
   stale?: true | undefined;
 }
@@ -470,7 +475,7 @@ export class ChatOutbox {
    * reload (int12 delta D7): the next mount imports or holds it like any legacy row. The copy goes
    * once the row is sent or discarded; without storage the row still lives in memory.
    */
-  private keepLocally(item: Outgoing) {
+  private keepLocally(item: Outgoing): boolean {
     const local = new ChatLocalState(this.client.webId);
     const stored = local.read("outbox", item.room);
     const rest = (Array.isArray(stored) ? stored : []).filter(
@@ -485,10 +490,22 @@ export class ChatOutbox {
       // Another tab leaves the copy alone while this tab is open (sst-5c53).
       ...(holdDirectLock() ? { tab: TAB } : {}),
     };
-    if (local.write("outbox", item.room, [...rest, value])) this.legacy.add(item.id);
+    if (!local.write("outbox", item.room, [...rest, value])) return false;
+    this.legacy.add(item.id);
+    return true;
   }
-  /** Show a legacy entry that only lives in memory; its localStorage copy goes once it is sent. */
+  /**
+   * Show a legacy entry that only lives in memory; its localStorage copy goes once it is sent. One
+   * for a room outside the storage is shown as not sent: only the person's Retry sends it.
+   */
   private hold(item: Outgoing) {
+    if (!this.queueable(item))
+      Object.assign(item, {
+        status: "failed",
+        unsaved: true,
+        kept: true,
+        ...(this.unconfirmed(item) && { stale: true }),
+      });
     this.legacy.add(item.id);
     this.local.add(item.id);
     if (!this.entries.some((entry) => entry.id === item.id)) this.update([...this.entries, item]);
@@ -826,13 +843,18 @@ export class ChatOutbox {
   send = async (room: string, draft: string, inReplyTo?: string): Promise<void> => {
     const item = this.outgoing(room, draft, crypto.randomUUID(), new Date(), inReplyTo);
     // Never enqueued: solid-offline could store it but never replay it (the SDK scope check).
-    if (!this.queueable(item)) item.unsaved = true;
+    if (!this.queueable(item)) {
+      item.unsaved = true;
+      // Before anything else: the composer has let go of the text already.
+      if (this.keepLocally(item)) item.kept = true;
+      this.update([...this.entries, item]);
+      return this.deliverDirect(item);
+    }
     this.update([...this.entries, item]);
     await this.ready;
     const connection = this.connection;
-    if (!connection || item.unsaved) {
-      // A room outside the storage is never kept for offline sending (the row says so).
-      if (!item.unsaved) this.keepLocally(item);
+    if (!connection) {
+      this.keepLocally(item);
       return this.deliverDirect(item);
     }
     let queued: OutboxItem;
