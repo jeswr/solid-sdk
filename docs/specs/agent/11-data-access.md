@@ -27,6 +27,11 @@ query without a grant. Both are version 0.2 of their profiles, as each section s
 draft number is unchanged because the configurations and the layer versions published in the
 registry name it.
 
+Revised 24 December 2026: in `aggregate-mpc`, the signed question names the kind of
+completeness statement the receiver needs (DA-7), the holder's policy names its input kinds
+(DA-8), and an attestation has a size limit (DA-9). These are version 0.2 of that profile, as
+its section says.
+
 **Question: how does the content get there?**
 
 ## What this layer decides
@@ -359,6 +364,12 @@ output before it leaves (DER-21).
 
 ### `aggregate-mpc`
 
+*Versions.* The completeness kind in the question, the input kinds in the holder's policy and
+the size limit of an attestation, added on 24 December 2026, are version 0.2 of
+`aggregate-mpc`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and it is
+unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by them. Version
+0.2 has no description in the registry on 24 December 2026, so it cannot yet be selected.
+
 Several holders work out one answer together, such as a total across accounts. This is a
 derivation assured `joint`: the rule is the sum, and no party sees another's input. Each holder
 splits its input into random shares, one per computing party. Each computing party adds the
@@ -370,16 +381,22 @@ partial sums and gets the total. No share and no partial sum says anything on it
   states: the rule; the receiver, which is the one party that will learn the output; the
   purpose; the subject, which is the person, organization or named population that every
   input is about (DER-26); the item, which is the kind of claim each holder commits a
-  value of; and, where the receiver sets one, the earliest observation time it will
-  accept. An opening with no question, or a question missing one of these, is not an
-  opening.
+  value of; the kind of completeness statement the receiver needs from each holder for that
+  item (DER-25), or that it needs none; and, where the receiver sets one, the earliest
+  observation time it will accept. An opening with no question, or a question missing one of
+  these, is not an opening.
 - **DA-8. Admitting an opening.** A holder MUST admit the opening through its inbound
   gate before it contributes, and whether it admits is decided by the holder's own
   policy, never by how the exchange is labelled. The holder MUST refuse unless: its
   policy accepts this rule, method and purpose for joint computation; the receiver is
   one its policy accepts for them; the session's stated minimums are at least its own;
   and every input it would commit is a statement it holds about the question's subject,
-  of the kind its policy maps to the question's item. A party that only computes checks
+  of the kind its policy maps to the question's item. The policy MUST name those kinds in
+  every entry that accepts a joint computation: for each item, the kinds of the holder's own
+  statements that can supply its value. An entry that names none for the question's item
+  accepts nothing for it, and the holder refuses. Where the question names a kind of
+  completeness statement, the holder also refuses unless it holds one of that kind that DA-9
+  lets it refer to. A party that only computes checks
   the first three. The refusal sent to the requester MUST NOT show which test failed,
   because the difference would tell the requester whether the holder has records about
   the subject. The holder records the failed test in its own record.
@@ -393,7 +410,8 @@ partial sums and gets the total. No share and no partial sum says anything on it
   subject, with that statement's kind, method, observation time and any expiry, where the
   holder makes one (DER-25); the terms the output must carry on account of this input
   (DER-22); and a digest of the holder's signed commitment in the computation. It does not
-  state the value. A party that only computes signs no attestation. The holder MUST NOT
+  state the value. The attestation as sent MUST NOT be larger than 4,096 bytes, and a party
+  that receives a larger one MUST treat it as failed (DA-10). A party that only computes signs no attestation. The holder MUST NOT
   commit a statement past its expiry or observed before the question's `notBefore`, and
   MUST refer only to a statement of completeness that is fit under its reliance rules
   for that kind, within the same floor and not past its expiry. The weakest method is
