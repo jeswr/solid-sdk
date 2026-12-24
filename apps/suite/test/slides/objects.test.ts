@@ -387,7 +387,7 @@ describe("adding pictures", () => {
 describe("cropping a picture on its slide", () => {
   const crop = { left: 0.25, right: 0.25, top: 0, bottom: 0.5 };
   const picture: SlideObject = { id: "p", image: "a", x: 100, y: 100, width: 200, height: 100 };
-  const sole = (slide: Slide | undefined) => (slide?.objects as SlideObject[])[0] as SlideObject;
+  const sole = (slide: Slide | undefined) => slide?.objects?.[0] as SlideObject;
   it("leaves what is kept exactly where it was", () => {
     const text: SlideObject = { id: "t", text: "Hi", x: 0, y: 0, width: 50, height: 20 };
     const slide = { ...newSlide("s"), objects: [picture, text] };

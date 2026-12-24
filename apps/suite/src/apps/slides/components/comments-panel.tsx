@@ -80,7 +80,12 @@ export default function CommentsPanel({
       : may.add === false
         ? "You can read these comments, but not add to them."
         : undefined;
-  const about = deck.slides.find(({ id }) => id === writing);
+  // Someone else may delete the slide meanwhile, and what is being written must not go with it.
+  const last = useRef<Slide>(undefined);
+  const about =
+    deck.slides.find(({ id }) => id === writing) ??
+    (writing && last.current?.id === writing ? last.current : undefined);
+  last.current = about;
   const anchor = useMemo<CommentAnchor | undefined>(
     () =>
       about && {
@@ -226,7 +231,7 @@ export default function CommentsPanel({
           onGranted={onConsent}
         />
       ) : (
-        !writing &&
+        !about &&
         slide &&
         !denied && (
           <Button

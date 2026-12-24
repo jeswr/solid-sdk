@@ -25,6 +25,17 @@ export function startingSlide(slides: readonly Slide[], selected: string | undef
   const before = visibleSlides(slides.slice(0, Math.max(0, at))).length;
   return Math.min(before, Math.max(0, visibleSlides(slides).length - 1));
 }
+/**
+ * Where a slide is now that others may have added, moved or deleted some: its new place, or if it is
+ * gone the place it had, within what is left.
+ */
+export function placeOf(
+  slides: readonly Pick<Slide, "id">[],
+  { id, index }: { id: string | undefined; index: number },
+): number {
+  const at = slides.findIndex((slide) => slide.id === id);
+  return at >= 0 ? at : Math.min(index, Math.max(0, slides.length - 1));
+}
 /** How far a finger must travel, mostly sideways, to turn the page. */
 const SWIPE = 48;
 export function swipeStep(dx: number, dy: number): "ArrowRight" | "ArrowLeft" | undefined {
@@ -58,6 +69,8 @@ export function slideNumberKeys(): (key: string) => string | undefined {
       typed = `${typed}${key}`.slice(-5);
       return;
     }
+    // On some keyboards digits are typed with Shift.
+    if (key === "Shift" || key === "CapsLock") return;
     const number = typed;
     typed = "";
     return key === "Enter" && number ? `#${number}` : key;

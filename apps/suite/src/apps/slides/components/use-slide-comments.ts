@@ -75,8 +75,13 @@ export function useSlideComments(
   // biome-ignore lint/correctness/useExhaustiveDependencies: agreeing to be known there asks again.
   useEffect(() => {
     void refresh();
-    const look = () => {
-      if (document.visibilityState === "visible") void refresh();
+    let looking = false;
+    const look = async () => {
+      // A long discussion on a slow line may take longer than the wait between two looks.
+      if (looking || document.visibilityState !== "visible") return;
+      looking = true;
+      await refresh();
+      looking = false;
     };
     // With the panel closed only the counts on the slides show them; the pod's own notices and
     // coming back to the tab keep those right.

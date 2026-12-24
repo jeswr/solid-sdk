@@ -43,9 +43,9 @@ export interface SlideActions {
   duplicate: (id: string) => void;
   remove: (id: string) => void;
   /** Moves a slide to another position, counted from 0. */
-  move: (id: string, to: number) => void;
+  move: (id: string, to: number) => boolean;
   /** Moves a slide, or all those chosen, one place earlier or later. */
-  nudge: (id: string, by: -1 | 1) => void;
+  nudge: (id: string, by: -1 | 1) => boolean;
   skip: (id: string, hidden: boolean) => void;
 }
 /** Names an action after what it will be done to. */
@@ -118,9 +118,9 @@ function FilmstripItem({
         actions.pick((deck.slides[to] as Slide).id, event.shiftKey && !readOnly ? "range" : "only");
       else if (!readOnly) {
         // At either end nothing moves, and nothing should take the focus later.
-        moving.current = to !== slide.position && to >= 0 && to <= last;
-        if (step) actions.nudge(slide.id, step as -1 | 1);
-        else actions.move(slide.id, to);
+        moving.current = step
+          ? actions.nudge(slide.id, step as -1 | 1)
+          : actions.move(slide.id, to);
       }
       return;
     }

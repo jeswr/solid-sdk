@@ -236,3 +236,15 @@ it("removes the comments and earlier versions with a presentation deleted foreve
   expect(await versions.list(gone.url)).toEqual([]);
   expect(await versions.list(kept.url)).toHaveLength(1);
 });
+it("closes what belongs to a presentation whose deletion was interrupted after the move", async () => {
+  const { opened, repository, item, picture, audience, session, client, drive } = await shared();
+  const access = new CommentAccess(session, item.url);
+  await access.write(new Map([[FRIEND, "editor"]]));
+  const current = await opened.read(item.url);
+  // The page closed once the file was in Trash; the next visit used to take that as finished.
+  await opened.remove(current);
+  await repository.remove(current);
+  expect(await audience(picture)).toEqual(["restricted"]);
+  expect([...(await access.read()).keys()]).toEqual([]);
+  expect(await listTrash(client, drive)).toEqual([]);
+});

@@ -36,21 +36,6 @@ export async function trashDeck(
     webId: session.webId,
     fetch: createPodScopedFetch(session.storageUrl, { fetch: session.fetch }),
   });
-  let item: Awaited<ReturnType<typeof client.stat>>;
-  try {
-    item = await client.stat(url);
-  } catch (error) {
-    // Already gone, such as when the page closed just after an earlier attempt.
-    if (error instanceof DriveError && error.kind === "not-found") return;
-    throw error;
-  }
-  const { done, failed } = await trashItems(
-    client,
-    new URL("drive/", session.storageUrl).href,
-    [{ ...item, app: "slides", name: deck.name || item.name }],
-    { webId: session.webId, now: new Date() },
-  );
-  if (failed.length || !done.length) throw new Error("The presentation wasn't moved to Trash");
   const [{ closePictures }, { CommentAccess }] = await Promise.all([
     import("./close-pictures"),
     import("./comment-access"),
@@ -71,8 +56,27 @@ export async function trashDeck(
     ]);
     return pictures || comments ? { pictures, comments } : undefined;
   };
-  const left = await closeAll();
-  if (left) stillOpen(deck.name || item.name, left, closeAll);
+  const closeRest = async (name: string) => {
+    const left = await closeAll();
+    if (left) stillOpen(name, left, closeAll);
+  };
+  let item: Awaited<ReturnType<typeof client.stat>>;
+  try {
+    item = await client.stat(url);
+  } catch (error) {
+    // Already gone, such as when the page closed just after an earlier attempt.
+    // What belongs to it may not have been closed yet.
+    if (error instanceof DriveError && error.kind === "not-found") return closeRest(deck.name);
+    throw error;
+  }
+  const { done, failed } = await trashItems(
+    client,
+    new URL("drive/", session.storageUrl).href,
+    [{ ...item, app: "slides", name: deck.name || item.name }],
+    { webId: session.webId, now: new Date() },
+  );
+  if (failed.length || !done.length) throw new Error("The presentation wasn't moved to Trash");
+  await closeRest(deck.name || item.name);
 }
 
 /** The repository as the deck list uses it: what it deletes goes to Trash. */

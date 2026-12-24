@@ -86,6 +86,7 @@ import { PICTURE_TYPES, pictureFiles, pictureProblem } from "../lib/picture-file
 import { shareNewPictures } from "../lib/sharing";
 import { blankDeck, UNTITLED } from "../lib/templates";
 import { changedSlide, DECK_FIELD, historyShortcut } from "../state/history";
+import { placeOf } from "../state/presentation";
 import { useSlides } from "../state/slides-context";
 import { CropDialog } from "./crop-dialog";
 import { DeckHistory } from "./deck-history";
@@ -333,7 +334,17 @@ export function DeckEditor({
     (text: string) => setAnnouncement((previous) => (previous === text ? `${text}\u00a0` : text)),
     [],
   );
-  const slide = deck.slides.find((entry) => entry.id === picks.current) ?? deck.slides[0];
+  /** Where the slide being edited was, to stay near there if someone else deletes it. */
+  const place = useRef(0);
+  const slide = deck.slides[placeOf(deck.slides, { id: picks.current, index: place.current })];
+  const wasOn = picks.current;
+  useEffect(() => {
+    if (!slide) return;
+    place.current = slide.position;
+    if (wasOn === undefined || wasOn === slide.id) return;
+    setSelected(slide.id);
+    announce("The slide you were on is gone");
+  }, [slide, wasOn, setSelected, announce]);
   const order = deck.slides.map(({ id }) => id);
   /** Without slides that are gone, and always with the one being edited. */
   const picked = new Set(order.filter((id) => id === slide?.id || picks.ids.has(id)));
@@ -474,6 +485,7 @@ export function DeckEditor({
     move: (id, to) => {
       const ids = together(picked, id);
       const moved = moveSlides(deck.slides, ids, to);
+      if (moved.every((entry, at) => entry.id === order[at])) return false;
       edit(({ slides }) => ({ slides: moveSlides(slides, ids, to) }));
       if (!picked.has(id)) setSelected(id);
       const first = moved.findIndex((entry) => ids.has(entry.id)) + 1;
@@ -483,12 +495,13 @@ export function DeckEditor({
           : `Moved ${ids.size} slides to positions ${first} to ${first + ids.size - 1} of ${order.length}`,
       );
       focusSlide(id);
+      return true;
     },
     nudge: (id, by) => {
       const ids = together(picked, id);
       const edge = (by < 0 ? order.find : order.findLast).call(order, (entry) => ids.has(entry));
       const to = order.indexOf(edge as string) + by;
-      if (to >= 0 && to < order.length) actions.move(id, to);
+      return to >= 0 && to < order.length && actions.move(id, to);
     },
     skip: (id, hidden) => {
       const ids = together(picked, id);
@@ -656,6 +669,7 @@ export function DeckEditor({
     const now = latest()?.deck.slides.find((entry) => entry.id === id);
     const next = now && withCropped(now, object, image, cropped, crop);
     if (!next) {
+      void repository.discardImage(saved, cropped).catch(() => {});
       toast.info("The picture was changed or removed meanwhile, so it wasn't cropped.");
       return;
     }

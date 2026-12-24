@@ -121,3 +121,16 @@ describe("two people changing one presentation", () => {
     expect(() => mergeDecks(base, base, broken)).toThrow("broken");
   });
 });
+it("asks when one placed a picture and the other cropped or replaced it", () => {
+  const start = change(base, "a", { image: "old.png", layout: "image" });
+  const placed = change(start, "a", { objects: [box("p", { text: "", image: "old.png" })] });
+  const cropped = change(start, "a", { image: "new.png" });
+  // Both used to be kept, and the slide showed the picture twice.
+  expect(mergeDecks(start, placed, cropped)).toBeUndefined();
+  expect(mergeDecks(start, cropped, placed)).toBeUndefined();
+  const described = change(start, "a", { imageAlt: "A plot" });
+  expect(mergeDecks(start, described, placed)?.slides[0]).toMatchObject({
+    imageAlt: "A plot",
+    objects: [{ image: "old.png" }],
+  });
+});

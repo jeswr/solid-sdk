@@ -32,6 +32,7 @@ import {
   isPresenterCommand,
   type LaserPoint,
   laserAt,
+  placeOf,
   presentationStep,
   presentingKey,
   readLaser,
@@ -150,7 +151,14 @@ export function Presenter({
   onClose: (slide: string | undefined) => void;
 }) {
   const slides = visibleSlides(deck.slides);
-  const [index, setIndex] = useState(() => startingSlide(deck.slides, from));
+  const [at, setAt] = useState(() => {
+    const index = startingSlide(deck.slides, from);
+    return { id: slides[index]?.id, index };
+  });
+  // Someone else may change the slides meanwhile; the audience keeps seeing the same one.
+  const index = placeOf(slides, at);
+  if (slides.length && (at.index !== index || at.id !== slides[index]?.id))
+    setAt({ id: slides[index]?.id, index });
   const [black, setBlack] = useState(false);
   const [idle, setIdle] = useState(false);
   const [full, setFull] = useState(false);
@@ -175,13 +183,14 @@ export function Presenter({
   const press = useCallback(
     (key: string): boolean => {
       const { deck, index } = latest.current;
-      const next = presentationStep(key, index, visibleSlides(deck.slides).length);
+      const slides = visibleSlides(deck.slides);
+      const next = presentationStep(key, index, slides.length);
       if (next === undefined) return false;
       if (next === "exit") close();
       else if (next === "black") setBlack((on) => !on);
       else {
         setBlack(false);
-        setIndex(next);
+        setAt({ id: slides[next]?.id, index: next });
       }
       return true;
     },

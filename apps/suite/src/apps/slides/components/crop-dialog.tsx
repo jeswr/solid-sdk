@@ -89,9 +89,13 @@ export function CropDialog({
     if (!picture) return;
     setSaving(true);
     setProblem(undefined);
+    const cut = await croppedPicture(picture.blob, crop).catch(() => undefined);
+    if (!cut) {
+      setProblem("This picture can't be cropped here. Crop it on your computer, then replace it.");
+      setSaving(false);
+      return;
+    }
     try {
-      const cut = await croppedPicture(picture.blob, crop);
-      if (!cut) throw new Error("This browser can't cut the picture");
       const type = cut.type.replace("image/", "").replace("jpeg", "jpg");
       await onCrop(new File([cut], `cropped.${type}`, { type: cut.type }), crop);
       onClose();

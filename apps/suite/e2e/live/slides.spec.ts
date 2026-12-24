@@ -123,6 +123,15 @@ test("a presentation shared to edit carries the other person's change back", asy
   await page.reload();
   await page.getByRole("navigation", { name: "Slides" }).getByRole("button").nth(1).click();
   await expect(slideText(page)).toHaveText("By the gate, from ten");
+  // While Alice presents, a slide Bob deletes doesn't move her audience to another one.
+  await settled(page);
+  await page.getByRole("button", { name: "Present", exact: true }).click();
+  const presenting = page.getByRole("dialog", { name: "Presentation", exact: true });
+  await expect(presenting.getByText("Slide 2 of 2")).toBeAttached();
+  await theirs.getByRole("navigation", { name: "Slides" }).getByRole("button").first().click();
+  await theirs.keyboard.press("Delete");
+  await expect(presenting.getByText("Slide 1 of 1")).toBeAttached({ timeout: 40_000 });
+  await expect(presenting.getByRole("heading", { name: "Where" })).toBeVisible();
   await theirs.close();
   await page.close();
 });

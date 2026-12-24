@@ -8,6 +8,7 @@ import {
   isPresenterCommand,
   keepsKey,
   laserAt,
+  placeOf,
   presentationStep,
   presenterChannel,
   presentingKey,
@@ -89,9 +90,20 @@ it("goes to a slide by its number, and stays within the presentation", () => {
   expect(isPresenterCommand({ key: "#4" })).toBe(true);
   const numbered = slideNumberKeys();
   expect(["1", "2", "Enter"].map(numbered)).toEqual([undefined, undefined, "#12"]);
+  expect(["Shift", "1", "Shift", "2", "Enter"].map(numbered).at(-1)).toBe("#12");
   // Enter alone still moves on, and any other key forgets the number.
   expect(numbered("Enter")).toBe("Enter");
   expect(["4", "ArrowRight", "Enter"].map(numbered)).toEqual([undefined, "ArrowRight", "Enter"]);
+});
+it("stays on the same slide while someone else adds, moves or deletes others", () => {
+  const slides = (ids: string) => [...ids].map((id) => ({ id }));
+  const at = { id: "c", index: 2 };
+  // Its place used to be remembered as a number only, so the audience saw another slide.
+  expect(placeOf(slides("bcd"), at)).toBe(1);
+  expect(placeOf(slides("xabcd"), at)).toBe(3);
+  expect(placeOf(slides("abd"), at)).toBe(2);
+  expect(placeOf(slides("ab"), at)).toBe(1);
+  expect(placeOf([], at)).toBe(0);
 });
 it("goes to a typed slide number even when a button has the focus", () => {
   document.body.innerHTML = '<button id="b">Next</button><input id="i">';

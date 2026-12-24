@@ -8,6 +8,7 @@
  * asked.
  */
 import type { Deck, Slide, SlideObject } from "@jeswr/solid-slides";
+import { isPlaced } from "./design";
 
 /** The same for two values that say the same, however they came about. */
 function canonical(value: unknown): string | undefined {
@@ -95,6 +96,12 @@ function mergeSlide(base: Slide, mine: Slide, theirs: Slide): Slide {
   if (same(content(mine), content(base))) return theirs;
   const keys = keysOf(base, mine, theirs).filter((key) => key !== "position" && key !== "objects");
   const { objects: _, ...slide } = mergeFields(base, mine, theirs, keys);
+  // One of them put the slide's own picture somewhere else, and the other changed the picture.
+  const old = base.image;
+  const placed = (side: Slide) =>
+    !!old && !isPlaced(base) && !!side.objects?.some(({ image }) => image === old);
+  const changed = (side: Slide) => !same(side.image, old);
+  if ((placed(mine) && changed(theirs)) || (placed(theirs) && changed(mine))) throw new Clash();
   const objects = mergeList(
     base.objects ?? [],
     mine.objects ?? [],
