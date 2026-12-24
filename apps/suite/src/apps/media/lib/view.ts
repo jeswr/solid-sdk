@@ -50,10 +50,13 @@ export function statusLabel(status: MediaStatus, kind: MediaKind): string {
 export const oneSitting = (kind: MediaKind) => kind === "film" || kind === "episode";
 /** "Read again", for logging another time through. */
 export function againLabel(kind: MediaKind): string {
-  if (oneSitting(kind)) return "Watched again";
-  return { film: "Watch again", tv: "Watch again", book: "Read again", game: "Play again" }[
-    shelfKind(kind)
-  ];
+  return {
+    film: "Watched again",
+    episode: "Watched again",
+    tv: "Watch again",
+    book: "Read again",
+    game: "Play again",
+  }[kind];
 }
 export function creatorLabel(kind: MediaKind): string {
   return { film: "Director", tv: "Creator", book: "Author", game: "Studio" }[shelfKind(kind)];

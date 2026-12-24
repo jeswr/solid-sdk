@@ -156,6 +156,7 @@ describe("words", () => {
     expect(statusLabel("in-progress", "game")).toBe("Playing");
     expect(statusLabel("abandoned", "film")).toBe("Gave up");
     expect(againLabel("book")).toBe("Read again");
+    expect(againLabel("film")).toBe("Watched again");
     expect(creatorLabel("game")).toBe("Studio");
     expect([countLabel("book", 1), countLabel("tv", 2)]).toEqual(["1 book", "2 series"]);
     expect(
@@ -295,6 +296,7 @@ describe("a long shelf", () => {
     const now = work("3", { title: "Again", status: "in-progress", started: "2026-02-01" });
     const logs = [first, second, now];
     expect(ids(onePerWork(logs))).toBe("3");
+    expect(ids(onePerWork([...logs].reverse()))).toBe("3");
     expect(ids(filterMedia(logs, { ...all, status: "finished" }))).toBe("2");
     const imported = work("4", { title: "Imported", repeatCount: 2 });
     const times = timesFinished([...logs, imported]);
