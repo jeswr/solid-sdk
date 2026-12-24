@@ -84,7 +84,11 @@ it("filters loaded cards locally without a search service", async () => {
 it("searches the server after the debounce and lists matches Home hasn't loaded", async () => {
   vi.useFakeTimers();
   const fetch = vi.fn<typeof globalThis.fetch>(async () =>
-    rows([`${storageUrl}media/b.ttl#it`, "Red Rain"], [`${storageUrl}media/c.ttl#it`, "Rainy"]),
+    rows(
+      [`${storageUrl}media/b.ttl#it`, "Red Rain"],
+      [`${storageUrl}media/c.ttl#it`, "Rainy"],
+      [`${storageUrl}media/.progress.ttl#it`, "Rain check"],
+    ),
   );
   const view = await mount(h(Probe, { query: "rain", serverSearch: true, fetch }));
   expect(latest?.mode).toBe("server");

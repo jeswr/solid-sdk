@@ -27,6 +27,7 @@ vi.mock("../../src/shell/notifications/notifications-bell", () => ({
 }));
 vi.mock("../../src/shell/search/search-context", () => ({
   useShellSearchSource: () => ({}),
+  useOptionalShellSearchSource: () => null,
 }));
 
 import { AppFrame, PodSessionGate } from "../../src/shell/app-frame";

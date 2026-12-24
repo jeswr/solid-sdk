@@ -11,6 +11,7 @@ import { hrefFor } from "@/apps/drive/lib/files/urls";
 import { getDemoPod } from "../../lib/demo-pod/browser";
 import { capabilityRows } from "../lib/settings-capabilities";
 import {
+  demoUsage,
   type LargestItem,
   largestItems,
   measureUsage,
@@ -26,7 +27,7 @@ type Usage =
   | null;
 
 /**
- * Demo pods are measured from their in-browser snapshot (unchanged); real storage is measured
+ * Demo pods are measured from their in-browser snapshot; real storage is measured
  * from the sizes its own listings report. The walk is aborted when the account or page changes.
  */
 function useStorageUsage(): { usage: Usage; measuring: boolean; measure: () => void } {
@@ -51,12 +52,8 @@ function useStorageUsage(): { usage: Usage; measuring: boolean; measure: () => v
     if (kind === "demo")
       void getDemoPod()
         .then((pod) => {
-          const used = pod.snapshot().resources.reduce((total, [url, resource]) => {
-            largest.add(url, resource.body.byteLength);
-            return total + resource.body.byteLength;
-          }, 0);
-          if (!signal.aborted)
-            setUsage({ id, largest: largest.items, report: { status: "known", used } });
+          const report = demoUsage(pod.snapshot().resources, largest.add);
+          if (!signal.aborted) setUsage({ id, largest: largest.items, report });
         })
         .catch(() => {
           if (!signal.aborted) setUsage({ id, failed: true });

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
 import {
@@ -34,6 +35,7 @@ import type { SearchSource } from "./lib/search-results";
 import { defaultPreferences } from "./lib/settings-preferences";
 import { NotificationsBell } from "./notifications/notifications-bell";
 import { appRegistry, visibleApps } from "./registry";
+import { useRouteFocus } from "./route-focus";
 import { GlobalSearch } from "./search/global-search";
 import { useShellSearchSource } from "./search/search-context";
 import { useAccounts } from "./session/accounts-provider";
@@ -64,6 +66,8 @@ export interface SuiteShellProps {
   search?: ReactNode;
   /** Overrides the account's shared search source (ShellSearchProvider) for this page. */
   searchSource?: SearchSource;
+  /** What a results page is searching for, kept in the search box. */
+  searchQuery?: string;
   children: ReactNode;
 }
 
@@ -98,6 +102,9 @@ function useRailBinding(): RailPreferencesBinding {
   };
 }
 
+/** These keep no items of their own (Settings, Search and Notifications use Home's frame). */
+const suiteWideApps = new Set<AppSlug>(["home", "permissions", "ask", "agent", "insights"]);
+
 const desktopQuery = "(min-width: 1024px)";
 const subscribeDesktop = (listener: () => void) => {
   const media = window.matchMedia(desktopQuery);
@@ -125,6 +132,7 @@ function Frame({
   details,
   search,
   searchSource,
+  searchQuery,
   children,
 }: SuiteShellProps) {
   const t = useT();
@@ -140,13 +148,21 @@ function Frame({
   const app = appRegistry
     .map((item) => ({ ...item, name: t(`apps.${item.slug}`) }))
     .find((item) => item.slug === slug);
+  // The shell's own pages (Search, Notifications, Settings) show Home's frame but aren't Home.
+  const area =
+    slug !== "home" || pathname === "/home" || pathname.startsWith("/home/")
+      ? app?.name
+      : pathname.startsWith("/settings/")
+        ? t("settings.title")
+        : undefined;
   const title = app
-    ? `${pageTitle === app.name ? app.name : `${pageTitle} · ${app.name}`} · Solid Suite`
+    ? [...new Set([pageTitle, ...(area ? [area] : []), "Solid Suite"])].join(" · ")
     : undefined;
   useEffect(() => {
     if (title) setDocumentTitle(title, document, "shell");
   }, [title]);
   useRecentTitle(title);
+  useRouteFocus(pathname);
   const [preferences, setPreferences] = useState<ShellPreferences>(defaultShellPreferences);
   // Below 1024px the sidebar is a modal drawer whose open state lives in memory only: closing it
   // never overwrites the saved desktop preference, and a reload never reopens it (#620 F4).
@@ -278,7 +294,8 @@ function Frame({
               ) : (
                 <GlobalSearch
                   source={searchSource ?? shellSource}
-                  scope={{ app: slug, label: app.name }}
+                  {...(suiteWideApps.has(slug) ? {} : { scope: { app: slug, label: app.name } })}
+                  {...(searchQuery === undefined ? {} : { query: searchQuery })}
                   onOpen={(result) => navigate(result.href)}
                   onSeeAll={(query, scope) =>
                     navigate(

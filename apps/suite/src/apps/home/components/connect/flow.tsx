@@ -10,11 +10,12 @@ import {
   SampleRefusedError,
 } from "@jeswr/pod-connectors";
 import { EmptyState, ErrorState, Progress } from "@jeswr/suite-ui";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useOnline } from "@/shell/lib/use-online";
+import { ShellLink } from "@/shell/shell-link";
 import { appLinkFor, resultLinks } from "../../lib/connect/app-links";
 import type { ConnectorEntry } from "../../lib/connect/catalogue";
 import { demoResources, isConnected } from "../../lib/connect/connection-state";
@@ -110,6 +111,8 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
           : check.state;
   const view = useRef(panel);
 
+  // Leaving stops an import part way.
+  useEffect(() => (phase === "running" ? warnBeforeLeaving() : undefined), [phase]);
   useEffect(() => {
     if (wasOnline.current === online) return;
     wasOnline.current = online;
@@ -215,9 +218,9 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
         </div>
       ) : (
         <>
-          <Link className="hm-connect-back" href="/connect">
+          <ShellLink className="hm-connect-back" href="/connect">
             Connect services
-          </Link>
+          </ShellLink>
           <div className="hm-connect-flow-header">
             <ConnectorLogo entry={entry} />
             <div>
@@ -444,13 +447,13 @@ function Finished({
       ))}
       <div className="hm-connect-actions">
         {links.map((link, index) => (
-          <Link
+          <ShellLink
             key={link.href}
             className={index ? "hm-connect-button hm-connect-secondary" : "hm-connect-button"}
             href={link.href}
           >
             {link.href.startsWith("/home") ? `See in ${link.label}` : `Open ${link.label}`}
-          </Link>
+          </ShellLink>
         ))}
         <button type="button" className="hm-connect-button hm-connect-secondary" onClick={onAgain}>
           {entry.status === "import" ? "Add another file" : "Sync again"}

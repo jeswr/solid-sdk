@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
 import { createPodClient } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -22,6 +23,7 @@ vi.mock("@jeswr/storage-client", async (original) => ({
   createPodClient: vi.fn(),
 }));
 
+import { OPEN_TIMEOUT_MS, REOPEN_BASE_MS, REOPEN_MAX_MS } from "../src/shell/sync/opening";
 import { OutboxSessionProvider, useOutboxSession } from "../src/shell/sync/outbox-session";
 
 const alice: SuiteAccount = {
@@ -71,7 +73,15 @@ beforeEach(() => {
       >,
   );
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+const offline = () => Promise.reject(new Error("503"));
+/** Fake only what the retry uses, so React and IndexedDB keep running. */
+const fakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+const advance = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
 
 test("binds one real queue per WebID, uses existing authentication, aborts replacement and never purges", async () => {
   const view = render(contents());
@@ -349,4 +359,88 @@ test("policies can register while storage opens and retained registrations rejec
   ).rejects.toThrow("guard required");
   expect(matches).not.toHaveBeenCalled();
   expect(write).not.toHaveBeenCalled();
+});
+
+test("a storage that refused is tried again by itself, after a growing delay", async () => {
+  fakeTimers();
+  vi.mocked(createPodClient).mockImplementationOnce(offline).mockImplementationOnce(offline);
+  render(contents());
+  await advance(0);
+  expect(session?.storage).toBeNull();
+  await advance(REOPEN_BASE_MS);
+  expect(createPodClient).toHaveBeenCalledTimes(2);
+  await advance(REOPEN_BASE_MS);
+  expect(createPodClient).toHaveBeenCalledTimes(2);
+  await advance(REOPEN_BASE_MS);
+  expect(session?.storage).toBeTruthy();
+  await advance(REOPEN_MAX_MS);
+  await act(async () => void window.dispatchEvent(new Event("focus")));
+  expect(createPodClient).toHaveBeenCalledTimes(3);
+});
+
+test("a storage that refused is tried again when the person returns to the window", async () => {
+  vi.mocked(createPodClient).mockImplementationOnce(offline);
+  render(contents());
+  await act(async () => {});
+  await act(async () => void window.dispatchEvent(new Event("focus")));
+  await waitFor(() => expect(session?.storage).toBeTruthy());
+});
+
+test("a check that never answers ends at its deadline and is tried again", async () => {
+  fakeTimers();
+  vi.mocked(createPodClient).mockImplementationOnce(() => new Promise(() => {}));
+  render(contents());
+  await advance(OPEN_TIMEOUT_MS - 1);
+  const { signal } = present(vi.mocked(createPodClient).mock.calls[0])[0];
+  expect(signal?.aborted).toBe(false);
+  await advance(1);
+  expect(signal?.aborted).toBe(true);
+  await advance(REOPEN_BASE_MS);
+  expect(session?.storage).toBeTruthy();
+});
+
+test("Retry opens the storage and sends what waits", async () => {
+  vi.mocked(createPodClient).mockImplementationOnce(offline);
+  render(contents());
+  await act(async () => {});
+  const { outbox, adapter } = present(session);
+  await outbox.enqueue({
+    op: "create",
+    url: alice.storageUrl,
+    container: alice.storageUrl,
+    body: "x",
+    createOptions: { name: "a.txt", contentType: "text/plain" },
+  });
+  await act(() => adapter.retryAll());
+  expect(session?.storage).toBeTruthy();
+  expect(outbox.pending()).toEqual([]);
+  await act(() => adapter.retry("absent"));
+  await expect(adapter.resolve("absent", "theirs")).rejects.toThrow("conflict not found");
+});
+
+test("Retry says so when the storage still cannot be opened, and keeps the change", async () => {
+  vi.mocked(createPodClient).mockImplementation(offline);
+  render(contents());
+  await act(async () => {});
+  const { outbox, adapter } = present(session);
+  await outbox.enqueue({ op: "delete", url: `${alice.storageUrl}a` });
+  await expect(adapter.retryAll()).rejects.toThrow("still opening");
+  expect(createPodClient).toHaveBeenCalledTimes(2);
+  expect(outbox.pending()).toHaveLength(1);
+});
+
+test("a session that ended stops trying", async () => {
+  fakeTimers();
+  vi.mocked(createPodClient).mockImplementation(offline);
+  const view = render(contents());
+  await advance(0);
+  let refuse!: (error: Error) => void;
+  vi.mocked(createPodClient).mockImplementationOnce(
+    () => new Promise((_, reject) => (refuse = reject)),
+  );
+  await advance(REOPEN_BASE_MS);
+  view.unmount();
+  refuse(new Error("late"));
+  await advance(REOPEN_MAX_MS * 2);
+  expect(createPodClient).toHaveBeenCalledTimes(2);
 });

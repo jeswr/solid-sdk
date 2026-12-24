@@ -16,6 +16,7 @@ import {
 import { useEffect, useState } from "react";
 import { boundedRead } from "@/lib/session/bounded-read";
 import type { PodSession } from "@/lib/session/types";
+import { useDateFormat } from "@/lib/use-date-format";
 import { dpvPurposeLabel } from "@/shell/lib/dpv-labels";
 import { useOnline } from "@/shell/lib/use-online";
 import {
@@ -35,6 +36,7 @@ export function ConnectedAssistants({
   onNames?: (value: { session: PodSession; names: Record<string, string> }) => void;
 }) {
   const online = useOnline();
+  const { formatDay } = useDateFormat();
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<{
     session: PodSession;
@@ -142,12 +144,10 @@ export function ConnectedAssistants({
                 <dd>{new URL(record.resource).host}</dd>
                 <dt>Connected</dt>
                 <dd>
-                  <time dateTime={record.created.toISOString()}>
-                    {record.created.toISOString().slice(0, 10)}
-                  </time>
+                  <time dateTime={record.created.toISOString()}>{formatDay(record.created)}</time>
                 </dd>
                 <dt>Last used</dt>
-                <dd>{record.lastUsed?.toISOString().slice(0, 10) ?? "Not used yet"}</dd>
+                <dd>{record.lastUsed ? formatDay(record.lastUsed) : "Not used yet"}</dd>
                 <dt>Access</dt>
                 <dd>{record.access === `${MCP}ReadOnly` ? "Read only" : "Read and change"}</dd>
                 <dt>Personal data</dt>

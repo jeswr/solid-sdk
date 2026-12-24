@@ -33,6 +33,7 @@ const EXPECTED: Record<string, string[]> = {
   docs: ["pd:Document"],
   notes: ["schema:TextDigitalDocument", "schema:NoteDigitalDocument"],
   bookmarks: ["bookmark:Bookmark", "book:Bookmark"],
+  recipes: ["schema:Recipe", "recipe:MealPlan"],
   agenda: ["schema:Event", "ical:Vevent", "sched:CalendarEvent"],
   tasks: ["wf:Task", "ical:Vtodo", "sched:Task"],
   "body-measurements": ["health:Observation", "schema:MedicalEntity", "schema:HealthValue"],
@@ -89,6 +90,7 @@ const EXPECTED: Record<string, string[]> = {
   ],
 };
 const BASES: Record<string, string> = {
+  recipe: "https://jeswr.org/ns/recipe#",
   schema: NS.SCHEMA,
   foaf: NS.FOAF,
   vcard: NS.VCARD,

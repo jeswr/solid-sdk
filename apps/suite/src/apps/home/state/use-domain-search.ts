@@ -12,6 +12,7 @@ import type { TypedViewData } from "@jeswr/suite-ui";
 import { useEffect, useMemo, useState } from "react";
 import type { DomainItem } from "../lib/model/discovery";
 import type { DataCategory } from "../lib/model/domains";
+import { isHidden } from "../lib/model/rdf";
 import { domainSearchTypes, matchesFilter, queryWords, serverMatches } from "../lib/model/search";
 
 export const SEARCH_DEBOUNCE_MS = 250;
@@ -102,7 +103,7 @@ export function useDomainSearch({
     };
   const matched = serverMatches(
     items,
-    current.results.map((result) => result.url),
+    current.results.map((result) => result.url).filter((url) => !isHidden(url, storageUrl)),
   );
   const titles = new Map(current.results.map((result) => [result.url.split("#")[0], result.title]));
   // A loaded card the service missed still matches what its card shows.

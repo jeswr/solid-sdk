@@ -22,6 +22,7 @@ import { boundedRead } from "@/lib/session/bounded-read";
 import { PodSessionProvider } from "@/lib/session/pod-session";
 import { usePodSessionState } from "@/lib/session/shell-pod-session";
 import type { PodSession } from "@/lib/session/types";
+import { useDateFormat } from "@/lib/use-date-format";
 import { CopyButton } from "@/shell/account/account-card";
 import { useSuiteEnvironment } from "@/shell/environment";
 import { dpvPurposeLabel } from "@/shell/lib/dpv-labels";
@@ -230,6 +231,7 @@ export function PersonalDataReads({
   names?: Record<string, string>;
 }) {
   const online = useOnline();
+  const { formatDateTime } = useDateFormat();
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<AuditState>();
   useEffect(() => {
@@ -287,12 +289,7 @@ export function PersonalDataReads({
           {current.rows.map((row, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: The read-only projection omits activity IDs and may contain identical metadata rows; items have no local state.
             <li key={`${row.at}-${index}`}>
-              <time dateTime={row.at}>
-                {new Intl.DateTimeFormat(undefined, {
-                  dateStyle: "medium",
-                  timeStyle: "short",
-                }).format(new Date(row.at))}
-              </time>
+              <time dateTime={row.at}>{formatDateTime(row.at)}</time>
               <strong>
                 {(row.client && names[row.client]) || clientLabel(row.client, serverUrl)}
               </strong>

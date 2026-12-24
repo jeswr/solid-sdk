@@ -1,0 +1,21 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+.notice {
+  position: fixed;
+  z-index: 30;
+  inset-inline: var(--space-4);
+  bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+  max-width: 36rem;
+  margin-inline: auto;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+/* Clear of the tab bar, which phones show at the bottom. */
+@media (max-width: 767px) {
+  .notice {
+    bottom: calc(var(--space-16) + var(--space-4) + env(safe-area-inset-bottom, 0px));
+  }
+}

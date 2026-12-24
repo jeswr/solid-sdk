@@ -1,10 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { expect, type Page, test } from "@playwright/test";
 import { seedDigestNotifications } from "../../src/shell/notifications/demo-digest";
-import { demoNotifications } from "../../src/shell/notifications/demo-source";
 
-const demoItems = [...demoNotifications(), ...seedDigestNotifications(new Date())];
-const demoUnread = demoItems.filter((item) => !item.read).length;
+const digestItems = seedDigestNotifications(new Date());
+// Plus the six in src/shell/notifications/demo-story.ts, four of them unread.
+const demoItems = { length: digestItems.length + 6 };
+const demoUnread = digestItems.filter((item) => !item.read).length + 4;
 
 // The demo pod's seeded legacy plan raises its own tray warning only while a warning window is
 // open, which depends on the calendar date, so the fixed demo list is counted without it.
@@ -61,13 +62,13 @@ test("mark all read survives a full demo pod reload", async ({ page }) => {
 
 test("opening one notification saves its read flag before leaving the page", async ({ page }) => {
   await page
-    .getByRole("link", { name: "Open Avery Moss shared a folder with you", exact: true })
+    .getByRole("link", { name: "Open Bob Meadow shared a document with you", exact: true })
     .click();
-  await expect(page).toHaveURL(/\/drive\/shared$/);
+  await expect(page).toHaveURL(/\/drive\/p\/[^/]+\?from=announced$/);
   await page.reload();
   await notifications(page);
   await expect(
-    page.getByRole("listitem").filter({ hasText: "Avery Moss shared a folder with you" }),
+    page.getByRole("listitem").filter({ hasText: "Bob Meadow shared a document with you" }),
   ).toHaveAttribute("data-unread", "false");
   await expect(rowsWith(page, '="true"')).toHaveCount(demoUnread - 1);
   await expect(bell(page, demoUnread + legacyUnread - 1)).toBeVisible();

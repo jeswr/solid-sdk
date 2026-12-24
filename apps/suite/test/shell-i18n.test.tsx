@@ -7,6 +7,7 @@ import { useLocale, useT } from "@jeswr/suite-i18n/react";
 import { useDirection } from "@jeswr/suite-ui";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useDateFormat } from "../src/lib/use-date-format";
 import {
   LanguagePicker,
   SIGNED_OUT_LOCALE_KEY,
@@ -288,7 +289,7 @@ it("gives the language help text a per-instance id", () => {
   expect(new Set(ids).size).toBe(2);
   for (const id of ids)
     expect(document.getElementById(id as string)?.textContent).toBe(
-      "Choose the language used across Solid Suite.",
+      "Menus and app names are translated. Much of the text inside apps is still in English. Dates and times follow your language.",
     );
 });
 
@@ -448,4 +449,37 @@ it("ignores an invalid stored pick and blocked storage", () => {
   account.id = "first";
   view.rerender(<SignedOut />);
   expect(document.documentElement.lang).toBe("en");
+});
+it("formats dates and times in the chosen language and clock, everywhere at once", () => {
+  vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-GB"]);
+  const at = new Date(2026, 11, 24, 14, 5);
+  function When() {
+    return <time>{useDateFormat().formatDateTime(at)}</time>;
+  }
+  const view = render(
+    <PreferencesProvider>
+      <When />
+      <SuiteI18nProvider>
+        <AppearanceSettings />
+      </SuiteI18nProvider>
+    </PreferencesProvider>,
+  );
+  const shown = () => view.container.querySelector("time")?.textContent;
+  expect(shown()).toBe("24 Dec 2026, 14:05");
+  fireEvent.change(screen.getByRole("combobox", { name: "Time format" }), {
+    target: { value: "12" },
+  });
+  expect(shown()).toMatch(/^24 Dec 2026, 2:05\spm$/u);
+  expect(parsePreferences(localStorage.getItem(preferencesKey("first"))).timeFormat).toBe("12");
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), { target: { value: "de" } });
+  expect(shown()).toMatch(/^24\.12\.2026, 2:05\sPM$/u);
+});
+it("says which languages are only partly translated, in those languages", () => {
+  render(<Harness />);
+  const names = [
+    ...(screen.getByRole("combobox", { name: "Language" }) as HTMLSelectElement).options,
+  ].map((option) => option.text);
+  expect(names).toContain("English");
+  expect(names).toContain("Français (traduction partielle)");
+  expect(names.filter((name) => name.includes("("))).toHaveLength(5);
 });

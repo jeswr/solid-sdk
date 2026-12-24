@@ -7,6 +7,7 @@ import { parseResource } from "../src/apps/home/lib/model/rdf";
 import { createConnectorPreferences } from "../src/apps/home/state/connectors";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
+import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 
 let session: { webId: string; storageUrl: string; fetch: typeof fetch; mode: string };
@@ -247,10 +248,13 @@ it("focuses the cancelled result heading and announces the incomplete sync", asy
   // The adapter reports steps, not collections: the live region names the current step.
   expect(region.textContent).toBe("Step 2 of 4");
   expect(document.activeElement).toBe(heading(host, "Adding your data"));
+  // Leaving would stop the import, so every way out asks first while it runs.
+  expect(leavingNeedsWarning()).toBe(true);
   await click(button(host, "Cancel"));
   await vi.waitFor(() =>
     expect(document.activeElement).toBe(heading(host, "Last sync incomplete")),
   );
+  expect(leavingNeedsWarning()).toBe(false);
   expect(region.textContent).toBe("Last sync incomplete. Items already added are kept.");
 });
 

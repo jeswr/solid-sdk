@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 
 import { createTypeIndex } from "@jeswr/pod-type-index";
@@ -13,6 +14,7 @@ import { useTheme } from "next-themes";
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -44,6 +46,7 @@ import {
 import { applyThemeColor } from "../lib/theme-color";
 import { useAccounts } from "../session/accounts-provider";
 import type { SuiteAccount } from "../session/types";
+import { onReturn, openWithin, reopenDelay } from "../sync/opening";
 import "./settings.css";
 
 type SaveStatus = "" | "Saved" | "Changes are saved for this visit only";
@@ -89,7 +92,11 @@ export function loadPreferences(accountId: string): Preferences {
   }
 }
 
+/** Sync records browser storage refused, kept for this visit. */
+const unstored = new Map<string, PodSyncState>();
 function readSyncState(accountId: string): PodSyncState {
+  const held = unstored.get(accountId);
+  if (held) return held;
   try {
     return parsePodSyncState(localStorage.getItem(podSyncKey(accountId)));
   } catch {
@@ -99,8 +106,10 @@ function readSyncState(accountId: string): PodSyncState {
 function writeSyncState(accountId: string, state: PodSyncState): void {
   try {
     localStorage.setItem(podSyncKey(accountId), JSON.stringify(state));
+    unstored.delete(accountId);
   } catch {
-    /* Blocked storage: the edit is still pushed once the pod store opens this visit. */
+    // Blocked storage: the edit is still pushed once the pod store opens this visit.
+    unstored.set(accountId, state);
   }
 }
 /** Remember an account-wide edit until the pod store has it (review B M1). */
@@ -211,8 +220,9 @@ interface PodSyncProps {
  * Keep a Solid account's account-wide preferences in its pod (sst-85f3). Browser storage stays the
  * fallback: it paints first, holds every choice while the pod is unreachable, and keeps device
  * choices. Edits made before the store opens are remembered per key and pushed once it does
- * (review B M1). Opening the store is retried when the browser comes back online and whenever the
- * session changes (a re-sign-in binds a new fetch). The SDK store queues writes made offline and
+ * (review B M1). Opening the store has a deadline and is retried after a growing delay, when the
+ * window regains focus or the browser comes back online, and whenever the session changes (a
+ * re-sign-in binds a new fetch). The SDK store queues writes made offline and
  * replays them; it is disposed whenever the account or its session changes.
  */
 export function PodPreferencesSync({ account, ...props }: PodSyncProps) {
@@ -224,19 +234,29 @@ export function PodPreferencesSync({ account, ...props }: PodSyncProps) {
   }>();
   const [attempt, setAttempt] = useState(0);
   const retry = useRef(false);
+  const failures = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const latest = useRef({ account, fetchFor });
   latest.current = { account, fetchFor };
   const usable = account.kind === "solid" && status === "ready" && Boolean(fetchFor);
-  useEffect(() => {
-    // Back online: reopen a store that never opened or that could not confirm the pod's copy.
-    const online = () => {
-      if (!retry.current) return;
-      retry.current = false;
-      setAttempt((value) => value + 1);
-    };
-    addEventListener("online", online);
-    return () => removeEventListener("online", online);
+  /** Reopen a store that never opened, could not confirm the pod's copy, or refused an edit. */
+  const reopen = useCallback(() => {
+    if (!retry.current) return;
+    retry.current = false;
+    setAttempt((value) => value + 1);
   }, []);
+  const failed = () => {
+    retry.current = true;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(reopen, reopenDelay(++failures.current));
+  };
+  useEffect(() => {
+    const stop = onReturn(reopen);
+    return () => {
+      stop();
+      clearTimeout(timer.current);
+    };
+  }, [reopen]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the account's identity, its session and each retry.
   useEffect(() => {
     const { account, fetchFor } = latest.current;
@@ -250,7 +270,11 @@ export function PodPreferencesSync({ account, ...props }: PodSyncProps) {
       return;
     }
     retry.current = false;
-    void createPodClient({ storage: account.storageUrl, fetch, signal: controller.signal })
+    clearTimeout(timer.current);
+    void openWithin(
+      (signal) => createPodClient({ storage: account.storageUrl, fetch, signal }),
+      controller.signal,
+    )
       .then(({ storage, features }) => {
         if (controller.signal.aborted) return;
         opened = createPreferences({
@@ -262,7 +286,7 @@ export function PodPreferencesSync({ account, ...props }: PodSyncProps) {
       })
       .catch(() => {
         // The pod can't be reached: this browser's copy stays in use until the next retry.
-        retry.current = true;
+        if (!controller.signal.aborted) failed();
       });
     return () => {
       controller.abort();
@@ -279,7 +303,10 @@ export function PodPreferencesSync({ account, ...props }: PodSyncProps) {
       unconfirmed={(offline) => {
         // An offline read that the browser has since recovered from is retried at once.
         if (offline && navigator.onLine) setAttempt((value) => value + 1);
-        else retry.current = true;
+        else failed();
+      }}
+      confirmed={() => {
+        failures.current = 0;
       }}
       {...props}
     />
@@ -301,11 +328,14 @@ function PodPreferencesBinding({
   apply,
   push,
   unconfirmed,
+  confirmed,
 }: Omit<PodSyncProps, "account"> & {
   accountId: string;
   store: PreferencesHook;
   /** The pod's copy could not be confirmed (`offline`: the read never reached the pod). */
   unconfirmed: (offline: boolean) => void;
+  /** The pod answered, and nothing waits to be sent to it. */
+  confirmed: () => void;
 }) {
   const remote = store(POD_PREFERENCES_KEY, podPreferencesSchema, null);
   const { set } = remote;
@@ -313,8 +343,8 @@ function PodPreferencesBinding({
   const reconciled = useRef(false);
   // A read made while offline returns no value without reaching the pod.
   const offline = useRef(!navigator.onLine);
-  const latest = useRef({ local, apply, unconfirmed });
-  latest.current = { local, apply, unconfirmed };
+  const latest = useRef({ local, apply, unconfirmed, confirmed });
+  latest.current = { local, apply, unconfirmed, confirmed };
   useEffect(() => {
     const away = () => {
       offline.current = true;
@@ -326,11 +356,17 @@ function PodPreferencesBinding({
     const { local, apply } = latest.current;
     if (remote.loading) return;
     if (remote.error) {
-      if (!reconciled.current) latest.current.unconfirmed(false);
+      // Also after reconciling: the store holds a value the pod refused, and sends it when reopened.
+      latest.current.unconfirmed(false);
       return;
     }
+    if (!remote.pending) latest.current.confirmed();
     if (reconciled.current) {
-      if (json !== null) apply(accountId, JSON.parse(json) as PodPreferences);
+      if (json === null) return;
+      // An edit the pod has not taken yet stays: this copy may be an earlier one of quick
+      // changes coming back, or another device's.
+      const { dirty } = readSyncState(accountId);
+      apply(accountId, reconcilePod(local, JSON.parse(json) as PodPreferences, dirty).incoming);
       return;
     }
     const send = (preferences: Preferences) => {
@@ -343,6 +379,7 @@ function PodPreferencesBinding({
             dirty: acknowledgeKeys(state.dirty, read(accountId), sent),
           });
         })
+        // The edit stays marked unsent, so the next store to open sends it.
         .catch(() => {});
     };
     const state = readSyncState(accountId);
@@ -371,7 +408,7 @@ function PodPreferencesBinding({
     push.current = (id, preferences) => {
       if (id === accountId) send(preferences);
     };
-  }, [accountId, json, push, remote.error, remote.loading, set]);
+  }, [accountId, json, push, remote.error, remote.loading, remote.pending, set]);
   return null;
 }
 

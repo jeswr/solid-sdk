@@ -26,7 +26,7 @@ export const appLinkFor = (id: string): AppLink | undefined => APPS[id];
 
 /** The Home page listing a kind of data; everything imported is listed on one. */
 export const homeLink = (domain: Pick<DataCategory, "id" | "label">): AppLink => ({
-  href: domain.id === "personal" ? "/home" : `/home/${domain.id}`,
+  href: `/home/${encodeURIComponent(domain.id)}`,
   label: domain.label,
 });
 

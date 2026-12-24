@@ -288,6 +288,8 @@ it.each([
   activate();
   expect(button.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("menu")).toBeNull();
+  // Reached by keyboard: focus after a press of the pointer opens no tooltip.
+  fireEvent.keyDown(document.body, { key: "Tab" });
   button.focus();
   await waitFor(() => expect(screen.getByRole("tooltip").textContent).toBe("File actions"));
   expect(document.activeElement).toBe(button);

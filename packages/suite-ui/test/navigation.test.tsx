@@ -532,3 +532,13 @@ describe("AppRail and BottomTabBar", () => {
     await accessible();
   });
 });
+
+it("opens on a touch screen without the filter focused, which would raise the keyboard", async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+  render(<AppLauncher currentApp="home" apps={fixtureApps} trigger="tab" />);
+  await user.click(screen.getByRole("button", { name: "More apps" }));
+  const launcher = await screen.findByRole("dialog", { name: "Apps" });
+  // Focus is still inside, so Escape and Tab work.
+  expect(document.activeElement).toBe(launcher);
+});

@@ -3,6 +3,12 @@
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
 import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
   Button,
   Dialog,
   DialogContent,
@@ -17,9 +23,12 @@ import {
 import { usePathname, useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { routeAfterSwitch } from "../lib/account-route";
+import { mayLeave } from "../lib/leave-warning";
 import { reportProblemUrl } from "../lib/report-problem";
 import { appForPath } from "../registry";
 import { useAccounts } from "../session/accounts-provider";
+import { resetDemo } from "../session/reset-demo";
+import { unsavedDrafts } from "../session/unsaved-drafts";
 import { useDisplayPreferences } from "../settings/display";
 import { ShellLink } from "../shell-link";
 import { ShortcutHelpSheet } from "../shortcuts/help-sheet";
@@ -36,9 +45,29 @@ export function AccountMenu() {
   const [about, setAbout] = useState(false);
   const [help, setHelp] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const nextDialog = useRef<"help" | "about" | null>(null);
+  const [reset, setReset] = useState<"asking" | "resetting">();
+  /** A sign-out that would delete unsaved work, waiting for a yes. */
+  const [losing, setLosing] = useState<{ all: boolean; what: string }>();
+  const nextDialog = useRef<"help" | "about" | "reset" | (() => void) | null>(null);
   if (!active) return null;
+  const startAgain = async () => {
+    setReset("resetting");
+    try {
+      // The open item may not exist in a fresh demo, so start from the app's first page.
+      await resetDemo(appForPath(pathname)?.basePath ?? "/home");
+    } catch {
+      setReset(undefined);
+      toast.error("Couldn't reset the demo. Please try again.");
+    }
+  };
+  const askToSignOut = (all: boolean) => {
+    const what = unsavedDrafts(all ? undefined : [active]);
+    if (!what) return void signout(all);
+    nextDialog.current = () => setLosing({ all, what });
+    setOpen(false);
+  };
   const signout = async (all: boolean) => {
+    if (!mayLeave()) return;
     setOpen(false);
     // Signing out of the active account leaves the others signed in; the first one takes over.
     const next = all ? undefined : accounts.find((account) => account.id !== active.id);
@@ -80,7 +109,9 @@ export function AccountMenu() {
               event.preventDefault();
               trigger.current?.focus();
               nextDialog.current = null;
-              if (dialog === "about") setAbout(true);
+              if (typeof dialog === "function") dialog();
+              else if (dialog === "about") setAbout(true);
+              else if (dialog === "reset") setReset("asking");
               else setHelp(true);
             }
           }}
@@ -99,6 +130,7 @@ export function AccountMenu() {
                       variant="ghost"
                       className="h-auto w-full justify-start whitespace-normal py-2 text-left"
                       onClick={() => {
+                        if (!mayLeave()) return;
                         setOpen(false);
                         const current = location.pathname + location.search + location.hash;
                         switchTo(account.id);
@@ -131,21 +163,29 @@ export function AccountMenu() {
                 {t("account.add")}
               </a>
             </Button>
-            {active.kind !== "extension" && (
-              <>
-                <Button asChild variant="ghost" className="justify-start">
-                  <a href="/settings/account">{t("account.manage")}</a>
-                </Button>
-                <Button
-                  variant="ghost"
-                  className="justify-start"
-                  onClick={() => void signout(false)}
-                >
-                  {t("account.signOut")}
-                </Button>
-              </>
+            <Button asChild variant="ghost" className="justify-start">
+              <ShellLink href="/settings/account" onClick={() => setOpen(false)}>
+                {t("settings.title")}
+              </ShellLink>
+            </Button>
+            {active.kind === "demo" && (
+              <Button
+                variant="ghost"
+                className="justify-start"
+                onClick={() => {
+                  nextDialog.current = "reset";
+                  setOpen(false);
+                }}
+              >
+                Reset demo
+              </Button>
             )}
-            <Button variant="ghost" className="justify-start" onClick={() => void signout(true)}>
+            {active.kind !== "extension" && (
+              <Button variant="ghost" className="justify-start" onClick={() => askToSignOut(false)}>
+                {t("account.signOut")}
+              </Button>
+            )}
+            <Button variant="ghost" className="justify-start" onClick={() => askToSignOut(true)}>
               {t("account.signOutAll")}
             </Button>
             <Separator />
@@ -209,6 +249,73 @@ export function AccountMenu() {
           </a>
         </DialogContent>
       </Dialog>
+      <AlertDialog
+        open={!!reset}
+        onOpenChange={(value) => {
+          if (!value && reset === "asking") setReset(undefined);
+        }}
+      >
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            trigger.current?.focus();
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reset the demo?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Everything you have added or changed in the demo, in every app, will be deleted. You
+              can't undo this.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <Button
+              variant="outline"
+              disabled={reset === "resetting"}
+              onClick={() => setReset(undefined)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={reset === "resetting"}
+              onClick={() => void startAgain()}
+            >
+              Reset demo
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={!!losing} onOpenChange={(value) => !value && setLosing(undefined)}>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            trigger.current?.focus();
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>Sign out and lose unsaved work?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Work in {losing?.what} hasn't been saved to your pod, and signing out deletes it from
+              this device. To keep it, cancel and save it there first.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <Button variant="outline" onClick={() => setLosing(undefined)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setLosing(undefined);
+                void signout(!!losing?.all);
+              }}
+            >
+              Sign out
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <ShortcutHelpSheet
         open={help}
         onOpenChange={(value) => {

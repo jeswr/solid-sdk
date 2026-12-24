@@ -44,6 +44,21 @@ const browserPicker = (): PickExportFile | undefined => {
     : undefined;
 };
 
+/** The plan without some files, or what describes only them. */
+function withoutFiles(plan: ExportPlan, urls: ReadonlySet<string>): ExportPlan {
+  const resources = plan.resources.filter(
+    ({ url, auxiliaryFor }) =>
+      !urls.has(url) && !(auxiliaryFor?.length && auxiliaryFor.every((source) => urls.has(source))),
+  );
+  const files = resources.filter((item) => !item.error && item.kind !== "container");
+  return {
+    ...plan,
+    resources,
+    estimatedBytes: files.reduce((sum, item) => sum + (item.size ?? 0), 0),
+    unknownSizes: files.filter((item) => item.size === undefined).length,
+  };
+}
+
 /** Owns cancellation, stale settlements, and Blob URLs for one mounted account. */
 export function createTakeoutJob(
   fetch: typeof globalThis.fetch,
@@ -53,7 +68,10 @@ export function createTakeoutJob(
     revoke: (url: string) => URL.revokeObjectURL(url),
   },
   pickFile: PickExportFile | undefined = browserPicker(),
+  /** Files to leave out, asked again when the export starts because they can change. */
+  leaveOut?: () => Promise<ReadonlySet<string>>,
 ) {
+  let full: ExportPlan | undefined;
   let state: TakeoutState = { phase: "idle" };
   let controller = new AbortController();
   let disposed = false;
@@ -82,12 +100,14 @@ export function createTakeoutJob(
       if (signal.aborted) return;
       publish({ phase: "planning" });
       try {
-        const plan = await planExport({
+        const listed = await planExport({
           fetch,
           root,
           signal,
           ...(include === undefined ? {} : { include }),
         });
+        const plan = leaveOut ? withoutFiles(listed, await leaveOut()) : listed;
+        if (!signal.aborted) full = listed;
         if (!signal.aborted)
           publish({
             phase: "ready",
@@ -111,8 +131,9 @@ export function createTakeoutJob(
       }
     },
     async start() {
-      const plan = state.plan;
-      if (!plan || state.phase !== "ready") return;
+      let plan = state.plan;
+      if (!plan || !full || state.phase !== "ready") return;
+      const listed = full;
       const signal = begin();
       if (signal.aborted) return;
       if (!pickFile && plan.estimatedBytes >= MEMORY_EXPORT_LIMIT) {
@@ -138,10 +159,15 @@ export function createTakeoutJob(
           destination = await handle.createWritable();
           if (signal.aborted) return;
         }
+        if (leaveOut) {
+          plan = withoutFiles(listed, await leaveOut());
+          if (signal.aborted) return;
+        }
+        const exported = plan;
         const manifest = await exportPod({
           fetch,
           root,
-          plan,
+          plan: exported,
           signal,
           async sink(chunk) {
             if (destination) await destination.write(chunk);
@@ -164,7 +190,7 @@ export function createTakeoutJob(
             const now = Date.now();
             if (!signal.aborted && now - lastProgress >= 100) {
               lastProgress = now;
-              publish({ phase: "exporting", plan, progress });
+              publish({ phase: "exporting", plan: exported, progress });
             }
           },
         });

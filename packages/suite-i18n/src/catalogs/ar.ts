@@ -162,7 +162,9 @@ export const ar = {
     advanced: "خيارات متقدمة",
     language: "اللغة والمنطقة",
     languageLabel: "اللغة",
-    languageHelp: "اختر اللغة المستخدمة في Solid Suite.",
+    languageHelp:
+      "القوائم وأسماء التطبيقات مترجمة. لا يزال كثير من النص داخل التطبيقات بالإنجليزية. تتبع التواريخ والأوقات لغتك.",
+    partlyTranslated: "مترجمة جزئيًا",
     automatic: "اتباع لغة المتصفح",
     saved: "تم الحفظ",
     visitOnly: "تُحفظ التغييرات لهذه الزيارة فقط",
@@ -181,6 +183,10 @@ export const ar = {
     followSystem: "اتباع النظام",
     reduce: "تقليل",
     colours: "عرض ألوان التطبيقات في الشريط",
+    timeFormat: "تنسيق الوقت",
+    timeSystem: "الإعداد الافتراضي للنظام",
+    time12: "12 ساعة",
+    time24: "24 ساعة",
     startPage: "صفحة البداية",
   },
   shell: {

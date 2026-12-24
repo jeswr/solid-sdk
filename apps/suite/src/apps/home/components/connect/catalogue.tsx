@@ -3,11 +3,11 @@
 "use client";
 import { FilterChips } from "@jeswr/suite-ui";
 import { ChevronRight } from "lucide-react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import { useOnline } from "@/shell/lib/use-online";
+import { ShellLink } from "@/shell/shell-link";
 import { appLinkFor } from "../../lib/connect/app-links";
 import {
   type ConnectorEntry,
@@ -258,17 +258,17 @@ function ServiceCard({
       </div>
       <div className="hm-connect-card-action">
         {app && (
-          <Link className="hm-connect-open" href={app.href}>
+          <ShellLink className="hm-connect-open" href={app.href}>
             Open {app.label}
             <span className="hm-connect-sr-only"> for {entry.name}</span>
-          </Link>
+          </ShellLink>
         )}
         {online ? (
-          <Link className="hm-connect-card-link" href={`/connect/${entry.id}`}>
+          <ShellLink className="hm-connect-card-link" href={`/connect/${entry.id}`}>
             <span className="hm-connect-action-label">{action}</span>
             <span className="hm-connect-sr-only"> — {entry.name}</span>
             <ChevronRight aria-hidden="true" size={18} />
-          </Link>
+          </ShellLink>
         ) : (
           <button type="button" className="hm-connect-card-link" disabled>
             <span className="hm-connect-action-label">{action}</span>

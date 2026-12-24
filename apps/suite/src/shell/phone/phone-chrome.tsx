@@ -9,7 +9,7 @@ import { isNativeApp, platform } from "@jeswr/suite-native";
 import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useEffect, useRef } from "react";
-import { leaveBy } from "@/shell/lib/leave-warning";
+import { leaveByBack } from "@/shell/lib/leave-warning";
 import { useAccounts } from "@/shell/session/accounts-provider";
 import { startPageFor } from "@/shell/settings/start-page";
 import { useShellNavigate } from "@/shell/shell-link";
@@ -76,10 +76,8 @@ export function PhoneChrome() {
           const startPage = startPageFor(accountId);
           const step = backStep({ pathname, startPage, canGoBack, signedIn: !!accountId });
           if (step === "leave") leave();
-          else if (step === "back") {
-            const go = () => window.history.back();
-            leaveBy(go, go);
-          } else navigate(startPage);
+          else if (step === "back") leaveByBack();
+          else navigate(startPage);
         });
         stop = () => listener.remove();
         if (!live) await stop();

@@ -47,7 +47,7 @@ describe("where imported data is shown", () => {
     expect(resultLinks("github", [{ id: "work-study", label: "Work & Study" }])).toEqual([
       { href: "/home/work-study", label: "Work & Study" },
     ]);
-    expect(homeLink({ id: "personal", label: "Personal" }).href).toBe("/home");
+    expect(homeLink({ id: "personal", label: "Personal" }).href).toBe("/home/personal");
     const ids = catalogue(createRegistry(), true).map(({ id }) => id);
     for (const id of ["bank-statements", "pocket", "google-photos", "steam"]) {
       expect(appLinkFor(id)).toBeDefined();

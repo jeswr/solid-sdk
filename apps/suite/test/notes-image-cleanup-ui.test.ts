@@ -30,6 +30,8 @@ const plan: NoteImageCleanupPlan = {
   totalBytes: 2048,
 };
 const text = () => document.body.textContent ?? "";
+/** The closed dialog hands focus back a moment later, which would shut a menu opened before then. */
+const closed = () => vi.waitFor(() => expect(document.activeElement).toBe(button("More")));
 function button(label: string) {
   const found = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
     (element) => element.textContent?.trim() === label,
@@ -95,6 +97,7 @@ it("cancels without deletion and rescans when reopened", async () => {
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   expect(mocks.remove).not.toHaveBeenCalled();
   mocks.scan.mockResolvedValue({ images: [], totalBytes: 0 });
+  await closed();
   await open();
   expect(text()).toContain("No unused images found.");
   expect(
@@ -115,6 +118,7 @@ it.each([
   expect(text()).toContain("Checking all notes and images…");
   expect(button("Scan again").disabled).toBe(true);
   await click(button("Close"));
+  await closed();
   await open();
   await act(() => {
     if (outcome === "success") first.resolve({ images: [], totalBytes: 0 });

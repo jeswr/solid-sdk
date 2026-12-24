@@ -36,9 +36,9 @@ test("creates a group, shares a Drive file, and shows its members in Permissions
     .click();
   const dialog = page.getByRole("dialog", { name: "Share notes.md", exact: true });
   const groupSharing = dialog.getByRole("region", { name: "Group sharing", exact: true });
-  await groupSharing.getByRole("combobox", { name: "Add groups" }).fill("Book club");
-  await groupSharing.getByRole("option", { name: /Book club/ }).click();
-  await groupSharing.getByRole("button", { name: "Share with group", exact: true }).click();
+  await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill("Book club");
+  await dialog.getByRole("option", { name: /Book club/ }).click();
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
   await expect(groupSharing.getByText("Book club · viewer", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await page.goto("/permissions");

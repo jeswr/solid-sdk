@@ -9,8 +9,8 @@ import {
   type UnknownReason,
   type UnreadFile,
 } from "@jeswr/pod-connectors";
-import Link from "next/link";
 import { type Ref, useId, useState } from "react";
+import { ShellLink } from "@/shell/shell-link";
 import { appLinkFor } from "../../lib/connect/app-links";
 import { type ConnectorEntry, destinationsFor } from "../../lib/connect/catalogue";
 import { listCopy, sizeCopy } from "../../lib/connect/copy";
@@ -260,9 +260,9 @@ function Checked({
       )}
       <div className="hm-connect-actions">
         {other ? (
-          <Link className="hm-connect-button" href={other.href}>
+          <ShellLink className="hm-connect-button" href={other.href}>
             Open {other.label}
-          </Link>
+          </ShellLink>
         ) : match ? (
           <button
             type="button"
