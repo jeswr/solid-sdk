@@ -683,10 +683,12 @@ it("opens File version history, previews independently and restores through the 
   expect(mocks.mount.mock.calls.at(-1)?.[1].readOnly).toBe(true);
   expect(engine.load).not.toHaveBeenCalled();
   await click(button(document, "Restore this version"));
+  // The editor, and a preview for each version looked at.
+  const before = mocks.mount.mock.calls.length;
   await click(button(document, "Restore"));
   // Restore remounts the grid on a fresh collaboration instance instead of loading the
   // old cells into an engine bound to the current log.
-  await vi.waitFor(() => expect(mocks.mount.mock.calls.length).toBeGreaterThan(2));
+  await vi.waitFor(() => expect(mocks.mount.mock.calls.length).toBeGreaterThan(before));
   const opened = await service.open(book.container);
   const remounted = mocks.mount.mock.calls.at(-1)?.[1].snapshot as Snapshot;
   expect(engine.load).not.toHaveBeenCalled();

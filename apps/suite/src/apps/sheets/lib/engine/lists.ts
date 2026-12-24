@@ -3,8 +3,6 @@
  * The drop-down list panel: "Add" is a link that only a mouse can press, and it left the keyboard
  * in the cells, so the words for the new option went into the spreadsheet.
  */
-import { FIRST_OPTION } from "./commands";
-
 const PANEL = '[data-u-comp="sidebar"]';
 
 /** The panel's "Add" links, which go nowhere and so can't take the keyboard by themselves. */
@@ -31,9 +29,6 @@ export function easeLists(container: HTMLElement): { dispose(): void } {
       if (link.hasAttribute("tabindex")) continue;
       link.setAttribute("role", "button");
       link.tabIndex = 0;
-      const [first] = options(link);
-      // A new list: the next thing to do is to say what its options are.
-      if (first?.value === FIRST_OPTION) edit(first);
     }
     if (!growing) return;
     const all = options(growing.link);

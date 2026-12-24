@@ -39,8 +39,8 @@ const headless = await vi.hoisted(async () => {
   };
   return {
     core,
-    sheets,
     formula,
+    sheets,
     sheetsFormula,
     sheetsValidation,
     formatting,

@@ -22,7 +22,6 @@ import { type ReactElement, type ReactNode, type Ref, useEffect, useRef, useStat
 import type { SheetEngine, SortChoice, SortScope } from "../lib/contract";
 import { NUMBER_FORMATS, type NumberFormat, type SheetAction } from "../lib/engine/commands";
 import { CellColours } from "./cell-colours";
-import { Summarise } from "./summarise";
 
 /** One entry of a menu; `null` draws a line between groups. */
 export type MenuEntry = {
@@ -162,6 +161,7 @@ export function DataMenus({
   file = [],
   insert = [],
   view = [],
+  data = [],
   compact = false,
   history = false,
   fileDisabled = false,
@@ -173,6 +173,7 @@ export function DataMenus({
   file?: MenuEntry[];
   view?: MenuEntry[];
   insert?: MenuEntry[];
+  data?: MenuEntry[];
   /** While the spreadsheet is opening or a File command runs. */
   fileDisabled?: boolean;
   /** A phone: one menu holds them all. */
@@ -190,9 +191,7 @@ export function DataMenus({
   const [header, setHeader] = useState(true);
   const [filtered, setFiltered] = useState(false);
   const [error, setError] = useState<string>();
-  /** The table to summarise; null when the selection is in none. */
   const [colours, setColours] = useState(false);
-  const [summary, setSummary] = useState<ReturnType<NonNullable<SheetEngine["table"]>> | null>();
   const choose = (choice: SortChoice | undefined) => {
     if (!choice) return;
     setScope(choice.scope);
@@ -326,8 +325,6 @@ export function DataMenus({
           keys: "Ctrl+;",
           inGrid: true,
         },
-        command("Drop-down list…", "dropDownList"),
-        command("Tick boxes", "tickBoxes"),
         null,
         command("Sum", "sum"),
         command("Average", "average"),
@@ -387,7 +384,8 @@ export function DataMenus({
         },
         { label: "Clear filter", run: () => engine?.clearFilter?.(), disabled: !filtered },
         null,
-        { label: "Summarise…", run: () => setSummary(engine?.table?.() ?? null), disabled: locked },
+        ...data,
+        ...(data.length > 0 ? [null] : []),
         command("Data validation…", "dataValidation"),
       ],
     },
@@ -452,9 +450,6 @@ export function DataMenus({
         </nav>
       )}
       {colours && <CellColours engine={engine} onClose={() => setColours(false)} />}
-      {summary !== undefined && (
-        <Summarise table={summary} engine={engine} onClose={() => setSummary(undefined)} />
-      )}
       <Dialog open={sorting} onOpenChange={setSorting}>
         <DialogContent
           // Back to the cells, where Ctrl+Z undoes the sort.

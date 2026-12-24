@@ -113,18 +113,6 @@ describe("the drop-down list panel", () => {
     expect(enter(add)).toBe(false);
   });
 
-  it("starts a new list with its first option ready to be typed over", async () => {
-    const { container } = panel();
-    const later = document.createElement("div");
-    later.dataset.uComp = "sidebar";
-    later.innerHTML = '<div><input value="Option 1"><input value="Option 2"><a>Add</a></div>';
-    container.append(later);
-    await drawn();
-    const first = later.querySelector("input") as HTMLInputElement;
-    expect(document.activeElement).toBe(first);
-    expect([first.selectionStart, first.selectionEnd]).toEqual([0, 8]);
-  });
-
   it("copes with a link that is taken away while it is pressed", async () => {
     const { add, eased } = panel();
     const event = new MouseEvent("click", { bubbles: true });

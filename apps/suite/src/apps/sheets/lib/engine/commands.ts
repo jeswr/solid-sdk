@@ -1,9 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { CELL_INKS } from "@jeswr/solid-sheets";
 
-/** What a new drop-down list offers until somebody types over it. */
-export const FIRST_OPTION = "Option 1";
-
 /** What the app's own menus can ask the spreadsheet engine to do to the selection or sheet. */
 const COMMANDS = {
   undo: ["univer.command.undo"],
@@ -58,25 +55,6 @@ const COMMANDS = {
   newFormattingRule: ["sheet.operation.open.conditional.formatting.panel", { value: 3 }],
   // Univer ignores this one unless it is given an object, even an empty one.
   dataValidation: ["data-validation.operation.open-validation-panel", {}],
-  // What a rule leaves out comes from the engine's own first rule, a number of 100.
-  dropDownList: [
-    "data-validation.command.addRuleAndOpen",
-    {
-      rule: {
-        type: "list",
-        operator: undefined,
-        formula1: `${FIRST_OPTION},Option 2`,
-        formula2: "",
-        renderMode: 2,
-      },
-    },
-  ],
-  tickBoxes: [
-    "data-validation.command.insert-quick-rule",
-    {
-      rule: { type: "checkbox", operator: undefined, formula1: undefined, formula2: undefined },
-    },
-  ],
 } as const satisfies Record<string, readonly [string, object?]>;
 
 export type SheetAction = keyof typeof COMMANDS;

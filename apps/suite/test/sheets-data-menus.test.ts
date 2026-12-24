@@ -393,6 +393,7 @@ it("gives the keyboard back to the cells before a command runs on them", async (
   });
   const start = vi.fn();
   const hide = vi.fn();
+  const stats = vi.fn();
   const ui = await mount(
     h(DataMenus, {
       engine: f.engine,
@@ -400,6 +401,7 @@ it("gives the keyboard back to the cells before a command runs on them", async (
       file: [{ label: "New spreadsheet", href: "/sheets/new" }],
       view: [{ label: "Show charts", run: hide }],
       insert: [{ label: "Chart", run: start, after: true }],
+      data: [{ label: "Column stats", run: stats, after: true }],
     }),
   );
   const choose = async (menu: string, label: string) => {
@@ -416,6 +418,8 @@ it("gives the keyboard back to the cells before a command runs on them", async (
   expect(start).toHaveBeenCalledOnce();
   await choose("View", "Show charts");
   expect(hide).toHaveBeenCalledOnce();
+  await choose("Data", "Column stats");
+  expect(stats).toHaveBeenCalledOnce();
   expect(order).toHaveLength(6);
   await key(button("File"), "ArrowDown");
   expect(item("New spreadsheet").getAttribute("href")).toBe("/sheets/new");

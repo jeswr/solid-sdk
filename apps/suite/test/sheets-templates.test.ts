@@ -69,11 +69,11 @@ describe.each(ids)("%s", (id) => {
     expect(formulas).toBeGreaterThan(0);
   });
 
-  it("is a plain workbook that other formats take, with its rules", () => {
+  it("is a plain workbook that other formats take, with its rules", async () => {
     const data = book(id);
     // Every style a cell names is there.
     each(data, (cell) => cell.s && expect(data.styles).toHaveProperty(String(cell.s)));
-    expect(project(data as never)[0]?.csv).toBeTruthy();
+    expect((await project(data as never))[0]?.csv).toBeTruthy();
     const read = readXlsx(writeXlsx(data as never), { title: "Copy" }) as unknown as IWorkbookData;
     const rules = (from: IWorkbookData) =>
       (from.resources ?? []).map(({ name, data }) => [

@@ -10,7 +10,7 @@ const grid = (page: Page) =>
   page.locator('[data-testid="univer-container"] canvas[id^="univer-sheet-main-canvas"]').first();
 const csv = (page: Page) =>
   page.evaluate(() => window.__sheetsEngine?.exportCsv().trim().replaceAll("\r\n", "|"));
-const sidebar = (page: Page) => page.locator('[data-u-comp="sidebar"][aria-expanded="true"]');
+const _sidebar = (page: Page) => page.locator('[data-u-comp="sidebar"][aria-expanded="true"]');
 
 /** Where a cell is on the screen: its middle and its bottom right corner. */
 async function at(page: Page, cell: string) {
@@ -217,31 +217,6 @@ test("shows only the rows that are wanted with a filter, and all of them again",
   await expect.poll(() => height(2)).toBeGreaterThan(10);
 });
 
-test("summarises a table on a sheet of its own that follows the cells", async ({ page }, info) => {
-  await open(page, SALES);
-  await press(page, "B3");
-  await chooseFrom(page, "Data", "Summarise…");
-  const dialog = page.getByRole("dialog", { name: "Summarise" });
-  await expect(dialog.getByLabel("One row for each")).toHaveValue("0");
-  await dialog.getByLabel("One row for each").selectOption("Region (column A)");
-  await dialog.getByLabel("One column for each").selectOption("Month (column B)");
-  await accessible(page, info, "summarise");
-  await dialog.getByRole("button", { name: "Add the summary" }).click();
-  await expect
-    .poll(() => csv(page))
-    .toBe("Region,Feb,Jan,Total|North,300,100,400|South,50,200,250|Total,350,300,650");
-  await expect
-    .poll(() => page.evaluate(() => window.__sheetsEngine?.activeSheet().name))
-    .toBe("Region summary");
-  await page.getByTestId("univer-container").getByText("Sheet1", { exact: true }).click();
-  await press(page, "C2");
-  await page.keyboard.type("1100");
-  await page.keyboard.press("Enter");
-  await page.getByTestId("univer-container").getByText("Region summary", { exact: true }).click();
-  await expect.poll(() => csv(page)).toContain("North,300,1100,1400");
-  await saved(page);
-});
-
 test("makes a chart from one cell of a table, stacks it and reads a value off it", async ({
   page,
 }) => {
@@ -264,46 +239,6 @@ test("makes a chart from one cell of a table, stacks it and reads a value off it
   await expect(chart).toBeFocused();
   await chart.locator('rect[data-mark="0"]').hover();
   await expect(chart.getByText("Jan, Rent: 800")).toBeVisible();
-});
-
-// "Add" could only be pressed with a mouse, and the words for the option went into the cells.
-test("gives cells a drop-down list from the keyboard, and picks from it", async ({
-  page,
-}, info) => {
-  await open(page);
-  await chooseFrom(page, "Insert", "Drop-down list…");
-  const panel = sidebar(page);
-  const options = panel.locator('input[type="text"]');
-  await expect(options.first()).toBeFocused();
-  await page.keyboard.type("Paid");
-  await page.keyboard.press("Enter");
-  await expect(options.nth(1)).toBeFocused();
-  await page.keyboard.type("Owed");
-  await page.keyboard.press("Enter");
-  await expect(options).toHaveCount(3);
-  await expect(options.nth(2)).toBeFocused();
-  await page.keyboard.type("Late");
-  await accessible(page, info, "drop-down-list");
-  await panel.getByRole("button", { name: "Done", exact: true }).click();
-  await expect.poll(() => csv(page)).toBe("");
-  await expect
-    .poll(() =>
-      page.evaluate(() => JSON.stringify(window.__sheetsEngine?.snapshot().resources ?? [])),
-    )
-    .toMatch(/Paid.*Owed.*Late/);
-  await panel.getByRole("button", { name: "Close sidebar" }).click();
-  const { right, y } = await at(page, "A1");
-  await page.mouse.click(right - 14, y);
-  await page.getByText("Owed", { exact: true }).last().click();
-  await expect.poll(() => csv(page)).toBe("Owed");
-});
-
-test("ticks a box in a cell", async ({ page }) => {
-  await open(page);
-  await chooseFrom(page, "Insert", "Tick boxes");
-  await press(page, "C5");
-  await press(page, "A1");
-  await expect.poll(() => csv(page)).toBe("1");
 });
 
 test("stays quick with several thousand rows", async ({ page }) => {

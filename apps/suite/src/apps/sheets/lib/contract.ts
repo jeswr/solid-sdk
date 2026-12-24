@@ -27,11 +27,11 @@ import type { SessionResourceGrant } from "@/shell/session/types";
 import type { WorkbookCollaboration } from "./collaboration/persistence";
 import type { DraftAnchor } from "./comments/anchors";
 import type { CellAnchor } from "./comments/selector";
+import type { DataTools } from "./data/contract";
 import type { CellLook, NumberFormat, SheetAction } from "./engine/commands";
 import type { Snapshot } from "./model/snapshot";
 import type { ShownSheet } from "./print/source";
 import type { StructuralEdit } from "./refs/model";
-import type { SummarySheet, SummarySource } from "./summary";
 
 export type { Snapshot, WorkbookMetadata };
 
@@ -343,14 +343,14 @@ export interface GridView {
 }
 
 export interface SheetEngine {
+  /** Quick inserts, clean-up, pivot tables, statistics and names. */
+  data?: DataTools;
   /** Open the native cell link editor (also edits/removes an existing link). */
   editLink?(): Promise<void>;
   /** What there is to sort around the selection, the best choice first; empty when nothing. */
   sortChoices?(): SortChoice[];
-  /** The table around the selected cell, without its totals; undefined where there is none. */
-  table?(): (SummarySource & { range: string }) | undefined;
-  /** Add a sheet with these cells after the one on screen, and show it. One undo step. */
-  addSheet?(name: string, cells: SummarySheet["cells"]): boolean;
+  /** The table around the selected cell; undefined where there is none. */
+  table?(): { range: string } | undefined;
   /** Put today's date in the selected cell, written the way the reader writes dates. */
   insertToday?(): boolean;
   /** The engine's own sort menus ask here instead of sorting. */
@@ -400,8 +400,6 @@ export interface SheetEngine {
   setCharts?(charts: import("./model/snapshot").JsonValue): void;
   /** The live workbook with its charts and comment anchors: read it at once, and never keep or change it. */
   peek?(): Snapshot;
-  /** A copy for a file, with the results that formulas wrote beside their own cells. Never save it. */
-  forFile?(): Snapshot;
   /** For drawing over the cells. */
   view?(): GridView;
   /** The lasting names of a sheet's rows and columns, which co-editors share. */
@@ -416,6 +414,8 @@ export interface SheetEngine {
   load(snapshot: Snapshot, workbookRevision?: string): void;
   /** The current workbook as a JSON-safe snapshot (passes `serializeSnapshot`). */
   snapshot(): Snapshot;
+  /** The workbook for a download: with the cells that one formula filled written out. */
+  exportSnapshot?(): Snapshot;
   /**
    * Fires after every mutation (cell edit, format, sheet add/rename/move/delete…). `elsewhere`
    * means only another person's edits arrived, which they save themselves.

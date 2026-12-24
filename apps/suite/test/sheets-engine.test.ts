@@ -1152,6 +1152,7 @@ it.each([
   readOnly,
   dropped,
 }) => {
+  mock.commandService.beforeCommandExecuted.mockClear();
   const engine = await (await loadEngine())({} as HTMLElement, {
     snapshot: initial(),
     dark: false,
@@ -1159,10 +1160,12 @@ it.each([
     commentsLoading: true,
     readOnly,
   });
-  const [guard] = mock.commandService.beforeCommandExecuted.mock.lastCall as unknown as [
+  const guards = mock.commandService.beforeCommandExecuted.mock.calls as unknown as [
     (command: { id: string }) => void,
-  ];
-  const type = () => guard({ id: "sheet.command.set-range-values" });
+  ][];
+  const type = () => {
+    for (const [guard] of guards) guard({ id: "sheet.command.set-range-values" });
+  };
   if (dropped) expect(type).toThrow();
   else expect(type).not.toThrow();
   expect(mock.workbook.setEditable).toHaveBeenLastCalledWith(false);
@@ -1321,15 +1324,6 @@ it("goes straight to a new conditional format where a sheet has none to look thr
   await engine.run?.("conditionalFormatting");
   expect(mock.commandService.executeCommand).toHaveBeenLastCalledWith(panel, { value: 2 });
   mock.formats.length = 0;
-  // With no value of its own a ticked box became 100, which its own rule then refused.
-  await engine.run?.("tickBoxes");
-  const [, given] = mock.commandService.executeCommand.mock.lastCall ?? [];
-  expect(Object.keys((given as { rule: object }).rule)).toEqual([
-    "type",
-    "operator",
-    "formula1",
-    "formula2",
-  ]);
   for (const [look, ...command] of [
     [{ size: 18 }, "sheet.command.set-range-fontsize", { value: 18 }],
     [{ text: CELL_INKS.Red }, "sheet.command.set-range-text-color", { value: CELL_INKS.Red }],

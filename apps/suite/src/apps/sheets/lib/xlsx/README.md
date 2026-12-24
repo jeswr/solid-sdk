@@ -24,11 +24,13 @@ Univer formula group (`si`), so every cell keeps its formula; a cell outside the
 group's range keeps only its cached value. Export does the reverse when the group's
 first cell holds the formula; other groups keep their cached values. An array
 formula keeps its formula in its first cell, and the cached results in the rest of
-its range are dropped so Univer can spill into them. A formula whose results cover more
-cells is written as a dynamic array formula with those results (`cm` and `metadata.xml`). The
-`_xlfn.`/`_xlws.` prefixes of newer Excel functions are removed on import and added
-back on export (outside string literals and quoted sheet names). LET/LAMBDA
-parameter names (`_xlpm.`) are not carried over. The engine has no tables, so references to
+its range are dropped so Univer can spill into them. Export writes a formula that fills
+several cells (`filledRanges`, set by the engine's `exportSnapshot`) as a dynamic array with its
+results, so a pivot table (`PIVOTBY`) shows its values even in an Excel that lacks the function. The
+`_xlfn.`/`_xlws.` prefixes of newer Excel functions, `_xleta.` before a function named as an
+argument and `_xlpm.` before a LAMBDA's parameters are removed on import and added
+back on export (outside string literals and quoted sheet names). LET's
+names are not carried over. The engine has no tables, so references to
 one (`Sales[Amount]`, `Sales[[#This Row],[Price]]`) are written as cell ranges (`table-refs.ts`).
 Formula text is preserved
 even when Excel cannot evaluate it, and formulas that refer to a renamed sheet are
@@ -54,7 +56,8 @@ styles count towards the text limit per cell, apart from placement.
 Rules (`rules.ts`) are kept when both sides have them. A limit of a colour scale or data bar
 that is taken from a cell becomes a formula. Icon sets, and comparisons with another cell, have no counterpart in the engine's import shape and are counted as left out. Export skips a
 rule or name that would stop Excel from opening the file, such as a written-out list longer than
-255 characters.
+255 characters or with a comma in a choice. The colours of a list's choices stay behind. Excel has
+no tick box as a rule, so one is written as the list `TRUE,FALSE` and read back as a tick box.
 
 Links (`extras.ts`) must pass the suite's `validLink`; others are never made clickable. A link on
 a number or a formula, or to a place in the workbook, is left out and the cell kept. Each line of a

@@ -42,12 +42,6 @@ of it. Its currency button uses the money of the reader's region, and typing a f
 commonest functions first. Phones have Undo and Redo in the header row and the totals of the
 selected cells under the sheet, as wide screens do.
 
-Data → Summarise makes a sheet of totals from the table around the selected cell
-(`lib/summary/index.ts`): a row for each value of one column, optionally a column for each value of
-another, and the sum, average or number of rows. The totals are SUMIFS, AVERAGEIFS and COUNTIFS
-formulas, so they follow the cells and work in Excel. A value that appears later needs a new
-summary. One undo takes the sheet away.
-
 Univer holds what is typed in a cell until Enter or a press on another cell.
 `hooks/use-keep-typing.ts` puts it in the workbook, and starts saving it, as soon as a press or
 focus lands outside the grid, and when the tab is hidden or the editor closes. A reload or
@@ -329,6 +323,28 @@ Comments refresh when the window gains focus, via Refresh comments, and by thems
 somebody at the screen, the panel asks every five seconds whether the comments folder's listing
 changed, and reads the comments again only if it did. What is being written stays as it is. Cutting
 rectangular cell ranges remains outside the row/column mutation bridge.
+
+## Data tools
+
+`lib/data/adapter.ts` puts these on the engine as `engine.data`; what each works out is in plain
+functions beside it, and `components/data-tools.tsx` holds the menus, dialogs and panels. Each is
+one undo step, takes the same table as sorting does, and reaches other editors through the edit log.
+View-only users get Column stats and Named ranges, which write nothing for them.
+
+- **Checkbox and drop-down** (Insert) are data validation rules. Space ticks the selected boxes.
+  A drop-down starts from the values in the column.
+- **Remove duplicates** takes out whole rows, or only the table's part when other cells stand
+  beside it, and refuses filtered or merged rows. **Trim whitespace** and **Split text to columns**
+  leave formulas alone; a split asks before it replaces filled cells.
+- **Pivot tables** are one `PIVOTBY` formula on a new sheet, with the arguments of Excel's function
+  (`lib/pivot`). There is no other record of them: the panel reads its settings back from the
+  formula, and leaves one that it couldn't have written to the formula bar. Months are the first
+  day of the month, quarters are text and years are numbers.
+- **Named ranges** are the engine's defined names.
+
+A formula that fills several cells saves only its own cell. `forgetSpillResults` has the engine work
+such formulas out again on opening, without a save, and `withSpills` fills the cells in for
+downloads and charts.
 
 ## Collaboration
 

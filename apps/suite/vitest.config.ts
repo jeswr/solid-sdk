@@ -187,6 +187,8 @@ export default defineConfig({
         "src/apps/sheets/lib/format/**/*.ts",
         "src/apps/sheets/lib/condformat/**/*.ts",
         "src/apps/sheets/lib/charts/**/*.ts",
+        "src/apps/sheets/lib/pivot/**/*.ts",
+        "src/apps/sheets/lib/data/{choice-colours,choices,duplicates,names,spills,split,stats}.ts",
         "src/apps/sheets/components/chart-layer.tsx",
         "src/apps/sheets/components/chart-svg.tsx",
         "src/apps/sheets/components/chart-workspace.tsx",

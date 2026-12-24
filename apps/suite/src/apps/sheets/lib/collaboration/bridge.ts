@@ -109,7 +109,11 @@ interface MutationParams {
 export class CollaborationBridge {
   private readonly undo: Y.UndoManager;
   private applying = false;
-  private readonly previousHistory = new WeakMap<object, IUndoRedoItem | null | undefined>();
+  /** The latest undo step before each command, and its length: grouped commands share one step. */
+  private readonly previousHistory = new WeakMap<
+    object,
+    { item: IUndoRedoItem | undefined; length: number | undefined }
+  >();
   private pending: (() => void)[] = [];
   /** The command that made the pending changes, which commits them when it ends. */
   private owner: string | undefined;
@@ -172,7 +176,7 @@ export class CollaborationBridge {
     const before = commands.beforeCommandExecuted((command, options) => {
       if (this.applying || options?.fromCollab || !this.editable()) return;
       if (command.type === CommandType.COMMAND)
-        this.previousHistory.set(command, this.history.pitchTopUndoElement() || undefined);
+        this.previousHistory.set(command, this.latestStep());
     });
     const after = commands.onCommandExecuted((command, options) => {
       if (this.applying || options?.fromCollab || !this.editable()) return;
@@ -189,8 +193,9 @@ export class CollaborationBridge {
         // A paste is one command of several mutations, and other commands (the formula bar's own)
         // end between them. Only the paste's end commits, or its undo would cover half of it.
         if (this.owner !== undefined && this.owner !== command.id) return this.later();
-        const item = this.history.pitchTopUndoElement() || undefined;
-        this.commit(item !== this.previousHistory.get(command) ? item : undefined);
+        const { item, length } = this.latestStep();
+        const previous = this.previousHistory.get(command);
+        this.commit(item !== previous?.item || length !== previous?.length ? item : undefined);
       } else if (command.type === CommandType.MUTATION) {
         if ((command.params as MutationParams | undefined)?.trigger) return;
         if (this.owner === undefined) this.commit();
@@ -372,6 +377,11 @@ export class CollaborationBridge {
       ids.splice(index, remove, ...insert);
       this.pending.push(() => spliceAxis(array, index, remove, insert));
     }
+  }
+
+  private latestStep() {
+    const item = this.history.pitchTopUndoElement() || undefined;
+    return { item, length: item?.undoMutations.length };
   }
 
   /** Commit all the same if the command that made the changes failed and never says it ended. */
