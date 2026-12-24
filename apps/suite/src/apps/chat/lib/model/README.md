@@ -61,9 +61,15 @@ for AS2 and LongChat messages. No hooks, React, shell or suite-sdk imports.
   errors propagate, and a retry never overwrites that room or an existing ACL.
   WAC ACL URLs are discovered from Link; unsupported/missing ACL links fail closed.
   On a pod that uses ACP (told by the rules at its root) the same rules are written as ACP
-  policies (`room-access.ts`). ACP adds up the rules of every folder above, so a removal there
-  also reads those, and rejects with `access-elsewhere` when one still lets that person in.
-  Rules above the pod's own root are the server's and are not read.
+  policies (`room-access.ts`). ACP adds up the rules of every folder above, so before a room is
+  made or people are added those are read, and the call rejects with `folder-shared`, having
+  changed nothing, when one lets in somebody who is not a member. `ChatModelError.openings` says
+  which folder and whom. Rules above the pod's own root are the server's and are not read. Under
+  WAC a room's own rules replace those above, so nothing more is read.
+- `mendRoomAccess`: rooms made on an ACP pod before Chat wrote ACP hold WAC rules, which let in
+  nobody but the owner. It writes them again as ACP, only when the people the old rules name are
+  exactly the member list, and resolves to `false` otherwise. `ChatClient.mendRooms` does this one
+  room at a time in the background and remembers it per account, room and device.
 - `readMessages` delegates to the interop hub, accepting arbitrary named message
   subjects, sorting by publication and ID, and including tombstones for reconciliation.
   Named graphs cannot override fields in the default graph. LongChat's native
@@ -162,7 +168,10 @@ generated model under sst-m3nr.
 `removeRoomMembers` (v2, creator only, never the creator, never a DM) unlists people first under
 If-Match (rerun on 412), then runs the same access recheck as `addRoomMembers`, so the removed
 lose Read everywhere and Write on their folder; an unconfirmed recheck rejects with
-`access-unverified`. An add reads the descriptor again before each ACL sync and reruns on a
+`access-unverified`. The rules that the recheck read, the owner's own on the room and on each
+member folder included, and on ACP those of the folders above, are then looked at for a way in
+that is left: `access-elsewhere`, with `openings`. `repairRoomAccess` does the same for anyone who
+is not a member. Exclusions and denials count only when they are certain to apply. An add reads the descriptor again before each ACL sync and reruns on a
 changed version, so an add started from the list before a removal (another tab) cannot grant the
 removed person access again (review L3). Their folder stays described: `readRoomLayout` returns it in
 `formerContainers`, which only read paths use (`readableContainers`: messages, reactions,

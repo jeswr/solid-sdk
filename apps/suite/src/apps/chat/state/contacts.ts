@@ -4,7 +4,7 @@ import type { SharingPerson } from "@jeswr/suite-ui";
 import { useEffect, useState } from "react";
 import type { ChatClient } from "../lib/client";
 import { useChat } from "./chat-context";
-import { type ContactPeople, loadNames, loadPeople } from "./contact-people";
+import { type ContactPeople, findContact, loadPeople } from "./contact-people";
 
 export { contactName, MAX_PICKER_CONTACTS } from "./contact-people";
 
@@ -40,25 +40,20 @@ export function useContactPeople(): ContactPeople {
 }
 
 /**
- * Whether the address book lists someone by this name, looked up once `open`; undefined until
- * it is known. An address book that can't be read counts as not listing them.
+ * What the address book calls this person, or null when it doesn't list them; undefined until it
+ * is known. An address book that can't be read counts as not listing them.
  */
-export function useInContacts(name: string, open: boolean): boolean | undefined {
+export function useInContacts(webId: string, name: string): string | null | undefined {
   const { client } = useChat();
-  const [known, setKnown] = useState<{ name: string; listed: boolean }>();
+  const [known, setKnown] = useState<{ webId: string; name: string; listed: string | null }>();
   useEffect(() => {
-    if (!open) return;
     let live = true;
-    const wanted = name.trim().toLowerCase();
-    void loadNames(client)
-      .then(
-        (entries) => entries.some((entry) => entry.name.trim().toLowerCase() === wanted),
-        () => false,
-      )
-      .then((listed) => live && setKnown({ name, listed }));
+    void findContact(client, webId, name)
+      .catch(() => undefined)
+      .then((listed) => live && setKnown({ webId, name, listed: listed ?? null }));
     return () => {
       live = false;
     };
-  }, [client, name, open]);
-  return known?.name === name ? known.listed : undefined;
+  }, [client, webId, name]);
+  return known?.webId === webId && known.name === name ? known.listed : undefined;
 }

@@ -12,6 +12,7 @@ import {
   refuseRedirects,
 } from "@jeswr/guarded-fetch";
 import { createInboxReader, withAbortSignal } from "@jeswr/pod-access/notify";
+import { AddressSet } from "../../../../lib/chat-blocked";
 import {
   type ConcurrentMapper,
   createConcurrentMapper,
@@ -42,6 +43,7 @@ import {
   MAX_LATEST_FOLDERS,
   type MemberContainer,
   memberDocument,
+  mendRoomAccess,
   messageResource,
   type Reaction,
   react,
@@ -254,6 +256,22 @@ export function roomTitle(room: Pick<Room, "url" | "name" | "remote">): string {
   if (room.name) return room.name;
   return room.remote ? `Conversation at ${new URL(room.url).host}` : "Untitled room";
 }
+/** What this device notes about the rules of the account's own rooms (see `ChatClient.mendRooms`). */
+export interface MendingNotes {
+  /** Whether a room is known to need no mending. */
+  done(room: string): boolean;
+  finished(room: string): void;
+  /** Its member list is not who its old rules name, so its owner has to check it. */
+  unsure(room: string): void;
+}
+function visitNotes(): MendingNotes {
+  const rooms = new Set<string>();
+  return {
+    done: (room) => rooms.has(room),
+    finished: (room) => void rooms.add(room),
+    unsure: () => {},
+  };
+}
 /** People asked for their profile in one session: a room can't point Chat at endless addresses. */
 export const MAX_PROFILES = 500;
 /** How long somebody's server may take to give their profile. */
@@ -348,6 +366,13 @@ export class ChatClient {
   /** Whether somebody is in the account's address book, where there is one to look in. */
   inContacts: ((webId: string) => Promise<boolean>) | undefined;
   private readonly resolvedNames = new Map<string, string>();
+  mendingNotes: MendingNotes = visitNotes();
+  /** The account's own rooms, on a pod whose access documents are not named as WAC's are. */
+  private readonly doubtful = new Set<string>();
+  private readonly mending = new Map<string, Promise<void>>();
+  /** Rooms looked at in the background: one that failed is left for the next visit. */
+  private readonly looked = new Set<string>();
+  private mendQueue: Promise<void> = Promise.resolve();
   private invitationSignal = new AbortController().signal;
   private inboxTruncated: InboxCut = false;
   private invitationQueue: Promise<unknown> = Promise.resolve();
@@ -442,7 +467,7 @@ export class ChatClient {
   };
   /** Leave these people's reactions, unread messages, previews and search results out. */
   setBlocked(people: ReadonlySet<string>): void {
-    this.blocked = people;
+    this.blocked = new AddressSet(people);
   }
   blockedPeople(): Promise<BlockedList> {
     return loadBlocked(this.fetch, this.storageUrl, this.webId);
@@ -530,12 +555,20 @@ export class ChatClient {
   async room(url: string, { signal }: { signal?: AbortSignal | undefined } = {}): Promise<Room> {
     signal?.throwIfAborted();
     const at = this.at(url);
-    const { room } = await loadRoom(abortableFetch(at.fetch, signal), url);
+    const { room, acl } = await loadRoom(abortableFetch(at.fetch, signal), url);
     if (!room) throw new ChatModelError("invalid-input");
     if (!at.remote) {
       const own = roomResult(url, room);
       // Anyone may add themselves to a SolidOS chat's list.
       for (const member of own.members) (own.solidOs ? this.hearsay : this.chosen).add(member);
+      if (
+        own.creator === this.webId &&
+        own.memberContainers?.length &&
+        acl !== undefined &&
+        !new URL(acl).pathname.endsWith(".acl") &&
+        !this.mendingNotes.done(own.url)
+      )
+        this.doubtful.add(own.url);
       return own;
     }
     const claimed = remoteResult(roomResult(url, room), this.webId);
@@ -544,6 +577,39 @@ export class ChatClient {
     const result = await this.directOf(claimed);
     this.remoteRooms.set(at.url, result);
     return result;
+  }
+  /**
+   * Rooms made on an ACP pod before Chat wrote rules of its kind let nobody but their owner in.
+   * This mends those among the rooms read so far, one after another, and never rejects. Pods that
+   * name their access documents `.acl` are asked nothing.
+   */
+  mendRooms(signal?: AbortSignal): Promise<void> {
+    this.mendQueue = this.mendQueue.then(async () => {
+      for (const url of this.doubtful) {
+        if (signal?.aborted) return;
+        if (this.looked.has(url)) continue;
+        this.looked.add(url);
+        await this.mend(url);
+      }
+    });
+    return this.mendQueue;
+  }
+  /** Mends one room if it may need it; a failure leaves it as it was. */
+  private mend(url: string): Promise<void> {
+    if (!this.doubtful.has(url)) return Promise.resolve();
+    const started = this.mending.get(url);
+    if (started) return started;
+    const work = mendRoomAccess(this.fetch, this.storageUrl, url, this.webId)
+      .then(
+        (sure) => {
+          this.doubtful.delete(url);
+          this.mendingNotes[sure ? "finished" : "unsure"](url);
+        },
+        () => {},
+      )
+      .finally(() => this.mending.delete(url));
+    this.mending.set(url, work);
+    return work;
   }
   /**
    * The one place that decides whether a room in another pod is the direct conversation with the
@@ -1104,7 +1170,8 @@ export class ChatClient {
   }
   /**
    * Recheck who can reach a room this account created against its member list, and fix any ACL
-   * that differs. For when adding people ends with `access-unverified`.
+   * that differs. For when a change to who is in the room ends with `access-unverified` or
+   * `access-elsewhere`; the second is thrown again while rules on a folder let in someone else.
    */
   async repairAccess(url: string): Promise<Room> {
     const document = await repairModelRoomAccess(this.fetch, this.storageUrl, url, this.webId);
@@ -1173,7 +1240,10 @@ export class ChatClient {
         room.isDirect &&
         people.every((person) => room.members.includes(person)),
     );
-    if (existing) return { ...(existing as Room), invitations: [] };
+    if (existing) {
+      await this.mend(existing.url);
+      return { ...(existing as Room), invitations: [] };
+    }
     const digest = await crypto.subtle.digest(
       "SHA-256",
       new TextEncoder().encode(JSON.stringify(people)),
@@ -1221,7 +1291,9 @@ export class ChatClient {
         throw new ChatClientError("direct-room-collision");
     }
     await this.join(url);
-    return created ? this.invited(room, signal) : { ...room, invitations: [] };
+    if (created) return this.invited(room, signal);
+    await this.mend(url);
+    return { ...room, invitations: [] };
   }
   private async directWinner(url: string): Promise<Room> {
     // The container is claimed before its ACL/index are written. Give the winner

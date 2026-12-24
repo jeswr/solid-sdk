@@ -34,6 +34,7 @@ import { emailInstead } from "./email-instead";
 import { keepPickerFocus } from "./picker-focus";
 import { RoomView } from "./room";
 import { copyRoomLink, OtherPodNote } from "./share-link";
+import { isFolderShared, SharedFolderNotice, useSharedFolder } from "./who-else";
 
 /** The person a `?with=` link names, or undefined when it names nobody one can write to. */
 export function linkedPerson(value: string | null, webId: string): string | undefined {
@@ -146,6 +147,9 @@ function NewConversation({
   }, [client, group, people]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Others could read what is about to be started: the person decides before anything is made.
+  const [shared, setShared] = useState<{ failure: unknown; again: boolean }>();
+  const closeFolder = useSharedFolder(shared?.failure)?.close;
   const [created, setCreated] = useState<CreatedRoom>();
   const id = useId();
   const mounted = useRef(true);
@@ -235,14 +239,15 @@ function NewConversation({
                   !accounts || (!!account && accounts.isActiveAccount(account, sessionVersion));
                 // Not cancelled: a creation finishes after unmount, and busy blocks a second
                 // submit, so its invitations are never left marked "aborted" (sst-ndcw F17).
-                void (
+                const start = () =>
                   isRoom
                     ? client.createRoom({
                         name: name.trim() || usualName,
                         members: people.map((person) => person.webId),
                       })
-                    : client.createDirect(people[0]?.webId as string)
-                )
+                    : client.createDirect(people[0]?.webId as string);
+                const asked = closeFolder !== undefined;
+                void (closeFolder ? closeFolder().then(start) : start())
                   .then(
                     (room) => {
                       const failedInvitations = room.invitations.filter(
@@ -284,11 +289,13 @@ function NewConversation({
                         router.replace(`/chat/r/${encodeRef(room.url)}`);
                       } else setCreated(room);
                     },
-                    () => {
-                      if (mounted.current)
-                        setError(
-                          "Couldn't create this conversation. Check the details and try again.",
-                        );
+                    (failure: unknown) => {
+                      if (!mounted.current) return;
+                      if (isFolderShared(failure)) return setShared({ failure, again: asked });
+                      setShared(undefined);
+                      setError(
+                        "Couldn't create this conversation. Check the details and try again.",
+                      );
                     },
                   )
                   .finally(() => {
@@ -307,7 +314,10 @@ function NewConversation({
                   }}
                   instead={emailInstead}
                   value={people}
-                  onChange={setPeople}
+                  onChange={(chosen) => {
+                    setPeople(chosen);
+                    setShared(undefined);
+                  }}
                   query={query}
                   onQueryChange={setQuery}
                   useProfile={useKnownProfile}
@@ -340,6 +350,7 @@ function NewConversation({
                 </Button>
               )}
               <OtherPodNote people={people.map((person) => person.webId)} />
+              {shared && <SharedFolderNotice {...shared} />}
               {error && <p role="alert">{error}</p>}
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={close} disabled={busy}>
@@ -353,7 +364,13 @@ function NewConversation({
                     (isRoom ? !group && !name.trim() : people.length !== 1)
                   }
                 >
-                  {busy ? "Creating…" : isRoom ? "Create room" : "Start direct message"}
+                  {busy
+                    ? "Creating…"
+                    : closeFolder
+                      ? `Make private and ${isRoom ? "create" : "start"}`
+                      : isRoom
+                        ? "Create room"
+                        : "Start direct message"}
                 </Button>
               </DialogFooter>
             </form>
