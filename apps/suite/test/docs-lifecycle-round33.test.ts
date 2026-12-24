@@ -369,7 +369,9 @@ it("shows a reader what the writers save, in the document that is on the screen"
   doc.on("update", written);
   await viewer.reconnect();
   expect(written).not.toHaveBeenCalled();
-  const { data, etag } = await viewer.store.read(url);
+  const held = await viewer.store.read(url);
+  if (!held) throw new Error("No document");
+  const { data, etag } = held;
   await writeRdf(
     url,
     buildDocument(url, { ...data, title: "Launch plan B", body: "<p>Written by Ada</p>" }),
