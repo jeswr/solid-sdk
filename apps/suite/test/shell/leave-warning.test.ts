@@ -23,7 +23,14 @@ const guard = (unsaved?: () => boolean, options?: { within?: string }) => {
 /** Moves through the real jsdom history, which changes the address and reports it later. */
 async function move(delta: number) {
   history.go(delta);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settled();
+}
+/**
+ * Lets jsdom finish a move, and a return it causes: each is a few timers, one started by the other,
+ * so several short waits in a row hold on a busy machine where one longer wait does not.
+ */
+async function settled() {
+  for (let turn = 0; turn < 8; turn += 1) await new Promise((resolve) => setTimeout(resolve, 3));
 }
 
 beforeEach(() => {
@@ -248,7 +255,7 @@ it("work that goes on within its app asks only when Back leaves that app", async
   await move(-1);
   expect(location.pathname).toBe("/photos/a/1");
   leaveByBack();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settled();
   expect(location.pathname).toBe("/photos");
   expect(confirm).not.toHaveBeenCalled();
   expect(router).toHaveBeenCalledTimes(2);
@@ -273,7 +280,6 @@ const deferred = () => {
   });
   return { promise, answer };
 };
-const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 it("Back saves work that can be saved and then goes, without a question", async () => {
   const save = deferred();

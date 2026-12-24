@@ -21,6 +21,7 @@ import { ArrowDown, MoreHorizontal, SmilePlus } from "lucide-react";
 import {
   type KeyboardEvent,
   type RefObject,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -487,6 +488,17 @@ export function Timeline({
   const anchor = useRef<{ id: string; top: number } | null>(null);
   const known = useRef<Set<string> | null>(null);
   const nearBottom = useRef(true);
+  const lastTop = useRef(0);
+  /** Keeps the latest message in view, unless a scroll up is still on its way to `onScroll`. */
+  const stayAtBottom = useCallback((node: HTMLElement) => {
+    if (
+      node.scrollTop < lastTop.current &&
+      node.scrollHeight - node.scrollTop - node.clientHeight >= 60
+    )
+      return;
+    node.scrollTop = node.scrollHeight;
+    lastTop.current = node.scrollTop;
+  }, []);
   // How the "Jump to latest" button reads: shown while scrolled up, counting what has arrived.
   const [away, setAway] = useState(false);
   const [missed, setMissed] = useState(0);
@@ -649,9 +661,9 @@ export function Timeline({
       }
     } else if (nearBottom.current && !anchor.current) {
       if (virtual && start !== rows.length - 200) setWindowStart(rows.length - 200);
-      else node.scrollTop = node.scrollHeight;
+      else stayAtBottom(node);
     }
-  }, [messageId, rows, start, virtual, loading]);
+  }, [messageId, rows, start, virtual, loading, stayAtBottom]);
   useLayoutEffect(() => {
     if (!messageId) {
       jumpedTo.current = undefined;
@@ -695,11 +707,11 @@ export function Timeline({
     const node = scroll.current;
     if (!node || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      if (nearBottom.current && !anchor.current) node.scrollTop = node.scrollHeight;
+      if (nearBottom.current && !anchor.current) stayAtBottom(node);
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [stayAtBottom]);
   const settle = () => {
     setAway(!nearBottom.current);
     if (nearBottom.current) setMissed(0);
@@ -711,6 +723,7 @@ export function Timeline({
     anchor.current = null;
     if (virtual) setWindowStart(rows.length - 200);
     node.scrollTop = node.scrollHeight;
+    lastTop.current = node.scrollTop;
     settle();
     // The button is about to go: keep the keyboard in the messages.
     node.focus({ preventScroll: true });
@@ -805,6 +818,7 @@ export function Timeline({
         const node = scroll.current;
         if (!node) return;
         nearBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60;
+        lastTop.current = node.scrollTop;
         settle();
         if (virtual && !anchor.current) {
           let cumulative = 0;

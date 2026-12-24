@@ -52,7 +52,7 @@ test("scenario 3: contact detail, saved name, and a concurrent demo pod write", 
   await expect(
     page.getByRole("heading", { level: 1, name: "Pax Meadow", exact: true }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Socials", exact: true }).click();
+  await page.getByRole("main").getByRole("link", { name: "Socials", exact: true }).click();
   await expect(page.getByRole("link", { name: "Pax Meadow", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Pax Meadow", exact: true }).click();
   await expect(page).toHaveURL(/\/home\/socials\/i\//);

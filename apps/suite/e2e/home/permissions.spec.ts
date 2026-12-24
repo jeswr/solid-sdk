@@ -126,7 +126,11 @@ test("People: keyboard toggle, inherited confirmation, saved policy and Undo; Ma
   await expect(removePublic).toContainText("Remove all other public and signed-in access.");
   await removePublic.getByRole("button", { name: "Remove access", exact: true }).focus();
   await page.keyboard.press("Enter");
-  await expect(publicCard).toHaveCount(0);
+  // Group sharing needs its folder public, so only that stays, as a note without a switch.
+  await expect(publicCard.getByRole("switch")).toHaveCount(0);
+  await expect(publicCard).toContainText(
+    "Names and members of your groups: public, needed for group sharing.",
+  );
   await expect(card(page, "Anyone signed in")).toHaveCount(0);
   await expect
     .poll(() => savedText(page, `${ROOT}drive/Photos/sunset.png.acl`))
