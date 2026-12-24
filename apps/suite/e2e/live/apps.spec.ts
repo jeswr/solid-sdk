@@ -63,7 +63,8 @@ test("Docs keeps two documents with the same name apart", async ({ page }) => {
     await page.getByRole("textbox", { name: "Document body" }).fill(words);
     await expect(page.getByText(/^Saved/).first()).toBeVisible();
     await reload(page);
-    await expect(page.getByText(words)).toBeVisible();
+    // The first line is the document's heading for screen readers too.
+    await expect(page.getByRole("textbox", { name: "Document body" })).toContainText(words);
   }
 });
 
