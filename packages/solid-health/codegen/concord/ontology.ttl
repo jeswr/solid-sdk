@@ -13,14 +13,14 @@
 #################################################################
 
 <https://jeswr.org/ns/profiles/health> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/profiles/health/1.0.0> ;
-    owl:versionInfo "1.0.0" ;
-    owl:priorVersion <https://jeswr.org/ns/profiles/health/0.1.0> ;
-    owl:incompatibleWith <https://jeswr.org/ns/profiles/health/0.1.0> ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/health/1.1.0> ;
+    owl:versionInfo "1.1.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/health/1.0.0> ;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/profiles/health/1.0.0> ;
     dcterms:title "Health readings"@en ;
-    dcterms:description "Health readings a person brings into their Solid pod from a device or an app, such as heart rate, steps and sleep: what was measured, the value and its unit, when, and who it is about. The terms come from the Solid Health vocabulary and its core, OWL-Time, the QUDT units vocabulary, schema.org, Dublin Core and RDF Schema. This says which of them a file that follows this profile has, and in what form. The package that uses it also asks for a time zone and checks that the person is described in the same file."@en ;
+    dcterms:description "Health readings a person brings into their Solid pod from a device or an app, such as heart rate, steps and sleep: what was measured, the value and its unit, when, and who it is about. It also describes one dose of a medicine, taken or skipped. The terms come from the Solid Health vocabulary and its core, OWL-Time, the QUDT units vocabulary, schema.org, Dublin Core and RDF Schema. This says which of them a file that follows this profile has, and in what form. The package that uses it also asks for time zones and checks that the person a reading is about is described in the same file."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Health readings. Version 1.0.0. https://jeswr.org/ns/profiles/health" ;
+    dcterms:bibliographicCitation "Health readings. Version 1.1.0. https://jeswr.org/ns/profiles/health" ;
     dcterms:issued "2026-12-23"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
     dcterms:modified "2026-12-23"^^xsd:date ;
@@ -76,6 +76,61 @@ health:CodeableConcept-rules a owl:Class ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
     rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
     sh:targetClass <https://jeswr.org/ns/sectors/health#CodeableConcept> .
+
+health:ConsumeAction-rules a owl:Class ;
+    rdfs:label "ConsumeAction in this profile"@en ;
+    rdfs:comment "Any ConsumeAction as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf schema:ConsumeAction ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:actionStatus ;
+            owl:allValuesFrom [ a owl:Class ;
+                    owl:intersectionOf (
+                            skos:Concept
+                            [ a owl:Restriction ;
+                                owl:onProperty skos:inScheme ;
+                                owl:hasValue health:DoseStatusList ]
+                        ) ] ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:scheduledTime ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:startTime ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:references ;
+            owl:allValuesFrom <https://jeswr.org/ns/sectors/health#MedicationStatement> ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#medication> ;
+            owl:allValuesFrom <https://jeswr.org/ns/sectors/health#MedicinalProduct> ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:allValuesFrom <https://jeswr.org/ns/sectors/health#Patient> ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:references ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:actionStatus ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#medication> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:scheduledTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:startTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    sh:targetClass schema:ConsumeAction .
 
 health:HeartRateObservation-rules a owl:Class ;
     rdfs:label "HeartRateObservation in this profile"@en ;
@@ -203,8 +258,17 @@ health:StepCountObservation-rules a owl:Class ;
     rdfs:label "Heart rate observation"@en ;
     rdfs:subClassOf <https://jeswr.org/ns/sectors/health#VitalSign> .
 
+<https://jeswr.org/ns/sectors/health#MedicationStatement> a owl:Class ;
+    rdfs:label "Medication statement"@en .
+
+<https://jeswr.org/ns/sectors/health#MedicinalProduct> a owl:Class ;
+    rdfs:label "Medicinal product"@en .
+
 <https://jeswr.org/ns/sectors/health#Observation> a owl:Class ;
     rdfs:label "Observation"@en .
+
+<https://jeswr.org/ns/sectors/health#Patient> a owl:Class ;
+    rdfs:label "Person in care"@en .
 
 <https://jeswr.org/ns/sectors/health#SleepObservation> a owl:Class ;
     rdfs:label "Sleep observation"@en ;
@@ -218,9 +282,15 @@ health:StepCountObservation-rules a owl:Class ;
     rdfs:label "Vital sign"@en ;
     rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation> .
 
+schema:ConsumeAction a owl:Class ;
+    rdfs:label "Dose"@en .
+
 #################################################################
 ### Object properties
 #################################################################
+
+dcterms:references a owl:ObjectProperty ;
+    rdfs:label "references"@en .
 
 skos:broader a owl:ObjectProperty .
 
@@ -240,12 +310,21 @@ skos:topConceptOf a owl:ObjectProperty .
 <https://jeswr.org/ns/sectors/health#hasUnit> a owl:ObjectProperty ;
     rdfs:label "unit"@en .
 
+<https://jeswr.org/ns/sectors/health#medication> a owl:ObjectProperty ;
+    rdfs:label "medication"@en .
+
 <https://jeswr.org/ns/sectors/health#patient> a owl:ObjectProperty ;
     rdfs:label "patient"@en .
+
+schema:actionStatus a owl:ObjectProperty ;
+    rdfs:label "action status"@en .
 
 #################################################################
 ### Datatype properties
 #################################################################
+
+dcterms:created a owl:DatatypeProperty ;
+    rdfs:label "created"@en .
 
 dcterms:source a owl:DatatypeProperty ;
     rdfs:label "source"@en .
@@ -270,13 +349,17 @@ schema:description a owl:DatatypeProperty ;
 schema:name a owl:DatatypeProperty ;
     rdfs:label "name"@en .
 
+schema:scheduledTime a owl:DatatypeProperty ;
+    rdfs:label "scheduled time"@en .
+
+schema:startTime a owl:DatatypeProperty ;
+    rdfs:label "start time"@en .
+
 #################################################################
 ### Annotation properties
 #################################################################
 
 dcterms:bibliographicCitation a owl:AnnotationProperty .
-
-dcterms:created a owl:AnnotationProperty .
 
 dcterms:creator a owl:AnnotationProperty .
 
@@ -355,6 +438,13 @@ health:UnitCodeRange a rdfs:Datatype ;
     skos:inScheme health:HasUnitList ;
     skos:topConceptOf health:HasUnitList .
 
+health:DoseStatusList a owl:NamedIndividual , skos:ConceptScheme ;
+    skos:prefLabel "outcomes of a dose"@en ;
+    skos:definition "Whether a dose was taken or skipped."@en ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "health-readings-after-100#1" .
+
 health:HasUnitList a owl:NamedIndividual , skos:ConceptScheme ;
     skos:prefLabel "units of health readings"@en ;
     skos:definition "The QUDT units a reading may be given in. A reading in another unit has only a UCUM code."@en ;
@@ -368,3 +458,15 @@ health:InSchemeList a owl:NamedIndividual , skos:ConceptScheme ;
     rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "health-readings#1" .
+
+schema:CompletedActionStatus a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "taken"@en ;
+    skos:definition "The dose was taken."@en ;
+    skos:inScheme health:DoseStatusList ;
+    skos:topConceptOf health:DoseStatusList .
+
+schema:FailedActionStatus a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "skipped"@en ;
+    skos:definition "The dose was not taken."@en ;
+    skos:inScheme health:DoseStatusList ;
+    skos:topConceptOf health:DoseStatusList .

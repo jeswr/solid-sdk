@@ -189,6 +189,79 @@ describe("dose documents", () => {
   });
 });
 
+describe("doses another app repeated or wrote loosely", () => {
+  const { namedNode, literal, quad } = DataFactory;
+  const iri = `${ROOT}health/doses/2026-11.ttl#a`;
+  const at = new Date("2026-11-10T08:05:00Z");
+  const scheduledAt = new Date("2026-11-10T08:00:00Z");
+  const written = () => {
+    const document = emptyHealthDocument();
+    putDose(document, {
+      iri,
+      statement: STATEMENT,
+      patient: OWNER,
+      outcome: "taken",
+      scheduledAt,
+      at,
+    });
+    return document;
+  };
+  const schema = (name: string) => namedNode(`${NS.SCHEMA}${name}`);
+  const dateTime = (value: string) => literal(value, namedNode(`${NS.XSD}dateTime`));
+  // Read as missing, any of these would offer a dose already taken as still due.
+  it.each([
+    ["a second outcome", schema("actionStatus"), schema("FailedActionStatus")],
+    ["the due time twice", schema("scheduledTime"), dateTime("2026-11-10T08:00:00.0Z")],
+    ["the time taken twice", schema("startTime"), dateTime("2026-11-10T08:05:00.0Z")],
+    ["a second reference", namedNode(`${NS.DCT}references`), namedNode(`${ROOT}else`)],
+    ["an outcome in words", schema("actionStatus"), literal("missed")],
+  ])("still reads the dose with %s", (_, predicate, object) => {
+    const document = written();
+    document.add(quad(namedNode(iri), predicate, object));
+    expect(doses(document)).toEqual([
+      { iri, statement: STATEMENT, outcome: "taken", scheduledAt, at },
+    ]);
+  });
+  it("still reads a due time without seconds, and skips values that aren't times", () => {
+    const document = written();
+    for (const old of [...document.match(namedNode(iri), schema("scheduledTime"))])
+      document.delete(old);
+    document.add(quad(namedNode(iri), schema("scheduledTime"), literal("soon")));
+    document.add(quad(namedNode(iri), schema("scheduledTime"), dateTime("2026-11-10T08:00Z")));
+    expect(doses(document)).toMatchObject([{ scheduledAt, at }]);
+  });
+  it.each([
+    "urn:uuid:0b6f2c1e-6f0b-4b0e-9a55-0d2f3f1f7a10",
+    "https://p:99999/#x",
+  ])("reads and forgets a dose another app stored as %s", (other) => {
+    const document = written();
+    for (const { predicate, object } of [...document.match(namedNode(iri))])
+      document.add(quad(namedNode(other), predicate, object));
+    expect(doses(document).map((found) => found.iri)).toEqual([iri, other].sort());
+    expect(dropDose(document, other)).toBe(true);
+    expect(doses(document).map((found) => found.iri)).toEqual([iri]);
+  });
+  it("replaces such a dose instead of adding a second one for the same time", () => {
+    const document = written();
+    document.add(quad(namedNode(iri), schema("scheduledTime"), dateTime("2026-11-10T08:00Z")));
+    document.add(quad(namedNode(iri), schema("actionStatus"), schema("FailedActionStatus")));
+    putDose(document, {
+      iri,
+      statement: STATEMENT,
+      patient: OWNER,
+      outcome: "skipped",
+      scheduledAt,
+      at,
+    });
+    expect(document.size).toBe(6);
+    expect(doses(document)).toEqual([
+      { iri, statement: STATEMENT, outcome: "skipped", scheduledAt, at },
+    ]);
+    expect(dropDose(document, iri)).toBe(true);
+    expect(document.size).toBe(0);
+  });
+});
+
 describe("logging doses in the pod", () => {
   it("keeps one owner-only document a month and one outcome for each due dose", async () => {
     const { pod, store } = setup();

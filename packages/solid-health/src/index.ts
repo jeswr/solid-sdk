@@ -1,15 +1,19 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { isSafeAbsoluteIri, readLiteral, subjectIri } from "@jeswr/model-runtime";
+import { isSafeAbsoluteIri, subjectIri } from "@jeswr/model-runtime";
 import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { entities, type ObservationData as GeneratedData, nodes } from "./generated/model.js";
 import { code } from "./helpers.js";
 import { focusDataset } from "./identity.js";
+import { MAX_RECORDS, moment, parseRecords, timesHaveZone } from "./records.js";
 import { HEALTH, UNITS } from "./vocab.js";
 
+export { buildDose, type DoseData, HealthDose, type ParsedDose, parseDoses } from "./dose.js";
 export { code, loincCode, monthlyDocumentPath } from "./helpers.js";
-export { CODE_SCHEMES, HEALTH, UNITS } from "./vocab.js";
+export { MAX_RECORD_QUADS as MAX_OBSERVATION_QUADS } from "./records.js";
+export { CODE_SCHEMES, DOSE_STATUS, HEALTH, UNITS } from "./vocab.js";
+export const MAX_OBSERVATIONS = MAX_RECORDS;
 // These are generated constructors, never handwritten accessor subclasses.
 export const HealthObservation = nodes.Observation.observation.Wrapper;
 export const HealthCode = nodes.Observation.code.Wrapper;
@@ -19,8 +23,6 @@ export type HealthObservation = InstanceType<typeof HealthObservation>;
 export type HealthCode = InstanceType<typeof HealthCode>;
 export type HealthInstant = InstanceType<typeof HealthInstant>;
 export type HealthPatient = InstanceType<typeof HealthPatient>;
-export const MAX_OBSERVATION_QUADS = 100_000;
-export const MAX_OBSERVATIONS = 5_000;
 export type ObservationType =
   | typeof HEALTH.Observation
   | typeof HEALTH.HeartRate
@@ -33,8 +35,6 @@ export interface ObservationData extends Omit<GeneratedData, "dateTime"> {
 export interface ParsedObservation extends GeneratedData {
   id: string;
 }
-const nn = DataFactory.namedNode;
-const timezone = /(?:Z|[+-]\d{2}:\d{2})$/;
 function parseAt(id: string, dataset: DatasetCore): GeneratedData | undefined {
   if (!isSafeAbsoluteIri(id)) return undefined;
   const observation = new HealthObservation(id, dataset, DataFactory);
@@ -47,8 +47,8 @@ function parseAt(id: string, dataset: DatasetCore): GeneratedData | undefined {
   ] as const) {
     if (observation.types.has(type) && !entity.parse(id, dataset)) return undefined;
   }
-  const timestamp = dataset.match(nn(observation.time ?? ""), nn(`${NS.TIME}inXSDDateTimeStamp`));
-  for (const quad of timestamp) if (!timezone.test(quad.object.value)) return undefined;
+  if (!timesHaveZone(dataset, observation.time ?? "", [`${NS.TIME}inXSDDateTimeStamp`]))
+    return undefined;
   return entities.Observation.parse(
     id,
     focusDataset(dataset, entities.Observation.subject(id), id),
@@ -61,11 +61,7 @@ export function buildObservation(id: string, data: ObservationData): Store {
   subjectIri(id);
   if (!id.includes("#") || !id.split("#")[1])
     throw new TypeError("Observation requires a document fragment");
-  const lexical = data.dateTime instanceof Date ? data.dateTime.toISOString() : data.dateTime;
-  if (!timezone.test(lexical))
-    throw new TypeError("Observation time requires an explicit timezone");
-  if (!(readLiteral(DataFactory.literal(lexical, nn(`${NS.XSD}dateTime`))) instanceof Date))
-    throw new TypeError("Invalid observation time");
+  const dateTime = moment(data.dateTime, "Observation");
   const store = new Store();
   const observation = new HealthObservation(id, store, DataFactory).mark();
   const type = data.type ?? HEALTH.Observation;
@@ -97,7 +93,7 @@ export function buildObservation(id: string, data: ObservationData): Store {
   concept.scheme = code(data.codeValue, data.display, data.scheme).scheme;
   const instant = new HealthInstant(observation.time, store, DataFactory).mark();
   instant.types.add(HEALTH.TemporalEntity);
-  instant.dateTime = new Date(lexical);
+  instant.dateTime = dateTime;
   new nodes.Observation.patient.Wrapper(observation.patient, store, DataFactory).mark();
   if (!parseAt(id, store) || (data.unit !== undefined && observation.unit !== data.unit))
     throw new TypeError("Invalid health observation");
@@ -110,21 +106,5 @@ export function parseObservations(
   dataset: DatasetCore,
   maxObservations = MAX_OBSERVATIONS,
 ): ParsedObservation[] {
-  if (
-    !Number.isSafeInteger(maxObservations) ||
-    maxObservations < 1 ||
-    maxObservations > MAX_OBSERVATIONS
-  )
-    throw new RangeError("Invalid observation limit");
-  if (dataset.size > MAX_OBSERVATION_QUADS)
-    throw new RangeError("Health document quad budget exceeded");
-  const result: ParsedObservation[] = [];
-  let candidates = 0;
-  for (const quad of dataset.match(null, nn(`${NS.RDF}type`), nn(HEALTH.Observation))) {
-    if (++candidates > maxObservations) throw new RangeError("Health observation budget exceeded");
-    if (quad.subject.termType !== "NamedNode") continue;
-    const data = parseAt(quad.subject.value, dataset);
-    if (data) result.push({ id: quad.subject.value, ...data });
-  }
-  return result;
+  return parseRecords(dataset, HEALTH.Observation, "observation", maxObservations, parseAt);
 }
