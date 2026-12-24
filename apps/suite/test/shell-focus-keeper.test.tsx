@@ -646,3 +646,23 @@ it("goes on from the next row when an item opened from a list is deleted on a ph
   await settle();
   expect(focused()).toBe("row-harbour");
 });
+
+it("does better than the page as a whole, which a closing pane falls back on", async () => {
+  get("open-b").focus();
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<div role="dialog" id="pane"><button id="remove">Delete</button></div>`,
+  );
+  get("remove").focus();
+  get("row-b").remove();
+  get("pane").remove();
+  get("main-content").focus();
+  await settle();
+  expect(focused()).toBe("open-c");
+  // A press on an empty part of the page is a choice.
+  get("row-c").remove();
+  fireEvent.pointerDown(get("main-content"));
+  get("main-content").focus();
+  await settle();
+  expect(focused()).toBe("main-content");
+});

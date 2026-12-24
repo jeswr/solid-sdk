@@ -340,6 +340,8 @@ test("filters and sorts places, and puts a deleted place back with its visits", 
   await expect(names).toHaveCount(all - 1);
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(names).toHaveCount(all);
+  // While the message fades it takes focus back from whatever is pressed next.
+  await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
   const order = await names.allTextContents();
   const next = order[order.indexOf("Fern & Finch café") + 1] as string;
   // Its visits are back too.

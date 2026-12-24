@@ -63,6 +63,8 @@ for (const [path, name] of [
     const open = page.getByRole("dialog", { includeHidden: true });
     await expect(open).toHaveCount(inDrawer ? 2 : 1);
     await expect(open.last()).toBeVisible();
+    // The drawer learns a frame later that Escape is no longer for it.
+    if (inDrawer) await expect(open.first()).toHaveCSS("pointer-events", "none");
     await page.keyboard.press("Escape");
     await expect(open).toHaveCount(inDrawer ? 1 : 0);
     await expect(opener).toBeFocused();

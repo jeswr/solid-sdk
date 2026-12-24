@@ -119,6 +119,8 @@ export function keepFocus(): () => void {
   /** The last press was a key or on a link, so whoever is here wants to be on the new page. */
   let following = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** The keeper itself found nothing better than the page as a whole. */
+  let resorting = false;
 
   // The page stays put under a mouse or a finger: whoever scrolled on would be thrown back.
   const focus = (el: HTMLElement, scroll = input === "key"): boolean => {
@@ -281,7 +283,9 @@ export function keepFocus(): () => void {
     if (waiting) timer = setTimeout(() => arrive(until), POLL_MS);
     else {
       timer = undefined;
+      resorting = true;
       document.querySelector<HTMLElement>("main")?.focus({ preventScroll: true });
+      resorting = false;
     }
   };
 
@@ -367,6 +371,12 @@ export function keepFocus(): () => void {
     if (!(target instanceof HTMLElement)) return;
     const last = places.at(-1);
     if (last && !last.el.isConnected && isOwnOverlay(target)) return;
+    // The page as a whole is what the frame falls back on when a pane's opener has gone.
+    if (last && !last.el.isConnected && !letGo && !resorting && target.matches("main")) {
+      target.blur();
+      timer ??= setTimeout(recover, SETTLE_MS);
+      return;
+    }
     stay();
     clearTimeout(leaving);
     letGo = false;
