@@ -107,6 +107,9 @@ export class WorkbookCollaboration {
   private unwatch: (() => void) | undefined;
   private mirror: IndexeddbPersistence | undefined;
   private confirmedVector = "AA==";
+  /** Counts what the document takes in, so a flush with nothing new does not write it out again. */
+  private changes = 0;
+  private mirrored = -1;
   private retired: Error | undefined;
   private currentUntil = 0;
   /**
@@ -216,6 +219,7 @@ export class WorkbookCollaboration {
     };
     this.provider = new SolidPersistence({ doc: this.doc, store });
     this.doc.on("update", (_update: Uint8Array, origin: unknown) => {
+      this.changes++;
       if (this.unwatch && origin === this.provider) this.busyUntil = Date.now() + THERE_FOR_MS;
     });
     this.provider.on("error", (error) => {
@@ -523,6 +527,7 @@ export class WorkbookCollaboration {
 
   private async openMirror(snapshot: Snapshot) {
     const confirmed = Y.encodeStateAsUpdate(this.doc);
+    const changes = this.changes;
     this.confirmedVector = checkpoint(this.doc).stateVector;
     // Public/shared viewers never consume the owner's pending local updates.
     if (this.readOnly) return this.showUnsent(snapshot, confirmed);
@@ -540,7 +545,11 @@ export class WorkbookCollaboration {
     this.closed = registerOpenCopy(this.webId, () => this.destroy());
     try {
       await prepareLocalMirror(workbookMirrorName(this.webId, workbook), name);
-      this.mirror = await openLocalMirror(name, this.doc);
+      this.mirror = await openLocalMirror(
+        name,
+        this.doc,
+        this.changes === changes ? confirmed : undefined,
+      );
       this.followRemoval(this.mirror, await this.mirror._db);
     } catch (error) {
       if (!(error instanceof LocalMirrorError)) throw error;
@@ -551,8 +560,14 @@ export class WorkbookCollaboration {
     if (await hasUnconfirmedLocalState(this.mirror, async () => confirmed)) {
       // The mirror may include edits whose earlier append failed before teardown.
       await this.persistFullState();
-    }
+    } else if (this.changes === changes) await this.mark(this.mirror, confirmed, changes);
     await this.flush();
+  }
+
+  /** Note on this device what the pod is known to have. */
+  private async mark(mirror: IndexeddbPersistence, state: Uint8Array, changes: number) {
+    await mirror.set("confirmed", Uint8Array.from(state).buffer);
+    this.mirrored = changes;
   }
 
   /**
@@ -655,7 +670,10 @@ export class WorkbookCollaboration {
 
   async flush() {
     if (this.retired) throw this.retired;
-    const confirmed = Y.encodeStateAsUpdate(this.doc);
+    const mirror = this.mirror;
+    const changes = this.changes;
+    const confirmed =
+      mirror && this.mirrored !== changes ? Y.encodeStateAsUpdate(this.doc) : undefined;
     const vector = checkpoint(this.doc).stateVector;
     await this.provider.flush();
     // A background append can retire this log (restored elsewhere) while it drains.
@@ -671,7 +689,7 @@ export class WorkbookCollaboration {
       if (this.failureVersion === version) this.failure = undefined;
     }
     this.confirmedVector = vector;
-    if (this.mirror) await this.mirror.set("confirmed", Uint8Array.from(confirmed).buffer);
+    if (confirmed && mirror && this.mirror === mirror) await this.mark(mirror, confirmed, changes);
   }
 
   watch(subscribe: (listener: (url: string) => void) => () => void) {

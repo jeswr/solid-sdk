@@ -8,8 +8,10 @@ import {
   CanceledError,
   ICommandService,
   InterceptorEffectEnum,
+  IResourceManagerService,
   IUndoRedoService,
   Rectangle,
+  UniverInstanceType,
 } from "@univerjs/core";
 import { UniverSheetsConditionalFormattingPreset } from "@univerjs/preset-sheets-conditional-formatting";
 import UniverPresetSheetsConditionalFormattingEnUS from "@univerjs/preset-sheets-conditional-formatting/locales/en-US";
@@ -84,7 +86,7 @@ import {
   sanitizeCellLinks,
   sanitizeWorkbookLinks,
 } from "../hyperlinks";
-import { serializeSnapshot } from "../model/snapshot";
+import { assertSnapshot } from "../model/snapshot";
 import { safeCellStyle } from "../pictures";
 import type { AxisRange, StructuralEdit } from "../refs/model";
 import { indexToColumn, parseA1 } from "../refs/notation";
@@ -108,6 +110,7 @@ import {
 import { type SpillSource, spilledCells, withSpilled } from "./spilled";
 import { sheetsTheme } from "./theme";
 import { commonFirst, localCurrency, toolbarMenu } from "./toolbar";
+import { typeWithoutColour } from "./typed-colour";
 import { gridView } from "./view";
 
 /**
@@ -281,6 +284,7 @@ export const mountUniver: MountEngine = async (container, options) => {
   };
   const injector = univer.__getInjector();
   commonFirst(injector.get(IDescriptionService));
+  typeWithoutColour(injector);
   const selectionSubscription = injector
     .get(SheetsSelectionsService)
     .selectionChanged$.subscribe(selectionChanged);
@@ -967,8 +971,14 @@ export const mountUniver: MountEngine = async (container, options) => {
     if (!event.options?.fromFormula) editedHere = !event.options?.fromCollab;
     notify(editedHere);
   });
+  /** The cells as they are now, not a copy. */
+  const live = () => workbook.getWorkbook().getSnapshot();
   const snapshot = (): Snapshot => {
-    const data: Snapshot = JSON.parse(JSON.stringify(workbook.save()));
+    // What the engine's own `save` holds, copied once rather than twice.
+    const resources = injector
+      .get(IResourceManagerService)
+      .getResources(workbook.getId(), UniverInstanceType.UNIVER_SHEET);
+    const data: Snapshot = JSON.parse(JSON.stringify({ ...live(), resources }));
     if (readOnly && (data.resources !== undefined || filterBaseline !== undefined)) {
       const resources = Array.isArray(data.resources) ? data.resources : [];
       const baseline = Array.isArray(filterBaseline) ? filterBaseline : [];
@@ -996,12 +1006,14 @@ export const mountUniver: MountEngine = async (container, options) => {
     if (options.collaboration)
       data.collaboration =
         options.collaboration.checkpoint?.() ?? checkpoint(options.collaboration.doc);
-    serializeSnapshot(data);
+    assertSnapshot(data);
     snapshotCursors.set(data, { generation: logGeneration, cursor: structuralLog.length });
     return data;
   };
-  const withLiveCharts = (data: Snapshot): Snapshot => ({
-    ...data,
+  /** The live cells, with the charts and comment anchors that the engine does not hold. */
+  const peek = (): Snapshot => ({
+    ...(live() as unknown as Snapshot),
+    ...anchors.snapshot(),
     ...(charts === undefined ? {} : { charts }),
   });
   /** What formulas wrote beside their own cells, which the workbook itself never holds. */
@@ -1010,7 +1022,7 @@ export const mountUniver: MountEngine = async (container, options) => {
   let view: ReturnType<typeof gridView> | undefined;
   let stopPastedDates: (() => void) | undefined;
   const load = (data: Snapshot, newerSnapshot = true, revision?: string) => {
-    serializeSnapshot(data);
+    assertSnapshot(data);
     loading = true;
     charts = data.charts;
     filterBaseline = data.resources;
@@ -1044,7 +1056,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       options.collaboration.doc,
       commands,
       injector.get(IUndoRedoService),
-      snapshot,
+      live,
       () => !readOnly && !commentsLoading,
       options.snapshot,
       (styles) => {
@@ -1272,9 +1284,8 @@ export const mountUniver: MountEngine = async (container, options) => {
       notify();
     },
     peek: () => {
-      const live = withLiveCharts(workbook.getWorkbook().getSnapshot() as unknown as Snapshot);
       const beside = spilled();
-      return beside ? { ...live, spilled: beside as unknown as Snapshot } : live;
+      return beside ? { ...peek(), spilled: beside as unknown as Snapshot } : peek();
     },
     forFile() {
       const beside = spilled();

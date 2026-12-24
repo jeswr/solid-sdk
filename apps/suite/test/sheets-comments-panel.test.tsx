@@ -120,6 +120,18 @@ async function saved(text: string) {
 async function seed() {
   root = await store.create("Root", webId, anchor);
 }
+// The panel is drawn again for every edit and move of the selection. Copying a workbook of 20,000
+// rows each time made every one of them wait.
+it("reads the open workbook and never copies it", async () => {
+  const copy = vi.fn();
+  const live = engine.snapshot;
+  engine = { ...engine, peek: live, snapshot: copy } as unknown as SheetEngine;
+  await mount();
+  await add();
+  act(() => select({ sheetId: "stable", cell: "C4", deleted: false }));
+  expect(copy).not.toHaveBeenCalled();
+});
+
 it("adds, replies, edits, resolves, reopens and deletes own comments through real RDF storage", async () => {
   const view = await mount();
   await add('<script>alert("x")</script>');

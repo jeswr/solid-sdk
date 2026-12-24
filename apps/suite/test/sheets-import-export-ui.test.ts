@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   session: null as { fetch: typeof fetch; storageUrl: string; webId: string } | null,
   mount: vi.fn<MountEngine>(),
   push: vi.fn(),
-  toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() },
+  toast: { error: vi.fn(), info: vi.fn(), success: vi.fn(), loading: vi.fn(), dismiss: vi.fn() },
 }));
 vi.mock("@/lib/session/pod-session", () => ({
   usePodSessionState: () => ({ status: "ready", session: mocks.session }),
@@ -121,11 +121,67 @@ describe("delimited import in the editor and sidebar", () => {
     );
     expect(input?.accept).toBe(".csv,.tsv,.tab,text/csv,text/tab-separated-values");
     await choose("CSV file to import", new File(["a\tb\n1\t2"], "Report.TSV"));
-    expect(engine.importCsv).toHaveBeenLastCalledWith("a\tb\n1\t2", {
-      mode: "new-sheet",
-      name: "Report",
-      delimiter: "\t",
+    await vi.waitFor(() =>
+      expect(engine.importCsv).toHaveBeenLastCalledWith("a\tb\n1\t2", {
+        mode: "new-sheet",
+        name: "Report",
+        delimiter: "\t",
+      }),
+    );
+    await ui.unmount();
+  });
+
+  // A large file stopped the page for seconds, with nothing on it to say why.
+  it("says a CSV is being imported before it starts, and starts only once", async () => {
+    const { ui, engine } = await editor();
+    await click(await menuItem("Import CSV"));
+    const status = () =>
+      [...document.querySelectorAll('[role="dialog"] [role="status"]')].map((el) => el.textContent);
+    const during: unknown[] = [];
+    engine.importCsv.mockImplementation(() => {
+      during.push(status());
+      throw new Error("engine failure");
     });
+    expect(status()).toEqual([""]);
+    const file = new File(["a,b"], "big.csv", { type: "text/csv" });
+    await choose("CSV file to import", file);
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    expect(during).toEqual([["Importing big.csv…"]]);
+    expect(status()).toEqual([""]);
+    await act(() => {
+      button("Retry import").click();
+    });
+    await click(button("Retry import"));
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    expect(during).toHaveLength(2);
+    await ui.unmount();
+  });
+
+  it("says a spreadsheet is being opened until it is, and takes one file at a time", async () => {
+    const ui = await mount(h(UploadSpreadsheet));
+    const create = vi.spyOn(mocks.service as WorkbookService, "createFromCsv");
+    mocks.toast.loading.mockReturnValue("progress");
+    create.mockImplementationOnce(async () => {
+      expect(mocks.toast.loading).toHaveBeenCalledWith("Opening big.csv…");
+      expect(mocks.toast.dismiss).not.toHaveBeenCalled();
+      throw new Error("offline");
+    });
+    const label = "Spreadsheet file to upload";
+    const input = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+    const opened = vi.spyOn(input as HTMLInputElement, "click").mockImplementation(() => {});
+    const file = new File(["a,b"], "big.csv", { type: "text/csv" });
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    await act(async () => {
+      input?.dispatchEvent(new Event("change", { bubbles: true }));
+      button("Upload").click();
+      input?.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(opened).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(mocks.toast.dismiss).toHaveBeenCalledWith("progress"));
+    expect(create).toHaveBeenCalledOnce();
+    expect(mocks.toast.error).toHaveBeenCalledWith("Couldn't import this CSV");
+    button("Upload").click();
+    expect(opened).toHaveBeenCalledOnce();
     await ui.unmount();
   });
 
@@ -136,13 +192,20 @@ describe("delimited import in the editor and sidebar", () => {
     });
     await click(await menuItem("Import CSV"));
     await choose("CSV file to import", new File(["a,b"], "big.csv", { type: "text/csv" }));
-    expect(document.querySelector('[role="alert"]')?.textContent).toBe(CSV_TOO_LARGE);
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="alert"]')?.textContent).toBe(CSV_TOO_LARGE),
+    );
     engine.importCsv.mockImplementationOnce(() => {
       throw new Error("engine failure");
     });
+    button("Retry import").focus();
     await click(button("Retry import"));
-    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
-      "Couldn't import this CSV. Try again.",
+    // The button stays, and keeps the focus, while the file is read again.
+    expect(document.activeElement).toBe(button("Retry import"));
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+        "Couldn't import this CSV. Try again.",
+      ),
     );
     await ui.unmount();
   });
@@ -190,8 +253,11 @@ describe("Excel import into an open workbook", () => {
     await click(item);
     expect(opened).toHaveBeenCalledOnce();
     expect(input.accept).toContain(".xlsx");
+    mocks.toast.loading.mockReturnValue("progress");
     await choose("Excel file to import as new sheets", excel());
+    expect(mocks.toast.loading).toHaveBeenCalledWith("Importing Quarter.xlsx…");
     await vi.waitFor(() => expect(engine.importSheets).toHaveBeenCalledOnce());
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith("progress");
     expect(engine.importSheets.mock.calls[0]?.[0]).toMatchObject({
       sheetOrder: ["sheet1"],
       sheets: { sheet1: { name: "Data", cellData: { 0: { 0: { v: 42, t: 2 } } } } },
@@ -256,14 +322,18 @@ describe("Excel import into an open workbook", () => {
       ),
     );
     await choose(label, excel("macros.xlsm"));
-    expect(mocks.toast.error).toHaveBeenLastCalledWith(
-      "Macro-enabled Excel files are not supported",
+    await vi.waitFor(() =>
+      expect(mocks.toast.error).toHaveBeenLastCalledWith(
+        "Macro-enabled Excel files are not supported",
+      ),
     );
     const large = excel();
     Object.defineProperty(large, "size", { value: 50 * 1024 * 1024 + 1 });
     const buffer = vi.spyOn(large, "arrayBuffer");
     await choose(label, large);
-    expect(mocks.toast.error).toHaveBeenLastCalledWith("Excel files must be 50 MiB or smaller");
+    await vi.waitFor(() =>
+      expect(mocks.toast.error).toHaveBeenLastCalledWith("Excel files must be 50 MiB or smaller"),
+    );
     expect(buffer).not.toHaveBeenCalled();
     await choose(label, new File(["not a zip"], "broken.xlsx"));
     await vi.waitFor(() =>

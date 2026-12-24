@@ -3,7 +3,7 @@
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IndexeddbPersistence, storeState } from "y-indexeddb";
-import { Doc, encodeStateAsUpdate, encodeStateVector, mergeUpdates } from "yjs";
+import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector, mergeUpdates } from "yjs";
 import {
   clearLocalMirrors,
   coversUpdates,
@@ -455,4 +455,85 @@ it("removes database readiness listeners after a successful hydration", async ()
   await waitForLocalMirror(mirror);
   expect(remove).toHaveBeenCalledWith("error", expect.any(Function), true);
   expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
+});
+
+it("still sees an unsent edit in a copy that holds the same document from several openings", async () => {
+  const pod = new Doc();
+  pod.getText("body").insert(0, "From the pod");
+  const confirmed = encodeStateAsUpdate(pod);
+  const openings = async (edit?: (doc: Doc) => void) => {
+    const doc = new Doc();
+    applyUpdate(doc, confirmed);
+    const mirror = await openLocalMirror("reopened", doc);
+    opened.push({ doc, mirror });
+    edit?.(doc);
+    return { doc, unsent: await hasUnconfirmedLocalState(mirror, async () => confirmed) };
+  };
+  for (let time = 0; time < 3; time++) expect((await openings()).unsent).toBe(false);
+  expect((await openings((doc) => doc.getText("body").insert(0, "Mine. "))).unsent).toBe(true);
+  // The next opening adds the whole document again, now with the edit in it.
+  const next = await openings();
+  expect(next.doc.getText("body").toString()).toBe("Mine. From the pod");
+  expect(next.unsent).toBe(true);
+});
+
+it("folds the copies that openings leave behind, keeps unsent edits, and survives a refusal", async () => {
+  const pod = new Doc();
+  // Too long to be left alone, and different from one opening to the next.
+  pod.getText("body").insert(0, "x".repeat(300_000));
+  const reopen = async (typed = "") => {
+    const doc = new Doc();
+    applyUpdate(doc, encodeStateAsUpdate(pod));
+    const mirror = await openLocalMirror("folded", doc);
+    doc.getText("body").insert(0, typed);
+    const stored = await new Promise<number>((resolve) => {
+      const request = (mirror.db as IDBDatabase)
+        .transaction("updates")
+        .objectStore("updates")
+        .count();
+      request.onsuccess = () => resolve(request.result);
+    });
+    const unsent = await hasUnconfirmedLocalState(mirror, async () => encodeStateAsUpdate(pod));
+    await mirror.destroy();
+    return { stored, unsent, text: doc.getText("body").toString().replace(/x+/, "x") };
+  };
+  let most = 0;
+  for (let time = 0; time < 20; time++) most = Math.max(most, (await reopen("a")).stored);
+  expect(most).toBeLessThan(16);
+  const kept = await reopen();
+  expect(kept).toMatchObject({ text: `${"a".repeat(20)}x`, unsent: true });
+
+  const remove = vi.spyOn(FakeObjectStore.prototype, "delete").mockImplementation(function (this: {
+    transaction: IDBTransaction;
+  }) {
+    this.transaction.abort();
+  });
+  for (let time = 0; time < 6; time++) expect((await reopen()).text).toBe(kept.text);
+  expect(remove).toHaveBeenCalled();
+});
+
+it("opens the same with the document's state in hand, also when the copy holds more", async () => {
+  const pod = new Doc();
+  pod.getText("body").insert(0, "From the pod");
+  const state = encodeStateAsUpdate(pod);
+  const again = async () => {
+    const doc = new Doc();
+    applyUpdate(doc, state);
+    const mirror = await openLocalMirror("known", doc, state);
+    opened.push({ doc, mirror });
+    return { doc, mirror };
+  };
+  const first = await again();
+  expect(await hasUnconfirmedLocalState(first.mirror, async () => state)).toBe(false);
+  first.doc.getText("body").insert(0, "Mine. ");
+  const second = await again();
+  expect(second.doc.getText("body").toString()).toBe("Mine. From the pod");
+  expect(await hasUnconfirmedLocalState(second.mirror, async () => state)).toBe(true);
+  // Bytes that are not the document's own are still checked before they are used.
+  await new Promise<void>((resolve) => {
+    const transaction = (second.mirror.db as IDBDatabase).transaction("updates", "readwrite");
+    transaction.objectStore("updates").add(new Uint8Array([1, 1, 9]));
+    transaction.oncomplete = () => resolve();
+  });
+  await expect(again()).rejects.toBeInstanceOf(LocalMirrorError);
 });

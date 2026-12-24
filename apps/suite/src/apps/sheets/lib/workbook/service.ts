@@ -173,7 +173,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     let snapshot = validateCommentSnapshot(freshSnapshot(input.title, input.snapshot));
     if (snapshot.charts !== undefined)
       snapshot = (await import("../charts/spec")).validateChartSnapshot(snapshot);
-    const sheets = project(snapshot);
+    const sheets = await project(snapshot);
     const date = now();
     const initial: WorkbookMetadata = {
       title: input.title,
@@ -388,7 +388,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     if (!saveOptions.force && previousIndexEtag !== base.indexEtag)
       throw new WorkbookConflictError(container);
     const { project } = await import("./projection");
-    const sheets = project(snapshot);
+    const sheets = await project(snapshot);
     const snapshotMatch = saveOptions.force
       ? await io.etag(layout.snapshot, null)
       : base.snapshotEtag;

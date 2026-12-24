@@ -394,7 +394,8 @@ export function CellComments({
       if (isCurrent()) setBusy(false);
     }
   };
-  const snapshot = engine?.snapshot() ?? {};
+  // Drawn again for every edit and move of the selection: never copy the workbook here.
+  const snapshot = engine?.peek?.() ?? engine?.snapshot() ?? {};
   const anchoredThreads = threads.map(({ root, replies }) => ({
     root: { ...root, anchor: currentCommentAnchor(snapshot, root.url, root.anchor as CellAnchor) },
     replies,

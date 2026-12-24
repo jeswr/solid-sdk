@@ -80,6 +80,8 @@ const mock = vi.hoisted(() => {
     interceptCommand: vi.fn(() => ({ dispose: vi.fn() })),
     interceptAfterCommand: vi.fn(() => ({ dispose: vi.fn() })),
     intercept: vi.fn(() => ({ dispose: vi.fn() })),
+    getDefaultStyle: () => ({}),
+    getResources: () => data.resources,
     writeCellInterceptor: { intercept: vi.fn(() => vi.fn()) },
   };
   const commandService = {
@@ -158,6 +160,9 @@ const mock = vi.hoisted(() => {
 });
 vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: mock.preset,
+  SetDocInputStyleCommand: {
+    handler: (accessor: { get(token: string): unknown }) => accessor.get("typed-style"),
+  },
   ILayoutService: "layout",
   IEditorBridgeService: "editor-bridge",
   ISheetClipboardService: "clipboard",

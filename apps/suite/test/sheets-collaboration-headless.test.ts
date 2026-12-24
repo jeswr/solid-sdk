@@ -36,6 +36,7 @@ const headless = await vi.hoisted(async () => {
     univer.registerPlugin(sheetsValidation.UniverSheetsDataValidationPlugin);
     univer.registerPlugin(formatting.UniverSheetsConditionalFormattingPlugin);
     univer.registerPlugin(numberFormats.UniverSheetsNumfmtPlugin);
+    univer.__getInjector().add(["typed-style", { useValue: { getDefaultStyle: () => ({}) } }]);
     return { univer, univerAPI: FUniver.newAPI(univer) };
   };
   return {
@@ -67,6 +68,9 @@ vi.mock("@univerjs/presets", () => ({
 }));
 vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: () => ({}),
+  SetDocInputStyleCommand: {
+    handler: (accessor: { get(token: string): unknown }) => accessor.get("typed-style"),
+  },
   ILayoutService: "layout",
   BaseFunction: headless.formula.BaseFunction,
   FormulaDataModel: headless.formula.FormulaDataModel,
@@ -202,6 +206,9 @@ async function mounted(doc: Y.Doc, snapshot = initial(), readOnly = false) {
     data: () => (engine.snapshot() as unknown as IWorkbookData).sheets.data,
   };
 }
+
+/** Every copy of the whole workbook asks the engine for its filters and rules as well. */
+const copies = () => vi.spyOn(headless.core.ResourceManagerService.prototype, "getResources");
 
 async function pair(snapshot = initial()) {
   const a = new Y.Doc();
@@ -1279,16 +1286,11 @@ it("does not copy the whole workbook for a command that changes nothing in it", 
   const snapshot = initial();
   doc.transact(() => seedSheets(doc, snapshot));
   const h = await mounted(doc, snapshot);
-  const saved = vi.spyOn(
-    headless.current?.univer.__getInjector().get(headless.core.IResourceLoaderService) as {
-      saveUnit: () => unknown;
-    },
-    "saveUnit",
-  );
+  const saved = copies();
+  saved.mockClear();
   try {
     await h.cell(4, 0, { v: "x", t: 1 });
-    expect(saved.mock.calls.length).toBeLessThanOrEqual(1);
-    saved.mockClear();
+    expect(saved).not.toHaveBeenCalled();
     h.commands?.registerCommand({
       id: "test.command.nothing",
       type: headless.core.CommandType.COMMAND,
@@ -1296,6 +1298,154 @@ it("does not copy the whole workbook for a command that changes nothing in it", 
     });
     await h.execute("test.command.nothing");
     expect(saved).not.toHaveBeenCalled();
+  } finally {
+    h.engine.dispose();
+    doc.destroy();
+  }
+});
+
+/** A workbook of `rows` numbered rows, with a formula beside every tenth. */
+function long(rows: number): Snapshot {
+  const snapshot = initial();
+  const sheet = (snapshot as unknown as IWorkbookData).sheets
+    .data as IWorkbookData["sheets"][string];
+  sheet.rowCount = rows;
+  sheet.cellData = Object.fromEntries(
+    Array.from({ length: rows }, (_, row) => [
+      row,
+      {
+        0: { v: row, t: 2 },
+        1: { v: `Row ${row}`, t: 1 },
+        ...(row % 10 ? {} : { 2: { f: `=A${row + 1}*2`, v: row * 2, t: 2 } }),
+      },
+    ]),
+  );
+  return snapshot;
+}
+
+/** The cells a person's edit, an undo or a peer's update wrote to the grid. */
+function written(h: Awaited<ReturnType<typeof mounted>>) {
+  let count = 0;
+  h.commands?.onCommandExecuted((command, options) => {
+    if (command.id !== "sheet.mutation.set-range-values" || !options?.fromCollab) return;
+    const { cellValue } = command.params as { cellValue: Record<string, object> };
+    for (const row of Object.values(cellValue)) count += Object.keys(row).length;
+  });
+  return () => count;
+}
+
+it("does work for the cells that changed, not for the whole sheet", async () => {
+  // Every edit, undo and update from somebody else used to copy and compare the whole workbook,
+  // which stopped the page for most of a second in a sheet of 20,000 rows.
+  const p = await pair(long(2000));
+  const saved = copies();
+  const stored = cells(sheetStates(p.right.doc).get("data") as Parameters<typeof cells>[0]);
+  const all = vi.spyOn(stored, "keys");
+  const entries = vi.spyOn(stored, Symbol.iterator);
+  const read = vi.spyOn(stored, "get");
+  const count = written(p.right);
+  try {
+    await p.left.cell(1500, 1, { v: "Changed", t: 1 });
+    await p.left.cell(3, 3, { f: "=A4+A1500" });
+    p.sync();
+    expect(p.right.data()?.cellData?.[1500]?.[1]).toEqual({ v: "Changed", t: 1 });
+    expect(p.right.data()?.cellData?.[3]?.[3]?.f).toBe("=A4+A1500");
+    // Each is cleared, then written.
+    expect(count()).toBe(4);
+    saved.mockClear();
+    await p.right.cell(7, 1, { v: "Mine", t: 1 });
+    await p.right.undo();
+    expect(p.right.data()?.cellData?.[7]?.[1]).toEqual({ v: "Row 7", t: 1 });
+    expect(count()).toBe(6);
+    // The one copy is `data()` above.
+    expect(saved).toHaveBeenCalledTimes(1);
+    expect(all).not.toHaveBeenCalled();
+    expect(entries).not.toHaveBeenCalled();
+    expect(read.mock.calls.length).toBeLessThan(20);
+  } finally {
+    p.dispose();
+  }
+});
+
+it("takes away what somebody else took out of a cell, and a style nobody uses", async () => {
+  const p = await pair(long(20));
+  try {
+    await p.left.cell(4, 1, { v: "Row 4", t: 1, s: { bl: 1 } });
+    p.sync();
+    const bold = () => p.right.data()?.cellData?.[4]?.[1]?.s;
+    expect(bold()).toBeTruthy();
+    const { doc } = p.left;
+    const stored = cells(sheetStates(doc).get("data") as Parameters<typeof cells>[0]);
+    const styles = doc.getMap("styles");
+    const [key, cell] = [...stored].find(([, value]) => value.v === "Row 4") as [string, object];
+    doc.transact(() => {
+      const { s: _style, ...plain } = cell as Record<string, unknown>;
+      stored.set(key, plain as never);
+      for (const id of [...styles.keys()]) styles.delete(id);
+    });
+    p.sync();
+    expect(p.right.data()?.cellData?.[4]?.[1]).toEqual({ v: "Row 4", t: 1 });
+  } finally {
+    p.dispose();
+  }
+});
+
+it("compares a whole sheet again after rows move, and moves only what did", async () => {
+  const p = await pair(long(2000));
+  const count = written(p.right);
+  try {
+    await p.left.structural("row", "insert", 0);
+    p.sync();
+    const words = (side: typeof p.left) =>
+      Object.values(side.data()?.cellData ?? {}).map((row) => [row[1]?.v, row[2]?.f]);
+    expect(words(p.right)).toEqual(words(p.left));
+    expect(p.right.data()?.cellData?.[11]?.[2]?.f).toBe("=A12*2");
+    // Moving the rows leaves only the 200 formulas to rewrite, each cleared first.
+    expect(count()).toBe(400);
+  } finally {
+    p.dispose();
+  }
+});
+
+it("keeps an edit made here while an update for other cells arrives", async () => {
+  const p = await pair(long(50));
+  try {
+    await p.left.cell(1, 1, { v: "Theirs", t: 1 });
+    await p.right.cell(2, 1, { v: "Mine", t: 1 });
+    p.sync();
+    for (const side of [p.left, p.right]) {
+      expect(side.data()?.cellData?.[1]?.[1]?.v).toBe("Theirs");
+      expect(side.data()?.cellData?.[2]?.[1]?.v).toBe("Mine");
+    }
+    await p.right.undo();
+    p.sync();
+    for (const side of [p.left, p.right]) {
+      expect(side.data()?.cellData?.[1]?.[1]?.v).toBe("Theirs");
+      expect(side.data()?.cellData?.[2]?.[1]?.v).toBe("Row 2");
+    }
+  } finally {
+    p.dispose();
+  }
+});
+
+it("reads the order of the rows once for an imported file, however long it is", async () => {
+  // Asking for every cell made the time grow with the square of the rows: 20,000 took 88 seconds.
+  const doc = new Y.Doc();
+  const snapshot = initial();
+  doc.transact(() => seedSheets(doc, snapshot));
+  const h = await mounted(doc, snapshot);
+  const rows = vi.spyOn(sheetStates(doc).get("data")?.get("rowIds") as Y.Array<string>, "toArray");
+  const asked = async (length: number) => {
+    rows.mockClear();
+    const csv = Array.from({ length }, (_, row) => `${row},Row ${row}`).join("\n");
+    expect(h.engine.importCsv(csv, { mode: "replace-active" }).status).toBe("imported");
+    return rows.mock.calls.length;
+  };
+  try {
+    const short = await asked(10);
+    expect(await asked(1000)).toBeLessThanOrEqual(short + 2);
+    expect(h.data()?.cellData?.[999]?.[1]).toEqual({ v: "Row 999", t: 1 });
+    expect(cells(sheetStates(doc).get("data") as Parameters<typeof cells>[0]).size).toBe(2000);
   } finally {
     h.engine.dispose();
     doc.destroy();
