@@ -9,6 +9,15 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function accessible(page: Page) {
+  // Contrast is only right once a tooltip or panel has finished fading in.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity)
+        .map((animation) => animation.finished),
+    ),
+  );
   const result = await new AxeBuilder({ page }).analyze();
   expect(
     result.violations.filter((item) => item.impact === "serious" || item.impact === "critical"),

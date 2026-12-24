@@ -84,7 +84,12 @@ export function RoleSelect({
                       aria-describedby={`${id}-${role}-description`}
                     >
                       <Select.ItemText>{t(`sharing.${role}`)}</Select.ItemText>
-                      <span className="su-muted" id={`${id}-${role}-description`}>
+                      {/* Read out as the option's description, not as part of its name. */}
+                      <span
+                        className="su-muted"
+                        id={`${id}-${role}-description`}
+                        aria-hidden="true"
+                      >
                         {t(`sharing.${role}Help`)}
                         {option?.disabled && <> · {option.reason}</>}
                       </span>

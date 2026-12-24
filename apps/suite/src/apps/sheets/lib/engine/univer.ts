@@ -434,7 +434,14 @@ export const mountUniver: MountEngine = async (container, options) => {
           if (cell) row[Number(column)] = sanitizeCellLinks(cell);
     }
     if (command.type !== CommandType.COMMAND) return;
-    if (commentsLoading && !isFilterCommand(command.id) && !NAVIGATION_COMMANDS.has(command.id))
+    // A reader's change is refused by the locked grid, which says "view only". Cancelling it here
+    // while the comments load would drop their typing without a word.
+    if (
+      commentsLoading &&
+      !readOnly &&
+      !isFilterCommand(command.id) &&
+      !NAVIGATION_COMMANDS.has(command.id)
+    )
       throw new CanceledError();
     if (
       readOnly &&
@@ -994,8 +1001,8 @@ export const mountUniver: MountEngine = async (container, options) => {
       );
     },
     importCsv(csv, config) {
-      if (commentsLoading) return { status: "blocked", reason: "comments-loading" };
       if (readOnly) return { status: "blocked", reason: "read-only" };
+      if (commentsLoading) return { status: "blocked", reason: "comments-loading" };
       const table = readDelimited(csv, { delimiter: config.delimiter });
       const rows = table.rows;
       const data = snapshot() as unknown as IWorkbookData;
@@ -1027,8 +1034,8 @@ export const mountUniver: MountEngine = async (container, options) => {
       return { status: "imported" };
     },
     importSheets(source) {
-      if (commentsLoading) return { status: "blocked", reason: "comments-loading" };
       if (readOnly) return { status: "blocked", reason: "read-only" };
+      if (commentsLoading) return { status: "blocked", reason: "comments-loading" };
       const incoming = source as unknown as IWorkbookData;
       const data = snapshot() as unknown as IWorkbookData;
       // `readXlsx` limits each file; the merged workbook must stay within the same limits,

@@ -98,6 +98,7 @@ const mock = vi.hoisted(() => {
   };
   return {
     api,
+    commandService,
     workbook,
     sheet,
     range,
@@ -1068,4 +1069,28 @@ describe("importing delimited files and workbook sheets", () => {
     });
     fresh.dispose();
   });
+});
+
+it.each([
+  { readOnly: false, dropped: true },
+  { readOnly: true, dropped: false },
+])("leaves a reader's typing to the locked grid while comments load: %o", async ({
+  readOnly,
+  dropped,
+}) => {
+  const engine = await (await loadEngine())({} as HTMLElement, {
+    snapshot: initial(),
+    dark: false,
+    compact: true,
+    commentsLoading: true,
+    readOnly,
+  });
+  const [guard] = mock.commandService.beforeCommandExecuted.mock.lastCall as unknown as [
+    (command: { id: string }) => void,
+  ];
+  const type = () => guard({ id: "sheet.command.set-range-values" });
+  if (dropped) expect(type).toThrow();
+  else expect(type).not.toThrow();
+  expect(mock.workbook.setEditable).toHaveBeenLastCalledWith(false);
+  engine.dispose();
 });

@@ -189,12 +189,17 @@ export function TemplateGallery({
                       referrerPolicy="no-referrer"
                     />
                   ) : (
-                    <span id={`${id}-preview-${index}`} className="su-template-preview">
+                    <span
+                      id={`${id}-preview-${index}`}
+                      className="su-template-preview"
+                      aria-hidden="true"
+                    >
                       {item.previewText || item.description}
                     </span>
                   )}
                   <strong id={`${id}-title-${index}`}>{item.name}</strong>
-                  <span id={`${id}-description-${index}`}>
+                  {/* Read out as the button's description, not as part of its name. */}
+                  <span id={`${id}-description-${index}`} aria-hidden="true">
                     <span>{item.description}</span>
                     <small>
                       {item.app} · {item.category} ·{" "}
