@@ -25,7 +25,11 @@ export async function resetChatDemo(page: Page, { story = false } = {}) {
   await page.unroute("**/__chat-test-reset");
   await seedDemoSession(page, { story });
   await page.goto("/chat");
-  await expect(page.getByRole("heading", { name: "Chat", level: 1, exact: true })).toBeVisible();
+  // With conversations there, a wide screen opens the latest one; the story takes a while to write.
+  const ready = story
+    ? page.locator(".chat-room-link").first()
+    : page.getByRole("heading", { name: "Chat", level: 1, exact: true });
+  await expect(ready).toBeVisible({ timeout: 20_000 });
   // Observe clipboard writes without requiring a platform clipboard in CI.
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", {

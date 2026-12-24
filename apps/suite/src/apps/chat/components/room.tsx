@@ -41,7 +41,7 @@ import { useConnectionState } from "@/shell/sync/connection-state";
 import { RequiresOnline } from "@/shell/sync/requires-online";
 import { classifyChatError, type Message, remoteRoom } from "../lib/client";
 import { messageResource, roomContainer } from "../lib/model";
-import { messagePreview, personLabel } from "../lib/text";
+import { messagePreview, personLabel, roomTitle } from "../lib/text";
 import { threadRoots } from "../lib/timeline";
 import {
   useChat,
@@ -56,6 +56,7 @@ import {
 import { readPastDay, usePastMessages } from "../state/past-messages";
 import { unreachable } from "../state/remembered";
 import { useSeen } from "../state/seen";
+import { useConversationTitle } from "../state/unread-title";
 import { AddPeopleDialog } from "./add-people";
 import { ChatAvatar, directPartner, RoomAvatar } from "./avatar";
 import { ChatFailure, PersonName, RoomName, useProfile } from "./chat-app";
@@ -264,14 +265,17 @@ export function RoomView({
   thread?: string | null | undefined;
 }) {
   const router = useRouter();
+  const { session, client, local, blocked, details, setDetails, setCurrentRoom } = useChat();
   const room = useRoom(url);
+  const named = room.data;
+  const partnerProfile = useProfile((named?.isDirect && directPartner(named, session.webId)) || "");
+  useConversationTitle(named && (partnerProfile.displayName || roomTitle(named)));
   const joined = useRooms();
   const messages = useMessages(url, room.data?.created);
   useRoomUpdates(url, messages.data?.messages);
   const send = useSend(url);
   const seen = useSeen(room.data, messages.data?.messages);
   const actions = useChatActions();
-  const { session, client, local, blocked, details, setDetails, setCurrentRoom } = useChat();
   const composer = useRef<() => void>(null);
   const [editing, setEditing] = useState<Message>();
   const [deleting, setDeleting] = useState<Message>();

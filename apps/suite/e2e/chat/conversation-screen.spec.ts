@@ -38,7 +38,10 @@ test("deleting a message leaves the focus on what is left of it, and says so", a
   await message.getByRole("button", { name: "Message actions" }).focus();
   await page.keyboard.press("Enter");
   await page.getByRole("menuitem", { name: "Delete", exact: true }).press("Enter");
-  await page.getByRole("alertdialog").getByRole("button", { name: "Delete message", exact: true }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Delete message", exact: true })
+    .click();
   const left = page.locator(`[data-message-id="${id}"]`);
   await expect(left).toContainText("Message deleted");
   await expect(left).toBeFocused();

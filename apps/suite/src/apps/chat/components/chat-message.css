@@ -251,6 +251,10 @@
   font-size: var(--text-xs);
 }
 @media (max-width: 767px) {
+  /* The list reaches both edges. */
+  .suite-main:has(.chat-list-page) {
+    padding-inline: 0;
+  }
   /* On a phone it takes the whole screen: its own header leads back to the list. */
   .suite-shell:has(.chat-room-header) {
     grid-template-areas: "main";
