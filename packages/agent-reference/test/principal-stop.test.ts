@@ -614,3 +614,21 @@ it.each([
   await runtime.resume(await f.instruction("resume", 2));
   expect((await f.start(runtime)).outbound).toHaveLength(1);
 });
+
+it("lets a later resume clear a stop whose own record failed (sst-ans.59)", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const append = vi.spyOn(f.ledger, "append").mockImplementationOnce(() => {
+    throw new Error("Fictional append failure");
+  });
+  await expect(runtime.stop(await f.instruction("stop", 1))).rejects.toThrow("Fictional append");
+  append.mockRestore();
+  // The principal's stop holds even though it could not be recorded.
+  expect(runtime.principalControl()).toMatchObject({ stopped: true });
+  expect((await f.start(runtime)).outbound).toEqual([]);
+  expect(await runtime.resume(await f.instruction("resume", 2))).toMatchObject({
+    disposition: "local",
+  });
+  expect(runtime.principalControl()).toMatchObject({ stopped: false, sequence: 2 });
+  expect((await f.start(runtime)).outbound).toHaveLength(1);
+});

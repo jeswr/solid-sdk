@@ -2076,7 +2076,7 @@ export class AgentRuntime {
   }
 
   principalControl(): Readonly<NonNullable<RuntimeState["principalControl"]>> {
-    return { stopped: false, sequence: 0, ...this.state.principalControl };
+    return { sequence: 0, ...this.state.principalControl, stopped: this.stopped };
   }
 
   /** Apply a signed, actor-bound instruction from the pinned principal. */
@@ -2147,7 +2147,9 @@ export class AgentRuntime {
         sequence: instruction.sequence,
         ...(stoppedAt ? { stoppedAt } : {}),
       };
-      if (waiting !== undefined) this.waitingStops.delete(waiting);
+      // Earlier stops are superseded too, including one whose own step failed before it applied.
+      for (const sequence of this.waitingStops)
+        if (sequence <= instruction.sequence) this.waitingStops.delete(sequence);
       this.record({
         type: "principal-instruction",
         action,
