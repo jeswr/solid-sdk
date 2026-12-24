@@ -102,7 +102,11 @@ const fill = (label: string, value: string) =>
   });
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
+// jsdom has no layout, so it leaves this out.
+const scrolled = vi.fn();
 beforeEach(async () => {
+  HTMLElement.prototype.scrollIntoView = scrolled;
+  scrolled.mockClear();
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   replaceState(null, "", "/wallet");
   state = createWalletState(
@@ -342,6 +346,8 @@ it("keeps the form and what was typed when saving fails", async () => {
   await fill("Notes", "Keep me");
   await press("Save changes");
   expect(document.querySelector('[role="alert"]')?.textContent).toContain("Couldn't save");
+  // The message is brought into view on the next frame.
+  await vi.waitFor(() => expect(scrolled).toHaveBeenCalled());
   expect(field("Notes").value).toBe("Keep me");
   // Another device got there first: saving again must not overwrite it.
   save.mockRejectedValueOnce(Object.assign(new Error("412"), { code: "precondition-failed" }));
