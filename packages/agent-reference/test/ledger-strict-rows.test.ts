@@ -249,3 +249,42 @@ it("checks the header even on a legacy approval with a matching witness commitme
       .ok,
   ).toBe(false);
 });
+
+it("reports the bad row of a range instead of throwing", () => {
+  const ledger = new MemoryLedger();
+  ledger.append({ type: "event", measure: 1 }, at);
+  const sealed = ledger.append({ type: "event", measure: 0, list: [{ a: 1 }] }, at);
+  const range = (row: object) =>
+    verifyLedgerRange([ledger.entries()[0]!, row as typeof sealed], LEDGER_GENESIS, sealed);
+  expect(range(sealed)).toMatchObject({ ok: true });
+  expect(range({ ...sealed, record: { ...sealed.record, measure: -0 } })).toMatchObject({
+    ok: false,
+    firstBadSeq: 2,
+    problem: "negative zero",
+  });
+  expect(range({ ...sealed, privateField: "private-value" })).toMatchObject({
+    ok: false,
+    firstBadSeq: 2,
+  });
+  const polluted = JSON.parse(JSON.stringify(sealed).replace("{", '{"__proto__":{"x":1},'));
+  expect(range(polluted)).toMatchObject({ ok: false, firstBadSeq: 2 });
+});
+
+it.each([
+  ["a top-level __proto__", (line: string) => line.replace("{", '{"__proto__":{"x":1},')],
+  ["a duplicate inside an array", (line: string) => line.replace('{"a":1}', '{"a":2,"a":1}')],
+])("refuses %s in a JSONL row on read", (_label, corrupt) =>
+  temp((path) => {
+    const ledger = new MemoryLedger();
+    ledger.append({ type: "event", list: [{ a: 1 }] }, at);
+    const line = JSON.stringify(ledger.entries()[0]);
+    writeFileSync(path, `${line}\n`);
+    expect(readLedgerSegment(path)).toHaveLength(1);
+    const corrupted = corrupt(line);
+    expect(corrupted).not.toBe(line);
+    writeFileSync(path, `${corrupted}\n`);
+    expect(() => {
+      const [row] = readLedgerSegment(path);
+      if (!verifyLedgerRange([row!], LEDGER_GENESIS, row!).ok) throw new Error("refused");
+    }).toThrow();
+  }));

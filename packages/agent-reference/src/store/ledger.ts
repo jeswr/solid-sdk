@@ -929,16 +929,22 @@ export function verifyLedgerRange(
     if (!e) return fail(e, "invalid ledger entry");
     if (e.seq !== anchor.seq + 1 + i) return fail(e, "sequence gap");
     if (e.prev !== prev) return fail(e, i === 0 ? "anchor link" : "broken link");
-    if (
-      !validSeal(e, i) &&
-      !(
-        e.record === null &&
-        validSealHeader(e) &&
-        e.recordDigest === undefined &&
-        witnessedApprovals?.has(ledgerDigest(e, i))
+    try {
+      if (
+        !validSeal(e, i) &&
+        !(
+          e.record === null &&
+          validSealHeader(e) &&
+          e.recordDigest === undefined &&
+          witnessedApprovals?.has(ledgerDigest(e, i))
+        )
       )
-    )
-      return fail(e, "hash mismatch");
+        return fail(e, "hash mismatch");
+    } catch (error) {
+      // A range comes from another party, so a value no seal can cover is a finding.
+      if (error instanceof LedgerRowError) return fail(e, error.rule);
+      throw error;
+    }
     const problem = implementationContinuityProblem(e, statement);
     if (problem) return fail(e, problem);
     statement = e.statement;
