@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Bell, Flag, Rows3 } from "lucide-react";
+import { Bell, Flag, Rows3, User } from "lucide-react";
 import {
   type ClipboardEvent,
   type KeyboardEvent,
@@ -35,6 +35,7 @@ function SuggestionIcon({ suggestion }: { suggestion: Suggestion }) {
   if (suggestion.kind === "label")
     return <LabelDot colour={labelColour(suggestion.label, projects)} />;
   if (suggestion.kind === "section") return <Rows3 size={16} aria-hidden="true" />;
+  if (suggestion.kind === "assignee") return <User size={16} aria-hidden="true" />;
   if (suggestion.kind === "reminder") return <Bell size={16} aria-hidden="true" />;
   return (
     <Flag
@@ -93,7 +94,7 @@ export function TitleField({
   placeholder: string;
   text: string;
   chips: readonly Chip[];
-  context: Pick<ComposeContext, "projects" | "labels" | "sections">;
+  context: Pick<ComposeContext, "projects" | "labels" | "sections" | "people">;
   invalid: boolean;
   describedBy: string | undefined;
   ref: Ref<HTMLTextAreaElement>;
@@ -218,9 +219,13 @@ export function TitleField({
           id={listId}
           role="listbox"
           aria-label={
-            { "#": "Projects", "/": "Sections", "@": "Labels", "!": "Priority and reminders" }[
-              (token as SuggestToken).marker
-            ]
+            {
+              "#": "Projects",
+              "/": "Sections",
+              "+": "People",
+              "@": "Labels",
+              "!": "Priority and reminders",
+            }[(token as SuggestToken).marker]
           }
           className="tsk-suggestions"
         >

@@ -36,7 +36,7 @@ import {
   TagInput,
   toast,
 } from "@jeswr/suite-ui";
-import { Bell, Flag, FolderPlus, Mic, Repeat2, Square, Tag, X } from "lucide-react";
+import { Bell, Flag, FolderPlus, Mic, Repeat2, Square, Tag, User, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useBackLayer } from "@/shell/lib/back-layer";
 import {
@@ -64,6 +64,7 @@ import {
 import { inputLocale } from "../../lib/format/locale";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { reminderChoices } from "../../lib/reminders/choices";
+import { useMemberNames } from "../../lib/views/use-member-names";
 import { offerNotificationPermission, reminderPromise } from "../../state/reminders";
 import {
   draftKey,
@@ -74,6 +75,7 @@ import {
   writeDraft,
 } from "../../state/session-draft";
 import { useTasks } from "../../state/tasks-context";
+import { tellAssignee } from "../../state/tell-assignee";
 import { usePhone } from "../../state/use-phone";
 import { DueControl } from "./due-control";
 import { TitleField } from "./title-field";
@@ -116,7 +118,8 @@ export function Composer({
   /** Adds sub-tasks of this task, which stay in its project. */
   parent?: StoredTask | undefined;
 }) {
-  const { cache, projects, webId } = useTasks();
+  const tasks = useTasks();
+  const { cache, projects, webId } = tasks;
   const mobile = usePhone();
   const [now, setNow] = useState(() => new Date());
   const [defaults] = useState<ComposeContext["defaults"]>(() => ({
@@ -163,12 +166,19 @@ export function Composer({
   const requestCloseRef = useRef<() => void>(() => {});
   const id = useId();
   const [labelName, setLabelName] = useState("");
+  const nameOf = useMemberNames(
+    projects.flatMap(({ tracker }) =>
+      tracker.groupMembers.some((member) => member !== webId) ? tracker.groupMembers : [],
+    ),
+  );
   const ctx = composeContext(
     projects,
     defaults,
     now,
     Intl.DateTimeFormat().resolvedOptions().timeZone,
     inputLocale(),
+    nameOf,
+    webId,
   );
   ctx.keepText = keepText;
   /** A sub-task goes where its parent is, so a "#" in its title is only text. */
@@ -223,6 +233,13 @@ export function Composer({
       : result.project?.kind === "create"
         ? "__create__"
         : project.url;
+  const people = [
+    ...new Map(
+      (ctx.people ?? [])
+        .filter((person) => person.projectUrl === projectValue)
+        .map((person) => [person.webId, person.label]),
+    ),
+  ];
   const focus = () => requestAnimationFrame(() => input.current?.focus());
   const dictation = useDictation((transcript) => {
     editText([text.trimEnd(), transcript].filter(Boolean).join(" "));
@@ -257,6 +274,7 @@ export function Composer({
       const next = { ...previous };
       if (chip.kind === "due") delete next.due;
       if (chip.kind === "priority") delete next.priority;
+      if (chip.kind === "assignee") delete next.assignee;
       if (chip.kind === "project") delete next.projectUrl;
       if (chip.kind === "label" && next.labels)
         next.labels = next.labels.filter((name) => `@${name}` !== chip.label);
@@ -324,6 +342,7 @@ export function Composer({
       }
       const task = await create();
       if (!task || !destination) return undefined;
+      if (!announced && task.task.assignee) void tellAssignee(tasks, destination, task);
       if (!announced && destination.url !== project.url)
         toast.success(`Added to ${destination.tracker.title}`);
       announced = true;
@@ -459,6 +478,7 @@ export function Composer({
         </span>
       ));
   const dueChip = chipOf("due");
+  const assigneeChip = chipOf("assignee");
   const priorityChip = chipOf("priority");
   const newProject = result.project?.kind === "create" ? result.project.name : undefined;
   const projectChip = chipOf("project");
@@ -496,6 +516,7 @@ export function Composer({
             sections: parent
               ? []
               : (ctx.sections ?? []).filter((section) => section.projectUrl === projectValue),
+            people: (ctx.people ?? []).filter((person) => person.projectUrl === projectValue),
           }}
           invalid={parseError}
           describedBy={parseError ? `${id}-error` : undefined}
@@ -667,6 +688,34 @@ export function Composer({
               </Button>
             </PopoverContent>
           </Popover>
+          {people.length > 0 && (
+            <span className="tsk-compose-chip" data-set={result.assignee ? "" : undefined}>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" className="tsk-chip-button">
+                    <User size={16} aria-hidden="true" />
+                    {assigneeChip ? assigneeChip.label.slice(1) : "Assignee"}
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuRadioGroup
+                    value={result.assignee ?? ""}
+                    onValueChange={(assignee) =>
+                      editControls((previous) => ({ ...previous, assignee: assignee || null }))
+                    }
+                  >
+                    <DropdownMenuRadioItem value="">Nobody</DropdownMenuRadioItem>
+                    {people.map(([id, name]) => (
+                      <DropdownMenuRadioItem key={id} value={id}>
+                        {name}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              {assigneeChip && removeButton(assigneeChip)}
+            </span>
+          )}
           {listed("reminder", <Bell size={16} aria-hidden="true" />)}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

@@ -1,6 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
-import { applyControls } from "../../src/apps/tasks/lib/compose/draft";
+import { applyControls, preferTyped } from "../../src/apps/tasks/lib/compose/draft";
+import {
+  composeContext,
+  projectPeople,
+  taskSubmission,
+} from "../../src/apps/tasks/lib/compose/planning";
 import {
   type ChipId,
   type ComposeContext,
@@ -86,5 +91,69 @@ describe("section suggestions", () => {
     expect(acceptSuggestion("Buy /", at("Buy /"), found[1] as never).text).toBe("Buy /Up next ");
     expect(suggestionsFor(at("Buy /up"), { ...ctx, sections } as never)).toEqual([]);
     expect(suggestionsFor(at("Buy /"), { projects: [], labels: [] })).toEqual([]);
+  });
+});
+
+describe("giving a task to someone while adding it", () => {
+  const me = "https://me.test/#me";
+  const ben = "https://ben.test/#me";
+  const bea = "https://bea.test/#me";
+  const names: Record<string, string> = { [me]: "You", [ben]: "Ben Okafor", [bea]: "Ben Adler" };
+  const project = (url: string, groupMembers: string[]) =>
+    ({ url, tracker: { title: "Home", labels: [], sections: [], groupMembers } }) as never;
+  const people = projectPeople(project(home, [me, ben]), (id) => names[id] as string, me);
+  const shared = { people };
+
+  it("knows full names, first names only one person has, and me", () => {
+    expect(people.map((person) => person.name)).toEqual(["You", "me", "Ben Okafor", "Ben"]);
+    const both = projectPeople(project(home, [me, ben, bea]), (id) => names[id] as string, me);
+    expect(both.map((person) => person.name)).toEqual(["You", "me", "Ben Okafor", "Ben Adler"]);
+    expect(projectPeople(project(home, [me]), String, me)).toEqual([]);
+    const context = (name?: (id: string) => string) =>
+      composeContext([project(home, [me, ben])], undefined, ctx.now, "UTC", "en-GB", name, me);
+    expect(context().people).toEqual([]);
+    expect(context(String).people).toHaveLength(3);
+  });
+  it("reads the name in the title, and leaves sums and phone numbers alone", () => {
+    const result = parse("Mow lawn +ben tomorrow /up", shared);
+    expect(result).toMatchObject({ title: "Mow lawn", assignee: ben, sectionId: "home#up" });
+    expect(result.chips.map((chip) => chip.label)).toContain("+Ben Okafor");
+    expect(parse("Mow lawn +me", shared).assignee).toBe(me);
+    expect(parse("Ring +44 20", shared)).toMatchObject({ title: "Ring +44 20" });
+    expect(parse("Mow #Work +ben", shared).assignee).toBeUndefined();
+    const keepText = new Set<ChipId>(["assignee:4"]);
+    expect(parse("Mow +ben", { ...shared, keepText }).title).toBe("Mow +ben");
+  });
+  it("lets the button choose, clears it, and drops who the chosen project is not shared with", () => {
+    const with_ = { ...ctx, ...shared };
+    const text = "Mow +ben";
+    const parsed = parse(text, shared);
+    const chips = (controls: Parameters<typeof applyControls>[1]) =>
+      applyControls(parsed, controls, with_, text);
+    expect(chips({ assignee: me })).toMatchObject({ assignee: me, title: "Mow" });
+    expect(chips({ assignee: null }).assignee).toBeUndefined();
+    expect(chips({ projectUrl: home }).assignee).toBe(ben);
+    expect(chips({ projectUrl: work }).assignee).toBeUndefined();
+    expect(chips({ projectUrl: work }).chips.map((chip) => chip.kind)).not.toContain("assignee");
+    expect(
+      applyControls(
+        { ...parsed, project: { kind: "create", name: "New" } },
+        { assignee: ben },
+        with_,
+      ).assignee,
+    ).toBeUndefined();
+    expect(preferTyped({ assignee: me }, parse("Mow", shared), parsed).assignee).toBeUndefined();
+  });
+  it("is saved only for a member of the project", () => {
+    const result = parse("Mow +ben", shared);
+    expect(taskSubmission(result, project(home, [me, ben])).assignee).toBe(ben);
+    expect(taskSubmission(result, project(home, [me])).assignee).toBeUndefined();
+  });
+  it("suggests each person once, by full name", () => {
+    const token = tokenAt("Mow +", 5) as SuggestToken;
+    const found = suggestionsFor(token, { projects: [], labels: [], people });
+    expect(found.map((item) => item.insert)).toEqual(["+You", "+Ben Okafor"]);
+    expect(suggestionsFor(token, { projects: [], labels: [] })).toEqual([]);
+    expect(suggestionsFor(tokenAt("Mow +ben", 8) as SuggestToken, { ...ctx, people })).toEqual([]);
   });
 });

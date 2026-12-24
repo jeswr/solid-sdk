@@ -48,6 +48,22 @@ accents. Before, a saved filter matched its text as one phrase, case-insensitive
 only. An existing saved filter "pay rent" therefore now also matches "Rent: pay
 later", and "cafe" matches "Café". Stored filters are not rewritten.
 
+# Filters written as text
+
+A filter is stored either as ticked choices (version 1) or as text (version 2,
+`{"v":2,"text":"(today | overdue) & #Work"}`, read by `lib/views/query.ts`). Releases
+that only know version 1 leave a version 2 filter out of the sidebar and never change it.
+`&` is and, `|` is or, `!` is not, and brackets group; `&` binds tighter than `|`. `#` names a
+project, `@` a label and `/` a section, with `*` for any letters; a backslash keeps a sign
+inside a name. Names are matched when the filter runs, so renaming a project or label means
+editing the text. Text filters list open tasks only. Dates are read again each day.
+
+# Quick add names
+
+`/name` picks a section of the project the task is going to, spaces included. A slash
+that is not followed by one of that project's sections stays in the title.
+A sub-task always stays in its parent's project, so `#name` in its title is only text.
+
 # Tasks repeats
 
 A repeat rule carries no time zone. Weekdays, ordinal weekdays ("3rd Friday") and

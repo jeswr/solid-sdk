@@ -1,15 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
-/** Suggestions while typing `#project`, `/section`, `@label` or `!priority` in a new task's title. */
+/** Suggestions while typing `#project`, `/section`, `+person`, `@label` or `!priority` in a new task's title. */
 import type { ComposeContext } from "./quick-add";
 
 export interface SuggestToken {
-  marker: "#" | "/" | "@" | "!";
+  marker: "#" | "/" | "+" | "@" | "!";
   /** What follows the marker, up to the caret. */
   query: string;
   start: number;
   end: number;
 }
-export type SuggestionKind = "project" | "section" | "label" | "priority" | "reminder";
+export type SuggestionKind = "project" | "section" | "assignee" | "label" | "priority" | "reminder";
 export interface Suggestion {
   id: string;
   kind: SuggestionKind;
@@ -36,7 +36,7 @@ const REMINDERS: Suggestion[] = [
 
 /** The token the caret is at the end of, if any. */
 export function tokenAt(text: string, caret: number): SuggestToken | undefined {
-  const match = /(?:^|\s)([#/@!])([\p{L}\p{N}_-]*)$/u.exec(text.slice(0, caret));
+  const match = /(?:^|\s)([#/+@!])([\p{L}\p{N}_-]*)$/u.exec(text.slice(0, caret));
   if (!match || /^\S/.test(text.slice(caret))) return undefined;
   const query = match[2] as string;
   return {
@@ -59,7 +59,7 @@ function rank<T>(items: readonly T[], name: (item: T) => string, query: string):
 
 export function suggestionsFor(
   token: SuggestToken,
-  ctx: Pick<ComposeContext, "projects" | "labels" | "sections">,
+  ctx: Pick<ComposeContext, "projects" | "labels" | "sections" | "people">,
 ): Suggestion[] {
   const query = token.query.toLowerCase();
   // A finished token needs no help, and must leave Enter to add the task.
@@ -86,6 +86,21 @@ export function suggestionsFor(
           insert: `/${section.name}`,
         }));
   }
+  if (token.marker === "+") {
+    const people = ctx.people ?? [];
+    return exact(people.map((person) => person.name))
+      ? []
+      : rank(
+          people.filter((person) => person.name === person.label),
+          (person) => person.label,
+          query,
+        ).map((person) => ({
+          id: person.webId,
+          kind: "assignee",
+          label: person.label,
+          insert: `+${person.label}`,
+        }));
+  }
   if (token.marker === "@")
     return exact(ctx.labels)
       ? []
@@ -110,7 +125,7 @@ export function anticipates(token: SuggestToken, suggestion: Suggestion): boolea
   const query = token.query.toLowerCase();
   return (
     query !== "" &&
-    [suggestion.label, suggestion.insert?.replace(/^[#/@!]/, "") ?? ""].some((name) =>
+    [suggestion.label, suggestion.insert?.replace(/^[#/+@!]/, "") ?? ""].some((name) =>
       name.toLowerCase().startsWith(query),
     )
   );

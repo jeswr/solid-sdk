@@ -100,7 +100,7 @@ test("sub-task progress, properties, exact RDF and focus return", async ({ page 
     )
     .toBe(true);
   await detail.getByRole("button", { name: "Add sub-task", exact: true }).click();
-  const subtask = detail.getByRole("textbox", { name: "Sub-task title", exact: true });
+  const subtask = page.getByRole("textbox", { name: "Sub-task title", exact: true });
   await subtask.fill("Buy soil");
   await subtask.press("Enter");
   await expect(detail.getByRole("heading", { name: /Sub-tasks/ })).toContainText("0/1");

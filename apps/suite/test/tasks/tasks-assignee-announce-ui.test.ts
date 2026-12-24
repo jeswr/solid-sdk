@@ -76,6 +76,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
   }),
 }));
 
+import { Composer } from "../../src/apps/tasks/components/composer/composer";
 import { TaskDetail } from "../../src/apps/tasks/components/detail/task-detail";
 
 let frame: Awaited<ReturnType<typeof frameCache>>;
@@ -158,4 +159,27 @@ it("still tells the assignee when this account cannot read the access rules", as
   await pick();
   expect(notify).toHaveBeenCalledTimes(1);
   expect(host.textContent).not.toContain(HINT);
+});
+
+it("tells someone about a task given to them while adding it", async () => {
+  vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));
+  const project = cache.getSnapshot().projects[0];
+  if (!project) throw new Error("Missing project");
+  await mount(h(Composer, { project, onClose: vi.fn() }));
+  const field = document.querySelector<HTMLTextAreaElement>(".tsk-composer textarea[placeholder]");
+  if (!field) throw new Error("Missing composer");
+  await act(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(
+      field,
+      "Mow lawn +bob.example",
+    );
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(document.querySelector('[aria-label="Remove +bob.example"]')).toBeTruthy();
+  await act(() =>
+    field.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+  const added = () => cache.getSnapshot().views.find((task) => task.title === "Mow lawn");
+  await act(() => vi.waitFor(() => expect(notify).toHaveBeenCalledOnce()));
+  expect(added()?.assignee).toBe(bob);
 });

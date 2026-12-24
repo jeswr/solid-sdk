@@ -5,7 +5,28 @@ import type { StoredProject } from "../model/store";
 import { unionLabels } from "../model/tracker";
 import { priorityValue } from "../views/types";
 import { splitPaste } from "./paste";
-import { type ComposeContext, type ComposeResult, parseQuickAdd } from "./quick-add";
+import {
+  type ComposeContext,
+  type ComposePerson,
+  type ComposeResult,
+  parseQuickAdd,
+} from "./quick-add";
+
+/** Who a shared project's tasks can be given to, by full name and by a first name only they have. */
+export function projectPeople(
+  { url, tracker }: StoredProject,
+  nameOf: (webId: string) => string,
+  self?: string,
+): ComposePerson[] {
+  if (!tracker.groupMembers.some((member) => member !== self)) return [];
+  const members = tracker.groupMembers.map((webId) => ({ webId, label: nameOf(webId) }));
+  const first = (label: string) => label.split(/\s/)[0] as string;
+  return members.flatMap(({ webId, label }) => {
+    const alone = members.filter((other) => first(other.label) === first(label)).length === 1;
+    const names = [label, ...(alone ? [first(label)] : []), ...(webId === self ? ["me"] : [])];
+    return [...new Set(names)].map((name) => ({ webId, name, label, projectUrl: url }));
+  });
+}
 
 export function composeContext(
   projects: readonly StoredProject[],
@@ -13,6 +34,8 @@ export function composeContext(
   now: Date,
   tz: string,
   locale: "en-GB" | "en-US" = "en-GB",
+  nameOf?: (webId: string) => string,
+  self?: string,
 ): ComposeContext {
   const active = projects.filter((project) => !project.tracker.archivedAt);
   return {
@@ -23,6 +46,7 @@ export function composeContext(
     sections: active.flatMap((project) =>
       project.tracker.sections.map(({ id, name }) => ({ id, name, projectUrl: project.url })),
     ),
+    people: nameOf ? active.flatMap((project) => projectPeople(project, nameOf, self)) : [],
     ...(defaults ? { defaults } : {}),
     now,
     tz,
@@ -66,6 +90,9 @@ export function taskSubmission(
       ? result.sectionId
       : undefined,
     labelIds,
+    ...(result.assignee && project.tracker.groupMembers.includes(result.assignee)
+      ? { assignee: result.assignee }
+      : {}),
     ...(parent ? { parent } : {}),
   };
 }

@@ -35,9 +35,10 @@ import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { fitReminders, reminderChoices, reminderLabel } from "../../lib/reminders/choices";
 import { type PriorityLevel, priorityValue, type TaskView } from "../../lib/views/types";
 import { useMemberNames } from "../../lib/views/use-member-names";
-import { announceAssignment, canAnnounce } from "../../state/assignment-announce";
+import { canAnnounce } from "../../state/assignment-announce";
 import { offerNotificationPermission, reminderPromise } from "../../state/reminders";
 import { useTasks } from "../../state/tasks-context";
+import { tellAssignee } from "../../state/tell-assignee";
 import { LabelsField } from "../labels-field";
 import { DueField } from "./due-field";
 
@@ -245,20 +246,7 @@ function AssigneeField({
             .then(async (saved) => {
               // Re-picking the current assignee is not a new assignment.
               if (!saved || !tasks.groupSession || !assignee || assignee === previous) return;
-              // A manager tells only people the access rules grant now: `#members` is
-              // writable by every Editor. Others cannot read the rules and rely on it.
-              const granted =
-                tasks.sharingAvailable && canAnnounce(tasks.groupSession)
-                  ? await tasks.shareAdapter(project).granted(assignee)
-                  : undefined;
-              const delivered =
-                granted !== false &&
-                (await announceAssignment(tasks.groupSession, {
-                  assignee,
-                  task: saved.task.id,
-                  tracker: project.tracker.id,
-                  title: saved.task.title ?? view.title,
-                }));
+              const delivered = await tellAssignee(tasks, project, saved);
               setUndelivered(delivered ? undefined : assignee);
             });
         }}

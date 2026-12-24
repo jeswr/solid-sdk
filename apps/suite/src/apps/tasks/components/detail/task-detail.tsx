@@ -354,7 +354,7 @@ export function TaskDetail({
                 role="treeitem"
                 className="tsk-detail-tree-row"
                 style={{ "--tsk-depth": depth } as CSSProperties}
-                aria-label={child.title}
+                aria-label={child.due ? `${child.title}, ${formatDue(child, now)}` : child.title}
                 aria-level={taskLevel(child, tasks.views)}
                 aria-expanded={hasChildren ? expanded : undefined}
                 tabIndex={
