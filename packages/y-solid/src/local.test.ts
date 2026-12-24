@@ -3,7 +3,7 @@
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IndexeddbPersistence, storeState } from "y-indexeddb";
-import { Doc, encodeStateAsUpdate, encodeStateVector, mergeUpdates } from "yjs";
+import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector, mergeUpdates } from "yjs";
 import {
   clearLocalMirrors,
   coversUpdates,
@@ -455,4 +455,24 @@ it("removes database readiness listeners after a successful hydration", async ()
   await waitForLocalMirror(mirror);
   expect(remove).toHaveBeenCalledWith("error", expect.any(Function), true);
   expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
+});
+
+it("still sees an unsent edit in a copy that holds the same document from several openings", async () => {
+  const pod = new Doc();
+  pod.getText("body").insert(0, "From the pod");
+  const confirmed = encodeStateAsUpdate(pod);
+  const openings = async (edit?: (doc: Doc) => void) => {
+    const doc = new Doc();
+    applyUpdate(doc, confirmed);
+    const mirror = await openLocalMirror("reopened", doc);
+    opened.push({ doc, mirror });
+    edit?.(doc);
+    return { doc, unsent: await hasUnconfirmedLocalState(mirror, async () => confirmed) };
+  };
+  for (let time = 0; time < 3; time++) expect((await openings()).unsent).toBe(false);
+  expect((await openings((doc) => doc.getText("body").insert(0, "Mine. "))).unsent).toBe(true);
+  // The next opening adds the whole document again, now with the edit in it.
+  const next = await openings();
+  expect(next.doc.getText("body").toString()).toBe("Mine. From the pod");
+  expect(next.unsent).toBe(true);
 });

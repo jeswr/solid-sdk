@@ -3,7 +3,7 @@
 import { clearDocument, IndexeddbPersistence } from "y-indexeddb";
 import { applyUpdate, Doc, encodeStateAsUpdate, mergeUpdates } from "yjs";
 import { hasUnconfirmedLocalState, loadPersistedLocalState } from "./local.js";
-import { coversUpdates } from "./update-coverage.js";
+import { coversUpdates, sameBytes } from "./update-coverage.js";
 
 /** Local durability is unavailable; callers may continue with online persistence. */
 export class LocalMirrorError extends Error {
@@ -41,7 +41,11 @@ export async function openLocalMirror(name: string, doc: Doc) {
       transaction.oncomplete = () => resolve(request.result);
       transaction.onerror = transaction.onabort = () => reject(transaction.error);
     });
-    for (const update of updates) applyUpdate(probe, update);
+    // Every opening adds the whole document again: read one of the same bytes only once.
+    updates.forEach((update, index) => {
+      if (!updates.slice(0, index).some((earlier) => sameBytes(earlier, update)))
+        applyUpdate(probe, update);
+    });
   } catch (cause) {
     throw new LocalMirrorError(name, cause);
   } finally {
@@ -97,7 +101,10 @@ export async function waitForLocalMirror(mirror: IndexeddbPersistence) {
       transaction.oncomplete = () => resolve(request.result);
       transaction.onabort = transaction.onerror = () => reject(transaction.error);
     });
-    if (!coversUpdates(mergeUpdates(updates), [state])) {
+    if (
+      !updates.some((update) => sameBytes(update, state)) &&
+      !coversUpdates(mergeUpdates(updates), [state])
+    ) {
       throw new Error("Local document hydration was not persisted");
     }
   });

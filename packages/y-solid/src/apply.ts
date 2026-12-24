@@ -23,6 +23,12 @@ export function toError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause));
 }
 
+/** Whether a document holds nothing at all, not even changes that wait for others. */
+function isEmpty(doc: Doc): boolean {
+  const { clients, pendingDs, pendingStructs } = doc.store;
+  return clients.size === 0 && pendingStructs === null && pendingDs === null;
+}
+
 /** True when `update` decodes and integrates into an empty throwaway document. */
 export function isDecodableUpdate(update: Uint8Array): boolean {
   const probe = new Doc();
@@ -63,7 +69,8 @@ export interface ApplyResult {
  *    document then receives only the Yjs-generated diff against its state vector, in one
  *    transaction. That diff is well-formed by construction, so the live document is never left
  *    partially mutated by untrusted bytes. If any scratch step throws, the live document is not
- *    touched and the batch is reported as incomplete.
+ *    touched and the batch is reported as incomplete. One update for an empty document needs no
+ *    second scratch: step 1 has just replayed it on one.
  */
 export function applyUntrusted(
   doc: Doc,
@@ -73,6 +80,8 @@ export function applyUntrusted(
   const errors: Error[] = [];
   if (updates.length === 0) return { applied: 0, complete: true, errors };
   const valid: Uint8Array[] = [];
+  // The first load of a log with one member: decoding it on an empty document was the scratch.
+  const alone = updates.length === 1 && isEmpty(doc);
   for (const update of updates) {
     const probe = new Doc();
     try {
@@ -88,10 +97,13 @@ export function applyUntrusted(
   if (valid.length > 0) {
     const scratch = new Doc();
     try {
-      applyUpdate(scratch, encodeStateAsUpdate(doc));
-      const liveVector = encodeStateVector(doc);
-      for (const update of valid) applyUpdate(scratch, update);
-      const diff = encodeStateAsUpdate(scratch, liveVector);
+      const replay = () => {
+        applyUpdate(scratch, encodeStateAsUpdate(doc));
+        const liveVector = encodeStateVector(doc);
+        for (const update of valid) applyUpdate(scratch, update);
+        return encodeStateAsUpdate(scratch, liveVector);
+      };
+      const diff = alone ? (valid[0] as Uint8Array) : replay();
       doc.transact(() => {
         applyUpdate(doc, diff, origin);
       }, origin);
