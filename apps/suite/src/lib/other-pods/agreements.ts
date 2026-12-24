@@ -170,6 +170,18 @@ export function onAgreementsChange(listener: () => void): () => void {
 /** Whether this account agreed to this exact address on this device. */
 export const hasAgreed = (session: PodSession, url: string): boolean =>
   session.mode === "solid" && isListed(keyOf(session), url);
+/**
+ * Whether this page now sends the account to this exact address, because the person agreed to that
+ * and the session allowed it. An agreement that is only listed has not been given permission yet.
+ */
+export function isAllowed(session: PodSession, url: string): boolean {
+  settle();
+  return (
+    session.mode === "solid" &&
+    session.active?.() !== false &&
+    [...held].some((entry) => entry.session === session && entry.url === url)
+  );
+}
 /** The exact addresses this account agreed to for one item on this device. */
 export const agreedAddresses = (session: PodSession, url: string): readonly string[] =>
   (session.mode === "solid" && read(keyOf(session)).find((item) => item.url === url)?.addresses) ||
@@ -185,8 +197,9 @@ export const canKeep = (item: AskedItem, addresses: readonly string[]): boolean 
 
 /**
  * Note what the person has just agreed to for one item, with the permission each address was
- * given. Call only from "Open with your account" (`components/open-shared-link.tsx`), once every
- * address was allowed. What can't be kept stays allowed until the page is reloaded.
+ * given: one for that address alone (`exact`), as each is let go of separately. Call only from
+ * "Open with your account" (`components/open-shared-link.tsx`), once every address was allowed.
+ * What can't be kept stays allowed until the page is reloaded.
  */
 export function keepAgreement(
   session: SolidSession,

@@ -22,7 +22,8 @@ export function sharedLinkGrant(
 
 /**
  * The consent for a shared link: names every address, grants all or none, then opens it. With
- * `keep`, what the person agrees to is remembered on this device where that is possible.
+ * `keep`, what the person agrees to is remembered on this device where that is possible, and each
+ * address gets permission of its own, so that withdrawing a folder ends all that it alone allowed.
  */
 export function OpenSharedLink({
   grant,
@@ -45,7 +46,11 @@ export function OpenSharedLink({
       {...(keep && { lasts: canKeep(keep.item, addresses) ? "device" : "page" })}
       open={async () => {
         // Every grant starts within the click that allows it.
-        const results = await Promise.allSettled(addresses.map(async (address) => grant(address)));
+        const results = await Promise.allSettled(
+          addresses.map(async (address) =>
+            keep ? grant(address, { exact: true }) : grant(address),
+          ),
+        );
         const refused = results.find((result) => result.status === "rejected");
         if (refused) {
           for (const result of results) if (result.status === "fulfilled") result.value.revoke();

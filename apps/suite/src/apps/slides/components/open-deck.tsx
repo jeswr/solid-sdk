@@ -8,7 +8,7 @@ import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
 import { mayOpenAddress } from "@/lib/other-pods/address";
-import { hasAgreed, nameAgreement } from "@/lib/other-pods/agreements";
+import { isAllowed, nameAgreement } from "@/lib/other-pods/agreements";
 import { rememberOpenedItem } from "@/lib/other-pods/opened-items";
 import { AppFrame } from "@/shell/app-frame";
 import { RequestAccess } from "../../../shell/share/request-access";
@@ -74,8 +74,8 @@ export function OpenDeck({
   const foreign = !repository.isOwn(url);
   const allowedAddress = mayOpenAddress(session, url);
   const [attempt, setAttempt] = useState(0);
-  /** Whether the reader agreed to open this address with their account. */
-  const [consented, setConsented] = useState(() => hasAgreed(session, url));
+  /** Whether it was last read with the reader's account, which they agreed to and which was allowed. */
+  const [known, setKnown] = useState(false);
   const [failure, setFailure] = useState<unknown>();
   const [allowed, setAllowed] = useState(0);
   /** Pictures its owner's pod keeps private: asked for together, by exact address. */
@@ -89,10 +89,12 @@ export function OpenDeck({
     repository.read(url, controller.signal).then(
       (opened) => {
         if (controller.signal.aborted) return;
-        // Without word from the pod, only a reader who agreed to be known there gets to try an
+        const asReader = isAllowed(session, url);
+        setKnown(asReader);
+        // Without word from the pod, only a reader whose account is sent there gets to try an
         // edit. If the pod then refuses to save it, the editor says so and keeps it.
         store.adopt(
-          foreign && opened.canWrite === undefined ? { ...opened, canWrite: consented } : opened,
+          foreign && opened.canWrite === undefined ? { ...opened, canWrite: asReader } : opened,
         );
       },
       (error: unknown) => {
@@ -100,10 +102,9 @@ export function OpenDeck({
       },
     );
     return () => controller.abort();
-  }, [url, attempt, consented, repository, store, foreign, allowedAddress]);
+  }, [url, attempt, session, repository, store, foreign, allowedAddress]);
   const agreed = () => {
     setAsking(false);
-    setConsented(true);
     setAttempt((count) => count + 1);
   };
   const owner = useForeignOwner(session, url, allowedAddress);
@@ -238,7 +239,7 @@ export function OpenDeck({
           Keep my earlier changes as a copy
         </Button>
       )}
-      {readOnly && grant && !asking && !consented && (
+      {readOnly && grant && !asking && !known && (
         <Button size="sm" variant="outline" onClick={() => setAsking(true)}>
           Can you edit this? Open it with your account
         </Button>

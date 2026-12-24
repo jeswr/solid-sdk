@@ -80,6 +80,7 @@ Lifecycle:
   handle's `revoke()` lets go once; the grant is revoked only when the last handle lets go and
   the core still holds it. `{ agreedBefore: true }` stands for the click, for one exact address that
   `lib/other-pods/agreements.ts` still lists for this account.
+  That option and `{ exact: true }` give an address a grant of its own beside a folder's.
 
 Sessions from the earlier single-account backend are in pod-auth's unscoped namespace, which
 the account manager does not read: after this change each person signs in once more. On the
