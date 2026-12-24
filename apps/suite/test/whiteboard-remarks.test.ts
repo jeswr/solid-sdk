@@ -23,7 +23,7 @@ import {
   withThreads,
 } from "../src/apps/whiteboard/lib/comments";
 import { mergeScenes } from "../src/apps/whiteboard/lib/merge";
-import { BoardRemarks, remarksOf } from "../src/apps/whiteboard/lib/remarks";
+import { BoardRemarks, remarksOf, type Waiting } from "../src/apps/whiteboard/lib/remarks";
 import { BoardSharingAdapter } from "../src/apps/whiteboard/lib/sharing";
 import { RemarkPost } from "../src/apps/whiteboard/state/outbox";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -101,6 +101,10 @@ it("leaves room for drawing however much viewers write", () => {
   expect(JSON.stringify(threadsOf(board)).length).toBeLessThan(1.1 * 1024 * 1024);
   // The others wait, and a short one still fits.
   expect(heardOf(board)).toHaveLength(threadsOf(board).length);
+  // An answer to one that waits is not to a deleted comment, so it waits too.
+  const last = many.at(-1) as Remark;
+  const next = { ...last, name: "answer.json", begins: false, message: { ...long, id: "a" } };
+  expect(heardOf(hear(empty, [...many, next]))).not.toContain("answer.json");
 });
 it("keeps both people's record of what has been taken in", () => {
   const mine = hear(empty, [question]);
@@ -133,6 +137,7 @@ it("reads nothing from a file whose name is too long to keep", () => {
   expect(readRemark("a".repeat(300), JSON.stringify(question))).toBeNull();
 });
 
+const all = (...remarks: Remark[]): Waiting => ({ remarks, whole: true });
 const pod = () => createDemoPod({ root: POD, seed: [] });
 type Fetch = typeof globalThis.fetch;
 const putFolder = (fetch: Fetch) =>
@@ -151,17 +156,18 @@ it("leaves comments in the folder beside the board, and clears them away", async
   const remarks = new BoardRemarks(FOLDER, calls);
   expect(await remarks.list()).toBeNull();
   await putFolder(fetch as Fetch);
-  expect(await remarks.list()).toEqual([]);
+  expect(await remarks.list()).toEqual(all());
   await remarks.post(question);
   await remarks.post(answer);
-  const found = (await remarks.list()) as Remark[];
+  const { remarks: found, whole } = (await remarks.list()) as Waiting;
+  expect(whole).toBe(true);
   expect(words(hear(empty, found))).toEqual([["Why is this blue?", "And this one?"]]);
   // A comment never changes, so each is read once.
   calls.mockClear();
   await remarks.list();
   expect(calls).toHaveBeenCalledTimes(1);
   await remarks.clear([...found.map(({ name }) => name), "gone.json"]);
-  expect(await remarks.list()).toEqual([]);
+  expect(await remarks.list()).toEqual(all());
 });
 it("ignores what is no comment, and waits for one that is out of reach", async () => {
   const { fetch } = pod();
@@ -181,9 +187,13 @@ it("ignores what is no comment, and waits for one that is out of reach", async (
   await remarks.post(question);
   await remarks.post(answer);
   // The answer is not shown to be in a deleted conversation while its question can't be read.
-  expect(await remarks.list()).toEqual([]);
+  const part = (await remarks.list()) as Waiting;
+  expect(part.whole).toBe(false);
+  expect(hear(empty, part.remarks, part.whole)).toBe(empty);
   down = false;
-  expect(await remarks.list()).toHaveLength(2);
+  const { remarks: found, whole } = (await remarks.list()) as Waiting;
+  expect(found).toHaveLength(2);
+  expect(whole).toBe(true);
 });
 it("is not stopped by hundreds of files that are no comment, and names them for clearing", async () => {
   const { fetch } = pod();
@@ -196,9 +206,27 @@ it("is not stopped by hundreds of files that are no comment, and names them for 
     });
   const remarks = new BoardRemarks(FOLDER, fetch as Fetch);
   await remarks.post(question);
-  expect(await remarks.list()).toEqual([]);
-  expect(await remarks.list()).toHaveLength(1);
-  expect(remarks.useless()).toHaveLength(301);
+  // Text that can't be read is no more than junk, and once hid every answer.
+  await fetch(`${FOLDER}0-bytes.json`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: new Uint8Array([0xff, 0xfe, 0x80]),
+  });
+  expect(await remarks.list()).toEqual({ remarks: [], whole: false });
+  await remarks.list();
+  expect(await remarks.list()).toMatchObject({ remarks: [{ begins: true }], whole: true });
+  expect(remarks.useless()).toHaveLength(302);
+});
+it("comes to every comment in turn when there are too many for one look", async () => {
+  const { fetch } = pod();
+  await putFolder(fetch as Fetch);
+  const remarks = new BoardRemarks(FOLDER, fetch as Fetch);
+  for (let i = 0; i < 310; i++)
+    await remarks.post({ ...question, message: { ...question.message, id: `m${1000 + i}` } });
+  const looks = [];
+  for (let i = 0; i < 3; i++) looks.push((await remarks.list()) as Waiting);
+  expect(looks.map((look) => look.remarks.length)).toEqual([300, 10, 300]);
+  expect(looks.every(({ whole }) => !whole)).toBe(true);
 });
 it("asks again when the first answer about access is lost", async () => {
   let asked = 0;
@@ -246,7 +274,7 @@ it("can't comment where the folder is closed, and says what went wrong", async (
 
 const told = { found: vi.fn(), late: vi.fn(), refused: vi.fn() };
 const box = {
-  list: vi.fn(async (): Promise<Remark[] | null> => []),
+  list: vi.fn(async (): Promise<Waiting | null> => all()),
   post: vi.fn(async (_remark: Remark) => {}),
   clear: vi.fn(async (_names: readonly string[]) => {}),
   useless: vi.fn((): string[] => []),
@@ -258,7 +286,7 @@ const board = {
 };
 beforeEach(() => {
   vi.clearAllMocks();
-  box.list.mockResolvedValue([]);
+  box.list.mockResolvedValue(all());
   box.post.mockResolvedValue();
 });
 const fail = (code: ConstructorParameters<typeof StorageError>[0]) =>
@@ -280,18 +308,22 @@ it("doesn't send a comment twice when it arrived but the answer was lost, or is 
   const post = new RemarkPost(box, told, board);
   let arrive = () => {};
   box.post.mockReturnValueOnce(new Promise((resolve) => (arrive = resolve)));
-  const sending = post.send(question);
-  await post.look();
-  expect(box.post).toHaveBeenCalledTimes(1);
+  void post.send(question);
+  const looking = post.look();
+  // Leaving the board waits for it, and has nothing to ask.
+  const settled = post.settle();
+  await Promise.resolve();
   arrive();
-  await sending;
+  await looking;
+  expect(await settled).toBe(true);
+  expect(box.post).toHaveBeenCalledTimes(1);
   box.post.mockRejectedValueOnce(new TypeError("cut off"));
   await post.send(answer);
-  box.list.mockResolvedValue([answer]);
+  box.list.mockResolvedValue(all(answer));
   await post.look();
   expect(box.post).toHaveBeenCalledTimes(2);
   expect(post.unsent).toBe(false);
-  expect(told.found).toHaveBeenCalledWith([answer]);
+  expect(told.found).toHaveBeenCalledWith(all(answer));
 });
 it.each(["forbidden", "not-found"] as const)("gives a comment back when it is %s", async (code) => {
   const post = new RemarkPost(box, told, board);
@@ -303,7 +335,7 @@ it.each(["forbidden", "not-found"] as const)("gives a comment back when it is %s
 it("clears away only what the pod's copy of the board has", async () => {
   let stored: Scene | null = null;
   const post = new RemarkPost(box, told, { ...board, stored: () => stored });
-  box.list.mockResolvedValue([question, answer]);
+  box.list.mockResolvedValue(all(question, answer));
   await post.look();
   stored = empty;
   await post.look();
@@ -320,12 +352,12 @@ it("takes nothing into a board that may be older than the pod's", async () => {
   // The owner had the board from before the conversation began: an answer in it isn't to a
   // deleted comment, and was once thrown away as if it were.
   const post = new RemarkPost(box, told, board);
-  box.list.mockResolvedValue([answer]);
+  box.list.mockResolvedValue(all(answer));
   board.current.mockResolvedValueOnce(false);
   await post.look();
   expect(told.found).not.toHaveBeenCalled();
   await post.look();
-  expect(told.found).toHaveBeenCalledWith([answer]);
+  expect(told.found).toHaveBeenCalledWith(all(answer));
   // Nothing is asked about a board that has them all.
   board.current.mockClear();
   board.now.mockReturnValueOnce(hear(asked, [answer]));

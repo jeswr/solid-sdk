@@ -25,10 +25,18 @@ const LONGEST_LIST = 4 * 1024 * 1024;
 /** Where the comments of people who only view a board go. */
 export const remarksOf = (descriptor: string) => descriptor.replace(/\.ttl$/, ".comments/");
 
+/** What a look at the folder found. */
+export interface Waiting {
+  remarks: Remark[];
+  /** Whether that is everything there is. */
+  whole: boolean;
+}
 export class BoardRemarks {
   private readonly http: typeof fetch;
   /** What has been read, by file: a comment left here never changes. */
   private readonly read = new Map<string, Remark | null>();
+  /** Where the next look begins, when there is too much for one. */
+  private from = 0;
   constructor(
     readonly folder: string,
     transport: typeof fetch,
@@ -63,17 +71,14 @@ export class BoardRemarks {
     }
   }
   /** The comments waiting here, or null when nobody has been let in to leave any. */
-  async list(): Promise<Remark[] | null> {
+  async list(): Promise<Waiting | null> {
     let urls: string[];
     try {
       const listing = await this.ask(this.folder, { headers: { accept: "text/turtle" } });
-      const dataset = await parseRdf(
-        await boundedText(listing.body, this.folder, LONGEST_LIST),
-        listing.headers.get("content-type"),
-        {
-          baseIRI: this.folder,
-        },
-      );
+      const text = await boundedText(listing.body, this.folder, LONGEST_LIST);
+      const dataset = await parseRdf(text, listing.headers.get("content-type"), {
+        baseIRI: this.folder,
+      });
       urls = [...new Container(this.folder, dataset, DataFactory).contains]
         .map(({ id }) => id)
         .filter((url) => isDirectChild(url, this.folder) && !/\.(?:acl|acr|meta)$/.test(url))
@@ -82,27 +87,32 @@ export class BoardRemarks {
       if (error instanceof StorageError && error.code === "not-found") return null;
       throw error;
     }
-    let missed = false;
-    for (const url of this.read.keys()) if (!urls.includes(url)) this.read.delete(url);
+    const here = new Set(urls);
+    for (const url of this.read.keys()) if (!here.has(url)) this.read.delete(url);
     // What is no comment takes no comment's place.
-    urls = urls.filter((url) => this.read.get(url) !== null).slice(0, MOST);
+    urls = urls.filter((url) => this.read.get(url) !== null);
+    let whole = urls.length <= MOST;
+    if (!whole) {
+      // Each look goes on from the last, so that none waits for ever behind others.
+      this.from = this.from < urls.length ? this.from : 0;
+      urls = urls.slice(this.from, this.from + MOST);
+      this.from += MOST;
+    }
     await mapConcurrent(
       urls.filter((url) => !this.read.has(url)),
       async (url) => {
         try {
           const { body } = await this.ask(url);
-          this.read.set(url, readRemark(nameOf(url), await boundedText(body, url, LONGEST)));
+          this.read.set(url, readRemark(nameOf(url), await boundedText(body, url, LONGEST, false)));
         } catch (error) {
           if (error instanceof StorageError && error.code === "payload-too-large")
             return void this.read.set(url, null);
           // Read at the next look: one that is out of reach doesn't hide the others.
-          missed = true;
+          whole = false;
         }
       },
     );
-    const found = urls.flatMap((url) => this.read.get(url) ?? []);
-    // An answer must not pass for one to a deleted comment while its comment is still to be read.
-    return missed ? found.filter(({ begins }) => begins) : found;
+    return { remarks: urls.flatMap((url) => this.read.get(url) ?? []), whole };
   }
   /** Files here that are no comment, for the owner to clear away. */
   useless(): string[] {
@@ -127,7 +137,7 @@ export class BoardRemarks {
   /** Clears away comments that are in the board now. One that stays is tried again another time. */
   async clear(names: readonly string[]): Promise<void> {
     await mapConcurrent(names, (name) =>
-      this.ask(new URL(name, this.folder).href, { method: "DELETE" }).then(
+      this.ask(new URL(`./${name}`, this.folder).href, { method: "DELETE" }).then(
         () => {},
         () => {},
       ),

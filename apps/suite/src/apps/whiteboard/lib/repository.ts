@@ -42,7 +42,7 @@ export class WhiteboardRepository extends DrawingIO {
   override async remove(board: Board): Promise<void> {
     await super.remove(board);
     // First, so that nobody is still let into the folder if it can't be cleared away.
-    await this.closeRemarks?.(board.descriptor);
+    if (this.versions.folderOf(board)) await this.closeRemarks?.(board.descriptor);
     await this.versions.remove(board);
   }
   async list(): Promise<Board[]> {
@@ -162,9 +162,8 @@ export async function openWhiteboards(session: PodSession) {
     if (!(error instanceof StorageError) || error.code !== "scope") throw error;
   }
   const repository = await prepareWhiteboards(client.storage, index, { deferRegistration: true });
-  if (client.storage.protocol === "solid")
-    repository.closeRemarks = (descriptor) =>
-      new BoardRemarks(remarksOf(descriptor), freshFetch).close();
+  repository.closeRemarks = (descriptor) =>
+    new BoardRemarks(remarksOf(descriptor), freshFetch).close();
   return repository;
 }
 export function isConflict(error: unknown): boolean {

@@ -91,10 +91,12 @@ export async function boundedText(
   body: ReadableStream<Uint8Array> | null,
   url: string,
   most: number = LIMITS.bytes,
+  /** Whether text that is not UTF-8 is refused, and not read as well as it can be. */
+  strict = true,
 ): Promise<string> {
   if (!body) return "";
   const reader = body.getReader();
-  const decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true });
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: strict });
   let size = 0;
   let text = "";
   try {

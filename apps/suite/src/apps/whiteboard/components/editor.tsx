@@ -124,7 +124,7 @@ import {
 } from "../lib/notes";
 import { CANVAS_VARIABLES, INK, NOTE_FILL, WHITE } from "../lib/palette";
 import { type CanvasPreferences, readPreferences, writePreferences } from "../lib/preferences";
-import type { BoardRemarks } from "../lib/remarks";
+import type { BoardRemarks, Waiting } from "../lib/remarks";
 import type { Board, BoardAccess } from "../lib/repository";
 import { carryStickers, isSticker, STICKER_DATA, withStickers } from "../lib/stickers";
 import { measureRow } from "../lib/text-metrics";
@@ -510,6 +510,7 @@ export function BoardEditor({
       read: (url) => pod.current.read(url),
       version: async (board) => (await pod.current.version?.(board)) ?? board.etag,
       save: (...args) => pod.current.save(...args),
+      replaced: (...args) => pod.current.replaced?.(...args),
     };
     return new BoardAutosave(
       access,
@@ -718,13 +719,13 @@ export function BoardEditor({
       },
     });
   };
-  const listen = useRef<(found: Remark[]) => void>(() => {});
-  listen.current = (found) =>
+  const listen = useRef<(waiting: Waiting) => void>(() => {});
+  listen.current = ({ remarks: found, whole }) =>
     whenStill(() => {
       const now = current.current.present;
       let next = now;
       try {
-        next = hear(now, found);
+        next = hear(now, found, whole);
         if (next === now) return;
         current.current = comment(current.current, next);
       } catch {

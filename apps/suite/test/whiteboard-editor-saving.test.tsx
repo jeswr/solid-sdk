@@ -107,6 +107,31 @@ it("saves a draft once, not again each time saving changes the draft's state", a
   expect(save).toHaveBeenCalledTimes(1);
 });
 
+it("tells the app what someone else's drawing has replaced, for the board's history", async () => {
+  const theirs = { ...board, etag: '"2"', scene: emptyScene() };
+  const replaced = vi.fn();
+  let check = () => {};
+  render(
+    <BoardEditor
+      board={{ ...board, etag: '"1"' }}
+      repository={{ save: vi.fn(), version: async () => '"2"', read: async () => theirs, replaced }}
+      onBack={() => {}}
+      onChange={() => {}}
+      retain={() => {}}
+      onCopy={() => {}}
+      hasDraft={false}
+      watch={(look) => {
+        check = look;
+        return () => {};
+      }}
+    />,
+  );
+  await act(async () => check());
+  await vi.waitFor(() => expect(replaced).toHaveBeenCalledTimes(1));
+  const [, before, now] = replaced.mock.calls[0] as [Board, Board["scene"], Board["scene"]];
+  expect([before.elements.length, now.elements.length]).toEqual([1, 0]);
+});
+
 it("keeps the selection and undo history when a new board gets its address in the pod", () => {
   // The editor used to start afresh: an open text box closed and undo had nothing to undo.
   const editor = (shown: Board, key = "plan") => (

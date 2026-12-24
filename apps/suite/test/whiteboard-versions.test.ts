@@ -175,7 +175,10 @@ describe("earlier versions of a board", () => {
     pod.closeRemarks = closing;
     const remove = storage.delete.bind(storage);
     let late = true;
+    let refused = 0;
     vi.spyOn(storage, "delete").mockImplementation(async (url, options) => {
+      if (url.endsWith("one.json") && !refused++)
+        throw new StorageError("network", { url, method: "DELETE" });
       if (url === folder && late) {
         late = false;
         await storage.create(folder, "{}", { name: "two.json", contentType: "application/json" });

@@ -2,7 +2,7 @@
 import type { Scene } from "@jeswr/excalidraw-scene";
 import { StorageError } from "@jeswr/storage-client";
 import { hear, heardOf, type Remark } from "../lib/comments";
-import type { BoardRemarks } from "../lib/remarks";
+import type { BoardRemarks, Waiting } from "../lib/remarks";
 
 /** A folder that isn't there is looked for again after this many looks. */
 const PATIENCE = 20;
@@ -12,14 +12,14 @@ const PATIENCE = 20;
  */
 export class RemarkPost {
   private readonly waiting = new Map<string, Remark>();
-  private readonly sending = new Set<string>();
+  private readonly sending = new Map<string, Promise<void>>();
   private absent = 0;
   private busy = false;
   constructor(
     private readonly remarks: Pick<BoardRemarks, "list" | "post" | "clear" | "useless">,
     private readonly told: {
       /** Comments in the folder that the board doesn't have. */
-      found: (remarks: Remark[]) => void;
+      found: (waiting: Waiting) => void;
       /** The first time that a comment could not be sent. It is tried again at each look. */
       late: () => void;
       /** This person may no longer comment. */
@@ -58,10 +58,17 @@ export class RemarkPost {
     }
     return false;
   }
-  private async deliver(remark: Remark, first = false): Promise<void> {
+  private deliver(remark: Remark, first = false): Promise<void> {
     const { id } = remark.message;
-    if (this.sending.has(id)) return;
-    this.sending.add(id);
+    let sending = this.sending.get(id);
+    if (!sending) {
+      sending = this.attempt(remark, first).finally(() => this.sending.delete(id));
+      this.sending.set(id, sending);
+    }
+    return sending;
+  }
+  private async attempt(remark: Remark, first: boolean): Promise<void> {
+    const { id } = remark.message;
     try {
       await this.remarks.post(remark);
       this.waiting.delete(id);
@@ -70,8 +77,6 @@ export class RemarkPost {
         this.waiting.delete(id);
         this.told.refused(remark);
       } else if (first) this.told.late();
-    } finally {
-      this.sending.delete(id);
     }
   }
   async look(): Promise<void> {
@@ -88,14 +93,15 @@ export class RemarkPost {
         return;
       }
       // An answer that got lost can hide a comment that arrived.
-      for (const { message } of found) this.waiting.delete(message.id);
+      for (const { message } of found.remarks) this.waiting.delete(message.id);
       await this.settle();
       const now = this.board.now();
-      if (hear(now, found) !== now && (await this.board.current())) this.told.found(found);
+      if (hear(now, found.remarks, found.whole) !== now && (await this.board.current()))
+        this.told.found(found);
       const stored = this.board.stored?.();
       if (stored) {
         const heard = new Set(heardOf(stored));
-        const done = found.filter(({ name }) => heard.has(name)).map(({ name }) => name);
+        const done = found.remarks.filter(({ name }) => heard.has(name)).map(({ name }) => name);
         done.push(...this.remarks.useless());
         if (done.length) await this.remarks.clear(done);
       }

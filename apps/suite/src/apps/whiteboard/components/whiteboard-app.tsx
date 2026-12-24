@@ -874,14 +874,14 @@ function Boards({ session }: { session: PodSession }) {
     missingPictures((dirty.current.get(conflicted.id) ?? conflicted).scene).length > 0;
   const recent = recentBoards(boards);
   /** Someone else's board may hold a comment that its owner's pod has not taken. */
-  const leave = (id: string | null) => {
-    const go = () => show(id);
+  const leaveTo = (go: () => void) => {
     if (shared && !open) leaveBy(go, () => mayLeave() && go());
     else go();
   };
+  const leave = (id: string | null) => leaveTo(() => show(id));
   const sidebar = (
     <div className="wb-sidebar">
-      <Button onClick={() => setNaming(true)}>
+      <Button onClick={() => leaveTo(() => setNaming(true))}>
         <Plus size={18} aria-hidden="true" />
         New board
       </Button>

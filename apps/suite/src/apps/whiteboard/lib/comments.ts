@@ -258,8 +258,9 @@ export function withHeard(scene: Scene, heard: readonly string[]): Scene {
  * The board with these comments in it, or the same board when it has them all. Each is taken in
  * once, so one that is deleted from the board afterwards stays deleted. `scene` must be the board
  * as it is in the pod: a conversation missing from an older copy need not have been deleted.
+ * Without the `whole` of what is waiting, an answer's question may still be to come.
  */
-export function hear(scene: Scene, remarks: readonly Remark[]): Scene {
+export function hear(scene: Scene, remarks: readonly Remark[], whole = true): Scene {
   const heard = new Set(heardOf(scene));
   const threads = new Map(threadsOf(scene).map((thread) => [thread.id, thread]));
   const fresh = remarks
@@ -268,14 +269,19 @@ export function hear(scene: Scene, remarks: readonly Remark[]): Scene {
       (a, b) => Number(b.begins) - Number(a.begins) || a.message.at.localeCompare(b.message.at),
     );
   const taken: string[] = [];
+  /** Conversations that there is no room to begin. */
+  const waiting = new Set<string>();
   let room = fresh.length ? ROOM - JSON.stringify(threadsOf(scene)).length : 0;
   for (const { name, place, begins, message } of fresh) {
     const thread = threads.get(place.id);
     const size = JSON.stringify([place, message]).length;
     if (thread?.messages.some(({ id }) => id === message.id)) taken.push(name);
-    else if ((thread || begins) && size > room) continue;
-    else if (
-      thread ? thread.messages.length < MOST_MESSAGES : begins && threads.size < MOST_THREADS
+    else if (!thread && !begins) {
+      // An answer in a conversation that has been deleted.
+      if (whole && !waiting.has(place.id)) taken.push(name);
+    } else if (
+      size <= room &&
+      (thread ? thread.messages.length < MOST_MESSAGES : threads.size < MOST_THREADS)
     ) {
       const { messages, ...where } = thread ?? { ...place, messages: [] };
       threads.set(place.id, {
@@ -285,10 +291,7 @@ export function hear(scene: Scene, remarks: readonly Remark[]): Scene {
       });
       room -= size;
       taken.push(name);
-    } else if (!thread && !begins) {
-      // An answer in a conversation that has been deleted.
-      taken.push(name);
-    }
+    } else if (!thread) waiting.add(place.id);
   }
   if (!taken.length) return scene;
   return withHeard(withThreads(scene, [...threads.values()]), [...heard, ...taken]);

@@ -160,7 +160,8 @@ export function VersionHistory({
                   scene &&
                   act(async () => {
                     // What came in while a copy was being kept is kept as well.
-                    for (let kept: Scene | undefined; kept !== live.current; ) {
+                    let kept: Scene | undefined;
+                    for (let tries = 0; kept !== live.current && tries < 3; tries++) {
                       kept = live.current;
                       await history.keep(kept);
                     }
