@@ -75,6 +75,9 @@ function setup() {
     addPicture: vi.fn(async () => PICTURE),
     readPicture: vi.fn(async () => new Blob()),
     removePicture: vi.fn(async () => {}),
+    changePlan: vi.fn(),
+    readShoppingList: vi.fn(),
+    changeShoppingList: vi.fn(),
   };
   const errors = vi.fn();
   const busy = vi.fn();

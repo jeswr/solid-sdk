@@ -114,6 +114,9 @@ function setup(
     addPicture: vi.fn(),
     readPicture: vi.fn(),
     removePicture: vi.fn(),
+    changePlan: vi.fn(),
+    readShoppingList: vi.fn(),
+    changeShoppingList: vi.fn(),
   } satisfies RecipeStore;
   currentState = createRecipeState(store, vi.fn());
   currentPictures = createPictures(store);

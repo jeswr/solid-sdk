@@ -60,6 +60,9 @@ function fixture() {
     addPicture: vi.fn(),
     readPicture: vi.fn(),
     removePicture: vi.fn(),
+    changePlan: vi.fn(),
+    readShoppingList: vi.fn(),
+    changeShoppingList: vi.fn(),
   };
   return { session, store, stop, notify: () => notify() };
 }

@@ -110,6 +110,9 @@ function pod() {
     addPicture: vi.fn(async () => `${container}pictures/${++version}.webp`),
     readPicture: vi.fn(),
     removePicture: vi.fn(async (_url: string) => {}),
+    changePlan: vi.fn(),
+    readShoppingList: vi.fn(),
+    changeShoppingList: vi.fn(),
   };
   const elsewhere = (url: string, change: Partial<RecipeData>) =>
     put(url, { ...(recipes.get(url) as RecipeRecord).data, ...change });

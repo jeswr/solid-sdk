@@ -96,7 +96,7 @@ describe("a recipe its owner has shared", () => {
 
 describe("someone else's recipe", () => {
   const url = "https://alice.example/recipes/soup.ttl";
-  const answer = (body: BodyInit | null, init: ResponseInit) =>
+  const answer = (body: ConstructorParameters<typeof Response>[0], init: ResponseInit) =>
     vi.fn<typeof fetch>(async () => new Response(body, init));
   const turtle = { headers: { "content-type": "text/turtle" } };
   it("is read from its own address only", async () => {
