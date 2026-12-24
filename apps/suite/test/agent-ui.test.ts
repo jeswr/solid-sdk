@@ -90,7 +90,7 @@ async function until(condition: () => boolean, timeoutMs = 5000) {
   expect(condition()).toBe(true);
 }
 
-it("renders URN proposal references as plain text beside supported proposal links", async () => {
+it("says that a request it can't open can't be shown, beside the ones it can", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
   const f = await fixture();
@@ -110,13 +110,11 @@ it("renders URN proposal references as plain text beside supported proposal link
   await until(() =>
     Boolean(view.host.querySelector(".agent-inline-proposal .agent-proposal-link")),
   );
-  expect(view.host.textContent).toContain("urn:test:proposal");
+  expect(view.host.textContent).toContain("This request can't be shown.");
+  expect(view.host.textContent).not.toContain("urn:test:proposal");
   expect(view.host.querySelector(".agent-proposal-link")?.getAttribute("href")).toBe(
     "/agent/approvals/send-reply",
   );
-  expect(
-    [...view.host.querySelectorAll("a")].some((a) => a.textContent?.includes("urn:test:proposal")),
-  ).toBe(false);
   expect(
     [...view.host.querySelectorAll(".agent-inline-proposal button")].map((b) => b.textContent),
   ).toEqual(["Approve", "Change", "Decline"]);
@@ -309,10 +307,11 @@ it.each([
       return io(input, init);
     });
     f.emit(id);
-    await until(() => findOpener() !== opener);
+    if (change === "removed") await until(() => !opener.isConnected);
+    // The list, and the reader's place in it, stay while the messages are read again.
+    else expect(opener.isConnected).toBe(true);
     await act(() => reload.resolve());
-    if (change === "reloaded") await until(() => Boolean(findOpener()));
-    expect(opener.isConnected).toBe(false);
+    expect(findOpener()).toBe(change === "removed" ? undefined : opener);
   }
   const close = document.querySelector<HTMLButtonElement>(
     '[role="dialog"] button[aria-label="Close"]',
@@ -495,7 +494,7 @@ it.each([
   await view.unmount();
 });
 
-it("offers a typed-confirmation Resume after a local-only stop and signs it only once confirmed", async () => {
+it("offers a confirmed Resume after a local-only stop and signs it only once confirmed", async () => {
   const f = await fixture();
   await setupApprovalKey(f.session);
   const url = `${BASE}control/heartbeat.ttl`;
@@ -529,19 +528,8 @@ it("offers a typed-confirmation Resume after a local-only stop and signs it only
     ...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
   ].find((button) => button.textContent === "Resume");
   if (!save) throw new Error("Missing confirmation");
-  expect(save.disabled).toBe(true);
-  await click(save);
+  // Opening the question signs nothing. Only answering it does.
   expect(writes).toEqual([]);
-  const input = document.querySelector<HTMLInputElement>("#agent-resume-confirmation");
-  if (!input) throw new Error("Missing confirmation input");
-  await act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
-      input,
-      "RESUME",
-    );
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await until(() => !save.disabled);
   await click(save);
   await until(() => !document.querySelector('[role="alertdialog"]'));
   expect(writes).toHaveLength(1);

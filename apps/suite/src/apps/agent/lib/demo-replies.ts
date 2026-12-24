@@ -11,16 +11,17 @@ import {
   emailPreview,
   firstName,
   letter,
+  peopleNamed,
   personByHash,
-  personNamed,
 } from "./demo-people";
-import { dayAgenda, itemChip, whenOf } from "./demo-plan";
+import { dayAgenda, itemChip, plainDay, whenOf } from "./demo-plan";
 import type { PodAnswer, PodItem } from "./demo-sources";
 
 /** A message in the agent's inbox, with what the rules make of it. */
 export interface InboxEntry {
   readonly slug: string;
   readonly from: DemoPerson;
+  readonly receivedAt: string;
   readonly subject: string;
   readonly triage?: string | undefined;
   readonly gist: string;
@@ -60,6 +61,12 @@ export const DEMO_HELP =
   "I can plan your day or week, answer questions about what is in your pod, sum up my inbox, write messages for you to approve, and remember things you tell me.\n\nTry one of these:\n• What's on this week?\n• What needs my attention?\n• Reply to Dana\n• Remember that I prefer afternoon meetings\n\nI am a demo agent. My answers come from fixed rules, not an AI model, and nothing leaves your browser.";
 const CANNOT =
   "I can't do that in this demo. I can plan your days, answer questions about your pod, write messages for you to approve and remember things.";
+const NO_REMINDERS =
+  "I can't set reminders in this demo. Add it to Tasks with a date, and it will show up when you ask me what's on.";
+const ONE_AT_A_TIME =
+  "I can only write to one person at a time in this demo, so I haven't written anything. Ask me for one message, and then the next.";
+const CANT_CHANGE =
+  "I can't make that change in this demo, so the draft is as it was. I can add a sentence, replace the whole message, change the subject, or make it shorter, warmer or more formal. For example: “Change: replace it with See you on Tuesday”.";
 const NOT_FOUND = "I couldn't find anything about that in your pod, so I won't guess.";
 
 const sentence = (text: string) => {
@@ -200,6 +207,42 @@ function detailAfter(rest: string, person: DemoPerson): string {
     .replace(/^(?:and )?(?:say(?:ing)?|telling (?:her|him|them)|that)\b[\s,:]*(?:that\s+)?/i, "")
     .trim();
 }
+interface Addressee {
+  readonly person: DemoPerson;
+  /** Somebody else is named beside them. */
+  readonly several: boolean;
+}
+/**
+ * Who a request is to. A name that only says what the message is about, or whose address is
+ * wanted, is not somebody to write to.
+ */
+function addressee(verb: Verb, rest: string): Addressee | undefined {
+  const [first, ...others] = peopleNamed(rest);
+  if (!first) return undefined;
+  const before = rest.slice(0, first.at).trim();
+  const after = rest.slice(first.end);
+  const mentioned = !/\bto$/i.test(before) && /\b(?:about|from|of|with|and)\b/i.test(before);
+  if (/\b(?:address|number|phone|details)\s+(?:for|of|to)$/i.test(before)) return undefined;
+  // "Send Bob's address to Dana" and "Write a note about Bob to Dana" are both to Dana.
+  if (verb !== "reply" && (mentioned || /^['’]s\b/.test(after))) {
+    const next = others.find(({ at }) => /\bto\s*$/i.test(rest.slice(0, at)));
+    return next && { person: next.person, several: false };
+  }
+  const joined = /^\s*(?:,\s*)?(?:and|&|\+|plus)\s+(\S+)/i.exec(after)?.[1];
+  const listed = others.find(({ at }) => /^\s*,\s*$/.test(rest.slice(first.end, at)));
+  const several =
+    (joined !== undefined && (peopleNamed(joined).length > 0 || /^(?!I\b)\p{Lu}/u.test(joined))) ||
+    (listed !== undefined && /^\s*(?:,|&|and\b)/i.test(rest.slice(listed.end)));
+  return { person: first.person, several };
+}
+/** "Email address for Dana?" and "Message from Bram today?" ask something. They order nothing. */
+const asksAbout = (said: string, detail: string) =>
+  /^(?:email|message|text|answer)\b[\s\S]*\?$/i.test(said) &&
+  !/\bsay(?:ing)?\b|:/i.test(said) &&
+  /\w/.test(detail) &&
+  !/^(?:are|is|do|does|did|can|could|will|would|shall|should|what|when|where|who|how|why|which|if|has|have|any)\b/i.test(
+    detail,
+  );
 const isScam = (entry: InboxEntry | undefined) => entry?.triage === "spam";
 
 async function draftMessage(
@@ -216,7 +259,8 @@ async function draftMessage(
       text: `I would leave that one alone. “${received?.subject}” ${received?.gist}. I haven't answered it.`,
     };
   // "about the posters" names the subject of the answer, not its words.
-  const raw = detailAfter(rest, person);
+  const said = detailAfter(rest, person);
+  const raw = /[\p{L}\p{N}]/u.test(said) ? said : "";
   const detail = verb === "reply" && /^(?:about|on|regarding)\b/i.test(raw) ? "" : raw;
   const replying = verb === "reply" && received;
   const words = detail ? wordsFor(verb, detail) : replying ? received.reply : undefined;
@@ -262,6 +306,15 @@ const splitEmail = (preview: string) => {
     signature: paragraphs.at(-1) as string,
   };
 };
+/** Changes to words already in the draft. Added to the letter, they would read as nonsense. */
+const UNSUPPORTED = new RegExp(
+  [
+    // "Say Tuesday instead of Saturday", but not "say instead that ..." or "add that ...".
+    "^(?!(?:please )?(?:replace (?:it|the (?:text|message)) with|(?:change )?(?:the )?subject|(?:also )?(?:add|mention|include))\\b).*\\b(?:instead of|rather than|instead[.!]?$)",
+    "^(?:please |can you |could you |also |and )*(?:remove|delete|drop|cut(?! (?:it|this) (?:down|short)\\b)|make (?:it|this)\\b(?!.*\\b(?:short|brief|friendl|warm|nicer|kinder|formal|polite))|take (?:out|off|away)|leave out|swap|change(?! the subject\\b)|switch|correct|fix|undo|cc|bcc|copy|forward|translate|attach|move|put|use|rewrite (?:in|into)|replace(?! (?:it|the (?:text|message)) with\\b)|send (?:it|this|that|a copy) (?:to|at|on|by|from|tomorrow|later|now)|send to|(?:don['’]t|do not) (?:say|mention|include|use|send|tell|sign|write|add))\\b",
+  ].join("|"),
+  "is",
+);
 /** Turn "Change: ..." into a new version of a waiting request. The old one is retired. */
 function change(instruction: string, proposal: ActionProposal | undefined): DemoReply {
   if (!proposal)
@@ -275,6 +328,7 @@ function change(instruction: string, proposal: ActionProposal | undefined): Demo
     };
   const to = personByHash(proposal.intent.recipientHash);
   if (!to) return { text: "I can't change that request. Decline it and ask me for a new draft." };
+  if (UNSUPPORTED.test(wish)) return { text: CANT_CHANGE };
   const email = splitEmail(proposal.renderedPreview);
   let { subject, greeting, signature: signed } = email;
   let body = email.body;
@@ -283,26 +337,31 @@ function change(instruction: string, proposal: ActionProposal | undefined): Demo
     /^(?:replace (?:it|the (?:text|message)) with|(?:just|instead|only) say|say instead|rewrite(?: it)?(?: as)?)\b[\s:,]*([\s\S]+)$/i.exec(
       wish,
     )?.[1];
-  const newSubject = /^(?:the )?subject(?: line)?(?: to| should be| is)?[\s:]+([\s\S]+)$/i.exec(
+  // "Say it will be a brief visit" is something to say, not a wish for a shorter message.
+  const adding = /^(?:please )?(?:also )?(?:say|add|mention|tell (?:her|him|them)|include)\b/i.test(
     wish,
-  )?.[1];
+  );
+  const newSubject =
+    /^(?:change )?(?:the )?subject(?: line)?(?: to| should be| is)?[\s:]+([\s\S]+)$/i.exec(
+      wish,
+    )?.[1];
   if (newSubject) {
     subject = newSubject.trim().replace(/\s+/g, " ");
     did = "I have changed the subject.";
   } else if (replaced) {
     body = [sentence(replaced.replace(/^that\s+/i, ""))];
     did = "I have replaced the message with your words.";
-  } else if (/\b(?:short|shorter|brief|briefer)\b/i.test(wish)) {
+  } else if (!adding && /\b(?:short|shorter|brief|briefer|cut (?:it|this) down)\b/i.test(wish)) {
     const first = (body[0] as string).split(/(?<=[.!?])\s+/)[0] as string;
     if (body.length === 1 && first === body[0])
       return { text: "It is only one sentence already. Tell me what to say instead." };
     body = [first];
     did = "I have cut it down to the first sentence.";
-  } else if (/\b(?:friendl(?:y|ier)|warm(?:er)?|nicer|kinder)\b/i.test(wish)) {
+  } else if (!adding && /\b(?:friendl(?:y|ier)|warm(?:er)?|nicer|kinder)\b/i.test(wish)) {
     greeting = `Hello ${firstName(to.name)},`;
     body = [...body, "I hope you are having a good week."];
     did = "I have made it a little warmer.";
-  } else if (/\b(?:formal|polite)\b/i.test(wish)) {
+  } else if (!adding && /\b(?:formal|polite)\b/i.test(wish)) {
     greeting = `Dear ${to.name},`;
     signed = `Kind regards,\n${email.signature.split("\n").at(-1)}`;
     did = "I have made it more formal.";
@@ -387,6 +446,25 @@ async function summary(k: DemoKnowledge): Promise<DemoReply> {
     )}\n\nI can answer any of them. Nothing is sent until you approve it.`,
   };
 }
+const WHO_WROTE =
+  /^(?:who|has any(?:one|body)|did any(?:one|body))\b.*\b(?:e?mail(?:ed)?|messaged?|writ(?:e|ten)|wrote|contact(?:ed)?)\b/i;
+/** Who wrote, on the day asked about or at any time. */
+async function whoWrote(text: string, k: DemoKnowledge): Promise<DemoReply> {
+  const inbox = await k.inbox();
+  const back = /\btoday\b/i.test(text) ? 0 : /\byesterday\b/i.test(text) ? -1 : undefined;
+  const when = back === undefined ? "" : back ? " yesterday" : " today";
+  const found = inbox.filter(
+    ({ receivedAt }) =>
+      back === undefined || plainDay(new Date(receivedAt)) === plainDay(k.now, back),
+  );
+  return {
+    text: found.length
+      ? `${capital(plural(found.length, "message"))} came in${when}, in the accounts I can read:\n\n${bullets(
+          found.map((entry) => `${entry.from.name}: “${entry.subject}”`),
+        )}`
+      : `I found no messages${when ? ` from${when}` : ""} in the accounts I can read.`,
+  };
+}
 /** The answer from the pod, with up to four of the things it came from. */
 async function fromPod(text: string, k: DemoKnowledge): Promise<DemoReply> {
   const answer = await k.answer(text, await k.items());
@@ -420,10 +498,18 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
   // "Can you tell Bob I am late?" asks the agent something. The message itself is no question.
   const asked = /^(?:please )?(?:can|could|would|will) you\b/i.test(text);
   const rest = (request?.[2] ?? "").replace(asked ? /\?+$/ : /$^/, "");
-  const person = personNamed(rest);
-  if (request && person)
-    return draftMessage(VERBS[(request[1] as string).toLowerCase()] as Verb, rest, person, k);
-  if (proposing || request)
+  if (request) {
+    const verb = VERBS[(request[1] as string).toLowerCase()] as Verb;
+    const mine = /^(?:me|us)\b/i.test(rest);
+    if (verb === "remind" && mine && !/^\w+ (?:what|when|where|who|which|how)\b/i.test(rest))
+      return { text: NO_REMINDERS };
+    const to = mine ? undefined : addressee(verb, rest);
+    if (to && !asksAbout(text, detailAfter(rest, to.person)))
+      return to.several ? { text: ONE_AT_A_TIME } : draftMessage(verb, rest, to.person, k);
+  }
+  // "Tell me about Bob", "Email address for Dana?" and "Thank you" are for the agent itself.
+  const forAgent = /^(?:me|us|you)\b/i.test(rest) || peopleNamed(rest).length > 0;
+  if (proposing || (request && !forAgent))
     return {
       text: "Who is it for? I can write to people I know, for example: Tell Bob the labels look right.",
     };
@@ -447,7 +533,12 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
         ? `You have asked me to remember:\n\n${bullets(k.memories)}`
         : "Nothing yet. Tell me something with /remember and I will keep it once you approve it.",
     };
-  if (/\b(?:attention|urgent|first|waiting for me|missed?|priorit(?:y|ies|ise))\b/i.test(text))
+  if (WHO_WROTE.test(text)) return whoWrote(text, k);
+  if (
+    /\b(?:attention|urgent|(?:do|start with|look at|deal with|tackle) first|waiting for me|missed?|priorit(?:y|ies|ise))\b/i.test(
+      text,
+    )
+  )
     return attention(k);
   if (
     /\b(?:plan|schedule|agenda|what's on|what is on|whats on|look like|busy)\b/i.test(text) &&

@@ -794,3 +794,161 @@ it("announces a send after another writer took the next place in the conversatio
     "agent: Sent to Dana. This is a demo, so nothing left your browser.",
   ]);
 });
+
+/** Turn one of the switches of the account the demo writes from. */
+const setSwitches = async (
+  f: Awaited<ReturnType<typeof fixture>>,
+  settings: { draft?: boolean; send?: boolean },
+  bindingState: "connected" | "disabled" = "connected",
+) => {
+  const url = `${DEMO_ROOT}agent/accounts/gmail.ttl`;
+  const { record, etag } = await f.client.read(url, "account");
+  const { recordToTurtle } = await import("@jeswr/agent-model");
+  await f.client.replace(
+    url,
+    await recordToTurtle({
+      ...record,
+      bindingState,
+      restrictions: { ...record.restrictions, ...settings },
+    }),
+    etag as string,
+  );
+};
+const wrote = (f: Awaited<ReturnType<typeof fixture>>, text: string, about: string[] = []) =>
+  appendOwnerTurn(f.client, f.id, DEMO_WEBID, text, f.now, about);
+const drafts = async (f: Awaited<ReturnType<typeof fixture>>) =>
+  (await f.proposals()).filter((row) => row.id.includes("/demo-"));
+
+it("answers every message sent since it last spoke, and changes the letter they were about", async () => {
+  const f = await fixture();
+  await f.say("Reply to Bram");
+  const bram = await f.newest();
+  await wrote(f, "Reply to Dana");
+  await wrote(f, "Change: thanks");
+  await wrote(f, "Change: bye");
+  await f.runtime.pass();
+  const said = (await f.talk()).at(-1) as string;
+  for (const words of ["“Reply to Dana”", "“Change: thanks”", "“Change: bye”"])
+    expect(said).toContain(words);
+  const waiting = (await drafts(f)).filter((row) => row.state === "proposed");
+  expect(waiting).toHaveLength(2);
+  const letter = waiting.find((row) => row.id !== bram.id) as ActionProposal;
+  expect(letter.renderedPreview).toContain("To: Dana Finch");
+  expect(letter.renderedPreview).toContain("Thanks. Bye.");
+  expect((await f.client.read(bram.id, "action-proposal")).record.renderedPreview).toBe(
+    bram.renderedPreview,
+  );
+  // Only the version that can be approved is shown.
+  const [turn] = loadedRecords(await readTurns(f.client, "talk"));
+  expect(turn?.refersToProposal).toEqual([letter.id]);
+});
+
+it("reaches the same answer when the first attempt at several was cut short", async () => {
+  const f = await fixture();
+  await wrote(f, "Reply to Dana");
+  await wrote(f, "Change: thanks");
+  const create = f.client.create;
+  const cut = vi.spyOn(f.client, "create").mockImplementation(async (url, body, type) => {
+    if (url.startsWith(f.client.paths.conversations)) throw new Error("closed");
+    return create(url, body, type);
+  });
+  await expect(f.runtime.pass()).rejects.toThrow("closed");
+  cut.mockRestore();
+  await f.runtime.pass();
+  const rows = await drafts(f);
+  expect(rows.map((row) => row.state).sort()).toEqual(["expired", "proposed"]);
+  expect((await f.talk()).at(-1)).toContain("I have added that.");
+  const [turn] = loadedRecords(await readTurns(f.client, "talk"));
+  expect(turn?.refersToProposal).toEqual([rows.find((row) => row.state === "proposed")?.id]);
+});
+
+it("changes the newest version of the draft a message names, and no other once it is over", async () => {
+  const f = await fixture();
+  await f.say("Reply to Bram");
+  await f.say("Reply to Dana");
+  const first = (await drafts(f)).find((row) =>
+    row.renderedPreview.includes("Dana"),
+  ) as ActionProposal;
+  await f.say("Change: thanks", [first.id]);
+  // Pressed on the older card, in a tab that had not caught up.
+  await f.say("Change: bye", [first.id]);
+  const newest = (await drafts(f)).find((row) => row.renderedPreview.includes("Thanks. Bye."));
+  if (!newest) throw new Error("Missing the newest version");
+  await f.decide(newest, "deny");
+  await f.runtime.pass();
+  await f.say("Change: hello", [newest.id]);
+  expect((await f.talk()).at(-1)).toContain("There is nothing waiting that I can change.");
+});
+
+it("keeps a combined answer within the length of a message", async () => {
+  const answer = { kind: "found", text: "word ".repeat(3000), sources: [] };
+  const f = await fixture({ items: async () => [], answer: () => answer as never });
+  await wrote(f, `Where is the ${"very ".repeat(30)}long thing?`);
+  await wrote(f, "Where is the other one?");
+  await f.runtime.pass();
+  const [turn] = loadedRecords(await readTurns(f.client, "talk"));
+  expect(turn?.text.length).toBeLessThanOrEqual(16_384);
+  expect(turn?.text).toContain("“Where is the other one?”\nword");
+});
+
+it("writes no draft while drafting is switched off or the account is disconnected", async () => {
+  const f = await fixture();
+  await setSwitches(f, { draft: false });
+  await f.say("Reply to Dana");
+  expect((await f.talk()).at(-1)).toBe(
+    "agent: I haven't written that: drafting is switched off for Personal Gmail. Turn on “Draft replies” in Accounts, then ask me again.",
+  );
+  await setSwitches(f, { draft: true }, "disabled");
+  await f.say("Reply to Dana");
+  expect((await f.talk()).at(-1)).toContain(
+    "Personal Gmail isn't connected. Connect it in Accounts",
+  );
+  const { etag } = await f.client.graph(`${DEMO_ROOT}agent/accounts/gmail.ttl`);
+  await f.client.remove(`${DEMO_ROOT}agent/accounts/gmail.ttl`, etag as string);
+  await f.say("Tell Dana hello");
+  expect((await f.talk()).at(-1)).toContain("the account I write from isn't connected");
+  expect(await drafts(f)).toEqual([]);
+});
+
+it("holds an approved message while sending is switched off, says so once, then sends it", async () => {
+  const f = await fixture();
+  await f.say("Reply to Dana");
+  await f.decide(await f.newest(), "approve");
+  await setSwitches(f, { send: false });
+  await f.runtime.pass();
+  await f.runtime.pass();
+  expect(await f.outbox()).toEqual([]);
+  const talk = await f.talk();
+  expect(talk.at(-1)).toBe(
+    "agent: I haven't sent it: sending is switched off for Personal Gmail. Turn on “Send messages” in Accounts and I will send it, as long as your approval still holds.",
+  );
+  expect(talk.filter((line) => line.includes("I haven't sent it"))).toHaveLength(1);
+  await setSwitches(f, { send: true });
+  await f.runtime.pass();
+  expect(await f.outbox()).toMatchObject([{ status: "sent" }]);
+  expect((await f.talk()).at(-1)).toContain("Sent to Dana.");
+});
+
+it("tries again to say that a message is held back when a stop came first", async () => {
+  const f = await fixture();
+  await f.say("Reply to Dana");
+  await f.decide(await f.newest(), "approve");
+  await setSwitches(f, { send: false });
+  const create = f.client.create;
+  let stopped = false;
+  vi.spyOn(f.client, "create").mockImplementation(async (url, body, type) => {
+    // Alice writes and stops the agent at the moment it would speak.
+    if (!stopped && url.startsWith(f.client.paths.conversations)) {
+      stopped = true;
+      await create(url, String(body).replaceAll("I haven't sent it", "Hello"), type);
+      await f.stop("Halt");
+      throw new (await import("../src/apps/agent/lib/client")).ConflictError();
+    }
+    return create(url, body, type);
+  });
+  await f.runtime.pass();
+  expect((await f.talk()).at(-1)).not.toContain("I haven't sent it");
+  await f.stop("Resume");
+  await f.runtime.pass();
+  expect((await f.talk()).at(-1)).toContain("I haven't sent it");
+});

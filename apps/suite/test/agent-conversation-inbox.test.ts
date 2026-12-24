@@ -426,26 +426,26 @@ describe("who a message is from", () => {
     expect(from("Dana Finch <dana@example.test>")).toEqual({
       name: "Dana Finch",
       address: "dana@example.test",
-      own: false,
     });
     expect(from('"Finch, Dana"\n <dana@example.test>').name).toBe("Finch, Dana");
-    expect(from("dana@example.test")).toEqual({ name: "dana@example.test", own: false });
+    expect(from("dana@example.test")).toEqual({ name: "dana@example.test" });
     expect(from("x".repeat(500)).name).toHaveLength(200);
   });
   it("says so when there is nothing to go on", () => {
-    expect(from(null)).toEqual({ name: "Unknown sender", own: false });
-    expect(from("  ")).toEqual({ name: "Unknown sender", own: false });
+    expect(from(null)).toEqual({ name: "Unknown sender" });
+    expect(from("  ")).toEqual({ name: "Unknown sender" });
   });
-  it("only calls a message the person's own when the recorded address matches", () => {
+  it("never takes an account saved in the pod as proof of who wrote", () => {
+    // Any app can save an account, so its name must not replace the one on the message.
     expect(from("Someone Else <x@example.test>", "h:own")).toEqual({
-      name: "Work Gmail",
-      own: true,
+      name: "Someone Else",
+      address: "x@example.test",
     });
-    expect(from("Work Gmail <x@example.test>").own).toBe(false);
+    expect(from(null, "h:own")).toEqual({ name: "Saved as “Work Gmail”" });
     const { label: _label, ...unnamed } = account;
-    expect(messageSender({ channelHandleHash: "h:own", structuredPart: [] }, [unnamed]).name).toBe(
-      "Your own account",
-    );
+    expect(messageSender({ channelHandleHash: "h:own", structuredPart: [] }, [unnamed])).toEqual({
+      name: "Unknown sender",
+    });
   });
 });
 it("reads several accounts as one list, newest first", async () => {

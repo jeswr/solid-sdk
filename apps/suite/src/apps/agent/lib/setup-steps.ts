@@ -9,6 +9,9 @@ export const AGENT_COMMANDS = {
   check: "awp doctor",
   resume: "awp resume",
 } as const;
+/** Shown wherever a command is, for someone who has never used one. */
+export const WHERE_TO_TYPE =
+  "Commands go in the Terminal app on that computer: paste one in and press Enter.";
 export const AGENT_GUIDE = "https://github.com/jeswr/solid-sdk/tree/main/apps/agent-daemon#readme";
 
 export interface SetupStep {

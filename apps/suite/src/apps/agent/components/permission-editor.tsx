@@ -2,7 +2,7 @@
 "use client";
 import type { Account } from "@jeswr/agent-model";
 import { Button, Input, Label } from "@jeswr/suite-ui";
-import type { FormEventHandler, ReactNode } from "react";
+import { type FormEventHandler, type ReactNode, useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import { accountBinding, providerName } from "../lib/accounts";
 import { MEMORY_CATEGORIES } from "../lib/mandate-rules";
@@ -43,6 +43,13 @@ export function PermissionEditor({
     transfer ||
     (watch("spend") > 0 &&
       [watch("SendMessage"), watch("BookAppointment"), watch("Remember")].includes("auto"));
+  const spending = watch("BookAppointment") === "auto";
+  // People allowed earlier who aren't saved as an account still count, so they are shown.
+  const [others] = useState(() =>
+    form
+      .getValues("recipients")
+      .filter((hash) => !accounts.some((a) => a.channelHandleHash === hash)),
+  );
   const problem = (name: keyof EditorValues) =>
     formState.errors[name] && <p role="alert">{formState.errors[name]?.message}</p>;
   return (
@@ -54,7 +61,8 @@ export function PermissionEditor({
       <div>
         <h2 id="agent-edit-permissions">Choose what it may do</h2>
         <p className="agent-muted">
-          {note || "Anything you leave out, your agent asks you about first."}
+          {note} Anything not covered here, your agent asks you about first. It can't write to
+          anyone you don't tick.
         </p>
       </div>
       <fieldset>
@@ -73,7 +81,10 @@ export function PermissionEditor({
       </fieldset>
       <fieldset>
         <legend>Who it may write to</legend>
-        <p className="agent-muted">Your own accounts. It never writes to anyone else.</p>
+        <p className="agent-muted">
+          With these choices it can only write to the accounts you tick. These are the accounts
+          saved in your pod, so tick only the ones you know are yours.
+        </p>
         {accounts
           .filter((a) => a.channelHandleHash)
           .map((a) => (
@@ -82,6 +93,12 @@ export function PermissionEditor({
               {a.label ?? providerName(a.provider)}
             </label>
           ))}
+        {others.map((hash, index) => (
+          <label className="agent-check" key={hash}>
+            <input type="checkbox" value={hash} {...register("recipients")} />
+            {others.length === 1 ? "Someone" : `Person ${index + 1}`} you allowed before
+          </label>
+        ))}
         {problem("recipients")}
       </fieldset>
       {(
@@ -189,7 +206,10 @@ export function PermissionEditor({
           <p>
             {transfer
               ? "You are letting your agent ask to move money."
-              : "You are letting your agent spend money without asking you each time."}
+              : spending
+                ? "You are letting your agent book things that cost money without asking you each time."
+                : "If something it does by itself costs money, such as a paid message, it won't ask you first."}{" "}
+            {!transfer && "Your daily limit still applies."}
           </p>
           <Label htmlFor="permission-confirm">Type CONFIRM to allow this</Label>
           <Input id="permission-confirm" autoComplete="off" {...register("confirm")} />

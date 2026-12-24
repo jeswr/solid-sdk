@@ -275,7 +275,7 @@ test("4: deny records refusal without an external send", async ({ page }, info) 
   expect(tx.record.externalId).toBeUndefined();
   await accessible(page, info, "denied");
 });
-test("7: Halt stops sending and Resume requires typing RESUME", async ({ page }, info) => {
+test("7: Halt stops sending and Resume asks first", async ({ page }, info) => {
   await setup(page);
   await page.getByRole("button", { name: "Stop the agent", exact: true }).click();
   const dialog = page.getByRole("alertdialog");
@@ -290,11 +290,7 @@ test("7: Halt stops sending and Resume requires typing RESUME", async ({ page },
   await accessible(page, info, "stopped-pill");
   await page.getByRole("button", { name: "Resume", exact: true }).click();
   await expect(dialog).toContainText("awp resume");
-  await expect(dialog.getByRole("button", { name: "Resume", exact: true })).toBeDisabled();
-  await dialog.getByRole("textbox", { name: "Type RESUME to confirm" }).fill("resume");
-  await expect(dialog.getByRole("button", { name: "Resume", exact: true })).toBeDisabled();
   await accessible(page, info, "resume-confirmation");
-  await dialog.getByRole("textbox", { name: "Type RESUME to confirm" }).fill("RESUME");
   await dialog.getByRole("button", { name: "Resume", exact: true }).click();
   await expect(page.getByText(/^Your agent is running\./)).toBeVisible();
   expect(await daemon.tick(proposal)).toBe("awaiting-approval");

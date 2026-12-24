@@ -36,9 +36,10 @@ const item = (rest: Partial<PodItem>): PodItem => ({
 const dana = personNamed("Dana") as DemoPerson;
 const inbox: InboxEntry[] = demoMessagesAt(NOW.getTime())
   .filter(({ account }) => account === "gmail")
-  .map(({ slug, from, subject, triage, gist, reply }) => ({
+  .map(({ slug, from, subject, triage, gist, reply, minutesAgo }) => ({
     slug,
     from,
+    receivedAt: new Date(NOW.getTime() - minutesAgo * 60_000).toISOString(),
     subject,
     triage,
     gist,
@@ -274,6 +275,106 @@ describe("changes to a draft", () => {
   });
 });
 
+describe("changes the demo can't make", () => {
+  const draft = request(emailPreview(dana, "Re: Meeting", letter(dana, "Saturday suits me. Bye.")));
+  it.each([
+    "say Tuesday instead of Saturday",
+    "say Tuesday rather than Saturday",
+    "say Tuesday instead",
+    "remove the last sentence",
+    "please delete the bit about Saturday",
+    "cut the second line",
+    "replace Saturday with Tuesday",
+    "change Saturday to Tuesday",
+    "send it to Bram too",
+    "cc Bram",
+    "translate it into French",
+    "don't mention Saturday",
+    "make it funnier",
+  ])("leaves the draft alone for “%s”, and says what it can do", async (wish) => {
+    const reply = await say(`Change: ${wish}`, { changing: draft });
+    expect(reply.draft).toBeUndefined();
+    expect(reply.text).toContain("I can't make that change in this demo");
+    expect(reply.text).toContain("I can add a sentence, replace the whole message");
+  });
+  it.each([
+    ["Saturday no longer works", "Saturday suits me. Bye. Saturday no longer works."],
+    [
+      "add that I'd like tea instead of coffee",
+      "Saturday suits me. Bye. I'd like tea instead of coffee.",
+    ],
+    [
+      "say it will be a brief, formal visit in warmer clothes",
+      "Saturday suits me. Bye. It will be a brief, formal visit in warmer clothes.",
+    ],
+    ["don't worry about the posters", "Saturday suits me. Bye. Don't worry about the posters."],
+    ["replace it with Tuesday instead of Saturday", "Tuesday instead of Saturday."],
+    ["cut it down", "Saturday suits me."],
+  ])("still does “%s”", async (wish, words) => {
+    const reply = await say(`Change: ${wish}`, { changing: draft });
+    expect(reply.draft?.preview).toBe(emailPreview(dana, "Re: Meeting", letter(dana, words)));
+  });
+  it("changes the subject when asked to change it", async () => {
+    const reply = await say("Change: change the subject to Tuesday", { changing: draft });
+    expect(reply.draft?.preview).toContain("Subject: Tuesday\n");
+  });
+});
+
+describe("who a message is to", () => {
+  it.each([
+    "Remind me to call Carol tomorrow",
+    "Please remind me about Bob's birthday",
+  ])("sets no reminder and writes to nobody for “%s”", async (message) => {
+    const reply = await say(message);
+    expect(reply.draft).toBeUndefined();
+    expect(reply.text).toContain("I can't set reminders in this demo");
+  });
+  it.each([
+    "Tell Bob and Maya I am late",
+    "Tell bob & maya I am late",
+    "Tell Bob, Maya and Carol I am late",
+    "Tell Bob and Priya I am late",
+  ])("writes to one person at a time: “%s”", async (message) => {
+    const reply = await say(message);
+    expect(reply.draft).toBeUndefined();
+    expect(reply.text).toContain("one person at a time");
+  });
+  it.each([
+    ["Tell Bob and I will be there", "Bob"],
+    ["Tell Bob, Maya is coming", "Bob"],
+    ["Write a note about Maya to Bob: she is coming", "Bob"],
+    ["Reply to the message from Dana", "Dana"],
+  ])("writes to the person meant in “%s”", async (message, name) => {
+    expect((await say(message)).draft?.to.called).toContain(name.toLowerCase());
+  });
+  it.each([
+    "Email address for Dana?",
+    "Send me the number for Bob",
+    "Message from Dana?",
+    "Email Dana sent yesterday?",
+    "Tell me about Bob",
+    "Remind me when Bob is coming",
+    "Send Bob's address",
+  ])("answers “%s” from the pod instead of writing", async (message) => {
+    const reply = await say(message);
+    expect(reply.draft).toBeUndefined();
+    expect(reply.text).toContain("I couldn't find anything about that");
+  });
+  it("still writes questions, and asks what to say when there are no words", async () => {
+    expect((await say("Message Bob are you coming?")).draft?.preview).toContain("Are you coming?");
+    expect((await say("Email Bob saying lunch tomorrow?")).draft?.preview).toContain(
+      "Lunch tomorrow?",
+    );
+    expect((await say("Text Bob?")).text).toContain("What would you like to say to Bob?");
+    expect((await say("Send Bob's address to Carol")).text).toContain(
+      "What would you like to say to Carol?",
+    );
+  });
+  it("takes thanks for thanks", async () => {
+    expect((await say("Thank you")).text).toBe("You're welcome.");
+  });
+});
+
 describe("memories", () => {
   it("asks before keeping anything", async () => {
     for (const message of ["/remember I prefer trains", "Please remember that I prefer trains"])
@@ -331,6 +432,28 @@ describe("answers", () => {
     ).toBe("This is what I would look at first:\n\n• One request waiting for you in Approvals.");
     expect((await say("anything urgent?", { inbox: async () => [] })).text).toContain(
       "Nothing needs you right now.",
+    );
+  });
+  it("doesn't take every “first” for a question about priorities", async () => {
+    const answer = vi.fn(() => NOTHING);
+    expect((await say("Which passport expires first?", { answer })).text).toContain(
+      "I couldn't find anything",
+    );
+    expect(answer).toHaveBeenCalled();
+    expect((await say("What should I do first?")).text).toContain("what I would look at first");
+  });
+  it("says who wrote, on the day asked about", async () => {
+    const today = (await say("Who emailed me today?")).text;
+    expect(today).toContain("came in today, in the accounts I can read:");
+    expect(today).toContain("• Dana Finch: “Helpers' meeting before the open day”");
+    expect(today).not.toContain("Harbour News");
+    expect((await say("Did anyone write to me yesterday?")).text).toContain("came in yesterday");
+    expect((await say("Who has messaged me?")).text).toContain("Six messages came in, in");
+    expect((await say("Who emailed me today?", { inbox: async () => [] })).text).toBe(
+      "I found no messages from today in the accounts I can read.",
+    );
+    expect((await say("Has anyone written?", { inbox: async () => [] })).text).toBe(
+      "I found no messages in the accounts I can read.",
     );
   });
   it("sums up the inbox", async () => {

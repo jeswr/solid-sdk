@@ -12,7 +12,7 @@ import { readArchive } from "../lib/archive";
 import { collection, metadataOf } from "../lib/collections";
 import { archiveKey, deviceState } from "../lib/device-state";
 import { formatStamp, formatTime, formatWhen } from "../lib/format";
-import { useAgentQuery, useAgentWorkspace } from "../lib/hooks";
+import { useAgentQuery, useAgentWorkspace, useSteady } from "../lib/hooks";
 import { archiveView, messageSender, triageLabel } from "../lib/inbox";
 import { resourceSlug } from "../lib/paths";
 import { type InboxMessage, loadedRecords, readAccounts, readInboxes } from "../lib/readers";
@@ -90,16 +90,14 @@ function MessageBody({
           </div>
         )}
       </dl>
-      {!sender.own && (
-        <p className="agent-notice" data-tone={isSpam(message) ? "bad" : "warn"}>
-          <TriangleAlert size={16} aria-hidden="true" />
-          <span>
-            {isSpam(message)
-              ? "Your agent thinks this could be spam, and nobody has checked who sent it. Don't share money or passwords because of it."
-              : "Nobody has checked that this is really from them. Be careful with anything it asks for."}
-          </span>
-        </p>
-      )}
+      <p className="agent-notice" data-tone={isSpam(message) ? "bad" : "warn"}>
+        <TriangleAlert size={16} aria-hidden="true" />
+        <span>
+          {isSpam(message)
+            ? "Your agent thinks this could be spam, and nobody has checked who sent it. Don't share money or passwords because of it."
+            : "Nobody has checked that this is really from them. Be careful with anything it asks for."}
+        </span>
+      </p>
       <p className="agent-plaintext agent-message-text">{message.text}</p>
       <MessageCards message={message} />
       <div className="agent-message-actions">
@@ -144,7 +142,10 @@ export function InboxScreen({ binding }: { binding?: string }) {
   const list = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const reading = useRef<HTMLHeadingElement>(null);
-  const accounts = useAgentQuery(client.paths.accounts, readAccounts);
+  const accounts = useSteady(
+    useAgentQuery(client.paths.accounts, readAccounts),
+    client.paths.accounts,
+  );
   const everyone = accounts.status === "ready" ? loadedRecords(accounts.data) : [];
   const readable = everyone.filter((a) => a.restrictions.read === true);
   const labels = providerTabLabels(readable.map((row) => row.provider));
@@ -153,14 +154,15 @@ export function InboxScreen({ binding }: { binding?: string }) {
   const allowedIds = new Set(shownAccounts.map((a) => resourceSlug(a.id)));
   const allowed = shownAccounts.length > 0;
   // The loader checks which accounts may be read for itself, so nothing else is ever requested.
-  const messages = useAgentQuery(
-    `${client.paths.inbox}${binding === undefined ? "" : `${binding}/`}`,
-    async (c) => {
+  const messagesKey = `${client.paths.inbox}${binding === undefined ? "" : `${binding}/`}`;
+  const messages = useSteady(
+    useAgentQuery(messagesKey, async (c) => {
       const mayRead = loadedRecords(await readAccounts(c)).filter(
         (a) => a.restrictions.read === true && (binding === undefined || a.provider === binding),
       );
       return readInboxes(c, [...new Set(mayRead.map((a) => a.provider))]);
-    },
+    }),
+    messagesKey,
   );
   const readableNow = providers.join(" ");
   const loadedFor = useRef<string | undefined>(undefined);
@@ -171,8 +173,11 @@ export function InboxScreen({ binding }: { binding?: string }) {
     loadedFor.current = readableNow;
   }, [accounts.status, readableNow, reloadMessages]);
   // Archive is a signed owner control, so it holds on every device and for the agent.
-  const archived = useAgentQuery(client.paths.archive, (c) =>
-    readArchive(c, createAgentVerifier(session), new Date()),
+  const archived = useSteady(
+    useAgentQuery(client.paths.archive, (c) =>
+      readArchive(c, createAgentVerifier(session), new Date()),
+    ),
+    client.paths.archive,
   );
   // Messages archived on this device before signed archiving stay hidden here.
   useEffect(() => {

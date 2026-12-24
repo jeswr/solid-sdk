@@ -34,11 +34,12 @@ import {
 } from "../lib/accounts";
 import { isLoaded } from "../lib/client";
 import { collection, metadataOf } from "../lib/collections";
-import { type Query, useAgentQuery, useAgentWorkspace } from "../lib/hooks";
+import { useAgentQuery, useAgentWorkspace, useSteady } from "../lib/hooks";
 import { mandateBoundaries } from "../lib/mandate-rules";
 import { loadVerifiedMandate, mandateNamesBinding } from "../lib/mandates";
 import { resourceSlug } from "../lib/paths";
 import { loadedRecords, readDescriptors } from "../lib/readers";
+import { WHERE_TO_TYPE } from "../lib/setup-steps";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
 import { Command } from "./command";
 import { DetailScreen, QueryRows, Screen, useNarrow } from "./states";
@@ -195,6 +196,7 @@ function ConnectSheet({
           <li>
             <p>On that computer, run this command:</p>
             <Command command={accountLoginCommand(account)} />
+            <p className="agent-muted">{WHERE_TO_TYPE}</p>
           </li>
           <li>
             <p>Sign in to {providerName(account.provider)} when it asks you to.</p>
@@ -542,14 +544,7 @@ export function AccountsScreen({ id }: { id?: string }) {
     };
   }, [policy, accountRows, now]);
   // Keep cards mounted during notification reconciliation so pending field edits stay visible.
-  const previous = useRef<
-    { client: typeof client; query: Extract<typeof query, { status: "ready" }> } | undefined
-  >(undefined);
-  if (query.status === "ready") previous.current = { client, query };
-  const visible: Query<typeof query extends Query<infer T> ? T : never> =
-    query.status === "loading" && previous.current?.client === client
-      ? previous.current.query
-      : query;
+  const visible = useSteady(query, client.workspace);
   const selected =
     visible.status === "ready" && id
       ? {

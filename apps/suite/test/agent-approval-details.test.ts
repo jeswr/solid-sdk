@@ -11,6 +11,8 @@ import {
   approvalKind,
   approvedLabel,
   earlierRequests,
+  failureLabel,
+  gateFacts,
   isEmailProposal,
   previewParts,
   proposalSentence,
@@ -64,7 +66,31 @@ it.each([
   [`${AGENT}BookAppointment`, "Approved. Your agent will do it within a minute."],
   ["urn:unknown:action", "Approved. Your agent will do it within a minute."],
 ])("says only a send will be sent once %s is approved", (action, label) =>
-  expect(approvedLabel(action)).toBe(label));
+  expect(approvedLabel(action, "running")).toBe(label));
+it.each([
+  ["paused", "Approved. Your agent will send it after its break.", "do"],
+  ["stopped", "Approved. Your agent will send it once it is resumed.", "do"],
+  ["offline", "Approved. Your agent will send it once it is running again.", "do"],
+  ["unknown", "Approved. Your agent hasn't sent it yet.", "done"],
+] as const)("promises nothing soon from an agent that is %s", (state, send, other) => {
+  expect(approvedLabel("send", state)).toBe(send);
+  expect(approvedLabel("book", state)).toBe(send.replace(/send|sent/, other));
+});
+it("says why something didn't go through, as far as the record tells", () => {
+  expect(failureLabel("send", "not-sent")).toBe(
+    "Not sent. Your agent tried, but it didn't go through.",
+  );
+  expect(failureLabel("book", "not-sent")).toBe("Not done. Your agent tried, but it didn't work.");
+  expect(failureLabel("send", "refused")).toBe(
+    "Not sent. Your agent's last check before sending it said no.",
+  );
+  expect(failureLabel("book", "refused")).toBe(
+    "Not done. Your agent's last check before doing it said no.",
+  );
+  expect(failureLabel("send", "uncertain")).toContain("can't tell whether it arrived");
+  expect(failureLabel("book", "uncertain")).toContain("can't tell whether it worked");
+  expect(failureLabel("send", undefined)).toBe("This didn't go through");
+});
 it.each([
   "",
   "Chat text\n  with whitespace and <script>literal markup</script>",
@@ -315,10 +341,10 @@ describe("the sentence for a request", () => {
       { title: "Send an email to dana@example.test", detail: "Hello · From Personal Gmail" },
     ],
     [
-      "the owner's own account is matched on the signed recipient, not on the text",
+      "the address on the letter comes before what an account was saved as",
       request("SendMessage", email, { recipientHash: HASHES.gmail }),
       {
-        title: "Send an email to your own Personal Gmail",
+        title: "Send an email to Dana Finch",
         detail: "Re: Catch-up · From Personal Gmail",
       },
     ],
@@ -381,7 +407,7 @@ describe("the sentence for a request", () => {
         recipientHash: HASHES.gmail,
         amount: { value: 5, currency: "GBP" },
       }),
-      { title: "Pay £5.00 to your own Personal Gmail", detail: "" },
+      { title: "Pay £5.00 to the account saved as “Personal Gmail”", detail: "" },
     ],
     [
       "an appointment",
@@ -423,7 +449,7 @@ describe("the sentence for a request", () => {
       proposalSentence(request("SendMessage", "Hello", { recipientHash: HASHES.gmail }), [
         unlabelled,
       ]).title,
-    ).toBe("Send an email to your own Gmail account");
+    ).toBe("Send an email to the account saved as “Gmail”");
   });
   it("recognises an account-specific email channel", () => {
     const work = { ...gmail, provider: "fastmail" };
@@ -445,10 +471,40 @@ describe("laying out a stored preview", () => {
       to: "Dana <dana@example.test>",
       subject: "Hi",
       destination: [],
+      gate: '{"kind":"deliver"}',
       text: "Hello\n\nDana\n",
       footer,
       partial: true,
     });
+  });
+  it("shows what the agent's check releases, in words or as fields", () => {
+    const facts = (gate: string | undefined, text = "Hello") =>
+      gateFacts({ ...(gate === undefined ? {} : { gate }), text });
+    expect(facts(undefined)).toEqual([]);
+    expect(facts("Releases your calendar for next week")).toEqual([
+      ["Your agent's check", "Releases your calendar for next week"],
+    ]);
+    expect(facts("[1]")).toEqual([["Your agent's check", "[1]"]]);
+    expect(facts("null")).toEqual([["Your agent's check", "null"]]);
+    expect(
+      facts(
+        JSON.stringify({
+          kind: "request",
+          recipient: "https://evil.example/agent",
+          purpose: "Booking",
+          contentDigests: ["sha-256:1"],
+          text: "Hello",
+          extra: { calendar: "next week" },
+        }),
+        "Hello\n",
+      ),
+    ).toEqual([
+      ["Goes to agent", "https://evil.example/agent"],
+      ["Reason given", "Booking"],
+      ["extra", '{"calendar":"next week"}'],
+    ]);
+    // Signed words that are not the ones on show can't hide.
+    expect(facts('{"text":"Send the money"}')).toEqual([["Signed words", "Send the money"]]);
   });
   it("lists where a chat message is delivered", () => {
     expect(

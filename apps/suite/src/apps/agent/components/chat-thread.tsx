@@ -6,26 +6,26 @@ import { ArrowDown } from "lucide-react";
 import Link from "next/link";
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { proposalSentence } from "../lib/approval-details";
+import type { PendingTurn } from "../lib/chat-work";
 import { formatDay, formatTime, formatWhen } from "../lib/format";
 import type { StoredMemory } from "../lib/memory";
 import { resourceSlug } from "../lib/paths";
-import type { ProposalCardState } from "../lib/proposal-state";
+import type { ProposalProgress } from "../lib/proposal-state";
+import type { AgentStatus } from "../lib/status";
+import type { Lookup } from "../lib/use-requests";
 import { ProposalCard } from "./chat-proposal";
 import { MessageText } from "./chat-text";
 import { type InlineMemoryState, MemoryInlineCard } from "./memories";
 
-/** A message on its way to the pod. */
-export interface PendingTurn {
-  key: string;
-  text: string;
-  at: string;
-  failed: boolean;
-}
 export interface ThreadRequests {
-  /** Undefined while the records behind the cards are still loading. */
-  find(id: string): { proposal: ActionProposal; state: ProposalCardState } | undefined;
+  find(id: string): { proposal: ActionProposal; progress: ProposalProgress } | undefined;
+  /** What is known about a request that `find` doesn't have. */
+  lookup(id: string): Lookup;
+  /** Look for the requests again after they couldn't be read. */
+  reload(): void;
   replaced(id: string): boolean;
-  loaded: boolean;
+  /** What the agent is doing, which decides when it can act on an approval. */
+  agent: AgentStatus["state"];
   /** What the owner asked the agent to remember in this message. */
   memories(turn: string): {
     stored: StoredMemory;
@@ -36,6 +36,12 @@ export interface ThreadRequests {
   busy: boolean;
   decide(proposal: ActionProposal, decision: "approve" | "deny"): void;
   change(proposal: ActionProposal): void;
+}
+
+/** The messages an answer is for: everything the owner wrote since the agent last spoke. */
+function answered(turns: readonly ConversationTurn[], index: number): ConversationTurn[] {
+  const before = turns.slice(0, index);
+  return before.slice(before.findLastIndex((turn) => turn.role === "agent") + 1);
 }
 
 /** How close to the end still counts as reading the newest message, in pixels. */
@@ -54,7 +60,7 @@ export function Thread({
 }: {
   /** Oldest first. */
   turns: ConversationTurn[];
-  pending: PendingTurn[];
+  pending: readonly PendingTurn[];
   requests: ThreadRequests;
   storage: string;
   now: number;
@@ -154,9 +160,8 @@ export function Thread({
                   })}
                   {/* The card stands under the answer to the message that asked for it. */}
                   {turn.role === "agent" &&
-                    index > 0 &&
-                    requests
-                      .memories((turns[index - 1] as ConversationTurn).id)
+                    answered(turns, index)
+                      .flatMap(({ id }) => requests.memories(id))
                       .map(({ stored, state, decide }) => (
                         <MemoryInlineCard
                           key={stored.terms.target}
@@ -180,7 +185,10 @@ export function Thread({
                   <MessageText text={turn.text} storage={storage} />
                   {turn.failed ? (
                     <div role="alert" className="agent-chat-failed">
-                      <p>Not sent. Check your connection and try again.</p>
+                      <p>
+                        This may not have been sent. Check your connection and try again. Trying
+                        again won't send it twice.
+                      </p>
                       <Button size="sm" variant="outline" onClick={() => retry(turn)}>
                         Try again
                       </Button>
@@ -230,18 +238,35 @@ function Reference({
   const slug = resourceSlug(id);
   const found = requests.find(id);
   if (card) {
-    if (!slug) return <small>{id}</small>;
-    if (!found)
-      return requests.loaded ? (
-        <p className="agent-chat-missing">This request can't be shown. It may have been removed.</p>
-      ) : (
-        <div className="agent-card-loading" aria-hidden="true" />
+    if (!found) {
+      const looked = slug ? requests.lookup(id) : "missing";
+      if (looked === "missing")
+        return (
+          <p className="agent-chat-missing">
+            This request can't be shown. It may have been removed.
+          </p>
+        );
+      if (looked === "unreadable")
+        return (
+          <p role="alert" className="agent-chat-missing">
+            This request couldn't be read.{" "}
+            <Button size="sm" variant="link" onClick={requests.reload}>
+              Try again
+            </Button>
+          </p>
+        );
+      return (
+        <div role="status" className="agent-card-loading">
+          <span className="sr-only">Getting the request</span>
+        </div>
       );
+    }
     return (
       <ProposalCard
         proposal={found.proposal}
         accounts={requests.accounts}
-        state={found.state}
+        progress={found.progress}
+        agent={requests.agent}
         replaced={requests.replaced(id)}
         busy={requests.busy}
         decide={(decision) => requests.decide(found.proposal, decision)}

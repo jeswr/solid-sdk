@@ -12,7 +12,7 @@ import {
   readApprovalHistory,
 } from "../lib/approval-details";
 import { formatWhen } from "../lib/format";
-import { useAgentQuery, useAgentWorkspace } from "../lib/hooks";
+import { useAgentQuery, useAgentWorkspace, useSteady } from "../lib/hooks";
 import { loadedRecords, readOutbox, readProposals } from "../lib/readers";
 import { CollectionNotice } from "./states";
 import { useAgentClock } from "./use-agent-clock";
@@ -36,9 +36,13 @@ export function EarlierRequests({
   hidden?: ReadonlySet<string>;
 }) {
   const { client, session } = useAgentWorkspace();
-  const proposals = useAgentQuery(client.paths.proposals, readProposals);
-  const outbox = useAgentQuery(client.paths.outbox, readOutbox);
-  const approvals = useAgentQuery(client.paths.approvals, (c) => readApprovalHistory(c, session));
+  const { paths } = client;
+  const proposals = useSteady(useAgentQuery(paths.proposals, readProposals), paths.proposals);
+  const outbox = useSteady(useAgentQuery(paths.outbox, readOutbox), paths.outbox);
+  const approvals = useSteady(
+    useAgentQuery(paths.approvals, (c) => readApprovalHistory(c, session)),
+    paths.approvals,
+  );
   const [shown, setShown] = useState(PAGE);
   const records = useMemo(
     () => (proposals.status === "ready" ? loadedRecords(proposals.data) : []),

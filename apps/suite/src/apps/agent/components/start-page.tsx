@@ -4,8 +4,9 @@ import { Button, LoadingSkeleton } from "@jeswr/suite-ui";
 import { CircleCheck, Laptop, ShieldCheck, Sparkles } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
+import type { AgentClient } from "../lib/client";
 import { saveTabState, tabState } from "../lib/device-state";
-import { useAgentInvalidate, useAgentWorkspace } from "../lib/hooks";
+import { useAgentInvalidate, useAgentQuery, useAgentWorkspace, useSteady } from "../lib/hooks";
 import { SETUP_STEPS } from "../lib/setup-steps";
 import { SetupSteps } from "./setup-steps";
 import { useDaemonStatus } from "./status-pill";
@@ -96,38 +97,55 @@ export function StartPage({ onSkip }: { onSkip(): void }) {
   );
 }
 
+/** Requests from an agent, or permissions given to one, show that it has been here before. */
+const hasHistory = async (client: AgentClient) =>
+  (await Promise.all([client.list(client.paths.proposals), client.list(client.paths.mandates)]))
+    .flat()
+    .some((member) => !member.container);
+
 /** Every screen but Settings waits for a first check-in; Settings works without an agent. */
 export function StartGate({ children }: { children: ReactNode }) {
+  const { client } = useAgentWorkspace();
   const status = useDaemonStatus();
   const pathname = usePathname();
   const [skipped, setSkipped] = useState(false);
   const [waited, setWaited] = useState(false);
   const [seen, setSeen] = useState(false);
+  const { neverSeen, lastSeen } = status;
+  const historyKey = neverSeen ? client.paths.proposals : `${client.paths.proposals}#none`;
+  const history = useSteady(
+    useAgentQuery(historyKey, (c) => (neverSeen ? hasHistory(c) : Promise.resolve(false))),
+    historyKey,
+  );
   useEffect(() => {
     if (tabState(SKIP) === "true") setSkipped(true);
   }, []);
+  const settings = pathname.startsWith("/agent/settings");
+  const looking =
+    (status.query.status === "loading" && !lastSeen) || (neverSeen && history.status === "loading");
+  const start = neverSeen && history.status === "ready" && !history.data;
   useEffect(() => {
-    if (status.neverSeen && !seen) setWaited(true);
-  }, [status.neverSeen, seen]);
-  // Once an agent has been here, losing its check-in must not take away the screen in use.
+    if (start && !seen) setWaited(true);
+  }, [start, seen]);
+  // Once a screen is in use, losing the check-in or reading it again must not take it away.
   useEffect(() => {
-    if (status.lastSeen) setSeen(true);
-  }, [status.lastSeen]);
-  if (skipped || pathname.startsWith("/agent/settings")) return children;
-  if (status.neverSeen && !seen)
-    return (
-      <StartPage
-        onSkip={() => {
-          saveTabState(SKIP, "true");
-          setSkipped(true);
-        }}
-      />
-    );
-  if (status.query.status === "loading" && !status.lastSeen && !seen)
-    return <LoadingSkeleton label="Finding your agent" />;
+    if (!looking && !start) setSeen(true);
+  }, [looking, start]);
+  if (!skipped && !settings && !seen) {
+    if (start)
+      return (
+        <StartPage
+          onSkip={() => {
+            saveTabState(SKIP, "true");
+            setSkipped(true);
+          }}
+        />
+      );
+    if (looking) return <LoadingSkeleton label="Finding your agent" />;
+  }
   return (
     <>
-      {waited && (
+      {waited && lastSeen && !skipped && !settings && (
         <p role="status" className="agent-notice agent-arrived" data-tone="good">
           <CircleCheck size={18} aria-hidden="true" />
           Your agent is here. Next, choose what it may do in Permissions.

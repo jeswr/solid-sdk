@@ -62,7 +62,7 @@ import {
 import { isLoaded } from "../lib/client";
 import { saveTabState, tabState } from "../lib/device-state";
 import { formatTime, formatWhen } from "../lib/format";
-import { useAgentQuery, useAgentWorkspace } from "../lib/hooks";
+import { useAgentQuery, useAgentWorkspace, useSteady } from "../lib/hooks";
 import { resourceSlug } from "../lib/paths";
 import {
   loadedRecords,
@@ -393,8 +393,14 @@ function ProvenanceChain({
 }
 function RecordDetail({ entry, entries }: { entry: AuditEntry; entries: AuditEntry[] }) {
   const { client } = useAgentWorkspace();
-  const approvals = useAgentQuery(client.paths.approvals, readApprovals);
-  const proposals = useAgentQuery(client.paths.proposals, readProposals);
+  const approvals = useSteady(
+    useAgentQuery(client.paths.approvals, (c) => readApprovals(c)),
+    client.paths.approvals,
+  );
+  const proposals = useSteady(
+    useAgentQuery(client.paths.proposals, readProposals),
+    client.paths.proposals,
+  );
   const { record } = entry;
   const gateRecord = record.type === "gate-decision" || record.type === "record-anchor";
   const approval = record.type === "ledger-checkpoint" ? undefined : record.approval;
@@ -583,17 +589,24 @@ export function ActivityScreen({ seq }: { seq?: string }) {
   const [share, setShare] = useState(false);
   const more = useRef<HTMLButtonElement>(null);
   const [check, setCheck] = useState<{ rows: unknown; result: RangeCheck }>();
-  const query = useAgentQuery(client.paths.audit, async (c) =>
+  const latest = useAgentQuery(client.paths.audit, async (c) =>
     readAudit(c, {
       limit,
       // With what followed soon after: a confirmation always comes after the thing it confirms.
       ...(seq && /^[1-9]\d{0,5}$/.test(seq) ? { before: Number(seq) + 51 } : {}),
     }),
   );
+  const query = useSteady(latest, client.paths.audit);
   // Watch the actual container as well as local range changes.
   const head = useAgentQuery(client.paths.audit, readAuditHead);
-  const allAccounts = useAgentQuery(client.paths.accounts, readAccounts);
-  const allProposals = useAgentQuery(client.paths.proposals, readProposals);
+  const allAccounts = useSteady(
+    useAgentQuery(client.paths.accounts, readAccounts),
+    client.paths.accounts,
+  );
+  const allProposals = useSteady(
+    useAgentQuery(client.paths.proposals, readProposals),
+    client.paths.proposals,
+  );
   const context = useMemo(
     (): ActivityContext => ({
       proposals: new Map(
@@ -654,7 +667,8 @@ export function ActivityScreen({ seq }: { seq?: string }) {
   };
   const validCheck =
     check && query.status === "ready" && check.rows === query.data ? check.result : undefined;
-  const ready = query.status === "ready" && head.status === "ready";
+  // Only a list and a last entry that were both just read may be checked against each other.
+  const ready = latest.status === "ready" && head.status === "ready";
   const unverified =
     controls.status === "ready"
       ? controls.data.filter((row) => !isLoaded(row) || row.verified !== "verified").length

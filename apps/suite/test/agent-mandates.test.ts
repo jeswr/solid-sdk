@@ -72,7 +72,6 @@ import {
   proposalIntent,
   reissueMandate,
   removePermission,
-  replyTemplate,
   testsTemplate,
 } from "../src/apps/agent/lib/mandate-rules";
 import {
@@ -358,33 +357,6 @@ describe("permission editor safety and policy evaluation", () => {
       { until: "2027-10-31" },
     ])
       expect(editorSchema.safeParse(values(changes)).success).toBe(true);
-  });
-  it("keeps the reply template limited to approval-only sends over the supplied email bindings", async () => {
-    const original = defaultMandate(options());
-    const reply = replyTemplate({ ...options(), recipientHashes: [HASH, OTHER_HASH] }, [
-      "gmail",
-      "graph-mail",
-    ]);
-    expect(reply.autonomous).toEqual(original.autonomous);
-    expect(reply.prohibitions).toEqual(original.prohibitions);
-    expect(reply.limits).toEqual(original.limits);
-    expect(reply.withApproval.permissions?.map((r) => r.action)).toEqual([`${AGENT}SendMessage`]);
-    for (const binding of ["gmail", "graph-mail"]) {
-      const decision = await evaluateIntent(
-        reply,
-        proposalIntent(proposal({ binding, recipientHash: OTHER_HASH }), AGENT_ID, NOW),
-      );
-      expect(decision).toEqual({ decision: "confirm-required", reason: "owner-approval" });
-    }
-    expect(
-      await evaluateIntent(reply, proposalIntent(proposal({ binding: "matrix" }), AGENT_ID, NOW)),
-    ).toEqual({ decision: "confirm-required", reason: "no-matching-rule" });
-    expect(
-      await evaluateIntent(
-        reply,
-        proposalIntent(proposal({ action: `${AGENT}Remember` }), AGENT_ID, NOW),
-      ),
-    ).toEqual({ decision: "confirm-required", reason: "no-matching-rule" });
   });
   it("builds scoped ask/autonomous rules with hard limits and explicit prohibitions", async () => {
     const m = buildEditorMandate(

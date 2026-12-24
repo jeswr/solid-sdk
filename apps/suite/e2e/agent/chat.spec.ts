@@ -276,8 +276,8 @@ test("a message that can't be saved is kept, and sent on a second try", async ({
   });
   await page.getByRole("textbox", { name: "Message your agent" }).fill("Hold on to this");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
-  await expect(page.getByText("Not sent. Check your connection and try again.")).toBeVisible();
+  await expect(page.getByText(/^This may not have been sent\./)).toBeVisible();
   await page.getByRole("button", { name: "Try again", exact: true }).click();
-  await expect(page.getByText("Not sent. Check your connection and try again.")).toHaveCount(0);
+  await expect(page.getByText(/^This may not have been sent\./)).toHaveCount(0);
   await expect(page.getByRole("log").getByText("Hold on to this")).toHaveCount(1);
 });

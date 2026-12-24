@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /**
  * The demo agent at work, inside the owner's browser. It keeps the real agent's protocol: it
- * answers the newest owner message of each conversation with the next numbered record, puts every
+ * answers what the owner wrote in each conversation with the next numbered record, puts every
  * action to the owner as a request, and acts only on a verified, current approval of those exact
  * terms, inside the permissions and never while it is stopped. "Sending" writes the records and
  * nothing else: there is no network and no account behind it.
@@ -28,8 +28,9 @@ import { storyDates } from "../../../lib/demo-pod/story/facts";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { accountBinding, readAccountSettings } from "./accounts";
 import { readArchive } from "./archive";
+import { plainText } from "./chips";
 import { type AgentClient, ConflictError } from "./client";
-import { nextTurnNumber } from "./conversation";
+import { nextTurnNumber, TURN_TEXT_LIMIT } from "./conversation";
 import { appendLedger, ledgerFor, syncLedgerHead } from "./demo-ledger";
 import { COURIER, type DemoPerson, demoMessages, firstName, personByHash } from "./demo-people";
 import { type DemoDraft, type DemoKnowledge, type InboxEntry, replyTo } from "./demo-replies";
@@ -70,7 +71,13 @@ export interface DemoRuntimeOptions {
   readonly now?: () => Date;
 }
 const DAY = 86_400_000;
+/** The one account that the demo writes from. */
+const ACCOUNT = "gmail";
 const SEND = `${AGENT}SendMessage`;
+/** How much of a message is repeated above its answer, when several are answered at once. */
+const QUOTE = 80;
+const shorten = (text: string, limit: number) =>
+  text.length > limit ? `${text.slice(0, limit).trimEnd()}…` : text;
 const DEMO_NOTE = "This is a demo, so nothing left your browser.";
 
 export function createDemoRuntime({
@@ -83,6 +90,8 @@ export function createDemoRuntime({
   const agent = `${client.workspace}#agent`;
   const verifier = createAgentVerifier(session, now);
 
+  /** Approved requests whose send the owner has been told is held back. */
+  const held = new Set<string>();
   /** Requests that are over and done with, so later passes need not read their records again. */
   const settled = new Set<string>();
 
@@ -108,18 +117,23 @@ export function createDemoRuntime({
     (await client.list(paths.conversations))
       .filter((member) => member.container)
       .map((member) => member.url);
-  const newestTurn = async (conversation: string): Promise<ConversationTurn | undefined> => {
+  /** What the owner has written since the agent last spoke, oldest first. */
+  async function openTurns(conversation: string): Promise<ConversationTurn[]> {
     const numbered = (await client.list(conversation)).filter((member) => !member.container);
     const last = nextTurnNumber(
       numbered.map((member) => member.url),
       conversation,
     );
-    return last === 0
-      ? undefined
-      : (await client.read(`${conversation}${last - 1}.ttl`, "conversation-turn")).record;
-  };
-  const isOwners = (turn: ConversationTurn | undefined): turn is ConversationTurn =>
-    turn?.role === "owner" && turn.attributedTo === session.webId;
+    const open: ConversationTurn[] = [];
+    for (let n = last - 1; n >= 0; n--) {
+      const { record } = await client.read(`${conversation}${n}.ttl`, "conversation-turn");
+      if (!isOwners(record)) break;
+      open.unshift(record);
+    }
+    return open;
+  }
+  const isOwners = (turn: ConversationTurn) =>
+    turn.role === "owner" && turn.attributedTo === session.webId;
   /** Take the next number after `after`. False when somebody else took it first. */
   async function writeTurn(
     conversation: string,
@@ -147,6 +161,25 @@ export function createDemoRuntime({
     }
   }
 
+  /** What the owner lets the agent do with the account it writes from. */
+  async function sending() {
+    const account = loadedRecords(await readAccountSettings(client, session, now().getTime())).find(
+      (entry) => resourceSlug(entry.id) === ACCOUNT,
+    );
+    const connected = account?.bindingState === "connected";
+    return {
+      name: account?.label ?? "the account I write from",
+      connected,
+      draft: connected && account.restrictions.draft,
+      send: connected && account.restrictions.send,
+    };
+  }
+  type Sending = Awaited<ReturnType<typeof sending>>;
+  const switchedOff = ({ name, connected }: Sending, what: string, title: string) =>
+    connected
+      ? { why: `${what} is switched off for ${name}`, fix: `Turn on “${title}” in Accounts` }
+      : { why: `${name} isn't connected`, fix: "Connect it in Accounts" };
+
   /** Messages from the accounts that the owner lets the agent read, without archived ones. */
   async function inbox(): Promise<InboxEntry[]> {
     const accounts = loadedRecords(await readAccountSettings(client, session, now().getTime()));
@@ -163,7 +196,7 @@ export function createDemoRuntime({
       .flatMap((messages) => loadedRecords(messages))
       .filter((message) => !archived.has(message.id))
       .sort((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt))
-      .flatMap((message) => {
+      .flatMap((message): InboxEntry[] => {
         const from = personByHash(message.channelHandleHash);
         const slug = resourceSlug(message.id);
         if (!from || !slug) return [];
@@ -177,6 +210,7 @@ export function createDemoRuntime({
           {
             slug,
             from,
+            receivedAt: message.receivedAt,
             subject,
             triage: message.triage?.primary,
             gist: note?.gist ?? `wrote to you: “${subject}”`,
@@ -257,12 +291,14 @@ export function createDemoRuntime({
     }
   }
 
+  const requestId = (turn: ConversationTurn) =>
+    `${paths.proposals}demo-${digestOf(turn.id).slice(8, 24)}.ttl`;
   /** The request for a draft, named after the message that asked for it. */
   function propose(turn: ConversationTurn, draft: DemoDraft): ActionProposal {
     const intent = {
       ...exampleRecords["action-proposal"].intent,
       conversation: turn.conversation,
-      binding: "gmail",
+      binding: ACCOUNT,
       action: SEND,
       recipientHash: draft.to.hash,
       parameters: {
@@ -275,7 +311,7 @@ export function createDemoRuntime({
     intent.termsDigest = digestOf(intent);
     return {
       type: "action-proposal",
-      id: `${paths.proposals}demo-${digestOf(turn.id).slice(8, 24)}.ttl`,
+      id: requestId(turn),
       intent,
       renderedPreview: draft.preview,
       wasGeneratedBy: "urn:demo:rules",
@@ -288,6 +324,7 @@ export function createDemoRuntime({
   /** A changed draft retires the version before it, so only the newest can be approved. */
   async function retire(id: string): Promise<void> {
     const old = await client.read(id, "action-proposal");
+    if (old.record.state === "expired") return;
     await client.replace(
       id,
       await recordToTurtle({ ...old.record, state: "expired" }),
@@ -298,17 +335,45 @@ export function createDemoRuntime({
   const subjectOf = (proposal: ActionProposal) => ({
     agent,
     owner: session.webId,
-    accountId: "gmail",
+    accountId: ACCOUNT,
     proposal: proposal.id,
     termsDigest: proposal.intent.termsDigest,
   });
 
-  /** Answer the owner's newest message, if it is still the last word. */
-  async function answer(conversation: string): Promise<void> {
-    const turn = await newestTurn(conversation);
-    if (!isOwners(turn)) return;
+  /**
+   * The request that a "Change:" message is about: the newest version of the one it names, or the
+   * newest one from this conversation if it names none. A named request that is over is never
+   * swapped for somebody else's letter.
+   */
+  function changing(
+    turn: ConversationTurn,
+    waiting: readonly ActionProposal[],
+    all: readonly ActionProposal[],
+  ): ActionProposal | undefined {
+    if (!turn.refersToProposal.length)
+      return waiting.find(({ intent }) => intent.conversation === turn.conversation);
+    let id = turn.refersToProposal[0];
+    for (const _ of all) {
+      const newer = all.find(({ intent }) => intent.parameters.replaces === id);
+      if (!newer) break;
+      id = newer.id;
+    }
+    return waiting.find((proposal) => proposal.id === id);
+  }
+  /**
+   * Work out the answer to one message. `unanswered` holds the requests of this message and the
+   * ones after it: they exist already when an earlier attempt was cut short.
+   */
+  async function respond(turn: ConversationTurn, unanswered: ReadonlySet<string>) {
     const state = await requests();
-    const waiting = waitingIn(state);
+    const own = requestId(turn);
+    const replaced = state.proposals.find(({ id }) => id === own)?.intent.parameters.replaces;
+    const earlier = state.proposals.filter(({ id }) => !unanswered.has(id));
+    const waiting = [
+      // Retired by the attempt that was cut short, and still what this message is about.
+      ...earlier.filter(({ id }) => id === replaced),
+      ...waitingIn(state).filter(({ id }) => !unanswered.has(id) && id !== replaced),
+    ];
     const reply = await replyTo(turn.text, {
       now: now(),
       items: () => sources.items(session),
@@ -317,36 +382,64 @@ export function createDemoRuntime({
       memories: await remembered(),
       waiting,
       memoriesWaiting: state.memories.filter(({ state }) => state === "pending").length,
-      changing:
-        waiting.find((proposal) => turn.refersToProposal.includes(proposal.id)) ??
-        waiting.find((proposal) => proposal.intent.conversation === conversation),
+      changing: changing(turn, waiting, earlier),
     });
-    let text = reply.text;
-    const ids: string[] = [];
     if (reply.remember) await stage(turn, reply.remember);
-    if (reply.draft) {
-      const proposal = propose(turn, reply.draft);
-      const { decision } = await verdict(proposal);
-      if (decision === "prohibited" || decision === "refuse-all") text = refusal(reply.draft.to);
-      else {
-        try {
-          await client.create(proposal.id, await recordToTurtle(proposal));
-          await appendLedger(
-            client,
-            { ...subjectOf(proposal), type: "proposal", id: proposal.id },
-            now,
-          );
-        } catch (error) {
-          // The same request from an earlier, interrupted attempt.
-          if (!(error instanceof ConflictError)) throw error;
-        }
-        if (reply.draft.replaces) await retire(reply.draft.replaces);
-        ids.push(proposal.id);
-      }
+    if (!reply.draft) return { text: reply.text };
+    const account = await sending();
+    if (!account.draft) {
+      const { why, fix } = switchedOff(account, "drafting", "Draft replies");
+      return { text: `I haven't written that: ${why}. ${fix}, then ask me again.` };
+    }
+    const proposal = propose(turn, reply.draft);
+    const { decision } = await verdict(proposal);
+    if (decision === "prohibited" || decision === "refuse-all")
+      return { text: refusal(reply.draft.to) };
+    try {
+      await client.create(proposal.id, await recordToTurtle(proposal));
+      await appendLedger(
+        client,
+        { ...subjectOf(proposal), type: "proposal", id: proposal.id },
+        now,
+      );
+    } catch (error) {
+      // The same request from an earlier, interrupted attempt.
+      if (!(error instanceof ConflictError)) throw error;
+    }
+    if (reply.draft.replaces) await retire(reply.draft.replaces);
+    return { text: reply.text, request: proposal.id, replaces: reply.draft.replaces };
+  }
+  /** One message for several answers, each under the words that it answers. */
+  function together(turns: readonly ConversationTurn[], texts: readonly string[]): string {
+    if (texts.length === 1) return texts[0] as string;
+    const room = Math.floor(TURN_TEXT_LIMIT / texts.length) - QUOTE - 10;
+    return turns
+      .map((turn, index) => {
+        const text = texts[index] as string;
+        return `“${shorten(plainText(turn.text).trim().replace(/\s+/g, " "), QUOTE)}”\n${text.length > room ? shorten(plainText(text), room) : text}`;
+      })
+      .join("\n\n");
+  }
+  /** Answer everything the owner has written since the agent last spoke. */
+  async function answer(conversation: string): Promise<void> {
+    const turns = await openTurns(conversation);
+    const last = turns.at(-1);
+    if (!last) return;
+    const texts: string[] = [];
+    const live = new Set<string>();
+    for (const [index, turn] of turns.entries()) {
+      const { text, request, replaces } = await respond(
+        turn,
+        new Set(turns.slice(index).map(requestId)),
+      );
+      texts.push(text);
+      if (request) live.add(request);
+      if (replaces) live.delete(replaces);
     }
     // A stop that landed meanwhile holds the answer back until the owner resumes the agent.
     if (await halted()) return;
-    if (!(await writeTurn(conversation, turn, text, ids))) await answer(conversation);
+    if (!(await writeTurn(conversation, last, together(turns, texts), [...live])))
+      await answer(conversation);
   }
   function refusal(to: DemoPerson): string {
     const name = to === COURIER ? "the Merewick Courier" : to.name;
@@ -433,6 +526,19 @@ export function createDemoRuntime({
       "Okay, I won't send it. Tell me if you want a different version.",
     );
   }
+  /** The switch is off, so the message stays where it is. It goes once the switch is on. */
+  async function hold(proposal: ActionProposal, account: Sending): Promise<void> {
+    if (held.has(proposal.id)) return;
+    const { why, fix } = switchedOff(account, "sending", "Send messages");
+    const text = `I haven't sent it: ${why}. ${fix} and I will send it, as long as your approval still holds.`;
+    const told = await say(
+      proposal.intent.conversation,
+      text,
+      [proposal.id],
+      (turn) => turn.refersToProposal.includes(proposal.id) && turn.text === text,
+    );
+    if (told) held.add(proposal.id);
+  }
   /** Whether the words the owner approved are still the words that would be sent. */
   const intact = ({ intent, renderedPreview }: ActionProposal) =>
     digestOf({ ...intent, termsDigest: "" }) === intent.termsDigest &&
@@ -461,6 +567,8 @@ export function createDemoRuntime({
       : !mandate || decision === "prohibited" || decision === "refuse-all"
         ? "not-permitted"
         : undefined;
+    const account = reason ? undefined : await sending();
+    if (account && !account.send) return hold(proposal, account);
     // Checked last, immediately before the record that stands for the send.
     if (await halted()) return;
     const time = now().toISOString();

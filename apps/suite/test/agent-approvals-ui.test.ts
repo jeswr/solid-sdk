@@ -16,6 +16,15 @@ vi.mock("../src/apps/agent/components/approval-key-setup-sheet", () => ({
   useApprovalDevice: () => ({ requireKey: async (action: () => void) => action() }),
 }));
 const signing = vi.hoisted(() => ({ signApproval: vi.fn() }));
+/** What signing returns once the decision is saved. */
+const claims = (proposal: ActionProposal, decision: "approve" | "deny") => ({
+  id: `${DEMO_ROOT}agent/approvals/${proposal.id.split("/").at(-1)}-${decision}.trig`,
+  approves: proposal.id,
+  termsDigest: proposal.intent.termsDigest,
+  decision,
+});
+const signed = async (proposal: ActionProposal, decision: "approve" | "deny") =>
+  claims(proposal, decision);
 vi.mock("../src/apps/agent/lib/sign", () => ({ createAgentSigner: () => signing }));
 
 import { ApprovalsScreen } from "../src/apps/agent/components/approvals";
@@ -230,7 +239,7 @@ async function secondSend(f: Awaited<ReturnType<typeof fixture>>) {
 it("drops a selected digest that changes and signs only the other reviewed terms", async () => {
   const f = await fixture();
   const second = await secondSend(f);
-  signing.signApproval.mockReset().mockResolvedValue(undefined);
+  signing.signApproval.mockReset().mockImplementation(signed);
   const view = await mount(f.tree(h(ApprovalsScreen)));
   await selectSeveral(view.host);
   await click(checkbox(view.host, "Re: Helpers' meeting before the open day"));
@@ -255,11 +264,16 @@ it("drops a selected digest that changes and signs only the other reviewed terms
   await click(button(view.host, "Approve all"));
   await until(() => signing.signApproval.mock.calls.length === 1);
   expect(signing.signApproval).toHaveBeenCalledWith(second, "approve");
-  // Approving ends the selection.
-  await selectSeveral(view.host);
-  expect(checkbox(view.host, "Second request").checked).toBe(false);
-  await click(checkbox(view.host, "Re: Helpers' meeting before the open day"));
-  await click(button(view.host, "Approve all"));
+  // Approving ends the selection, and what was approved can't be approved a second time.
+  await until(() => !view.host.querySelector('input[type="checkbox"]'));
+  expect(
+    view.host.querySelector('section[aria-labelledby="agent-under-way"]')?.textContent,
+  ).toContain("Second request");
+  await click(
+    requestRow(view.host, "Re: Helpers' meeting before the open day").querySelector(
+      '[aria-label^="Approve"]',
+    ) as Element,
+  );
   await until(() => signing.signApproval.mock.calls.length === 2);
   expect(signing.signApproval).toHaveBeenLastCalledWith(changed, "approve");
 });
@@ -270,8 +284,10 @@ it("rechecks a later bulk row after an earlier signature finishes", async () => 
   const saving = deferred<void>();
   signing.signApproval
     .mockReset()
-    .mockImplementationOnce(() => saving.promise)
-    .mockResolvedValue(undefined);
+    .mockImplementationOnce((proposal, decision) =>
+      saving.promise.then(() => signed(proposal, decision)),
+    )
+    .mockImplementation(signed);
   const view = await mount(f.tree(h(ApprovalsScreen)));
   await selectSeveral(view.host);
   await click(checkbox(view.host, "Re: Helpers' meeting before the open day"));
@@ -343,32 +359,33 @@ it("keeps the previous explanation and labelled rule JSON during a clock re-eval
   );
 });
 
-it("clears a settled optimistic entry before an unrelated request starts saving", async () => {
+it("keeps a saved decision on show, and withdrawn from approving, before it is read back", async () => {
   const f = await fixture();
   await secondSend(f);
-  signing.signApproval.mockReset().mockResolvedValueOnce(undefined);
+  signing.signApproval.mockReset().mockImplementationOnce(signed);
   const view = await mount(f.tree(h(ApprovalsScreen)));
   await selectSeveral(view.host);
   await click(checkbox(view.host, "Re: Helpers' meeting before the open day"));
   await click(button(view.host, "Approve all"));
   await until(() => signing.signApproval.mock.calls.length === 1);
-  await selectSeveral(view.host);
-  expect(checkbox(view.host, "Re: Helpers' meeting before the open day").checked).toBe(false);
-  expect(
-    requestRow(view.host, "Re: Helpers' meeting before the open day").textContent,
-  ).not.toContain("Approved");
+  const underWay = () =>
+    view.host.querySelector('section[aria-labelledby="agent-under-way"]')?.textContent;
+  await until(() => Boolean(underWay()?.includes("Re: Helpers' meeting before the open day")));
+  // The pod holds no approval here, so this is what was saved and not what was read.
+  expect(underWay()).toContain("Approved. Your agent will send it within a minute.");
   const saving = deferred<void>();
-  signing.signApproval.mockImplementationOnce(() => saving.promise);
-  await click(checkbox(view.host, "Second request"));
-  await click(button(view.host, "Approve all"));
+  signing.signApproval.mockImplementationOnce((proposal, decision) =>
+    saving.promise.then(() => signed(proposal, decision)),
+  );
+  await click(
+    requestRow(view.host, "Second request").querySelector('[aria-label^="Approve"]') as Element,
+  );
   await until(() =>
     Boolean(requestRow(view.host, "Second request").textContent?.includes("Approved")),
   );
-  expect(
-    requestRow(view.host, "Re: Helpers' meeting before the open day").textContent,
-  ).not.toContain("Approved");
+  expect(underWay()).not.toContain("Second request");
   expect(view.host.querySelector('[role="status"][aria-live="polite"]')?.textContent).toBe(
-    "1 request approved and waiting for the agent.",
+    "2 requests approved and waiting for the agent.",
   );
   await act(() => saving.resolve());
 });
@@ -481,7 +498,11 @@ it("sets apart what the permissions never allow, with no way to approve it", asy
 it("decides one request on its card and keeps the reader's place there", async () => {
   const f = await fixture();
   const saving = deferred<void>();
-  signing.signApproval.mockReset().mockImplementation(() => saving.promise);
+  signing.signApproval
+    .mockReset()
+    .mockImplementation((proposal, decision) =>
+      saving.promise.then(() => signed(proposal, decision)),
+    );
   const view = await mount(f.tree(h(ApprovalsScreen)));
   await until(() =>
     Boolean(view.host.querySelector('[aria-label="Approve: Send an email to Dana Finch"]')),

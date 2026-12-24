@@ -14,7 +14,7 @@ import { ChevronsUpDown } from "lucide-react";
 import { useState } from "react";
 import { isDemoAgentSession } from "../lib/demo-agent";
 import { formatRelativeTime, formatWhen } from "../lib/format";
-import { useAgentClock, useAgentQuery, useAgentWorkspace } from "../lib/hooks";
+import { useAgentClock, useAgentQuery, useAgentWorkspace, useSteady } from "../lib/hooks";
 import { loadedRecords, readControl, readHeartbeat } from "../lib/readers";
 import { RESTART_STEPS } from "../lib/setup-steps";
 import { type AgentStatus, agentStatus } from "../lib/status";
@@ -26,10 +26,14 @@ export function useDaemonStatus() {
   const { session, client } = useAgentWorkspace();
   const now = useAgentClock();
   // Keyed on the control container: the workspace poller refreshes exactly this key.
-  const query = useAgentQuery(client.paths.control, async (c) => ({
-    heartbeat: await readHeartbeat(c),
-    controls: await readControl(c, createAgentVerifier(session)),
-  }));
+  // Reading it again never takes away what is known: every screen depends on it.
+  const query = useSteady(
+    useAgentQuery(client.paths.control, async (c) => ({
+      heartbeat: await readHeartbeat(c),
+      controls: await readControl(c, createAgentVerifier(session)),
+    })),
+    client.paths.control,
+  );
   const status = agentStatus({
     heartbeatAt: query.status === "ready" ? loadedRecords(query.data.heartbeat)[0]?.at : undefined,
     heartbeatState:
