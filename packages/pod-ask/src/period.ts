@@ -259,6 +259,16 @@ function rules(calendar: Calendar, past: boolean): Rule[] {
             )
           : {},
     ],
+    [
+      /\b(?:(?:at|around|about) )?this time last (week|month|year)\b/gu,
+      ([, unit]) => {
+        const at =
+          unit === "week" ? addDays(today, -7) : addMonths(today, unit === "month" ? -1 : -12);
+        return unit === "week"
+          ? day(at)
+          : { from: addDays(at, -3), to: addDays(at, 3), label: `around ${longDay(at, today)}` };
+      },
+    ],
     [/\b(?:over|in) the (?:coming|next) week\b/gu, () => ahead(today, 7, "days")],
     [/\b(?:over|in) the past week\b/gu, () => behind(today, 7, "days")],
     [/\b(?:over|in) the past month\b/gu, () => behind(today, 1, "month")],

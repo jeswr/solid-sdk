@@ -298,6 +298,19 @@ export const attribute: Answerer = (context) => {
   if (!hits.length && specific.length && specific.length < subject.length) {
     hits = having(corpus, specific).filter(({ entry }) => holds(entry));
   }
+  if (labels[0] === "weather") {
+    // The weather of a place is in what was written there, not in what only mentions it.
+    const there = corpus.entries.filter(
+      (entry) =>
+        holds(entry) &&
+        subject.every((term) => stems(entry.item.location ?? "").includes(term)) &&
+        (!period || inPeriod(entry.date, period)),
+    );
+    if (there.length || /\b(?:in|at) (?:\p{L}+\W*)$/u.test(full))
+      hits = there.map((entry) => ({ entry, score: 1 }));
+  }
+  if (!hits.length && labels[0] === "number" && subject.join() === "policy")
+    hits = having(corpus, ["insuranc"]).filter(({ entry }) => holds(entry));
   if (!hits.length) return undefined;
   // "Which passports run out this year?" leaves out the others.
   if (
