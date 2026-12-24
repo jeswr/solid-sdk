@@ -9,14 +9,17 @@ import {
   Input,
 } from "@jeswr/suite-ui";
 import { useEffect, useId, useRef, useState } from "react";
-import type { Snapshot } from "../lib/contract";
+import { formatDateTime } from "@/lib/dates";
+import type { SheetEngine, Snapshot } from "../lib/contract";
 import { loadEngine } from "../lib/engine";
 import type { SheetVersion, VersionHistory } from "../lib/versions";
+import { ChartWorkspace } from "./chart-workspace";
 
 /** A separate read-only engine has no change listeners or save connection. */
 export function VersionPreview({ snapshot }: { snapshot: Snapshot }) {
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState(false);
+  const [engine, setEngine] = useState<SheetEngine>();
   useEffect(() => {
     let live = true;
     let dispose: (() => void) | undefined;
@@ -30,8 +33,15 @@ export function VersionPreview({ snapshot }: { snapshot: Snapshot }) {
         dark: document.documentElement.classList.contains("dark"),
         compact: true,
       });
-      if (!live) engine.dispose();
-      else dispose = () => engine.dispose();
+      if (!live) {
+        engine.dispose();
+        return;
+      }
+      setEngine(engine);
+      dispose = () => {
+        setEngine(undefined);
+        engine.dispose();
+      };
     })().catch(() => {
       if (live) setError(true);
     });
@@ -44,6 +54,8 @@ export function VersionPreview({ snapshot }: { snapshot: Snapshot }) {
     <section aria-label="Version preview" className="sht-version-preview">
       {error && <p role="alert">Couldn't preview this version.</p>}
       <div ref={host} className="sht-version-grid" />
+      {/* It draws the charts over the cells, and asking for it lets a finger scroll them. */}
+      {engine && <ChartWorkspace engine={engine} snapshot={snapshot} readOnly open={false} />}
     </section>
   );
 }
@@ -183,9 +195,7 @@ export function SheetVersionHistory({
                     onClick={() => void choose(version)}
                   >
                     <span>{version.name ?? "Automatic version"}</span>
-                    <time dateTime={version.created}>
-                      {new Date(version.created).toLocaleString()}
-                    </time>
+                    <time dateTime={version.created}>{formatDateTime(version.created)}</time>
                     <small>{version.author ?? "Unknown author"}</small>
                   </button>
                 </li>

@@ -71,7 +71,14 @@ function fixture(readOnly = false, namingCurrent = false) {
 }
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.mount.mockImplementation(async () => ({ dispose: vi.fn() }) as unknown as SheetEngine);
+  mocks.mount.mockImplementation(
+    async (_host, { snapshot }) =>
+      ({
+        dispose: vi.fn(),
+        snapshot: () => snapshot,
+        onChange: () => () => {},
+      }) as unknown as SheetEngine,
+  );
 });
 afterEach(() => vi.restoreAllMocks());
 
