@@ -147,6 +147,22 @@ export function archiveView(
   return { status: partial ? "partial" : "ready", targets };
 }
 
+/** Other people's words, quoted in a message of the owner's: one line, short, and easy to tell apart. */
+const quoted = (text: string) => {
+  const line = text.replace(/[“”"]/g, "").replace(/\s+/g, " ").trim();
+  return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line;
+};
+/** What the owner starts from when they ask for a reply, naming the message as they see it. */
+export function replyRequest(
+  message: Pick<InboundMessage, "channelHandleHash" | "structuredPart" | "subject">,
+  accounts: readonly Account[],
+): string {
+  const { name } = messageSender(message, accounts);
+  // Without a name of its own, the subject has to do.
+  const from = /^(?:Unknown sender$|Saved as “)/.test(name) ? "" : quoted(name);
+  const subject = quoted(message.subject ?? "");
+  return `Please help me reply to ${from || "the message"}${subject ? ` about “${subject}”` : ""}. `;
+}
 export interface Sender {
   name: string;
   address?: string;

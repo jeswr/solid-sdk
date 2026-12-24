@@ -157,6 +157,17 @@ describe("plans", () => {
   });
 });
 
+it("says where to forget something, and never answers as if it were a question", async () => {
+  const facts = ["I am allergic to peanuts"];
+  for (const words of ["Forget that I am allergic to peanuts", "Please forget about peanuts"]) {
+    const { text } = await say(words, { memories: facts });
+    expect(text).toContain("You told me: “I am allergic to peanuts”.");
+    expect(text).toContain("Open Memory in the menu and choose Forget");
+    expect(text).not.toContain("found nothing");
+  }
+  expect((await say("Forget my shoe size", { memories: facts })).text).toMatch(/^I can't forget/);
+  expect(DEMO_HELP).toContain("sum up your inbox");
+});
 describe("drafts", () => {
   it("answers a message with the reply its sender is waiting for", async () => {
     const { text, draft } = await say("Reply to Dana");
@@ -170,17 +181,25 @@ describe("drafts", () => {
       /^To: Dana Finch <dana\.finch@example\.org>\nSubject: Re: Helpers' meeting before the open day\n\nHi Dana,\n\n/,
     );
     expect(draft?.preview).toMatch(/\n\nAlice$/);
-    expect((await say("Please help me reply to message message-0. ")).draft?.to?.name).toBe(
-      "Maya Quill",
-    );
-    // A slug that isn't in the inbox leaves an ordinary request.
-    expect((await say("Reply to message nothing-here")).text).toContain("Who is it for?");
+    // The inbox names the message, so this answers that one and not the newest from its sender.
+    const maya = (await say("Reply to Maya")).draft?.preview.match(/^Subject: Re: (.*)$/m)?.[1];
+    expect(
+      (await say(`Please help me reply to Maya Quill about “${maya}”. `)).draft?.to?.name,
+    ).toBe("Maya Quill");
+    // A subject that isn't in the inbox leaves an ordinary request.
+    expect(
+      (await say("Please help me reply to the message about “nothing here”. ")).draft,
+    ).toBeUndefined();
     expect((await say("Can you answer Dana about the posters?")).draft?.preview).toContain(
       "I will bring the posters",
     );
   });
   it.each([
     ["Reply to Dana saying I will be late", "I will be late."],
+    ["Email Dana to say the posters are done", "The posters are done."],
+    ["Email Dana to tell her that the posters are done", "The posters are done."],
+    ["Write to Dana to let her know the posters are done", "The posters are done."],
+    ["Ask Carol to tell them about the map", "Could you tell them about the map?"],
     ["Can you tell Bob that the labels look right?", "The labels look right."],
     ["let Maya know I booked the tram", "I booked the tram."],
     ["Remind Sam to bring the adapter", "This is a reminder to bring the adapter."],

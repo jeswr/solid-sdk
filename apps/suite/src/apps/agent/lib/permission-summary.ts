@@ -10,6 +10,7 @@ import { AGENT, evaluateIntent, solidOdrlEngine } from "@jeswr/agent-mandate/ver
 import type { Account } from "@jeswr/agent-model";
 import { accountBinding, providerName } from "./accounts";
 import { formatMoney } from "./approval-details";
+import { personByHash } from "./demo-people";
 import { formatDate, formatWhen } from "./format";
 import { memoryCategoryLabel, memoryScope } from "./mandate-rules";
 
@@ -563,6 +564,8 @@ export function exactRules(
             "The recipient",
             (value) =>
               accounts.find((a) => a.channelHandleHash === value)?.label ??
+              // An address is signed in a form nobody can read back; only the demo's are known.
+              personByHash(String(value))?.name ??
               `a person recorded as ${String(value)
                 .replace(/^sha256:/, "")
                 .slice(0, 8)}`,
@@ -574,6 +577,8 @@ export function exactRules(
             : c.leftOperand === "dateTime"
               ? ["The time", (value) => formatWhen(String(value), now)]
               : [`“${c.leftOperand.split(/[/#]/).at(-1)}”`, String];
+    if (c.leftOperand === COST && c.operator === "gt" && Number(c.rightOperand) === 0)
+      return "It costs more than nothing";
     return `${name} ${OPERATORS[c.operator] ?? c.operator} ${values(c).map(show).join(", ")}`;
   };
   return heldRules(m).map(({ mode, rule, terms }) => ({

@@ -37,7 +37,7 @@ import { COURIER, type DemoPerson, demoMessages, firstName, personByHash } from 
 import { type DemoDraft, type DemoKnowledge, type InboxEntry, replyTo } from "./demo-replies";
 import type { PodItem } from "./demo-sources";
 import { archivedMessages } from "./inbox";
-import { loadVerifiedMandate, proposalIntent, readAgentIdentity } from "./mandates";
+import { agentIdentity, loadVerifiedMandate, proposalIntent } from "./mandates";
 import {
   type MemoryRequest,
   memoryRequests,
@@ -271,7 +271,7 @@ export function createDemoRuntime({
     (await client.list(container)).some((member) => member.url === url);
   /** Put the owner's words where they wait for an answer, named after the message they are in. */
   async function stage(turn: ConversationTurn, fact: string): Promise<void> {
-    const agentId = await readAgentIdentity(client);
+    const agentId = await agentIdentity(client, session.webId);
     if (!agentId) throw new Error("The demo agent has no identity");
     const memory = await prepareOwnerMemory({
       ownerWebId: session.webId,
@@ -393,9 +393,9 @@ export function createDemoRuntime({
       return { text: `I haven't written that: ${why}. ${fix}, then ask me again.` };
     }
     const proposal = propose(turn, reply.draft);
-    const { decision } = await verdict(proposal);
+    const { mandate, decision } = await verdict(proposal);
     if (decision === "prohibited" || decision === "refuse-all")
-      return { text: refusal(reply.draft.to) };
+      return { text: refusal(reply.draft.to, mandate !== undefined) };
     try {
       await client.create(proposal.id, await recordToTurtle(proposal));
       await appendLedger(
@@ -442,7 +442,9 @@ export function createDemoRuntime({
     if (!(await writeTurn(conversation, last, together(turns, texts), [...live])))
       await answer(conversation);
   }
-  function refusal(to: DemoPerson): string {
+  function refusal(to: DemoPerson, permitted: boolean): string {
+    if (!permitted)
+      return "I can't write to anyone: I have no permissions at the moment. You can give me some in Permissions.";
     const name = to === COURIER ? "the Merewick Courier" : to.name;
     return `I can't write to ${name}: your permissions only cover the people you chose. You can change them in Permissions.`;
   }

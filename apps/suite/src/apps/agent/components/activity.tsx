@@ -423,12 +423,6 @@ function RecordDetail({ entry, entries }: { entry: AuditEntry; entries: AuditEnt
             <dd>Nobody answered in time</dd>
           </div>
         )}
-        {key && (
-          <div>
-            <dt>Approved with key</dt>
-            <dd>{key}</dd>
-          </div>
-        )}
       </dl>
       {!gateRecord && record.type !== "ledger-checkpoint" && record.proposal && (
         <>
@@ -449,6 +443,12 @@ function RecordDetail({ entry, entries }: { entry: AuditEntry; entries: AuditEnt
             <dt>Entry</dt>
             <dd>{entry.seq}</dd>
           </div>
+          {key && (
+            <div>
+              <dt>Approved with key</dt>
+              <dd>{key}</dd>
+            </div>
+          )}
           <div>
             <dt>Previous hash</dt>
             <dd>{entry.prev}</dd>

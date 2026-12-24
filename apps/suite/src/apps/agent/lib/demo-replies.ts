@@ -58,7 +58,7 @@ export interface DemoReply {
 }
 
 export const DEMO_HELP =
-  "I can plan your day or week, answer questions about what is in your pod, sum up my inbox, write messages for you to approve, and remember things you tell me.\n\nTry one of these:\n• What's on this week?\n• What needs my attention?\n• Reply to Dana\n• Remember that I prefer afternoon meetings\n\nI am a demo agent. My answers come from fixed rules, not an AI model, and nothing leaves your browser.";
+  "I can plan your day or week, answer questions about what is in your pod, sum up your inbox, write messages for you to approve, and remember things you tell me.\n\nTry one of these:\n• What's on this week?\n• What needs my attention?\n• Reply to Dana\n• Remember that I prefer afternoon meetings\n\nI am a demo agent. My answers come from fixed rules, not an AI model, and nothing leaves your browser.";
 const CANNOT =
   "I can't do that in this demo. I can plan your days, answer questions about your pod, write messages for you to approve and remember things.";
 const NO_REMINDERS =
@@ -195,17 +195,27 @@ function wordsFor(verb: Verb, detail: string): string {
   return sentence(detail);
 }
 /** What follows the person's name: "Dana that I am late" gives "I am late". */
-function detailAfter(rest: string, person: DemoPerson): string {
+function detailAfter(rest: string, person: DemoPerson, verb: Verb): string {
   const name = new RegExp(
     `\\b(?:${person.called.join("|")})\\b(?:'s [a-z' ]*?(?:message|email|question))?`,
     "i",
   );
   const at = name.exec(rest) as RegExpExecArray;
-  return rest
-    .slice(at.index + at[0].length)
-    .replace(/^[\s,:.]*(?:(?:back|know|a (?:message|note|reply)|an email)\b[\s,:]*)*/i, "")
-    .replace(/^(?:and )?(?:say(?:ing)?|telling (?:her|him|them)|that)\b[\s,:]*(?:that\s+)?/i, "")
-    .trim();
+  return (
+    rest
+      .slice(at.index + at[0].length)
+      .replace(/^[\s,:.]*(?:(?:back|know|a (?:message|note|reply)|an email)\b[\s,:]*)*/i, "")
+      // "Email Dana to say the posters are done." In "Ask Dana to tell them", it is hers to do.
+      .replace(
+        verb === "tell" || verb === "reply" ? /^(?:and )?to (?=(?:say|tell|let)\b)/i : /$^/,
+        "",
+      )
+      .replace(
+        /^(?:and )?(?:say(?:ing)?|tell(?:ing)? (?:her|him|them)|let(?:ting)? (?:her|him|them) know|that)\b[\s,:]*(?:that\s+)?/i,
+        "",
+      )
+      .trim()
+  );
 }
 interface Addressee {
   readonly person: DemoPerson;
@@ -259,7 +269,7 @@ async function draftMessage(
       text: `I would leave that one alone. “${received?.subject}” ${received?.gist}. I haven't answered it.`,
     };
   // "about the posters" names the subject of the answer, not its words.
-  const said = detailAfter(rest, person);
+  const said = detailAfter(rest, person, verb);
   const raw = /[\p{L}\p{N}]/u.test(said) ? said : "";
   const detail = verb === "reply" && /^(?:about|on|regarding)\b/i.test(raw) ? "" : raw;
   const replying = verb === "reply" && received;
@@ -488,10 +498,10 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
   if (/^change\s*:/i.test(text)) return change(text.slice(text.indexOf(":") + 1), k.changing);
   const proposing = /^\/propose(?=\s|$)/i.test(text);
   if (proposing) text = lead(text, "/propose");
-  // The inbox's "Ask the agent to reply" names the message by its place in the inbox.
-  const about = /\bmessage ([A-Za-z0-9._-]{1,128})\b/.exec(text)?.[1]?.replace(/\.$/, "");
+  // The inbox's "Ask the agent to reply" names the message by its subject.
+  const about = /^Please help me reply to .*? about “([^”]+)”/.exec(text)?.[1];
   if (about) {
-    const entry = (await k.inbox()).find(({ slug }) => slug === about);
+    const entry = (await k.inbox()).find(({ subject }) => subject === about);
     if (entry) return draftMessage("reply", entry.from.called[0] as string, entry.from, k);
   }
   const request = REQUEST.exec(text);
@@ -504,7 +514,7 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
     if (verb === "remind" && mine && !/^\w+ (?:what|when|where|who|which|how)\b/i.test(rest))
       return { text: NO_REMINDERS };
     const to = mine ? undefined : addressee(verb, rest);
-    if (to && !asksAbout(text, detailAfter(rest, to.person)))
+    if (to && !asksAbout(text, detailAfter(rest, to.person, verb)))
       return to.several ? { text: ONE_AT_A_TIME } : draftMessage(verb, rest, to.person, k);
   }
   // "Tell me about Bob", "Email address for Dana?" and "Thank you" are for the agent itself.
@@ -517,6 +527,17 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
     text,
   )?.[1];
   if (wish) return remember(wish);
+  // Only the owner ends a memory, on the screen where they can see it.
+  if (
+    /^(?:please |can you |could you )*(?:forget|stop remembering|don't remember|do not remember)\b/i.test(
+      text,
+    )
+  ) {
+    const facts = relevantMemories(k.memories, text);
+    return {
+      text: `${facts.length ? `You told me: “${facts.map((fact) => fact.replace(/\.$/, "")).join("” and “")}”. ` : ""}I can't forget things from here. Open Memory in the menu and choose Forget beside what you want me to forget.`,
+    };
+  }
   if (/^(?:thanks|thank you|cheers|great|perfect|lovely|ok|okay)\b[^?]{0,30}$/i.test(text))
     return { text: "You're welcome." };
   if (

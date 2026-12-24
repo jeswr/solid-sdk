@@ -442,7 +442,10 @@ it("does nothing without readable permissions", async () => {
   await f.say("What do you remember?");
   expect((await f.talk()).at(-1)).toContain("Nothing yet.");
   await f.say("Reply to Dana");
-  expect((await f.talk()).at(-1)).toContain("I can't write to Dana Finch");
+  // Nobody was left out: there is nothing that lets it write to anyone.
+  expect((await f.talk()).at(-1)).toBe(
+    "agent: I can't write to anyone: I have no permissions at the moment. You can give me some in Permissions.",
+  );
 });
 
 it("waits while stopped, or when it can't tell, and answers once resumed", async () => {

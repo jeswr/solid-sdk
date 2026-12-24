@@ -66,7 +66,7 @@ const mailbox = {
   provider: "gmail",
   label: "Personal Gmail",
   bindingState: "connected" as const,
-  restrictions: { read: true, draft: true, send: true },
+  restrictions: { read: true, triage: true, draft: true, send: true },
 };
 const outlook = (values: Partial<Outlook> = {}): Outlook => ({
   agent: "running",
@@ -113,7 +113,7 @@ it("says an approval can't be acted on without permissions, and where to choose 
   }
 });
 it("says when the account an approval needs is disconnected or may not send", () => {
-  const off = { ...mailbox, bindingState: "disconnected" as const };
+  const off = { ...mailbox, bindingState: "disabled" as const };
   expect(approvedNote(by("send"), outlook({ accounts: [off] }))).toEqual({
     text: "Approved, but Personal Gmail isn't connected, so your agent can't send it.",
     fix: "accounts",

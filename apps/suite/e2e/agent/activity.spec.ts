@@ -93,9 +93,11 @@ test("activity days and sentences, filters, JSON-LD export and how an entry came
   expect((await download).suggestedFilename()).toBe("agent-audit.jsonld");
   await page.locator('.agent-timeline-row[data-seq="12"]').click();
   await expect(page.getByRole("dialog").locator("ol.agent-prov li")).toHaveCount(6);
-  await expect(
-    page.getByRole("dialog").getByText("Approved with key", { exact: true }),
-  ).toBeVisible();
+  // A key's name says nothing to most people, so it waits with the other technical details.
+  const key = page.getByRole("dialog").getByText("Approved with key", { exact: true });
+  await expect(key).toBeHidden();
+  await page.getByRole("dialog").getByText("Technical details", { exact: true }).click();
+  await expect(key).toBeVisible();
   await agentScreenshot(page, info, "activity-detail");
   // The first Escape may only dismiss the focused close button's tooltip.
   await expect(async () => {

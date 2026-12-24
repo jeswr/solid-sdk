@@ -259,7 +259,9 @@ test("a link can write a message but never send it", async ({ page }) => {
   await expect(composer).toBeFocused();
   await expect(page.getByRole("log")).toHaveCount(0);
   await openAgent(page, "chat?about=message-1");
-  await expect(composer).toHaveValue("Please help me reply to message message-1. ");
+  // The message as the inbox shows it, never the id in the link.
+  await expect(composer).toHaveValue(/^Please help me reply to [^“]+ about “[^”]+”\. $/);
+  await expect(composer).not.toHaveValue(/message-/);
 });
 test("a message that can't be saved is kept, and sent on a second try", async ({ page }) => {
   await openAgent(page, "chat/c/welcome");

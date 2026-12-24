@@ -1202,3 +1202,22 @@
     flex-basis: 100%;
   }
 }
+
+/* The shared rules make anything pressed by finger 44px tall. A switch keeps its shape and is
+   easy to hit all the same, and a link inside a sentence doesn't push its lines apart. */
+@media (pointer: coarse) {
+  .agent-app [data-slot="switch"] {
+    position: relative;
+    min-width: 40px;
+    min-height: 24px;
+  }
+  .agent-app [data-slot="switch"]::after {
+    content: "";
+    position: absolute;
+    inset: -11px -3px;
+  }
+  .agent-app :is(p, dd, .agent-notice span) > a {
+    display: inline;
+    min-height: 0;
+  }
+}
