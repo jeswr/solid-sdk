@@ -360,7 +360,7 @@ export async function isPublicList(
 const documentsOf = (eventUrl: string) => [eventUrl, new URL("rsvps/", eventUrl).href];
 /** Whether there is nothing at an address; fails when that can't be told. */
 export const isGone = (storage: StorageClient, url: string): Promise<boolean> =>
-  storage.head(url).then(
+  storage.head(url, { revalidate: true }).then(
     () => false,
     (error: unknown) => {
       if (error instanceof StorageError && error.code === "not-found") return true;
