@@ -7,11 +7,11 @@
  * Only a finished signup routes here, so existing accounts never see it.
  */
 import { Button, Input, Label, LoadingSkeleton } from "@jeswr/suite-ui";
-import { HardDrive, Plug, Puzzle, ShieldCheck, Sparkles, Undo2, Upload } from "lucide-react";
+import { HardDrive, Lock, Plug, Sparkles, Upload, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
-import { companionApps } from "@/welcome/apps";
+import { AccountAvatar } from "../account/account-card";
 import { START_PAGE, START_PAGE_NAME } from "../lib/next";
 import {
   moveStep,
@@ -200,16 +200,17 @@ function PodStep({ account }: { account: SuiteAccount }) {
           </span>
         </li>
         <li>
-          <ShieldCheck aria-hidden="true" size={20} />
+          <Lock aria-hidden="true" size={20} />
           <span>
-            <strong>Apps ask you first.</strong> An app asks before it reads anything in your pod.
+            <strong>Private until you share it.</strong> What you make in these apps is yours alone
+            to begin with.
           </span>
         </li>
         <li>
-          <Undo2 aria-hidden="true" size={20} />
+          <UsersRound aria-hidden="true" size={20} />
           <span>
-            <strong>You stay in charge.</strong> You can take access away from an app or a person at
-            any time.
+            <strong>You stay in charge.</strong> The Permissions app shows who can see what, and
+            lets you stop sharing at any time.
           </span>
         </li>
       </ul>
@@ -246,7 +247,7 @@ function YoursStep({ account, profile }: { account: SuiteAccount; profile: Profi
     <>
       {profile.writable ? (
         <div className={styles.field}>
-          <Label htmlFor="onboarding-name">Display name</Label>
+          <Label htmlFor="onboarding-name">Your name</Label>
           <Input
             id="onboarding-name"
             value={name}
@@ -264,26 +265,31 @@ function YoursStep({ account, profile }: { account: SuiteAccount; profile: Profi
                 );
             }}
           />
-          <Label htmlFor="onboarding-photo">Photo</Label>
-          <input
-            id="onboarding-photo"
-            type="file"
-            accept="image/*"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file)
-                void save(
-                  profile
-                    .uploadPhoto?.(file)
-                    .then((photoUrl) => updateAccountDisplay?.(account.id, { photoUrl })),
-                  "Photo saved",
-                );
-            }}
-          />
+          <div className={styles.photo}>
+            <AccountAvatar account={account} size="lg" />
+            <label className={styles.photoButton}>
+              {account.photoUrl ? "Change photo" : "Add a photo"}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                className="suite-sr-only"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file)
+                    void save(
+                      profile
+                        .uploadPhoto?.(file)
+                        .then((photoUrl) => updateAccountDisplay?.(account.id, { photoUrl })),
+                      "Photo saved",
+                    );
+                }}
+              />
+            </label>
+          </div>
         </div>
       ) : (
         <div className={styles.field}>
-          <p className={styles.label}>Display name</p>
+          <p className={styles.label}>Your name</p>
           <p className={styles.name}>{account.name}</p>
           <p className={styles.hint}>
             Your name comes from your account. Your provider can change it.
@@ -317,28 +323,28 @@ function YoursStep({ account, profile }: { account: SuiteAccount; profile: Profi
   );
 }
 
+const startFreshBody = (page: string) =>
+  `Go to ${page}. You can bring things in whenever you like.`;
 const CHOICES = [
   {
     href: "/connect",
-    title: "Connect a service",
-    body: "Bring in data from services you already use.",
+    title: "Bring things from another service",
+    body: "Contacts, calendars, photos, bookmarks and more, from a file you downloaded or by signing in.",
     Icon: Plug,
   },
   {
     href: "/drive/my",
-    title: "Import files",
-    body: "Upload files and folders into Drive.",
+    title: "Upload files",
+    body: "Put documents and photos from this device in Drive.",
     Icon: Upload,
   },
   {
     href: START_PAGE,
     title: "Start fresh",
-    body: `Skip importing for now and go to ${START_PAGE_NAME}.`,
+    body: startFreshBody(START_PAGE_NAME),
     Icon: Sparkles,
   },
 ] as const;
-
-const EXTENSION = companionApps.find((app) => app.id === "extension");
 
 function DataStep({ onChoose }: { onChoose: () => void }) {
   // "Start fresh" opens the account's chosen start page (Settings › Appearance).
@@ -349,7 +355,7 @@ function DataStep({ onChoose }: { onChoose: () => void }) {
       ? {
           ...choice,
           href: startPage,
-          body: `Skip importing for now and go to ${startName}.`,
+          body: startFreshBody(startName),
         }
       : choice,
   );
@@ -368,23 +374,6 @@ function DataStep({ onChoose }: { onChoose: () => void }) {
           </li>
         ))}
       </ul>
-      {EXTENSION && (
-        <a
-          href={EXTENSION.href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={styles.choice}
-        >
-          <Puzzle aria-hidden="true" size={24} />
-          <span>
-            <span className={styles.choiceTitle}>Install the browser extension</span>
-            <span className={styles.choiceBody}>
-              {EXTENSION.description} Coming soon to browser stores; for now, see how to install it.
-              <span className="suite-sr-only"> (opens in a new tab)</span>
-            </span>
-          </span>
-        </a>
-      )}
     </>
   );
 }

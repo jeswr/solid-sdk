@@ -8,7 +8,13 @@ import { useSuiteEnvironment } from "../environment";
 import { useAccounts } from "../session/accounts-context";
 import { landingFor } from "../settings/start-page";
 import { useDemoStart } from "./use-demo-start";
-export function DemoButton({ next }: { next?: string | null }) {
+export function DemoButton({
+  next,
+  variant = "secondary",
+}: {
+  next?: string | null;
+  variant?: "default" | "secondary";
+}) {
   const t = useT();
   const { busy, error, start } = useDemoStart();
   const router = useRouter();
@@ -18,7 +24,7 @@ export function DemoButton({ next }: { next?: string | null }) {
   return (
     <>
       <Button
-        variant="secondary"
+        variant={variant}
         disabled={busy}
         onClick={async () => {
           if (await start()) router.replace(landingFor(getActiveAccount?.()?.id, next));

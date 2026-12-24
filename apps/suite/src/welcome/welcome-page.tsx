@@ -1,107 +1,202 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { AppIcon, Button } from "@jeswr/suite-ui";
+import { AppIcon, type AppSlug, Button } from "@jeswr/suite-ui";
+import { HardDrive, LayoutGrid, Lock } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { type MouseEvent, Suspense } from "react";
+import { useSuiteEnvironment } from "@/shell/environment";
 import { safeNext } from "@/shell/lib/next";
 import { DemoButton } from "@/shell/public/demo-button";
+import { useDemoStart } from "@/shell/public/use-demo-start";
 import { useRegistration } from "@/shell/registration/use-registration";
+import { useAccounts } from "@/shell/session/accounts-context";
 import { companionApps, welcomeApps } from "./apps";
 import { WelcomeVideos } from "./videos";
 
+/** What most people look for first; every other app is one press away. */
+const FIRST: readonly AppSlug[] = [
+  "docs",
+  "drive",
+  "photos",
+  "calendar",
+  "tasks",
+  "notes",
+  "contacts",
+  "mail",
+  "sheets",
+];
+const firstApps = FIRST.flatMap((slug) => welcomeApps.filter((app) => app.slug === slug));
+const otherApps = welcomeApps.filter((app) => !FIRST.includes(app.slug));
+
+const HOW = [
+  {
+    Icon: HardDrive,
+    title: "One place for your things",
+    body: "Everything you make is saved in your pod: a space online that belongs to you, not to the apps.",
+  },
+  {
+    Icon: LayoutGrid,
+    title: "Every app works with it",
+    body: "Add a contact once and Mail knows them too. Nothing to copy from one app to the next.",
+  },
+  {
+    Icon: Lock,
+    title: "You decide who sees it",
+    body: "What you make is private until you share it, and you can stop sharing whenever you like.",
+  },
+] as const;
+
 function Welcome() {
   const registration = useRegistration();
+  const env = useSuiteEnvironment();
+  const { active } = useAccounts();
   const next = useSearchParams().get("next");
   const suffix = next ? `?next=${encodeURIComponent(safeNext(next))}` : "";
+  const demo = env.NEXT_PUBLIC_SUITE_DEMO;
   return (
     <>
       <section className="welcome-hero" aria-labelledby="welcome-title">
         <p className="welcome-eyebrow">Solid Suite · Early preview</p>
-        <h1 id="welcome-title">Try the Solid Suite</h1>
+        <h1 id="welcome-title">Everyday apps that keep your data yours</h1>
         <p className="welcome-blurb">
-          Everyday apps for files, documents, tasks, calendars and contacts, with your data in a pod
-          you control. Try it for about twenty minutes and tell us honestly what works and what
-          doesn't.
+          Documents, photos, calendar, tasks and more. They all save to your own pod, a private
+          space online that you control.
         </p>
         <div className="welcome-actions">
-          <Button asChild>
+          {active ? (
+            <Button asChild>
+              <Link href={safeNext(next)}>Open the suite</Link>
+            </Button>
+          ) : (
+            <>
+              <DemoButton next={next} variant="default" />
+              {registration.available && (
+                <Button variant={demo ? "outline" : "default"} asChild>
+                  <Link href={`/signup${suffix}`}>Create account</Link>
+                </Button>
+              )}
+              <Button variant="outline" asChild>
+                <Link href={`/signin${suffix}`}>Sign in</Link>
+              </Button>
+            </>
+          )}
+        </div>
+        {demo && !active && (
+          <p className="welcome-note">
+            The demo opens at once, filled with example data, and needs no account. It lives in this
+            browser only, and nothing in it is shared.
+          </p>
+        )}
+      </section>
+      <section className="welcome-section" aria-labelledby="how-title">
+        <h2 id="how-title">How it works</h2>
+        <ul className="welcome-how">
+          {HOW.map(({ Icon, title, body }) => (
+            <li key={title}>
+              <Icon aria-hidden="true" size={24} />
+              <h3>{title}</h3>
+              <p>{body}</p>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section className="welcome-section" aria-labelledby="apps-title">
+        <h2 id="apps-title">The apps</h2>
+        <p>
+          {active || !demo
+            ? "Pick an app to open it."
+            : "Pick an app to try it with example data. You don't need an account."}
+        </p>
+        <nav aria-label="Suite apps">
+          <AppCards apps={firstApps} />
+          <details className="welcome-more">
+            <summary>{otherApps.length} more apps</summary>
+            <AppCards apps={otherApps} />
+          </details>
+        </nav>
+      </section>
+      <WelcomeVideos />
+      <section className="welcome-section welcome-feedback" aria-labelledby="feedback-title">
+        <h2 id="feedback-title">Help us make it better</h2>
+        <p>
+          This is an early preview, and we'd like to know what works and what gets in the way. The
+          guided walkthrough suggests a few things to try in about twenty minutes. You can give
+          feedback at any time, by typing or talking, from the account menu in every app.
+        </p>
+        <div className="welcome-actions">
+          <Button asChild variant="outline">
             <Link href="/welcome/walkthrough">Start the guided walkthrough</Link>
           </Button>
           <Button asChild variant="outline">
             <Link href="/feedback">Give feedback</Link>
           </Button>
         </div>
-        <div className="welcome-actions welcome-signin">
-          <Button variant="outline" asChild>
-            <Link href={`/signin${suffix}`}>Sign in</Link>
-          </Button>
-          {registration.available && (
-            <Button variant="outline" asChild>
-              <Link href={`/signup${suffix}`}>Create account</Link>
-            </Button>
-          )}
-          <DemoButton next={next} />
-        </div>
-        <p className="welcome-note">
-          The demo pod lives in this browser only. Nothing is shared. You can also{" "}
-          <Link href={`/signin${suffix}`}>use your own pod</Link>.
-        </p>
       </section>
-      <section className="welcome-section" aria-labelledby="apps-title">
-        <h2 id="apps-title">The apps</h2>
-        <p>Pick an app to explore. Early apps are still taking shape.</p>
-        <nav className="welcome-app-grid" aria-label="Suite apps">
-          {welcomeApps.map((app) => (
-            <Link
-              key={app.slug}
-              href={app.basePath}
-              className="welcome-card welcome-app-card"
-              data-app={app.slug}
-            >
-              <div className="welcome-app-heading">
-                <AppIcon app={app.slug} decorative />
-                <h3>{app.name}</h3>
+      <section className="welcome-section" aria-labelledby="companion-title">
+        <h2 id="companion-title">For developers and the curious</h2>
+        <details className="welcome-more">
+          <summary>{companionApps.length} standalone apps and tools</summary>
+          <nav className="welcome-app-grid" aria-label="Companion apps">
+            {companionApps.map((app) => (
+              <a
+                key={app.id}
+                href={app.href}
+                rel="noopener noreferrer"
+                className="welcome-card welcome-app-card"
+              >
+                <div className="welcome-app-heading">
+                  <h3>{app.name}</h3>
+                  <span className="welcome-status">{app.statusLabel}</span>
+                </div>
+                <p>{app.description}</p>
+              </a>
+            ))}
+          </nav>
+        </details>
+      </section>
+    </>
+  );
+}
+
+/** Signed out, a card opens its app in the demo pod rather than leading to a sign-in page. */
+function AppCards({ apps }: { apps: typeof welcomeApps }) {
+  const { active, status } = useAccounts();
+  const env = useSuiteEnvironment();
+  const demo = useDemoStart();
+  const router = useRouter();
+  const open = async (event: MouseEvent, href: string) => {
+    // A new tab or window opens the address itself.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (active || !env.NEXT_PUBLIC_SUITE_DEMO) return;
+    event.preventDefault();
+    if (demo.busy || status === "loading") return;
+    if (await demo.start()) router.push(href);
+  };
+  return (
+    <>
+      <div className="welcome-app-grid">
+        {apps.map((app) => (
+          <Link
+            key={app.slug}
+            href={app.basePath}
+            className="welcome-card welcome-app-card"
+            data-app={app.slug}
+            onClick={(event) => void open(event, app.basePath)}
+          >
+            <div className="welcome-app-heading">
+              <AppIcon app={app.slug} decorative />
+              <h3>{app.name}</h3>
+              {app.statusLabel !== "Ready to try" && (
                 <span className="welcome-status">{app.statusLabel}</span>
-              </div>
-              <p>{app.description}</p>
-            </Link>
-          ))}
-        </nav>
-        <h3 className="welcome-companion-title">Companion apps</h3>
-        <p>Standalone apps and tools that work with the suite.</p>
-        <nav className="welcome-app-grid" aria-label="Companion apps">
-          {companionApps.map((app) => (
-            <a
-              key={app.id}
-              href={app.href}
-              rel="noopener noreferrer"
-              className="welcome-card welcome-app-card"
-            >
-              <div className="welcome-app-heading">
-                <h4>{app.name}</h4>
-                <span className="welcome-status">{app.statusLabel}</span>
-              </div>
-              <p>{app.description}</p>
-            </a>
-          ))}
-        </nav>
-      </section>
-      <WelcomeVideos />
-      <section className="welcome-section welcome-feedback" aria-labelledby="feedback-title">
-        <h2 id="feedback-title">How to give feedback</h2>
-        <ol>
-          <li>Try a few things in the apps. Notice what works and what gets in the way.</li>
-          <li>Open Give feedback at any time. You will find it in the top bar of every app.</li>
-          <li>
-            Take a guided interview of about ten minutes, or just tell us something. You can type or
-            talk. Check the read-back before you submit.
-          </li>
-        </ol>
-        <Button asChild>
-          <Link href="/feedback">Give feedback</Link>
-        </Button>
-      </section>
+              )}
+            </div>
+            <p>{app.description}</p>
+          </Link>
+        ))}
+      </div>
+      {demo.error && <p role="alert">{demo.error}</p>}
     </>
   );
 }
