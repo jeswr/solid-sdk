@@ -2739,6 +2739,13 @@ export class AgentRuntime {
       throw new RejectError("capacity", detail);
     }
     admission.passIntegrity(checked);
+    const senderBlocked = checked.signedBy
+      ? this.senderBlock(message, checked.signedBy, this.now())
+      : undefined;
+    if (senderBlocked) {
+      this.recordBlockedSender(gate, senderBlocked);
+      throw new RejectError("not-authorised", "The principal blocked this sender.");
+    }
     const blocked = await this.checkInboundConfiguration(
       message,
       digestOf(message),
@@ -3984,6 +3991,21 @@ export class AgentRuntime {
       signedBy,
       at,
     })?.resolution;
+  }
+
+  private recordBlockedSender(
+    gate: InboundGate,
+    blocked: import("../trust/resolver.js").Resolution,
+  ): void {
+    gate.verdictEvent("source", "fail", blocked.path[0]?.says ?? blocked.answer, {
+      ...resolutionTrace(blocked, this.options.gates ?? {}),
+      reason: "not-authorised",
+    });
+    gate.decisionEvent(
+      "refuse",
+      "The principal blocked this sender; the message remains outside the core.",
+      "not-authorised",
+    );
   }
 
   private acceptRegisteredSender(
@@ -7079,15 +7101,7 @@ export class AgentRuntime {
       ? this.senderBlock(msg, checked.signedBy, at)
       : undefined;
     const refuseBlockedSender = (blocked: import("../trust/resolver.js").Resolution) => {
-      this.inbound.verdictEvent("source", "fail", blocked.path[0]?.says ?? blocked.answer, {
-        ...resolutionTrace(blocked, this.options.gates ?? {}),
-        reason: "not-authorised",
-      });
-      this.inbound.decisionEvent(
-        "refuse",
-        "The principal blocked this sender; the message remains outside the core.",
-        "not-authorised",
-      );
+      this.recordBlockedSender(this.inbound, blocked);
       return this.result("rejected", { reason: "not-authorised", outbound: [] });
     };
     if (seen && senderBlocked) {

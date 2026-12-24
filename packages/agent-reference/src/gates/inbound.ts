@@ -1718,6 +1718,7 @@ export class InboundGate {
         at,
         this.deps.identity.actor,
         (entry) => this.deps.record(entry),
+        this.deps.gate.resolver,
       );
       if (!node) return { verdict: "fail", reason: "evidence-invalid" };
       const claim = node.live as Claim,
