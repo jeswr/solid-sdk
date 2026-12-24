@@ -32,7 +32,7 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory as N3DataFactory, Store } from "n3";
-import { compareTerms, wellFormedLiteral } from "./compare.js";
+import { compareOrderedValues, orderedValue, wellFormedLiteral } from "./compare.js";
 import {
   compareExactDecimals,
   type DatatypeMapper,
@@ -2290,9 +2290,12 @@ class InvariantEvaluator {
       });
     if ("numbers" in test) {
       const decimal = this.factory.namedNode(`${XSD}decimal`);
+      const mine = orderedValue(value);
       return test.numbers.some((number) => {
         this.step();
-        return compareTerms(value, this.factory.literal(number, decimal)) === 0;
+        return (
+          compareOrderedValues(mine, orderedValue(this.factory.literal(number, decimal))) === 0
+        );
       });
     }
     if ("datatype" in test)
@@ -2324,15 +2327,19 @@ class InvariantEvaluator {
   private compares(e: Extract<InvariantExpression, { op: "compare" }>, focus: Term): boolean {
     const mine = this.objects(focus, e.path);
     const theirs = this.objects(focus, e.other);
-    if (e.relation === "lessThan" || e.relation === "lessThanOrEquals")
-      return mine.every((a) =>
-        theirs.every((b) => {
+    if (e.relation === "lessThan" || e.relation === "lessThanOrEquals") {
+      // Each value is read once: a long one compared with many is not worth reading each time.
+      const before = mine.map(orderedValue);
+      const after = theirs.map(orderedValue);
+      return before.every((a) =>
+        after.every((b) => {
           this.step();
-          const order = compareTerms(a, b);
+          const order = compareOrderedValues(a, b);
           // No order between them breaks the rule, as SHACL says.
           return order === -1 || (order === 0 && e.relation === "lessThanOrEquals");
         }),
       );
+    }
     const others = new Set(theirs.map(termKey));
     const shared = mine.filter((term) => others.has(termKey(term))).length;
     if (e.relation === "disjoint") return shared === 0;

@@ -239,6 +239,9 @@ export function shapeInvariants(
     const kinds = [...ValueTests, "or"].filter((name) => says(node, name));
     if (kinds.length !== 1) reject(node.value, "a rule asks one thing of a value");
     const kind = kinds[0] as string;
+    // Only one number is written with it, as `sh:minInclusive` and `sh:maxInclusive` of that number.
+    if (says(node, "maxInclusive") && kind !== "minInclusive")
+      reject(node.value, "a rule asks one thing of a value");
     let test: ValueTest;
     if (kind === "in") test = { terms: members(one(node, "in"), node.value, 256).map(shapeTerm) };
     else if (kind === "minInclusive") test = { numbers: [sameNumber(node)] };
@@ -385,7 +388,7 @@ export function shapeInvariants(
           const max = integer(node, "maxCount", 0);
           if (min !== undefined && max !== undefined && min > max)
             reject(node.value, "impossible count");
-          const tested = [...ValueTests, "or"].some((name) => says(node, name));
+          const tested = [...ValueTests, "maxInclusive", "or"].some((name) => says(node, name));
           return {
             op: "values",
             path: path.value,

@@ -2,6 +2,7 @@
 /** The order of raw literals, and what a manifest may ask for in rules between fields. */
 import { DataFactory } from "n3";
 import { describe, expect, it } from "vitest";
+import { wellFormedLiteral } from "./compare.js";
 import {
   compareTerms,
   defineModel,
@@ -67,6 +68,28 @@ describe("compareTerms", () => {
     expect(compareTerms(term(b), term(a))).toBeUndefined();
   });
 
+  it("reads a number however long its spelling is", () => {
+    // A cap on the length would let a long spelling of 5 escape "when the size is 5".
+    const long = `5.${"0".repeat(80)}^^decimal`;
+    expect(compareTerms(term(long), term("5^^integer"))).toBe(0);
+    expect(compareTerms(term(long), term(`5.${"0".repeat(80)}1^^decimal`))).toBe(-1);
+    expect(compareTerms(term(`${"0".repeat(80)}5^^integer`), term("5^^integer"))).toBe(0);
+    expect(
+      compareTerms(term(`-${"9".repeat(80)}^^integer`), term(`-${"9".repeat(81)}^^integer`)),
+    ).toBe(1);
+    expect(compareTerms(term("-0.0^^decimal"), term("0^^integer"))).toBe(0);
+  });
+
+  it("reads long runs of zeros in a time that grows with their length", () => {
+    // `/0+$/` took seconds for each of these.
+    const zeros = `${"0".repeat(100_000)}1`;
+    const started = performance.now();
+    const time = `2026-01-01T00:00:00.${zeros}Z^^dateTime`;
+    expect(compareTerms(term(time), term(time))).toBe(0);
+    expect(compareTerms(term(`1.${zeros}^^decimal`), term("1^^integer"))).toBe(1);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
   it("finds none between things that aren't literals", () => {
     const link = DataFactory.namedNode(EX);
     expect(compareTerms(link, link)).toBeUndefined();
@@ -116,6 +139,30 @@ const compare = (path: string, relation: string, other: string) => ({
   other: EX + other,
 });
 const values = (path: string, more: object) => ({ op: "values", path: EX + path, ...more });
+
+describe("wellFormedLiteral", () => {
+  it.each([
+    // The field reader has no JS value for these, but they are what their datatype says.
+    ["99999999999999999999^^positiveInteger", true],
+    ["18446744073709551615^^unsignedLong", true],
+    ["18446744073709551616^^unsignedLong", false],
+    ["-9223372036854775808^^long", true],
+    ["-9223372036854775809^^long", false],
+    ["-0^^nonNegativeInteger", true],
+    ["0^^positiveInteger", false],
+    ["+127^^byte", true],
+    ["128^^byte", false],
+    ["1.0^^integer", false],
+    ["2026-01-01+14:00^^date", true],
+    ["2026-01-01+14:01^^date", false],
+    ["2026-02-30^^date", false],
+    ["2026-01-01T00:00:00^^dateTimeStamp", false],
+    // The field reader still takes this older spelling, which SHACL doesn't.
+    ["-000001-01-01T00:00:00Z^^dateTime", false],
+  ])("%s: %s", (literal, right) => {
+    expect(wellFormedLiteral(term(literal))).toBe(right);
+  });
+});
 
 describe("a manifest's rules between fields", () => {
   it.each<[string, unknown]>([
