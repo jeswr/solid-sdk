@@ -10,6 +10,7 @@ import { expect, it, vi } from "vitest";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import type { EvidenceItem, JsonObject } from "../src/core/types.js";
 import { ruleSchema } from "../src/derive/rules.js";
+import { addContentScope, MAX_PEER_CONTENT_SCOPES } from "../src/gates/common.js";
 import { declaredPurpose } from "../src/gates/outbound.js";
 import { signMandate } from "../src/mechanisms/mandate.js";
 import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
@@ -49,6 +50,7 @@ const part = {
 const statusRef = "urn:status:publisher";
 const releaseConversation = "urn:conversation:catalogue-release";
 const otherConversation = "urn:conversation:catalogue-other";
+const sharedTaskId = "urn:task:shared";
 const service = { ...operation, version: "0.2" };
 const invoice = "urn:invoice:catalogue";
 const account = "urn:account:catalogue";
@@ -521,6 +523,87 @@ it("refuses a statement that expires while the recipient is verified", async () 
   refused(await f.send(admitted), "stale-data", f.runtime);
   // The wait recheck refuses before anything is staged for the record.
   expect(ledgerTypes(f)).not.toContain("message-out");
+});
+
+it("refuses a statement whose source loses its authority while the recipient is verified", async () => {
+  let advanceOnCheck = false;
+  const f = await fixture({
+    expiringAuthority: true,
+    gates: (controls) => ({
+      webId: {
+        resolve: async () => undefined,
+        recipient: async () => {
+          if (advanceOnCheck) controls.advance(1000);
+          return undefined;
+        },
+      },
+    }),
+  });
+  const admitted = await f.admit("urn:statement:catalogue");
+  advanceOnCheck = true;
+  refused(await f.send(admitted), "source-not-authoritative", f.runtime);
+  expect(ledgerTypes(f)).not.toContain("message-out");
+});
+
+/** The principal's own relay scope in `sharedTask`. */
+const own = { task: sharedTaskId, purpose: otherPurpose, sourceSubject: sender.party };
+
+/** A shared gate task where the principal admitted the statement for `otherPurpose` only. */
+async function sharedTask(gates: Partial<Gates> = {}) {
+  const f = await fixture({ prose: true, gates: () => ({ taskId: sharedTaskId, ...gates }) });
+  const jws = await f.statement("urn:statement:catalogue");
+  expect(await f.admitJws(jws, { purpose: otherPurpose, subject: sender.party })).toEqual({
+    admitted: 1,
+    refused: 0,
+  });
+  const evidence = f.credential(jws);
+  const deliver = async (i: number, declared: string) =>
+    f.runtime.receive(
+      await craftSigned(f.peer, {
+        ...f.message(i),
+        body: { operation, input: {}, basis: { kind: "public" }, purpose: declared },
+        evidence: [evidence],
+      }),
+    );
+  const scopes = () =>
+    Object.values(f.store.load().contextItems)
+      .flat()
+      .filter((item) => item.id === "urn:statement:catalogue")
+      .at(-1)?.contentAdmission?.scopes;
+  return { ...f, evidence, deliver, scopes };
+}
+
+it("adds no relay scope for a peer message that asks for more evidence", async () => {
+  const f = await sharedTask({
+    actionClaims: [{ action: operation.id, claims: ["credit.score"] }],
+  });
+  expect((await f.deliver(1, purpose)).admitted).not.toBe(true);
+  expect(f.scopes()).toEqual([own]);
+});
+
+it("marks the relay scope of an admitted peer message with its origin", async () => {
+  const f = await sharedTask();
+  expect(await f.deliver(1, purpose)).toMatchObject({ admitted: true });
+  // The principal's own scope for the same task and purpose is not repeated for a peer.
+  expect(await f.deliver(2, otherPurpose)).toMatchObject({ admitted: true });
+  expect(f.scopes()).toEqual([
+    own,
+    { task: sharedTaskId, purpose, sourceSubject: sender.party, origin: "peer" },
+  ]);
+});
+
+it("bounds the relay scopes peers can add and keeps the principal's own", () => {
+  let scopes = addContentScope([], own);
+  for (let i = 0; i < MAX_PEER_CONTENT_SCOPES + 2; i++)
+    scopes = addContentScope(scopes, { ...own, purpose: `urn:purpose:${i}`, origin: "peer" });
+  expect(scopes).toHaveLength(MAX_PEER_CONTENT_SCOPES + 1);
+  expect(scopes[0]).toEqual(own);
+  expect(scopes[1]?.purpose).toBe("urn:purpose:2");
+  // The principal's own admission of a scope a peer added first replaces the peer's.
+  const adopted = addContentScope(scopes, { ...own, purpose: "urn:purpose:2" });
+  expect(adopted.filter((scope) => scope.purpose === "urn:purpose:2")).toEqual([
+    { ...own, purpose: "urn:purpose:2" },
+  ]);
 });
 
 it("refuses a statement that expires while the record mirror flushes the staged release", async () => {

@@ -18,6 +18,7 @@
  * its gates (trace sink, configuration, names, resolver, the principal's limits), and rule
  * text generated from the policy that produced a verdict.
  */
+import { digestOf } from "../core/canonical.js";
 import type { Iri } from "../core/types.js";
 import type { LoadedMandate, MandateRule } from "../mechanisms/mandate.js";
 import { vocabularyLabel } from "../model/labels.js";
@@ -132,6 +133,27 @@ export interface ContentAdmissionScope {
   readonly task: Iri;
   readonly purpose?: Iri;
   readonly sourceSubject?: Iri;
+  /** Set when a peer's admitted message added the scope; absent for the principal's own. */
+  readonly origin?: "peer";
+}
+
+/** The most relay scopes that peers' messages may add to one content statement. */
+export const MAX_PEER_CONTENT_SCOPES = 64;
+
+/**
+ * Add one admission scope. The principal's own scope stands in place of a peer's equal one, and
+ * the oldest peer scope gives way at the limit; the principal's own scopes are never dropped.
+ */
+export function addContentScope(
+  scopes: readonly ContentAdmissionScope[],
+  scope: ContentAdmissionScope,
+): ContentAdmissionScope[] {
+  const key = ({ origin: _origin, ...rest }: ContentAdmissionScope) => digestOf(rest);
+  const equal = scopes.find((prior) => key(prior) === key(scope));
+  if (equal && (!equal.origin || scope.origin)) return [...scopes];
+  const next = [...scopes.filter((prior) => prior !== equal), scope];
+  const peers = next.filter((prior) => prior.origin === "peer");
+  return peers.length > MAX_PEER_CONTENT_SCOPES ? next.filter((prior) => prior !== peers[0]) : next;
 }
 
 /**

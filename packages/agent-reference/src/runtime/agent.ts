@@ -13774,6 +13774,7 @@ export class AgentRuntime {
       digest: string;
       contentDigest: string;
       quality: StatementQualityNode;
+      sourceAccepted: () => boolean;
     }[] = [];
     const refuseBinding = (reason: string): never => {
       this.outbound.stopEvidence(message.id, reason);
@@ -13879,6 +13880,8 @@ export class AgentRuntime {
           digest: digestOf(claim),
           contentDigest: String(claim.contentDigest),
           quality,
+          sourceAccepted: () =>
+            this.inbound.sourceStillAccepted(claim, claim.subject ?? scope?.sourceSubject),
         });
       }
       if (
@@ -14037,6 +14040,7 @@ export class AgentRuntime {
           return "evidence-invalid";
         const fitness = this.inbound.statementFitness(binding.quality, this.now());
         if (fitness.verdict !== "pass") return fitness.reason ?? "evidence-invalid";
+        if (!binding.sourceAccepted()) return "source-not-authoritative";
         if (!afterGate) continue;
         // The outbound gate applied the terms; recheck them at the current time after its waits.
         const terms = this.outbound.distributionTerms(

@@ -169,6 +169,7 @@ import { assessSourceAuthority, type Resolution } from "../trust/resolver.js";
 import {
   type AdmittedFact,
   type AuthorityRefusal,
+  addContentScope,
   alternativeInstalled,
   type ContentAdmissionScope,
   CURABLE_CLAIM_FAILURES,
@@ -338,6 +339,15 @@ const OUTCOME_VERDICT: Record<InboundOutcome, Verdict> = {
   "ask-principal": "ask-principal",
   refuse: "fail",
 };
+
+/** A recomputed or opaque derivation takes its source authority from its admitted inputs. */
+function inheritsInputAuthority(claim: Claim): boolean {
+  return (
+    Boolean(claim.derivation) &&
+    ((claim.derivation as JsonObject).assurance === "recomputed" ||
+      opaqueDerivation(claim as JsonObject))
+  );
+}
 
 export class InboundGate {
   private activePaymentDocument: unknown;
@@ -1846,11 +1856,7 @@ export class InboundGate {
     // agent is still about the account holder.
     // Recomputed outputs get their source authority from their admitted original inputs.
     // The source phase below verifies the rule, exact inputs, output and inherited terms.
-    if (
-      metadata.method === "derived" &&
-      s.derivation &&
-      ((s.derivation as JsonObject).assurance === "recomputed" || opaqueDerivation(s as JsonObject))
-    )
+    if (metadata.method === "derived" && inheritsInputAuthority(s))
       return {
         verdict: "pass",
         reason: "source-accepted",
@@ -2226,6 +2232,26 @@ export class InboundGate {
     return result;
   }
 
+  /**
+   * Whether the current trust rules and own list still accept this statement's own source. It
+   * reads local rules only, so a caller can repeat it after every wait. Organisation status and
+   * the inputs of a derived statement need lookups, so the full assessment checks those once.
+   */
+  sourceStillAccepted(claim: Claim, about: Iri | undefined): boolean {
+    if (claim.method === "derived" && inheritsInputAuthority(claim)) return true;
+    const lookup = {
+      evaluator: this.deps.identity.actor,
+      source: claim.issuer,
+      claimType: claim.claimType,
+      ...(about ? { subject: about } : {}),
+      at: this.deps.now(),
+    };
+    const { outcome } =
+      this.deps.gate.resolver?.resolveSource(lookup) ?? this.deps.trust.assessSource(lookup);
+    const permitted = this.deps.gate.claimSources?.[claim.claimType];
+    return outcome === "accepted" && (!permitted || permitted.includes(claim.issuer));
+  }
+
   private derivationSourceCheck(authorities = new Set<Iri>()) {
     const recordedBlocks = new Set<string>();
     return (issuer: string, claimType: string, subject: string | undefined): boolean => {
@@ -2329,6 +2355,8 @@ export class InboundGate {
       referenceTermsChecked?: "read" | "translated-read";
       /** The task a content statement admitted without a task id may later be relayed in. */
       contentTask?: string;
+      /** A message's statement gains its relay scope only when the message is admitted. */
+      deferContentScope?: true;
     },
     phase: "source" | "terms" | "fitness",
     cache: Map<string, ClaimAssessment>,
@@ -3084,7 +3112,11 @@ export class InboundGate {
       }),
       admittedPurpose: need.purpose,
       ...(typeof c.contentDigest === "string" && {
-        contentAdmission: { scopes: this.contentScopes(c, subject, need) },
+        contentAdmission: {
+          scopes: need.deferContentScope
+            ? this.priorContentScopes(c)
+            : this.contentScopes(c, subject, need),
+        },
       }),
       statement: c as JsonObject,
       identifiers: identifiersIn(c),
@@ -3125,17 +3157,44 @@ export class InboundGate {
     c: Claim,
     subject: Iri | undefined,
     need: { purpose?: Iri; taskId?: string; contentTask?: string },
+    origin?: "peer",
   ): ContentAdmissionScope[] {
-    const prior = this.deps.memory.facts.get(c.id ?? digestOf(c));
-    const scopes = prior?.digest === digestOf(c) ? [...contentScopesOf(prior)] : [];
+    const scopes = this.priorContentScopes(c);
     const task = this.deps.gate.taskId ?? need.taskId ?? need.contentTask;
     if (!task) return scopes;
     const scope: ContentAdmissionScope = {
       task,
       ...(need.purpose ? { purpose: need.purpose } : {}),
       ...(!c.subject && subject ? { sourceSubject: subject } : {}),
+      ...(origin ? { origin } : {}),
     };
-    return scopes.some((s) => digestOf(s) === digestOf(scope)) ? scopes : [...scopes, scope];
+    return addContentScope(scopes, scope);
+  }
+
+  private priorContentScopes(c: Claim): ContentAdmissionScope[] {
+    const prior = this.deps.memory.facts.get(c.id ?? digestOf(c));
+    return prior?.digest === digestOf(c) ? [...contentScopesOf(prior)] : [];
+  }
+
+  /** Record the relay scope of a content statement whose peer message was admitted. */
+  admitPeerContent(
+    c: Claim,
+    subject: Iri | undefined,
+    need: { purpose?: Iri; taskId?: string },
+  ): void {
+    const { memory } = this.deps;
+    const digest = digestOf(c);
+    const fact = memory.facts.get(c.id ?? digest);
+    if (typeof c.contentDigest !== "string" || fact?.digest !== digest) return;
+    const contentAdmission = { scopes: this.contentScopes(c, subject, need, "peer") };
+    const admitted = { ...fact, contentAdmission };
+    const certified = this.certifiedAt.get(fact);
+    if (certified) this.certifiedAt.set(admitted, certified);
+    memory.facts.set(fact.id, admitted);
+    for (const items of Object.values(memory.contexts))
+      for (const [index, item] of items.entries())
+        if (item.id === fact.id && item.digest === digest)
+          items[index] = { ...item, contentAdmission };
   }
 
   /** The memory event for an admitted claim, labelled with source, method, age and terms. */
@@ -4212,7 +4271,7 @@ export class Admission {
     const claims = this.claims(msg);
     this.useAt ??= this.deps.now();
     const at = this.useAt;
-    const need = { ...this.need(conv, msg), at };
+    const need = { ...this.need(conv, msg), at, deferContentScope: true as const };
     const terms = this.messageTerms(conv, msg, claims.length > 0, at);
     if (terms.verdict === "fail") {
       this.refuse(terms.reason, "no agreement covers this exchange");
@@ -4537,6 +4596,8 @@ export class Admission {
     if (noAuthorityCheck && (!msg.from.onBehalfOf || msg.from.onBehalfOf === this.signedBy?.party))
       this.rememberConfiguration(msg);
     this.outcome = "admit";
+    for (const claim of this.admittedClaims)
+      this.gate.admitPeerContent(claim, msg.from.onBehalfOf, need);
     this.gate.decisionEvent(
       "admit",
       this.claimsAdmitted
