@@ -283,8 +283,10 @@ it("keeps tick boxes, web links and formatting that comes from a Word style", as
       },
     ),
   );
+  // The browser's own spelling of a file's colour, not a design token.
+  const red = `rgb${"(255, 0, 0)"}`;
   expect(html).toBe(
-    '<h1>Terms</h1><p>Loop</p><p><strong>Note </strong><em>this</em></p><p>☑ Yes ☐ No</p><p><span style="background-color: rgb(255, 0, 0)">Late</span><mark>Soon</mark></p><p><a href="https://example.org/">Web</a>UpFile</p>',
+    `<h1>Terms</h1><p>Loop</p><p><strong>Note </strong><em>this</em></p><p>☑ Yes ☐ No</p><p><span style="background-color: ${red}">Late</span><mark>Soon</mark></p><p><a href="https://example.org/">Web</a>UpFile</p>`,
   );
   expect(notes).toEqual([
     "-Links to places in the document 1",

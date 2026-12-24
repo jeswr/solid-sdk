@@ -35,7 +35,8 @@ function notes(content: DocumentFragment) {
     reference.replaceWith(reference.textContent as string);
   const list = [...content.children].findLast(
     (element) =>
-      element.tagName === "OL" && /^(?:foot|end)note-/.test(element.firstElementChild?.id ?? ""),
+      element.tagName === "OL" &&
+      element.querySelector(':scope > li[id^="footnote-"], :scope > li[id^="endnote-"]'),
   );
   if (!list) return;
   for (const back of list.querySelectorAll('a[href*="note-ref-"]')) {
