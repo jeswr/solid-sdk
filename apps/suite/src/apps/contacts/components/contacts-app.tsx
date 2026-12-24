@@ -111,15 +111,39 @@ function ContactsChrome({ children }: { children: ReactNode }) {
   const [wide, setWide] = useState(false);
   const returnPath = useRef("/contacts");
   const openedId = useRef<string | null>(null);
+  // The list filters while someone types. The address follows once they pause, so that going back
+  // and reloading find the same list.
+  const sought = params.get("q") ?? "";
+  const [typed, setTyped] = useState<string>();
+  const written = useRef(sought);
+  const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(pause.current), []);
+  useEffect(() => {
+    // Another address than the one written here: that one says what to look for.
+    if (sought === written.current) return;
+    written.current = sought;
+    clearTimeout(pause.current);
+    setTyped(undefined);
+  }, [sought]);
   const restoreFocus = useRef(false);
   const listHost = useRef<HTMLDivElement>(null);
   /** The best match of the search in the list, once it is shown. */
   const bestMatch = useRef<ListContact>(undefined);
+  /** The address's own choices, with this to look for. */
+  const withQuery = (text: string) => {
+    const next = new URLSearchParams(params.toString());
+    const q = text.trim();
+    if (q) next.set("q", q);
+    else next.delete("q");
+    written.current = q;
+    return next.toString() && `?${next}`;
+  };
   const open = (contact: ListContact) => {
     openedId.current = contact.id;
-    router.push(
-      `/contacts/c/${encodeContactRef(state.bookUrl, contact.id)}${params.toString() ? `?${params.toString()}` : ""}`,
-    );
+    clearTimeout(pause.current);
+    const query = withQuery(typed ?? sought);
+    returnPath.current = basePath + query;
+    router.push(`/contacts/c/${encodeContactRef(state.bookUrl, contact.id)}${query}`);
   };
   useEffect(() => {
     const query = matchMedia("(min-width: 1024px)");
@@ -135,6 +159,13 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     pathname.startsWith("/contacts/label/");
   if (listRoute) returnPath.current = pathname + (params.toString() ? `?${params.toString()}` : "");
   if (pathname === "/contacts/new") returnPath.current = "/contacts";
+  const basePath: string =
+    ref || formRoute ? (returnPath.current.split("?")[0] as string) : pathname;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Another view is the trigger.
+  useEffect(() => {
+    clearTimeout(pause.current);
+    setTyped(undefined);
+  }, [basePath]);
   const close = () => {
     restoreFocus.current = true;
     router.push(returnPath.current);
@@ -239,7 +270,16 @@ function ContactsChrome({ children }: { children: ReactNode }) {
   const detail = ref ? (
     <ContactDetail contactRef={ref} onClose={close} onDeleted={leave} />
   ) : undefined;
-  const basePath = ref || formRoute ? (returnPath.current.split("?")[0] as string) : pathname;
+  const filter = (text: string) => {
+    setTyped(text);
+    clearTimeout(pause.current);
+    pause.current = setTimeout(() => {
+      if (text.trim() === sought) return;
+      const query = withQuery(text);
+      returnPath.current = basePath + query;
+      router.replace(pathname + query, { scroll: false });
+    }, 400);
+  };
   return (
     <AppFrame
       app="contacts"
@@ -249,11 +289,13 @@ function ContactsChrome({ children }: { children: ReactNode }) {
         placeholder: "Search Contacts",
         action: basePath,
         scopeLabel: "Contacts",
-        query: params.get("q") ?? "",
+        query: typed ?? sought,
+        ...(formRoute ? {} : { onChange: filter }),
         suggest: true,
         onSubmit: (q) => {
-          // Enter lists the matches; Enter again opens the first of them.
-          if (q && q === params.get("q") && bestMatch.current) open(bestMatch.current);
+          clearTimeout(pause.current);
+          // The matches are listed as you type, so Enter opens the first of them.
+          if (q && q === (typed ?? sought).trim() && bestMatch.current) open(bestMatch.current);
           else router.push(q ? `${basePath}?q=${encodeURIComponent(q)}` : basePath);
         },
       }}
@@ -323,7 +365,13 @@ function ContactsChrome({ children }: { children: ReactNode }) {
               className={ref && !wide ? "con-list-host con-hidden" : "con-list-host"}
             >
               <MigrationBanner />
-              <ContactsList path={basePath} openId={openId} onOpen={open} bestMatch={bestMatch} />
+              <ContactsList
+                path={basePath}
+                query={typed ?? sought}
+                openId={openId}
+                onOpen={open}
+                bestMatch={bestMatch}
+              />
             </div>
             {!wide && detail}
           </>
@@ -342,7 +390,7 @@ export function ContactsApp({ children }: { children: ReactNode }) {
             <ContactsChrome>{children}</ContactsChrome>
           </UsageProvider>
         </ContactsProvider>
-        <Toaster position="bottom-center" />
+        <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>
   );

@@ -64,7 +64,7 @@ test.afterAll(async () => {
 /** Types the WebID into this side's card, then completes the server's own login and consent. */
 async function signIn(page: Page, side: "source" | "target", account: CssAccount) {
   const card = page.getByRole("region", { name: `${side} connection` });
-  await card.getByRole("textbox", { name: "WebID" }).fill(account.webId);
+  await card.getByRole("textbox", { name: "Account ID" }).fill(account.webId);
   const [popup] = await Promise.all([
     context.waitForEvent("page"),
     card.getByRole("button", { name: "Continue", exact: true }).click(),

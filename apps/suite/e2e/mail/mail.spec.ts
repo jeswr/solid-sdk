@@ -179,9 +179,9 @@ test("imports, reads with the keyboard, stars, archives and searches a mailbox",
   if ((page.viewportSize()?.width ?? 1280) < 768)
     await page.getByRole("button", { name: "Search mail", exact: true }).click();
   await page
-    .getByRole("searchbox", { name: "Search mail", exact: true })
+    .getByRole("combobox", { name: "Search mail", exact: true })
     .fill('subject:"Re: Saturday at the garden"');
-  await page.getByRole("searchbox", { name: "Search mail", exact: true }).press("Enter");
+  await page.getByRole("combobox", { name: "Search mail", exact: true }).press("Enter");
   await expect(page.locator("tr[data-thread]")).toHaveCount(1);
   await expect(page.locator("tr[data-thread]")).toContainText("Re: Saturday at the garden");
   // Leaves the header's search button, whose tooltip stays open while it has focus.

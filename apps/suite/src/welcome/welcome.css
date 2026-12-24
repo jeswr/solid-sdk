@@ -244,9 +244,16 @@ a.welcome-app-card:hover {
 }
 .walkthrough-dock-heading {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+.walkthrough-dock-heading > button:first-child {
+  min-width: 0;
+}
+.walkthrough-dock-heading > button:first-child > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .walkthrough-dock h2 {
   font-size: 1rem;
@@ -263,7 +270,20 @@ a.welcome-app-card:hover {
   .welcome-playlist {
     grid-template-columns: 1fr;
   }
+}
+/* On phones the guide keeps off the tab bar and the round create button: one line beside the
+   button when collapsed, above it when open. */
+@media (max-width: 767px) {
   .walkthrough-dock {
-    bottom: calc(76px + env(safe-area-inset-bottom));
+    right: 16px;
+    left: 16px;
+    bottom: calc(56px + 16px + 56px + 16px + env(safe-area-inset-bottom));
+    width: auto;
+    max-height: 50dvh;
+  }
+  .walkthrough-dock[data-collapsed] {
+    right: 88px;
+    bottom: calc(56px + 16px + env(safe-area-inset-bottom));
+    padding: 4px;
   }
 }

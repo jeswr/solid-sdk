@@ -40,7 +40,7 @@ test("different-account validation and unavailable production loopback auth", as
   page,
 }, info) => {
   await page.goto("/signin");
-  const address = page.getByRole("textbox", { name: "WebID", exact: true });
+  const address = page.getByRole("textbox", { name: "Account ID", exact: true });
   await expect(address).toBeVisible();
   await accessible(page);
   await screenshot(page, "signin", info.project.name);
@@ -136,7 +136,7 @@ test("unsafe next cannot redirect the demo outside the suite", async ({ page }) 
 
 test("expired sessions keep content inert until reauthentication or signout", async ({ page }) => {
   await page.goto("/signin");
-  await page.getByRole("textbox", { name: "WebID", exact: true }).fill("https://example.org/");
+  await page.getByRole("textbox", { name: "Account ID", exact: true }).fill("https://example.org/");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toBeVisible();
   await page.evaluate(() =>

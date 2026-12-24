@@ -526,6 +526,7 @@
   /* A drag starts after a short hold; until then a finger scrolls the strip. */
   touch-action: manipulation;
   -webkit-touch-callout: none;
+  -webkit-user-select: none;
   user-select: none;
 }
 .sld-film-slide:hover {
@@ -774,7 +775,7 @@
 .sld-library {
   max-width: 75rem;
   margin-inline: auto;
-  padding: 1.5rem clamp(1rem, 3vw, 2rem) 3rem;
+  padding: var(--page-top) var(--page-inline) 3rem;
 }
 .sld-page {
   display: flex;
@@ -810,9 +811,6 @@
   aspect-ratio: 16 / 9;
   background: var(--surface);
   color: var(--primary);
-}
-.sld-fab[data-slot] {
-  display: none;
 }
 .sld-find {
   display: flex;
@@ -942,6 +940,7 @@
   color: white;
   outline: none;
   touch-action: pan-y pinch-zoom;
+  -webkit-user-select: none;
   user-select: none;
 }
 .sld-present[data-idle] {
@@ -1187,23 +1186,6 @@
   }
   .sld-file svg {
     display: block;
-  }
-  .sld-new[data-slot] {
-    display: none;
-  }
-  .sld-fab[data-slot] {
-    position: fixed;
-    right: 16px;
-    bottom: calc(72px + var(--phone-bottom, 0px));
-    z-index: 10;
-    display: inline-flex;
-    width: 56px;
-    height: 56px;
-    border-radius: 50%;
-    box-shadow: var(--shadow-2);
-  }
-  html[data-phone-keyboard] .sld-fab[data-slot] {
-    display: none;
   }
   .sld-library {
     padding-bottom: 7rem;

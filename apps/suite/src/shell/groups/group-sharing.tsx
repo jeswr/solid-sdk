@@ -4,18 +4,22 @@
 "use client";
 import { type RoleGrant, readGrants, removeGrant } from "@jeswr/pod-access/roles";
 import { GROUP_UNSAFE, type SharedGroup } from "@jeswr/suite-groups";
-import { Button, type SharingPerson, toast } from "@jeswr/suite-ui";
+import { useT } from "@jeswr/suite-i18n/react";
+import { Avatar, AvatarFallback, Button, type SharingPerson, toast } from "@jeswr/suite-ui";
 import {
   createContext,
   type Ref,
   useContext,
   useEffect,
+  useId,
   useImperativeHandle,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { useDisplayPreferences } from "../settings/display";
 import { bounded, SAVE_WRITE_TIMEOUT_MS, ShareTimeoutError } from "../share/bounded";
+import styles from "../share/share.module.css";
 import { useShareNames, useShareSession } from "../share/share-people";
 import { useNeedsConnection } from "../sync/requires-online";
 import { type GroupsSession, groupDirectory } from "./client";
@@ -29,6 +33,8 @@ import { type GroupsSession, groupDirectory } from "./client";
 export const GroupRemovalContext = createContext<((group: string) => () => void) | undefined>(
   undefined,
 );
+const memberCount = ({ members }: SharedGroup) =>
+  members.length === 1 ? "1 member" : `${members.length} members`;
 /** Roles a group can hold. */
 export type GroupRole = "viewer" | "editor";
 /** The dialog's one Add button shares with the groups that were picked through this. */
@@ -84,6 +90,9 @@ export function GroupSharing({
   ref?: Ref<GroupSharingHandle>;
 }) {
   const connection = useNeedsConnection();
+  const { accountIds } = useDisplayPreferences();
+  const rowId = useId();
+  const t = useT();
   const onRemoval = useContext(GroupRemovalContext);
   const [groups, setGroups] = useState<SharedGroup[]>([]);
   const [grants, setGrants] = useState<RoleGrant[]>([]);
@@ -162,7 +171,7 @@ export function GroupSharing({
     if (!ready) return [[], []];
     const named = groups.map((group) => ({
       webId: group.id,
-      displayName: `${group.name} · ${group.members.length} members`,
+      displayName: `${group.name} · ${memberCount(group)}`,
     }));
     return [
       removeOnly ? [] : named.filter((group) => !complete.has(group.webId)),
@@ -282,33 +291,50 @@ export function GroupSharing({
       {connection.disabled && <p role="status">{connection.reason}</p>}
       {message && <p role="status">{message}</p>}
       {saving && <p role="status">Saving access…</p>}
-      {grants.map((grant) => {
-        if (grant.agent.type !== "group") return null;
-        const groupId = grant.agent.id;
-        const group = groups.find((group) => group.id === groupId);
-        return (
-          <div key={groupId} className="su-stack">
-            <strong>
-              {group?.name ?? groupId} · {grant.role}
-            </strong>
-            {group && <span className="su-account-id">{groupId}</span>}
-            {grant.inherited && <p>This access comes from a folder. Remove it there.</p>}
-            <details>
-              <summary>{group?.members.length ?? "Unknown"} members</summary>
-              <GroupMembers members={group?.members ?? []} />
-            </details>
-            <Button
-              variant="ghost"
-              disabled={disabled || saving || grant.inherited || connection.disabled}
-              onClick={() =>
-                void save((signal, onGone) => remove(signal, groupId, onGone), groupId)
-              }
-            >
-              Remove group access
-            </Button>
-          </div>
-        );
-      })}
+      <ul className={styles.people}>
+        {grants.map((grant, index) => {
+          if (grant.agent.type !== "group") return null;
+          const groupId = grant.agent.id;
+          const group = groups.find((group) => group.id === groupId);
+          const name = group?.name ?? `Group from ${new URL(groupId).host}`;
+          return (
+            <li key={groupId} className={styles.person} aria-label={name}>
+              <Avatar>
+                <AvatarFallback>{name.slice(0, 1).toUpperCase()}</AvatarFallback>
+              </Avatar>
+              <div className={styles.identity}>
+                <strong id={`${rowId}-${index}`}>{name}</strong>
+                {/* Someone else's group has no name here, so its address tells which it is. */}
+                {(accountIds || !group) && <span className={styles.account}>{groupId}</span>}
+                {group && (
+                  <details className={styles.account}>
+                    <summary>{memberCount(group)}</summary>
+                    <GroupMembers members={group.members} />
+                  </details>
+                )}
+                {grant.inherited && (
+                  <span className={styles.account}>
+                    This access comes from a folder. Remove it there.
+                  </span>
+                )}
+              </div>
+              {/* A role is only ever raised by adding again, so it is shown, not offered. */}
+              <span>{t(`sharing.${grant.role}`)}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                aria-describedby={`${rowId}-${index}`}
+                disabled={disabled || saving || grant.inherited || connection.disabled}
+                onClick={() =>
+                  void save((signal, onGone) => remove(signal, groupId, onGone), groupId)
+                }
+              >
+                Remove group access
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
       <a href="/settings/groups">Manage groups &amp; family</a>
     </section>
   );

@@ -38,7 +38,8 @@ vi.mock("../src/apps/contacts/state/contacts-context", () => ({
 
 import { ContactsList } from "../src/apps/contacts/components/contacts-list";
 
-const list = (path = "/contacts") => h(ContactsList, { path, onOpen: vi.fn() });
+const list = (path = "/contacts") =>
+  h(ContactsList, { path, query: new URLSearchParams(env.params).get("q") ?? "", onOpen: vi.fn() });
 beforeEach(() => {
   env.params = "";
   env.status = "ready";

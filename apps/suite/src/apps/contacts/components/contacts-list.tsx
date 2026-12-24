@@ -24,7 +24,15 @@ import {
 import { ArrowDownAZ, Plus, Search, Star, Users } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   CONTACT_HUES,
   contactAvatar,
@@ -148,11 +156,14 @@ function Highlight({
 }
 export function ContactsList({
   path,
+  query: typed,
   openId,
   onOpen,
   bestMatch,
 }: {
   path: string;
+  /** What is typed in the header's search box, or in the address. */
+  query: string;
   /** The contact shown beside the list, marked in it. */
   openId?: string | undefined;
   onOpen(contact: ListContact): void;
@@ -164,7 +175,8 @@ export function ContactsList({
   const { usage } = useUsage();
   const frequent = path === "/contacts/frequent";
   const params = useSearchParams();
-  const query = params.get("q") ?? "";
+  // Typing stays quick in a long list: the matches follow when there is time for them.
+  const query = useDeferredValue(typed);
   const clearedParams = new URLSearchParams(params.toString());
   clearedParams.delete("q");
   // Not `URLSearchParams.size`: older browsers lack it, and every other filter would be lost.

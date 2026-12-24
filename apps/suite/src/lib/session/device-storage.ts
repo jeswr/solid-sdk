@@ -13,6 +13,7 @@
  */
 import { CALENDAR_CACHE_PREFIX } from "@/apps/calendar/state/offline-cache";
 import { CONTACTS_CACHE_PREFIX, CONTACTS_OUTBOX_PREFIX } from "@/apps/contacts/state/offline-cache";
+import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy";
 import {
   CAPTURE_QUEUE_PREFIX,
   CHANGE_QUEUE_PREFIX,
@@ -166,6 +167,13 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   },
   {
     prefix: CALENDAR_CACHE_PREFIX,
+    owns: byWebId,
+    shared: true,
+    atSignOut: "delete",
+    copy: true,
+  },
+  {
+    prefix: HOME_TODAY_PREFIX,
     owns: byWebId,
     shared: true,
     atSignOut: "delete",

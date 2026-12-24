@@ -436,7 +436,7 @@ it.each(
   if (callback === "observer") {
     await act(() => vi.advanceTimersByTime(0));
     expect(JSON.parse(localStorage.getItem("suite.recent.v1.one") ?? "[]")).toMatchObject([
-      { title: document.title, href: "/search" },
+      { title: "Search", href: "/search" },
     ]);
   }
   localStorage.setItem(pinScope(one), "one");

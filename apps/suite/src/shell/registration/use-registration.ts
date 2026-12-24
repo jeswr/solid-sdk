@@ -35,11 +35,8 @@ import {
   type UsernameAvailability,
 } from "./types";
 
-/** Shown on /signin when /signup is visited without registration (a catalog key). */
-export const SIGNUP_UNAVAILABLE_KEY = "signin.unavailable" as const;
 /** The English text, for the registration flow's errors, which are not translated yet. */
 export const SIGNUP_UNAVAILABLE_NOTE: string = en.signin.unavailable;
-export const SIGNUP_UNAVAILABLE_PARAM = "signup";
 
 const NO_FIXTURE: RegistrationFixture = { available: false, failOnce: [] };
 

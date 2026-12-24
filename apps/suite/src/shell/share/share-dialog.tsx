@@ -212,6 +212,13 @@ export function ShareDialog(props: ShareDialogProps) {
         <Content
           {...(mobile ? { side: "bottom" as const } : {})}
           className={styles.dialog}
+          onOpenAutoFocus={(event) => {
+            // Its first control would be "Copy link" at the bottom, while access is loading.
+            event.preventDefault();
+            (event.currentTarget as HTMLElement)
+              .querySelector<HTMLElement>("[data-share-title]")
+              ?.focus();
+          }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             restoreFocus.current?.focus();
@@ -313,6 +320,18 @@ function SharingContent({
     document.getElementById(focusAfterSave)?.focus();
     setFocusAfterSave("");
   }, [focusAfterSave, saving]);
+  // On to the box for people once it can be used, unless the person has moved. Not on a phone,
+  // where it would bring up the keyboard.
+  const loaded = !!state;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once the access has loaded.
+  useEffect(() => {
+    if (!loaded || mobile) return;
+    const dialog = header.current?.closest('[role="dialog"]');
+    if (!document.activeElement?.matches("[data-share-title]")) return;
+    dialog
+      ?.querySelector<HTMLElement>('[data-share-row="add"] input:not(:disabled)')
+      ?.focus({ preventScroll: true });
+  }, [loaded]);
   // AUTHORED-BY Claude Opus 5.5: a save disables (or removes) the control that started it, so
   // the browser drops focus. Once the save settles, return focus to that control (when it sits in
   // the changed row), else to the row's first control, else to the "People with access" heading.
@@ -751,9 +770,16 @@ function SharingContent({
           />
         )}
         <div>
-          <Title>Share {name}</Title>
+          <Title tabIndex={-1} data-share-title="" className="outline-none">
+            Share {name}
+          </Title>
           <Description>
-            {state ? shareSubtitle(state) : error ? "Sharing unavailable" : "Loading sharing…"}
+            {/* Save is offered only to make an item's parts match what is shown. */}
+            {state
+              ? shareSubtitle(state, additionalAction?.label === "Save")
+              : error
+                ? "Sharing unavailable"
+                : "Loading sharing…"}
           </Description>
         </div>
       </div>
@@ -828,6 +854,8 @@ function SharingContent({
               <PeoplePicker
                 contacts={{ people: recipients, state: { kind: "ready" } }}
                 addButton={false}
+                // Focus starts here, and the list would cover who has access.
+                openOnFocus={false}
                 placeholder={canAddGroups ? "Name, group or account ID" : "Name or account ID"}
                 help={
                   canAddGroups

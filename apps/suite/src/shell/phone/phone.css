@@ -67,19 +67,9 @@ html[data-phone] body:not(:has(.suite-shell, .shell-public, .shell-error-page, .
   padding-block: var(--phone-top) var(--phone-bottom);
 }
 
-/* Buttons and notices that float over a page sit above the tab bar, wherever that is. */
+/* Notices that float over a page sit above the tab bar, wherever that is. The shell's own
+   stylesheet does the same for the round create button. */
 @media (max-width: 767px) {
-  html[data-phone]
-    :is(
-      .drv-fab-slot,
-      .sht-fab-slot,
-      .docs-fab[data-slot],
-      .fm-fab[data-slot],
-      .pub-fab[data-slot],
-      .sld-fab[data-slot]
-    ) {
-    bottom: calc(56px + var(--space-4) + var(--phone-bottom));
-  }
   html[data-phone] :is(.drv-dock, .drv-docks) {
     bottom: calc(56px + var(--space-4) + 64px + var(--phone-bottom));
   }
@@ -100,12 +90,12 @@ html[data-phone-keyboard]
 :is(
   .suite-tabbar-slot,
   .suite-bottom-tabs,
-  .drv-fab-slot,
-  .sht-fab-slot,
-  .docs-fab[data-slot],
-  .fm-fab[data-slot],
-  .pub-fab[data-slot],
-  .sld-fab[data-slot]
+  [class*="-fab"],
+  .con-new-contact,
+  .create-button-phone,
+  .mail-compose-button,
+  .media-add,
+  .pho-upload-mobile
 ) {
   display: none;
 }

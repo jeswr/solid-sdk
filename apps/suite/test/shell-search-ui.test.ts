@@ -571,27 +571,32 @@ it("offers the whole suite under an app's own search box", async () => {
       },
     }),
   );
-  const input = screen.getByRole("searchbox", { name: "Search in Drive" });
+  const input = screen.getByRole("combobox", { name: "Search in Drive" }) as HTMLInputElement;
   await act(() => input.focus());
-  expect(screen.queryByRole("link")).toBeNull();
-  fireEvent.input(input, { target: { value: " tea & cake " } });
-  const link = screen.getByRole("link", { name: "Search all of Solid Suite for “tea & cake”" });
+  expect(input.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.change(input, { target: { value: " tea & cake " } });
+  expect(input.getAttribute("aria-expanded")).toBe("true");
+  const link = screen.getByRole("option", { name: "Search all of Solid Suite for “tea & cake”" });
   expect(link.getAttribute("href")).toBe("/search?q=tea+%26+cake");
   await accessible();
   // Opened in a new tab, the search here stays as it was.
+  link.addEventListener("click", (event) => event.preventDefault(), { once: true });
   fireEvent.click(link, { ctrlKey: true });
   expect(link.isConnected).toBe(true);
+  // The box keeps the focus and names the option the arrows are on.
   key("ArrowDown");
-  expect(document.activeElement).toBe(link);
-  key("ArrowUp");
   expect(document.activeElement).toBe(input);
+  expect(input.getAttribute("aria-activedescendant")).toBe(link.id);
   key("Escape");
-  expect(screen.queryByRole("link")).toBeNull();
-  expect(document.activeElement).toBe(input);
-  fireEvent.input(input, { target: { value: "tea" } });
+  expect(screen.queryByRole("option")).toBeNull();
+  expect(input.hasAttribute("aria-activedescendant")).toBe(false);
+  key("ArrowDown");
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  fireEvent.change(input, { target: { value: "tea" } });
   fireEvent.submit(input);
   expect(onSubmit).toHaveBeenCalledWith("tea");
-  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.queryByRole("option")).toBeNull();
+  expect(input.value).toBe("tea");
 });
 
 it("shows the address's app filter and clears every filter, and the address, at once", async () => {
@@ -676,27 +681,153 @@ it("lists the app's own matches while typing, and its chip widens the search", a
   const onSubmit = vi.fn();
   const box = { placeholder: "Search bookmarks", action: "/bookmarks", scopeLabel: "in Bookmarks" };
   shell.source = { search };
-  render(h(AppSearch, { app: "docs", search: { ...box, suggest: true, onSubmit } }));
-  const input = screen.getByRole("searchbox", { name: "Search bookmarks" });
+  render(h(AppSearch, { app: "docs", search: { ...box, onSubmit } }));
+  const input = screen.getByRole("combobox", { name: "Search bookmarks" });
   await act(() => input.focus());
-  fireEvent.input(input, { target: { value: "project" } });
-  const matches = await screen.findByRole("list", { name: "Matches in Bookmarks" });
+  fireEvent.change(input, { target: { value: "project" } });
+  const matches = await screen.findByRole("group", { name: "Matches in Bookmarks" });
   expect(search.mock.lastCall?.[1].scope).toBe("docs");
-  const own = within(matches).getAllByRole("link");
+  const own = within(matches).getAllByRole("option");
   expect(own.length).toBeGreaterThan(0);
+  expect(screen.getByRole("status").textContent).toBe(`${own.length} result`);
   await accessible();
   key("ArrowDown");
-  expect(document.activeElement).toBe(own[0]);
+  expect(own[0]?.getAttribute("aria-selected")).toBe("true");
+  const opened = vi.fn((event: Event) => event.preventDefault());
+  own[0]?.addEventListener("click", opened);
+  key("Enter");
+  expect(opened).toHaveBeenCalledOnce();
+  expect(onSubmit).not.toHaveBeenCalled();
+  expect(screen.queryByRole("listbox")).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "in Bookmarks, remove scope" }));
-  expect(screen.queryByRole("list", { name: "Matches in Bookmarks" })).toBeNull();
-  const everywhere = screen.getByRole("searchbox", { name: "Search everywhere" });
-  fireEvent.input(everywhere, { target: { value: "project" } });
+  const everywhere = screen.getByRole("combobox", { name: "Search everywhere" });
+  fireEvent.change(everywhere, { target: { value: "project" } });
+  await screen.findByRole("group", { name: "Matches everywhere" });
+  expect(search.mock.lastCall?.[1].scope).toBeUndefined();
   fireEvent.submit(everywhere);
   expect(onSubmit).not.toHaveBeenCalled();
   expect(push).toHaveBeenCalledWith("/search?q=project");
   fireEvent.click(screen.getByRole("button", { name: "Everywhere, search only in Bookmarks" }));
-  expect(screen.getByRole("searchbox", { name: "Search bookmarks" })).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "Search bookmarks" })).toBeTruthy();
+});
+
+it("tells a page that filters itself what is typed, and lists no second copy of its matches", async () => {
+  const search = vi.fn(source.search);
+  const onChange = vi.fn();
+  shell.source = { search };
+  const box = { placeholder: "Search", action: "/contacts", scopeLabel: "in Contacts", onChange };
+  render(h(AppSearch, { app: "contacts", search: box }));
+  const input = screen.getByRole("combobox");
+  await act(() => input.focus());
+  fireEvent.change(input, { target: { value: "project" } });
+  expect(onChange).toHaveBeenLastCalledWith("project");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(search).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "in Contacts, remove scope" }));
+  fireEvent.change(input, { target: { value: "projec" } });
+  await screen.findByRole("group", { name: "Matches everywhere" });
+  expect(onChange).not.toHaveBeenCalledWith("projec");
+});
+
+it("follows an app's own search address, and an app can leave out its matches", async () => {
+  const search = vi.fn(source.search);
+  shell.source = { search };
+  const box = { placeholder: "Search", action: "/drive/search", scopeLabel: "in Drive" };
+  render(h(AppSearch, { app: "drive", search: { ...box, query: "project", suggest: false } }));
+  const input = screen.getByRole("combobox") as HTMLInputElement;
+  expect(input.value).toBe("project");
+  await act(() => input.focus());
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(search).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "a b" } });
+  fireEvent.submit(input);
+  expect(push).toHaveBeenLastCalledWith("/drive/search?q=a%20b");
+  fireEvent.change(input, { target: { value: "" } });
+  fireEvent.submit(input);
+  expect(push).toHaveBeenLastCalledWith("/drive/search");
+});
+
+it("finds apps and settings by name or by what they do, in every search", async () => {
+  shell.source = answer([]);
+  const onOpen = vi.fn();
+  const global = render(h(GlobalSearch, { source: answer([]), onOpen, onSeeAll: vi.fn() }));
+  let input = screen.getByRole("combobox");
+  await act(() => input.focus());
+  fireEvent.change(input, { target: { value: "dark mode" } });
+  const group = () => screen.getByRole("group", { name: "Apps and settings" });
+  expect(within(group()).getByRole("option", { name: "AppearanceSettings" })).toBeTruthy();
+  await waitFor(() =>
+    expect(screen.getByText("Nothing in your storage matches “dark mode”")).toBeTruthy(),
+  );
+  await accessible();
+  key("ArrowDown");
+  key("Enter");
+  expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ href: "/settings/appearance" }));
+  global.unmount();
+
+  const box = { placeholder: "Search in Drive", action: "/drive/search", scopeLabel: "in Drive" };
+  const app = render(h(AppSearch, { app: "drive", search: box }));
+  input = screen.getByRole("combobox");
+  await act(() => input.focus());
+  fireEvent.change(input, { target: { value: "money" } });
+  expect(within(group()).getByRole("option").getAttribute("href")).toBe("/money");
+  app.unmount();
+
+  render(h(SearchResultsView, { query: "export", results: [] }));
+  const places = screen.getByRole("region", { name: "Apps and settings" });
+  expect(within(places).getByRole("link").getAttribute("href")).toBe("/settings/export");
+  expect(screen.getByRole("status").textContent).toBe("Nothing in your storage matches “export”");
+});
+
+it("lists settings in the palette once something is typed", async () => {
+  render(h(CommandPalette, { open: true, onOpenChange: vi.fn(), onSearch: vi.fn(), source: null }));
+  expect(screen.queryByRole("option", { name: "Settings: Export" })).toBeNull();
+  const input = screen.getByRole("combobox");
+  fireEvent.change(input, { target: { value: "export" } });
+  await waitFor(() =>
+    expect(screen.getByRole("option", { selected: true }).textContent).toBe("Settings: Export"),
+  );
+  fireEvent.change(input, { target: { value: "takeout" } });
+  const place = await screen.findByRole("option", { name: "ExportSettings" });
+  await waitFor(() => expect(place.getAttribute("aria-selected")).toBe("true"));
+  await accessible();
+  fireEvent.click(place);
+  expect(push).toHaveBeenCalledWith("/settings/export");
+});
+
+it("chooses the first match once the palette's items arrive, unless the person has chosen", async () => {
+  const found = [
+    { ...(items[8] as SearchResult), id: "one", title: "Lisbon trip", href: "/docs/one" },
+    { ...(items[8] as SearchResult), id: "two", title: "Lisbon budget", href: "/docs/two" },
+  ];
+  render(
+    h(CommandPalette, {
+      open: true,
+      onOpenChange: vi.fn(),
+      onSearch: vi.fn(),
+      source: answer(found),
+    }),
+  );
+  const input = screen.getByRole("combobox");
+  const chosen = () => screen.getByRole("option", { selected: true }).textContent;
+  fireEvent.change(input, { target: { value: "lisbon" } });
+  await waitFor(() => expect(chosen()).toContain("Search for"));
+  await waitFor(() => expect(chosen()).toContain("Lisbon trip"));
+  expect(
+    document.getElementById(input.getAttribute("aria-activedescendant") as string)?.textContent,
+  ).toContain("Lisbon trip");
+  expect(screen.getByRole("status").textContent).toBe("2 results");
+  // Another search, where the person moves before the items arrive.
+  fireEvent.change(input, { target: { value: "lisbo" } });
+  await waitFor(() => expect(screen.queryByRole("option", { name: /^Lisbon/ })).toBeNull());
+  fireEvent.keyDown(input, { key: "End" });
+  await screen.findByRole("option", { name: /^Lisbon trip/ });
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(chosen()).toContain("Search for");
+  fireEvent.keyDown(input, { key: "Home" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(push).toHaveBeenCalledWith("/docs/one");
 });
 
 it("says what a task's date is", () => {

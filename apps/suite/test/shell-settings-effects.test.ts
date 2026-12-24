@@ -237,13 +237,17 @@ describe("command palette sources", () => {
     const raw = JSON.stringify([
       { title: "Plan", href: "/docs/d/abc", viewedAt: "2026-12-01T10:00:00.000Z" },
       { title: "Settings", href: "/settings/storage", viewedAt: "2026-12-01T09:00:00.000Z" },
-      { title: "Drive", href: "/drive", viewedAt: "2026-12-01T08:00:00.000Z" },
+      { title: "My Drive", href: "/drive/my", viewedAt: "2026-12-01T08:00:00.000Z" },
+      { title: "Tasks · Solid Suite", href: "/tasks", viewedAt: "2026-12-01T07:00:00.000Z" },
     ]);
+    // Not Tasks: a page with only its app's name is in the palette already, under "Go to".
     expect(paletteRecentItems(raw)).toEqual([
       { id: "/docs/d/abc", title: "Plan", href: "/docs/d/abc", app: "docs" },
-      { id: "/drive", title: "Drive", href: "/drive", app: "drive" },
+      { id: "/drive/my", title: "My Drive", href: "/drive/my", app: "drive" },
     ]);
-    expect(paletteRecentItems(raw, 1)).toHaveLength(1);
+    expect(paletteRecentItems(raw, undefined, 1)).toHaveLength(1);
+    // Nor the page that is open.
+    expect(paletteRecentItems(raw, "/docs/d/abc").map(({ id }) => id)).toEqual(["/drive/my"]);
     expect(paletteRecentItems(null)).toEqual([]);
   });
   it("builds create actions that navigate to real routes", () => {

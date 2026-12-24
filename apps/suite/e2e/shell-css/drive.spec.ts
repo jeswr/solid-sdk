@@ -18,7 +18,7 @@ test("Drive keeps its search route and details state in the authenticated shell"
       .getByRole("grid", { name: "My Drive", exact: true })
       .or(page.getByRole("heading", { name: "Your Drive is empty", exact: true })),
   ).toBeVisible({ timeout: 30_000 });
-  const search = page.getByRole("searchbox", { name: "Search in Drive", exact: true });
+  const search = page.getByRole("combobox", { name: "Search in Drive", exact: true });
   await search.fill("report");
   await search.press("Enter");
   // This route is compiled on its first dev navigation. The fixture-backed Drive

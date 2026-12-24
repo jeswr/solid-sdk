@@ -34,7 +34,7 @@ async function openDemo(phone: Phone) {
 test("a first launch opens sign-in, clear of the system bars", async ({ phone }) => {
   await phone.launch();
   await phone.page.waitForURL(`${APP}/signin/`);
-  const card = phone.page.getByRole("form", { name: "Sign in with your WebID" });
+  const card = phone.page.getByRole("form", { name: "Sign in with your account ID" });
   await expect(card).toBeVisible();
   const width = await phone.page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBe(phone.page.viewportSize()?.width);

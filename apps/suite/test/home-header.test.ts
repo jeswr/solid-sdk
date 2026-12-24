@@ -48,12 +48,19 @@ describe("Home header access seam", () => {
       hour: "numeric",
       minute: "2-digit",
     });
-    const render = (props: { offline?: boolean; asOf?: number }) =>
+    const render = (props: { offline?: boolean; asOf?: number; todayOnly?: boolean }) =>
       renderToStaticMarkup(
         createElement(HomeHeader, { displayName: "Alice Wilder", now: base.now, ...props }),
       );
     expect(render({ offline: true, asOf })).toContain(
       `You&#x27;re offline. This is your pod as of ${time}.`,
+    );
+    // Kept overnight, it says which day.
+    const day = render({ offline: true, asOf: asOf - 24 * 60 * 60 * 1000 });
+    expect(day).toContain("31");
+    expect(day).toContain("Oct");
+    expect(render({ offline: true, asOf, todayOnly: true })).toContain(
+      `These are your events and tasks as of ${time}.`,
     );
     expect(render({ asOf })).not.toContain("offline");
     expect(render({ offline: true })).not.toContain("as of");

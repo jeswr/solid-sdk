@@ -45,5 +45,10 @@ export interface SignInCardProps {
   onAccount(account: SignInRecentAccount): void;
   onCancel?(): void;
   footer?: ReactNode;
+  /**
+   * What the host offers someone without an account, such as a demo. When given (`null` counts),
+   * a "New here?" part leads the sign-in step and lists every provider's own website.
+   */
+  newcomer?: ReactNode;
   webIdHelpHref?: string;
 }

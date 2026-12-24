@@ -43,7 +43,7 @@ test("scenario 2: sign in with a WebID", async ({ page }) => {
 
 test("scenario 2: invalid URL shows the discovery error", async ({ page }) => {
   await page.goto("/signin");
-  const address = page.getByRole("textbox", { name: "WebID", exact: true });
+  const address = page.getByRole("textbox", { name: "Account ID", exact: true });
   await address.fill("not-a-url");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveText(
