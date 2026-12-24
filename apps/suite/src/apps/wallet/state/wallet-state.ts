@@ -265,8 +265,7 @@ export function createWalletState(
     }
   }
   /** The deletes that can be taken back, without this one. */
-  const without = (item: WalletRecord) =>
-    snapshot.undoable?.filter((entry) => entry.item !== item);
+  const without = (item: WalletRecord) => snapshot.undoable?.filter((entry) => entry.item !== item);
   function remove(item: WalletRecord) {
     available(item.url);
     ++readVersion;
