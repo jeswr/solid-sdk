@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-5 -->
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # @jeswr/solid-task-model
 
@@ -51,7 +52,9 @@ takes the first acceptable IRI among its values.
 - Trackers: `Tracker`, `TrackerData`, `buildTracker`, `parseTracker`, `serializeTracker`,
   `DEFAULT_WORKFLOW`, `canTransition`.
 - Contacts: `ContactBook`, `Contact`, `ContactGroup`, plus build, parse, and serialise helpers for
-  address books, people, groups, and their indexes.
+  address books, people, groups, and their indexes. `contactPointKind` and `withContactPointKind`
+  read and change the type of a phone or email; `phoneIri` and `phoneParts` write and read `tel:`
+  addresses. See [Contacts](#contacts).
 - Vocabulary constants for `wf`, Dublin Core, PROV-O, schema.org, vCard, ACL, and RDF.
 - Node-only SHACL helpers from `@jeswr/solid-task-model/shape`; browser-safe focused entries are
   available at `/task`, `/tracker`, and `/contacts`.
@@ -90,7 +93,7 @@ Compared with the published [`shapes/task.ttl`](./shapes/task.ttl), which is unc
   assignee have that rule in the model. The facade keeps the read policy: the first valid value of a
   single field, every valid member of a set, and the stored spelling.
 
-Tracker and contacts remain hand-written for subsequent migrations.
+Tracker and contacts remain hand-written; [below](#why-contacts-are-not-generated) says why contacts are.
 
 `src/generated/` contains the manifest, runtime shim, declarations, normalized SHACL and
 input/output hashes. Never edit these files directly. The public `src/task.ts` facade
@@ -116,7 +119,9 @@ node scripts/check-codegen.mjs
 
 `test/codegen.test.ts` regenerates every artifact byte-for-byte, including the lockfile.
 All 180 original tests remain unchanged, including the export contract, snapshots,
-cross-app fixtures and hardened IRI tests. `test/compatibility.test.ts` adds byte-level
+cross-app fixtures and hardened IRI tests. The export contract has since gained the contact
+helpers, and one contacts test changed: the literal WebID that SolidOS writes is now read, where
+it used to throw. `test/compatibility.test.ts` adds byte-level
 Turtle/JSON checks, strict built-declaration checks, facade policy checks and divergence
 pins. The runtime dependency must remain in a published mirror: generated declarations
 reference its types, so it cannot be declared inlined.
@@ -191,12 +196,82 @@ express first-valid recovery with exact lexical identity. State uses generated `
 and `endedAt` accessors, descriptions use two generated fields, and IRI reads retain the
 package's existing guarded object-by-object policy. No generator or runtime code is changed.
 
-## Contact edits
+## Contacts
 
-Removing an address affects only an attached address. Replacing structured values
-preserves child nodes still used by another contact. Email and telephone reads skip
-structured literals while retaining valid siblings. Birthday reads validate the full
+| Field of `ContactData` and `Contact` | RDF written | Also read |
+| --- | --- | --- |
+| `phones`, `emails` | `vcard:hasTelephone [ a vcard:Cell ; vcard:value <tel:…> ]`, `vcard:hasEmail [ a vcard:Home ; vcard:value <mailto:…> ]` | a named node, `vcard:hasValue`, a direct link |
+| `phoneTypes`, `emailTypes` | the `rdf:type` of those nodes | any other class |
+| `birthday` | `vcard:bday "1990-04-21"^^xsd:date` | a date-time, a plain string |
+| `birthdayMonthDay` | `vcard:bday "--04-21"^^xsd:gMonthDay` | a plain string, `--0421` |
+| `jobTitle`, `role` | `vcard:title`, `vcard:role` text | |
+| `websites` | `vcard:url <https://…>` | `vcard:hasURL`, a node with a value |
+| `webId` | `vcard:url [ a vcard:WebId ; vcard:value <https://…> ]` | the address as text (SolidOS), a direct link |
+
+### Types of phones and emails
+
+`phones` and `emails` stay lists of addresses. Their types are beside them, by address:
+
+```ts
+contact.phoneTypes; // { "tel:+442079460018": ["work", "fax"], "tel:999": [] }
+contactPointKind(contact.phoneTypes[phone]); // "mobile" | "home" | "work" | "other"
+contact.setPhones(phones, {
+  ...contact.phoneTypes,
+  [phone]: withContactPointKind(contact.phoneTypes[phone], "home"), // ["home", "fax"]
+});
+```
+
+The names are `mobile` (`vcard:Cell`), `home`, `work`, `voice`, `fax`, `pager`, `text`, `video` and
+`textphone`. Any other class is given by its IRI, and stays when the kind changes. The vCard ontology
+has no class for "other", so it is written as no type at all.
+
+Callers that know nothing of types keep working. An address without an entry keeps the types it has,
+or gets `vcard:Cell` or `vcard:Home` when it is new. `parsePerson` leaves `phoneTypes` or
+`emailTypes` out when every type is that default. Earlier versions wrote the default on everything,
+so "mobile" or "home" on an older contact may only mean that nobody chose.
+
+### Phone numbers
+
+`phoneIri` turns a number as people write it into an RFC 3966 address: `+44 (0)20 7946 0018 ext. 12`
+is `tel:+442079460018;ext=12`, `999` is `tel:999` and `*100#` is `tel:*100%23`. The digits after a
+pause (`,,12`) are taken as an extension, as libphonenumber does. It returns `undefined` for
+anything else. `phoneParts` gives the number, extension and `phone-context` back. RFC 3966 asks for a `phone-context` on numbers without a country code. None is
+made up here, and other Solid apps leave it out as well. Numbers that differ only in separators are
+the same number; a different extension makes a different one.
+
+### Birthdays, job titles and websites
+
+- The ontology gives `vcard:bday` the range `xsd:dateTime`, `xsd:dateTimeStamp` or `xsd:gYear`, which
+  leaves out both forms used here. `xsd:date` is what SolidOS writes, and `xsd:gMonthDay` is the XSD
+  type for a day without a year, which the Google Contacts connector also writes.
+  `birthday` never holds a partial date, so existing callers are not given one.
+- `vcard:title` is the job and `vcard:role` the function, as in vCard. SolidOS shows and edits only
+  the role, so a title written here is not seen there.
+- A contact without a `vcard:WebId` node has its first `vcard:url` read as the WebID, since older apps
+  wrote it so. `setWebsites` therefore adds such a node when it is missing, empty if there is no WebID.
+  Set the WebID before the websites.
+
+### Edits
+
+Every setter leaves alone what it doesn't own. A phone, email or website that stays keeps its node,
+its spelling and any statement another app added; a value that can't be read, such as a phone given
+as text, is never removed. Writing back what was read changes nothing, except that `setPhones` and
+`setEmails` give a directly linked address a node of its own. They store the addresses in the order
+given, since some apps take the first for the main one, except that a named node can't be moved. A
+removed value goes with its node, unless something else points at that node. A node shared with another contact is not changed: this contact gets a copy
+of the value and types. `setWebId` leaves the websites, which earlier versions removed.
+
+Removing an address affects only an attached address. Birthday reads validate the full
 four-digit-year XSD date or date-time, including the timezone, before returning its date part.
+
+### Why contacts are not generated
+
+There is no contacts model in Concord, and the federation's contacts sector describes another one
+(`contact:Contact`, not `vcard:Individual`). A Concord model could not replace this code yet:
+`@jeswr/federation-codegen` gives every record an IRI and cannot write or read the blank nodes that
+SolidOS requires for phones, emails and addresses, nor a property that holds an address or a node.
+Moving only the plain text fields would split one model over two sources. Contacts can move once the
+generator supports nested blank nodes.
 
 ## Links
 
