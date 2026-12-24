@@ -1009,7 +1009,13 @@
     var res = { checks: Object.create(null), outcome: null, idle: true };
     if (!pass) return res;
     pass.checks.forEach(function (c) {
-      if (c.i <= i) res.checks[c.check] = c.verdict;
+      if (c.i > i) return;
+      // One pass can run a check on several items. The light keeps a failure, and an item the
+      // check does not apply to says nothing about the others; a hold may be settled by either.
+      var had = res.checks[c.check];
+      if (had === "fail" && c.verdict === "pass") return;
+      if (had && had !== "ask-principal" && c.verdict === "not-applicable") return;
+      res.checks[c.check] = c.verdict;
     });
     res.outcome = pass.decisions.findLast((decision) => decision.i <= i)?.outcome ?? null;
     res.idle = !(i >= pass.start && i <= pass.end);

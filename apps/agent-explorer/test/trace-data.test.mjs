@@ -309,6 +309,17 @@ test("an approval hold does not take in a later run about another action", () =>
   const state = AX.gateAt(other, "a", "outbound-gate", 3);
   assert.equal(state.outcome, "SEND");
   assert.equal(state.checks["limits-approval"], undefined);
+  // Several items through one check: the light keeps what matters.
+  const light = (...verdicts) => {
+    const events = verdicts.map((verdict) => check(1, "sha-256:one", "disclosure", verdict));
+    return AX.gateAt({ events }, "a", "outbound-gate", events.length - 1).checks.disclosure;
+  };
+  assert.equal(light("pass", "not-applicable"), "pass");
+  assert.equal(light("fail", "pass", "not-applicable"), "fail");
+  assert.equal(light("not-applicable", "pass"), "pass");
+  assert.equal(light("pass", "fail"), "fail");
+  assert.equal(light("ask-principal", "pass"), "pass");
+  assert.equal(light("ask-principal", "not-applicable"), "not-applicable");
 });
 
 test("importer omits only attachment bytes over 2 KB, preserving boundary and metadata", () => {
