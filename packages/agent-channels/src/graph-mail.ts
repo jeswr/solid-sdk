@@ -7,6 +7,7 @@ import { assertEmailAddress, assertFooter, type EmailConfig, inspectEmail } from
 import { ChannelParseError, ResponseSizeRefusedError } from "./errors.js";
 import {
   DELTA_INITIAL,
+  deletedMessage,
   deltaLink,
   expiredDeltaState,
   GraphMimeSizeRefusedError,
@@ -156,6 +157,11 @@ export function createGraphMailReader(options: GraphMailReaderOptions): ChannelB
               tokens,
               "read",
             );
+            // Deleted after it was listed: skip it like a tombstone, so later mail still arrives.
+            if (await deletedMessage(response)) {
+              state.pending.shift();
+              continue;
+            }
             raw = await mimeBody(response);
           } catch (error) {
             let digest: string;

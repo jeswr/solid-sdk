@@ -1,5 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { type AnyMessage, canonicalJson, type Json, type JsonObject } from "@jeswr/agent-model";
+import {
+  type AnyMessage,
+  canonicalJson,
+  type Json,
+  type JsonObject,
+  proseText,
+} from "@jeswr/agent-model";
 import { envelope } from "../direct/shared.js";
 
 const SUMMARY_START = "--- Summary generated from the signed statement ---";
@@ -19,6 +25,29 @@ function isTimeSlot(value: Json): value is { start: string; end: string } {
     typeof value.start === "string" &&
     typeof value.end === "string"
   );
+}
+
+/**
+ * A prose reply's text in full, marked as a model's (UNS-13). Every line is quoted, so the text
+ * cannot pass for a line of the summary.
+ */
+function proseLines(m: AnyMessage): string[] {
+  const text = proseText(m);
+  if (text === undefined) return [];
+  return [
+    `Text written by a model on behalf of ${m.from.onBehalfOf}:`,
+    ...text.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/).map((line) => `> ${line}`),
+  ];
+}
+
+/** One-line copy of a message for channels that show its whole body as JSON. */
+export function bodyText(m: AnyMessage): string {
+  const text = proseText(m);
+  return `Agent ${m.kind}: ${canonicalJson(m.body)}${
+    text === undefined
+      ? ""
+      : `\nText written by a model on behalf of ${m.from.onBehalfOf}: ${canonicalJson(text)}`
+  }`;
 }
 
 /** Deterministic, parity-critical summary lines for one message. */
@@ -74,6 +103,7 @@ export function summaryLines(m: AnyMessage): string[] {
       lines.push(
         `Operation: ${m.body.operation.id} v${m.body.operation.version}`,
         `Output fields: ${Object.keys(m.body.output).sort().join(", ")}`,
+        ...proseLines(m),
       );
       break;
     case "receipt":
