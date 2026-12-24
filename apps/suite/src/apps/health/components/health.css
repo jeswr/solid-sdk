@@ -1619,3 +1619,141 @@ section > .hlt-records {
 .hlt-info-note .hlt-text-button {
   margin-top: var(--space-2);
 }
+
+/* Summary for an appointment (AUTHORED-BY Claude Opus 5.6) */
+.hlt-visit-presets {
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+}
+.hlt-visit-include {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: var(--space-1) var(--space-4);
+}
+.hlt-visit-include legend,
+.hlt-visit-ask label {
+  font-weight: 500;
+  margin-bottom: var(--space-1);
+}
+.hlt-visit-include input {
+  flex: none;
+}
+.hlt-visit-ask {
+  display: grid;
+  gap: var(--space-1);
+}
+.hlt-visit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+}
+.hlt-visit-actions p {
+  flex: 1 1 16rem;
+}
+.hlt-visit {
+  display: grid;
+  gap: var(--space-5);
+  max-width: 50rem;
+  overflow-wrap: break-word;
+}
+.hlt-visit section {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.hlt-visit h3 {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.hlt-visit table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.hlt-visit caption {
+  text-align: left;
+  color: var(--foreground-muted);
+  padding-bottom: var(--space-1);
+}
+.hlt-visit :is(th, td) {
+  text-align: left;
+  vertical-align: top;
+  padding: var(--space-1) var(--space-3) var(--space-1) 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.hlt-visit thead th {
+  font-weight: 600;
+}
+.hlt-visit tbody th {
+  font-weight: 500;
+}
+.hlt-visit section > p {
+  font-size: var(--text-sm);
+}
+.hlt-visit-note {
+  display: block;
+  font-weight: 400;
+  color: var(--foreground-muted);
+  white-space: pre-line;
+}
+.hlt-visit .hlt-visit-questions {
+  font-size: var(--text-md);
+  white-space: pre-wrap;
+}
+@media print {
+  /* Named: a plain @page would set every app's paper, as styles stay loaded between apps. */
+  @page suite-health {
+    margin: 15mm;
+  }
+  body:has(.hlt-visit) {
+    page: suite-health;
+    background: white;
+  }
+  .hlt-export:has(> .hlt-visit) {
+    max-width: none;
+    padding: 0;
+  }
+  .hlt-export:has(> .hlt-visit) > :not(.hlt-visit),
+  body:has(.hlt-visit) :is(.hlt-save-status, [data-sonner-toaster]) {
+    display: none;
+  }
+  .hlt-visit {
+    /* Dark ink on paper, whichever theme the screen has. */
+    --foreground: black;
+    --foreground-muted: #444;
+    --border: #999;
+    display: block;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    color: black;
+    background: white;
+    font-size: 10.5pt;
+  }
+  .hlt-visit section {
+    display: block;
+    margin-top: 5mm;
+  }
+  .hlt-visit :is(table, caption, section > p) {
+    font-size: 9.5pt;
+  }
+  .hlt-visit table + table,
+  .hlt-visit table + p {
+    margin-top: 3mm;
+  }
+  .hlt-visit h3 {
+    break-after: avoid;
+  }
+  .hlt-visit tr {
+    break-inside: avoid;
+  }
+  .hlt-visit :is(th, td) {
+    padding-block: 0.8mm;
+  }
+}
