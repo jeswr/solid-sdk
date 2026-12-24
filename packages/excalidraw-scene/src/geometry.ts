@@ -1,14 +1,9 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
-import { isColour } from "./parse.js";
-import { type Bounds, ELEMENT_TYPES, type Point, type Scene, type SceneElement } from "./types.js";
+import { isColour, isKnown } from "./parse.js";
+import type { Bounds, Point, Scene, SceneElement } from "./types.js";
 export function isRenderable(e: SceneElement): boolean {
-  return (
-    !e.isDeleted &&
-    (ELEMENT_TYPES as readonly string[]).includes(e.type) &&
-    isColour(e.strokeColor) &&
-    isColour(e.backgroundColor)
-  );
+  return !e.isDeleted && isKnown(e) && isColour(e.strokeColor) && isColour(e.backgroundColor);
 }
 export function rotatePoint([x, y]: Point, [cx, cy]: Point, angle: number): Point {
   const c = Math.cos(angle),
@@ -45,9 +40,18 @@ export function resizeHandle(e: SceneElement, handle: string): Point {
     e.angle,
   );
 }
+const FIELDS = ["x", "y", "width", "height", "angle", "points"] as const;
+const boxes = new WeakMap<SceneElement, { from: unknown[]; bounds: Bounds }>();
+/** The box around a shape as it is turned. Kept while the fields it comes from stay the same. */
 export function elementBounds(e: SceneElement): Bounds {
-  if (!(ELEMENT_TYPES as readonly string[]).includes(e.type))
-    return { x: 0, y: 0, width: 0, height: 0 };
+  if (!isKnown(e)) return { x: 0, y: 0, width: 0, height: 0 };
+  const kept = boxes.get(e);
+  if (kept && FIELDS.every((name, i) => kept.from[i] === e[name])) return kept.bounds;
+  const bounds = measureBounds(e);
+  boxes.set(e, { from: FIELDS.map((name) => e[name]), bounds });
+  return bounds;
+}
+function measureBounds(e: SceneElement): Bounds {
   const centre = elementCentre(e);
   const points: readonly Point[] = e.points?.length
     ? e.points
@@ -72,17 +76,20 @@ export function elementBounds(e: SceneElement): Bounds {
 }
 export function sceneBounds(scene: Scene, ids?: readonly string[]): Bounds {
   const only = ids && new Set(ids);
-  const elements = scene.elements.filter((e) => (!only || only.has(e.id)) && isRenderable(e));
-  if (!elements.length) return { x: 0, y: 0, width: 1, height: 1 };
-  const boxes = elements.map(elementBounds);
-  const x = Math.min(...boxes.map((b) => b.x)),
-    y = Math.min(...boxes.map((b) => b.y));
-  return {
-    x,
-    y,
-    width: Math.max(...boxes.map((b) => b.x + b.width)) - x,
-    height: Math.max(...boxes.map((b) => b.y + b.height)) - y,
-  };
+  let x = Infinity,
+    y = Infinity,
+    right = -Infinity,
+    bottom = -Infinity;
+  for (const e of scene.elements) {
+    if ((only && !only.has(e.id)) || !isRenderable(e)) continue;
+    const b = elementBounds(e);
+    x = Math.min(x, b.x);
+    y = Math.min(y, b.y);
+    right = Math.max(right, b.x + b.width);
+    bottom = Math.max(bottom, b.y + b.height);
+  }
+  if (x === Infinity) return { x: 0, y: 0, width: 1, height: 1 };
+  return { x, y, width: right - x, height: bottom - y };
 }
 export function elementsInBox(scene: Scene, box: Bounds): string[] {
   return scene.elements
@@ -107,6 +114,15 @@ function distanceToSegment([x, y]: Point, [ax, ay]: Point, [bx, by]: Point): num
 }
 export function hitTest(e: SceneElement, point: Point, tolerance = 6): boolean {
   if (!isRenderable(e)) return false;
+  const reach = Math.max(0, tolerance) + e.strokeWidth;
+  const box = elementBounds(e);
+  if (
+    point[0] < box.x - reach ||
+    point[1] < box.y - reach ||
+    point[0] > box.x + box.width + reach ||
+    point[1] > box.y + box.height + reach
+  )
+    return false;
   const p = rotatePoint(point, elementCentre(e), -e.angle);
   const x = p[0] - e.x,
     y = p[1] - e.y;
@@ -116,7 +132,7 @@ export function hitTest(e: SceneElement, point: Point, tolerance = 6): boolean {
       (v, i, all) => distanceToSegment([x, y], all[Math.max(0, i - 1)] as Point, v) <= t,
     );
   if (x < -t || y < -t || x > e.width + t || y > e.height + t) return false;
-  if (e.type === "text" || e.type === "image") return true;
+  if (e.type === "text" || e.type === "image" || e.type === "embeddable") return true;
   const rx = Math.max(e.width / 2, 0.001),
     ry = Math.max(e.height / 2, 0.001);
   if (e.type === "ellipse") {
@@ -139,5 +155,5 @@ export function hitTest(e: SceneElement, point: Point, tolerance = 6): boolean {
   );
 }
 export function hitElement(scene: Scene, point: Point, tolerance = 6): SceneElement | undefined {
-  return [...scene.elements].reverse().find((e) => hitTest(e, point, tolerance));
+  return scene.elements.findLast((e) => hitTest(e, point, tolerance));
 }

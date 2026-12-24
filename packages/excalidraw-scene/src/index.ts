@@ -7,5 +7,6 @@ export * from "./images.js";
 export * from "./operations.js";
 export * from "./palette.js";
 export * from "./parse.js";
+export * from "./stroke.js";
 export * from "./svg.js";
 export * from "./types.js";
