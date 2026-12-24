@@ -420,7 +420,7 @@ test("a picture is cropped by dragging or from the keyboard, and undo brings all
   await page.locator(".sld-editing").dispatchEvent("drop", { dataTransfer: dropped });
   const size = () =>
     page
-      .locator(".sld-stage .sld-media img")
+      .locator(".sld-stage :is(.sld-media, .sld-object) img")
       .evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])
       .catch(() => []);
   await expect.poll(size).toEqual([800, 400]);
@@ -452,7 +452,7 @@ test("a picture is cropped by dragging or from the keyboard, and undo brings all
   // The drag lands on a whole pixel of the screen, not of the picture.
   expect(Math.abs(((await size())[0] ?? 0) - 400)).toBeLessThan(8);
   const kept = await page
-    .locator(".sld-stage .sld-media img")
+    .locator(".sld-stage :is(.sld-media, .sld-object) img")
     .evaluate((image: HTMLImageElement) => {
       const canvas = document.createElement("canvas");
       const context = canvas.getContext("2d");
@@ -728,6 +728,8 @@ async function theirs(page: Page, allow: string | undefined, patch: Partial<Deck
     headers: [] as Record<string, string>[],
     version: 1,
     refuse: false,
+    /** What someone else does just before the next save arrives. */
+    meanwhile: undefined as (() => void) | undefined,
     body: await serializeDeck(url, {
       ...newDeck("Open day", new Date("2026-12-01T09:00:00Z")),
       slides: [
@@ -751,6 +753,8 @@ async function theirs(page: Page, allow: string | undefined, patch: Partial<Deck
     const etag = () => `"${pod.version}"`;
     if (request.method() === "PUT") {
       if (pod.refuse) return route.fulfill({ status: 403, headers: cors });
+      pod.meanwhile?.();
+      pod.meanwhile = undefined;
       if (request.headers()["if-match"] !== etag())
         return route.fulfill({ status: 412, headers: cors });
       pod.body = request.postData() ?? "";
@@ -837,9 +841,11 @@ test("an editor's change is saved to the owner's copy, and never over a newer on
   await saved(page);
   await page.reload();
   await expect(title(page)).toHaveValue("Open day in June");
-  // Bea changes the same title meanwhile.
-  pod.body = pod.body.replace("Open day in June", "Open day in May");
-  pod.version++;
+  // Bea changes the same title meanwhile. Any earlier, and Slides may show it before the edit here.
+  pod.meanwhile = () => {
+    pod.body = pod.body.replace("Open day in June", "Open day in May");
+    pod.version++;
+  };
   const writes = pod.writes.length;
   await title(page).fill("Open day in July");
   const conflict = page.getByRole("dialog", { name: /was changed somewhere else/ });

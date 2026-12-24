@@ -333,6 +333,8 @@ test("a five-slide talk is made from the keyboard, put in order, and given with 
   const view = await second;
   await expect(view.getByText("Ask for a show of hands")).toBeVisible();
   await expect(
-    page.getByRole("dialog", { name: "Presentation", exact: true }).getByText("Say yes"),
+    page
+      .getByRole("dialog", { name: "Presentation", exact: true })
+      .getByRole("heading", { name: "Say yes" }),
   ).toBeVisible();
 });

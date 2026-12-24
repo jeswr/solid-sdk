@@ -173,7 +173,8 @@ test("someone who may comment can talk about a slide, and change nothing", async
   await comments(page).getByRole("button", { name: "Close comments" }).click();
   const again = await openShare(page);
   const row = again.getByRole("listitem").filter({ hasText: bob.person.name });
-  await row.getByRole("button", { name: /Remove/ }).click();
+  await row.getByRole("combobox").click();
+  await page.getByRole("option", { name: "Remove access", exact: true }).click();
   await expect(row).toHaveCount(0);
   await settled(page);
   await theirs.reload();
@@ -208,6 +209,29 @@ test("an earlier version comes back from the pod", async () => {
   await settled(page);
   await page.reload();
   await expect(slideTitle(page)).toHaveText("Barn dance");
+  await page.close();
+});
+
+test("a deleted presentation can be taken back from Trash", async () => {
+  const page = await alice.context.newPage();
+  await presentation(page, "Apple day");
+  await settled(page);
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "Options for Apple day", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Deleted “Apple day”")).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect(page.getByText("Deleted “Apple day”")).toBeHidden();
+  const restore = page.getByRole("button", { name: "Restore: Apple day", exact: true });
+  await expect(async () => {
+    await page.goto("/drive/trash");
+    await expect(restore).toBeVisible({ timeout: 8000 });
+  }).toPass({ timeout: 40_000 });
+  await restore.click();
+  await expect(page.getByText("Restored Apple day")).toBeVisible();
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "Apple day", exact: true }).click();
+  await expect(slideTitle(page)).toHaveText("Apple day");
   await page.close();
 });
 
