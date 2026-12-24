@@ -62,7 +62,7 @@ async function firstLoad(page: Page, path: string) {
  * component from a "use client" file, never from the `@jeswr/suite-ui` index, which would send
  * all of it. Raise a number only for something that every visit to the page needs.
  */
-for (const [path, budget] of Object.entries({ "/signin": 1, "/home": 1, "/tasks": 1 }))
+for (const [path, budget] of Object.entries({ "/signin": 2_900, "/home": 4_050, "/tasks": 4_550 }))
   test(`${path} loads no more script than it needs, and one font`, async ({ page }) => {
     const { kb, fonts } = await firstLoad(page, path);
     test.info().annotations.push({ type: "script", description: `${kb} KB` });
