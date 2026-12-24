@@ -78,11 +78,23 @@ describe("note palette", () => {
     function resolve(value: string, tokens: Record<string, string>): Lch {
       const variable = /^var\((--[\w-]+)\)$/.exec(value);
       if (variable) return resolve(tokens[variable[1] as string] as string, tokens);
-      const mix = /^color-mix\(in oklch, (.+) ([\d.]+)%, (.+)\)$/.exec(value);
+      const mix = /^color-mix\(in (oklch|oklab), (.+) ([\d.]+)%, (.+)\)$/.exec(value);
       if (mix) {
-        const a = resolve(mix[1] as string, tokens);
-        const b = resolve(mix[3] as string, tokens);
-        const weight = Number(mix[2]) / 100;
+        const a = resolve(mix[2] as string, tokens);
+        const b = resolve(mix[4] as string, tokens);
+        const weight = Number(mix[3]) / 100;
+        if (mix[1] === "oklab") {
+          const point = ([l, c, h]: Lch) => {
+            const angle = (h * Math.PI) / 180;
+            return [l, c * Math.cos(angle), c * Math.sin(angle)] as Lch;
+          };
+          const from = point(a);
+          const to = point(b);
+          const [l, x, y] = from.map(
+            (channel, index) => channel * weight + (to[index] as number) * (1 - weight),
+          ) as Lch;
+          return [l, Math.hypot(x, y), ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360];
+        }
         // CSS polar interpolation: powerless hues borrow the other hue; otherwise
         // take the shorter arc, wrapping through zero when necessary.
         if (a[1] === 0) a[2] = b[2];

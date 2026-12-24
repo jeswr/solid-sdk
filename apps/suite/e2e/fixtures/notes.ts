@@ -15,6 +15,15 @@ export const test = base.extend<{ demoSession: undefined }>({
 });
 
 export async function audit(page: Page, state: string) {
+  // A tooltip or menu still fading has colours nobody reads; look once it has settled.
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((item) => Number.isFinite(item.effect?.getComputedTiming().endTime))
+        .map((item) => item.finished.catch(() => {})),
+    ),
+  );
   const { violations } = await new AxeBuilder({ page }).analyze();
   const severe = violations.filter(
     (violation) => violation.impact === "serious" || violation.impact === "critical",
@@ -30,7 +39,7 @@ export async function audit(page: Page, state: string) {
 
 export async function folders(page: Page) {
   const navigation = page.getByRole("navigation", { name: "Notes folders", exact: true });
-  const opener = page.getByRole("button", { name: "Open navigation", exact: true });
+  const opener = page.getByRole("button", { name: "Toggle sidebar", exact: true });
   // Wait for the Notes chrome: right after a navigation neither may be rendered yet.
   await expect(navigation.or(opener).filter({ visible: true }).first()).toBeVisible();
   if (!(await navigation.filter({ visible: true }).count())) await opener.click();
@@ -44,6 +53,15 @@ export async function navigate(page: Page, label: string) {
   await expect(page.getByRole("dialog", { name: "Navigation", exact: true })).toBeHidden();
   // Cards can be visible in both folders; wait for the route itself before reloading.
   if (href) await expect(page).toHaveURL((url) => url.pathname === href);
+}
+
+/** The search box, which a phone shows only after its Search button is pressed. */
+export async function searchBox(page: Page) {
+  const box = page.getByRole("searchbox", { name: "Search notes", exact: true });
+  const opener = page.getByRole("button", { name: "Search notes", exact: true });
+  await expect(box.or(opener).filter({ visible: true }).first()).toBeVisible();
+  if (!(await box.isVisible())) await opener.click();
+  return box;
 }
 
 export function card(page: Page, title: string) {
@@ -68,7 +86,7 @@ export async function openNote(page: Page, title: string) {
 export async function trashNote(page: Page, title: string) {
   await card(page, title).hover();
   await card(page, title).getByRole("button", { name: "More note actions", exact: true }).click();
-  await page.getByRole("button", { name: "Move to trash", exact: true }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(card(page, title)).toHaveCount(0);
   await page.keyboard.press("Escape");
 }

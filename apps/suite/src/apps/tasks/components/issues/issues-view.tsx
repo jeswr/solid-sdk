@@ -19,6 +19,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { usePageRouteParams, useRoutePathname } from "@/lib/route-params";
+import { readerLocale } from "../../lib/format/locale";
 import { isIssuesProject } from "../../lib/issues/model";
 import type { IssuesTaskStore } from "../../lib/issues/store";
 import {
@@ -399,8 +400,8 @@ export function IssuesView({ trackerUrl }: { trackerUrl?: string }) {
                   <td>{["High", "Medium", "Low", "None"][view.priority - 1]}</td>
                   <td>{labels}</td>
                   <td>{view.assignee === tasks.webId ? "Me" : (view.assignee ?? "Unassigned")}</td>
-                  <td>{view.created?.toLocaleDateString("en-GB")}</td>
-                  <td>{updated?.toLocaleDateString("en-GB")}</td>
+                  <td>{view.created?.toLocaleDateString(readerLocale())}</td>
+                  <td>{updated?.toLocaleDateString(readerLocale())}</td>
                 </tr>
               ))}
             </tbody>

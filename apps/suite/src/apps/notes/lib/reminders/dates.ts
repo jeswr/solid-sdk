@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-export type ReminderPreset = "today" | "tomorrow" | "week";
+// AUTHORED-BY Claude Opus 5.6
+export type ReminderPreset = "today" | "tomorrow" | "evening" | "week";
 
 /** Calendar arithmetic in the user's time zone, including DST transitions. */
 export function reminderPreset(preset: ReminderPreset, now: Date): Date {
@@ -7,26 +8,57 @@ export function reminderPreset(preset: ReminderPreset, now: Date): Date {
   if (preset === "today" && now.getHours() < 18) date.setHours(20, 0, 0, 0);
   else {
     date.setDate(date.getDate() + (preset === "week" ? (8 - date.getDay()) % 7 || 7 : 1));
-    date.setHours(8, 0, 0, 0);
+    date.setHours(preset === "evening" ? 18 : 8, 0, 0, 0);
   }
   return date;
 }
 
-const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** The quick choices that still make sense now, each with the time it stands for. */
+export function reminderChoices(
+  now: Date,
+  locale?: string,
+): { label: string; time: string; at: Date }[] {
+  const presets: [ReminderPreset, string][] = [
+    ["today", "Later today"],
+    ["tomorrow", "Tomorrow morning"],
+    ["evening", "Tomorrow evening"],
+    ["week", "Next week"],
+  ];
+  return presets
+    .map(([preset, label]) => ({ preset, label, at: reminderPreset(preset, now) }))
+    .filter(({ preset, at }) => preset !== "today" || at.toDateString() === now.toDateString())
+    .map(({ preset, label, at }) => ({
+      label,
+      time: `${preset === "week" ? `${at.toLocaleDateString(locale, { weekday: "short" })} ` : ""}${clock(at, locale)}`,
+      at,
+    }));
+}
+
+const clock = (date: Date, locale?: string) =>
+  date.toLocaleTimeString(locale, { timeStyle: "short" });
 const pad = (value: number) => String(value).padStart(2, "0");
 
-/** Stable English labels with local calendar dates and a 24-hour clock. */
-export function formatReminder(iso: string, now: Date): string {
+const YEAR_AFTER = 180 * 86_400_000;
+
+/** A reminder's day and time as its reader writes them. The year shows once half a year or more
+ * away, where the day and month alone could mean either. */
+export function formatReminder(iso: string, now: Date, locale?: string): string {
   const date = new Date(iso);
   const tomorrow = new Date(now);
   tomorrow.setDate(tomorrow.getDate() + 1);
+  const near = Math.abs(date.getTime() - now.getTime()) < YEAR_AFTER;
   const day =
     date.toDateString() === now.toDateString()
       ? "Today"
       : date.toDateString() === tomorrow.toDateString()
         ? "Tomorrow"
-        : `${date.getDate()} ${months[date.getMonth()]}${date.getFullYear() === now.getFullYear() ? "" : ` ${date.getFullYear()}`}`;
-  return `${day}, ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+        : date.toLocaleDateString(locale, {
+            weekday: "short",
+            day: "numeric",
+            month: "short",
+            ...(near ? {} : { year: "numeric" }),
+          });
+  return `${day}, ${clock(date, locale)}`;
 }
 
 export function reminderInput(iso: string): string {

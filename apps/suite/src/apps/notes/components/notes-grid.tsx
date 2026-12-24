@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, Skeleton } from "@jeswr/suite-ui";
-import { useEffect, useRef, useState } from "react";
+import { Button, IconButton, Skeleton } from "@jeswr/suite-ui";
+import { Plus } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { bulkFailureMessage, bulkNeedsConnection } from "../lib/bulk";
 import { hasNoteReminder, selectNotes } from "../lib/model/query";
 import type { NoteFailure, StoredNote } from "../lib/model/store";
@@ -12,12 +14,16 @@ import {
   type NoteSearchFilters,
   serializeNoteSearch,
 } from "../lib/search-filters";
+import { keepOrder, moveCard } from "../lib/ui/card-order";
+import { focusCapture } from "../state/focus-capture";
 import { useNotesContext } from "../state/notes-context";
 import { useNotesSelection } from "../state/use-notes-selection";
 import { CaptureBar } from "./capture-bar";
 import { ConfirmDialog } from "./controls";
 import { NoteCard } from "./note-card";
 import { NoteFailures } from "./note-failures";
+import { NotesBoard } from "./notes-board";
+import { NotesListMenu } from "./notes-list-menu";
 import { NotesShortcuts } from "./notes-shortcuts";
 import { NotesAvailability, NotesEmptyState, NotesLoadError, type NotesView } from "./notes-states";
 import { SearchFilters } from "./search-filters";
@@ -37,6 +43,7 @@ export function NotesGrid({
   const {
     notes,
     prefs,
+    updatePrefs,
     active,
     archived,
     trashed,
@@ -96,6 +103,34 @@ export function NotesGrid({
   ];
   // Nothing is shown on the empty search landing, so nothing there may be acted on.
   const visible = loading || error || browsing ? [] : sections.flatMap((section) => section.notes);
+  const nowDate = useMemo(() => new Date(now), [now]);
+  /** Showing the ticks before anything is ticked, for people who can't press and hold. */
+  const [selecting, setSelecting] = useState(false);
+  // Only the main list has an order of its own: labels follow it, other views sort by date.
+  const canReorder = view === "active";
+  const arrange = (urls: readonly string[]) =>
+    updatePrefs((value) => ({
+      ...value,
+      order: keepOrder(urls, value.order, new Set(notes.map((note) => note.url))),
+    }));
+  /** Swap a card with its neighbour in the same section, keeping focus on it. */
+  const moveBy = (url: string, step: 1 | -1, focus = true) => {
+    if (!canReorder) return;
+    const urls = sections
+      .map((section) => section.notes.map((note) => note.url))
+      .find((list) => list.includes(url));
+    const from = urls?.indexOf(url) ?? -1;
+    if (!urls || from + step < 0 || from + step >= urls.length) return;
+    arrange(moveCard(urls, from, from + step));
+    // From the toolbar, focus stays on the button for the next step; the card is only shown.
+    requestAnimationFrame(() => {
+      if (focus) focusCard(url);
+      else
+        workspace.current
+          ?.querySelector(`[data-note-url="${CSS.escape(url)}"]`)
+          ?.scrollIntoView?.({ block: "nearest" });
+    });
+  };
   const bulk = useNotesSelection(
     visible,
     JSON.stringify([view, label, serializeNoteSearch(search)]),
@@ -111,6 +146,14 @@ export function NotesGrid({
     const lost = !document.activeElement || document.activeElement === document.body;
     if (lost) heading.current?.focus();
   }, [hasSelection]);
+  // The ticks go again once a selection was made and cleared, or the view changed.
+  const hadSelection = useRef(false);
+  useEffect(() => {
+    if (hadSelection.current && !hasSelection) setSelecting(false);
+    hadSelection.current = hasSelection;
+  }, [hasSelection]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another view starts without ticks
+  useEffect(() => setSelecting(false), [view, label]);
   const [focused, setFocused] = useState<string>();
   const focusCard = (url: string) => {
     setFocused(url);
@@ -126,8 +169,10 @@ export function NotesGrid({
         !event.defaultPrevented &&
         !document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]') &&
         !bulk.busy
-      )
+      ) {
         bulk.selection.clear();
+        setSelecting(false);
+      }
     };
     document.addEventListener("keydown", onEscape);
     return () => document.removeEventListener("keydown", onEscape);
@@ -150,18 +195,26 @@ export function NotesGrid({
       ref={workspace}
       className="notes-workspace"
       data-view={prefs.view}
+      data-selecting={selecting || hasSelection || undefined}
       onFocusCapture={(event) => {
         const card = event.target.closest<HTMLElement>(".notes-card");
         if (card) setFocused(card.dataset.noteUrl);
       }}
     >
-      <NotesShortcuts notes={visible} state={bulk} focused={focused} focus={focusCard} />
+      <NotesShortcuts
+        notes={visible}
+        state={bulk}
+        focused={focused}
+        focus={focusCard}
+        {...(canReorder ? { reorder: moveBy } : {})}
+      />
       <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {bulk.selected.length} selected
       </p>
       {bulk.selected.length ? (
         <NotesSelectionToolbar
           state={bulk}
+          moveBy={canReorder ? (url, step) => moveBy(url, step, false) : undefined}
           onUnmountWithFocus={() => {
             refocusHeading.current = true;
           }}
@@ -169,9 +222,23 @@ export function NotesGrid({
       ) : (
         <header className="notes-page-heading">
           <h1 ref={heading} tabIndex={-1}>
-            {title}
+            {selecting ? "Select notes" : title}
           </h1>
           {searching && search.q && <p>Results for “{search.q}”</p>}
+          <div className="notes-page-actions">
+            {selecting ? (
+              <Button variant="outline" onClick={() => setSelecting(false)}>
+                Cancel
+              </Button>
+            ) : (
+              <NotesListMenu
+                {...(visible.length ? { onSelect: () => setSelecting(true) } : {})}
+                {...(canReorder && prefs.order?.length
+                  ? { onNewestFirst: () => updatePrefs((value) => ({ ...value, order: [] })) }
+                  : {})}
+              />
+            )}
+          </div>
         </header>
       )}
       {bulk.failure && (
@@ -241,14 +308,7 @@ export function NotesGrid({
         <NotesLoadError retry={() => void refresh()} />
       ) : browsing ? null : count === 0 ? (
         checkingShares ? null : (
-          <NotesEmptyState
-            view={view}
-            onCreate={() =>
-              workspace.current
-                ?.querySelector<HTMLInputElement>('[aria-label="Take a note"]')
-                ?.focus()
-            }
-          />
+          <NotesEmptyState view={view} onCreate={focusCapture} />
         )
       ) : (
         sections
@@ -258,15 +318,30 @@ export function NotesGrid({
               <h2 className={section.title === "Notes" ? "sr-only" : "notes-section-heading"}>
                 {section.title}
               </h2>
-              <div className="notes-grid">
-                {section.notes.map((note) => (
+              <NotesBoard
+                urls={section.notes.map((note) => note.url)}
+                list={prefs.view === "list"}
+                onReorder={canReorder ? arrange : undefined}
+              >
+                {section.notes.map((note, index) => (
                   <NoteCard
                     key={note.url}
                     note={note}
-                    now={new Date(now)}
+                    now={nowDate}
+                    reorder={
+                      canReorder
+                        ? {
+                            earlier: index > 0 ? () => moveBy(note.url, -1) : undefined,
+                            later:
+                              index < section.notes.length - 1
+                                ? () => moveBy(note.url, 1)
+                                : undefined,
+                          }
+                        : undefined
+                    }
                     selection={{
                       checked: bulk.selection.selectedKeys.has(note.url),
-                      active: bulk.selected.length > 0,
+                      active: selecting || bulk.selected.length > 0,
                       busy: bulk.busy,
                       toggle: (range) => {
                         if (!bulk.busy)
@@ -279,9 +354,14 @@ export function NotesGrid({
                     }}
                   />
                 ))}
-              </div>
+              </NotesBoard>
             </section>
           ))
+      )}
+      {(view === "active" || view === "label") && (
+        <IconButton className="notes-fab" label="New note" onClick={focusCapture}>
+          <Plus size={24} aria-hidden="true" />
+        </IconButton>
       )}
       {emptying && (
         <ConfirmDialog

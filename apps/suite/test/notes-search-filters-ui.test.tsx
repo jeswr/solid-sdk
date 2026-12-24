@@ -60,6 +60,7 @@ vi.mock("next/link", () => ({
 }));
 vi.mock("../src/apps/notes/state/notes-context", () => ({
   useNotesContext: () => mocks.context,
+  NotesBehind: ({ children }: { children: unknown }) => children,
   NotesProvider: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("../src/lib/session/pod-session", () => ({
@@ -131,6 +132,8 @@ beforeEach(() => {
         [trash.url]: "purple",
       },
       view: "grid",
+      order: [],
+      showTicked: false,
     },
     session: {
       webId: `${root}#me`,
