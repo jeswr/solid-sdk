@@ -16,6 +16,7 @@ import {
 import { askWhileSaving } from "@/lib/ask-while-saving";
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import { reloadOnChange } from "@/lib/pod-reloads";
+import { warnRegistrationFailed } from "@/lib/registration-notice";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { reportUnsaved } from "@/shell/lib/unsaved";
@@ -78,10 +79,7 @@ export function RecipesProvider({
         await ensureSample(session, store);
         if (!live) return;
         void Promise.resolve(recipes.registration).then(() => {
-          if (live && recipes.registrationError)
-            toast.error(
-              "Recipes work, but your pod's Type Index could not be updated. Reopen Recipes to try again.",
-            );
+          if (live && recipes.registrationError) warnRegistrationFailed("Your recipes");
         });
         const sharing = createRecipeSharing(session);
         const state = createRecipeState(

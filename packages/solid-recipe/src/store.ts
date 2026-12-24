@@ -527,7 +527,7 @@ export function recipeStore(
       );
       const written = await storage.write(url, body, { ifMatch, contentType: "text/turtle" });
       rememberRecipe(url);
-      return { url, etag: receipt(written), data: parsed };
+      return { url, etag: await savedVersion(url, written, body), data: parsed };
     },
     async remove({ url, etag }) {
       const ifMatch = validator(etag);
@@ -759,10 +759,13 @@ export async function openRecipeStore(options: {
     ownerWebId: options.webId,
     openStorage: () => storage,
   });
+  const profile = new URL(options.webId);
+  profile.hash = "";
   const indexStorage: StorageClient = {
     ...storage,
     async writeRdf(url, dataset, opts) {
-      await requirePrivate(storage, url, options.webId);
+      // The profile is public by nature. All that is written there is where the index is.
+      if (url !== profile.href) await requirePrivate(storage, url, options.webId);
       return storage.writeRdf(url, dataset, opts);
     },
     async create(parent, body, opts) {

@@ -28,7 +28,7 @@ vi.mock("@jeswr/solid-recipe", async (original) => ({
 }));
 vi.mock("../src/apps/recipes/demo/sample", () => ({ ensureSample: vi.fn(async () => {}) }));
 vi.mock("@jeswr/suite-ui", () => ({
-  toast: { error: vi.fn() },
+  toast: { error: vi.fn(), warning: vi.fn() },
   LoadingSkeleton: () => h("p", { children: "Loading" }),
   ErrorState: ({ actions }: { actions: { retry: () => void } }) =>
     h("button", { onClick: actions.retry, children: "Retry" }),
@@ -76,7 +76,7 @@ it("opens a session-scoped store, subscribes, surfaces registration/write failur
   await act(async () => {
     await vi.waitFor(() => expect(current?.status).toBe("ready"));
   });
-  expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Type Index"));
+  expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining("Type Index"));
   await act(async () => {
     notify();
   });
@@ -253,7 +253,7 @@ it("ignores a seed completion or opening error after the session is gone", async
 });
 
 it("shows recipes before registration settles, then warns only while still open", async () => {
-  vi.mocked(toast.error).mockClear();
+  vi.mocked(toast.warning).mockClear();
   for (const leaves of [false, true]) {
     const { session, store } = fixture();
     let settle!: () => void;
@@ -270,11 +270,11 @@ it("shows recipes before registration settles, then warns only while still open"
     await act(async () => {
       await vi.waitFor(() => expect(current?.status).toBe("ready"));
     });
-    expect(toast.error).toHaveBeenCalledTimes(leaves ? 1 : 0);
+    expect(toast.warning).toHaveBeenCalledTimes(leaves ? 1 : 0);
     if (leaves) await view.unmount();
     store.registrationError = new Error("index");
     await act(async () => settle());
-    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.warning).toHaveBeenCalledTimes(1);
   }
 });
 

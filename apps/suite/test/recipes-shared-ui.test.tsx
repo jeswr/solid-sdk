@@ -15,6 +15,7 @@ import { PublicRecipePage } from "../src/apps/recipes/components/public-recipe";
 import { RecipeForm } from "../src/apps/recipes/components/recipe-form";
 import { RecipesApp } from "../src/apps/recipes/components/recipes-app";
 import { describeAccess, shareNotice } from "../src/apps/recipes/components/share-recipe";
+import { shrinkPicture } from "../src/apps/recipes/components/shrink-picture";
 import { HOME, type RecipesRoute, routeHref } from "../src/apps/recipes/lib/address";
 import { openedKey, SHARED_PATH, sharedHref } from "../src/apps/recipes/lib/shared-recipe";
 import type { Access, RecipeSharing } from "../src/apps/recipes/lib/sharing";
@@ -113,7 +114,7 @@ vi.mock("@/apps/drive/state/foreign-owner", () => ({
   useForeignOwner: (_session: unknown, _url: string, ask: boolean) => (ask ? "Alice" : undefined),
 }));
 vi.mock("../src/apps/recipes/components/shrink-picture", () => ({
-  shrinkPicture: async (picture: Blob) => picture,
+  shrinkPicture: vi.fn(async (picture: Blob) => picture),
 }));
 vi.mock("@/shell/share", async (original) => ({
   ...(await original<typeof import("@/shell/share")>()),
@@ -336,6 +337,56 @@ it("says beside a new photo that it is shared with the recipe", async () => {
   };
   expect(await form(true)).toBe(true);
   expect(await form(false)).toBe(false);
+});
+
+it("waits for the photo to be ready before a recipe can be saved, and keeps the last one chosen", async () => {
+  const ready: ((picture: Blob) => void)[] = [];
+  const pending = () => new Promise<Blob>((resolve) => ready.push(resolve));
+  vi.mocked(shrinkPicture).mockImplementationOnce(pending).mockImplementationOnce(pending);
+  const onSave = vi.fn();
+  const view = await mount(
+    h(RecipeReaderProvider, {
+      value: { webId: session.webId, pictures },
+      children: h(RecipeForm, {
+        title: "New recipe",
+        initial: toastData,
+        offline: false,
+        saving: false,
+        onClose: vi.fn(),
+        onSave,
+      }),
+    }),
+  );
+  const input = document.querySelector<HTMLInputElement>("input[type=file]") as HTMLInputElement;
+  const choose = (name: string) =>
+    act(async () => {
+      Object.defineProperty(input, "files", {
+        configurable: true,
+        value: [new File([name], name, { type: "image/png" })],
+      });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  await choose("first.png");
+  await choose("second.png");
+  const waiting = button("Adding the photo…") as HTMLButtonElement;
+  expect(waiting.disabled).toBe(true);
+  const second = new Blob(["second"], { type: "image/webp" });
+  await act(async () => ready[1]?.(second));
+  await act(async () => ready[0]?.(new Blob(["first"], { type: "image/webp" })));
+  await settle();
+  const form = document.querySelector<HTMLFormElement>("form.recipes-form") as HTMLFormElement;
+  expect((button("Save recipe") as HTMLButtonElement).disabled).toBe(false);
+  // This DOM can't collect a form's fields.
+  const { FormData: real } = globalThis;
+  globalThis.FormData = class {
+    get = (name: string) => (name === "name" ? "Toast" : "");
+  } as never;
+  await act(async () => {
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  globalThis.FormData = real;
+  expect(onSave).toHaveBeenCalledWith(expect.anything(), second);
+  await view.unmount();
 });
 
 it("opens someone else's recipe to cook from, names them, and offers no way to change it", async () => {
