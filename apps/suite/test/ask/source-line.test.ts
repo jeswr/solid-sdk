@@ -170,3 +170,35 @@ it("shows the time that the answer is about, when an item happens more than once
 it("does not pick a row of a sheet that the answer may not be about", () => {
   expect(sourceLine(item("sheet", { text: "Costs\nTram, Amount: 12" }), clock)).toBe("Spreadsheet");
 });
+
+describe("what Health has", () => {
+  const last = { at: "2026-12-23T07:08:00Z", value: 73.4 };
+  const weight = item("health", { readings: { unit: "kg", daily: false, values: [last] } });
+  it.each<[string, PodItem]>([
+    ["73.4 kg · Wed 23 Dec, 07:08", weight],
+    ["", item("health", { readings: { unit: "kg", daily: false, values: [] } })],
+    [
+      "Sun 20 Dec, 09:00 · 5.7 km · 34 minutes",
+      item("health", {
+        date: "2026-12-20T09:00:00Z",
+        effort: { metres: 5700, seconds: 2040 },
+      }),
+    ],
+    ["Sun 20 Dec", item("health", { date: "2026-12-20", effort: {} })],
+    [
+      "1 tablet · every day",
+      item("health", {
+        facts: [
+          { label: "dose", value: "1 tablet" },
+          { label: "repeats", value: "every day" },
+        ],
+      }),
+    ],
+    ["Sat 14 May 2016 · In May.", item("health", { date: "2016-05-14", text: "In May.\nMore" })],
+  ])("writes %s", (line, found) => {
+    expect(sourceLine(found, clock)).toBe(line);
+  });
+  it("gives a model the latest reading and when it was", () => {
+    expect(passageOf(weight, clock).text).toContain("Latest: 73.4 kg, Wed 23 Dec, 07:08");
+  });
+});

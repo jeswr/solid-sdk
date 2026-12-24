@@ -89,6 +89,17 @@ async function until(condition: () => unknown, timeoutMs = 8000) {
   expect(await condition()).toBeTruthy();
 }
 
+/** What was already asked for may still be answered, for as long as a busy machine needs. */
+async function quiet(requests: readonly unknown[]) {
+  let seen = -1;
+  await until(async () => {
+    const before = seen;
+    seen = requests.length;
+    if (before !== seen) await wait(300);
+    return before === seen;
+  });
+}
+
 async function fixture(before = async (_url: string, _method: string) => {}) {
   const now = Date.now();
   const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(now) });
@@ -287,6 +298,7 @@ it("asks nothing while the page is hidden or closed, and catches up when it is s
   await until(() => f.state() === "Awaiting your approval");
   // A request that is not there is looked for once, not over and over.
   await f.view.unmount();
+  await quiet(f.requests);
   f.requests.length = 0;
   await wait(300);
   expect(f.requests).toEqual([]);

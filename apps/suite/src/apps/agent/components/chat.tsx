@@ -510,7 +510,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
             turns={turns}
             pending={unsent}
             requests={{ ...requests, memories, busy: deciding || remember.busy }}
-            storage={session.storageUrl}
+            session={session}
             now={now}
             waiting={waiting && status.state === "running"}
             notice={notice}

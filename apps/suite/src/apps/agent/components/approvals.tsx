@@ -23,6 +23,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useLeftUnsaved } from "../../../shell/unsaved/use-left-unsaved";
 import {
   approvalExplanation,
   approvalKind,
@@ -68,6 +69,7 @@ import { useApprovalDevice } from "./approval-key-setup-sheet";
 import { ApprovedNote, useKeptPlace, useOutlook } from "./approved-note";
 import { EarlierRequests } from "./earlier-requests";
 import {
+  lostPermissions,
   MemoryPermission,
   MemoryRequestCard,
   MemoryRequestDetail,
@@ -562,6 +564,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState(false);
+  const leftUnsaved = useLeftUnsaved(session);
   const [pendingRevocation, setPendingRevocation] = useState<PendingRevocation>();
   const latestQuery = useRef(query);
   latestQuery.current = query;
@@ -686,6 +689,15 @@ export function ApprovalsScreen({ id }: { id?: string }) {
         .catch((error) => {
           if (error instanceof PendingRevocation) setPendingRevocation(error);
           else setError(true);
+          leftUnsaved(
+            error instanceof PendingRevocation
+              ? lostPermissions(error)
+              : {
+                  app: "Agent",
+                  what: "answer to your agent",
+                  detail: "Open Approvals in Agent to see what is still waiting, and answer again.",
+                },
+          );
         })
         .finally(() => {
           inFlight.current = false;

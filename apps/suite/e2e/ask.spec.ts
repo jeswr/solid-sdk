@@ -5,7 +5,8 @@ import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
 
 // Ask answers from the story that the demo pod tells, so it needs all of it.
-test.use({ storageState: { cookies: [], origins: [] } });
+// Dates in an answer follow the reader's language, so the reader here is British.
+test.use({ storageState: { cookies: [], origins: [] }, locale: "en-GB" });
 test.beforeEach(({ page }) => seedDemoSession(page, { story: true }));
 
 const box = (page: Page) => page.getByRole("textbox", { name: "Your question", exact: true });
@@ -109,4 +110,41 @@ test("fits a phone, with the question box in reach under a long answer", async (
   await page.getByText("How this works", { exact: true }).click();
   await expect(box(page)).toBeInViewport();
   await accessible(page);
+});
+
+test("answers about what Health has recorded, before Health was ever opened", async ({ page }) => {
+  // Ask used to say that nothing in the pod mentions medication, while Health listed four.
+  await page.goto("/ask");
+  await expect(box(page)).toBeVisible({ timeout: 45_000 });
+  await ask(page, "What medication do I take?");
+  await expect(answer(page)).toContainText("Health has four current medications");
+  await expect(answer(page)).toContainText("Iron, 1 tablet, every day at 19:00");
+  await accessible(page);
+  await ask(page, "What conditions do I have?");
+  await expect(answer(page)).toContainText("Hay fever");
+  await ask(page, "What was my last run?");
+  await expect(answer(page)).toContainText(/Your last run was “.+”, .+ km in .+ minutes/);
+  await ask(page, "What is my latest weight?");
+  await expect(answer(page)).toContainText(/Your weight was [\d.]+ kg/);
+  await page
+    .getByRole("link", { name: /^Weight.* kg/ })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\/health\/m\/weight/);
+  await expect(page.getByRole("heading", { name: "Weight" }).first()).toBeVisible({
+    timeout: 30_000,
+  });
+});
+
+test.describe("a reader in the United States", () => {
+  test.use({ locale: "en-US" });
+  test("sees one style of date and time in the sentence and in the list", async ({ page }) => {
+    // The sentence used to say 09:30 above a list that said 9:30 AM.
+    await page.goto("/ask");
+    await expect(box(page)).toBeVisible({ timeout: 45_000 });
+    await ask(page, "When do we fly to Lisbon?");
+    await expect(answer(page)).toContainText(/to Lisbon on Friday, January 8.* at 9:30\sAM/);
+    await expect(page.getByText(/Jan 8, 9:30\sAM/).first()).toBeVisible();
+    await expect(page.getByText("09:30")).toHaveCount(0);
+  });
 });

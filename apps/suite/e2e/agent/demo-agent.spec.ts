@@ -134,7 +134,8 @@ test("messages sent quickly are all answered, and typing goes on where it was", 
   });
   // Only the version with the change in it waits for a decision.
   await expect(log(page).getByRole("button", { name: "Approve", exact: true })).toHaveCount(1);
-  await expect(log(page).locator(".agent-inline-proposal").last()).toContainText("Thanks.");
+  const drafts = log(page).getByRole("article").filter({ hasText: "Dana" });
+  await expect(drafts.last()).toContainText("Thanks.");
   await agentScreenshot(page, info, "demo-quick");
 });
 
@@ -163,4 +164,45 @@ test("a message waits while sending is switched off, and goes once it is on", as
   await expect(log(page).getByText("Sent to Dana.", { exact: false })).toBeVisible({
     timeout: 15_000,
   });
+});
+
+test("a task and an event asked for are added by the owner, with a button", async ({
+  page,
+}, info) => {
+  // The agent used to search the pod for these words and answer that it found nothing.
+  await page.goto("/agent/chat?new=1");
+  await say(page, "Add a task to buy milk tomorrow");
+  const task = answer(page).getByRole("article");
+  await expect(task).toContainText("Buy milk", { timeout: 15_000 });
+  await expect(task).toContainText("Task, due ");
+  await agentScreenshot(page, info, "demo-task");
+  await task.getByRole("button", { name: "Add to Tasks", exact: true }).click();
+  await expect(task).toContainText("Added to Tasks", { timeout: 15_000 });
+
+  await say(page, "Create an event for lunch with Bob on Monday at 1pm");
+  const event = answer(page).getByRole("article");
+  await expect(event).toContainText("Lunch with Bob", { timeout: 15_000 });
+  await event.getByRole("button", { name: "Add to calendar", exact: true }).click();
+  const adding = page.getByRole("dialog");
+  const choice = adding.getByRole("button", { name: /^Add event$/ });
+  const added = adding.getByText(/^Added to /);
+  await expect(choice.or(added)).toBeVisible({ timeout: 15_000 });
+  if (await choice.isVisible()) await choice.click();
+  await expect(added).toBeVisible({ timeout: 15_000 });
+  await agentScreenshot(page, info, "demo-event");
+  await page.keyboard.press("Escape");
+
+  // The agent finds what the owner added.
+  await say(page, "When is my lunch with Bob?");
+  await expect(answer(page)).toContainText("“Lunch with Bob” is on Monday", { timeout: 15_000 });
+  // After a reload the cards know what was added, and don't offer to add it again.
+  await page.reload();
+  const again = page.getByRole("article").filter({ hasText: "Buy milk" });
+  await expect(again).toContainText("Already in Tasks", { timeout: 15_000 });
+  await expect(again.getByRole("button", { name: "Add to Tasks", exact: true })).toHaveCount(0);
+  const lunch = page.getByRole("article").filter({ hasText: "Lunch with Bob" });
+  await expect(lunch).toContainText("Already in ", { timeout: 15_000 });
+  await expect(lunch.getByRole("button", { name: "Add to calendar", exact: true })).toHaveCount(0);
+  await again.getByRole("link", { name: "Open Tasks", exact: true }).click();
+  await expect(page.getByText("Buy milk", { exact: true })).toHaveCount(1, { timeout: 30_000 });
 });

@@ -21,6 +21,7 @@ import { CalendarCheck, FlaskConical, SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
+import { useLeftUnsaved } from "../../../shell/unsaved/use-left-unsaved";
 import { accountBinding } from "../lib/accounts";
 import { formatDate, formatWhen } from "../lib/format";
 import { useAgentQuery, useAgentWorkspace, useSteady } from "../lib/hooks";
@@ -45,6 +46,7 @@ import {
 } from "../lib/mandates";
 import { loadedRecords, readAccounts } from "../lib/readers";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
+import { lostPermissions } from "./memories";
 import { PermissionEditor } from "./permission-editor";
 import { MandateDescription } from "./permission-summary";
 import { DisabledAction, Screen, StaleNotice } from "./states";
@@ -90,6 +92,7 @@ const SAVED = "Your permissions have been saved.";
 export function PermissionsScreen({ history = false }: { history?: boolean }) {
   const { client, session } = useAgentWorkspace();
   const device = useApprovalDevice();
+  const leftUnsaved = useLeftUnsaved(session);
   const latest = useAgentQuery(client.workspace, async (c) => {
     // Permissions are signed for whoever the introduction names, so a stranger's ends here.
     let stranger: string | undefined;
@@ -253,6 +256,7 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
             setPreview(undefined);
             query.reload();
             previous.reload();
+            leftUnsaved(lostPermissions(error));
             if (error instanceof PendingRevocation) {
               setPending(error);
               setError(error.message);

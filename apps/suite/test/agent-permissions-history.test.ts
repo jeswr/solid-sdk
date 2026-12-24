@@ -6,6 +6,7 @@ import { createAgentClient } from "../src/apps/agent/lib/client";
 import * as hooks from "../src/apps/agent/lib/hooks";
 import * as mandates from "../src/apps/agent/lib/mandates";
 import { act, h, mount } from "./drive-ui-dom";
+import { clearMessages, messages, shown } from "./unsaved-toasts";
 
 // Radix reads DOM availability at import time; initialise the harness first.
 const device = await import("../src/apps/agent/components/approval-key-setup-sheet");
@@ -97,6 +98,31 @@ it("offers nothing to sign when the pod says the agent is somebody else", async 
   // There is nothing to stop.
   expect(button("Stop using these permissions", view.host)).toBeUndefined();
   await view.unmount();
+});
+
+// Whoever had left the page believed that the agent was stopped.
+it("says that the permissions still apply when stopping them fails after the page is left", async () => {
+  vi.stubGlobal("matchMedia", window.matchMedia);
+  let fail = () => {};
+  vi.spyOn(mandates, "revokeMandate").mockReturnValue(
+    new Promise<never>((_, reject) => {
+      fail = () => reject(new Error("offline"));
+    }),
+  );
+  const view = await screen(
+    { accounts: [], stranger: "https://pod.example/agent/descriptors/agent.ttl" },
+    vi.fn(async (run: () => void) => run()),
+    [{ id: "urn:mandate", status: "active", key: "one" }],
+  );
+  await act(() => button("Stop using these permissions", view.host)?.click());
+  await until(() => button("Stop using them") !== undefined);
+  await act(() => button("Stop using them")?.click());
+  await view.unmount();
+  clearMessages();
+  await act(async () => fail());
+  expect(messages()).toEqual(["We couldn't save your agent's permissions."]);
+  expect(shown("permissions")?.description).toContain("The previous ones still apply.");
+  clearMessages();
 });
 
 // The whole card used to be replaced, so whoever could write that file could take Stop away.

@@ -2,6 +2,7 @@
 /** Turns the files of a pod into the things a person would say are in it, one item for each. */
 import type { PodItem } from "@jeswr/pod-ask";
 import { NS } from "@jeswr/suite-vocab";
+import { health } from "./health";
 import { chats, contact, email, learnNames } from "./people";
 import {
   bookings,
@@ -87,7 +88,14 @@ export async function podItems(
   learnNames(source);
   const read: PodItem[] = [];
   for (const document of documents) read.push(...(await itemsOf(document, source)));
-  const items = [...read, ...bookings(source), ...money(source), ...(await chats(source))];
+  // Health first: a record that also has a name is not a second thing.
+  const items = [
+    ...health(source),
+    ...read,
+    ...bookings(source),
+    ...money(source),
+    ...(await chats(source)),
+  ];
   const seen = new Set<string>();
   return items.filter(({ url }) => !seen.has(url) && seen.add(url));
 }

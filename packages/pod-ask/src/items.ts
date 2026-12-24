@@ -19,6 +19,7 @@ export type PodItemKind =
   | "recipe"
   | "bookmark"
   | "media"
+  | "health"
   | "other";
 
 /** A single labelled value, such as a booking reference, a phone number or an expiry date. */
@@ -35,12 +36,42 @@ export interface PodOccurrence {
   end?: string;
 }
 
+/** One thing measured again and again, such as a weight or the steps of each day. */
+export interface PodReadings {
+  /** "kg", "bpm", "mmHg", "steps", or "s" for a length of time, which is written in hours. */
+  unit: string;
+  /** Each value is the total of the whole day that `at` names. */
+  daily?: boolean;
+  /** Oldest first. `second` is the lower half of a pair, as in a blood pressure. */
+  values: readonly { at: string; value: number; second?: number }[];
+}
+/** One time that a medication was taken, or left out on purpose. */
+export interface PodDose {
+  at: string;
+  taken: boolean;
+  /** The time it was due, if it had one. */
+  due?: string;
+}
+/**
+ * A time at which a dose of a medication is due: marked as taken or skipped, "missed" on a day that
+ * is over, "due" earlier today with no mark yet, or "later".
+ */
+export interface PodDue {
+  at: string;
+  state: "taken" | "skipped" | "missed" | "due" | "later";
+}
+
 /**
  * Labels that `answerQuestion` knows more about than their name: "email", "phone", "address",
  * "birthday", "organisation", "expires", "number", "issued by", "booking reference",
  * "flight number", "type" ("flight", "train", "stay" and so on for a booking), "from", "to",
  * "assigned to", "status" ("unread") and "part of" (a parent category). Any other label can be
  * asked for by its own words, for example "balance" or "servings".
+ *
+ * An item of the kind "health" has the type "medication", "condition", "immunisation", "reading"
+ * or "workout". A medication can also have "dose", "repeats" ("every day", "as needed"), "times"
+ * ("08:00, 20:00"), "started" and "ends"; `date` is the day of an immunisation, the
+ * day a condition began or the moment a workout did. The `group` of a workout is its activity.
  */
 
 /**
@@ -93,6 +124,16 @@ export interface PodItem {
   from?: string;
   location?: string;
   facts?: readonly PodFact[];
+  readings?: PodReadings;
+  /** The doses of a medication that were recorded, oldest first. */
+  doses?: readonly PodDose[];
+  /**
+   * Its times, oldest first: from the day that somebody began to mark them to a week from now.
+   * Nothing is said about earlier days.
+   */
+  schedule?: readonly PodDue[];
+  /** How far a workout went and how long it took. */
+  effort?: { metres?: number; seconds?: number };
   modified?: string;
 }
 
@@ -101,6 +142,12 @@ export interface AnswerOptions {
   now: Date;
   /** IANA zone in which "today" and event times are read. Defaults to the runtime's own. */
   timeZone?: string;
+  /**
+   * The locale that dates and times are written in: "Friday 8 January at 09:30" or "Friday,
+   * January 8 at 9:30 AM". Sentences are English, so of another language only the 12 or 24-hour
+   * clock is used. Defaults to "en-GB".
+   */
+  locale?: string;
   /** The owner's name, so "I" and "my" can be told apart from other people. */
   owner?: string;
 }

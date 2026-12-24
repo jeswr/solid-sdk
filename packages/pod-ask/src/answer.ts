@@ -9,6 +9,7 @@ import { compared, comparison, difference, versus, without } from "./answers/com
 import { busiest, lastTime } from "./answers/days.js";
 import { mood } from "./answers/diary.js";
 import { attribute, covered, missingAttribute, owned, reachable, who } from "./answers/facts.js";
+import { conditions, jabs, medicines, overview, readings, workouts } from "./answers/health.js";
 import { done, list, tasks, topic } from "./answers/lists.js";
 import { messages, unanswered } from "./answers/messages.js";
 import { balances, payer, spending } from "./answers/money.js";
@@ -29,7 +30,7 @@ import {
   where,
   whole,
 } from "./answers/times.js";
-import { Calendar, daysBetween } from "./calendar.js";
+import { Calendar, daysBetween, writingIn } from "./calendar.js";
 import { Claims } from "./claims.js";
 import { Corpus, type Entry, fact } from "./corpus.js";
 import type { AnswerOptions, PodAnswer, PodItem } from "./items.js";
@@ -42,6 +43,12 @@ const MAX_QUESTION = 2000;
 
 /** Most specific first. Each one leaves a question that it does not understand to the next. */
 const ANSWERERS: readonly Answerer[] = [
+  medicines,
+  conditions,
+  jabs,
+  readings,
+  workouts,
+  overview,
   arrival,
   balances,
   covered,
@@ -110,9 +117,11 @@ export function answerQuestion(
   options: AnswerOptions,
 ): PodAnswer {
   const corpus = corpusOf(items, options);
-  const answer = solve(question, corpus);
-  const followUps = follow(answer, question, corpus);
-  return followUps.length ? { ...answer, followUps } : answer;
+  return writingIn(options.locale, () => {
+    const answer = solve(question, corpus);
+    const followUps = follow(answer, question, corpus);
+    return followUps.length ? { ...answer, followUps } : answer;
+  });
 }
 
 function solve(question: string, corpus: Corpus): PodAnswer {

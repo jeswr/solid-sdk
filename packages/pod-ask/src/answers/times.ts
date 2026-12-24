@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** When, where, how long, how soon, what is next and what is on. */
-import { addDays, daySpan, daysBetween, longDay, onDay, weekday } from "../calendar.js";
+import { addDays, clockText, daySpan, daysBetween, longDay, onDay, weekday } from "../calendar.js";
 import { type Entry, fact, type Span } from "../corpus.js";
 import type { PodAnswer } from "../items.js";
 import type { Period } from "../period.js";
@@ -289,7 +289,7 @@ export const arrival: Answerer = (context) => {
   return result(
     "fact",
     moment?.time
-      ? `${what} at ${name} ${isOver(span, corpus) ? "was" : "is"} at ${moment.time}${moment.elsewhere ? " (your time)" : ""} ${onDay(moment.day, corpus.calendar.today)}.`
+      ? `${what} at ${name} ${isOver(span, corpus) ? "was" : "is"} at ${clockText(moment.time)}${moment.elsewhere ? " (your time)" : ""} ${onDay(moment.day, corpus.calendar.today)}.`
       : `No ${what.toLowerCase()} time is saved for ${name}. ${sentence(first, context)}`,
     [entry],
     `${what} at ${name}`,
@@ -400,7 +400,9 @@ export const edge: Answerer = (context) => {
   return result(
     "fact",
     `Your ${last ? "last" : "first"} ${noun}${about(reading, terms)} ${period.label}${period.label.includes(",") ? "," : ""} ${over ? "was" : "is"} ${quote(titleOf(first.entry.item))} ${
-      period.from === period.to ? `at ${first.span.start.time}` : whenOf(first.span, corpus)
+      period.from === period.to
+        ? `at ${clockText(first.span.start.time as string)}`
+        : whenOf(first.span, corpus)
     }${placeOf(first.entry.item)}.`,
     [first.entry],
     `${last ? "Last" : "First"} ${noun}${during(period)}`,
@@ -563,7 +565,11 @@ export const when: Answerer = (context) => {
   if (ending && (first.span.end || first.span.lastDay !== first.span.start.day)) {
     const { end, lastDay } = first.span;
     const over = isOver(first.span, corpus);
-    const time = end?.time ? (end.day > lastDay ? " at midnight" : ` at ${end.time}`) : "";
+    const time = end?.time
+      ? end.day > lastDay
+        ? " at midnight"
+        : ` at ${clockText(end.time)}`
+      : "";
     const arrives = ["flight", "train"].includes(bookingType(item));
     const text = arrives
       ? `Your ${bookingType(item)}${fact(item, "to") ? ` to ${clean(fact(item, "to")?.value ?? "", 80)}` : ""} ${over ? "arrived" : "arrives"} ${onDay(end?.day ?? lastDay, today)}${time}${end?.elsewhere ? " (your time)" : ""}.`
@@ -583,7 +589,7 @@ export const when: Answerer = (context) => {
       [...entry.title].filter((term) => first.entry.title.has(term)).length >= 2
     )
       text.push(
-        `${appName(entry.item.app)} says ${span.start.time} for ${quote(titleOf(entry.item))}, so check which is right.`,
+        `${appName(entry.item.app)} says ${clockText(span.start.time)} for ${quote(titleOf(entry.item))}, so check which is right.`,
       );
   }
   const shown = new Set(sources);
@@ -811,7 +817,7 @@ export const howLong: Answerer = (context) => {
     const day = away === 0 || away === 1 ? "" : `, ${onDay(span.start.day, today)}`;
     return result(
       "fact",
-      `${name} ${away < 0 ? "was" : "is"} ${gap}${day}${span.start.time ? ` at ${span.start.time}` : ""}.`,
+      `${name} ${away < 0 ? "was" : "is"} ${gap}${day}${span.start.time ? ` at ${clockText(span.start.time)}` : ""}.`,
       [entry],
       `How long ${away < 0 ? "since" : "until"} ${quote(typed(reading, terms), 80)}`,
     );
@@ -834,8 +840,8 @@ export const howLong: Answerer = (context) => {
   return result(
     "fact",
     `${name} ${isOver(span, corpus) ? "lasted" : "lasts"} ${size}, ${
-      short && end && end.day !== start.day
-        ? `from ${longDay(start.day, today)} at ${start.time} to ${longDay(end.day, today)} at ${end.time}`
+      short && start.time && end?.time && end.day !== start.day
+        ? `from ${longDay(start.day, today)} at ${clockText(start.time)} to ${longDay(end.day, today)} at ${clockText(end.time)}`
         : whenOf(span, corpus)
     }.`,
     [entry],
@@ -1114,7 +1120,7 @@ export const agenda: Answerer = (context) => {
   } else if (free) text.push(`You have nothing in your calendar ${day}.`);
   if (tasks.length)
     text.push(
-      `${tasks.length === 1 ? "One task is" : `${capital(amountOf(tasks.length, "task"))} are`} due${shown.length ? " too" : ` ${day}`}: ${listed(tasks.map((entry) => dayName(`${quote(titleOf(entry.item), 80)}${single ? (entry.due?.time ? ` at ${entry.due.time}` : "") : ` (${longDay(entry.due?.day ?? today, today)})`}`)))}.`,
+      `${tasks.length === 1 ? "One task is" : `${capital(amountOf(tasks.length, "task"))} are`} due${shown.length ? " too" : ` ${day}`}: ${listed(tasks.map((entry) => dayName(`${quote(titleOf(entry.item), 80)}${single ? (entry.due?.time ? ` at ${clockText(entry.due.time)}` : "") : ` (${longDay(entry.due?.day ?? today, today)})`}`)))}.`,
     );
   if (places.length)
     text.push(`You were at ${listed(places.map(({ item }) => clean(item.title, 80)))}.`);
@@ -1201,11 +1207,11 @@ function besides({ corpus }: Question, period: Period, terms: readonly string[],
     word,
     leaving: entry.item,
     ...(word === "after"
-      ? { fromTime: over, toTime: "23:59", label: `${label}, after ${name} (${start})` }
+      ? { fromTime: over, toTime: "23:59", label: `${label}, after ${name} (${clockText(start)})` }
       : {
           fromTime: "00:00",
           toTime: minutesOn(start, -1),
-          label: `${label}, before ${name} (${start})`,
+          label: `${label}, before ${name} (${clockText(start)})`,
         }),
   };
 }
