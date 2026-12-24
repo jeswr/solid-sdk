@@ -20,12 +20,12 @@ import {
   RDF_TYPE,
   XSD_DATE_TIME,
 } from "../vocab.js";
-import { writeOwnerOnlyAcl } from "./acl.js";
+import { writeOwnerOnlyAcl, writeUntrustedOwnerOnlyAcl } from "./acl.js";
 import { proposalSlug } from "./proposals.js";
 import { firstLiteralOf, subjectsOf } from "./rdf-query.js";
-import { readGraph } from "./read.js";
-import { putResource, throwIfNotWritten } from "./write.js";
-import { onlyOwnerCanWrite } from "./write-access.js";
+import { listWholeContainer, readGraph } from "./read.js";
+import { putResource, refuseRedirect, throwIfNotWritten } from "./write.js";
+import { containerWriters, onlyOwnerCanWrite } from "./write-access.js";
 
 const { namedNode, literal, quad } = DataFactory;
 
@@ -98,7 +98,63 @@ export function parseConfirmation(
   return { proposalId, contentDigest, confirmedAt };
 }
 
-/** Write an owner confirmation (ACL-first, overwrite — a re-confirm updates the digest). */
+/**
+ * Make sure that only the owner can write the container, and that nobody else could write what
+ * it already holds. Closing a shared container would otherwise turn every record in it into
+ * the owner's word, forged ones included, so that is refused and left to
+ * {@link resetConfirmations}.
+ */
+async function requireOwnerOnlyContainer(
+  fetchFn: PodFetch,
+  container: string,
+  ownerWebId: string,
+): Promise<void> {
+  const writers = await containerWriters(fetchFn, container, ownerWebId);
+  if (writers === "others")
+    throw new Error(
+      `Someone else can write ${container}, or its records were not checked, so no confirmation in it counts. ` +
+        "Call resetConfirmations to delete its records, then confirm again.",
+    );
+  if (writers === "unset") {
+    // The parent's rules applied until now. Lock first, then look: nothing is trusted between.
+    await writeUntrustedOwnerOnlyAcl(fetchFn, container, ownerWebId);
+    if ((await listWholeContainer(fetchFn, container)).length > 0)
+      throw new Error(
+        `${container} held records before only the owner could write it, so no confirmation in it counts. ` +
+          "Call resetConfirmations to delete its records, then confirm again.",
+      );
+  }
+  await writeOwnerOnlyAcl(fetchFn, container, ownerWebId);
+}
+
+/**
+ * Delete every record in the confirmations container and leave it writable by the owner only.
+ * This is the way to close a container that someone else could write: changing its access
+ * control by hand would make their records look like the owner's. Until the container is empty
+ * nothing in it is trusted, so a reset that fails part way is safe and can be run again.
+ */
+export async function resetConfirmations(
+  fetchFn: PodFetch,
+  container: string,
+  ownerWebId: string,
+): Promise<void> {
+  if (!isSafeContainer(container)) throw new Error("resetConfirmations: unsafe container");
+  await writeUntrustedOwnerOnlyAcl(fetchFn, container, ownerWebId);
+  for (const url of await listWholeContainer(fetchFn, container)) {
+    const res = await fetchFn(url, { method: "DELETE", redirect: "manual" });
+    refuseRedirect(res, "DELETE", url);
+    if (!res.ok && res.status !== 404)
+      throw new Error(`resetConfirmations: could not delete ${url}: HTTP ${res.status}`);
+  }
+  if ((await listWholeContainer(fetchFn, container)).length > 0)
+    throw new Error(`resetConfirmations: ${container} still holds records`);
+  await writeOwnerOnlyAcl(fetchFn, container, ownerWebId);
+}
+
+/**
+ * Write an owner confirmation (ACL-first, overwrite — a re-confirm updates the digest). Throws
+ * when anyone but the owner can write the container, and changes nothing in it.
+ */
 export async function writeConfirmation(
   fetchFn: PodFetch,
   container: string,
@@ -108,7 +164,7 @@ export async function writeConfirmation(
   if (!isSafeContainer(container)) throw new Error("writeConfirmation: unsafe container");
   const url = confirmationUrl(container, confirmation.proposalId);
   if (!url) throw new Error("writeConfirmation: unsafe proposal id");
-  await writeOwnerOnlyAcl(fetchFn, container, ownerWebId);
+  await requireOwnerOnlyContainer(fetchFn, container, ownerWebId);
   const body = await serializeConfirmation(confirmation, url);
   const res = await putResource(fetchFn, url, body, {
     contentType: "text/turtle",

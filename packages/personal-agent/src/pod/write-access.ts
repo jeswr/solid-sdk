@@ -45,6 +45,26 @@ async function readAcl(fetchFn: PodFetch, url: string): Promise<DatasetCore | un
   return parseRdf(await res.text(), "text/turtle", { baseIRI: url });
 }
 
+/** Who can write a container, by its own access-control document. */
+export type ContainerWriters =
+  /** The owner and nobody else. */
+  | "owner"
+  /** The document does not limit writing to the owner. */
+  | "others"
+  /** The container has no document of its own, so its parent's rules decide. */
+  | "unset";
+
+/** Read who can write a container. Throws when its access control cannot be found or read. */
+export async function containerWriters(
+  fetchFn: PodFetch,
+  container: string,
+  ownerWebId: string,
+): Promise<ContainerWriters> {
+  const acl = await readAcl(fetchFn, await discoverWacAcl(fetchFn, container));
+  if (!acl) return "unset";
+  return grantsWritingToOwnerOnly(acl, ownerWebId) ? "owner" : "others";
+}
+
 /**
  * Check the container's own WAC document and, when the resource has one, the resource's.
  * Returns false, or throws, when the answer cannot be established: no access-control link, no

@@ -1,12 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
+import { DataFactory, Writer } from "n3";
 import { beforeEach, describe, expect, it } from "vitest";
+import { RDF_TYPE } from "../vocab.js";
 import {
   type Confirmation,
   confirmationUrl,
   readConfirmation,
+  resetConfirmations,
+  serializeConfirmation,
   writeConfirmation,
 } from "./confirmation-store.js";
 
+const { namedNode } = DataFactory;
+const LDP = "http://www.w3.org/ns/ldp#";
 const owner = "https://owner.example/profile#me";
 const agent = "https://owner.example/agent#it";
 const container = "https://pod.example/agent/confirmations/";
@@ -20,7 +26,22 @@ const confirmation: Confirmation = {
 };
 
 let documents: Map<string, { body: string; type: string }>;
+let refuseDelete: boolean;
+let describesContainer: boolean;
 let link: (url: string) => string | undefined;
+const turtle = { headers: { "content-type": "text/turtle" } };
+/** What the server lists: every document in the container but the access control. */
+function listing(): Promise<string> {
+  const writer = new Writer();
+  if (describesContainer)
+    writer.addQuad(namedNode(container), namedNode(RDF_TYPE), namedNode(`${LDP}Container`));
+  for (const document of documents.keys())
+    if (!document.endsWith(".acl"))
+      writer.addQuad(namedNode(container), namedNode(`${LDP}contains`), namedNode(document));
+  return new Promise((resolve, reject) =>
+    writer.end((error, body) => (error ? reject(error) : resolve(body))),
+  );
+}
 const podFetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const target = String(input);
   const method = init?.method ?? "GET";
@@ -29,6 +50,11 @@ const podFetch = (async (input: string | URL | Request, init?: RequestInit) => {
     documents.set(target, { body: String(init?.body), type });
     return new Response(null, { status: 201 });
   }
+  if (method === "DELETE") {
+    if (refuseDelete) return new Response(null, { status: 409 });
+    return new Response(null, { status: documents.delete(target) ? 204 : 404 });
+  }
+  if (method === "GET" && target === container) return new Response(await listing(), turtle);
   const found = documents.get(target);
   const headers = new Headers(found ? { "content-type": found.type } : {});
   const acl = link(target);
@@ -49,6 +75,8 @@ ${grants}`,
 
 beforeEach(async () => {
   documents = new Map();
+  refuseDelete = false;
+  describesContainer = true;
   link = (target) => (target.endsWith(".acl") ? undefined : `<${target}.acl>; rel="acl"`);
   await writeConfirmation(podFetch, container, owner, confirmation);
 });
@@ -122,5 +150,89 @@ describe("who can write a confirmation", () => {
   it("refuses it when only the record is missing", async () => {
     documents.delete(url);
     expect(await read()).toBeUndefined();
+  });
+});
+
+describe("a record that others could write when it was made", () => {
+  const p2 = { ...confirmation, proposalId: "p2" };
+  const p2Url = confirmationUrl(container, "p2") as string;
+  const readP2 = () => readConfirmation(podFetch, container, owner, "p2");
+  const confirm = () => writeConfirmation(podFetch, container, owner, confirmation);
+  const reset = () => resetConfirmations(podFetch, container, owner);
+  const shared = `<#x> a acl:Authorization; acl:agent <${agent}>; acl:default <./>; acl:mode acl:Write.`;
+  /** Another account, with the write access it was given, approves p2 in the owner's place. */
+  async function forge(access: string | undefined) {
+    if (access === undefined) documents.delete(containerAcl);
+    else documents.set(containerAcl, acl(access));
+    const body = await serializeConfirmation(p2, p2Url);
+    documents.set(p2Url, { body, type: "text/turtle" });
+  }
+
+  // Confirming p1 used to replace the access control first, and p2 then read as approved.
+  it("is not trusted after the owner confirms something else", async () => {
+    await forge(shared);
+    const before = new Map(documents);
+    expect(await readP2()).toBeUndefined();
+    await expect(confirm()).rejects.toThrow(/Someone else can write.*resetConfirmations/);
+    expect(documents).toEqual(before);
+    expect(await readP2()).toBeUndefined();
+  });
+
+  it("is not trusted when the container had no access control of its own", async () => {
+    await forge(undefined);
+    await expect(confirm()).rejects.toThrow(/resetConfirmations/);
+    expect(await readP2()).toBeUndefined();
+    await expect(confirm()).rejects.toThrow(/resetConfirmations/);
+    expect(await readP2()).toBeUndefined();
+  });
+
+  it("refuses to confirm when the access control cannot be read", async () => {
+    documents.set(containerAcl, { type: "application/ld+json", body: "{}" });
+    await expect(confirm()).rejects.toThrow(/Unsupported ACL content type/);
+  });
+
+  it("is not trusted when the server does not say what the container holds", async () => {
+    await forge(undefined);
+    describesContainer = false;
+    await expect(confirm()).rejects.toThrow(/cannot read what/);
+    await expect(reset()).rejects.toThrow(/cannot read what/);
+    expect(await readP2()).toBeUndefined();
+  });
+
+  it("is deleted by a reset, and the owner can then confirm again", async () => {
+    await forge(shared);
+    await reset();
+    expect([...documents.keys()]).toEqual([containerAcl]);
+    await confirm();
+    expect(await read()).toEqual(confirmation);
+    expect(await readP2()).toBeUndefined();
+  });
+
+  it("is not trusted after a reset that could not finish", async () => {
+    await forge(shared);
+    refuseDelete = true;
+    await expect(reset()).rejects.toThrow(/409/);
+    // Nobody else can write any more, but what is there is still not the owner's.
+    expect(documents.get(containerAcl)?.body).not.toContain(agent);
+    expect(await readP2()).toBeUndefined();
+    await expect(confirm()).rejects.toThrow(/resetConfirmations/);
+    refuseDelete = false;
+    await reset();
+    await confirm();
+    expect(await read()).toEqual(confirmation);
+  });
+
+  it("is not trusted when a delete reports success and leaves it there", async () => {
+    await forge(shared);
+    const lying = (async (input: string | URL | Request, init?: RequestInit) =>
+      init?.method === "DELETE"
+        ? new Response(null, { status: 204 })
+        : podFetch(input, init)) as typeof fetch;
+    await expect(resetConfirmations(lying, container, owner)).rejects.toThrow(/still holds/);
+    expect(await readP2()).toBeUndefined();
+  });
+
+  it("refuses to reset an address that is not a container", async () => {
+    await expect(resetConfirmations(podFetch, url, owner)).rejects.toThrow(/unsafe container/);
   });
 });
