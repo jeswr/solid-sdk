@@ -83,11 +83,13 @@ function dueTimes(record: ClinicalRecord, logged: readonly DoseRecord[], now: Da
 /** One item for each record and workout, and one for each thing that is measured. */
 export function health(source: PodSource): PodItem[] {
   const { now, timeZone } = source;
-  const documents = source.documents.flatMap(({ url, dataset, modified }) =>
-    dataset && [...typedSubjects(dataset).values()].some((types) => [...types].some(isHealth))
-      ? [{ url, modified, document: new HealthDocument(dataset, DataFactory) }]
-      : [],
-  );
+  const documents = source
+    .kept(["health"])
+    .flatMap(({ url, dataset, modified }) =>
+      dataset && [...typedSubjects(dataset).values()].some((types) => [...types].some(isHealth))
+        ? [{ url, modified, document: new HealthDocument(dataset, DataFactory) }]
+        : [],
+    );
   // A document that Health could not show either leaves out only what is in it.
   const read = <T>(work: (document: HealthDocument, url: string, modified?: string) => T[]): T[] =>
     documents.flatMap(({ document, url, modified }) => {

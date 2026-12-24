@@ -6,6 +6,7 @@ import type { Subject } from "@jeswr/pod-access";
 import { DataFactory } from "n3";
 import type { Classification } from "../model/domains";
 import { httpUrl } from "../model/rdf";
+import { leftOverCopies } from "./left-over";
 import { mergeRecord, recordForGrant } from "./records";
 import type {
   AgentRow,
@@ -90,6 +91,7 @@ export function aggregateHoldings(
       ),
     },
   }));
+  const leftOver = leftOverCopies(nodes);
   const rows = new Map<string, AgentRow>();
   const ownScopes = new Map<
     string,
@@ -220,6 +222,7 @@ export function aggregateHoldings(
             existing.signature = grantSignature({ ...grant, modes: new Set(existing.modes) });
           } else {
             const name = ctx.nameOf?.(node.url);
+            const from = leftOver(node, grant, subject);
             line.resources.push({
               url: node.url,
               ...(name ? { name } : {}),
@@ -245,6 +248,7 @@ export function aggregateHoldings(
               system: node.system,
               ...(node.implementation ? { implementation: node.implementation } : {}),
               scope,
+              ...(from ? { leftOver: from } : {}),
             });
           }
           line.modes = unionModes([...line.modes, ...grant.modes]);

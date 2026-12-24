@@ -4,6 +4,7 @@ description: Use when storing, listing, editing or deleting a binary plus its RD
 ---
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
 <!-- AUTHORED-BY GPT 6.2 Astra (Codex) -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # @jeswr/pod-media-store
 
@@ -91,8 +92,16 @@ Rules that must survive any change:
 - `.spz` accepts any gzip or `NGSP`-prefixed bytes as opaque data; the store never inflates it, a consumer must.
 - The default sniffer never returns SVG, HTML or XML types and refuses bytes carrying markup in the first 512
   bytes; MP3 needs an ID3v2 header or two consecutive valid frames. PLY needs `ply` + newline and a `format`
-  header line; SPZ (gzip or `NGSP` v4) only when the declared extension is `.spz`; both are reported as
-  `application/octet-stream`. No glTF JSON, OBJ or FBX.
+  header line; SPZ (gzip or `NGSP` v4) only when the declared extension is `.spz`. Raw AAC (`audio/aac`) needs
+  three consecutive ADTS frames with equal fixed headers; AIFF/AIFC (`audio/aiff`, `.aiff`) a valid `COMM`
+  chunk; binary FBX, PMX and PMD their magic and header fields. OBJ (`model/obj`) and ASCII FBX are plain text:
+  they need the declared extension, a line grammar, valid UTF-8 and no `<` in the window. PLY, SPZ, FBX, PMX and
+  PMD are reported as `application/octet-stream`. No glTF JSON, VMD or BVH.
+- Pass the declared extension through as it is (`put({ extension })`, or `defaultSniff(head, { extension })`):
+  without it OBJ, ASCII FBX and SPZ are `unsupported`. Pass the SNIFFED type and extension to `put`.
+- When adding a format: add it after the existing checks, so no recognised bytes change type; prove every
+  comparison in `sniff-audio.ts` and `sniff-model.ts` with a test that fails when it is mutated.
+  `sniff-audio.ts` is the same file in `packages/pod-media-loader`; the root parity test fails on drift.
 
 Test pattern: the storage-client memory pod in both `solid` and `lws` modes (`test/support.ts` has the harness,
 fault injection `intercept`, `serverNames` for an LWS that picks its own names, and `withoutResponseEtags` for a

@@ -1,10 +1,11 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
-export { answerQuestion, relevantItems, suggestQuestions } from "./answer.js";
+export { answerQuestion, canFollow, relevantItems, suggestQuestions } from "./answer.js";
 export { wordsLocale } from "./calendar.js";
 export type {
   AnswerOptions,
   PodAnswer,
+  PodCheck,
   PodDose,
   PodDue,
   PodFact,
@@ -12,6 +13,7 @@ export type {
   PodItemKind,
   PodOccurrence,
   PodReadings,
+  PodTable,
 } from "./items.js";
 export { measureText } from "./phrases.js";
 
