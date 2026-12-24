@@ -181,6 +181,7 @@ it("renews the copy by itself, shows it on a visit offline, and reads again once
     mode: "solid",
     displayName: "Reader",
     fetch: (input, init) => (connected ? pod.fetch(input, init) : lost(input, init)),
+    publicFetch: lost,
     subscribe: pod.subscribe,
   });
   let threads: ReturnType<typeof useThreads>;
