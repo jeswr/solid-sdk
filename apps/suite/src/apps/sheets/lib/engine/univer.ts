@@ -230,6 +230,9 @@ export const mountUniver: MountEngine = async (container, options) => {
   let workbook = univerAPI.createWorkbook(
     forgetSpillResults(sanitizeWorkbookLinks(options.snapshot) as Partial<IWorkbookData>),
   );
+  // A workbook that names no language would write its months and weekdays in Chinese. Engines
+  // without number formats have no such setting.
+  workbook.setNumfmtLocal?.("en");
   let charts = options.snapshot.charts;
   // Only manual source edits (including deletion/recreation) advance revisions.
   const chartRevisions = new Map<string, number>();
@@ -660,14 +663,11 @@ export const mountUniver: MountEngine = async (container, options) => {
           ? "Wait for comments to finish loading."
           : undefined,
   });
-  const pivotHeadings = interceptors.intercept(INTERCEPTOR_POINT.CELL_CONTENT, {
-    effect: InterceptorEffectEnum.Style,
-    handler: (cell, { subUnitId, row, col }, next) =>
-      next(
-        tools.look(subUnitId, row, col)
-          ? { ...cell, interceptorStyle: { ...cell?.interceptorStyle, bl: 1 } }
-          : cell,
-      ),
+  const formulaResults = interceptors.intercept(INTERCEPTOR_POINT.CELL_CONTENT, {
+    effect: InterceptorEffectEnum.Value | InterceptorEffectEnum.Style,
+    // After Univer has put the result in the cell, and before it writes numbers out.
+    priority: 50,
+    handler: (cell, { subUnitId, row, col }, next) => next(tools.drawn(cell, subUnitId, row, col)),
   });
   const redrawMarks = () => {
     if (disposed || loading) return;
@@ -1446,7 +1446,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       keepFixedReferences.dispose();
       structuralCommand.dispose();
       commentMarks.dispose();
-      pivotHeadings.dispose();
+      formulaResults.dispose();
       tools.dispose();
       selections.clear();
       structures.clear();

@@ -59,16 +59,16 @@ test("tick boxes go in with one step, and Space ticks them", async ({ page }) =>
   await page.keyboard.press("Space");
   await expect
     .poll(() => rows(page))
-    .toEqual(["Task,Done", ...["Pay rent", "Buy milk", "Call Ann"].map((task) => `${task},TRUE`)]);
+    .toEqual(["Task,Done", ...["Pay rent", "Buy milk", "Call Ann"].map((task) => `${task},true`)]);
   await select(page, "B3");
   await page.keyboard.press("Space");
-  await expect.poll(async () => (await rows(page))?.[2]).toBe("Buy milk,FALSE");
+  await expect.poll(async () => (await rows(page))?.[2]).toBe("Buy milk,false");
   await undo(page);
-  await expect.poll(async () => (await rows(page))?.[2]).toBe("Buy milk,TRUE");
+  await expect.poll(async () => (await rows(page))?.[2]).toBe("Buy milk,true");
   await reload(page);
   await select(page, "B4");
   await page.keyboard.press("Space");
-  await expect.poll(async () => (await rows(page))?.[3]).toBe("Call Ann,FALSE");
+  await expect.poll(async () => (await rows(page))?.[3]).toBe("Call Ann,false");
   const part = await excel(page);
   expect(part("xl/worksheets/sheet1.xml")).toContain(
     '<dataValidation type="list" sqref="B2:B4"><formula1>&quot;TRUE,FALSE&quot;</formula1>',

@@ -40,6 +40,7 @@ vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: (config: object) => config,
   ILayoutService: "layout",
   BaseFunction: headless.formula.BaseFunction,
+  FormulaDataModel: headless.formula.FormulaDataModel,
 }));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
   UniverSheetsDataValidationPreset: () => ({}),

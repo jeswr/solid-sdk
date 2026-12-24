@@ -106,7 +106,9 @@ const mock = vi.hoisted(() => {
                     },
                   },
                 }
-              : interceptor,
+              : token === "formula-data"
+                ? { getArrayFormulaCellData: () => ({}), getArrayFormulaRange: () => ({}) }
+                : interceptor,
     }),
   };
   return {
@@ -141,6 +143,7 @@ vi.mock("@univerjs/preset-sheets-core", () => ({
   ILayoutService: "layout",
   IEditorBridgeService: "editor-bridge",
   BaseFunction: class {},
+  FormulaDataModel: "formula-data",
 }));
 vi.mock("@univerjs/preset-sheets-core/locales/en-US", () => ({ default: { core: "Core" } }));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
@@ -1113,6 +1116,7 @@ it.each([
   readOnly,
   dropped,
 }) => {
+  mock.commandService.beforeCommandExecuted.mockClear();
   const engine = await (await loadEngine())({} as HTMLElement, {
     snapshot: initial(),
     dark: false,
@@ -1120,10 +1124,12 @@ it.each([
     commentsLoading: true,
     readOnly,
   });
-  const [guard] = mock.commandService.beforeCommandExecuted.mock.lastCall as unknown as [
+  const guards = mock.commandService.beforeCommandExecuted.mock.calls as unknown as [
     (command: { id: string }) => void,
-  ];
-  const type = () => guard({ id: "sheet.command.set-range-values" });
+  ][];
+  const type = () => {
+    for (const [guard] of guards) guard({ id: "sheet.command.set-range-values" });
+  };
   if (dropped) expect(type).toThrow();
   else expect(type).not.toThrow();
   expect(mock.workbook.setEditable).toHaveBeenLastCalledWith(false);

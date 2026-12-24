@@ -6,10 +6,12 @@ import {
   type DataValidationRenderMode,
   DataValidationType,
   type ICellData,
+  type ICellDataForSheetInterceptor,
   type ICommandService,
   type Injector,
   type IRange,
   type ISheetDataValidationRule,
+  type IStyleData,
   IUndoRedoService,
   numfmt,
 } from "@univerjs/core";
@@ -84,8 +86,13 @@ const parseChoices = (list: string): string[] => {
 
 /** What only the engine's own wiring uses. */
 interface Wiring {
-  /** Whether a cell is a heading or total of a pivot table, which stand out. */
-  look(sheetId: string, row: number, column: number): boolean;
+  /** What to draw for a cell: with the number format of the formula that filled it, and headings. */
+  drawn<Cell extends ICellDataForSheetInterceptor | null | undefined>(
+    cell: Cell,
+    sheetId: string,
+    row: number,
+    column: number,
+  ): Cell | ICellDataForSheetInterceptor;
   /** A copy of the workbook with the cells that formulas filled; see `withSpills`. */
   filled(snapshot: Snapshot): Snapshot;
   dispose(): void;
@@ -101,24 +108,25 @@ export function dataTools(host: DataToolsHost): DataTools & Wiring {
     const { unitId, subUnitId } = place();
     return rules().getRuleByLocation(unitId, subUnitId, row, column) ?? undefined;
   };
-  const filled = (row: number, column: number) => {
-    const cell = raw().getCell(row, column);
-    return !!cell && (!!cell.f || !!cell.si || !!cell.p || (cell.v ?? "") !== "");
+  /** A cell as it is kept, not as it is drawn, also where another cell's formula filled it. */
+  const cellAt = (row: number, column: number, of = raw()): ICellData | undefined => {
+    const own = of.getCellRaw(row, column);
+    if (own && (own.f || own.si || own.p || (own.v ?? "") !== "")) return own;
+    const filled = injector.get(FormulaDataModel).getArrayFormulaCellData();
+    return filled[host.workbook().getId()]?.[of.getSheetId()]?.[row]?.[column] ?? undefined;
   };
-  const text = (row: number, column: number) => {
-    const cell = raw().getCell(row, column);
-    return `${cell?.v ?? cell?.p?.body?.dataStream?.replace(/\r\n$/, "") ?? ""}`;
-  };
+  const filled = (row: number, column: number) => cellAt(row, column) !== undefined;
   const patternAt = (row: number, column: number, of = raw()) =>
-    (of.getCell(row, column)?.s as { n?: { pattern?: string } } | undefined)?.n?.pattern ??
+    (cellAt(row, column, of)?.s as { n?: { pattern?: string } } | undefined)?.n?.pattern ??
     of.getComposedCellStyle(row, column)?.n?.pattern;
   /** A cell's value, with true and false told apart from 1 and 0. */
   const valueAt = (row: number, column: number, of = raw()): ProfileCell["value"] => {
-    const cell = of.getCell(row, column);
+    const cell = cellAt(row, column, of);
     if (cell?.p) return cell.p.body?.dataStream.replace(/\r\n$/, "") ?? null;
     const value = cell?.v ?? null;
     return value !== null && cell?.t === 3 ? !!Number(value) || value === true : value;
   };
+  const text = (row: number, column: number) => `${valueAt(row, column) ?? ""}`;
   const selection = (): IRange | undefined => sheet().getActiveRange()?.getRange();
   const isWhole = ({ startRow, endRow }: SortArea) =>
     startRow === 0 && endRow >= raw().getMaxRows() - 1;
@@ -126,7 +134,7 @@ export function dataTools(host: DataToolsHost): DataTools & Wiring {
     const row = (at: number) =>
       Array.from({ length: area.endColumn - area.startColumn + 1 }, (_, index) => {
         const column = area.startColumn + index;
-        const cell = of.getCell(at, column);
+        const cell = cellAt(at, column, of);
         return {
           text: `${valueAt(at, column, of) ?? ""}`.trim(),
           formula: !!cell?.f,
@@ -185,7 +193,7 @@ export function dataTools(host: DataToolsHost): DataTools & Wiring {
     if (!area) return undefined;
     const cells: { row: number; text: string }[] = [];
     for (let row = area.startRow; row <= area.endRow; row++) {
-      const cell = raw().getCell(row, area.startColumn);
+      const cell = raw().getCellRaw(row, area.startColumn);
       if (cell && !cell.f && !cell.si && (cell.p || typeof cell.v === "string"))
         cells.push({ row, text: text(row, area.startColumn) });
     }
@@ -242,6 +250,24 @@ export function dataTools(host: DataToolsHost): DataTools & Wiring {
   const look = (sheetId: string, row: number, column: number) => {
     const layout = layouts.size ? layoutAt(sheetId, row, column) : undefined;
     return !!layout && pivotLook(layout, row, column) !== undefined;
+  };
+  /** A cell as it is drawn: a formula's own number format wherever its result fills, and headings. */
+  const drawn: Wiring["drawn"] = (cell, sheetId, row, column) => {
+    const book = host.workbook().getWorkbook();
+    const result = injector.get(FormulaDataModel).getArrayFormulaCellData()[book.getUnitId()]?.[
+      sheetId
+    ]?.[row]?.[column];
+    const format = (result?.s as IStyleData | undefined)?.n;
+    const own = format && book.getStyles().getStyleByCell(cell);
+    const heading = look(sheetId, row, column);
+    if (!heading && (!format || own?.n)) return cell;
+    return {
+      ...cell,
+      ...(format && !own?.n && { s: { ...own, n: format } }),
+      ...(heading && {
+        interceptorStyle: { ...cell?.interceptorStyle, bl: 1 },
+      }),
+    };
   };
 
   const definedNames = () =>
@@ -333,7 +359,7 @@ export function dataTools(host: DataToolsHost): DataTools & Wiring {
         for (let column = startColumn; column <= endColumn; column++) {
           const rows = [];
           for (let row = startRow; row <= endRow; row++) {
-            const cell = raw().getCell(row, column);
+            const cell = cellAt(row, column);
             if (!cell?.f && !cell?.si && !cell?.p && takesTick(cell?.v)) rows.push(row);
           }
           cells += rows.length;
@@ -363,15 +389,15 @@ export function dataTools(host: DataToolsHost): DataTools & Wiring {
         };
       }
       const column = cellsOfColumn();
-      const texts = [];
-      if (column) {
-        const { area } = withoutHeader(column);
-        for (let row = area.startRow; row <= area.endRow; row++)
-          texts.push(text(row, area.startColumn));
-      }
+      const area = column && withoutHeader(column).area;
+      const shown = area
+        ? sheet()
+            .getRange(area.startRow, area.startColumn, area.endRow - area.startRow + 1, 1)
+            .getDisplayValues()
+        : [];
       return {
         range: a1(listRange(selected)),
-        choices: choicesFrom(texts),
+        choices: choicesFrom(shown.map(([value]) => value ?? "")),
         strict: false,
         existing: false,
       };
@@ -740,7 +766,7 @@ export function dataTools(host: DataToolsHost): DataTools & Wiring {
         Math.max(0, ((found.ref.columns as AxisRange | null)?.start.index ?? 1) - 2),
       );
     },
-    look,
+    drawn,
     filled(snapshot) {
       const model = injector.get(FormulaDataModel);
       const unit = host.workbook().getId();

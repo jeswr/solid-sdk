@@ -8,7 +8,6 @@ import {
   BooleanValueObject,
   ErrorType,
   ErrorValueObject,
-  NullValueObject,
   NumberValueObject,
   StringValueObject,
 } from "@univerjs/preset-sheets-core";
@@ -90,7 +89,8 @@ function cellOf(value: BaseValueObject | null | undefined): PivotCell {
   };
 }
 function resultOf({ value, pattern }: PivotCell): BaseValueObject {
-  if (value === null) return NullValueObject.create();
+  // The engine would write an empty result as 0.
+  if (value === null) return StringValueObject.create("");
   if (typeof value === "string") return StringValueObject.create(value);
   if (typeof value === "boolean") return BooleanValueObject.create(value);
   if (typeof value === "object") return ErrorValueObject.create(value.error as ErrorType);

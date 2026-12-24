@@ -38,6 +38,7 @@ const headless = await vi.hoisted(async () => {
   };
   return {
     core,
+    formula,
     sheets,
     sheetsValidation,
     formatting,
@@ -65,6 +66,7 @@ vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: () => ({}),
   ILayoutService: "layout",
   BaseFunction: class {},
+  FormulaDataModel: headless.formula.FormulaDataModel,
 }));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
   UniverSheetsDataValidationPreset: () => ({}),

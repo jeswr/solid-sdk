@@ -16,6 +16,8 @@ const headless = await vi.hoisted(async () => {
   fromPreset("@univerjs/sheets-formula/facade");
   const validation = fromPreset("@univerjs/data-validation");
   const sheetsValidation = fromPreset("@univerjs/sheets-data-validation");
+  const numberFormats = fromPreset("@univerjs/sheets-numfmt");
+  fromPreset("@univerjs/sheets-numfmt/facade");
   const made: { current?: import("@univerjs/core").Univer } = {};
   // The preset for the browser adds these.
   Object.assign(FWorkbook.prototype, { isCellEditing: () => false });
@@ -33,6 +35,7 @@ const headless = await vi.hoisted(async () => {
     univer.registerPlugin(sheetsFormula.UniverSheetsFormulaPlugin);
     univer.registerPlugin(validation.UniverDataValidationPlugin);
     univer.registerPlugin(sheetsValidation.UniverSheetsDataValidationPlugin);
+    univer.registerPlugin(numberFormats.UniverSheetsNumfmtPlugin);
     const univerAPI = FUniver.newAPI(univer);
     made.current = univer;
     return { univer, univerAPI };
@@ -498,6 +501,51 @@ describe("pivot tables", () => {
     await undo();
     await settle();
     expect(tools.chosenPivot()?.settings).toMatchObject({ values: [{ summary: "distinct" }] });
+  });
+  it("draws amounts and months as the source writes them, and leaves an empty match empty", async () => {
+    const amount = (v: number) => ({ v, t: 2, s: { n: { pattern: '"£"#,##0.00' } } });
+    const day = (v: number) => ({ v, t: 2, s: { n: { pattern: "yyyy-mm-dd" } } });
+    const { engine, tools, select } = await open(
+      book([
+        ["Region", "When", "Cost"],
+        ["North", day(46023), amount(10.5)],
+        ["South", day(46055), amount(4)],
+        ["South", day(46056), amount(1)],
+      ]),
+    );
+    select("A2");
+    // Used to take £10.50 and 2026-01-01 for text, since the drawn cell holds text.
+    expect(pivotOf(tools)).toMatchObject({
+      rows: [{ column: 0 }],
+      values: [{ column: 2, summary: "sum" }],
+    });
+    tools.addPivot(
+      pivotOf(tools, {
+        rows: [{ column: 0 }],
+        columns: [{ column: 1, group: "month" }],
+        values: [{ column: 2, summary: "sum" }],
+      }),
+    );
+    await settle();
+    const id = engine.activeSheet().id;
+    const univer = headless.made.current as import("@univerjs/core").Univer;
+    const drawn = univer
+      .__getInjector()
+      .get(headless.core.IUniverInstanceService)
+      .getCurrentUnitOfType<import("@univerjs/core").Workbook>(
+        headless.core.UniverInstanceType.UNIVER_SHEET,
+      )
+      ?.getSheetBySheetId(id);
+    const row = (at: number) => [0, 1, 2, 3].map((column) => drawn?.getCell(at, column)?.v ?? "");
+    // It used to be the plain numbers 46023 and 10.5, then a Chinese month, and 0 for no match.
+    expect([1, 2, 3, 4].map(row)).toEqual([
+      ["Region", "Jan 2026", "Feb 2026", "Grand total"],
+      ["North", "£10.50", "", "£10.50"],
+      ["South", "", "£5.00", "£5.00"],
+      ["Grand total", "£10.50", "£5.00", "£15.50"],
+    ]);
+    expect(drawn?.getCell(1, 0)?.interceptorStyle?.bl).toBe(1);
+    expect(drawn?.getCell(2, 0)?.interceptorStyle?.bl).toBeUndefined();
   });
   it.each(["month", "quarter", "year"] as const)("groups dates by %s", async (group) => {
     const day = (serial: number) => ({ v: serial, t: 2, s: { n: { pattern: "yyyy-mm-dd" } } });

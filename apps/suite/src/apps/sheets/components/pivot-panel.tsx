@@ -369,7 +369,7 @@ function Settings({
           );
         })}
       </Part>
-      <section className="sht-pivot-part" aria-label="Order and totals">
+      <div className="sht-pivot-part">
         {settings.rows.length > 0 && order("rowOrder", "Sort rows")}
         {settings.columns.length > 0 && order("columnOrder", "Sort columns")}
         <label htmlFor={`${id}-totals`}>Totals</label>
@@ -382,7 +382,7 @@ function Settings({
           {settings.rows.length > 1 && <option value="all">Grand total and subtotals</option>}
           <option value="none">None</option>
         </select>
-      </section>
+      </div>
     </>
   );
 }
@@ -446,6 +446,8 @@ export function PivotPanel({
       }
     );
   }, [data, from]);
+  // The formula names only the columns it uses, so its own range can be narrower than the table.
+  const shownRange = settings ? sourceText((!making && source?.source) || settings.source) : "";
   const change = (next: PivotSettings) => {
     setError(undefined);
     if (making) return setDraft(next);
@@ -457,7 +459,7 @@ export function PivotPanel({
     else setPivot(data.chosenPivot());
   };
   const readRange = () => {
-    if (range === undefined || (settings && range === sourceText(settings.source))) return;
+    if (range === undefined || (settings && range === shownRange)) return;
     const found = data.pivotData(range);
     if (!found) return setError("Enter a range with at least two rows, such as A1:D20.");
     setRange(undefined);
@@ -497,13 +499,13 @@ export function PivotPanel({
     <ToolPanel title={making ? "New pivot table" : "Pivot table"} onClose={onClose}>
       <fieldset className="sht-pivot" disabled={readOnly}>
         <legend className="suite-sr-only">Pivot table settings</legend>
-        <section className="sht-pivot-part" aria-label="Data">
+        <div className="sht-pivot-part">
           <label htmlFor={field}>Data range</label>
           <input
             id={field}
             autoComplete="off"
             spellCheck={false}
-            value={range ?? (settings ? sourceText(settings.source) : "")}
+            value={range ?? shownRange}
             placeholder="A1:D20"
             aria-invalid={!!error}
             aria-describedby={error ? `${id}-error` : undefined}
@@ -524,7 +526,7 @@ export function PivotPanel({
               The first row names the columns
             </label>
           )}
-        </section>
+        </div>
         {!settings && (
           <p className="sht-tool-note">
             Select a cell in your table, or type the range that your data is in.

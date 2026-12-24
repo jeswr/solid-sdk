@@ -103,7 +103,7 @@ export function DropdownDialog({
           <DialogTitle>{list?.existing ? "Edit drop-down" : "Drop-down"}</DialogTitle>
           <DialogDescription>
             {list
-              ? `Cells ${list.range} will offer these choices, one on each line.`
+              ? `${list.range.includes(":") ? "Cells" : "Cell"} ${list.range} will offer these choices, one on each line.`
               : "Choose from a list in a cell."}
           </DialogDescription>
         </DialogHeader>

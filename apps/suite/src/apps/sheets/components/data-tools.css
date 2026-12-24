@@ -25,6 +25,7 @@
 .sht-tool-dialog form,
 .sht-tool-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   min-width: 0;
 }
@@ -84,8 +85,12 @@
 }
 
 /* Drop-down */
+.sht-choices + button {
+  justify-self: start;
+}
 .sht-choices {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   max-height: 45vh;
   margin: 0;
