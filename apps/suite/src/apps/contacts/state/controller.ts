@@ -576,6 +576,10 @@ export class ContactsController {
           const opened = (async () => this.openBook(this.model.addressBook(document)))();
           opened.catch(() => {});
           opening = { url: document.url, opened };
+          return opened.then(
+            ({ people }) => people.data.map(({ id }) => id),
+            () => [],
+          );
         },
       );
       this.bookUrl = this.model.transport.url(found.books[0] ?? this.model.bookUrl);

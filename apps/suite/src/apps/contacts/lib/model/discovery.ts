@@ -26,6 +26,8 @@ import { replacement, type Snapshot } from "./transport";
 const SOLID = "http://www.w3.org/ns/solid/terms#";
 /** How many documents discovery asks for at once. */
 const READ_AHEAD = 12;
+/** A folder of up to this many documents is read at once, without waiting for the book's list. */
+const SMALL_FOLDER = 48;
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
 /** Ported from PM's type-index.ts; no profile bootstrapping or SDK API assumptions. */
@@ -119,8 +121,11 @@ export async function discoverContacts(
   indexUrl: string,
   limit = 200,
   signal = AbortSignal.timeout(10_000),
-  /** Called with the document of the first book found, while discovery goes on. */
-  onBook?: (document: Snapshot<unknown>) => void,
+  /**
+   * Called with the document of the first book found, while discovery goes on. Answers with the
+   * addresses of the people that book lists: whoever opened it reads those, so discovery doesn't.
+   */
+  onBook?: (document: Snapshot<unknown>) => Promise<readonly string[]> | undefined,
 ) {
   if (!Number.isInteger(limit) || limit < 1)
     throw new TypeError("A positive discovery limit is required.");
@@ -138,6 +143,7 @@ export async function discoverContacts(
   >();
   let remaining = limit;
   let incomplete = false;
+  let listing: Promise<readonly string[]> | undefined;
   const started = new Map<string, ReturnType<typeof load>>();
   const load = (target: string) => model.transport.read(target, (dataset) => dataset, signal);
   /**
@@ -186,7 +192,7 @@ export async function discoverContacts(
         incomplete = true;
         return;
       }
-      if (!books.size) onBook?.(snapshot);
+      if (!books.size) listing = onBook?.(snapshot);
       books.add(book.id);
     }
     for (const contact of iterateFlatContacts(snapshot.dataset)) {
@@ -225,10 +231,15 @@ export async function discoverContacts(
         incomplete = true;
         break;
       }
-      const listing = await read(registration.container);
-      if (!listing) continue;
-      const container = new Container(listing.url, listing.dataset, DataFactory);
-      const children = [...container.contains].filter((child) => !child.value.endsWith("/"));
+      const folder = await read(registration.container);
+      if (!folder) continue;
+      const container = new Container(folder.url, folder.dataset, DataFactory);
+      let children = [...container.contains].filter(({ value }) => !value.endsWith("/"));
+      if (children.length > Math.min(remaining, SMALL_FOLDER)) {
+        // A large book must not use up the limit, which would hide contacts kept elsewhere.
+        const known = new Set((await listing)?.map((id) => id.replace(/#.*$/, "")));
+        children = children.filter(({ value }) => !known.has(value));
+      }
       for (const [position, child] of children.entries()) {
         if (position % READ_AHEAD === 0)
           ahead(children.slice(position, position + READ_AHEAD).map(({ value }) => value));
