@@ -517,7 +517,11 @@ function addressOf(terms: readonly string[], corpus: Corpus, understood: string)
       // Where a journal entry was written is not the address of what it is about.
       if (item.kind === "journal") return false;
       const own = new Set(stems(item.location ?? ""));
-      return own.size > 0 && terms.every((term) => own.has(term) || title.has(term));
+      // "The Lisbon flat" is a stay, whatever the place that was booked is called.
+      const type = stem(fact(item, "type")?.value ?? "");
+      return (
+        own.size > 0 && terms.every((term) => own.has(term) || title.has(term) || term === type)
+      );
     })
     .sort((a, b) => Number(b.item.kind === "place") - Number(a.item.kind === "place"));
   const [first] = placed;

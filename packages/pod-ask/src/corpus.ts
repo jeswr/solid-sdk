@@ -244,7 +244,7 @@ export class Corpus {
         const token = words(fold(word))[0];
         const capital = /^\p{Lu}/u.test(word) && question.slice(0, index).trim() !== "";
         const possessive = /['’]s?[.?,!]*$/u.test(word);
-        const ends = possessive || /^[.?,!;:]/u.test(question.slice(index + word.length));
+        const ends = possessive || /^(?:[.?,!;:]| ?&)/u.test(question.slice(index + word.length));
         return token
           ? [{ word: word.replace(/['’]s?$|[.?,!]+$/gu, ""), token, capital, possessive, ends }]
           : [];

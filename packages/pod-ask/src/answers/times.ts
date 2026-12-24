@@ -786,11 +786,11 @@ export const howLong: Answerer = (context) => {
   const length = /\bhow (?:long|many (?:days|nights|hours))\b/u.test(full);
   if (!until && !since && !length) return undefined;
   claims.says(
-    /\bhow (?:long|many \w+|soon)\b|\b(?:until|till|before|ago|since|countdown|to go|last|lasts?|time)\b/gu,
+    /\bhow (?:long|many \w+|soon)\b|\b(?:until|till|before|ago|since|countdown|to go|last|lasts?|time|take|takes|took)\b/gu,
   );
   claims.period();
   const drop = stemmed(
-    "long day week sleep night hour month until till before countdown since last",
+    "long day week sleep night hour month until till before countdown since last take",
   );
   let terms = subjectOf(context, drop);
   if (!terms.length) terms = [...reading.kindStems];

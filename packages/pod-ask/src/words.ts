@@ -25,6 +25,7 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   [/\bi'll\b/gu, "i will"],
   [/\bwe're\b/gu, "we are"],
   [/\bwe've\b/gu, "we have"],
+  [/\b(i|we|you|he|she|they)'d\b(?! better)/gu, "$1 would"],
   // "Not" is a word of its own, so that no answer can pass over it.
   [/\bwon'?t\b(?! be able)/gu, "will not"],
   [/\b(?:can't|cannot|cant)\b/gu, "can not"],
@@ -156,6 +157,9 @@ const IRREGULAR: Record<string, string> = {
   gift: "present",
   electricity: "energy",
   electric: "energy",
+  rehearse: "rehearsal",
+  rehearsing: "rehearsal",
+  rehearsed: "rehearsal",
 };
 
 const cache = new Map<string, string>();

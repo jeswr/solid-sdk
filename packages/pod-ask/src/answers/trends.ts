@@ -22,7 +22,7 @@ import { stemmed } from "../words.js";
 import { type Answerer, type Context, inPeriod } from "./common.js";
 import { isTransfer, MONEY_WORDS, pick, totals, value } from "./money.js";
 
-const MOVING =
+export const MOVING =
   /\b(?:(?:go|going|gone|went|goes|creeping|crept|been going) (?:up|down)|increas\w*|decreas\w*|ris(?:e|en|es|ing)|rose|fall(?:en|ing|s)?|fell|dropp(?:ed|ing)|drop|chang(?:e|ed|es|ing)|trends?|getting (?:more expensive|cheaper|higher|lower))\b/gu;
 const THAN =
   /\b(more|less|higher|lower|fewer|cheaper|longer)\b.*?\b(?:than|compared (?:to|with))\b/u;

@@ -12,7 +12,7 @@ import { attribute, covered, missingAttribute, owned, reachable, who } from "./a
 import { conditions, jabs, medicines, overview, readings, workouts } from "./answers/health.js";
 import { done, list, tasks, topic } from "./answers/lists.js";
 import { messages, unanswered } from "./answers/messages.js";
-import { balances, payer, spending } from "./answers/money.js";
+import { balances, MONEY_WORDS, payer, spending } from "./answers/money.js";
 import { averages, billDay, moved, owing, regulars, topDay, topPayees } from "./answers/rates.js";
 import { cells, namedSheet } from "./answers/sheets.js";
 import { contents, excerpt, guide } from "./answers/text.js";
@@ -40,7 +40,7 @@ import type { AnswerOptions, PodAnswer, PodItem } from "./items.js";
 import { measured, measureOf } from "./measures.js";
 import { capital, clean, isOver, join, quote } from "./phrases.js";
 import { type Reading, read } from "./reading.js";
-import { introduces, isStop, words } from "./words.js";
+import { fold, introduces, isStop, stem, words } from "./words.js";
 
 const MAX_QUESTION = 2000;
 
@@ -143,10 +143,26 @@ function solve(question: string, corpus: Corpus): PodAnswer {
   const two = versus(asked);
   const between = two && difference(two, ...two.questions.map((one) => solveOne(one, corpus)));
   if (between) return between;
-  const answer = both(asked, corpus) ?? solveOne(asked, corpus);
+  const answer = both(asked, corpus) ?? together(asked, corpus) ?? solveOne(asked, corpus);
   return answer.unchecked || answer.kind === "not-found"
     ? (except(asked, corpus) ?? answer)
     : answer;
+}
+
+/** "Where did me and Carol stay?" is what "we" did, with somebody that has to be there. */
+function together(asked: string, corpus: Corpus): PodAnswer | undefined {
+  const [pair, after, before] =
+    /\b(?:(?:me|i) and (\p{L}+)|(\p{L}+) and (?:me|i))\b/iu.exec(asked) ?? [];
+  const name = after ?? before;
+  if (!pair || !name) return undefined;
+  const answer = solveOne(asked.replace(pair, "we"), corpus);
+  if (!isClear(answer) || !["fact", "list", "total"].includes(answer.kind)) return undefined;
+  const there = [answer.text, ...answer.sources.flatMap(({ people }) => people ?? [])].some(
+    (text) => corpus.stemsOf(text).includes(stem(fold(name))),
+  );
+  return there
+    ? answer
+    : { ...answer, text: `${answer.text} It doesn't say whether ${clean(corpus.person(name)?.name.split(" ")[0] ?? name, 40)} was there.` };
 }
 
 /** "Which tasks are due this week except the ones for the launch?" */
@@ -244,6 +260,22 @@ function secondHalf(
   const person =
     before.mentions[0]?.people[0]?.name ?? (source?.kind === "contact" ? source.title : undefined);
   const spent = /^how much (?:did|do|have) (?:i|we) \w+/iu.exec(one)?.[0];
+  const asksIt = /\b(?:it|that|they|them)\b/iu;
+  // "And how much was it last month?" is the first half again, at another time.
+  const again =
+    own.period && !own.terms.length && /^(?:how much|what) (?:was|is|were|are)\b/iu.test(two)
+      ? `${before.taken.reduceRight((text, [start, end]) => text.slice(0, start) + text.slice(end), before.full)} ${own.taken.map(([start, end]) => own.full.slice(start, end)).join(" ")}`
+      : undefined;
+  // "When was I last at the market and what did I spend?" is about that market on that day.
+  const pays =
+    /\b(?:spen[dt]|pay|paid|cost)\b/iu.test(two) && !own.mentions.length && things
+      ? own.terms.every((term) => MONEY_WORDS.has(term))
+      : false;
+  if (pays && !own.period) {
+    const on = /^when\b/iu.test(one) ? (source?.date ?? source?.start)?.slice(0, 10) : undefined;
+    const answer = solveOne(`${two} at ${things} ${on ? `on ${on}` : day}?`, corpus);
+    return isClear(answer) && answer.kind !== "not-found" ? answer : undefined;
+  }
   const alone = !own.mentions.length && !own.terms.length && !own.period && !it.test(two);
   const tries = [
     // "How much on groceries last month and how much on eating out?"
@@ -260,7 +292,9 @@ function secondHalf(
             .replace(/\b(?:her|him|he|she|them|they)\b/iu, person),
         ]
       : []),
+    ...(again ? [again] : []),
     ...(it.test(two) && title ? [two.replace(it, title)] : []),
+    ...(asksIt.test(two) && things ? [two.replace(asksIt, `the ${things}`)] : []),
     ...(/^(?:when|where)$/iu.test(two) && title ? [`${two} is ${title}`] : []),
     ...(alone && title && /^who(?:'s|\b)/iu.test(two) ? [`${two} to ${title}`] : []),
     ...(alone && things ? [`${two} in ${things}`, `${two} for ${things}`] : []),
@@ -376,8 +410,11 @@ function anchor(context: Question):
   const period = around(context);
   if (!period) return undefined;
   const { entry, word, ...span } = period;
+  // "What does Bram need before the launch?" is still about Bram, who is at the launch too.
+  const phrase = reading.tokens.slice(reading.tokens.findIndex((token) => token.word === word));
   const dropped = (term: string) =>
-    entry.title.has(term) || entry.side.has(term) || entry.body.has(term);
+    (entry.title.has(term) || entry.side.has(term) || entry.body.has(term)) &&
+    phrase.some((token) => reading.termOf(token) === term);
   // "What is on during the trip?" asks for anything, not for trips.
   const place = (wanted: (term: string, word: string) => boolean) =>
     reading.tokens.findIndex((token) => wanted(reading.termOf(token), token.word));

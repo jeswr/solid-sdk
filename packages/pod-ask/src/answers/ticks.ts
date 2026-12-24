@@ -151,7 +151,12 @@ export const ticks: Answerer = ({ corpus, reading, claims }) => {
         ? `Ticked in ${title}: ${lines(ticked)}. ${left.length ? `${capital(amountOf(left.length, "line"))} ${left.length === 1 ? "is" : "are"} left.` : "Nothing is left."}`
         : `Nothing in ${title} is ticked yet.`;
     return left.length
-      ? `Not ticked in ${title}: ${lines(left)}.`
+      ? `Not ticked in ${title}: ${lines(left)}.${
+          // "What do I need to pack?" asks for all of it, and "what is left?" does not.
+          ticked.length && !unticked && !/\b(?:left|still|yet|remain\w*|outstanding)\b/u.test(full)
+            ? ` Already ticked: ${lines(ticked)}.`
+            : ""
+        }`
       : `Everything in ${title} is ticked.`;
   });
   return result(

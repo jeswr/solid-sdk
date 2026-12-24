@@ -106,7 +106,7 @@ function withoutNames(text: string, mentions: readonly Mention[]): string {
 
 /** Words that steer how a question is read, so that a slip in one is put right before that. */
 const STEERING =
-  "today tomorrow yesterday tonight weekend monday tuesday wednesday thursday friday saturday sunday january february september october november december morning afternoon evening flight flights meeting meetings overdue".split(
+  "today tomorrow yesterday tonight weekend monday tuesday wednesday thursday friday saturday sunday january february september october november december morning afternoon evening flight flights meeting meetings overdue account balance".split(
     " ",
   );
 function steered(full: string, question: string, corpus: Corpus): [string, [string, string][]] {
