@@ -116,6 +116,8 @@ const PICTURE_TYPES = new Map([
   ["image/avif", "avif"],
 ]);
 const PICTURES = "https://jeswr.org/ns/recipe#PictureCollection";
+/** Most documents a recipe box can hold and still be listed: recipes, meal plans and any others. */
+export const MAX_BOX_DOCUMENTS = 2000;
 const MAX_LIST_BYTES = 4_000_000;
 const READ_TIMEOUT_MS = 10_000;
 const READ_CONCURRENCY = 8;
@@ -428,7 +430,7 @@ export function recipeStore(
           try {
             for await (const entry of storage.listAll(location, { maxBytes: MAX_LIST_BYTES })) {
               if (entry.kind === "container") continue;
-              if (++count > 2000)
+              if (++count > MAX_BOX_DOCUMENTS)
                 throw new Error("This recipe box is too large to load in one view");
               if (safeDocument(storage, entry.url)) urls.push(entry.url);
             }
