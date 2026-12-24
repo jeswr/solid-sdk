@@ -1,0 +1,69 @@
+// AUTHORED-BY Claude Opus 5.6
+/** What a phone number or email address is for: "Mobile", "Work fax", "Home". */
+import type { ContactPointType, ContactPointTypes } from "@jeswr/solid-task-model/contacts";
+import type { ContactData } from "./model";
+
+export type PointField = "phones" | "emails";
+export const TYPES_OF = { phones: "phoneTypes", emails: "emailTypes" } as const;
+const USUAL = { phones: "mobile", emails: "home" } as const;
+/**
+ * Contacts could not say what a number is for until this day: every phone was written as mobile
+ * and every email as home, whatever it was. Those say nothing, so they aren't shown.
+ */
+const CHOSEN_SINCE = Date.UTC(2026, 11, 25);
+
+function nobodyChose({ created, phoneTypes, emailTypes }: ContactData): boolean {
+  return !phoneTypes && !emailTypes && created !== undefined && created.getTime() < CHOSEN_SINCE;
+}
+/** The types of one of a contact's phones or emails, as far as anyone chose them. */
+export function pointTypes(data: ContactData, field: PointField, value: string) {
+  const stored = data[TYPES_OF[field]];
+  if (stored) return stored[value] ?? [];
+  return nobodyChose(data) ? [] : [USUAL[field]];
+}
+
+/** What can be chosen in the form. The key is what `pointKind` gives for its types. */
+const KINDS: Record<PointField, readonly string[]> = {
+  phones: ["mobile", "home", "work", "work mobile", "home fax", "work fax", "fax", "pager"],
+  emails: ["home", "work"],
+};
+/** The words of a kind. Other types, such as text or video, say what a number can do. */
+const NAMED: readonly string[] = ["home", "work", "mobile", "fax", "pager"];
+const OTHER = "http://www.w3.org/2006/vcard/ns#Other";
+
+/** The kind these types make: "" when they say nothing, else a place, a device or both. */
+export function pointKind(types: readonly ContactPointType[]): string {
+  const place = ["work", "home"].find((type) => types.includes(type));
+  const device = ["fax", "pager", "mobile"].find((type) => types.includes(type));
+  return [place, device].filter(Boolean).join(" ");
+}
+/** The types after a person chose a kind. Those that say something else stay. */
+export function withPointKind(types: readonly ContactPointType[], kind: string) {
+  if (pointKind(types) === kind) return [...types];
+  return [
+    ...kind.split(" ").filter(Boolean),
+    ...types.filter((type) => type !== OTHER && !NAMED.includes(type)),
+  ];
+}
+export function kindName(kind: string): string {
+  return kind && kind.charAt(0).toUpperCase() + kind.slice(1);
+}
+/** The kinds to choose from, with the one it has now when that is an unusual one. */
+export function pointKinds(field: PointField, current: string): readonly string[] {
+  const kinds = KINDS[field];
+  return !current || kinds.includes(current) ? kinds : [...kinds, current];
+}
+
+const isUsual = (field: PointField, types: readonly string[]) =>
+  types.length === 1 && types[0] === USUAL[field];
+/** Types in a form that compares equal whether or not the usual ones are written out. */
+export function comparableTypes(field: PointField, types: ContactPointTypes | undefined): string {
+  const chosen = Object.entries(types ?? {})
+    .filter(([, list]) => !isUsual(field, list))
+    .map(([value, list]) => [value, [...list].sort()] as const);
+  return chosen.length ? JSON.stringify(chosen.sort(([a], [b]) => (a < b ? -1 : 1))) : "";
+}
+/** The types to keep of a contact's phones or emails: none when each has the usual one. */
+export function chosenTypes(field: PointField, types: ContactPointTypes) {
+  return Object.values(types).some((list) => !isUsual(field, list)) ? types : undefined;
+}

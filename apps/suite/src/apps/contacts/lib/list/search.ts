@@ -135,6 +135,8 @@ function* otherFields(contact: ListContact): Generator<[number, SearchField]> {
     yield [150, { field: "labels", index, value }];
   for (const [index, value] of (contact.addresses ?? []).entries())
     yield [90, { field: "addresses", index, value }];
+  for (const [index, value] of (contact.websites ?? []).entries())
+    yield [85, { field: "websites", index, value }];
   if (contact.birthday !== undefined)
     yield [80, { field: "birthday", index: 0, value: contact.birthday }];
   if (contact.note !== undefined) yield [SURE, { field: "note", index: 0, value: contact.note }];
@@ -182,6 +184,10 @@ function matches(contact: ListContact, search: Term, ctx: ListContext): Hit | un
   if (contact.organization !== undefined) {
     const field = { field: "organization", index: 0, value: contact.organization } as const;
     hits.push(...substring(contact, field, term, ctx, 200));
+  }
+  if (contact.jobTitle !== undefined) {
+    const field = { field: "jobTitle", index: 0, value: contact.jobTitle } as const;
+    hits.push(...substring(contact, field, term, ctx, 190, true));
   }
   // One Latin letter starts a word in nearly every note.
   if (term.length > 1 || !/^[\p{Script=Latin}0-9]$/u.test(term))

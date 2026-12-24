@@ -10,12 +10,18 @@ import {
   Button,
   type DataColumn,
   DataTable,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
   EmptyState,
   LoadingSkeleton,
   renderAsync,
   useSelection,
 } from "@jeswr/suite-ui";
-import { Plus, Search, Star, Users } from "lucide-react";
+import { ArrowDownAZ, Plus, Search, Star, Users } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
@@ -28,12 +34,14 @@ import {
   type ListContact,
   matchReason,
   searchContacts,
+  sectionByLastName,
   sectionContacts,
 } from "../lib/list";
 import { useContacts, useStarred } from "../state/contacts-context";
 import { decodeContactRef, encodeContactRef, filterContacts, homeCountry } from "../state/data";
 import { frequentContacts } from "../state/usage";
 import { useStoredPhoto } from "../state/use-photo";
+import { type ContactSort, useContactSort } from "../state/use-sort";
 import { useUsage } from "../state/use-usage";
 import { ContactLoadError } from "./contact-load-error";
 import { ContactsPrint } from "./contacts-print";
@@ -111,6 +119,8 @@ const REASONS: Partial<Record<HighlightField, string>> = {
   emails: "Email",
   phones: "Phone",
   organization: "Organisation",
+  jobTitle: "Job title",
+  websites: "Website",
   nickname: "Nickname",
   labels: "Label",
   addresses: "Address",
@@ -161,6 +171,7 @@ export function ContactsList({
   const remainingParams = clearedParams.toString();
   const clearSearchHref = path + (remainingParams ? `?${remainingParams}` : "");
   const [stickyLetter, setStickyLetter] = useState("");
+  const [sort, setSort] = useContactSort();
   const selection = useSelection();
   /** Phones show the boxes, and select on tap, only after Select. */
   const [selecting, setSelecting] = useState(false);
@@ -231,8 +242,8 @@ export function ContactsList({
   const sections = useMemo(() => {
     if (searching) return [{ label: "", contacts: hits.map((hit) => hit.contact) }];
     if (frequent) return [{ label: "", contacts: listed }];
-    return sectionContacts(hits.map((hit) => hit.contact));
-  }, [searching, frequent, hits, listed]);
+    return (sort === "last" ? sectionByLastName : sectionContacts)(hits.map((hit) => hit.contact));
+  }, [searching, frequent, hits, listed, sort]);
   const items = sections.flatMap((section) => section.contacts);
   const best = searching ? items[0] : undefined;
   useEffect(() => {
@@ -421,6 +432,26 @@ export function ContactsList({
           <div className="con-list-tools">
             {!frequent && !searching && items.length > LONG_LIST && sections.length > 3 && (
               <LetterJump letters={sections.map((section) => section.label)} onJump={jumpTo} />
+            )}
+            {!frequent && !searching && items.length > 1 && !selecting && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="sm" variant="outline">
+                    <ArrowDownAZ size={16} aria-hidden="true" />
+                    Sort
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuLabel>Sort by</DropdownMenuLabel>
+                  <DropdownMenuRadioGroup
+                    value={sort}
+                    onValueChange={(value) => setSort(value as ContactSort)}
+                  >
+                    <DropdownMenuRadioItem value="first">First name</DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="last">Last name</DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
             {items.length > 0 && !selecting && (
               <Button

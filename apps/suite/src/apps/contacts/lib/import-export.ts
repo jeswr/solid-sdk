@@ -7,12 +7,16 @@ import {
   contactFormDefaults,
   contactFormSchemaFor,
   secureContactUrl,
+  shownPhone,
+  websiteToStore,
 } from "./form-schema";
 import type { ContactAddress, ContactData } from "./model";
 import { MAX_ADDRESSES } from "./model/data";
 import { formatPhoneNumber, keepPhone, type PhoneRegion } from "./phone";
+import { type PointField, pointTypes } from "./points";
 import {
   channelName,
+  channelTypes,
   decodeFile,
   describeDetail,
   type ReadVCard,
@@ -31,13 +35,11 @@ export interface KeptInNote {
 }
 /** What the note can hold, one and several, as the summary counts them. */
 export const KEPT_KINDS = {
-  title: ["job title", "job titles"],
   website: ["website", "websites"],
-  birthday: ["birthday without a year", "birthdays without a year"],
+  birthday: ["birthday", "birthdays"],
   phone: ["phone number", "phone numbers"],
-  extension: ["phone extension", "phone extensions"],
-  phoneType: ["phone type", "phone types"],
-  emailType: ["email type", "email types"],
+  phoneType: ["phone name", "phone names"],
+  emailType: ["email name", "email names"],
   email: ["email address", "email addresses"],
   address: ["address", "addresses"],
   nickname: ["nickname", "nicknames"],
@@ -56,8 +58,6 @@ export interface ImportRow {
   /** Others who have one of these phone numbers, such as a shared switchboard. */
   sharedPhone: string[];
   kept: KeptInNote[];
-  /** What the file calls each phone and email: the stored contact has no place for it yet. */
-  types: { phones: Record<string, string>; emails: Record<string, string> };
   /** The picture inside the file, in base64. */
   photo?: string;
   include: boolean;
@@ -214,7 +214,6 @@ function importedContact(card: ReadVCard, region: PhoneRegion | undefined) {
   const data: ContactData = { name: cardName(card) };
   const kept: KeptInNote[] = [];
   const warnings: string[] = [];
-  const types: ImportRow["types"] = { phones: {}, emails: {} };
   const keep = (kind: KeptKind, label: string, value: string) =>
     kept.push({ kind, line: `${label}: ${value}` });
   const labelOf = (group: string | undefined) => details.labels[group?.toLowerCase() ?? ""];
@@ -224,7 +223,7 @@ function importedContact(card: ReadVCard, region: PhoneRegion | undefined) {
   const shown = nameWords(data.name);
   if ([...nameWords(full)].some((word) => !shown.has(word))) keep("other", "Full name", full);
 
-  const emails = new Set<string>();
+  const emails = new Map<string, string[]>();
   for (const { value, parameters, group } of card.emails) {
     const email = bare(value.trim());
     if (!email) continue;
@@ -233,14 +232,16 @@ function importedContact(card: ReadVCard, region: PhoneRegion | undefined) {
       keep("email", name ?? "Email", email);
       continue;
     }
-    emails.add(`mailto:${email}`);
-    if (!name) continue;
-    types.emails[`mailto:${email}`] = name;
-    keep("emailType", name, email);
+    const { types, own } = channelTypes(parameters.TYPE ?? [], labelOf(group));
+    if (!emails.has(`mailto:${email}`)) emails.set(`mailto:${email}`, types);
+    if (own) keep("emailType", own, email);
   }
-  if (emails.size) data.emails = [...emails];
+  if (emails.size) {
+    data.emails = [...emails.keys()];
+    data.emailTypes = Object.fromEntries(emails);
+  }
 
-  const phones = new Set<string>();
+  const phones = new Map<string, string[]>();
   for (const { value, parameters, group } of card.tels) {
     const phone = bare(value.trim());
     if (!phone) continue;
@@ -250,15 +251,15 @@ function importedContact(card: ReadVCard, region: PhoneRegion | undefined) {
       keep("phone", name ?? "Phone", phone);
       continue;
     }
-    const tel = `tel:${stored.number}`;
-    phones.add(tel);
-    if (name) types.phones[tel] = name;
-    const shown = displayNumber(stored.number);
-    if (stored.extension)
-      keep("extension", name ?? "Phone", `${shown}, extension ${stored.extension}`);
-    else if (name) keep("phoneType", name, shown);
+    const tel = `tel:${stored.number}${stored.extension ? `;ext=${stored.extension}` : ""}`;
+    const { types, own } = channelTypes(parameters.TYPE ?? [], labelOf(group));
+    if (!phones.has(tel)) phones.set(tel, types);
+    if (own) keep("phoneType", own, displayNumber(stored.number));
   }
-  if (phones.size) data.phones = [...phones];
+  if (phones.size) {
+    data.phones = [...phones.keys()];
+    data.phoneTypes = Object.fromEntries(phones);
+  }
 
   const addresses: ContactAddress[] = [];
   for (const address of card.addresses.map(vcardAddress)) {
@@ -275,7 +276,7 @@ function importedContact(card: ReadVCard, region: PhoneRegion | undefined) {
 
   const organization = present(card.org ?? []).join("; ");
   if (organization) data.organization = organization;
-  if (card.title?.trim()) keep("title", "Job title", card.title.trim());
+  if (card.title?.trim()) data.jobTitle = card.title.trim();
   if (details.nickname && details.nickname !== data.name)
     keep("nickname", "Nickname", details.nickname);
   for (const { value, parameters, group } of card.urls ?? []) {
@@ -287,6 +288,12 @@ function importedContact(card: ReadVCard, region: PhoneRegion | undefined) {
     if (account && data.webId === undefined && secureContactUrl(url)) data.webId = url;
     else if (account) keep("other", "Solid account", url);
     else {
+      const website = websiteToStore(url);
+      // One without its https:// is still a website; anything else is only text.
+      if (website) {
+        data.websites = [...new Set([...(data.websites ?? []), website])];
+        continue;
+      }
       const [label] = describeDetail({
         name: "Website",
         value: url,
@@ -297,8 +304,9 @@ function importedContact(card: ReadVCard, region: PhoneRegion | undefined) {
     }
   }
   if (card.bday?.trim()) {
-    const { date, text } = readDate(card.bday);
+    const { date, monthDay, text } = readDate(card.bday);
     if (date) data.birthday = date;
+    else if (monthDay) data.birthdayMonthDay = monthDay;
     else keep("birthday", "Birthday", text);
   }
   if (card.photo !== undefined && !details.photo) {
@@ -319,7 +327,7 @@ function importedContact(card: ReadVCard, region: PhoneRegion | undefined) {
   const note = card.note?.trim();
   const lines = [...new Set(kept.map(({ line }) => line))].join("\n");
   if (note || lines) data.note = present([note ?? "", lines]).join("\n\n");
-  return { data, kept, warnings, types };
+  return { data, kept, warnings };
 }
 
 /** The contacts in some files, before anything is compared or chosen. */
@@ -401,12 +409,12 @@ export function previewContacts(
       const value = names.get(memberKey(detail.value));
       return value ? [{ ...detail, value }] : [];
     });
-    const { data, kept, warnings, types } = importedContact(
+    const { data, kept, warnings } = importedContact(
       { ...card, details: { ...card.details, other } },
       region,
     );
     // The numbers were read above; the form's own check of them is stricter.
-    const phone = { region, stored: (data.phones ?? []).map(bare) };
+    const phone = { region, stored: (data.phones ?? []).map(shownPhone) };
     const schema = contactFormSchemaFor(undefined, undefined, phone);
     const validation = schema.safeParse(contactFormDefaults(data));
     if (validation.success) Object.assign(data, contactFormData(validation.data, schema, phone));
@@ -422,7 +430,6 @@ export function previewContacts(
       duplicates,
       sharedPhone,
       kept,
-      types,
       ...(card.details.photo ? { photo: card.details.photo } : {}),
       valid: validation.success,
       include: validation.success && !duplicates.length,
@@ -496,6 +503,22 @@ export function importSummary(rows: readonly ImportRow[]): string[] {
 
 /** A contact to export, with the names of its labels. */
 export type ExportedContact = ContactData & { labels?: readonly string[] };
+/** The types a vCard has names for: "mobile" is its "cell". */
+const VCARD_TYPES: Record<string, string> = {
+  home: "home",
+  work: "work",
+  mobile: "cell",
+  fax: "fax",
+  pager: "pager",
+  voice: "voice",
+  text: "text",
+  video: "video",
+  textphone: "textphone",
+};
+function typeParameter(data: ContactData, field: PointField, value: string) {
+  const types = pointTypes(data, field, value).flatMap((type) => VCARD_TYPES[type] ?? []);
+  return types.length ? { TYPE: types } : {};
+}
 export function exportContacts(contacts: readonly ExportedContact[]): string {
   return serializeVCards(
     contacts.map((data) => ({
@@ -503,18 +526,28 @@ export function exportContacts(contacts: readonly ExportedContact[]): string {
       fn: data.name,
       emails: (data.emails ?? []).map((value) => ({
         value: value.replace(/^mailto:/i, ""),
-        parameters: {},
+        parameters: typeParameter(data, "emails", value),
       })),
-      tels: (data.phones ?? []).map((value) => ({ value, parameters: { VALUE: ["uri"] } })),
+      tels: (data.phones ?? []).map((value) => ({
+        value,
+        parameters: { VALUE: ["uri"], ...typeParameter(data, "phones", value) },
+      })),
       addresses: (data.addresses ?? []).map(adr),
       categories: [...(data.labels ?? [])],
-      ...(data.webId === undefined
-        ? {}
-        : { urls: [{ value: data.webId, parameters: { TYPE: [ACCOUNT_TYPE] } }] }),
+      urls: [
+        ...(data.webId === undefined
+          ? []
+          : [{ value: data.webId, parameters: { TYPE: [ACCOUNT_TYPE] } }]),
+        ...(data.websites ?? []).map((value) => ({ value, parameters: {} })),
+      ],
       ...(data.organization === undefined ? {} : { org: [data.organization] }),
+      ...(data.jobTitle === undefined ? {} : { title: data.jobTitle }),
       ...(data.note === undefined ? {} : { note: data.note }),
       // vCard 4 writes a date in the basic format (RFC 6350 section 4.3.1).
       ...(data.birthday === undefined ? {} : { bday: data.birthday.replaceAll("-", "") }),
+      ...(data.birthdayMonthDay === undefined
+        ? {}
+        : { bday: `--${data.birthdayMonthDay.replaceAll("-", "")}` }),
       ...(data.photo === undefined ? {} : { photo: data.photo }),
     })),
   );

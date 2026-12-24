@@ -364,6 +364,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["solid-suite:contacts:starred:", byWebId, "stars not yet saved to the address book"],
       ["suite.mail.signature.v1.", byWebId, "a Mail setting"],
       ["solid-suite:contacts:not-duplicates:", byWebId, "duplicate suggestions turned down"],
+      ["solid-suite:contacts:sort:", byWebId, "whether contacts are sorted by last name"],
       ["solid-suite:contacts:usage:", byWebId, "the order of frequent contacts"],
       ["solid-suite:chat:v1:invitation-dismissals:", byJson, "invitations dismissed"],
       ["solid-suite:chat:v1:access:", byJson, "rooms whose access is still to be checked"],

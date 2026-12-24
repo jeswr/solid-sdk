@@ -4,6 +4,7 @@ export { type MatchReason, matchReason } from "./excerpt";
 export { homeCallingCode } from "./region";
 export { searchContacts } from "./search";
 export { sectionContacts } from "./sections";
+export { sectionByLastName } from "./surname";
 export type {
   ContactAvatar,
   ContactSearchResult,

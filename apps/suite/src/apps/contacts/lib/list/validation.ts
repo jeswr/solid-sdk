@@ -72,6 +72,7 @@ const TEXT_FIELDS = [
   "givenName",
   "familyName",
   "organization",
+  "jobTitle",
   "nickname",
   "birthday",
   "note",
@@ -84,7 +85,7 @@ export function validateContacts(contacts: readonly ListContact[]): void {
   for (const contact of contacts) {
     record(
       contact,
-      ["id", ...TEXT_FIELDS, "emails", "phones", "labels", "addresses"],
+      ["id", ...TEXT_FIELDS, "emails", "phones", "websites", "labels", "addresses"],
       "invalid-contact",
     );
     nonblank(contact.id);
@@ -93,7 +94,7 @@ export function validateContacts(contacts: readonly ListContact[]): void {
     for (const field of TEXT_FIELDS) {
       if (Object.hasOwn(contact, field)) nonblank(contact[field]);
     }
-    for (const field of ["emails", "phones", "labels", "addresses"] as const) {
+    for (const field of ["emails", "phones", "websites", "labels", "addresses"] as const) {
       if (!Object.hasOwn(contact, field)) continue;
       const values = contact[field];
       array(values);

@@ -11,9 +11,10 @@ const written = (date: string, options: Intl.DateTimeFormatOptions) =>
 
 /**
  * A date from an address book: `date` (`YYYY-MM-DD`) when it is a whole one, and how to write it
- * for a person. A day without a year comes as `--0102`, or in 1604 from an iPhone.
+ * for a person. A day without a year (`monthDay`, `--MM-DD`) comes as `--0102`, or in 1604 from
+ * an iPhone.
  */
-export function readDate(value: string): { date?: string; text: string } {
+export function readDate(value: string): { date?: string; monthDay?: string; text: string } {
   const raw = value.trim();
   const [, year, month, day] = /^(\d{4}|-)-?(\d{2})-?(\d{2})(?:[T ].*)?$/.exec(raw) ?? [];
   const known = year !== undefined && year !== "-" && year !== "1604";
@@ -21,13 +22,41 @@ export function readDate(value: string): { date?: string; text: string } {
   if (!date) return { text: raw };
   return known
     ? { date, text: written(date, { day: "numeric", year: "numeric" }) }
-    : { text: written(date, { day: "numeric" }) };
+    : { monthDay: `--${month}-${day}`, text: written(date, { day: "numeric" }) };
 }
 
 const sentence = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 
 const GENERIC =
   /^(?:|other|custom|home|work|business|cell|mobile|iphone|phone|fax|pager|main|voice|email|pref|internet)$/;
+
+/**
+ * The types a contact can keep of a phone or email, as the model names them. `own` is a name the
+ * person gave it, such as "Summer house", which no type can hold.
+ */
+export function channelTypes(
+  types: readonly string[],
+  label = "",
+): { types: string[]; own?: string } {
+  const words = label.toLowerCase().split(/[ _]/);
+  const own = !words.every((word) => GENERIC.test(word));
+  const said = new Set([
+    ...types.flatMap((type) => (own && type === label.toLowerCase() ? [] : type.split(/[ _]/))),
+    ...(own ? [] : words),
+  ]);
+  const any = (...names: string[]) => names.some((name) => said.has(name));
+  const found = [
+    any("work", "business", "workfax") && "work",
+    any("home", "homefax") && "home",
+    any("cell", "mobile", "iphone") && "mobile",
+    any("fax", "workfax", "homefax") && "fax",
+    any("pager") && "pager",
+    any("text") && "text",
+    any("video") && "video",
+    any("textphone") && "textphone",
+  ].filter((type) => type !== false);
+  return { types: found, ...(own ? { own: sentence(label) } : {}) };
+}
 
 /** What the types say about a phone or email, such as "Work mobile", or undefined for nothing. */
 export function channelName(

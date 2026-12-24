@@ -2,7 +2,11 @@
 // AUTHORED-BY Claude Opus 5.6
 
 import { safeHttpIri } from "@jeswr/rdf-serialize";
-import { birthdayOrUndefined } from "@jeswr/solid-task-model/contacts";
+import {
+  birthdayMonthDayOrUndefined,
+  birthdayOrUndefined,
+  phoneParts,
+} from "@jeswr/solid-task-model/contacts";
 import { dateLocale } from "../../../lib/dates";
 import { upcomingContactDates } from "../lib/dates";
 import { normaliseEmail, normalisePhone } from "../lib/dedupe/normalise";
@@ -15,12 +19,17 @@ import { formatAddressMultiline, ISO_COUNTRY_CODES, type PostalAddress } from ".
 export type ContactPatch = { name?: string } & {
   [K in
     | "emails"
+    | "emailTypes"
     | "phones"
+    | "phoneTypes"
     | "addresses"
     | "note"
     | "organization"
+    | "jobTitle"
+    | "websites"
     | "webId"
     | "birthday"
+    | "birthdayMonthDay"
     | "photo"]?: ContactData[K] | undefined;
 };
 export function applyContactPatch(data: ContactData, patch: ContactPatch): ContactData {
@@ -72,6 +81,18 @@ export function displayBirthday(birthday: string, locale = dateLocale()): string
     new Date(`${birthday}T00:00:00Z`),
   );
 }
+/** A contact's birthday in words, with its year when that is known, or "". */
+export function birthdayText(
+  { birthday, birthdayMonthDay }: ContactData,
+  locale = dateLocale(),
+): string {
+  if (birthday) return displayBirthday(birthday, locale);
+  if (!birthdayMonthDay) return "";
+  // Any leap year will do for a day that has none.
+  const day = new Date(`2000${birthdayMonthDay.slice(1)}T00:00:00Z`);
+  const parts = { day: "numeric", month: "long", timeZone: "UTC" } as const;
+  return new Intl.DateTimeFormat(locale, parts).format(day);
+}
 export interface UpcomingBirthday {
   id: string;
   name: string;
@@ -79,6 +100,8 @@ export interface UpcomingBirthday {
   date: string;
   /** Whole days from today: 0 is today. */
   days: number;
+  /** How old they turn, when the year they were born in is known. */
+  age?: number;
 }
 /** How many days ahead birthdays are listed. */
 export const BIRTHDAY_WINDOW = 30;
@@ -92,17 +115,19 @@ export function upcomingBirthdays(
   const contacts = people.flatMap(({ url, data }) => {
     // The planner refuses a whole list for one bad entry, so only sound ones go in.
     const name = singleLine(data.name);
-    const birthday = birthdayOrUndefined(data.birthday ?? "");
+    const birthday =
+      birthdayOrUndefined(data.birthday) ?? birthdayMonthDayOrUndefined(data.birthdayMonthDay);
     return name && birthday ? [{ id: `${url}#this`, name, birthday }] : [];
   });
   return upcomingContactDates(
     contacts,
     { start: day(today), end: day(today + BIRTHDAY_WINDOW * 86_400_000) },
     { leapDay: "mar1" },
-  ).map(({ contactId, contactName, date }) => ({
+  ).map(({ contactId, contactName, date, age }) => ({
     id: contactId,
     name: contactName,
     date,
+    ...(age ? { age } : {}),
     days: Math.round((Date.parse(date) - today) / 86_400_000),
   }));
 }
@@ -157,7 +182,10 @@ export function displayPhone(phone: string): string {
   try {
     return formatPhoneNumber(bare, "international");
   } catch {
-    return bare;
+    // A number of a country whose plan isn't known, or a code such as *100#.
+    const parts = phoneParts(phone.startsWith("tel:") ? phone : `tel:${phone}`);
+    if (!parts) return bare;
+    return parts.extension ? `${parts.number} ext. ${parts.extension}` : parts.number;
   }
 }
 
@@ -234,7 +262,8 @@ export function projectContact(person: Snapshot<ContactData>): ListContact {
       try {
         normalisePhone(phone);
       } catch {
-        phone = parsePhoneNumber(phone).e164;
+        phone = phoneParts(value)?.number ?? parsePhoneNumber(phone).e164;
+        normalisePhone(phone);
       }
       return [displayPhone(phone)];
     } catch {
@@ -243,12 +272,16 @@ export function projectContact(person: Snapshot<ContactData>): ListContact {
   });
   const name = singleLine(data.name);
   const organization = singleLine(data.organization ?? "");
+  const jobTitle = singleLine(data.jobTitle ?? "");
+  const websites = (data.websites ?? []).map(singleLine).filter(Boolean);
   return {
     id: `${person.url}#this`,
     ...(name ? { displayName: name } : {}),
     ...(emails.length ? { emails } : {}),
     ...(phones.length ? { phones } : {}),
     ...(organization ? { organization } : {}),
+    ...(jobTitle ? { jobTitle } : {}),
+    ...(websites.length ? { websites } : {}),
     // Written out in full, so that no unusual character in it stops the list.
     ...(data.photo && URL.canParse(data.photo) ? { photo: new URL(data.photo).href } : {}),
   };

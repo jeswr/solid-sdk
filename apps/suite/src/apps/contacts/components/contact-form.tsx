@@ -35,7 +35,7 @@ import {
   contactFormDefaults,
   contactFormSchemaFor,
   emptyAddress,
-  phoneForNote,
+  emptyPoint,
   phoneRegion,
   phoneToStore,
 } from "../lib/form-schema";
@@ -43,10 +43,12 @@ import { duplicateContacts } from "../lib/import-export";
 import type { ContactData, Snapshot } from "../lib/model";
 import { isStoredPhoto } from "../lib/model/photo";
 import type { PhoneRegion } from "../lib/phone";
+import type { PointField } from "../lib/points";
 import { useContact, useContactMutations } from "../state/contacts-context";
 import { EditConflictError } from "../state/controller";
 import {
   applyContactPatch,
+  birthdayText,
   type ContactPatch,
   contactLabels,
   displayAddress,
@@ -54,9 +56,12 @@ import {
   encodeContactRef,
   homeCountry,
 } from "../state/data";
+import { BirthdayField } from "./birthday-field";
 import { ContactLoadError } from "./contact-load-error";
+import { pointsText } from "./contact-merge";
 import { ContactPhotoField } from "./contact-photo-field";
 import { NewLabelField } from "./new-label-field";
+import { PointKindSelect } from "./point-kind";
 
 export function ContactEditor({ contactRef }: { contactRef?: string }) {
   const state = useContact(contactRef ?? "");
@@ -100,20 +105,30 @@ export function ContactEditor({ contactRef }: { contactRef?: string }) {
   );
 }
 type Person = Snapshot<ContactData>;
-const EDITED = [
-  "name",
-  "organization",
-  "emails",
-  "phones",
-  "addresses",
-  "webId",
-  "note",
-  "birthday",
-  "photo",
-] as const;
-const FIELD_NAMES: Record<(typeof EDITED)[number], string> = {
+/** The form's fields, each with the contact's fields it changes. */
+const EDITED = {
+  name: ["name"],
+  organization: ["organization"],
+  jobTitle: ["jobTitle"],
+  emails: ["emails", "emailTypes"],
+  phones: ["phones", "phoneTypes"],
+  addresses: ["addresses"],
+  birthday: ["birthday", "birthdayMonthDay"],
+  websites: ["websites"],
+  webId: ["webId"],
+  note: ["note"],
+  photo: ["photo"],
+} as const satisfies Record<string, readonly (keyof ContactPatch)[]>;
+type Edited = keyof typeof EDITED;
+const FORM_FIELDS = Object.keys(EDITED) as Edited[];
+/** The form's fields that hold these of the contact's. */
+const formFields = (fields: readonly (keyof ContactPatch)[]) =>
+  FORM_FIELDS.filter((field) => EDITED[field].some((own) => fields.includes(own)));
+const FIELD_NAMES: Record<Edited, string> = {
   name: "Full name",
   organization: "Organisation",
+  jobTitle: "Job title",
+  websites: "Websites",
   emails: "Emails",
   phones: "Phones",
   addresses: "Addresses",
@@ -123,11 +138,14 @@ const FIELD_NAMES: Record<(typeof EDITED)[number], string> = {
   photo: "Photo",
 };
 /** One field's value as a line to compare. */
-function fieldText(data: ContactPatch, field: (typeof EDITED)[number], bookUrl: string): string {
+function fieldText(data: ContactPatch, field: Edited, bookUrl: string): string {
   if (field === "photo" && isStoredPhoto(bookUrl, data.photo)) return "a saved photo";
+  const whole: ContactData = applyContactPatch({ name: "" }, data);
   if (field === "emails")
-    return (data.emails ?? []).map((v) => v.replace(/^mailto:/i, "")).join(", ");
-  if (field === "phones") return (data.phones ?? []).map(displayPhone).join(", ");
+    return pointsText(whole, "emails", (v) => v.replace(/^mailto:/i, "")).join(", ");
+  if (field === "phones") return pointsText(whole, "phones", displayPhone).join(", ");
+  if (field === "websites") return (data.websites ?? []).join(", ");
+  if (field === "birthday") return birthdayText(whole);
   if (field === "addresses")
     return (data.addresses ?? [])
       .map((address) => displayAddress(address, "").replaceAll("\n", ", "))
@@ -136,12 +154,13 @@ function fieldText(data: ContactPatch, field: (typeof EDITED)[number], bookUrl: 
 }
 /** How to check the form: what the contact already holds is accepted as it is. */
 function formRules(region: PhoneRegion | undefined, held: readonly ContactFormValues[]) {
-  const points = (field: "emails" | "phones") =>
+  const points = (field: "emails" | "phones" | "websites") =>
     held.flatMap((values) => values[field].map(({ value }) => value));
   const latest = held.at(-1);
   const phone = { region, stored: points("phones") };
   const schema = contactFormSchemaFor(latest?.addresses, latest?.photo, phone, {
     emails: points("emails"),
+    websites: points("websites"),
     webId: latest?.webId ?? "",
   });
   return { phone, schema };
@@ -174,7 +193,7 @@ function ContactDraft({
   // whatever they were asked about or saved. A field that holds something else changed elsewhere.
   const base = useRef<ContactData>(person?.data ?? { name: "" });
   // Fields the contact may hold with a value other than the form's first, so they are always sent.
-  const moved = useRef(new Set<keyof ContactPatch>());
+  const moved = useRef(new Set<Edited>());
   // A new contact that is saved: saving again changes it.
   const added = useRef(false);
   const [region] = useState(() =>
@@ -193,6 +212,7 @@ function ContactDraft({
   const formElement = useRef<HTMLFormElement>(null);
   const emails = useFieldArray({ control: form.control, name: "emails" });
   const phones = useFieldArray({ control: form.control, name: "phones" });
+  const websites = useFieldArray({ control: form.control, name: "websites" });
   const addresses = useFieldArray({ control: form.control, name: "addresses" });
   const addressListError = () =>
     form.formState.errors.addresses?.root?.message ?? form.formState.errors.addresses?.message;
@@ -339,29 +359,25 @@ function ContactDraft({
         if (unchanged) typed = JSON.stringify(form.getValues());
       }
       if (person || added.current) {
-        for (const field of EDITED)
+        for (const field of FORM_FIELDS)
           if (form.formState.dirtyFields[field] || moved.current.has(field))
-            Object.assign(patch, { [field]: data[field] });
+            for (const own of EDITED[field]) Object.assign(patch, { [own]: data[own] });
         if (Object.keys(patch).length) {
           await mutations.update(contactId, patch, base.current);
           base.current = applyContactPatch(base.current, patch);
-          for (const field of Object.keys(patch) as (keyof ContactPatch)[])
+          for (const field of formFields(Object.keys(patch) as (keyof ContactPatch)[]))
             moved.current.add(field);
         }
       } else {
-        const created: ContactData = { name: data.name, emails: data.emails, phones: data.phones };
-        if (data.addresses.length) created.addresses = data.addresses;
-        if (data.organization !== undefined) created.organization = data.organization;
-        if (data.note !== undefined) created.note = data.note;
-        if (data.webId !== undefined) created.webId = data.webId;
-        if (data.birthday !== undefined) created.birthday = data.birthday;
-        if (data.photo !== undefined) created.photo = data.photo;
+        const { addresses: given, ...rest } = data;
+        const created = applyContactPatch({ name: data.name }, rest);
+        if (given.length) created.addresses = given;
         contactId = await mutations.create(created, url);
         // Somewhere else only when the address book was found there meanwhile.
         setUrl(contactId.replace(/#this$/, ""));
         added.current = true;
         base.current = created;
-        moved.current = new Set(EDITED);
+        moved.current = new Set(FORM_FIELDS);
       }
       problem = "The contact is saved, but its labels aren't. Try again.";
       const labels = [...values.labels];
@@ -413,9 +429,10 @@ function ContactDraft({
       return;
     }
     const latest = contactFormDefaults(error.current, [], false);
-    const taken = Object.fromEntries(error.fields.map((field) => [field, latest[field]]));
+    const fields = formFields(error.fields);
+    const taken = Object.fromEntries(fields.map((field) => [field, latest[field]]));
     setHeld((held) => [...held, { ...(held.at(-1) ?? defaults), ...taken }]);
-    for (const field of error.fields) {
+    for (const field of fields) {
       moved.current.add(field);
       form.setValue(field, latest[field], { shouldDirty: true });
     }
@@ -424,11 +441,12 @@ function ContactDraft({
     name:
       | "name"
       | "organization"
+      | "jobTitle"
       | "webId"
-      | "birthday"
       | "photo"
       | `emails.${number}.value`
       | `phones.${number}.value`
+      | `websites.${number}.value`
       | `addresses.${number}.${"locality" | "region" | "postalCode" | "country"}`,
     label: string,
     type = "text",
@@ -463,6 +481,26 @@ function ContactDraft({
       </div>
     );
   };
+  /** What a phone or email is for. */
+  const kind = (field: PointField, index: number) => {
+    const id = `con-${field}.${index}.kind`;
+    return (
+      <div className="con-field con-kind-field">
+        <label htmlFor={id}>
+          <span className="sr-only">
+            {field === "phones" ? "Phone" : "Email"} {index + 1}{" "}
+          </span>
+          Label
+        </label>
+        <PointKindSelect
+          id={id}
+          field={field}
+          current={values[field][index]?.kind ?? ""}
+          {...form.register(`${field}.${index}.kind`)}
+        />
+      </div>
+    );
+  };
   const content = (
     <>
       <Form {...form}>
@@ -479,6 +517,7 @@ function ContactDraft({
           </div>
           {input("name", "Full name")}
           {input("organization", "Organisation")}
+          {input("jobTitle", "Job title")}
           <ContactPhotoField
             picture={picture}
             photo={values.photo}
@@ -513,6 +552,7 @@ function ContactDraft({
                 <div key={field.id}>
                   <div className="con-point-row">
                     {input(`emails.${index}.value`, `Email ${index + 1}`, "email")}
+                    {kind("emails", index)}
                     <IconButton
                       label={`Remove email ${index + 1}`}
                       type="button"
@@ -540,7 +580,7 @@ function ContactDraft({
             <Button
               type="button"
               variant="ghost"
-              onClick={() => emails.append({ value: "" }, { shouldFocus: true })}
+              onClick={() => emails.append(emptyPoint(), { shouldFocus: true })}
             >
               <Plus size={16} aria-hidden="true" />
               Add email
@@ -557,22 +597,23 @@ function ContactDraft({
                 !stored || /^(?:tel:)?\+/i.test(typed) || phoneOptions.stored.includes(stored)
                   ? undefined
                   : stored.startsWith("+")
-                    ? `Will be saved as ${displayPhone(stored)}`
+                    ? `Will be saved as ${displayPhone(`tel:${stored}`)}`
                     : stored.length > 6
                       ? "Saved without a country code. To call it from abroad, start with + and the code."
                       : undefined;
               const toNote = () => {
-                const { phone, line } = phoneForNote(typed, phoneOptions);
+                const line = `Phone: ${typed}`;
                 const note = form.getValues("note").trimEnd();
                 const options = { shouldDirty: true, shouldValidate: form.formState.isSubmitted };
                 form.setValue("note", note ? `${note}\n${line}` : line, options);
-                form.setValue(`phones.${index}.value`, phone, options);
+                form.setValue(`phones.${index}.value`, "", options);
                 form.setFocus(`phones.${index}.value`);
               };
               return (
                 <div key={field.id}>
                   <div className="con-point-row">
                     {input(`phones.${index}.value`, `Phone ${index + 1}`, "tel", help)}
+                    {kind("phones", index)}
                     <IconButton
                       label={`Remove phone ${index + 1}`}
                       type="button"
@@ -600,7 +641,7 @@ function ContactDraft({
             <Button
               type="button"
               variant="ghost"
-              onClick={() => phones.append({ value: "" }, { shouldFocus: true })}
+              onClick={() => phones.append(emptyPoint(), { shouldFocus: true })}
             >
               <Plus size={16} aria-hidden="true" />
               Add phone
@@ -678,7 +719,40 @@ function ContactDraft({
               Add address
             </Button>
           </fieldset>
-          {input("birthday", "Birthday", "date")}
+          <BirthdayField
+            value={values.birthday}
+            error={form.getFieldState("birthday", form.formState).error?.message}
+            onChange={(birthday) =>
+              form.setValue("birthday", birthday, {
+                shouldDirty: true,
+                shouldValidate: form.formState.isSubmitted,
+              })
+            }
+          />
+          <fieldset>
+            <legend>Websites</legend>
+            {websites.fields.map((field, index) => (
+              <div className="con-point-row" key={field.id}>
+                {input(`websites.${index}.value`, `Website ${index + 1}`, "url")}
+                <IconButton
+                  label={`Remove website ${index + 1}`}
+                  type="button"
+                  variant="ghost"
+                  onClick={(event) => removePoint(websites.remove, index, event.currentTarget)}
+                >
+                  <X aria-hidden="true" size={16} />
+                </IconButton>
+              </div>
+            ))}
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => websites.append({ value: "" }, { shouldFocus: true })}
+            >
+              <Plus size={16} aria-hidden="true" />
+              Add website
+            </Button>
+          </fieldset>
           {input(
             "webId",
             "Solid account",
@@ -763,13 +837,15 @@ function ContactDraft({
             Someone, or another device, changed what you were editing. Choose which to keep.
           </AlertDialogDescription>
           <dl>
-            {conflict?.error.fields.map((field) => (
+            {formFields(conflict?.error.fields ?? []).map((field) => (
               <div key={field} className="con-field">
                 <dt>{FIELD_NAMES[field]}</dt>
-                <dd>Yours: {fieldText(conflict.mine, field, bookUrl) || "(empty)"}</dd>
+                <dd>
+                  Yours: {(conflict && fieldText(conflict.mine, field, bookUrl)) || "(empty)"}
+                </dd>
                 <dd>
                   Changed elsewhere:{" "}
-                  {fieldText(conflict.error.current, field, bookUrl) || "(empty)"}
+                  {(conflict && fieldText(conflict.error.current, field, bookUrl)) || "(empty)"}
                 </dd>
               </div>
             ))}

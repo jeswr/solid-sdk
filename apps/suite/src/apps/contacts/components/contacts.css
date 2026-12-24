@@ -882,6 +882,30 @@
   padding: 0 8px;
   font: inherit;
 }
+.con-point-row .con-kind-field {
+  flex: 0 0 128px;
+}
+.con-kind-field .con-select {
+  width: 100%;
+}
+.con-birthday {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.con-birthday-day {
+  width: 64px;
+}
+.con-birthday-month {
+  flex: 1 1 130px;
+}
+.con-birthday-year {
+  width: 116px;
+}
+.con-point-text {
+  overflow-wrap: anywhere;
+}
 .con-select:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;

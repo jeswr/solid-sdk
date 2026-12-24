@@ -18,11 +18,12 @@ import { Merge } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ContactData, Snapshot } from "../lib/model";
 import { TRASH_RETENTION_DAYS } from "../lib/model/trash";
+import { type PointField, pointKind, pointTypes } from "../lib/points";
 import { useContactMutations, useGroups, useStarred } from "../state/contacts-context";
 import {
+  birthdayText,
   contactLabels,
   displayAddress,
-  displayBirthday,
   displayPhone,
   homeCountry,
 } from "../state/data";
@@ -44,6 +45,7 @@ export const contactId = (person: Person) => `${person.url}#this`;
 const FIELD_LABELS: Record<MergeField, string> = {
   name: "Name",
   organization: "Organisation",
+  jobTitle: "Job title",
   note: "Note",
   webId: "Solid account",
 };
@@ -55,6 +57,14 @@ export function joinNames(names: readonly string[]): string {
 
 function bare(value: string) {
   return value.replace(/^(mailto|tel):/, "");
+}
+
+/** "+44 7700 900123 (work)" for each phone or email. */
+export function pointsText(data: ContactData, field: PointField, show: (value: string) => string) {
+  return (data[field] ?? []).map((value) => {
+    const kind = pointKind(pointTypes(data, field, value));
+    return `${show(value)}${kind && ` (${kind})`}`;
+  });
 }
 
 export function Summary({ person }: { person: Person }) {
@@ -142,15 +152,17 @@ export function MergeReview({
   const result: { term: string; values: readonly string[] }[] = [
     { term: "Name", values: [merged.name] },
     { term: FIELD_LABELS.organization, values: merged.organization ? [merged.organization] : [] },
-    { term: "Emails", values: (merged.emails ?? []).map(bare) },
-    { term: "Phones", values: (merged.phones ?? []).map(displayPhone) },
+    { term: FIELD_LABELS.jobTitle, values: merged.jobTitle ? [merged.jobTitle] : [] },
+    { term: "Emails", values: pointsText(merged, "emails", bare) },
+    { term: "Phones", values: pointsText(merged, "phones", displayPhone) },
     {
       term: "Addresses",
       values: (merged.addresses ?? []).map((address) =>
         displayAddress(address, homeCountry(navigator.language)).replaceAll("\n", ", "),
       ),
     },
-    { term: "Birthday", values: merged.birthday ? [displayBirthday(merged.birthday)] : [] },
+    { term: "Birthday", values: [birthdayText(merged)].filter(Boolean) },
+    { term: "Websites", values: merged.websites ?? [] },
     { term: FIELD_LABELS.webId, values: merged.webId ? [merged.webId] : [] },
     { term: "Photo", values: merged.photo ? [holdsPhoto ? "A saved photo" : merged.photo] : [] },
     { term: "Note", values: merged.note ? [merged.note] : [] },

@@ -10,6 +10,7 @@ import {
   leftOut,
   needsCheck,
 } from "../lib/import-export";
+import { pointKind, pointTypes } from "../lib/points";
 import { displayPhone } from "../state/data";
 
 /** How many contacts to show before asking for more: a thousand rows are slow to scroll past. */
@@ -78,7 +79,11 @@ interface RowProps {
 const nameOf = (row: ImportRow) => row.data.name || "Unnamed contact";
 const emailsOf = ({ data }: ImportRow) =>
   (data.emails ?? []).map((email) => email.replace(/^mailto:/i, ""));
-const phonesOf = ({ data }: ImportRow) => (data.phones ?? []).map(displayPhone);
+const phonesOf = ({ data }: ImportRow) =>
+  (data.phones ?? []).map((phone) => {
+    const kind = pointKind(pointTypes(data, "phones", phone));
+    return `${displayPhone(phone)}${kind && ` (${kind})`}`;
+  });
 
 function Include({ row, index, onInclude }: RowProps) {
   const described = needsCheck(row) || row.sharedPhone.length > 0;
@@ -238,12 +243,12 @@ export function ContactImportPreview({
         <p>
           {region
             ? `Phone numbers without a country code are read as ${new Intl.DisplayNames(["en"], { type: "region" }).of(region)} numbers.`
-            : "Phone numbers without a country code, such as +44, are kept in the note."}
+            : "Phone numbers without a country code, such as +44, are kept as they are written."}
           {dates && ` Dates such as 2/1/1980 are read with the ${dates} first.`}
           {emptyGroups > 0 &&
             ` ${count(emptyGroups, "group")} with nobody from these files ${emptyGroups === 1 ? "was" : "were"} skipped.`}
         </p>
-        <p>Details that Contacts has no place for, such as job titles, go in the contact's note.</p>
+        <p>Details that Contacts has no place for, such as nicknames, go in the contact's note.</p>
       </div>
       <Rows sections={sections} onInclude={onInclude} />
       {more > 0 && (

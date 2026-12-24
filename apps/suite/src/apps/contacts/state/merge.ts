@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
-import { birthdayOrUndefined } from "@jeswr/solid-task-model/contacts";
+import { birthdayMonthDayOrUndefined, birthdayOrUndefined } from "@jeswr/solid-task-model/contacts";
 import type { DatasetCore, Quad, Term } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { clusterContacts, type DedupeContact, planMerges } from "../lib/dedupe";
@@ -15,6 +15,7 @@ import {
   type ContactAddress,
   type ContactData,
   type ContactGroupData,
+  contactData,
   type Snapshot,
 } from "../lib/model";
 import {
@@ -24,11 +25,12 @@ import {
   VCARD,
   validateAddresses,
 } from "../lib/model/data";
+import { type PointField, pointTypes } from "../lib/points";
 import type { ContactsData, MergeOutcome } from "./controller";
 import type { StarStorage } from "./data";
 
 /** Single-valued fields the merge review asks about. Contact points and labels are unioned. */
-export const MERGE_FIELDS = ["name", "organization", "note", "webId"] as const;
+export const MERGE_FIELDS = ["name", "organization", "jobTitle", "note", "webId"] as const;
 export type MergeField = (typeof MERGE_FIELDS)[number];
 /** The kept value per field. An omitted field keeps the primary's value, else a copy's. */
 export type MergeSelection = Partial<Record<MergeField, string>>;
@@ -69,13 +71,14 @@ function accepted(values: readonly string[], check: (value: string) => unknown):
   });
 }
 
+const TEXT_FIELDS = ["name", "organization", "jobTitle", "note"] as const;
 type Projection = DedupeContact & { emails: string[]; phones: string[]; webIds: string[] };
 
 /** An explicit dedupe projection: unsupported contact points simply never match. */
 export function dedupeContact(person: Snapshot<ContactData>): Projection {
   const data = person.data;
   const fields: Record<string, string> = {};
-  for (const field of ["name", "organization", "note"] as const) {
+  for (const field of TEXT_FIELDS) {
     const value = data[field];
     if (usable(value)) fields[field] = value;
   }
@@ -238,9 +241,9 @@ export function mergeChoices(people: readonly Snapshot<ContactData>[]): MergeCho
       return { ...contact, emails: [...contact.emails, "merge@review.invalid"] };
     }),
   )[0];
-  const choices: MergeChoices = { name: [], organization: [], note: [], webId: [] };
+  const choices: MergeChoices = { name: [], organization: [], jobTitle: [], note: [], webId: [] };
   if (!plan) return choices;
-  for (const field of ["name", "organization", "note"] as const) {
+  for (const field of TEXT_FIELDS) {
     const winner = plan.fields[field];
     if (!winner) continue;
     const conflict = plan.conflicts.find((entry) => entry.field === field);
@@ -302,6 +305,22 @@ function validAddress(address: ContactAddress): boolean {
   }
 }
 
+const birthdayOf = (data: ContactData) => data.birthday ?? data.birthdayMonthDay;
+/** What each kept phone or email is for: what the first contact that says so says. */
+function mergedTypes(all: readonly ContactData[], field: PointField, kept: readonly string[]) {
+  const kind = field === "phones" ? "phone" : "email";
+  return Object.fromEntries(
+    kept.map((value) => {
+      const types = all.flatMap((data) =>
+        (data[field] ?? [])
+          .filter((other) => pointKey(kind, other) === pointKey(kind, value))
+          .map((other) => pointTypes(data, field, other)),
+      );
+      return [value, [...(types.find((list) => list.length) ?? [])]];
+    }),
+  );
+}
+
 /** The primary keeps its own spelling first; equal normalised contact points appear once. */
 export function mergeContactData(
   primary: ContactData,
@@ -318,7 +337,7 @@ export function mergeContactData(
     (phone) => normalisePhone(phone.replace(/^tel:/, "")),
   );
   const merged: ContactData = { ...primary, name: selection.name ?? primary.name };
-  for (const field of ["organization", "note", "webId"] as const) {
+  for (const field of ["organization", "jobTitle", "note", "webId"] as const) {
     // Unselected fields keep the primary's value, else a copy's, rather than going empty.
     const value =
       selection[field] ??
@@ -328,12 +347,26 @@ export function mergeContactData(
     else merged[field] = value;
   }
   // The primary's own birthday and photo stay; a copy fills in one it doesn't have.
-  for (const field of ["birthday", "photo"] as const) {
-    const value = primary[field] ?? others.find((data) => data[field] !== undefined)?.[field];
-    if (value !== undefined) merged[field] = value;
+  if (primary.photo === undefined) {
+    const photo = others.find((data) => data.photo !== undefined)?.photo;
+    if (photo !== undefined) merged.photo = photo;
+  }
+  if (!birthdayOf(primary)) {
+    const birthday = others.map(birthdayOf).find((value) => value !== undefined);
+    if (birthday?.startsWith("--")) merged.birthdayMonthDay = birthday;
+    else if (birthday) merged.birthday = birthday;
   }
   if (emails.length) merged.emails = emails;
   if (phones.length) merged.phones = phones;
+  if (all.some((data) => data.emailTypes ?? data.phoneTypes)) {
+    if (emails.length) merged.emailTypes = mergedTypes(all, "emails", emails);
+    if (phones.length) merged.phoneTypes = mergedTypes(all, "phones", phones);
+  }
+  const websites = [...new Set(all.flatMap((data) => data.websites ?? []))].filter(
+    (website) => website !== merged.webId,
+  );
+  if (websites.length) merged.websites = websites;
+  else delete merged.websites;
   // AUTHORED-BY Claude Opus 5.5
   // The primary keeps all of its own addresses, even past the limits (another app may have
   // written them). A copy adds each new, valid address while there is room; the rest stay on
@@ -363,6 +396,7 @@ const RETIRED = new Set([
   `${VCARD}fn`,
   `${VCARD}note`,
   `${VCARD}organization-name`,
+  `${VCARD}title`,
   `${VCARD}inAddressBook`,
   `${VCARD}hasUID`,
   "http://purl.org/dc/terms/created",
@@ -371,13 +405,13 @@ const POINTS: Record<string, string> = {
   [`${VCARD}hasEmail`]: "email",
   [`${VCARD}hasTelephone`]: "phone",
   [`${VCARD}url`]: "website",
+  [`${VCARD}hasURL`]: "website",
 };
 const NAMED: Record<string, string> = {
   [`${VCARD}bday`]: "birthday",
   [`${VCARD}anniversary`]: "anniversary",
   [`${VCARD}hasPhoto`]: "photo",
   [`${VCARD}nickname`]: "nickname",
-  [`${VCARD}title`]: "job title",
   [`${VCARD}role`]: "role",
 };
 const local = (iri: string) => iri.replace(/^.*[#/]/, "") || iri;
@@ -432,11 +466,14 @@ export function mergeLosses(merged: DatasetCore, primaryId: string, duplicate: S
   };
   const target = DataFactory.namedNode(primaryId);
   const keptContact = new Contact(primaryId, merged, DataFactory);
+  const mergedData = contactData(keptContact);
+  const copy = contactData(new Contact(subject, source, DataFactory));
   // The merged contact takes a birthday or photo it lacks from a copy, so that one is not lost.
   const carried = ({ predicate, object }: Quad) =>
     (predicate.value === `${VCARD}bday` &&
-      keptContact.birthday !== undefined &&
-      keptContact.birthday === birthdayOrUndefined(object.value)) ||
+      birthdayOf(mergedData) !== undefined &&
+      birthdayOf(mergedData) ===
+        (birthdayOrUndefined(object.value) ?? birthdayMonthDayOrUndefined(object.value))) ||
     (predicate.value === `${VCARD}hasPhoto` &&
       object.termType === "NamedNode" &&
       keptContact.photo === object.value);
@@ -512,6 +549,14 @@ export function mergeLosses(merged: DatasetCore, primaryId: string, duplicate: S
       if (detail.predicate.value === `${VCARD}value`) continue;
       const same = merged.match(kept, detail.predicate, detail.object).size > 0;
       if (same) continue;
+      // What an old contact says of every phone and email, whatever they are, is no loss.
+      const field = kind === "email" ? "emails" : "phones";
+      if (
+        detail.predicate.value === RDF_TYPE &&
+        kind !== "website" &&
+        !pointTypes(copy, field, value).length
+      )
+        continue;
       losses.add(
         detail.predicate.value === RDF_TYPE
           ? `${local(detail.object.value)} label on ${kind} ${shown}`

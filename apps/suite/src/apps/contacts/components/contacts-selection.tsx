@@ -59,6 +59,8 @@ export function SelectionBar({
 }) {
   const mutations = useContactMutations();
   const [confirm, setConfirm] = useState(false);
+  /** The contacts are being deleted, so this bar and its Delete button are going. */
+  const deleted = useRef(false);
   const [naming, setNaming] = useState(false);
   const [merging, setMerging] = useState(false);
   const merge = useMerge();
@@ -235,7 +237,15 @@ export function SelectionBar({
         </DialogContent>
       </Dialog>
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            if (!deleted.current) return;
+            // Focus would go back to the Delete button and be lost with it.
+            deleted.current = false;
+            event.preventDefault();
+            onClear();
+          }}
+        >
           <AlertDialogTitle>Delete {countText(people.length)}?</AlertDialogTitle>
           <AlertDialogDescription>
             {people.length === 1 ? "It moves" : "They move"} to Trash, where you can restore{" "}
@@ -246,7 +256,7 @@ export function SelectionBar({
             <AlertDialogAction
               variant="destructive"
               onClick={() => {
-                onClear();
+                deleted.current = true;
                 void mutations
                   .deleteMany(ids)
                   .then((tokens) => {

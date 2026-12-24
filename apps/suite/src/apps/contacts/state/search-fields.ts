@@ -1,19 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 /** What search reads of a contact besides the name, emails, phones and organisation. */
-import { birthdayOrUndefined } from "@jeswr/solid-task-model/contacts";
 import type { DatasetCore } from "@rdfjs/types";
 import { LiteralAs, LiteralFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import type { ListContact } from "../lib/list";
 import type { ContactData, ContactGroupData, Snapshot } from "../lib/model";
 import { formatPhoneNumber } from "../lib/phone";
-import {
-  displayAddress,
-  displayBirthday,
-  encodeContactRef,
-  projectContact,
-  singleLine,
-} from "./data";
+import { birthdayText, displayAddress, encodeContactRef, projectContact, singleLine } from "./data";
 
 /** What a vCard calls the person besides their name. The form doesn't show it; search finds it. */
 class Nicknames extends TermWrapper {
@@ -39,12 +32,12 @@ export function searchableContact(person: Snapshot<ContactData>): ListContact {
   const addresses = (data.addresses ?? [])
     .map((address) => singleLine(displayAddress(address, "").replaceAll("\n", ", ")))
     .filter(Boolean);
-  const birthday = birthdayOrUndefined(data.birthday);
+  const birthday = birthdayText(data);
   return {
     ...contact,
     ...(nickname ? { nickname } : {}),
     ...(addresses.length ? { addresses } : {}),
-    ...(birthday ? { birthday: displayBirthday(birthday) } : {}),
+    ...(birthday ? { birthday } : {}),
     ...(note ? { note } : {}),
   };
 }
@@ -99,9 +92,11 @@ export function searchItems(contacts: readonly ListContact[], bookUrl: string, o
       body: [
         nickname,
         organization,
+        contact.jobTitle,
         ...emails,
         ...phones.flatMap(phoneForms),
         ...labels,
+        ...(contact.websites ?? []),
         ...(contact.addresses ?? []),
         contact.birthday,
         contact.note?.slice(0, NOTE_LENGTH).toWellFormed(),

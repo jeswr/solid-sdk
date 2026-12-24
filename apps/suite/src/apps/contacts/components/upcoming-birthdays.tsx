@@ -30,6 +30,7 @@ export function UpcomingBirthdays() {
             <Link href={`/contacts/c/${encodeContactRef(bookUrl, birthday.id)}`}>
               {birthday.name}
             </Link>{" "}
+            {birthday.age && `turns ${birthday.age} `}
             {birthdayWhen(birthday.date, birthday.days)}
           </li>
         ))}
