@@ -65,9 +65,13 @@ export function BookmarksProvider({
   useEffect(() => {
     let live = true;
     const opening = accounts.current;
-    /** The session's own `active` ends with the app, so ask the shell. */
-    const current = () =>
-      !opening?.active || opening.isActiveAccount(opening.active.id, opening.sessionVersion);
+    /** Whether this account is still the one chosen, even while its session has expired: that is
+     * when saves fail. The session's own `active` ends with the app, so ask the shell. */
+    const current = () => {
+      if (!opening?.active) return true;
+      const { webId, storageUrl } = opening.getActiveAccount?.() ?? {};
+      return webId === session.webId && storageUrl === session.storageUrl;
+    };
     const controller = new AbortController();
     let opened: LibraryStore | undefined;
     let off: (() => void) | undefined;
@@ -114,16 +118,27 @@ export function BookmarksProvider({
             // The person moved to another app. After a switch of account it is not theirs to see.
             if (!current()) return;
             const { text } = unsaved.closed;
+            // Signing out takes it away (`AppDraftCleanup`).
+            const id = `${UNSAVED_BOOKMARK}${session.webId}:${crypto.randomUUID()}`;
+            const copy = async (typed: string) => {
+              try {
+                if (current()) await navigator.clipboard.writeText(typed);
+                toast.dismiss(id);
+              } catch {
+                toast.error("Couldn't copy. Allow this site to use the clipboard, then try again.");
+              }
+            };
             toast.error(`Bookmarks: ${message}`, {
-              // Signing out takes it away (`AppDraftCleanup`).
-              id: `${UNSAVED_BOOKMARK}${session.webId}:${crypto.randomUUID()}`,
+              id,
               duration: Number.POSITIVE_INFINITY,
               ...(text && {
                 description: "What you typed wasn't saved.",
                 action: {
                   label: "Copy it",
-                  onClick: () => {
-                    if (current()) void navigator.clipboard.writeText(text);
+                  onClick: (event) => {
+                    // This message is the only copy, so it stays until the text is copied.
+                    event.preventDefault();
+                    void copy(text);
                   },
                 },
               }),

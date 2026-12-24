@@ -2,13 +2,14 @@
 import { createRequire } from "node:module";
 import { addElement, emptyScene, imageReference, rectangle } from "@jeswr/excalidraw-scene";
 import { StorageError } from "@jeswr/storage-client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import "./drive-ui-dom";
 import { BoardEditor } from "../src/apps/whiteboard/components/editor";
 import { WhiteboardApp } from "../src/apps/whiteboard/components/whiteboard-app";
 import { activateDraftOwner, BoardDrafts, PICTURE_ROOM } from "../src/apps/whiteboard/lib/drafts";
 import { BoardCanvasError } from "../src/apps/whiteboard/lib/drawing-io";
 import type { Board, BoardAccess } from "../src/apps/whiteboard/lib/repository";
+import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
 const session = vi.hoisted(() => ({
   webId: "https://pod.example/me",
@@ -527,6 +528,54 @@ it("keeps strokes on a new board in this browser when sending them fails", async
   await settle();
   await wait(50);
   expect(drafts()).toMatchObject([{ title: "Fresh", scene: { elements: [{}] } }]);
+});
+
+it.each([
+  ["one copy", 1],
+  ["no copy", 0],
+])("leaves nothing behind when browser storage has room for %s of a new board", async (_, room) => {
+  // The first copy stayed: the next visit made a second board of it, or leaving kept on warning.
+  pod.list.mockResolvedValue([]);
+  const real = localStorage;
+  const copies = () =>
+    Array.from({ length: real.length }, (_, i) => real.key(i) as string).filter((key) =>
+      key.startsWith("whiteboard.drafts.v1:"),
+    );
+  onTestFinished(() => void vi.stubGlobal("localStorage", real));
+  vi.stubGlobal("localStorage", {
+    get length() {
+      return real.length;
+    },
+    key: (index: number) => real.key(index),
+    getItem: (key: string) => real.getItem(key),
+    removeItem: (key: string) => real.removeItem(key),
+    clear: () => real.clear(),
+    setItem: (key: string, value: string) => {
+      const others = copies().filter((copy) => copy !== key);
+      if (key.startsWith("whiteboard.drafts.v1:") && others.length >= room)
+        throw new DOMException("Full", "QuotaExceededError");
+      real.setItem(key, value);
+    },
+  });
+  const settle = await newBoard();
+  draw();
+  expect(copies()).toHaveLength(room);
+  expect(leavingNeedsWarning()).toBe(!room);
+  let arrive!: () => void;
+  pod.save.mockImplementationOnce(async (saved, scene) => {
+    await new Promise<void>((resolve) => (arrive = resolve));
+    return { ...saved, scene };
+  });
+  await settle();
+  await wait(900);
+  // Until the pod has the newer strokes, what is stored is still the only copy.
+  expect(copies()).toHaveLength(room);
+  arrive();
+  await wait(50);
+  expect(status()).toBe("Saved");
+  expect(sent()?.elements).toHaveLength(1);
+  expect(copies()).toEqual([]);
+  expect(leavingNeedsWarning()).toBe(false);
 });
 
 it("deletes at once, names the board and can undo", async () => {
