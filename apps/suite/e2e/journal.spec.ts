@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { HILLS_PNG } from "../src/lib/demo-pod/binaries";
 import { seedDemoSession } from "./demo-session";
 import { searchFor } from "./header-search";
@@ -269,6 +269,7 @@ test("styles words from the bar and the keyboard, and carries on a list", async 
   await page.getByRole("button", { name: "New entry", exact: true }).click();
   const words = editor(page).getByLabel("Your words");
   const bar = editor(page).getByRole("toolbar", { name: "Text style" });
+  await expect(words).toBeFocused();
   await page.keyboard.type("A good day");
   await words.selectText();
   await bar.getByRole("button", { name: /^Bold/ }).click();
@@ -288,6 +289,15 @@ test("finds a month in the year, and entries by place", async ({ page }) => {
   await start(page);
   await show(page, "Calendar");
   const calendar = page.getByRole("region", { name: "Writing calendar" });
+  // Beside a long month and "Read 12 entries", the last arrow was cut off on a phone.
+  const right = async (locator: Locator) => {
+    const box = await locator.boundingBox();
+    return (box?.x ?? 0) + (box?.width ?? 0);
+  };
+  await expect(calendar.getByRole("button", { name: /^Read \d+ entries/ })).toBeVisible();
+  expect(await right(calendar.getByRole("button", { name: "Next month" }))).toBeLessThan(
+    await right(calendar),
+  );
   await calendar.getByRole("button", { name: "Year", exact: true }).click();
   await expect(calendar.getByRole("heading", { name: "2026" })).toBeVisible();
   await accessible(page);
@@ -307,8 +317,6 @@ test("exports everything as a ZIP that imports again, photos and all", async ({ 
   await page.getByRole("button", { name: "Journal options" }).click();
   await page.getByRole("menuitem", { name: "Export with photos (ZIP)" }).click();
   const path = await (await download).path();
-  const entries = page.locator(".jn-entry");
-  const kept = await entries.count();
   const gone = page.getByRole("button", { name: "A little room to breathe", exact: true });
   await gone.click();
   await page.locator(".jn-reader").getByRole("button", { name: "Delete", exact: true }).click();
@@ -318,9 +326,12 @@ test("exports everything as a ZIP that imports again, photos and all", async ({ 
     timeout: 15_000,
   });
   await saved(page);
-  await page.getByRole("button", { name: "Journal options" }).click();
-  await page.getByRole("menuitem", { name: "Import entries" }).click();
   const dialog = page.getByRole("dialog", { name: "Import entries" });
+  const importing = async () => {
+    await page.getByRole("button", { name: "Journal options" }).click();
+    await page.getByRole("menuitem", { name: "Import entries" }).click();
+  };
+  await importing();
   await dialog.getByLabel("ZIP file").setInputFiles({
     name: "notes.zip",
     mimeType: "application/zip",
@@ -335,7 +346,10 @@ test("exports everything as a ZIP that imports again, photos and all", async ({ 
   await saved(page);
   await page.reload();
   await expect(gone).toBeVisible();
-  await expect(entries).toHaveCount(kept);
+  // The same file again changes nothing: what is here already is left alone.
+  await importing();
+  await dialog.getByLabel("ZIP file").setInputFiles(path);
+  await expect(dialog.getByRole("status")).toContainText("Nothing new to import.");
 });
 
 test("prints the entries with their words, not the page around them", async ({ page }) => {

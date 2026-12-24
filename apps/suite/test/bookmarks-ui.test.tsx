@@ -650,11 +650,9 @@ it("does not import a link that is already saved under another spelling", async 
 });
 
 it("takes a link from the browser's button, with its title and the words chosen there", async () => {
-  history.replaceState(
-    null,
-    "",
-    "/bookmarks?view=unread#add=https%3A%2F%2Fexample.com%2F&title=Bread&note=Chosen%20words",
-  );
+  const page = { add: "https://example.com/", title: "Bread", note: "Chosen words" };
+  history.replaceState(null, "", "/bookmarks?view=unread");
+  location.hash = new URLSearchParams(page).toString();
   await render();
   expect(location.href).toMatch(/\/bookmarks\?view=unread$/);
   expect(field("Notes").value).toBe("Chosen words");
