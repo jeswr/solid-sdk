@@ -377,11 +377,18 @@ tool, changing who can read something, making a payment, accepting an offer.
   the usual case. Under a configuration that allows it, a public read MAY be sent as a
   public request, without a proof (CORE-M-13). The agent that receives one applies
   CORE-E-1a.
-- **CORE-E-6.** A message that leaves MUST carry, for each item of data in it, terms at
-  least as strict as those the sender is itself bound by, and the quality information of
-  each claim. A claim that was derived, estimated or reported by the principal MUST NOT be
-  presented as a first-hand statement from an authority. The message carries what its
-  receiver needs to check it.
+- **CORE-E-6.** A message that leaves MUST carry, for each item of data in it, terms at least
+  as strict as those the sender is itself bound by, and the quality information of each claim.
+  A claim that was derived, estimated or reported by the principal MUST NOT be presented as a
+  first-hand statement from an authority. The message carries what its receiver needs to check
+  it. Content that the agent holds only because another party's agent delivered it MAY be
+  passed on under the purpose that party declared for it, or one narrower than it. Any other
+  purpose has to come from the principal or the mandate. The declared purpose counts only once
+  the message that declared it has been admitted. The agent keeps with the content that the
+  purpose is the other party's word and not the principal's, and the record of the release says
+  so. This adds a limit and takes none away: the terms on the content and CORE-E-4 apply as
+  before. An agent's policy MAY be stricter and require a purpose that the principal or the
+  mandate gave.
 - **CORE-E-7.** An approval counts for CORE-E-4 only when it comes from the approver the
   mandate authorizes for that action, is bound to the exact action by digest, has not
   expired and has not been used before. The approver can be the principal, a person the
@@ -864,3 +871,5 @@ The draft number stays at 0.7 until the configurations that name this document
 
 - CORE-E-11 lets a stopped agent end access that it gave itself, and nothing else. CORE-E-4
   points to it.
+- CORE-E-6 says under which purpose an agent may pass on content that only another agent
+  delivered.
