@@ -60,8 +60,10 @@ export interface SharedFrom {
   owner?: string;
   /** Whether this account may add, change and delete events there. */
   canEdit: boolean;
-  /** What its documents are read and saved with: scoped to where it is kept. */
+  /** What its documents are saved with: scoped to where it is kept. */
   account: CalendarAccount;
+  /** The same, reading through the copy this device keeps for offline use. */
+  reader: CalendarAccount;
 }
 /** Shown, but never changed here. */
 export const isReadOnly = ({ imported, shared }: Pick<CalendarInfo, "imported" | "shared">) =>
@@ -340,6 +342,20 @@ export function readPreferences(raw: string | null, weekStart: number): Preferen
     return fallback;
   }
 }
+/** Whether this device reminds the person of a calendar's events: another person's only if asked. */
+export const remindsOf = ({ reminders = [] }: Preferences, { url, shared }: CalendarInfo) =>
+  !shared || reminders.includes(url);
+export function setReminding(prefs: Preferences, url: string, on: boolean): Preferences {
+  const { reminders = [], ...rest } = prefs;
+  const others = reminders.filter((id) => id !== url);
+  const next = on ? [...others, url] : others;
+  return next.length ? { ...rest, reminders: next } : rest;
+}
+/** The settings without anything about a calendar that left the list. */
+export const forgetCalendar = (prefs: Preferences, url: string): Preferences => ({
+  ...setReminding(prefs, url, false),
+  hidden: prefs.hidden.filter((id) => id !== url),
+});
 export function projectTimed(events: Occurrence[], from: string, dayCount: number) {
   return Array.from({ length: dayCount }, (_, day) => {
     const date = addDays(from, day);

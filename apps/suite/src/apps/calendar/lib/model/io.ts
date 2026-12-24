@@ -47,7 +47,7 @@ export interface EventLimits {
   skipRefused?: boolean;
 }
 /** An answer that came but is no RDF, unlike one that never came or was refused. */
-function malformed(error: unknown): boolean {
+export function malformed(error: unknown): boolean {
   if (!(error instanceof RdfFetchError) || error.status !== undefined) return false;
   if (error.code === "REDIRECT") return false;
   for (let cause: unknown = error.cause; cause; cause = (cause as { cause?: unknown }).cause)
@@ -221,6 +221,26 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
         }
       }
       return events.sort((a, b) => +new Date(a.data.start) - +new Date(b.data.start));
+    },
+    /**
+     * Changes a document in place and saves it as the version that was read, starting again from
+     * the new one when it changed meanwhile. `edit` returns false when there is nothing to save.
+     */
+    async editDocument(url: string, edit: (dataset: DatasetCore) => boolean): Promise<void> {
+      for (let attempt = 0; ; attempt++) {
+        const { dataset, etag } = await fetchRdf(document(url), {
+          fetch: scoped,
+          headers: { "Cache-Control": "no-cache" },
+        });
+        if (!edit(dataset)) return;
+        try {
+          await put(url, dataset, { etag: etag ?? "" });
+          return;
+        } catch (error) {
+          if (!(error instanceof CalendarHttpError && error.status === 412) || attempt >= 3)
+            throw error;
+        }
+      }
     },
     async removeEvent(url: string, etag: string): Promise<void> {
       document(url);

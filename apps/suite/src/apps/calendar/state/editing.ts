@@ -287,8 +287,9 @@ export async function applySeriesPlan({
     plan.original.inCalendar !== source.data.inCalendar &&
     mode === "all";
   // An event added from another app keeps its name and source when it moves to another calendar,
-  // so that adding it again there finds it instead of making a second.
-  const added = moving && isEntryDocument(source.url);
+  // so that adding it again there finds it instead of making a second. In someone else's calendar
+  // nothing says where in the person's own storage it came from.
+  const added = moving && !target.shared && isEntryDocument(source.url);
   const createUrl = () =>
     new URL(added ? (source.url.split("/").at(-1) as string) : `${newId()}.ttl`, target.container)
       .href;

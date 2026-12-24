@@ -21,6 +21,7 @@ import { useCalendarState, useEventMutations } from "../state/calendar-context";
 import { exportCalendar, importCalendar, importEvents } from "../state/transfer";
 import { type CalendarInfo, dateKey, localDate } from "../state/view";
 import { CalendarSelect, useCalendarEditing } from "./event-editor";
+import { ShareCalendar } from "./share-calendar";
 
 const Transfer = createContext<
   | { choose: (calendar: string) => void; read: (files: File[], target?: string) => Promise<void> }
@@ -34,7 +35,7 @@ const startDay = () =>
   });
 const events = (count: number) => `${count} ${count === 1 ? "event" : "events"}`;
 export function CalendarTransferProvider({ children }: { children: ReactNode }) {
-  const { calendars, prefs } = useCalendarState();
+  const { calendars, prefs, writable } = useCalendarState();
   const editing = useCalendarEditing();
   const picker = useRef<HTMLInputElement>(null);
   const [calendar, setCalendar] = useState("");
@@ -163,7 +164,7 @@ export function CalendarTransferProvider({ children }: { children: ReactNode }) 
                   onClick={async () => {
                     const target =
                       calendars.status === "ready" &&
-                      calendars.calendars.find((c) => `${c.url}#it` === calendar);
+                      writable.find((c) => `${c.url}#it` === calendar);
                     if (!target || !parsed) {
                       setError("Choose a calendar.");
                       return;
@@ -178,7 +179,7 @@ export function CalendarTransferProvider({ children }: { children: ReactNode }) 
                         ),
                       setProgress,
                     );
-                    editing?.remember(target.url);
+                    if (!target.shared) editing?.remember(target.url);
                     setResult(summary);
                   }}
                 >
@@ -240,7 +241,8 @@ export function CalendarImportButton() {
 export function CalendarMenu({ calendar }: { calendar: CalendarInfo }) {
   const transfer = useContext(Transfer);
   const { session } = useCalendarState();
-  return (
+  const [sharing, setSharing] = useState(false);
+  const menu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <IconButton variant="ghost" label={`${calendar.title} calendar menu`}>
@@ -248,6 +250,7 @@ export function CalendarMenu({ calendar }: { calendar: CalendarInfo }) {
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent>
+        <DropdownMenuItem onSelect={() => setSharing(true)}>Share…</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => transfer?.choose(calendar.url)}>Import…</DropdownMenuItem>
         <DropdownMenuItem
           onSelect={() => {
@@ -272,5 +275,11 @@ export function CalendarMenu({ calendar }: { calendar: CalendarInfo }) {
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+  return (
+    <>
+      {menu}
+      {sharing && <ShareCalendar calendar={calendar} onClose={() => setSharing(false)} />}
+    </>
   );
 }

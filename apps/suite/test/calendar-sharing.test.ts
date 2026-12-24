@@ -293,7 +293,12 @@ it("takes removed access off events that have rules of their own", async () => {
   // Sharing one event further, in Drive, copies the folder's rules to it.
   await addGrant(
     [FIRST],
-    { agent: { type: "webid", id: CAROL }, role: "viewer", inherited: false },
+    {
+      agent: { type: "webid", id: CAROL },
+      role: "viewer",
+      inherited: false,
+      source: `${FIRST}.acl`,
+    },
     { fetch: wac.as(ALICE), webId: ALICE, root: ROOT },
   );
   await adapter.setPerson(URL_, BOB, null);

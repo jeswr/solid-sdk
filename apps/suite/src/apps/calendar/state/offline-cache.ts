@@ -23,6 +23,10 @@ export const CALENDAR_CACHE_PREFIX = "suite.calendar.cache.v1.";
 export const calendarCacheKey = (webId: string, storageUrl: string) =>
   `${CALENDAR_CACHE_PREFIX}${webId}\u0000${storageUrl}`;
 
+/** The copy of other people's calendars, apart from the person's own so it never costs them theirs. */
+export const sharedCacheKey = (webId: string, storageUrl: string) =>
+  `${calendarCacheKey(webId, storageUrl)}\u0000shared`;
+
 /** The device's storage for the copy; none for the in-browser demo pod, which needs no copy. */
 export function calendarCacheStorage(mode: string | undefined): CacheStorage | null {
   if (mode === "demo") return null;
@@ -36,6 +40,18 @@ export function calendarCacheStorage(mode: string | undefined): CacheStorage | n
 /** Known to be offline: the shell's connection state says so, or the browser's own flag. */
 export const deviceOffline = (connection: string) =>
   connection !== "online" || globalThis.navigator?.onLine === false;
+
+/** Whether a load failed because the pod could not be reached, rather than by its answer. */
+export function unreachable(error: unknown): boolean {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return true;
+  // fetch() rejects with a TypeError on network failure; RDF loaders wrap it as the cause.
+  for (let cause = error, depth = 0; cause && depth < 4; depth++) {
+    if (cause instanceof TypeError || (cause as { name?: unknown }).name === "TimeoutError")
+      return true;
+    cause = (cause as { cause?: unknown }).cause;
+  }
+  return false;
+}
 
 export interface CalendarReadCacheOptions {
   /** Whether the device is known to be offline (the shell's connection state or the browser's). */
@@ -59,8 +75,9 @@ export class CalendarReadCache {
     account: CalendarAccount,
     storage: CacheStorage | null,
     options: CalendarReadCacheOptions,
+    key = calendarCacheKey(account.webId, account.storageUrl),
   ) {
-    this.copy = new OfflineReadCache(storage, calendarCacheKey(account.webId, account.storageUrl), {
+    this.copy = new OfflineReadCache(storage, key, {
       ...options,
       evict: true,
       // An import can be larger than everything else together: it never costs the person the

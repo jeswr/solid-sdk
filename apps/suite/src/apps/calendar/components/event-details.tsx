@@ -9,8 +9,17 @@ import { plainTextLinks } from "@/lib/plain-text-links";
 import { useCalendarState } from "../state/calendar-context";
 import { editorHref, type SeriesMode } from "../state/editing";
 import { entrySource } from "../state/selection";
-import { calendarHref, eventDateRange, recurrenceSummary, reminderSummary } from "../state/view";
+import {
+  calendarHref,
+  eventDateRange,
+  isReadOnly,
+  recurrenceSummary,
+  reminderSummary,
+  remindsOf,
+  sharedOwner,
+} from "../state/view";
 import { useCalendarNavigation } from "./calendar-app";
+import { DeleteSharedEvent, NO_UNDO } from "./delete-shared-event";
 import { useEventActions } from "./event-actions";
 import { EventZoneLine } from "./event-time-zone";
 import { SeriesScopeDialog } from "./series-scope-dialog";
@@ -35,23 +44,27 @@ function Location({ text }: { text: string }) {
   );
 }
 export function EventDetails() {
-  const { selected, closeEvent, session } = useCalendarState();
+  const { selected, closeEvent, session, prefs } = useCalendarState();
   const router = useRouter();
   const { date, view } = useCalendarNavigation();
   const actions = useEventActions();
   const close = useRef<HTMLButtonElement>(null);
   const [scope, setScope] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     close.current?.focus();
   }, []);
   if (!selected) return null;
   const event = selected.data;
-  const { imported } = selected.calendar;
+  const { imported, shared } = selected.calendar;
+  const readOnly = isReadOnly(selected.calendar);
   const back = calendarHref(view, date);
-  const source = entrySource(event.uid, session.storageUrl);
+  // Anyone who may change a shared calendar chooses what its events say they came from.
+  const source = shared ? undefined : entrySource(event.uid, session.storageUrl);
   const remove = async (mode: SeriesMode) => {
     setScope(false);
+    setAsking(false);
     setBusy(true);
     if (await actions.remove(selected, mode)) closeEvent();
     setBusy(false);
@@ -71,6 +84,12 @@ export function EventDetails() {
         <span className="cal-swatch" style={{ backgroundColor: selected.calendar.colour }} />
         {selected.calendar.title}
       </p>
+      {shared && (
+        <p className="cal-muted">
+          Shared by {sharedOwner(shared)}
+          {readOnly && ". You can view it, not change it"}
+        </p>
+      )}
       {event.location && (
         <>
           <h3>Location</h3>
@@ -98,6 +117,11 @@ export function EventDetails() {
       ) : (
         <p>No reminders</p>
       )}
+      {shared && Boolean(event.reminders?.length) && !remindsOf(prefs, selected.calendar) && (
+        <p className="cal-muted">
+          Reminders from this calendar are off for you. Turn them on in its menu.
+        </p>
+      )}
       {imported && (
         <p className="cal-muted">
           Imported from Google. Change it there and import again, or duplicate it into a calendar of
@@ -105,7 +129,7 @@ export function EventDetails() {
         </p>
       )}
       <div className="cal-details-actions">
-        {!imported && (
+        {!readOnly && (
           <Button
             onClick={() => {
               closeEvent();
@@ -126,13 +150,14 @@ export function EventDetails() {
           <Copy size={16} aria-hidden="true" />
           Duplicate
         </Button>
-        {!imported && (
+        {!readOnly && (
           <Button
             variant="ghost"
             className="cal-delete"
             disabled={busy}
             onClick={() => {
               if (event.recurrence) setScope(true);
+              else if (shared) setAsking(true);
               else void remove("all");
             }}
           >
@@ -145,6 +170,14 @@ export function EventDetails() {
         action={scope ? "delete" : undefined}
         onChoose={(mode) => void remove(mode)}
         onCancel={() => setScope(false)}
+        note={shared && NO_UNDO}
+      />
+      <DeleteSharedEvent
+        open={asking}
+        name={event.name}
+        calendar={selected.calendar.title}
+        onDelete={() => void remove("all")}
+        onCancel={() => setAsking(false)}
       />
     </div>
   );

@@ -1,9 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
+import { podScopedUrl } from "@jeswr/guarded-fetch";
 import { decodeRef, encodeRef } from "../../../lib/refs";
 import { type CalendarDate, expandEvent } from "../lib/model";
 import { calendarHolding, decodeEventRef, storedEvent } from "./editing";
 import { importedEvent } from "./imported";
-import type { CalendarAccount } from "./repository";
+import { type CalendarAccount, eventContainer } from "./repository";
+import type { SharedRow } from "./shared-calendars";
 import { accountOf, type CalendarInfo, type Occurrence } from "./view";
 
 /** The open event in an address: `event` names its document, `at` which repeat of it. */
@@ -32,6 +34,15 @@ export function isSelected(
 ): boolean {
   if (!occurrence || encodeRef(occurrence.url) !== ref) return false;
   return !at || startText(occurrence.data.start) === at;
+}
+/** The calendar on the list of other people's that an address leads into, opened or not. */
+export function sharedRow(rows: readonly SharedRow[], ref: string): SharedRow | undefined {
+  try {
+    const url = decodeRef(ref);
+    return rows.find((row) => podScopedUrl(eventContainer(row.url), url, { allowRoot: false }));
+  } catch {
+    return undefined;
+  }
 }
 /** Read the event an address names; undefined when it, or that repeat of it, is gone. */
 export async function loadSelection(

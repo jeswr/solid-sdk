@@ -20,10 +20,16 @@ import { useDateRefresh } from "@/lib/use-date-format";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { type CalendarEvent, expandEvent, validateEvent } from "../lib/model";
-import { eventDocument } from "./editing";
+import { type AddedCalendar, addCalendar, removeAdded, updateAdded } from "./added";
+import { calendarHolding, eventDocument } from "./editing";
 import { discoverImports } from "./imported";
 import { intentsKey } from "./intents";
-import { CalendarReadCache, calendarCacheStorage, deviceOffline } from "./offline-cache";
+import {
+  CalendarReadCache,
+  calendarCacheStorage,
+  deviceOffline,
+  unreachable,
+} from "./offline-cache";
 import { createEventOutbox } from "./outbox";
 import {
   type CalendarAccount,
@@ -37,10 +43,15 @@ import {
   loadRange,
 } from "./repository";
 import { selectionHref } from "./selection";
+import { SharedSaveError } from "./shared";
+import { useSharedCalendars } from "./shared-calendars";
+import { type CalendarAudience, calendarAudience } from "./sharing";
 import {
   browserWeekStart,
   type CalendarInfo,
   type CalendarView,
+  forgetCalendar,
+  isReadOnly,
   loadWindow,
   localDate,
   type Occurrence,
@@ -55,9 +66,14 @@ import {
 
 /** The person's own calendars, and beside them the imported ones, which are only shown. */
 async function loadCalendars(account: CalendarAccount) {
-  const { calendars, importFolders, warnings } = await discoverCalendars(account);
+  const { calendars, importFolders, added, warnings } = await discoverCalendars(account);
   const imports = await discoverImports(account, importFolders);
-  return { calendars, imported: imports.imported, warnings: [...warnings, ...imports.warnings] };
+  return {
+    calendars,
+    imported: imports.imported,
+    added,
+    warnings: [...warnings, ...imports.warnings],
+  };
 }
 type CalendarsState =
   | { status: "loading" }
@@ -71,6 +87,24 @@ type EventsState =
 interface CalendarContextValue {
   session: PodSession;
   calendars: CalendarsState;
+  /** Other people's calendars on this person's list, opened or not. */
+  shared: ReturnType<typeof useSharedCalendars> & {
+    cache: Map<string, Promise<RangeResult>>;
+    add: (calendar: Pick<AddedCalendar, "url" | "title" | "owner" | "colour">) => Promise<void>;
+    recolour: (row: AddedCalendar, colour: string) => Promise<void>;
+    remove: (row: AddedCalendar) => Promise<void>;
+  };
+  /** Every calendar whose events are known by address: the person's own, then those shared. */
+  known: readonly CalendarInfo[];
+  /** The calendars an event may be saved in. */
+  writable: readonly CalendarInfo[];
+  /** Who else sees each of the person's own calendars; none for one that couldn't be read. */
+  audiences: ReadonlyMap<string, CalendarAudience>;
+  /** Asked once for each calendar, or again after a change. */
+  checkAudience: (
+    calendar: Pick<CalendarInfo, "url" | "container">,
+    again?: boolean,
+  ) => Promise<void>;
   prefs: Preferences;
   setPrefs: (update: (value: Preferences) => Preferences) => void;
   reload: () => void;
@@ -113,6 +147,8 @@ function writeSelection(occurrence: Occurrence | undefined) {
   const opened = new URLSearchParams(location.search).has("event");
   history[occurrence && !opened ? "pushState" : "replaceState"](null, "", next);
 }
+const NO_CALENDARS: readonly CalendarInfo[] = [];
+const NO_ADDED: readonly AddedCalendar[] = [];
 const Context = createContext<CalendarContextValue | undefined>(undefined);
 function SessionCalendarProvider({
   session,
@@ -148,6 +184,20 @@ function SessionCalendarProvider({
     [reader],
   );
   const [calendars, setCalendars] = useState<CalendarsState>({ status: "loading" });
+  const [offline] = useState(() => () => deviceOffline(latestConnection.current));
+  const shared = useSharedCalendars(
+    session,
+    calendars.status === "ready" ? calendars.added : NO_ADDED,
+    { offline, keepOffline },
+  );
+  const sharedCalendars = useRef<readonly CalendarInfo[]>([]);
+  sharedCalendars.current = shared.calendars;
+  const sharedCache = useMemo(() => new Map<string, Promise<RangeResult>>(), []);
+  const { reload: lookAgain } = shared;
+  const reloadShared = useCallback(() => {
+    sharedCache.clear();
+    lookAgain();
+  }, [sharedCache, lookAgain]);
   const [prefs, updatePrefs] = useState<Preferences>({ hidden: [], view: "week", weekStart: 1 });
   const [revision, setRevision] = useState(0);
   const cache = useMemo(() => new Map<string, Promise<RangeResult>>(), []);
@@ -268,6 +318,8 @@ function SessionCalendarProvider({
               : "Couldn't save the event. Your change was reverted.",
           );
         },
+        // An event moved here from someone else's calendar brings its place from there.
+        (url) => calendarHolding(sharedCalendars.current, url)?.shared?.account,
       ),
     [session, reload],
   );
@@ -298,6 +350,62 @@ function SessionCalendarProvider({
       ),
     [session, mutate, reportSaving],
   );
+  const [sharedWrites, setSharedWrites] = useState<EventWrite[]>([]);
+  const [sharedQueue, setSharedQueue] = useState<EventWrite[]>([]);
+  // Changes to other people's calendars are sent at once or not at all. Kept for later, they
+  // would need the person's agreement to use their account there, which ends with the sign-in,
+  // and an owner who had taken access back meanwhile would refuse them long after the fact.
+  const sharedOutbox = useMemo(() => {
+    const at = (url: string) => calendarHolding(sharedCalendars.current, url) as CalendarInfo;
+    const send = eventMutations(
+      session,
+      setSharedWrites,
+      reloadShared,
+      () => undefined,
+      (url) => calendarHolding(sharedCalendars.current, url)?.shared?.account,
+    );
+    return createEventOutbox(
+      session.webId,
+      { getItem: () => null, setItem: () => undefined },
+      async (write) => {
+        const calendar = at(write.url);
+        try {
+          if (!navigator.onLine) throw new TypeError("Offline");
+          return await send(write);
+        } catch (error) {
+          throw new SharedSaveError(calendar, error, !navigator.onLine);
+        }
+      },
+      (entries) => {
+        setSharedQueue(entries);
+        reportSaving(entries.length, false);
+      },
+      (write) => {
+        eventDocument(write.url, session.storageUrl, sharedCalendars.current);
+        const calendar = at(write.url);
+        if (isReadOnly(calendar)) throw new Error(`You can only view ${calendar.title}.`);
+        if (write.kind !== "delete") validateEvent(write.data);
+      },
+    );
+  }, [session, reloadShared, reportSaving]);
+  /** Each write goes to the outbox of the calendar that holds it. */
+  const writer = useMemo(() => {
+    const isShared = (url: string) => calendarHolding(sharedCalendars.current, url) !== undefined;
+    const box = (url: string) => (isShared(url) ? sharedOutbox : outbox);
+    const { compound } = outbox;
+    return {
+      mutate: (write: EventWrite, requireConfirmation?: boolean) =>
+        box(write.url).save(write, requireConfirmation),
+      resolve: (url: string, etag: string | null, requireConfirmation?: boolean) =>
+        box(url).resolve(url, etag, requireConfirmation),
+      withdrawal: (url: string) => box(url).withdrawal(url),
+      // The journal recovers a change after a crash, within the person's own storage only.
+      compound:
+        compound &&
+        (async (...args: Parameters<typeof compound>) =>
+          isShared(args[0].url) || isShared(args[1].url) ? false : compound(...args)),
+    };
+  }, [outbox, sharedOutbox]);
   const ready = calendars.status === "ready";
   useEffect(() => {
     if (!ready) return;
@@ -334,6 +442,46 @@ function SessionCalendarProvider({
     },
     [session, reload],
   );
+  const sharedActions = useMemo(
+    () => ({
+      add: async (calendar: Parameters<typeof addCalendar>[1]) => {
+        await addCalendar(session, calendar);
+        reload();
+      },
+      recolour: async (row: AddedCalendar, colour: string) => {
+        await updateAdded(session, row, { colour });
+        reload();
+      },
+      remove: async (row: AddedCalendar) => {
+        await removeAdded(session, row);
+        // Added again later, it starts afresh.
+        setPrefs((current) => forgetCalendar(current, row.url));
+        reload();
+      },
+    }),
+    [session, reload, setPrefs],
+  );
+  const [audiences, setAudiences] = useState<ReadonlyMap<string, CalendarAudience>>(new Map());
+  const asked = useRef(new Set<string>());
+  const checkAudience = useCallback(
+    async (calendar: Pick<CalendarInfo, "url" | "container">, again = false) => {
+      if (asked.current.has(calendar.url) && !again) return;
+      asked.current.add(calendar.url);
+      const audience = await calendarAudience(session, calendar);
+      // Not known now, it is asked for the next time someone wants to know.
+      if (!audience) asked.current.delete(calendar.url);
+      setAudiences((current) => {
+        const next = new Map(current);
+        if (audience) next.set(calendar.url, audience);
+        else next.delete(calendar.url);
+        return next;
+      });
+    },
+    [session],
+  );
+  const own = calendars.status === "ready" ? calendars.calendars : NO_CALENDARS;
+  const known = useMemo(() => [...own, ...shared.calendars], [own, shared.calendars]);
+  const writable = useMemo(() => known.filter((calendar) => !isReadOnly(calendar)), [known]);
   const openEvent = useCallback(
     (event: Occurrence, element: HTMLElement, day?: HTMLElement) => {
       trigger.current = element;
@@ -372,14 +520,19 @@ function SessionCalendarProvider({
   );
   // Previews go first so real writes for the same event take precedence once they exist.
   const visibleWrites = useMemo(
-    () => [...previews, ...writes, ...queuedWrites],
-    [previews, writes, queuedWrites],
+    () => [...previews, ...writes, ...queuedWrites, ...sharedWrites, ...sharedQueue],
+    [previews, writes, queuedWrites, sharedWrites, sharedQueue],
   );
   return (
     <Context
       value={{
         session,
         calendars,
+        shared: { ...shared, ...sharedActions, reload: reloadShared, cache: sharedCache },
+        known,
+        writable,
+        audiences,
+        checkAudience,
         prefs,
         setPrefs,
         reload,
@@ -389,11 +542,11 @@ function SessionCalendarProvider({
         cache,
         writes: visibleWrites,
         syncStatus,
-        mutate: outbox.save,
-        compound: outbox.compound,
-        withdrawal: outbox.withdrawal,
+        mutate: writer.mutate,
+        compound: writer.compound,
+        withdrawal: writer.withdrawal,
         preview,
-        resolveEventEtag: outbox.resolve,
+        resolveEventEtag: writer.resolve,
         create,
         selected,
         focusRequest,
@@ -407,19 +560,6 @@ function SessionCalendarProvider({
       {children}
     </Context>
   );
-}
-/**
- * A refresh that fails because the pod is unreachable (offline) keeps what is already on
- * screen; queued writes still show through the overlay and sync once the network returns.
- */
-function unreachable(error: unknown): boolean {
-  if (typeof navigator !== "undefined" && !navigator.onLine) return true;
-  // fetch() rejects with a TypeError on network failure; RDF loaders wrap it as the cause.
-  for (let cause = error, depth = 0; cause && depth < 4; depth++) {
-    if (cause instanceof TypeError) return true;
-    cause = (cause as { cause?: unknown }).cause;
-  }
-  return false;
 }
 /** On a refresh, a calendar the pod couldn't serve keeps its loaded events instead of emptying. */
 function keepUnreachable(previous: RangeResult, next: RangeResult): RangeResult {
@@ -470,19 +610,103 @@ export function useCalendarState(): CalendarContextValue {
   if (!value) throw new Error("Calendar hooks require CalendarProvider");
   return value;
 }
+/** Who else sees one of the person's own calendars, looked up once something shows it. */
+export function useAudience(calendar: CalendarInfo | undefined): CalendarAudience | undefined {
+  const { audiences, checkAudience } = useCalendarState();
+  const { url, container } = calendar && !calendar.shared && !calendar.imported ? calendar : {};
+  useEffect(() => {
+    if (url && container) void checkAudience({ url, container });
+  }, [url, container, checkAudience]);
+  return url ? audiences.get(url) : undefined;
+}
 export function useCalendars() {
   const { calendars, reload } = useCalendarState();
   return { ...calendars, reload };
+}
+interface SharedRange {
+  events: Occurrence[];
+  acknowledged: EventWrite[];
+  /** Calendars whose events are on their way, or did not come. */
+  incomplete: string[];
+}
+/** The events of other people's calendars in a range, each calendar loaded on its own. */
+function useSharedRange(from: string, to: string, zone: string): SharedRange {
+  const { session, shared, prefs, writes } = useCalendarState();
+  const { cache, noteEvents, reader, revision, rows } = shared;
+  const latestWrites = useRef(writes);
+  latestWrites.current = writes;
+  const wanted = rows.flatMap(({ calendar }) => {
+    if (!calendar || prefs.hidden.includes(calendar.url)) return [];
+    const identity = [JSON.stringify([calendar.url, calendar.etag, calendar.title])];
+    const loaded = loadWindow(cache.keys(), session.webId, identity, from, to);
+    return [{ calendar, loaded, key: rangeKey(session.webId, identity, loaded.from, loaded.to) }];
+  });
+  const keys = JSON.stringify(wanted.map(({ key }) => key));
+  const [results, setResults] = useState<ReadonlyMap<string, RangeResult>>(new Map());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keys name the calendars and their ranges, revision asks for them again
+  useEffect(() => {
+    let live = true;
+    for (const { calendar, loaded, key } of wanted) {
+      let request = cache.get(key);
+      if (!request) {
+        const acknowledged = latestWrites.current.filter(
+          (write) => write.confirmation && write.url.startsWith(calendar.container),
+        );
+        request = reader
+          .track(
+            () =>
+              loadRange(session, [calendar], localDate(loaded.from), localDate(loaded.to), zone),
+            `${calendar.url} events`,
+          )
+          .then((result) => {
+            const failed = result.warnings.some(({ whole }) => whole);
+            noteEvents(
+              calendar.url,
+              failed ? "failed" : result.warnings.length ? "partial" : undefined,
+            );
+            return { ...result, acknowledged: failed ? [] : acknowledged };
+          });
+        cache.set(key, request);
+      }
+      void request.then((result) => {
+        if (!live) return;
+        setResults((current) => {
+          const before = current.get(key);
+          const kept = [...current].filter(([other]) => keys.includes(JSON.stringify(other)));
+          return new Map(kept).set(key, before ? keepUnreachable(before, result) : result);
+        });
+      });
+    }
+    return () => {
+      live = false;
+    };
+  }, [session, keys, revision, cache, zone]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: wanted follows from rows, the hidden calendars and keys
+  return useMemo(() => {
+    const events: Occurrence[] = [];
+    const acknowledged: EventWrite[] = [];
+    const incomplete = rows.filter(({ calendar }) => !calendar).map(({ url }) => url);
+    for (const { calendar, key } of wanted) {
+      const result = results.get(key);
+      if (!result || result.warnings.some(({ whole }) => whole)) incomplete.push(calendar.url);
+      // The calendar as it is now: its colour and what may be changed can differ from then.
+      for (const event of result?.events ?? []) events.push({ ...event, calendar });
+      acknowledged.push(...(result?.acknowledged ?? []));
+    }
+    return { events, acknowledged, incomplete };
+  }, [results, rows, keys, prefs.hidden]);
 }
 export function useEventsInRange(
   from: string,
   to: string,
   reconcileSelection = true,
 ): EventsState & { reload: () => void } {
-  const { session, track, calendars, prefs, cache, revision, writes, reload, reconcile } =
+  const { session, track, calendars, shared, prefs, cache, revision, writes, reload, reconcile } =
     useCalendarState();
   const latestWrites = useRef(writes);
   latestWrites.current = writes;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const beside = useSharedRange(from, to, zone);
   const visible =
     calendars.status === "ready"
       ? [...calendars.calendars, ...calendars.imported].filter((c) => !prefs.hidden.includes(c.url))
@@ -495,14 +719,15 @@ export function useEventsInRange(
     key: "",
     state: { status: "loading" },
   });
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   // biome-ignore lint/correctness/useExhaustiveDependencies: key encodes the visible calendars, revision invalidates all ranges
   useEffect(() => {
     if (calendars.status !== "ready") return;
     let live = true;
     let request = cache.get(key);
     if (!request) {
-      const acknowledged = latestWrites.current.filter((write) => write.confirmation);
+      const acknowledged = latestWrites.current.filter(
+        (write) => write.confirmation && !calendarHolding(shared.calendars, write.url),
+      );
       request = track(
         (account) =>
           loadRange(account, visible, localDate(loaded.from), localDate(loaded.to), zone),
@@ -545,16 +770,22 @@ export function useEventsInRange(
     if (calendars.status !== "ready" || snapshot.key !== key) return { status: "loading" };
     const state = snapshot.state;
     if (state.status !== "ready") return state;
-    let events = state.events.filter((event) => occursIn(event.data, from, to));
+    const shown = [
+      ...visible,
+      ...shared.calendars.filter((calendar) => !prefs.hidden.includes(calendar.url)),
+    ];
+    let events = [...state.events, ...beside.events].filter((event) =>
+      occursIn(event.data, from, to),
+    );
     for (const write of writes) {
-      if (state.acknowledged.includes(write)) continue;
+      if (state.acknowledged.includes(write) || beside.acknowledged.includes(write)) continue;
       const knownCalendar = events.find((e) => e.url === write.url)?.calendar;
       events = events.filter((e) => e.url !== write.url);
       if (write.kind === "delete") continue;
       const calendar = write.data.inCalendar
-        ? visible.find((c) => `${c.url}#it` === write.data.inCalendar)
-        : (visible.find((c) => c.url === knownCalendar?.url) ??
-          visible.find((c) => podScopedUrl(c.container, write.url, { allowRoot: false })));
+        ? shown.find((c) => `${c.url}#it` === write.data.inCalendar)
+        : (shown.find((c) => c.url === knownCalendar?.url) ??
+          shown.find((c) => podScopedUrl(c.container, write.url, { allowRoot: false })));
       if (calendar)
         for (const data of expandEvent(write.data, localDate(from), localDate(to), zone))
           events.push({
@@ -571,16 +802,14 @@ export function useEventsInRange(
     }
     events = [...events].sort((a, b) => +new Date(a.data.start) - +new Date(b.data.start));
     return { ...state, events, warnings: [...calendars.warnings, ...state.warnings] };
-  }, [snapshot, key, writes, calendars, from, to, zone]);
+  }, [snapshot, key, writes, calendars, beside, from, to, zone]);
   useEffect(() => {
     if (reconcileSelection && state.status === "ready")
-      reconcile(
-        state.events,
-        from,
-        to,
-        state.warnings.map((warning) => warning.calendarUrl),
-      );
-  }, [state, from, to, reconcile, reconcileSelection]);
+      reconcile(state.events, from, to, [
+        ...state.warnings.map((warning) => warning.calendarUrl),
+        ...beside.incomplete,
+      ]);
+  }, [state, beside, from, to, reconcile, reconcileSelection]);
   return { ...state, reload };
 }
 export function useEventMutations() {
