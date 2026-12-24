@@ -80,11 +80,7 @@ export function CalendarTransferProvider({ children }: { children: ReactNode }) 
       toast.error((failure as Error).message);
     }
   }
-  useHandedFile(
-    "calendar",
-    calendars.status === "ready",
-    (file) => void read([file]),
-  );
+  useHandedFile("calendar", calendars.status === "ready", (file) => void read([file]));
   return (
     <Transfer
       value={{
