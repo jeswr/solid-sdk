@@ -123,10 +123,13 @@ export function createRegistration(options: RegistrationOptions): Registration {
     return { pod, webId: `${pod}profile/card#me` };
   };
   /** The same name as a hostname of its own, as servers with a subdomain per pod give it. */
-  const ownHost = (name: string): RegistrationPreview => {
+  const ownHost = (name: string): RegistrationPreview | undefined => {
     const pod = new URL(previewUrls(name).pod);
     pod.pathname = pod.pathname.slice(0, -`${name}/`.length);
-    pod.hostname = `${name}.${pod.hostname}`;
+    const hostname = `${name}.${pod.hostname}`;
+    pod.hostname = hostname;
+    // An IP address has no hostnames below it, and the assignment leaves it as it was.
+    if (pod.hostname !== hostname) return undefined;
     return { pod: pod.href, webId: `${pod.href}profile/card#me` };
   };
   const control = (document: Json, group: string, key: string): string => {
@@ -176,8 +179,7 @@ export function createRegistration(options: RegistrationOptions): Registration {
         response.status === 400 &&
         typeof body?.name === "string" &&
         ((await probe(previewUrls(body.name).pod, signal)) !== "available" ||
-          // A pod with a hostname of its own shows only there. A name that does not resolve is free.
-          (await probe(ownHost(body.name).pod, signal).catch(() => "available")) !== "available")
+          (await takenAtOwnHost(body.name, signal)))
       )
         throw new RegistrationError("username-taken", "pod");
       // The local password policy already passed, so a 400 from password enrollment means the
@@ -213,6 +215,13 @@ export function createRegistration(options: RegistrationOptions): Registration {
     } catch {
       throw new RegistrationError("registration-failed", "check");
     }
+  };
+  /** A pod with a hostname of its own shows only there. A name that does not resolve is free. */
+  const takenAtOwnHost = async (name: string, signal: AbortSignal | undefined) => {
+    const own = ownHost(name);
+    return (
+      own !== undefined && (await probe(own.pod, signal).catch(() => "available")) !== "available"
+    );
   };
   const checkUsername: Registration["checkUsername"] = async (name, opts) =>
     validUsername(name) ? probe(previewUrls(name).pod, opts?.signal) : "invalid";
@@ -302,7 +311,7 @@ export function createRegistration(options: RegistrationOptions): Registration {
         // The server decides between a path and a hostname of the pod's own. Only the two addresses
         // this name can have at this host are taken from it.
         const own = ownHost(username);
-        if (result.pod === own.pod) preview = own;
+        if (own && result.pod === own.pod) preview = own;
         if (result.pod !== preview.pod) throw new RegistrationError("invalid-response", step);
         created.podUrl = preview.pod;
         if (result.webId !== preview.webId) throw new RegistrationError("invalid-response", step);

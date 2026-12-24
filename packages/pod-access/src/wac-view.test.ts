@@ -42,6 +42,8 @@ let rules: Map<string, string>;
 let missing: Set<string>;
 let requests: string[];
 let stranger: number;
+/** What the public gets for a missing name beside the pod, when not the same as inside it. */
+let beside: number | undefined;
 let link: (url: string) => string | undefined;
 const server = vi.fn<typeof fetch>(async (input, init) => {
   const url = input instanceof Request ? input.url : String(input);
@@ -65,7 +67,10 @@ const server = vi.fn<typeof fetch>(async (input, init) => {
   const response = new Response(method === "HEAD" ? null : text, { headers });
   return Object.defineProperty(response, "url", { value: url });
 });
-const publicFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: stranger }));
+const publicFetch = vi.fn<typeof fetch>(async (input) => {
+  const inside = String(input).startsWith(ROOT);
+  return new Response(null, { status: inside ? stranger : (beside ?? stranger) });
+});
 const view = (root = ROOT) => createWacView({ fetch: server, root, publicFetch });
 
 beforeEach(() => {
@@ -75,6 +80,7 @@ beforeEach(() => {
   missing = new Set();
   requests = [];
   stranger = 401;
+  beside = undefined;
   link = (url) =>
     url.endsWith(".acr")
       ? `<${url}.meta>; rel="describedby"`
@@ -163,7 +169,9 @@ describe("what the view shows", () => {
       [OWNER]: { own: expect.arrayContaining(ALL), members: [] },
     });
     const folder = await http(`${FOLDER}.acl`);
-    expect(folder.headers.get("etag")).toBe(`"${rules.get(`${FOLDER}.acr`)?.length}"`);
+    expect(folder.headers.get("etag")).toMatch(
+      new RegExp(`^"${rules.get(`${FOLDER}.acr`)?.length}\\.[0-9a-f]{24}"$`),
+    );
     expect(folder.headers.get("link")).toBeNull();
     expect(await said(folder, FOLDER)).toEqual({
       [BOB]: { own: ["read"], members: ["read"] },
@@ -179,11 +187,36 @@ describe("what the view shows", () => {
     expect(Object.keys(await said(await view()(`${FILE}.acl`), FILE))).toEqual([BOB, OWNER]);
   });
 
-  test("access that everyone gets from above the pod is shown as public", async () => {
+  test("nothing is shown, or saved, where everyone gets into the pod from above", async () => {
     stranger = 404;
     rules.set(`${FILE}.acr`, acr(FILE, [owner]));
-    const access = await said(await view()(`${FILE}.acl`), FILE);
-    expect(access.public?.own).toEqual(expect.arrayContaining(ALL));
+    expect(await refusal(view()(`${FILE}.acl`))).toBe("open");
+    rules.delete(`${FILE}.acr`);
+    const body = wac(FILE, ownerRule);
+    const headers = { "if-none-match": "*" };
+    expect(await refusal(view()(`${FILE}.acl`, { method: "PUT", headers, body }))).toBe("open");
+    expect(rules.has(`${FILE}.acr`)).toBe(false);
+  });
+
+  // The pod's own public root looks the same from inside the pod as an open server does.
+  test("a pod whose own root lets everyone read is shown, kept and closed as it is", async () => {
+    stranger = 404;
+    beside = 401;
+    const everyone = control("acp:PublicAgent", "acl:Read");
+    rules.set(`${ROOT}.acr`, acr(ROOT, [owner, everyone], [owner, everyone]));
+    rules.set(`${FILE}.acr`, acr(FILE, [owner]));
+    const http = view();
+    expect((await said(await http(`${FILE}.acl`), FILE)).public).toEqual({
+      own: ["read"],
+      members: [],
+    });
+    const publicRule: [string, string] = ["acl:agentClass foaf:Agent", "acl:Read"];
+    await change(http, FILE, wac(FILE, ownerRule, publicRule, [`acl:agent <${BOB}>`, "acl:Read"]));
+    expect(Object.keys(await stored(FILE)).sort()).toEqual([BOB, OWNER].sort());
+    expect((await change(http, ROOT, wac(ROOT, ownerRule))).status).toBe(205);
+    expect(Object.keys(await stored(ROOT))).toEqual([OWNER]);
+    beside = 500;
+    expect(await refusal(http(`${FILE}.acl`))).toBe("unavailable");
   });
 
   test("a pod at its server's root has nothing above it to ask about", async () => {
@@ -202,12 +235,51 @@ describe("what the view shows", () => {
     expect(rows).toHaveLength(6);
   });
 
-  test("HEAD of a document reports the pod's validator", async () => {
+  test("HEAD of a document reports the validator that GET does", async () => {
     const http = view();
     const head = await http(`${ROOT}.acl`, { method: "HEAD" });
-    expect(head.headers.get("etag")).toBe(`"${rules.get(`${ROOT}.acr`)?.length}"`);
+    expect(head.headers.get("etag")).toBe((await http(`${ROOT}.acl`)).headers.get("etag"));
     expect(head.url).toBe(`${ROOT}.acl`);
-    expect(requests).toEqual([`HEAD ${ROOT}`, `HEAD ${ROOT}.acr`]);
+    expect(await head.text()).toBe("");
+    const none = await http(`${FILE}.acl`, { method: "HEAD" });
+    expect([none.status, await none.text()]).toEqual([404, ""]);
+  });
+
+  test("the validator changes when a folder above passes something else down", async () => {
+    rules.set(`${FILE}.acr`, acr(FILE, [owner]));
+    const http = view();
+    const etag = (await http(`${FILE}.acl`)).headers.get("etag") as string;
+    const get = async (headers: HeadersInit) => (await http(`${FILE}.acl`, { headers })).status;
+    expect(await get({ "if-match": etag })).toBe(200);
+    expect(await get({ "if-match": "*" })).toBe(200);
+    expect(await get({ "if-none-match": etag })).toBe(304);
+    rules.set(`${FOLDER}.acr`, acr(FOLDER, [], [control("acp:PublicAgent", "acl:Read")]));
+    expect(await get({ "if-match": etag })).toBe(412);
+    expect(await get({ "if-none-match": etag })).toBe(200);
+  });
+
+  test("a weak validator stays weak", async () => {
+    const http = createWacView({
+      fetch: async (input, init) => {
+        const response = await server(input, init);
+        const headers = new Headers(response.headers);
+        headers.set("etag", 'W/"1"');
+        return new Response(response.body, { status: response.status, headers });
+      },
+      root: ROOT,
+      publicFetch,
+    });
+    expect((await http(`${ROOT}.acl`)).headers.get("etag")).toMatch(/^W\/"1\.[0-9a-f]{24}"$/);
+  });
+
+  test("its own requests stay at the address asked, and a followed redirect stays visible", async () => {
+    rules.set(`${FILE}.acr`, acr(FILE, [owner]));
+    await view()(`${FILE}.acl`);
+    expect(server.mock.calls.every(([, init]) => init?.redirect === "manual")).toBe(true);
+    const moved = new Response("content", { headers: { link: `<${FILE}.acr>; rel="acl"` } });
+    Object.defineProperty(moved, "redirected", { value: true });
+    server.mockResolvedValueOnce(moved);
+    expect((await view()(FILE)).redirected).toBe(true);
   });
 
   test("a Request object is read like an address", async () => {
@@ -253,6 +325,35 @@ describe("other servers and other pods", () => {
     link = (url) => `<${url}.acl>; rel="acl"`;
     await view()(`${FILE}.acl`);
     expect(requests).toEqual([`HEAD ${FILE}`, `GET ${FILE}.acl`]);
+  });
+
+  test("a WAC server that refuses, or says nothing about, the resource is still known", async () => {
+    for (const status of [403, 404]) {
+      const http = createWacView({
+        fetch: async (input, init) => {
+          const url = String(input);
+          requests.push(`${init?.method ?? "GET"} ${url}`);
+          if (url === FILE) return new Response(null, { status });
+          return new Response(null, { headers: { link: `<${url}.acl>; rel="acl"` } });
+        },
+        root: ROOT,
+        publicFetch,
+      });
+      requests = [];
+      await http(`${FILE}.acl`, { method: "PUT", body: "" });
+      expect(requests).toEqual([`HEAD ${FILE}`, `HEAD ${ROOT}`, `PUT ${FILE}.acl`]);
+    }
+    link = (url) => `<${url}.acl>; rel="acl"`;
+    server.mockResolvedValueOnce(
+      new Response(null, { status: 401, headers: { link: `<${FILE}.acl>; rel="acl"` } }),
+    );
+    requests = [];
+    await view()(`${FILE}.acl`);
+    expect(requests).toEqual([`GET ${FILE}.acl`]);
+  });
+
+  test("a pod's address without its final slash is refused", () => {
+    expect(() => view(ROOT.slice(0, -1))).toThrow(TypeError);
   });
 
   test("links that name no access document of this pod are left alone", async () => {
@@ -342,9 +443,28 @@ describe("changing access", () => {
     expect(rules.has(`${FILE}.acr`)).toBe(false);
   });
 
-  test("nothing can be made private where everyone gets access from above the pod", async () => {
-    stranger = 200;
-    expect(await refusal(change(view(), FILE, wac(FILE, ownerRule)))).toBe("inherited");
+  test("access taken away on a folder is not given back by a document read before", async () => {
+    rules.set(`${FOLDER}.acr`, acr(FOLDER, [bobReads], [bobReads]));
+    rules.set(`${FILE}.acr`, acr(FILE, [owner]));
+    const http = view();
+    const etag = (await http(`${FILE}.acl`)).headers.get("etag") as string;
+    rules.delete(`${FOLDER}.acr`);
+    const headers = { "if-match": etag };
+    const body = wac(FILE, ownerRule, [`acl:agent <${BOB}>`, "acl:Read"]);
+    const put = await http(`${FILE}.acl`, { method: "PUT", headers, body });
+    expect(put.status).toBe(412);
+    expect((await http(`${FILE}.acl`, { method: "DELETE", headers })).status).toBe(412);
+    expect(Object.keys(await stored(FILE))).toEqual([OWNER]);
+  });
+
+  test("rules for a resource that does not exist yet are refused when nothing says where they go", async () => {
+    missing.add(FILE);
+    link = (url) => (url === FILE ? undefined : `<${url}.acr>; rel="acl"`);
+    const http = view();
+    const headers = { "if-none-match": "*" };
+    const put = http(`${FILE}.acl`, { method: "PUT", headers, body: wac(FILE, ownerRule) });
+    expect(await refusal(put)).toBe("unavailable");
+    expect(requests.some((request) => request.startsWith("PUT"))).toBe(false);
   });
 
   test("only the version that was read can be replaced or removed", async () => {
@@ -417,6 +537,14 @@ describe("rules that cannot be read are never taken for none", () => {
         root: ROOT,
         publicFetch,
       });
+      expect(await refusal(http(`${FILE}.acl`))).toBe("unavailable");
+    }
+  });
+
+  test("a resource that may not be looked at, with the server known or not", async () => {
+    const http = view();
+    for (const _ of ["not known yet", "known"]) {
+      server.mockResolvedValueOnce(new Response(null, { status: 403 }));
       expect(await refusal(http(`${FILE}.acl`))).toBe("unavailable");
     }
   });

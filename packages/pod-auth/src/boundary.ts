@@ -406,7 +406,10 @@ export function createBoundary(
           return none("storage-unconfirmed");
         // The origin root is a shared server storage, never learned as one user's boundary.
         if (root === origin)
-          return ownHostname && confirmation.ok && document.href === `${origin}profile/card`
+          return ownHostname &&
+            named.length > 0 &&
+            confirmation.ok &&
+            document.href === `${origin}profile/card`
             ? { source: "storage-type", root }
             : none("no-storage-declared");
         if (!passed || conventionalPod(root))

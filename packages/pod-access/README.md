@@ -307,13 +307,17 @@ isOwnerOnlyConflictError(error: unknown): error is OwnerOnlyConflict
 access rules as WAC documents. On a server with WAC it changes nothing. Where the server links an
 ACR (`Link: <x.acr>; rel="acl"`), the link becomes `x.acl` and that address answers with WAC:
 
-- **Reading** gives the resource's own rules together with what the folders above pass on, because
-  ACP adds rules up. It includes what the public gets from above the pod, asked with `publicFetch`
-  (which must carry no credentials).
-- **Writing** is conditional on an ETag the view has shown, and stores an ACR with the same meaning.
-- **Refusing.** What either model cannot say exactly is refused rather than approximated:
-  ACP deny rules, client, issuer or credential conditions, WAC groups and origins, and removing
-  access that a folder above gives. The call rejects, and `wacViewRefusal(error)` gives the reason.
+- **Reading** gives the resource's own rules together with what the pod's folders above pass on,
+  because ACP adds rules up. The ETag covers both, so an unchanged ETag means unchanged access.
+- **Writing** needs an ETag the view has shown (or `If-None-Match: *`), answers 412 when the
+  resource's rules or those of a folder above have changed since, and stores an ACR with the same meaning.
+- **Refusing.** What either model cannot say exactly is refused rather than approximated: ACP deny
+  rules, client, issuer or credential conditions, WAC groups and origins, and removing access that a
+  folder above gives. So are rules for a missing resource when nothing says where they belong. The
+  call rejects, and `wacViewRefusal(error)` gives the reason.
+- **Above the pod.** Where the folders above let everyone in, the view refuses with `open`: nothing in
+  such a pod can be kept private. It asks with `publicFetch`, which must carry no credentials. What
+  those folders give to signed-in or named people cannot be seen from the pod and is not shown.
 
 ### Inheritance, as implemented
 

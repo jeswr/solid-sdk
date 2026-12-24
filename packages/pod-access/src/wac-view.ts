@@ -9,10 +9,11 @@ import { readWac, writeWac } from "./systems/wac.js";
 import type { EffectivePolicy, Grant, Mode, Subject } from "./types.js";
 
 type Fetch = typeof globalThis.fetch;
-type Refusal = "inherited" | "unsupported" | "unavailable" | "stale";
+type Refusal = "open" | "inherited" | "unsupported" | "unavailable" | "stale";
 
 const refusals = new WeakMap<object, Refusal>();
 const MESSAGES: Record<Refusal, string> = {
+  open: "This server lets everyone into every pod, so access can't be managed here.",
   inherited: "A folder above gives this access. Change it on that folder.",
   unsupported: "These access rules can't be shown or changed here.",
   unavailable: "The access rules that apply here could not be read.",
@@ -38,7 +39,8 @@ export interface WacViewOptions {
   publicFetch?: Fetch | undefined;
 }
 
-const EVERY_MODE: readonly Mode[] = ["read", "append", "write", "control"];
+/** The view's own reads: always from the server, and never at another address. */
+const OWN_READ = { cache: "no-store", redirect: "manual" } as const;
 const NO_BODY = new Set([204, 205, 304]);
 const PRINCIPALS = new Set<Subject["kind"]>(["agent", "public", "authenticated"]);
 const viewed = (acr: string) => acr.replace(/\.acr$/, ".acl");
@@ -101,6 +103,20 @@ function toPolicy(access: Iterable<Access>, url: string): EffectivePolicy {
   return { grants, denials: [] };
 }
 
+/** A short name for what the folders pass down: another one when any of it changes. */
+async function fingerprint(access: AccessByPrincipal): Promise<string> {
+  const stated = [...access]
+    .map(([who, { own, members }]) => JSON.stringify([who, [...own].sort(), [...members].sort()]))
+    .sort();
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify(stated)),
+  );
+  return [...new Uint8Array(digest).subarray(0, 12)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 /** The same rules without names: they are made for this answer, so nothing may refer to them. */
 async function unnamed(turtle: string): Promise<string> {
   const rules = await parseRdf(turtle, "text/turtle");
@@ -121,9 +137,12 @@ async function unnamed(turtle: string): Promise<string> {
  * `folder/.acr` appears as `folder/.acl`, in the `Link` header and as an address:
  * - Reading it gives the COMPLETE access to the resource: its own rules and, because ACP adds
  *   rules up, those every folder above passes down. It is 404 while the resource has no document
- *   of its own, as in WAC. A public grant from above the pod is included.
+ *   of its own, as in WAC. Its ETag changes with the folders' rules too, so an unchanged ETag
+ *   means unchanged access.
  * - Writing it (conditionally, after reading it) replaces the resource's own rules. A document
  *   that takes away what a folder above gives is refused: ACP could not honour it.
+ * - Where folders above the pod let everyone in, both are refused. What those folders give to
+ *   signed-in or named people cannot be seen from the pod and is not shown.
  *
  * Rules WAC cannot state exactly (clients, issuers, credentials, exclusions, denials), groups and
  * application origins are refused in both directions, never approximated.
@@ -136,8 +155,9 @@ export function createWacView({
   /** Access documents by the resource they govern, and the reverse by the address shown. */
   const documents = new Map<string, string>();
   const shown = new Map<string, string>();
-  /** Validators of documents that could be shown in full: only those may be replaced. */
-  const readable = new Set<string>();
+  /** Documents shown in full, by address and the validator given: only those may be replaced. */
+  const readable = new Map<string, { etag: string; passed: string }>();
+  if (!new URL(root).pathname.endsWith("/")) throw new TypeError("A pod's address ends in a slash");
   let wac = false;
 
   /** Learn a resource's access document from its answer, and show the address it is viewed at. */
@@ -170,11 +190,16 @@ export function createWacView({
     if (!changed) return response;
     const headers = new Headers(response.headers);
     headers.set("link", translated);
-    return answer(response, bodiless ? null : response.body, headers, response.url);
+    const { redirected } = response;
+    return Object.defineProperty(
+      answer(response, bodiless ? null : response.body, headers, response.url),
+      "redirected",
+      { value: redirected },
+    );
   }
 
   function answer(
-    { status, statusText }: Response,
+    { status, statusText }: Pick<Response, "status" | "statusText">,
     body: BodyInit | null,
     headers: Headers,
     url: string,
@@ -190,12 +215,24 @@ export function createWacView({
   /** The access document of a resource, asked for once; undefined when the resource is missing. */
   async function documentOf(resource: string, init?: RequestInit): Promise<string | undefined> {
     if (!documents.has(resource)) {
-      const head = await fetch(resource, { ...init, method: "HEAD", cache: "no-store" });
-      if (!head.ok && head.status !== 404) throw refuse("unavailable", head.status);
+      const head = await fetch(resource, { ...init, method: "HEAD", ...OWN_READ });
       translateLinks(resource, head, true);
-      if (head.ok && !documents.has(resource) && !wac) throw refuse("unavailable");
+      if (wac) return undefined;
+      if (!head.ok && head.status !== 404) throw refuse("unavailable", head.status);
+      if (head.ok && !documents.has(resource)) throw refuse("unavailable");
     }
     return documents.get(resource);
+  }
+
+  /** Learn which model the server has from the resource, or from the pod when that cannot tell. */
+  async function learn(resource: string): Promise<void> {
+    try {
+      await documentOf(resource);
+    } catch (cause) {
+      if (!documents.size) await documentOf(root);
+      if (!wac) throw cause;
+    }
+    if (!wac && !documents.size) await documentOf(root);
   }
 
   async function parse(resource: string, document: string, response: Response) {
@@ -210,7 +247,16 @@ export function createWacView({
     }
   }
 
-  /** What every folder above `resource` passes down to it, the public's from above the pod too. */
+  /** Refuse where the folders above the pod let everyone in: nothing in it can be kept private. */
+  async function requireClosedAbove(signal: AbortSignal | undefined): Promise<void> {
+    let above = await publicFromAbove(root, publicFetch, signal);
+    // The pod's own root may be what lets everyone read. Beside the pod only the folders above count.
+    if (above === "public")
+      above = await publicFromAbove(root, publicFetch, signal, new URL("../", root).href);
+    if (above !== "closed") throw refuse(above === "public" ? "open" : "unavailable");
+  }
+
+  /** What every folder of the pod above `resource` passes down to it. */
   async function inherited(
     resource: string,
     signal: AbortSignal | undefined,
@@ -218,15 +264,15 @@ export function createWacView({
     const init = signal ? { signal } : {};
     const folders: string[] = [];
     for (let at = parent(resource, root); at; at = parent(at, root)) folders.push(at);
-    const [above, ...rules] = await Promise.all([
-      publicFromAbove(root, publicFetch, signal),
+    const [, ...rules] = await Promise.all([
+      requireClosedAbove(signal),
       ...folders.map(async (folder) => {
         const document = await documentOf(folder, init);
         if (!document) return [];
         const response = await fetch(document, {
           ...init,
           headers: { accept: "text/turtle" },
-          cache: "no-store",
+          ...OWN_READ,
         });
         if (response.status === 404) return [];
         if (!response.ok) throw refuse("unavailable", response.status);
@@ -236,13 +282,7 @@ export function createWacView({
         return [{ grants: grants.filter(reaches), denials: denials.filter(reaches) }];
       }),
     ]);
-    if (above === "unknown") throw refuse("unavailable");
-    const passed = rules.flat();
-    if (above === "public")
-      passed.push(
-        toPolicy([{ who: { kind: "public" }, own: new Set(), members: new Set(EVERY_MODE) }], root),
-      );
-    const access = byPrincipal(passed);
+    const access = byPrincipal(rules.flat());
     for (const entry of access.values()) {
       entry.own = new Set(entry.members);
       if (!resource.endsWith("/")) entry.members = new Set();
@@ -250,36 +290,60 @@ export function createWacView({
     return access;
   }
 
-  async function read(resource: string, address: string, init: RequestInit): Promise<Response> {
+  async function read(
+    resource: string,
+    address: string,
+    init: RequestInit,
+    bodiless: boolean,
+  ): Promise<Response> {
     const document = (await documentOf(resource, init)) as string;
     const signal = init.signal ?? undefined;
+    // The caller's conditions are about the validator shown here, which the server does not know.
+    const asked = new Headers(init.headers);
+    const [match, noneMatch] = [asked.get("if-match"), asked.get("if-none-match")];
+    asked.delete("if-match");
+    asked.delete("if-none-match");
     const [response, passed] = await Promise.all([
-      fetch(document, init),
+      fetch(document, { ...init, method: "GET", headers: asked, redirect: "manual" }),
       inherited(resource, signal),
     ]);
     const headers = new Headers(response.headers);
     headers.delete("link");
-    if (!response.ok) return answer(response, response.body, headers, address);
+    if (!response.ok) return answer(response, bodiless ? null : response.body, headers, address);
     const access = byPrincipal([
       await parse(resource, document, response),
       toPolicy(passed.values(), document),
     ]);
     const etag = headers.get("etag");
-    if (etag) readable.add(`${document} ${etag}`);
+    const [, weak, own] = /^(W\/)?"([^"]*)"$/.exec(etag ?? "") ?? [];
+    headers.delete("etag");
+    if (etag && own !== undefined) {
+      const digest = await fingerprint(passed);
+      const validator = `${weak ?? ""}"${own}.${digest}"`;
+      readable.set(`${document} ${validator}`, { etag, passed: digest });
+      headers.set("etag", validator);
+    }
+    const validator = headers.get("etag");
+    if (match && match !== "*" && match !== validator) return failed(address);
+    if (noneMatch && noneMatch === validator)
+      return answer({ status: 304, statusText: "" }, null, headers, address);
     headers.set("content-type", "text/turtle");
     headers.delete("content-length");
     const body = await unnamed(
       await writeWac(toPolicy(access.values(), address), resource, address),
     );
-    return answer(response, body, headers, address);
+    return answer(response, bodiless ? null : body, headers, address);
   }
+
+  const failed = (address: string) =>
+    answer({ status: 412, statusText: "Precondition Failed" }, null, new Headers(), address);
 
   async function write(resource: string, address: string, init: RequestInit): Promise<Response> {
     const document = (await documentOf(resource)) as string;
     const headers = new Headers(init.headers);
     const match = headers.get("if-match");
-    if (match ? !readable.has(`${document} ${match}`) : headers.get("if-none-match") !== "*")
-      throw refuse("stale");
+    const seen = readable.get(`${document} ${match}`);
+    if (match ? !seen : headers.get("if-none-match") !== "*") throw refuse("stale");
     let wanted: AccessByPrincipal;
     try {
       const dataset = await parseRdf(init.body as string, headers.get("content-type"), {
@@ -292,7 +356,13 @@ export function createWacView({
     } catch (cause) {
       throw refuse("unsupported", cause);
     }
-    for (const [who, { own, members }] of await inherited(resource, init.signal ?? undefined)) {
+    const passed = await inherited(resource, init.signal ?? undefined);
+    if (seen) {
+      // A folder that changed since would make its old access this resource's own.
+      if ((await fingerprint(passed)) !== seen.passed) return failed(address);
+      headers.set("if-match", seen.etag);
+    }
+    for (const [who, { own, members }] of passed) {
       const kept = wanted.get(who);
       if (!within(own, kept?.own) || !within(members, kept?.members)) throw refuse("inherited");
       // Leave out what the folder gives anyway, so taking it away there takes it away here. The
@@ -305,6 +375,8 @@ export function createWacView({
     const response = await fetch(document, { ...init, headers, body });
     const answered = new Headers(response.headers);
     answered.delete("link");
+    // The server's validator is not the one this address is shown with.
+    answered.delete("etag");
     return answer(response, response.body, answered, address);
   }
 
@@ -316,18 +388,32 @@ export function createWacView({
     const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
     if (!wac && address.startsWith(root) && url.pathname.endsWith(".acl")) {
       // A document asked for before its resource: learn the server's model from the resource.
-      if (!shown.has(address)) await documentOf(address.slice(0, -".acl".length));
+      if (!shown.has(address)) await learn(address.slice(0, -".acl".length));
       const resource = shown.get(address);
+      // Nothing says where the rules of a missing resource go, and at this address the server
+      // would store an ordinary file that protects nothing.
+      if (!resource && !wac && method !== "GET" && method !== "HEAD") throw refuse("unavailable");
       if (resource) {
-        if (method === "GET")
-          return read(resource, address, { ...init, ...(request && { headers: request.headers }) });
+        if (method === "GET" || method === "HEAD") {
+          const headers = init?.headers ?? request?.headers;
+          return read(
+            resource,
+            address,
+            { ...init, ...(headers && { headers }) },
+            method === "HEAD",
+          );
+        }
         if (method === "PUT" && typeof init?.body === "string")
           return write(resource, address, init);
         const document = documents.get(resource) as string;
-        const match = new Headers(init?.headers).get("if-match");
-        if (method === "DELETE" && !readable.has(`${document} ${match}`)) throw refuse("stale");
-        if (method !== "HEAD" && method !== "DELETE") throw refuse("unsupported");
-        const response = await fetch(document, { ...init, method });
+        if (method !== "DELETE") throw refuse("unsupported");
+        const sent = new Headers(init?.headers);
+        const seen = readable.get(`${document} ${sent.get("if-match")}`);
+        if (!seen) throw refuse("stale");
+        const passed = await inherited(resource, init?.signal ?? undefined);
+        if ((await fingerprint(passed)) !== seen.passed) return failed(address);
+        sent.set("if-match", seen.etag);
+        const response = await fetch(document, { ...init, method, headers: sent });
         const headers = new Headers(response.headers);
         headers.delete("link");
         return answer(response, null, headers, address);

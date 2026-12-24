@@ -765,6 +765,13 @@ test.each([
     "no-storage-declared",
   ],
   [
+    "a storage root naming no description",
+    () => hostRoot(STORAGE_TYPE),
+    hostCard,
+    parentDescription,
+    "no-storage-declared",
+  ],
+  [
     "a root naming another description",
     () => hostRoot(`${STORAGE_TYPE}, <${attacker}x>; rel="${DESCRIPTION_REL}"`),
     hostCard,

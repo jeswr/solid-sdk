@@ -852,6 +852,28 @@ test.each([
   expect(f.heads.at(-1)).toBe(f.own);
 });
 
+test("a server at an IP address has no hostnames for pods", async () => {
+  const f = fixture();
+  const heads: string[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (init?.method === "HEAD") heads.push(url);
+    return url === "https://127.0.0.1/" ? new Response(null) : f.fetch(input, init);
+  };
+  const client = createRegistration({
+    accountApi: "https://127.0.0.1/.account/",
+    podAuth: f.podAuth,
+    fetch,
+  });
+  f.responses.set("/pod", () => new Response(null, { status: 400 }));
+  await expect(client.register(request)).rejects.toMatchObject({ code: "registration-failed" });
+  expect(heads).not.toContain("https://127.0.0.1/");
+  f.responses.set("/pod", () =>
+    Response.json({ pod: "https://127.0.0.1/", webId: "https://127.0.0.1/profile/card#me" }),
+  );
+  await expect(client.register(request)).rejects.toMatchObject({ code: "invalid-response" });
+});
+
 test("a password login rejection is not mistaken for a weak enrollment password", async () => {
   const f = fixture();
   f.responses.set("/login", () => new Response(null, { status: 400 }));
