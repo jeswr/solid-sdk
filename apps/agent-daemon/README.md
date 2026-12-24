@@ -607,12 +607,13 @@ records a `malformed` refusal and nothing is offered for approval. `approvalRule
 when present, is unsigned host metadata bound by the
 approval digest. Full terms appear in the signed-message portion of channels that
 carry it. Footer-only channels such as Mastodon still show the gate's summary.
-The daemon refuses with `preview-mismatch` any projection, including one from a
-host's own projector, whose preview is not exactly the text the executor will
-require: it re-renders the released envelope with `DaemonOptions.bindings[intent.binding]`,
-checks that the entry's wire matches, and compares the preview byte for byte with
-`approvalPreview(release.preview, binding, wire, renderable)`. Pass the same `bindings`
-to `createDaemon` (or return them from `prepare`) as to the projector and executor.
+The daemon refuses any projection, including one from a host's own projector, that the
+executor would not send. It asks the executor instance (`executor.checkEntry(entry, release)`),
+so the check uses the bindings, summary and account records that executor sends with, not a
+copy. A preview that is not exactly the text the executor will require is refused with
+`preview-mismatch`; an entry for another envelope, wire or binding with `wire-mismatch`; an
+account for which the owner has no fitting record with `account-record-unavailable`. When the
+record can't be read, nothing is refused or published and the pass is retried.
 The approval digest binds the entire preview, account, wire and
 intent. The daemon verifies that digest before publishing the pending proposal. A
 typed refusal is cached and audited with the

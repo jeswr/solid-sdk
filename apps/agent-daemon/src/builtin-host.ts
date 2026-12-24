@@ -163,7 +163,6 @@ export function createBuiltinHost(o: BuiltinHostOptions): CliHost {
     return {
       gate,
       accounts: [],
-      bindings: {},
       project: createDaemonOutboxProjector({
         bindings: {},
         accounts: {},

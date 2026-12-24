@@ -324,7 +324,6 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
         },
       },
       workspace,
-      bindings: { direct: binding },
       accounts: [{ id: "fixture", binding: direct, category: "chat", enabled: true }],
       notifications: {
         subscribe: async () => {
@@ -553,6 +552,7 @@ it("answers an owner turn written as the suite writes it with an agent turn with
       runOutboxOnce: vi.fn(async () => ({})),
       onControlOrMandateChange: async () => ({}),
       onApprovalChange: async () => ({}),
+      checkEntry: vi.fn(),
       transmit: vi.fn(),
       drain: async () => undefined,
     };
@@ -567,7 +567,6 @@ it("answers an owner turn written as the suite writes it with an agent turn with
         },
       },
       workspace,
-      bindings: {},
       accounts: [],
       notifications: {
         subscribe: async () => subscription,

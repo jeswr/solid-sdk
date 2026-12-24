@@ -109,7 +109,7 @@ import {
 } from "../src/testing.js";
 import type { DaemonOptions } from "../src/types.js";
 import { PodWorkspace } from "../src/workspace.js";
-import { fixtureBindings } from "./fixture-binding.js";
+import { fixtureBindings, fixtureEntryCheck } from "./fixture-binding.js";
 import { testRecordPort } from "./record-port.js";
 
 export const ROOT = "https://pod.example/";
@@ -167,6 +167,7 @@ function harness() {
     runOutboxOnce: vi.fn(async () => ({})),
     onControlOrMandateChange: vi.fn(async () => ({})),
     onApprovalChange: vi.fn(async () => ({})),
+    checkEntry: vi.fn(fixtureEntryCheck(fixtureBindings("direct", "gmail"))),
     transmit: vi.fn(),
     drain: vi.fn(async (): Promise<void> => undefined),
   };
@@ -244,7 +245,6 @@ function harness() {
     workspace,
     notifications,
     executor,
-    bindings: fixtureBindings("direct", "gmail"),
     lease: state.lease,
     checkpoints: state.checkpoints,
     proposalResults: state.proposalResults,
@@ -3072,6 +3072,12 @@ it("compares the projection with a private copy of the release, not the object i
   ).toMatchObject([{ reason: "preview-mismatch" }]);
 });
 
+const refusals = (h: ReturnType<typeof harness>) =>
+  h.ledger
+    .entries()
+    .map(({ record }) => record)
+    .filter((record) => record.type === "decision" && record.status === "refused");
+
 it("snapshots the projected entry before re-rendering it", async () => {
   const h = harness();
   const publish = vi.spyOn(h.workspace, "proposal");
@@ -3089,7 +3095,8 @@ it("snapshots the projected entry before re-rendering it", async () => {
     if (projected) projected.proposal.renderedPreview = "Changed after projection";
     return render(...args);
   };
-  await createDaemon({ ...h.options, project, bindings }).once();
+  h.executor.checkEntry.mockImplementation(fixtureEntryCheck(bindings));
+  await createDaemon({ ...h.options, project }).once();
   expect(publish).toHaveBeenCalledOnce();
   expect(publish.mock.calls[0]?.[0].renderedPreview).toMatch(
     /^What the gate decided:\nFixture preview\n\n/,
@@ -3115,24 +3122,64 @@ it.each([
   expect(publish).not.toHaveBeenCalled();
 });
 
-it("refuses a host projection for a binding the daemon was not given", async () => {
+it("checks a projection with the executor's own bindings, not a copy given to the daemon", async () => {
   const h = harness();
+  const bindings = fixtureBindings("direct");
+  const direct = bindings.direct;
+  if (!direct) throw new Error("Missing fixture binding");
+  direct.send.preview = async () => "What the executor will require";
+  h.executor.checkEntry.mockImplementation(fixtureEntryCheck(bindings));
   const publish = vi.spyOn(h.workspace, "proposal");
-  await createDaemon({ ...h.options, bindings: {} }).once();
+  await createDaemon(h.options).once();
   expect(publish).not.toHaveBeenCalled();
-  expect(
-    h.ledger
-      .entries()
-      .filter(({ record }) => record.type === "decision" && record.status === "refused")
-      .map(({ record }) => record),
-  ).toMatchObject([{ reason: "preview-mismatch" }]);
+  expect(refusals(h)).toMatchObject([{ reason: "preview-mismatch" }]);
 });
 
-it("requires the send bindings it rebuilds approval previews with", () => {
+it("refuses a projection for a binding the executor does not have", async () => {
   const h = harness();
-  const { bindings: _bindings, ...options } = h.options;
-  expect(() => createDaemon(options as DaemonOptions)).toThrow(
-    "Missing send bindings for approval previews",
+  h.executor.checkEntry.mockImplementation(fixtureEntryCheck({}));
+  const publish = vi.spyOn(h.workspace, "proposal");
+  await createDaemon(h.options).once();
+  expect(publish).not.toHaveBeenCalled();
+  expect(refusals(h)).toMatchObject([{ reason: "wire-mismatch" }]);
+});
+
+it("refuses a projection for an account the owner has no record of", async () => {
+  const h = harness();
+  const stores = createMemoryStores();
+  h.executor.checkEntry.mockImplementation(
+    fixtureEntryCheck(fixtureBindings("direct"), async (account, binding) =>
+      account.id === "fixture" ? stores.accountRecord(account, binding) : undefined,
+    ),
+  );
+  const project = vi.fn<DaemonOptions["project"]>(async (proposal, sign) => {
+    const entry = { ...(await h.options.project(proposal, sign)), account: { id: "elsewhere" } };
+    entry.proposal.intent.termsDigest = proposalTermsDigest(entry);
+    return entry;
+  });
+  const publish = vi.spyOn(h.workspace, "proposal");
+  await createDaemon({ ...h.options, project }).once();
+  expect(project).toHaveBeenCalledOnce();
+  expect(publish).not.toHaveBeenCalled();
+  expect(refusals(h)).toMatchObject([{ reason: "account-record-unavailable" }]);
+});
+
+it("retries a projection whose account record could not be read, and refuses nothing", async () => {
+  const h = harness();
+  const publish = vi.spyOn(h.workspace, "proposal");
+  h.executor.checkEntry.mockRejectedValueOnce(new Error("pod unavailable"));
+  await expect(createDaemon(h.options).once()).rejects.toThrow("pod unavailable");
+  expect(publish).not.toHaveBeenCalled();
+  expect(refusals(h)).toEqual([]);
+  await createDaemon(h.options).once();
+  expect(publish).toHaveBeenCalledOnce();
+});
+
+it("requires an executor that can check projections", () => {
+  const h = harness();
+  const { checkEntry: _checkEntry, ...executor } = h.executor;
+  expect(() => createDaemon({ ...h.options, executor } as unknown as DaemonOptions)).toThrow(
+    "Missing executor projection check",
   );
 });
 

@@ -303,7 +303,6 @@ it("D-2: hostile email/A2A can propose; Transfer and cumulative spending remain 
         },
       },
       accounts,
-      bindings: { fixture: binding },
       workspace,
       ...state,
       ownerWebId: owner,

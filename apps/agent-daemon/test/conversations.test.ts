@@ -49,7 +49,7 @@ import { MAX_REMEMBER_FACT_LENGTH } from "../src/remember-command.js";
 import { createMemoryPod, createMemoryState, createTestMemory } from "../src/testing.js";
 import type { DaemonOptions, ProposalResult } from "../src/types.js";
 import { PodWorkspace } from "../src/workspace.js";
-import { fixtureBindings } from "./fixture-binding.js";
+import { fixtureBindings, fixtureEntryCheck } from "./fixture-binding.js";
 import { testRecordPort } from "./record-port.js";
 
 const ROOT = "https://pod.example/";
@@ -122,6 +122,7 @@ function harness() {
     runOutboxOnce: vi.fn(async () => ({})),
     onControlOrMandateChange: vi.fn(async () => ({})),
     onApprovalChange: vi.fn(async () => ({})),
+    checkEntry: vi.fn(fixtureEntryCheck(fixtureBindings("direct"))),
     transmit: vi.fn(),
     drain: vi.fn(async (): Promise<void> => undefined),
   };
@@ -165,7 +166,6 @@ function harness() {
     workspace,
     notifications,
     executor,
-    bindings: fixtureBindings("direct"),
     lease: state.lease,
     checkpoints: state.checkpoints,
     proposalResults: state.proposalResults,
