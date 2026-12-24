@@ -207,12 +207,12 @@ first; storage failures are harmless. Providers use monograms by default; host-s
   upgrade neither renews the shared session nor becomes `sessionRequest`. Their Solid session context aliases
   the account's primary root (`contextFor`); UMA/LWS contexts stay per grant and stay untrusted.
   Validate grants before network, re-validate synchronously at `consent` after awaits, fence on
-  the boundary generation and account, and clear them in `clear()`. Apps call it only from the
-  consent click; the core refuses calls without browser user activation. Grants are deduplicated
-  by covering root and never reference-counted: `revokeResource` ends a grant for every holder,
-  so apps sharing one grant between views count holders themselves (documented in README and
-  `types.ts`; do not add counting in the core, a revoke must stay fail-closed). Redirect
-  confinement keys on the request's first URL: own storage redirecting into a grant is followed
+  the boundary generation and account, and clear them in `clear()`. Apps call it only from the consent
+  click; the core refuses calls without browser user activation, unless `agreedBefore` says the app kept
+  that consent for an exact resource (never a container). Grants are deduplicated by covering root and
+  never reference-counted: `revokeResource` ends a grant for every holder, so apps sharing one grant
+  between views count holders themselves (documented in README and `types.ts`; no counting in the core,
+  a revoke must stay fail-closed). Redirect confinement keys on the request's first URL: own storage redirecting into a grant is followed
   as normal (R582-4, info).
 - Keep authenticated fetch's manual redirects and per-hop credential checks. Clear automatic roots
   on logout/session supersession, fence pending identity discovery, and reload profile roots on restore.

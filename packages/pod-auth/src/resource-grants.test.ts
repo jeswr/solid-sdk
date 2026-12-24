@@ -431,6 +431,30 @@ test("browsers that report user activation require it", async () => {
   expect((await f.auth.grantResource!(shared)).root).toBe(shared);
 });
 
+test("an agreement kept by the app stands for the gesture, for one exact resource only", async () => {
+  const f = fixture();
+  await f.auth.login();
+  vi.stubGlobal("navigator", { userActivation: { isActive: false } });
+  const file = `${shared}one.ttl`;
+  const agreed = { agreedBefore: true };
+  expect(await refusal(f.auth.grantResource!(shared, agreed))).toBe("no-user-activation");
+  expect(await refusal(f.auth.grantResource!(file, { agreedBefore: false }))).toBe(
+    "no-user-activation",
+  );
+  expect(await refusal(f.auth.grantResource!(`${file}?a=/`, agreed))).toBe("no-user-activation");
+  // Every other check still runs.
+  expect(await refusal(f.auth.grantResource!(`${file}?a=b`, agreed))).toBe("invalid-url");
+  expect(await refusal(f.auth.grantResource!("https://pod.example/alice/notes/a", agreed))).toBe(
+    "own-storage",
+  );
+  expect(f.auth.grants!()).toEqual([]);
+  expect((await f.auth.grantResource!(file, agreed)).root).toBe(file);
+  expect(f.auth.isWithinGrantedScope!(file)).toBe(true);
+  expect(f.auth.isWithinGrantedScope!(`${shared}two.ttl`)).toBe(false);
+  await f.auth.logout();
+  expect(await refusal(f.auth.grantResource!(file, agreed))).toBe("signed-out");
+});
+
 test("a WebID without storages can still open a grant with its login session", async () => {
   const f = fixture({ storages: [] });
   await f.auth.login();

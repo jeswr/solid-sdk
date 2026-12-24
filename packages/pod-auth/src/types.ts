@@ -259,6 +259,12 @@ export interface AuthEvent {
 /** Options for one {@link PodAuth.grantResource} call. */
 export interface GrantResourceOptions {
   signal?: AbortSignal;
+  /**
+   * The user agreed to this exact resource on the consent screen before, for this same account,
+   * and the app kept that agreement and still holds it: no user gesture is needed now. It never
+   * applies to a container, which always needs the gesture. Every other check stays.
+   */
+  agreedBefore?: boolean;
 }
 
 /** Options for one {@link PodAuth.login} call. */
@@ -365,7 +371,8 @@ export interface PodAuth {
   /**
    * Let the signed-in account open one resource or container on someone else's storage, which
    * the user has chosen on a screen naming its origin. Call it only from that user gesture: where
-   * the browser reports user activation, a call without one is refused. The grant receives this
+   * the browser reports user activation, a call without one is refused, unless `agreedBefore`
+   * says that this user consented to this exact resource earlier. The grant receives this
    * account's credentials for reads and writes alike, and nothing else changes: it never becomes
    * a storage, an authorization-server trust anchor or a login context, and redirects out of it
    * get no credentials. Grants stay in memory for this account and end at logout, expiry or
