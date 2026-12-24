@@ -69,21 +69,35 @@ export function unreachable(error: unknown): boolean {
   }
   return false;
 }
-const offline = async (): Promise<never> => {
+const refuse = async (): Promise<never> => {
   throw new TypeError("Saved trips can only be read");
 };
+const pending = { status: "pending" } as const;
 /** Stands in for the pod's own store while saved trips are shown. It refuses every request. */
 export function savedStore(storageUrl: string): TripsStore {
-  const own = new URL("trips/reservations/", storageUrl).href;
-  const answers: Partial<TripsStore> = {
+  const base = new URL("trips/", storageUrl).href;
+  const own = new URL("reservations/", base).href;
+  // Written out in full, so that a member added to the store has to be answered here too.
+  return {
+    base,
     owns: ({ id }) => id.startsWith(own),
     // Who can open them can't be looked up now.
     readers: () => undefined,
     look: async () => {},
-    registration: { status: "pending" },
+    registration: pending,
+    registered: Promise.resolve(pending),
     sharedFolders: [],
+    initialise: refuse,
+    load: refuse,
+    scan: refuse,
+    saveTrip: refuse,
+    addReservation: refuse,
+    updateReservation: refuse,
+    removeReservation: refuse,
+    deleteReservation: refuse,
+    deleteTrip: refuse,
+    bookingsInUse: refuse,
+    sharedElsewhere: refuse,
+    retryRegistration: refuse,
   };
-  return new Proxy(answers, {
-    get: (known, name) => (name in known ? Reflect.get(known, name) : offline),
-  }) as TripsStore;
 }

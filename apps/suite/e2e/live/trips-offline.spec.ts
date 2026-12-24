@@ -2,8 +2,17 @@
 // Trips at the airport: the pod can't be reached, and the bookings are needed all the same.
 
 import { type Page, test } from "@playwright/test";
+import { BROWSER_ARGS } from "./origins";
 import { expect, pageErrors, type SignedIn, settled, signedIn } from "./people";
 
+test.use({
+  launchOptions: {
+    executablePath: process.env.SUITE_E2E_CHROMIUM,
+    // The browser takes an offline worker only from a certificate it trusts, whatever a page may
+    // ignore, and the test server signs its own.
+    args: [...BROWSER_ARGS, "--ignore-certificate-errors"],
+  },
+});
 test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
 
 let ana: SignedIn;

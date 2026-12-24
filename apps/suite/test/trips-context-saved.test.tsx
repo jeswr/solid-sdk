@@ -3,8 +3,9 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { StorageNotice } from "../src/apps/trips/components/storage-notice";
 import { openTrips } from "../src/apps/trips/lib/data/open";
-import { savedTripsKey } from "../src/apps/trips/lib/data/saved";
+import { savedStore, savedTripsKey } from "../src/apps/trips/lib/data/saved";
 import { TripsProvider, useReadOnly, useTrips } from "../src/apps/trips/state/trips-context";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { ConnectionContext } from "../src/shell/sync/connection-state";
@@ -128,6 +129,10 @@ it("shows the trips last read when the pod can't be reached, until it can", asyn
   vi.mocked(openTrips).mockResolvedValue(opened("Braga"));
   await setConnection("online");
   expect(text()).toBe("Braga live edit");
+});
+it("shows the page's notice about folders, with nothing in it, beside saved trips", async () => {
+  await act(() => root.render(<StorageNotice store={savedStore(session.storageUrl)} />));
+  expect(host.innerHTML).toBe("");
 });
 it("keeps up with what is saved, and not with what isn't yet", async () => {
   const live = opened();
