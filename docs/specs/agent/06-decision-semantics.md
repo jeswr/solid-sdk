@@ -601,7 +601,13 @@ CORE-OUT-7. A prohibition still stops the action.
   verify who holds it at approval time through the trust framework, using the organization's
   records. The checking code MUST build the request shown to the approver from the action and
   the rule that requires approval. It MUST NOT be text written by the core. The approval MUST
-  be bound to the exact action by digest, MUST expire, and MUST be usable once. A payment
+  be bound to the exact action by digest, MUST expire, and MUST be usable once. An offer that
+  leaves the other party a choice from a closed list, such as several times for a meeting, is
+  one action. Approving it approves any one of the listed choices, taken once, unless the offer
+  says that more than one may be taken and the request shows that. The request MUST show every
+  choice, and the record of the release MUST keep the approved list. The gate MUST check the
+  choice that comes back against that list, and a choice that is not on it is a new action
+  that this approval does not cover. A payment
   approval request that includes a task-budget exception MUST state that the exception
   covers this exact payment once in any action window until the approval expires.
 - **CORE-OUT-8.** A receiver of an action MAY ask for a stronger form of approval than the one
@@ -805,5 +811,6 @@ Proposed. Each needs the maintainer's decision before it is in force.
 - CORE-C-3 says which outcome holds when the verdicts of one gate run lead to several. That
   closes the first open question of this document.
 - CORE-OUT-10 lets a stopped agent end access that it gave itself (CORE-E-11).
+- CORE-OUT-7 says what an approval of an offer with several choices covers.
 - In section 5.2, a statement that lacks a qualifier its kind needs is a replaceable failure, so
   the sender is asked for a complete one at once.
