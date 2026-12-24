@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 const opened = vi.hoisted(() => ({ open: vi.fn() }));
@@ -87,6 +87,9 @@ const writes = (requests: { method: string }[]) =>
 beforeEach(() => {
   opened.open.mockReset();
 });
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("destinationGuard against a stubbed pod", () => {
   it("allows a container whose inherited policy is owner-only, and never writes", async () => {
@@ -157,6 +160,93 @@ describe("destinationGuard against a stubbed pod", () => {
     expect(await destinationGuard(demo(marked))(originals)).toBe(true);
     expect(await destinationGuard(demo(vi.fn(async () => new Response())))(originals)).toBe(false);
     expect(opened.open).not.toHaveBeenCalled();
+  });
+});
+
+describe("an ACP pod whose dialect the app does not know beforehand", () => {
+  const Acp = "http://www.w3.org/ns/solid/acp#";
+  const wildcard = { css: "acl:Read, acl:Write, acl:Control", ess: "acp:Read, acp:Write" };
+  const acr = (dialect: "css" | "ess", target: string, reader?: string) =>
+    `@prefix acp: <${Acp}>. ${PREFIX}
+    <> a acp:AccessControlResource; acp:resource <${target}>;
+      acp:accessControl <#c>; acp:memberAccessControl <#c>.
+    <#c> acp:apply <#p>${reader ? ", <#r>" : ""}.
+    <#p> acp:allow ${wildcard[dialect]}; acp:allOf <#m>. <#m> acp:agent <${owner}>.
+    ${reader ? `<#r> acp:allow ${dialect === "ess" ? "acp" : "acl"}:Read; acp:allOf <#n>. <#n> acp:agent <${reader}>.` : ""}`;
+  /** Containers advertise their own `.acr`, which can be written. */
+  function acpPod(docs: Record<string, string>) {
+    const written: string[] = [];
+    const fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const url = String(input);
+      const method = init.method ?? "GET";
+      if (method === "PUT") {
+        written.push(url);
+        docs[url] = String(init.body);
+        return new Response(null, { status: 201 });
+      }
+      if (url.endsWith("/"))
+        return new Response(method === "HEAD" ? null : "", {
+          headers: {
+            link: [
+              `<${url}.acr>; rel="acl"`,
+              '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"',
+              ...(url === root ? [`<${PIM_STORAGE}>; rel="type"`] : []),
+            ].join(", "),
+            etag: '"c"',
+            "content-type": "text/turtle",
+          },
+        });
+      const doc = docs[url];
+      return doc === undefined
+        ? new Response(null, { status: 404 })
+        : new Response(method === "HEAD" ? null : doc, {
+            headers: {
+              "content-type": "text/turtle",
+              etag: '"1"',
+              link: `<${Acp}AccessControlResource>; rel="type"`,
+            },
+          });
+    }) as typeof globalThis.fetch;
+    const storage = createSolidBackend({
+      fetch,
+      root,
+      features: {
+        ...createMemoryStorage({ root }).features,
+        accessControl: { state: "available", detail: { model: "acp" }, evidence: "fixture" },
+      },
+    });
+    opened.open.mockResolvedValue({ storage });
+    const session = { mode: "solid", storageUrl: root, webId: owner, fetch };
+    return { session: session as unknown as PodSession, written };
+  }
+  // Photos used to read every such pod in one dialect, and refused all uploads to the others.
+  it.each(["css", "ess"] as const)("accepts owner-only access written in %s", async (dialect) => {
+    // What is above the storage is looked at without signing in, as anyone could.
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 401 }));
+    const { session, written } = acpPod({
+      [`${root}.acr`]: acr(dialect, root),
+      [`${root}photos/.acr`]: acr(dialect, `${root}photos/`),
+      [`${originals}.acr`]: acr(dialect, originals),
+    });
+    expect(await destinationGuard(session)(originals)).toBe(true);
+    expect(written).toEqual([]);
+    expect(await destinationGuard(session)(originals, { created: true })).toBe(true);
+  });
+  it.each(["css", "ess"] as const)("refuses anyone else's access in %s", async (dialect) => {
+    const { session } = acpPod({
+      [`${root}.acr`]: acr(dialect, root),
+      [`${root}photos/.acr`]: acr(dialect, `${root}photos/`, bob),
+      [`${originals}.acr`]: acr(dialect, originals),
+    });
+    expect(await destinationGuard(session)(originals)).toBe(false);
+    expect(await destinationGuard(session)(originals, { created: true })).toBe(false);
+  });
+  it.each(["css", "ess"] as const)("judges a new document's own rules in %s", async (dialect) => {
+    const file = `${originals}new.jpg`;
+    const base = { [`${root}.acr`]: acr(dialect, root) };
+    const check = (own: string) => presetGuard(acpPod({ ...base, [`${file}.acr`]: own }).session);
+    expect(await check(acr(dialect, file))(file)).toBe(true);
+    expect(await check(acr(dialect, file, bob))(file)).toBe(false);
   });
 });
 
