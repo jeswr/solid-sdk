@@ -67,6 +67,10 @@ describe("schedules of a medicine", () => {
   it.each([
     ["two times", `${morning} ; schema:startTime "20:00"`],
     ["a time of another type", morning.replace('"08:00"', '"08:00:00"^^xsd:time')],
+    [
+      "a time it can't read, though it says when it changed",
+      `schema:startTime "8am" ; dct:modified "${changed}"^^xsd:dateTime`,
+    ],
     ["an unknown repeat", morning.replace("P1D", "PT8H")],
     [
       "a change without a time zone",

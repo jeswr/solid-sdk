@@ -164,7 +164,8 @@ A medicine due at several times a day has one `schema:Schedule` for each, linked
 
 A medicine with one time has no schedule, as its record says it all, or only a first one that has just
 `modified`. So every value is optional in the profile, and `src/schedule.ts` adds what the profile can't
-say: a time comes with its repeat and time zone, and a schedule without a time has only `modified`. The
+say: a time comes with its repeat and time zone, and a schedule without a time has only `modified`. A time
+zone's name is not checked, so a reader must expect one it does not know. The
 link from the record is not checked, as other apps keep other parts there. The Health app reads more
 forms than `parseSchedules`, so that a dose is never left out of the day.
 

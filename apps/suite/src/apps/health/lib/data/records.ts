@@ -362,7 +362,7 @@ export async function saveRecord(
       if (time) {
         const model = new HealthSchedule(part, document, DataFactory).mark();
         model.time = time;
-        model.repeat = REPEATS[input.frequency] as HealthSchedule["repeat"];
+        model.repeat = REPEATS[input.frequency] as NonNullable<HealthSchedule["repeat"]>;
         model.timeZone = input.timeZone;
         fields.parts.add(part);
       } else if (part.value !== scheduleIri(iri)) {

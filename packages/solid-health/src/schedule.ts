@@ -19,6 +19,8 @@ export interface ParsedSchedule extends GeneratedData {
   id: string;
 }
 
+const TIME_FIELDS = ["startTime", "repeatFrequency", "scheduleTimezone"];
+
 /** The profile leaves each value optional. A time says nothing without its repeat and time zone. */
 const isWhole = ({ time, repeat, timeZone, modified }: GeneratedData) =>
   time === undefined
@@ -29,7 +31,13 @@ function parseAt(id: string, dataset: DatasetCore): GeneratedData | undefined {
   if (!isSafeAbsoluteIri(id) || !timesHaveZone(dataset, id, [`${NS.DCT}modified`]))
     return undefined;
   const data = entities.Schedule.parse(id, dataset);
-  return data && isWhole(data) ? data : undefined;
+  if (!data || !isWhole(data)) return undefined;
+  // The model reads a value it can't take as missing, which must not pass for "only modified".
+  const subject = DataFactory.namedNode(id);
+  const holds = (name: string) =>
+    dataset.match(subject, DataFactory.namedNode(`${NS.SCHEMA}${name}`)).size > 0;
+  if (data.time === undefined && TIME_FIELDS.some(holds)) return undefined;
+  return data;
 }
 
 /**
