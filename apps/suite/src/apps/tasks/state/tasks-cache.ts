@@ -1155,9 +1155,8 @@ export class TasksCache {
     const sectionId =
       data.sectionId ??
       project.tracker.sections.find((section) => data.categoryTypes?.includes(section.id))?.id;
-    const siblings = (snapshot.tasks[project.url]?.items ?? [])
-      .map((item) => toTaskView(item, project))
-      .filter((task) => task.sectionId === sectionId && task.parentId === data.parent)
+    const siblings = projectTasks(project, snapshot.tasks[project.url]?.items ?? [])
+      .views.filter((task) => task.sectionId === sectionId && task.parentId === data.parent)
       .sort(compareTasks("manual"));
     return siblings.length ? positionForDrop(siblings, siblings.length) : { position: 1 };
   }
@@ -2535,14 +2534,20 @@ export class TasksCache {
     }
     return this.cachedProjectTree;
   }
+  private nesting: { from: unknown[]; tree: ReturnType<typeof projectHierarchy> } | undefined;
+  /** The same tree as before while no project has changed, so the sidebar need not draw again. */
   private nestingTree(state: TasksSnapshot) {
-    return projectHierarchy(
-      state.projects.filter((project) => project.url !== this.inboxUrl),
-      // A changed task folder leaves the tracker, and so its parent link, readable.
-      [...this.projectFailures]
-        .filter(([, error]) => !(error instanceof ProjectFolderError))
-        .map(([url]) => url),
-    );
+    const projects = state.projects.filter((project) => project.url !== this.inboxUrl);
+    // A changed task folder leaves the tracker, and so its parent link, readable.
+    const failed = [...this.projectFailures]
+      .filter(([, error]) => !(error instanceof ProjectFolderError))
+      .map(([url]) => url);
+    const from = [...projects, ...failed];
+    const same =
+      from.length === this.nesting?.from.length &&
+      from.every((item, index) => item === this.nesting?.from[index]);
+    if (!this.nesting || !same) this.nesting = { from, tree: projectHierarchy(projects, failed) };
+    return this.nesting.tree;
   }
   setProjectParent(project: StoredProject, parentUrl: string | undefined) {
     const validate = (state: TasksSnapshot) => {

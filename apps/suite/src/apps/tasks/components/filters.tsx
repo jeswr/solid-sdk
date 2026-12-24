@@ -20,13 +20,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
-import { unionLabels } from "../lib/model/tracker";
 import {
   type FilterDue,
   type FilterQuery,
   type SavedFilter,
   savedFilters,
 } from "../lib/views/filter-query";
+import { projectLabels } from "../lib/views/label-colours";
 import type { PriorityLevel } from "../lib/views/types";
 import { deleteFilter } from "../state/delete-with-undo";
 import { useTasks } from "../state/tasks-context";
@@ -57,7 +57,7 @@ function FilterDialog({
   const id = useId();
   const query = filter?.query ?? { v: 1 };
   const labels = new Map(
-    [...unionLabels(tasks.projects.map((project) => project.tracker))].map(([key, categories]) => [
+    [...projectLabels(tasks.projects)].map(([key, categories]) => [
       key,
       categories[0]?.name ?? key,
     ]),

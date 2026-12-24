@@ -26,8 +26,8 @@ import { parseQuickAdd } from "../lib/compose/quick-add";
 import { isIssuesProject } from "../lib/issues/model";
 import { IssuesTaskStore } from "../lib/issues/store";
 import { classifyError } from "../lib/model/errors";
-import { unionLabels } from "../lib/model/tracker";
 import { replaceQuery } from "../lib/route/replace-query";
+import { projectLabels } from "../lib/views/label-colours";
 import { isEditing, openAddTask } from "../state/add-focus";
 import { useLiveUpdates } from "../state/live-updates";
 import { useTasksPreferences } from "../state/preferences";
@@ -275,9 +275,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
   // A task added from a label's view carries that label, or it would not appear there.
   const labelKey = useRouteParams<{ label: string }>("/tasks/l/[label]")?.label;
   const viewLabel = labelKey
-    ? (unionLabels(tasks.projects.map((project) => project.tracker)).get(
-        labelKey.toLowerCase(),
-      )?.[0]?.name ?? labelKey)
+    ? (projectLabels(tasks.projects).get(labelKey.toLowerCase())?.[0]?.name ?? labelKey)
     : undefined;
   return (
     <TasksDnd>
