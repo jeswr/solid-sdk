@@ -78,7 +78,8 @@ export interface GetPendingLoginRequest {
 /** What the sign-in window shows before a site's request goes any further. */
 export interface PendingLoginView {
   readonly origin: string;
-  readonly webId: string;
+  /** Null when the site asked for access rather than for one account. */
+  readonly webId: string | null;
   /** What signing in changes in the extension. */
   readonly effect: 'first' | 'added' | 'known';
 }

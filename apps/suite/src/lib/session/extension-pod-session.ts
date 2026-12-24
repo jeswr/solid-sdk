@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 /** Drive's token-free session over the browser extension's storage grant. */
 import { type DatasetCore, fetchRdf } from "@jeswr/fetch-rdf";
 import { DataFactory } from "n3";
@@ -77,6 +78,27 @@ function storageUrl(value: string): URL | undefined {
   return undefined;
 }
 
+/** The absolute address a request goes to, resolved as the browser's own fetch resolves it. */
+function requestAddress(input: RequestInfo | URL): URL {
+  // Wrapping a Request in another would use up its body, so read its address directly.
+  return new URL(input instanceof Request ? input.url : new Request(input).url);
+}
+
+/**
+ * Whether an address is one of the grant's targets or inside one. URL parsing has already
+ * resolved dot segments, plain or encoded. An encoded slash stays encoded: it never makes an
+ * address part of a target, and inside one the extension decides.
+ */
+function underTarget(address: URL, targets: SolidExtensionGrant["targets"]): boolean {
+  return targets.some(({ url, kind }) => {
+    if (!URL.canParse(url)) return false;
+    const target = new URL(url);
+    if (address.origin !== target.origin) return false;
+    if (kind === "instance") return address.pathname === target.pathname;
+    return address.pathname.startsWith(target.pathname.replace(/\/?$/, "/"));
+  });
+}
+
 export async function openExtensionSession(
   api: SolidExtensionApi,
   deps: ExtensionPodSessionDeps = {},
@@ -120,10 +142,11 @@ export async function openExtensionSession(
   if (!grant || !isLiveStorageGrant(grant, Date.now()))
     throw new ExtensionSessionError("not-granted");
   expiresAt = grant.expiresAt;
+  const { targets } = grant;
   const documentUrl = new URL(webId);
   documentUrl.hash = "";
   const candidates = new Set<string>();
-  for (const target of grant.targets) {
+  for (const target of targets) {
     if (target.kind !== "container") continue;
     const url = storageUrl(target.url);
     if (url) candidates.add(url.href);
@@ -173,6 +196,9 @@ export async function openExtensionSession(
       assertCurrent();
       const fetch = api.fetch;
       if (!fetch) throw new ExtensionSessionError("not-granted");
+      // The extension answers only for what was shared with the suite. Other people's addresses
+      // (a public profile, an inbox) are the open web: the page reaches them, without credentials.
+      if (!underTarget(requestAddress(input), targets)) return publicFetch(input, init);
       const response = await checked(() => fetch.call(api, input, init));
       assertCurrent();
       return response;

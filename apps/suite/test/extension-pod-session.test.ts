@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { DataFactory, Store } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -355,6 +356,117 @@ describe("public profile decoration", () => {
     f.win.dispatchEvent(new Event("focus"));
     expect(listener).toHaveBeenCalledWith(session.storageUrl);
     stop();
+  });
+});
+
+describe("which requests the extension carries", () => {
+  const podRoot = "https://pods.example/alice/";
+  const open = async () => {
+    const f = fixture([podRoot]);
+    const targets: SolidExtensionGrant["targets"] = [
+      ...f.grant.targets,
+      { url: "https://pods.example/shared/list.ttl", kind: "instance" },
+      { url: "https://pods.example/team", kind: "container" },
+      { url: "not a url", kind: "container" },
+    ];
+    const session = await openExtensionSession(f.api, {
+      ...f.deps,
+      grant: { ...f.grant, targets },
+    });
+    return { ...f, session };
+  };
+
+  it.each([
+    podRoot,
+    `${podRoot}notes/a.ttl?x=1#it`,
+    "https://PODS.example:443/alice/notes/",
+    "https://pods.example/bob/../alice/note",
+    "https://pods.example/bob/%2e%2E/alice/note",
+    "https:\\\\pods.example\\alice\\note",
+    // Inside a target the extension decides, whatever the rest of the path looks like.
+    `${podRoot}a%2Fb`,
+    `${podRoot}..%2Fbob/note`,
+    "https://pods.example/shared/list.ttl",
+    "https://pods.example/team/plan.ttl",
+  ])("sends %s through the extension", async (address) => {
+    const f = await open();
+    for (const input of [address, new URL(address), new Request(address)])
+      expect(await (await f.session.fetch(input)).text()).toBe("pod bytes");
+    expect(f.fetch).toHaveBeenCalledTimes(3);
+    expect(f.pageFetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "https://bob.example/inbox/",
+    "http://pods.example/alice/note",
+    "https://pods.example:8443/alice/note",
+    "https://pods.example.other.example/alice/note",
+    "https://pods.example/alice",
+    "https://pods.example/alice-other/note",
+    "https://pods.example/Alice/note",
+    "https://pods.example/alice%2Fnote",
+    "https://pods.example/alice/../bob/note",
+    "https://pods.example/alice/%2e%2e/bob/note",
+    "https://pods.example/alice/.%2E/bob/note",
+    "https://pods.example/alice\\..\\bob\\note",
+    "https://pods.example//alice/note",
+    "https://pods.example/shared/list.ttl/more",
+    "https://pods.example/shared/",
+    "https://pods.example/teammate/",
+    "https://bob.example/?next=https://pods.example/alice/",
+    "https://bob.example/#https://pods.example/alice/",
+  ])("sends %s from the page, without credentials", async (address) => {
+    const f = await open();
+    for (const input of [address, new URL(address), new Request(address)])
+      expect(
+        await (await f.session.fetch(input, { method: "GET", credentials: "include" })).text(),
+      ).toBe("public profile");
+    expect(f.fetch).not.toHaveBeenCalled();
+    for (const [request] of f.pageFetch.mock.calls) {
+      expect(request).toMatchObject({ url: new URL(address).href, credentials: "omit" });
+      expect((request as Request).headers.get("authorization")).toBeNull();
+    }
+  });
+
+  it("keeps the method, headers and body of a message to someone else's inbox", async () => {
+    const f = await open();
+    const init = {
+      method: "POST",
+      headers: { "content-type": "application/ld+json" },
+      body: '{"type":"Offer"}',
+    };
+    await f.session.fetch("https://bob.example/inbox/", init);
+    await f.session.fetch(new Request("https://bob.example/inbox/", init));
+    expect(f.pageFetch).toHaveBeenCalledTimes(2);
+    for (const [input] of f.pageFetch.mock.calls) {
+      const request = input as Request;
+      expect(request.method).toBe("POST");
+      expect(request.headers.get("content-type")).toBe("application/ld+json");
+      expect(await request.text()).toBe(init.body);
+    }
+  });
+
+  it("refuses an address that cannot be read, and other addresses once access ends", async () => {
+    const f = await open();
+    await expect(f.session.fetch("https://")).rejects.toThrow(TypeError);
+    Object.assign(f.api, { fetch: undefined });
+    await expect(f.session.fetch("https://bob.example/")).rejects.toMatchObject({
+      code: "not-granted",
+    });
+    f.api.webId = BOB;
+    await expect(f.session.fetch("https://bob.example/")).rejects.toMatchObject({ code: "stale" });
+    expect(f.pageFetch).not.toHaveBeenCalled();
+    expect(f.fetch).not.toHaveBeenCalled();
+  });
+
+  it("rejects an answer from elsewhere that arrives after an account switch", async () => {
+    const f = await open();
+    const response = deferred<Response>();
+    f.pageFetch.mockReturnValueOnce(response.promise);
+    const request = f.session.fetch("https://bob.example/profile");
+    f.api.webId = BOB;
+    response.resolve(new Response("late"));
+    await expect(request).rejects.toMatchObject({ code: "stale" });
   });
 });
 

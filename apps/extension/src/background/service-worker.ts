@@ -124,11 +124,11 @@ import { profileAuthority } from './profile-authority';
 import { openSavePod } from './save/pod';
 import { SaveWorker } from './save/worker';
 import {
+  forgetRecentAccount,
   loadClientIdMode,
   loadClientIds,
   loadRecentAccounts,
   loadSaveDefaults,
-  forgetRecentAccount,
   rememberAccount,
   type StoredSession,
   saveClientId,
@@ -792,13 +792,11 @@ async function handleFetch(
   return handleProfileFetch(message, sender, requestingOrigin, null);
 }
 
-const CACHE_MODES: ReadonlySet<unknown> = new Set<RequestCache>([
-  'no-store',
-  'reload',
-  'no-cache',
-  'force-cache',
-]);
-/** The message comes from a page, so any other value counts as not naming a mode. */
+const CACHE_MODES: ReadonlySet<unknown> = new Set<RequestCache>(['no-store', 'reload', 'no-cache']);
+/**
+ * The message comes from a page, so any other value counts as not naming a mode. That includes
+ * `force-cache`: accounts share the browser's cache, so every read asks the pod.
+ */
 const pageCacheMode = (cache: unknown): RequestCache | undefined =>
   CACHE_MODES.has(cache) ? (cache as RequestCache) : undefined;
 
@@ -1790,6 +1788,46 @@ async function handleRequestAccess(
     return { requestId, error: REQUEST_ACCESS_DENY_MESSAGE[reason] };
   }
 
+  const checked = normaliseAccessRequest(message, Date.now());
+  if ('error' in checked) return { requestId, error: checked.error };
+  const asked = await askForAccess(message, requestingOrigin, sender?.tab?.id, revocationVersion);
+  if (asked) return asked;
+  // Nobody is signed in: that comes first, then the same question. One window at a time.
+  if (!(await signInForAccess(requestingOrigin))) return { requestId, error: 'Not authenticated' };
+  return (
+    (await askForAccess(message, requestingOrigin, sender?.tab?.id, revocationVersion)) ?? {
+      requestId,
+      error: 'Not authenticated',
+    }
+  );
+}
+
+/** Whether somebody signed in, in the extension's own window, to answer a site's request. */
+async function signInForAccess(origin: string): Promise<boolean> {
+  const active = async () =>
+    (await (await getProfiles()).list()).profiles.some((p) => p.sessionState === 'active');
+  // An account that is signed in but gave no answer is not helped by signing in.
+  if (await active()) return false;
+  const loginId = crypto.randomUUID();
+  pendingLogins.set(loginId, { origin, webId: null, effect: 'first' });
+  try {
+    const path = `login/sign-in.html?loginId=${loginId}`;
+    return (await openAndAwait(path, loginResolvers, loginId, false)) && (await active());
+  } finally {
+    pendingLogins.delete(loginId);
+    loginResolvers.delete(loginId);
+  }
+}
+
+/** Finds what the site asked for and shows it; undefined when no account could answer. */
+async function askForAccess(
+  message: RequestAccessRequest,
+  requestingOrigin: string,
+  tabId: number | undefined,
+  revocationVersion: number,
+): Promise<AccessResponse | undefined> {
+  const requestId = message.requestId;
+  // Access is counted from when it is offered, not from before a sign-in.
   const now = Date.now();
   const spec = normaliseAccessRequest(message, now);
   if ('error' in spec) return { requestId, error: spec.error };
@@ -1801,7 +1839,7 @@ async function handleRequestAccess(
   consentDiscovery.set(consentId, {
     origin: requestingOrigin,
     controller: discoveryController,
-    tabId: sender?.tab?.id,
+    tabId,
   });
   try {
     store = await budget.run(() => getProfiles());
@@ -1940,7 +1978,7 @@ async function handleRequestAccess(
   if (revocationVersion !== originRevocationVersion(requestingOrigin))
     return { requestId, error: CONSENT_EXPIRED };
   if (discoveryController.signal.aborted) return { requestId, error: 'Discovery cancelled' };
-  if (!choices.size) return { requestId, error: 'Not authenticated' };
+  if (!choices.size) return undefined;
   pendingConsents.set(consentId, choices);
   let decision: ConsentChoice;
   try {
