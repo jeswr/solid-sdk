@@ -316,7 +316,7 @@ test.describe("two people", () => {
     await expect(page.getByText("Bob: Tuesdays")).toBeVisible();
 
     // The permission is not kept: Bob is asked again, and the room waits for him under its name.
-    // The open room asks for news every few seconds until its page has gone, so leave it first.
+    // The room he has open keeps looking for messages, so that page goes before the count starts.
     await theirs.goto("about:blank");
     asked.length = 0;
     await theirs.goto("/chat");

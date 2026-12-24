@@ -37,11 +37,13 @@ vi.mock("@/lib/session/pod-session", () => ({
 }));
 vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => mocks.connection }));
 vi.mock("../../src/apps/ask/lib/pod-items", () => ({ readPodItems: mocks.read }));
+vi.mock("../../src/apps/ask/lib/demo-health", () => ({ fillDemoHealth: async () => {} }));
 
 import { AskApp, AskWorkspace } from "../../src/apps/ask/components/ask-app";
 import { AskModelError } from "../../src/apps/ask/lib/model";
 import { AskContext } from "../../src/apps/ask/state/ask-context";
 import { AskController } from "../../src/apps/ask/state/controller";
+import { setDateLocale } from "../../src/lib/dates";
 
 const make = (kind: PodItem["kind"], app: string, title: string, rest: Partial<PodItem> = {}) => ({
   url: `https://pod.example/${app}/${encodeURIComponent(title)}#it`,
@@ -277,6 +279,22 @@ it("keeps the answer from the pod when the model fails", async () => {
   expect(screen.getByRole("region", { name: "Answer" }).textContent).toContain("14 August 2028");
 });
 
+it("writes the answer again when the dates in Settings change", async () => {
+  mocks.read.mockResolvedValue(reading);
+  await act(async () => {
+    render(<AskApp />);
+  });
+  await vi.waitFor(() => expect(mocks.read).toHaveBeenCalled());
+  await ask("When does my passport expire?");
+  const answer = () => screen.getByRole("region", { name: "Answer" }).textContent;
+  await vi.waitFor(() => expect(answer()).toContain("Monday 14 August 2028"));
+  try {
+    await act(async () => setDateLocale("en-US"));
+    await vi.waitFor(() => expect(answer()).toContain("Monday, August 14, 2028"));
+  } finally {
+    await act(async () => setDateLocale(undefined));
+  }
+});
 it("keeps a question through a failed reading of the pod, and answers it after a retry", async () => {
   let fail = (_: Error) => {};
   mocks.read.mockReturnValueOnce(

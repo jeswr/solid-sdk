@@ -24,9 +24,11 @@ import {
 } from "@jeswr/suite-ui";
 import { ArrowUp } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { subscribeDateLocale } from "@/lib/dates";
 import { type PodSession, PodSessionProvider } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard, PodSessionGate } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { fillDemoHealth } from "../lib/demo-health";
 import { AskContext, useAsk } from "../state/ask-context";
 import { AskController } from "../state/controller";
 import { AskAnswer } from "./ask-answer";
@@ -328,8 +330,8 @@ function Connected({ session }: { session: PodSession }) {
     const abort = new AbortController();
     setFailed(false);
     // The readers of every app's data are a large chunk that the question box does not need.
-    void import("../lib/pod-items")
-      .then(({ readPodItems }) =>
+    void Promise.all([import("../lib/pod-items"), fillDemoHealth(session)])
+      .then(([{ readPodItems }]) =>
         readPodItems(session, {
           signal: abort.signal,
           onProgress: (progress) => {
@@ -343,6 +345,15 @@ function Connected({ session }: { session: PodSession }) {
       });
     return () => abort.abort();
   }, [session, controller, attempt]);
+  // An answer's sentences are written once, so another language or clock writes them again.
+  useEffect(
+    () =>
+      subscribeDateLocale(() => {
+        const reading = controller?.getSnapshot().reading;
+        if (reading) void controller.ready(reading);
+      }),
+    [controller],
+  );
   if (!controller) return null;
   const again = () => setAttempt((value) => value + 1);
   return (

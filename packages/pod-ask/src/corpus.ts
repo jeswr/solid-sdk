@@ -59,6 +59,13 @@ const NOT_NAMES = new Set(
   saturday sunday january february march april may june july august september october november
   december christmas`.split(/\s+/u),
 );
+/** What people call the things in Health, which are filed under one word there. */
+const HEALTH_NAMES: Record<string, string> = {
+  medication: "medicine meds tablet pill supplement prescription dose",
+  condition: "illness diagnosis diagnosed",
+  immunisation: "immunization vaccine vaccination vaccinated jab booster",
+  workout: "exercise",
+};
 const bookingType = (item: PodItem) => stem(fold(fact(item, "type")?.value ?? ""));
 
 export class Corpus {
@@ -131,6 +138,7 @@ export class Corpus {
           item.from,
           ...(item.people ?? []),
           ...(item.facts ?? []).flatMap(({ kind, value }) => (kind === "date" ? [] : [value])),
+          item.kind === "health" ? HEALTH_NAMES[fact(item, "type")?.value ?? ""] : "",
         ]
           .filter(Boolean)
           .join(" . "),

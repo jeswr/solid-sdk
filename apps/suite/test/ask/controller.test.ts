@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AskModelError } from "../../src/apps/ask/lib/model";
 import type { PodReading } from "../../src/apps/ask/lib/pod-items";
 import { AskController, type AskOptions } from "../../src/apps/ask/state/controller";
+import { setDateLocale } from "../../src/lib/dates";
 
 const passport: PodItem = {
   url: "https://pod.example/wallet/passport#it",
@@ -56,6 +57,18 @@ describe("answers made in the browser", () => {
     listener.mockClear();
     await controller.ask("passport", true, true);
     expect(listener).not.toHaveBeenCalled();
+  });
+  it("writes dates in the language and clock chosen in Settings", async () => {
+    setDateLocale("en-US");
+    try {
+      const controller = await ready();
+      await controller.ask(question, true, true);
+      expect(controller.getSnapshot().answer?.text).toBe(
+        "“Passport” expires on Monday, August 14, 2028.",
+      );
+    } finally {
+      setDateLocale(undefined);
+    }
   });
   it("keeps eight recent questions, the latest first and each once", async () => {
     const controller = await ready();

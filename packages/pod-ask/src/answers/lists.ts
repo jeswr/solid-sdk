@@ -448,6 +448,7 @@ const NOUNS: Partial<Record<PodItemKind, readonly [string, string?]>> = {
   recipe: ["recipe"],
   bookmark: ["bookmark"],
   media: ["photo, video or song", "photos, videos and songs"],
+  health: ["health record"],
 };
 
 const READABLE = new Set<PodItemKind>(["note", "document", "sheet", "slides", "recipe", "journal"]);

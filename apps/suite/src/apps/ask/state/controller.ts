@@ -14,6 +14,7 @@ import {
   relevantItems,
   suggestQuestions,
 } from "@jeswr/pod-ask";
+import { dateLocale } from "@/lib/dates";
 import { type AskErrorCode, AskModelError } from "../lib/model";
 import { passageOf } from "../lib/passages";
 import type { PodReading, ReadProgress } from "../lib/pod-items";
@@ -91,13 +92,15 @@ export class AskController {
     this.demo = options.demo ?? false;
     this.#options = options;
   }
-  /** The moment and zone that dates in an answer are read by. */
+  /** The moment and zone that dates in an answer are read by, and how they are written. */
   clock() {
     const { now, owner, timeZone } = this.#options;
+    const locale = dateLocale();
     return {
       now: now?.() ?? new Date(),
       ...(timeZone ? { timeZone } : {}),
       ...(owner ? { owner } : {}),
+      ...(locale ? { locale } : {}),
     };
   }
   /** Hand over what was read, and answer the question that was waiting for it. */
