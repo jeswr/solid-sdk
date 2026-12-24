@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   AppGlyph,
@@ -19,9 +20,14 @@ import {
   suiteApps,
   visibleNavigationApps,
 } from "@jeswr/suite-ui";
-import { type MouseEvent, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { useShellNavigate } from "@/shell/shell-link";
+import { type SearchResult, type SearchSource, searchCoverageNote } from "../lib/search-results";
+import { runSearch, type SearchOutcome } from "../lib/search-run";
 import { useShortcutSettings } from "../shortcuts/provider";
+import { SearchResultRow } from "./result-row";
+import styles from "./search.module.css";
+import { useOptionalShellSearchSource } from "./search-context";
 
 export interface PaletteCreateAction {
   id: string;
@@ -44,6 +50,8 @@ export interface CommandPaletteProps {
   actions?: readonly PaletteCreateAction[];
   recent?: readonly PaletteRecent[];
   onSearch: (query: string) => void;
+  /** Where matching items come from; the account's own search unless given. */
+  source?: SearchSource | null;
   /**
    * Opens the keyboard-shortcut help, which holds the single-key on/off switch. Gets the
    * element focused before the palette opened, so help can return focus there.
@@ -68,6 +76,38 @@ function preserveModifiedNavigation(event: MouseEvent<HTMLAnchorElement>) {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) event.stopPropagation();
 }
 
+const ITEM = "item:";
+/** Every word typed begins a word of the label. Actions keep their order, ahead of items. */
+function matchScore(value: string, search: string): number {
+  if (value.startsWith(ITEM)) return 0.1;
+  const words = value.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+  const typed = search
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+  return typed.length && typed.every((part) => words.some((word) => word.startsWith(part))) ? 1 : 0;
+}
+
+/** The best few items for what is typed, refreshed while the index is still being built. */
+function useMatchingItems(source: SearchSource | null, open: boolean, query: string) {
+  const [outcome, setOutcome] = useState<SearchOutcome | null>(null);
+  useEffect(() => {
+    setOutcome(null);
+    if (!source || !open || query.length < 2) return;
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => void runSearch(source, query, { signal: controller.signal }, setOutcome),
+      200,
+    );
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [source, open, query]);
+  if (outcome?.kind !== "results") return { items: [] as SearchResult[], note: undefined };
+  return { items: outcome.results.slice(0, 6), note: searchCoverageNote(outcome) };
+}
+
 export function CommandPalette({
   open,
   onOpenChange,
@@ -75,6 +115,7 @@ export function CommandPalette({
   actions = [],
   recent = [],
   onSearch,
+  source,
   onOpenHelp,
   onOpenApps,
   apps = suiteApps,
@@ -84,6 +125,12 @@ export function CommandPalette({
   // Single-key hints are noise (and wrong) once the user has turned those keys off.
   const { characterKeys } = useShortcutSettings();
   const [query, setQuery] = useState("");
+  const accountSource = useOptionalShellSearchSource();
+  const { items, note } = useMatchingItems(
+    source === undefined ? accountSource : source,
+    open,
+    query.trim(),
+  );
   const returnFocus = useRef<HTMLElement | null>(null);
   const select = (run: () => void) => {
     onOpenChange(false);
@@ -126,21 +173,62 @@ export function CommandPalette({
         }}
       >
         <DialogTitle className="px-4">Command palette</DialogTitle>
-        <DialogDescription className="px-4">
+        <DialogDescription className="sr-only">
           Open an app, create an item, or search your storage.
         </DialogDescription>
-        <Command label="Find an action" loop>
-          <label className="px-4 text-sm" htmlFor="suite-command-query">
+        <Command
+          label="Find an action"
+          loop
+          filter={matchScore}
+          className={styles.palette as string}
+        >
+          <label className="sr-only" htmlFor="suite-command-query">
             Find an action
           </label>
           <CommandInput
             id="suite-command-query"
             value={query}
             onValueChange={setQuery}
-            placeholder="Type an app or action"
+            placeholder="Type an app, an action or the name of an item"
           />
           <CommandList>
             <CommandEmpty>No matching actions</CommandEmpty>
+            {recent.length > 0 && (
+              <CommandGroup heading="Recent">
+                {recent.map((item) => (
+                  <CommandItem
+                    key={item.id}
+                    value={`Recent ${item.title}`}
+                    onSelect={() => select(() => navigate(item.href))}
+                    asChild
+                  >
+                    <a
+                      href={item.href}
+                      onClickCapture={preserveModifiedNavigation}
+                      onClick={(event) => event.preventDefault()}
+                    >
+                      <AppGlyph app={item.app} />
+                      {item.title}
+                      {item.keys && <Kbd className="ml-auto">{item.keys}</Kbd>}
+                    </a>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+            {createActions.length > 0 && (
+              <CommandGroup heading="Create">
+                {createActions.map((action) => (
+                  <CommandItem
+                    key={action.id}
+                    value={`Create ${action.label}`}
+                    onSelect={() => select(action.run)}
+                  >
+                    {action.label}
+                    {action.keys && <Kbd className="ml-auto">{action.keys}</Kbd>}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
             <CommandGroup heading="Go to">
               {navigation.map((item) => (
                 <CommandItem
@@ -193,26 +281,12 @@ export function CommandPalette({
                 </CommandItem>
               </CommandGroup>
             )}
-            {createActions.length > 0 && (
-              <CommandGroup heading="Create">
-                {createActions.map((action) => (
-                  <CommandItem
-                    key={action.id}
-                    value={`Create ${action.label}`}
-                    onSelect={() => select(action.run)}
-                  >
-                    {action.label}
-                    {action.keys && <Kbd className="ml-auto">{action.keys}</Kbd>}
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
-            {recent.length > 0 && (
-              <CommandGroup heading="Recent">
-                {recent.map((item) => (
+            {items.length > 0 && (
+              <CommandGroup heading="Your items">
+                {items.map((item) => (
                   <CommandItem
                     key={item.id}
-                    value={`Recent ${item.title}`}
+                    value={`${ITEM}${item.title} ${item.id}`}
                     onSelect={() => select(() => navigate(item.href))}
                     asChild
                   >
@@ -221,9 +295,7 @@ export function CommandPalette({
                       onClickCapture={preserveModifiedNavigation}
                       onClick={(event) => event.preventDefault()}
                     >
-                      <AppGlyph app={item.app} />
-                      {item.title}
-                      {item.keys && <Kbd className="ml-auto">{item.keys}</Kbd>}
+                      <SearchResultRow result={item} />
                     </a>
                   </CommandItem>
                 ))}
@@ -239,6 +311,11 @@ export function CommandPalette({
               </CommandItem>
             )}
           </CommandList>
+          {note && (
+            <p role="status" className={styles.footer}>
+              {note}
+            </p>
+          )}
         </Command>
       </DialogContent>
     </Dialog>

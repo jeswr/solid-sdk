@@ -23,7 +23,8 @@ Plural/select branches require `other`; nesting is supported. Cardinal plural co
 be finite numbers, select parameters strings. Escape literal braces with backslashes; in a
 TS string use `\\{` and `\\}`. This is the bounded subset documented in [README.md](README.md),
 without ICU offsets, ordinals or apostrophe quoting. Use the locale-bound Intl helpers from
-`useFormatters()` for dates, times, numbers, relative time and lists.
+`useFormatters()` for dates, times, numbers, relative time and lists. For another
+`Intl.DateTimeFormat` shape pass `useDateLocale()`: it carries the reader's region and clock.
 
 The suite root owns `SuiteI18nProvider`: a signed-in account's own preference decides its
 language (an explicit choice wins; an account that never chose, or chose Automatic, follows the

@@ -12,9 +12,12 @@ import { SummaryCard } from "./summary-card";
 
 export function NotificationsTray({
   onOpenSync,
+  onOpen,
   page = false,
 }: {
   onOpenSync?: (() => void) | undefined;
+  /** Called when a notification's link is followed. */
+  onOpen?: (() => void) | undefined;
   page?: boolean;
 }) {
   const t = useT();
@@ -102,6 +105,7 @@ export function NotificationsTray({
                   onDismiss={dismissAndFocus}
                   onDecide={decide}
                   onOpenSync={onOpenSync}
+                  onOpen={onOpen}
                 />
               ))}
             </ul>

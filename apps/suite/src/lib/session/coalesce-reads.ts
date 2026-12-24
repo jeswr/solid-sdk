@@ -43,6 +43,34 @@ function readKey(url: string, init: RequestInit | undefined): string | undefined
   ]);
 }
 
+/** The ways to read a whole body from the response itself. */
+const WHOLE_BODY = ["arrayBuffer", "blob", "bytes", "formData", "json", "text"] as const;
+
+/**
+ * Call back once this response's body has been read to its end, or at once when it has none.
+ * The response and its stream stay the browser's own objects: only their read methods on these
+ * two instances also report. A body that is piped or never read does not report.
+ */
+function onBodyEnd(response: Response, ended: () => void): void {
+  const { body } = response;
+  if (!body) {
+    ended();
+    return;
+  }
+  const getReader = body.getReader;
+  body.getReader = ((options?: ReadableStreamGetReaderOptions) => {
+    const reader = getReader.call(body, options as { mode: "byob" });
+    // Letting go of the reader early also rejects `closed`; the body has not ended then.
+    reader.closed.then(ended, () => {});
+    return reader;
+  }) as typeof body.getReader;
+  const methods = response as unknown as Record<string, (() => Promise<unknown>) | undefined>;
+  for (const name of WHOLE_BODY) {
+    const read = methods[name];
+    if (read) methods[name] = () => read.call(response).finally(ended);
+  }
+}
+
 export function coalesceReads(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
   const flights = new Map<string, Flight>();
 
@@ -51,7 +79,8 @@ export function coalesceReads(fetch: typeof globalThis.fetch): typeof globalThis
     return new Promise((resolve, reject) => {
       let settled = false;
       const leave = () => {
-        // The listener outlives the headers, so that a stalled body ends with its last caller.
+        // The listener outlives the headers, so that a stalled body ends with its last caller;
+        // it goes once that caller has read its body to the end.
         settled = true;
         reject(signal?.reason);
         if (--flight.waiting === 0) flight.controller.abort(signal?.reason);
@@ -62,7 +91,9 @@ export function coalesceReads(fetch: typeof globalThis.fetch): typeof globalThis
           if (settled) return;
           settled = true;
           // Every joined caller reads its own copy; a lone caller gets the response itself.
-          resolve(flight.joined ? response.clone() : response);
+          const copy = flight.joined ? response.clone() : response;
+          onBodyEnd(copy, () => signal?.removeEventListener("abort", leave));
+          resolve(copy);
         },
         (error: unknown) => {
           if (settled) return;

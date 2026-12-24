@@ -69,9 +69,23 @@
 [data-slot][aria-invalid="true"] {
   border-color: var(--destructive);
 }
-[data-slot="switch"] {
+/* A 40x24 track, whatever minimum size a page gives its buttons; the space a finger or pointer
+   can hit around it is 44x44. */
+button[role="switch"]:is([data-slot="switch"], .su-switch) {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  min-width: 40px;
   min-height: 24px;
+}
+button[role="switch"][data-slot="switch"] {
   padding: 1px;
+}
+button[role="switch"]:is([data-slot="switch"], .su-switch)::after {
+  content: "";
+  position: absolute;
+  inset: -11px -3px;
 }
 [data-slot="slider"] {
   min-height: 24px;
@@ -494,10 +508,31 @@
   border-radius: var(--radius-full);
   gap: var(--space-1);
 }
-.suite-chip[aria-pressed="true"] {
-  background: var(--primary-soft);
-  color: var(--primary-soft-foreground);
-  border-color: transparent;
+/* A filter is an outline until it is chosen, then filled and ticked. The tick's room is always
+   there, on both sides so the label stays centred. */
+button.suite-chip {
+  position: relative;
+  padding-inline: calc(var(--space-2) + 14px);
+}
+.suite-chip-check {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--space-1) + 2px);
+  margin-block: auto;
+  visibility: hidden;
+}
+button.suite-chip[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: var(--primary);
+}
+button.suite-chip[aria-pressed="true"]:disabled {
+  background: var(--surface-3);
+  color: var(--foreground-muted);
+  border-color: var(--border-strong);
+}
+.suite-chip[aria-pressed="true"] > .suite-chip-check {
+  visibility: visible;
 }
 .suite-chip-row {
   flex-wrap: wrap;
@@ -1348,13 +1383,20 @@
   gap: var(--space-2);
 }
 @media (pointer: coarse) {
-  [data-slot="checkbox"],
   [data-slot="radio-group-item"],
-  [data-slot="switch"],
   [data-slot="slider-thumb"],
   [data-slot="resizable-handle"] {
     min-width: 44px;
     min-height: 44px;
+  }
+  /* The box stays 24x24; a finger can hit the 44x44 around it, as for a switch. */
+  button[role="checkbox"]:is([data-slot="checkbox"], .su-checkbox) {
+    position: relative;
+  }
+  button[role="checkbox"]:is([data-slot="checkbox"], .su-checkbox)::after {
+    content: "";
+    position: absolute;
+    inset: -11px;
   }
   [data-slot="calendar"] {
     --cell-size: 44px;
@@ -1641,6 +1683,24 @@
   [data-sonner-toaster] [data-sonner-toast][data-styled="true"] button {
     min-width: 44px;
     min-height: 44px;
+  }
+  /* A 44px button on the corner would cover the message, so Close takes its own place at the end
+     of the row instead, after the text and any action. */
+  [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
+    padding-block: var(--space-2);
+    padding-inline-end: var(--space-1);
+  }
+  [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-content] {
+    flex: 1;
+    min-width: 0;
+  }
+  [data-sonner-toaster] [data-sonner-toast][data-styled="true"] button[data-close-button] {
+    position: static;
+    order: 1;
+    flex: none;
+    transform: none;
+    background: transparent;
+    border-color: transparent;
   }
 }
 @media (prefers-reduced-motion: reduce) {

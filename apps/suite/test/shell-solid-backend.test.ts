@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import {
   AmbiguousIssuerError,
   type Identity,
@@ -24,6 +25,7 @@ import { CLIENT_ID_URL } from "../src/lib/urls";
 import {
   lockedSignOut,
   PENDING_DISCARDS_KEY,
+  RESTORE_TIMEOUT_MS,
   refusedSignOut,
   SolidBackend,
   type SolidBackendOptions,
@@ -780,7 +782,7 @@ describe("native Solid shell over pod-auth", () => {
       await expect(h.backend.signIn({ webId: bob.webId })).rejects.toMatchObject({
         code: "locked-out",
       });
-      expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId);
+      expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId, { timeoutMs: RESTORE_TIMEOUT_MS });
       expect(h.manager.add).not.toHaveBeenCalled();
       expect(nativeBindings.secureItems.size).toBe(1);
       // Unlocked now: the stored grant restores. No login replaces it, and Alice's live core is
@@ -1251,7 +1253,9 @@ describe("native Solid shell over pod-auth", () => {
             Object.assign(new Error("cancelled"), { code: "cancelled" }),
           );
           expect(await h.backend.signOut(bobAccount)).toBe(lockedSignOut);
-          expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId);
+          expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId, {
+            timeoutMs: RESTORE_TIMEOUT_MS,
+          });
           expect(forget).not.toHaveBeenCalled();
           expect(h.manager.restoreAll).not.toHaveBeenCalled();
           expect(h.held.has(alice.webId)).toBe(true);
@@ -1261,11 +1265,25 @@ describe("native Solid shell over pod-auth", () => {
         it("restores the one account and removes it, leaving the others alone", async () => {
           const { h, restore, forget } = await notLiveBob();
           await expect(h.backend.signOut(bobAccount)).resolves.toBeUndefined();
-          expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId);
+          expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId, {
+            timeoutMs: RESTORE_TIMEOUT_MS,
+          });
           expect(h.manager.remove).toHaveBeenLastCalledWith(bob.webId);
           expect(forget).not.toHaveBeenCalled();
           expect(h.manager.restoreAll).not.toHaveBeenCalled();
           expect(h.held.has(alice.webId)).toBe(true);
+        });
+
+        it("does not wait for a provider whose check read the grant and got no answer", async () => {
+          const { h, restore, forget } = await notLiveBob();
+          const remembered = vi.fn(async () => [{ webId: bob.webId, live: false, active: false }]);
+          Object.assign(h.manager, { remembered });
+          await h.backend.restoreAll(undefined, { again: true });
+          expect(h.backend.unverified(bobAccount)).toBe(true);
+          await expect(h.backend.signOut(bobAccount)).resolves.toBeUndefined();
+          expect(restore).not.toHaveBeenCalled();
+          expect(forget).toHaveBeenCalledExactlyOnceWith(bob.webId);
+          expect(h.backend.unverified(bobAccount)).toBe(false);
         });
 
         it("a refusal while forgetting an unrestorable grant says it was not ended", async () => {
@@ -1549,11 +1567,12 @@ describe("Solid shell over the account manager", () => {
       "Sign in to continue",
     );
     expect((await h.backend.fetchFor(second)(second.storageUrl)).ok).toBe(true);
-    // Expiry of an account this tab does not hold reports nothing.
+    // So does a refusal for one that was only remembered: the shell may list it as unchecked.
     h.expire("https://pod.example/carol/profile#me");
+    expect(expired).toHaveBeenLastCalledWith("solid:https://pod.example/carol/profile#me");
     stop();
     h.expire(bob.webId);
-    expect(expired).toHaveBeenCalledOnce();
+    expect(expired).toHaveBeenCalledTimes(2);
   });
 
   it("ends an account whose exact grant the manager no longer holds", async () => {
@@ -1896,7 +1915,7 @@ describe("Solid shell over the account manager", () => {
     it("revives a remembered account while another is live, restoring only that one", async () => {
       const { h, restore } = await aliceLiveBobRemembered();
       expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(bob.webId);
-      expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId);
+      expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId, { timeoutMs: RESTORE_TIMEOUT_MS });
       expect(h.manager.restoreAll).not.toHaveBeenCalled();
       expect(h.manager.add).not.toHaveBeenCalled();
     });
@@ -1924,12 +1943,11 @@ describe("Solid shell over the account manager", () => {
       expect(h.manager.add).toHaveBeenCalledTimes(2);
     });
 
-    it("signs out of a non-live account by restoring it alone, then removing it", async () => {
+    it("signs out of a non-live account without asking its provider for a session first", async () => {
       const { h, restore, forget } = await aliceLiveBobRemembered();
       await expect(h.backend.signOut(bobAccount)).resolves.toBeUndefined();
-      expect(restore).toHaveBeenCalledExactlyOnceWith(bob.webId);
-      expect(h.manager.remove).toHaveBeenLastCalledWith(bob.webId);
-      expect(forget).not.toHaveBeenCalled();
+      expect(restore).not.toHaveBeenCalled();
+      expect(forget).toHaveBeenCalledExactlyOnceWith(bob.webId);
       expect(h.manager.restoreAll).not.toHaveBeenCalled();
       expect(h.remembered.has(bob.webId)).toBe(false);
       expect(h.held.has(alice.webId)).toBe(true);

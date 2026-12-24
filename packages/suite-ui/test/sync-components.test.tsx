@@ -106,6 +106,7 @@ describe("SyncSheet", () => {
           state: "failed",
           error: "Save was refused",
         },
+        { ...change, id: "refused", label: "Edit notes", error: "The server broke" },
         { ...change, id: "failed2", label: "Move notes", state: "failed" },
       ],
       conflicts: [conflict],
@@ -113,10 +114,13 @@ describe("SyncSheet", () => {
     };
     render(<SyncSheet open snapshot={snapshot} {...callbacks} now={now} locale="en-GB" />);
     expect(screen.getByRole("heading", { name: "Waiting to sync" })).toBeTruthy();
-    expect(screen.getAllByText("2 minutes ago")).toHaveLength(3);
-    expect(screen.getAllByText("My Drive / Work")).toHaveLength(4);
+    expect(screen.getAllByText("2 minutes ago")).toHaveLength(4);
+    expect(screen.getAllByText("My Drive / Work")).toHaveLength(5);
     expect(screen.getByText("Save was refused").getAttribute("role")).toBe("alert");
     expect(screen.getByText("This change could not be synced.")).toBeTruthy();
+    const waiting = screen.getByText(/The last try didn't work.*The server broke/);
+    expect(waiting.getAttribute("role")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry Edit notes" })).toBeNull();
     expect(screen.getByText(/Last synced/).textContent).toContain(
       new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" }).format(now),
     );

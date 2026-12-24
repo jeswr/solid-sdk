@@ -3,7 +3,7 @@
 import { NS } from "@jeswr/suite-vocab";
 import { TermAs } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   capRecords,
   type DomainItem,
@@ -32,6 +32,49 @@ describe("domain discovery", () => {
     expect(second.items).toHaveLength(1);
     expect(first.items[0]?.subject.value).not.toBe(second.items[0]?.subject.value);
     expect(first.items.map(domainItemKey)).toEqual(second.items.map(domainItemKey));
+  });
+
+  it("never reads, shows or counts names that start with a dot", async () => {
+    const container = `${STORAGE}integrations/`;
+    const state = `${container}.state/`;
+    const progress = `${container}.sample-progress.ttl`;
+    const file = '<#it> a schema:Movie; schema:name "A film".';
+    const fetch = vi.fn(
+      fixtureFetch({
+        [container]: `<> a ldp:BasicContainer;
+          ldp:contains <${progress}>, <${state}>, <${container}film.ttl>.`,
+        [`${container}film.ttl`]: file,
+        [progress]: '<#it> <x:p> "done".',
+        [`${STORAGE}drive/`]: `<> a ldp:BasicContainer;
+          ldp:contains <${STORAGE}drive/.keep>, <${STORAGE}drive/plan.pdf>.`,
+        [`${STORAGE}.films/registered.ttl`]: file,
+        [`${STORAGE}.profile/card`]: '<#me> a foaf:Person; foaf:name "Alice".',
+      }),
+    );
+    const found = await discoverDomainItems("all", {
+      storage: STORAGE,
+      fetch,
+      webId: `${STORAGE}.profile/card#me`,
+      typeIndex: [{ forClass: `${NS.SCHEMA}Movie`, instance: `${STORAGE}.films/registered.ttl` }],
+    });
+    expect(found.failures).toEqual([]);
+    // The profile is the one exception: it is shown wherever the person keeps it.
+    expect(found.items.map((item) => item.title).sort()).toEqual(["A film", "Alice", "plan.pdf"]);
+    const read = fetch.mock.calls.map(([input]) => String(input));
+    expect(read).not.toContain(progress);
+    expect(read).not.toContain(state);
+  });
+
+  it("lists recipes with the app that opens them, not under Other", async () => {
+    const url = `${STORAGE}recipes/soup.ttl`;
+    const found = await discoverDomainItems("documents", {
+      storage: STORAGE,
+      fetch: fixtureFetch({ [url]: '<#it> a schema:Recipe; schema:name "Soup".' }),
+      typeIndex: [{ forClass: `${NS.SCHEMA}Recipe`, instance: url }],
+    });
+    expect(found.items.map((item) => [item.title, item.dataType?.app])).toEqual([
+      ["Soup", "recipes"],
+    ]);
   });
 
   it("passes over an app's other files in a container without reporting a failure", async () => {

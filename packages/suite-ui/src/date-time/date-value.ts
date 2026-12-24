@@ -33,6 +33,14 @@ export function formatDateTime(value: DateTimeValue, locale: string, timeZone?: 
   }).format(valueDate(value));
 }
 
+/** Whether this locale writes numeric dates month first, as in 12/24/2026. */
+export function monthFirst(locale: string): boolean {
+  const part = new Intl.DateTimeFormat(locale)
+    .formatToParts(0)
+    .find(({ type }) => type === "day" || type === "month");
+  return part?.type === "month";
+}
+
 export interface DateParseOptions {
   /**
    * Read the text as wall-clock time in no particular zone: a `dateTime` result is that wall
@@ -56,10 +64,10 @@ export function parseDateTime(
     message: "Enter a date, such as tomorrow 5pm or next Mon.",
   };
   if (input.length > 256 || !Number.isFinite(reference.getTime())) return invalid;
-  // GB numeric dates are day-first. Named-month phrases use casual to avoid
-  // chrono 2.x treating "December 25" as December of the year 2025 in GB mode.
+  // Numeric dates are day-first wherever the reader's own dates are. Named-month phrases use
+  // casual to avoid chrono 2.x treating "December 25" as December of the year 2025 in GB mode.
   const results = (
-    locale.toLowerCase() === "en-gb" && /\b\d{1,2}[/.-]\d{1,2}/.test(input) ? en.GB : en.casual
+    !monthFirst(locale) && /\b\d{1,2}[/.-]\d{1,2}/.test(input) ? en.GB : en.casual
   ).parse(input, reference, { forwardDate: !/\b(last|yesterday|ago)\b/i.test(input) });
   const result = results[0];
   if (

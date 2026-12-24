@@ -3,41 +3,61 @@
 "use client";
 /**
  * Sidebar shared by /home, /permissions and /connect (03-home-permissions §2.1):
- * the nine domains, then shortcuts to Connect services and Permissions. The
- * same list is the drawer below 1024px.
+ * Home, the nine domains under "Your data", then shortcuts to Connect services
+ * and Permissions. The same list is the drawer below 1024px.
  */
 
-import { Plug, ShieldCheck, Users } from "lucide-react";
-import Link from "next/link";
+import { useT } from "@jeswr/suite-i18n/react";
+import { House, Plug, ShieldCheck, Users } from "lucide-react";
 import { usePathname } from "next/navigation";
+import { useId } from "react";
+import { ShellLink } from "@/shell/shell-link";
 import { DOMAINS, UNCATEGORISED } from "../lib/model/domains";
 import { DomainIcon } from "./domain-icon";
 import { useHomeLabels } from "./use-home-labels";
 
-/** The route for a domain; Personal is the /home landing page. */
+/** The route for a domain. */
 export function domainHref(id: string): string {
-  return id === "personal" ? "/home" : `/home/${encodeURIComponent(id)}`;
+  return `/home/${encodeURIComponent(id)}`;
 }
 
-/** The domain a /home pathname shows, or undefined outside /home. */
+/** The domain a /home pathname shows, or undefined on the Home page and outside /home. */
 export function domainFromPath(pathname: string): string | undefined {
-  if (pathname === "/home" || pathname === "/home/") return "personal";
   const match = /^\/home\/([^/]+)/.exec(pathname);
   return match ? decodeURIComponent(match[1] ?? "") : undefined;
 }
 
 export function HomeSidebar({ counts }: { counts?: ReadonlyMap<string, number> }) {
+  const t = useT();
   const labels = useHomeLabels();
   const pathname = usePathname();
   const active = domainFromPath(pathname);
+  const heading = useId();
   return (
     <div className="hm-sidebar">
-      <nav aria-label="Your data">
+      <nav aria-label="Home">
+        <ul>
+          <li>
+            <ShellLink
+              href="/home"
+              className="hm-nav-item"
+              aria-current={/^\/home\/?$/.test(pathname) ? "page" : undefined}
+            >
+              <House aria-hidden="true" size={18} strokeWidth={1.75} />
+              <span className="hm-nav-label">{t("apps.home")}</span>
+            </ShellLink>
+          </li>
+        </ul>
+      </nav>
+      <nav aria-labelledby={heading}>
+        <h2 id={heading} className="hm-nav-heading">
+          Your data
+        </h2>
         <ul>
           {[...DOMAINS, ...((counts?.get("other") ?? 0) > 0 ? [UNCATEGORISED] : [])].map(
             (domain) => (
               <li key={domain.id}>
-                <Link
+                <ShellLink
                   href={domainHref(domain.id)}
                   className="hm-nav-item"
                   aria-current={active === domain.id ? "page" : undefined}
@@ -51,7 +71,7 @@ export function HomeSidebar({ counts }: { counts?: ReadonlyMap<string, number> }
                       <span className="hm-sr-only"> items</span>
                     </span>
                   ) : null}
-                </Link>
+                </ShellLink>
               </li>
             ),
           )}
@@ -60,34 +80,34 @@ export function HomeSidebar({ counts }: { counts?: ReadonlyMap<string, number> }
       <nav aria-label="Manage">
         <ul>
           <li>
-            <Link
+            <ShellLink
               href="/shared"
               className="hm-nav-item"
               aria-current={pathname === "/shared" ? "page" : undefined}
             >
               <Users aria-hidden="true" size={18} strokeWidth={1.75} />
               <span className="hm-nav-label">Shared with me</span>
-            </Link>
+            </ShellLink>
           </li>
           <li>
-            <Link
+            <ShellLink
               href="/connect"
               className="hm-nav-item"
               aria-current={pathname.startsWith("/connect") ? "page" : undefined}
             >
               <Plug aria-hidden="true" size={18} strokeWidth={1.75} />
               <span className="hm-nav-label">Connect services</span>
-            </Link>
+            </ShellLink>
           </li>
           <li>
-            <Link
+            <ShellLink
               href="/permissions"
               className="hm-nav-item"
               aria-current={pathname.startsWith("/permissions") ? "page" : undefined}
             >
               <ShieldCheck aria-hidden="true" size={18} strokeWidth={1.75} />
               <span className="hm-nav-label">Permissions</span>
-            </Link>
+            </ShellLink>
           </li>
         </ul>
       </nav>

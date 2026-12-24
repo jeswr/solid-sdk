@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { createElement as h } from "react";
@@ -19,6 +20,7 @@ import {
   reconcilePod,
 } from "../src/shell/lib/settings-preferences";
 import { PreferencesProvider, usePreferences } from "../src/shell/settings/preferences";
+import { OPEN_TIMEOUT_MS, REOPEN_BASE_MS } from "../src/shell/sync/opening";
 
 const pod = vi.hoisted(() => ({
   value: undefined as string | undefined,
@@ -28,6 +30,8 @@ const pod = vi.hoisted(() => ({
   disposed: 0,
   listeners: new Set<() => void>(),
   fail: false,
+  hang: false,
+  opens: 0,
   rejectSet: false,
   keys: [] as string[],
   accounts: undefined as unknown,
@@ -37,6 +41,8 @@ vi.mock("next-themes", () => ({ useTheme: () => ({ theme: "system", setTheme: vi
 vi.mock("../src/shell/session/accounts-provider", () => ({ useAccounts: () => pod.accounts }));
 vi.mock("@jeswr/storage-client", () => ({
   createPodClient: async () => {
+    pod.opens++;
+    if (pod.hang) await new Promise(() => {});
     if (pod.fail) throw new Error("offline");
     return { storage: {}, features: {} };
   },
@@ -122,6 +128,8 @@ beforeEach(() => {
     loading: true,
     error: undefined,
     fail: false,
+    hang: false,
+    opens: 0,
     rejectSet: false,
   });
   pod.sets = [];
@@ -132,6 +140,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -405,5 +414,90 @@ describe("PreferencesProvider pod reconciliation (review B M1, M2, L3)", () => {
     pod.rejectSet = true;
     await act(async () => theme?.update("dark"));
     expect(syncState().dirty).toEqual(["theme"]);
+  });
+});
+
+describe("unsent edits and a pod that recovers (review, 23 December)", () => {
+  const advance = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const fakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+  it("keeps an unsent edit when an earlier pod value arrives after it", async () => {
+    pod.value = JSON.stringify({ theme: "system", density: "comfortable" });
+    const view = render(h(PreferencesProvider, null, h(Probe)));
+    await loadPod();
+    pod.rejectSet = true;
+    await act(async () => theme?.update("light"));
+    await act(async () => theme?.update("dark"));
+    expect(syncState().dirty).toEqual(["theme"]);
+    pod.value = JSON.stringify({ theme: "light", density: "compact" });
+    await notify();
+    expect(view.container.textContent).toBe("dark");
+    // A choice this browser has no unsent edit for still follows the pod.
+    expect(JSON.parse(localStorage.getItem(preferencesKey("alice")) ?? "{}")).toMatchObject({
+      theme: "dark",
+      density: "compact",
+    });
+  });
+
+  it("does the same when browser storage refuses to record that the edit is unsent", async () => {
+    const { setItem } = Storage.prototype;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key === podSyncKey("alice")) throw new Error("full");
+      return setItem.call(this, key, value);
+    });
+    pod.value = JSON.stringify({ theme: "system" });
+    const view = render(h(PreferencesProvider, null, h(Probe)));
+    await loadPod();
+    pod.rejectSet = true;
+    await act(async () => theme?.update("dark"));
+    pod.value = JSON.stringify({ theme: "light" });
+    await notify();
+    expect(view.container.textContent).toBe("dark");
+    // Storage that accepts it again takes over from the copy kept for the visit.
+    vi.mocked(Storage.prototype.setItem).mockRestore();
+    pod.rejectSet = false;
+    await act(async () => theme?.update("dark"));
+    await waitFor(() => expect(syncState()).toEqual({ adopted: true, dirty: [] }));
+  });
+
+  it("opens again by itself after a failure, and when the window regains focus", async () => {
+    fakeTimers();
+    pod.fail = true;
+    render(h(PreferencesProvider, null, h(Probe)));
+    await advance(0);
+    expect(pod.opens).toBe(1);
+    await advance(REOPEN_BASE_MS);
+    expect(pod.opens).toBe(2);
+    pod.fail = false;
+    await act(async () => void dispatchEvent(new Event("focus")));
+    expect(pod.opens).toBe(3);
+    pod.loading = false;
+    await notify();
+    await advance(REOPEN_BASE_MS * 100);
+    expect(pod.opens).toBe(3);
+  });
+
+  it("gives up on an opening that never answers, and tries again", async () => {
+    fakeTimers();
+    pod.hang = true;
+    render(h(PreferencesProvider, null, h(Probe)));
+    await advance(OPEN_TIMEOUT_MS);
+    expect(pod.opens).toBe(1);
+    await advance(REOPEN_BASE_MS);
+    expect(pod.opens).toBe(2);
+  });
+
+  it("reopens after the pod refuses an edit, so the store sends it again", async () => {
+    fakeTimers();
+    pod.value = JSON.stringify({ theme: "dark" });
+    render(h(PreferencesProvider, null, h(Probe)));
+    await advance(0);
+    pod.loading = false;
+    await notify();
+    pod.error = new Error("503");
+    await notify();
+    await advance(REOPEN_BASE_MS);
+    expect(pod.opens).toBe(2);
+    expect(pod.disposed).toBe(1);
   });
 });

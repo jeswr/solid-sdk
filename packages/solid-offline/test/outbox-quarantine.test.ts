@@ -331,7 +331,7 @@ describe('stored dispatch options (F4)', () => {
     expect(client.remove.mock.calls[0]?.[1]).toEqual({
       recursive: false,
       ifMatch: undefined,
-      signal: undefined,
+      signal: expect.any(AbortSignal),
     });
   });
 

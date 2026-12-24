@@ -180,3 +180,46 @@ it("treats a queued folder that already exists as done", async () => {
   expect(outbox.conflicts()).toEqual([]);
   outbox.close();
 });
+
+it("a save that passed its deadline sends nothing more, so a discarded one is not written", async () => {
+  const f = await wacPod();
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: f.fetch, webId: OWNER });
+  const opened = await client.readVersion(FILE);
+  const before = await (await f.pod.fetch(FILE)).text();
+  const sent: string[] = [];
+  let answer = () => {};
+  const slow = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  // This transport ignores its signal, as a service worker or a proxy may.
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    sent.push(init?.method ?? "GET");
+    await slow;
+    return f.fetch(input, init);
+  };
+  const outbox = createOutbox({ webId: OWNER, idb: new IDBFactory(), sendTimeout: () => 30 });
+  const delegate = driveReplayDelegate({ root: DRIVE })({ fetch, storageUrl: ROOT, webId: OWNER });
+  let attempt: Promise<unknown> | undefined;
+  outbox.registerDelegate(DRIVE_TAG, (...args) => {
+    const running = delegate(...args);
+    attempt = running;
+    return running;
+  });
+  const item = await outbox.enqueue({
+    op: "write",
+    url: FILE,
+    body: "discarded by the person",
+    contentType: "text/plain",
+    ifMatch: opened.etag as string,
+    guard: textGuard(opened.discovery as NonNullable<typeof opened.discovery>, FILE),
+  });
+  await outbox.replay(createMemoryStorage({ root: ROOT }));
+  expect(outbox.pending().map((entry) => entry.status)).toEqual(["waiting"]);
+  await outbox.discard(item.id);
+  const requests = sent.length;
+  answer();
+  await expect(attempt).rejects.toMatchObject({ code: "network" });
+  expect(sent).toHaveLength(requests);
+  expect(await (await f.pod.fetch(FILE)).text()).toBe(before);
+  outbox.close();
+});

@@ -108,6 +108,17 @@ export function httpUrl(value: string): URL | undefined {
 }
 
 /** Scope by origin and path segments, including encoded-path ambiguity checks. */
+/**
+ * A file or folder an app keeps for itself: some name below the storage root starts with ".",
+ * such as `.sample-progress.ttl`. Home never shows, counts or reads these.
+ */
+export function isHidden(value: string, storage: string): boolean {
+  return (
+    inStorage(value, storage) &&
+    /(?:^|\/)\./.test(new URL(value).pathname.slice(new URL(storage).pathname.length))
+  );
+}
+
 export function inStorage(value: string, storage: string): boolean {
   const url = httpUrl(value);
   const root = httpUrl(storage);

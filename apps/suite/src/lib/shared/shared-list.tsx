@@ -5,7 +5,11 @@ import { type SharedItem, sharedItemName } from "@jeswr/suite-sdk/shared";
 import { AppIcon, Badge, Button } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
-import { appLabel, sharedItemHref, sharedSender } from "./items";
+import { useHomeSession } from "@/apps/home/components/home-app";
+import { relativeTime } from "@/apps/home/state/presentation";
+import { isDemoAddress } from "@/lib/demo-pod/constants";
+import { resolveDisplayName } from "@/lib/profile/display-name";
+import { sharedItemHref, sharedSender, sharedThing } from "./items";
 
 /** The roles the suite sends, with the scope it may add (the inbox cuts a long one short with `…`). */
 const ROLE = /^(viewer|commenter|editor|manager|owner)(?: \(direct role on [^()]*[)…])?$/i;
@@ -18,6 +22,55 @@ function knownRole(role: string): string | undefined {
 /** A whitespace-only name (a URL ending `%20`, say) would leave the link with no accessible name. */
 export function rowName(item: SharedItem): string {
   return item.name.trim() || sharedItemName(item.url).trim() || new URL(item.url).hostname;
+}
+
+/**
+ * Who says they shared it. A real sender is an unchecked claim, so only the address's host is
+ * shown and nothing is fetched from it; the demo's people have names in the demo itself.
+ */
+function Sender({ webId }: { webId: string }) {
+  const session = useHomeSession();
+  const demo = session.mode === "demo" && isDemoAddress(webId);
+  const [name, setName] = useState<string>();
+  useEffect(() => {
+    if (!demo) return;
+    let live = true;
+    void resolveDisplayName(session, webId).then((value) => {
+      if (live) setName(value);
+    });
+    return () => {
+      live = false;
+    };
+  }, [demo, session, webId]);
+  return demo ? (name ?? "Someone") : sharedSender(webId);
+}
+
+/** "Bob Meadow shared a document · 1 hour ago". */
+function Story({ item }: { item: SharedItem }) {
+  const { mode } = useHomeSession();
+  const thing = sharedThing(item);
+  const time = item.sharedAt && Number.isFinite(Date.parse(item.sharedAt)) ? item.sharedAt : "";
+  return (
+    <p className="hm-muted">
+      {item.sharedBy ? (
+        <>
+          <Sender webId={item.sharedBy} /> shared {thing}
+        </>
+      ) : item.source === "inbox" ? (
+        `Someone shared ${thing}`
+      ) : (
+        `You opened ${thing}`
+      )}
+      {/* The one mismatch worth naming: a sender announcing something kept somewhere else. */}
+      {item.fromAnotherPod && mode !== "demo" ? ` · kept on ${new URL(item.url).host}` : ""}
+      {time ? (
+        <>
+          {" "}
+          · <time dateTime={time}>{relativeTime(time, Date.now())}</time>
+        </>
+      ) : null}
+    </p>
+  );
 }
 
 /**
@@ -67,26 +120,7 @@ export function SharedList({
               <Link href={sharedItemHref(item, storageUrl)} className="shared-name">
                 {rowName(item)}
               </Link>
-              <p className="hm-muted">
-                {new URL(item.url).host} · {appLabel(item.app)}
-                {item.sharedBy ? ` · from ${sharedSender(item.sharedBy)}` : ""}
-                {item.fromAnotherPod ? " · not on the sender's pod" : ""}
-                {item.sharedAt && Number.isFinite(Date.parse(item.sharedAt)) ? (
-                  <>
-                    {" "}
-                    ·{" "}
-                    <time dateTime={item.sharedAt}>
-                      {new Date(item.sharedAt).toLocaleDateString(undefined, {
-                        day: "numeric",
-                        month: "short",
-                        year: "numeric",
-                      })}
-                    </time>
-                  </>
-                ) : (
-                  " · Date unknown"
-                )}
-              </p>
+              <Story item={item} />
             </div>
             {item.role ? (
               // Free text from the sender: only the roles we use look like a role.

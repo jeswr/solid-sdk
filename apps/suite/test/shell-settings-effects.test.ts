@@ -2,6 +2,7 @@
 import type { Entry, Page, PageCursor } from "@jeswr/storage-client";
 import { defaultRailPins } from "@jeswr/suite-ui";
 import { describe, expect, it, vi } from "vitest";
+import { assetMarker } from "../src/lib/demo-pod/assets";
 import { createLinks, withCreateActions, withoutCreateParam } from "../src/shell/lib/registry";
 import {
   clearRecentSearches,
@@ -16,6 +17,7 @@ import {
   readPreferences,
 } from "../src/shell/lib/settings-preferences";
 import {
+  demoUsage,
   measureUsage,
   type UsageMeasurement,
   type UsageStorage,
@@ -121,6 +123,20 @@ function fakeStorage(
 const signal = () => new AbortController().signal;
 
 describe("storage usage from listing sizes", () => {
+  it("counts what the person keeps in the demo, not the samples shipped with it", () => {
+    const include = vi.fn();
+    const sample = assetMarker({ path: "/samples/photos/a.jpg", size: 90_000 });
+    const resources = [
+      ["https://demo.example/photos/sample.jpg", { body: sample }],
+      ["https://demo.example/photos/own.jpg", { body: new Uint8Array(12) }],
+      ["https://demo.example/docs/a.ttl", { body: new Uint8Array(3) }],
+    ] as const;
+    expect(demoUsage(resources, include)).toEqual({ status: "known", used: 15 });
+    expect(include.mock.calls).toEqual([
+      ["https://demo.example/photos/own.jpg", 12],
+      ["https://demo.example/docs/a.ttl", 3],
+    ]);
+  });
   it("adds every reported size across folders and pages", async () => {
     const storage = fakeStorage({
       "https://pod.example/": [
@@ -234,14 +250,23 @@ describe("command palette sources", () => {
     const actions = paletteCreateActions(navigate);
     expect(actions.map((action) => action.label)).toEqual([
       "New document",
+      "New note",
       "New task",
       "Upload file",
       "New folder",
+      "New journal entry",
+      "New transaction",
     ]);
     actions[0]?.run();
     expect(navigate).toHaveBeenCalledWith("/docs/new");
-    actions[3]?.run();
+    actions[1]?.run();
+    expect(navigate).toHaveBeenCalledWith("/notes?create=note");
+    actions[4]?.run();
     expect(navigate).toHaveBeenCalledWith("/drive/my?create=folder");
+    actions[5]?.run();
+    expect(navigate).toHaveBeenCalledWith("/journal?create=entry");
+    actions[6]?.run();
+    expect(navigate).toHaveBeenCalledWith("/money/transactions?create=transaction");
   });
   it("attaches create links to the matching launcher app only", () => {
     const navigate = vi.fn();

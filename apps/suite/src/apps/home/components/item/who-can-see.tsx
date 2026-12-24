@@ -2,8 +2,8 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, LoadingSkeleton } from "@jeswr/suite-ui";
-import Link from "next/link";
 import { useEffect, useState } from "react";
+import { ShellLink } from "@/shell/shell-link";
 import { loadPermissions, type PermissionsSnapshot } from "../../lib/permissions";
 import type { HomeSession } from "../../state/use-domain-items";
 import { accessSummary } from "./data";
@@ -116,7 +116,7 @@ function PodAccess({
         </Button>
       ) : null}
       <Button variant="outline" asChild>
-        <Link href={openShare(url)}>Manage</Link>
+        <ShellLink href={openShare(url)}>Manage</ShellLink>
       </Button>
     </section>
   );

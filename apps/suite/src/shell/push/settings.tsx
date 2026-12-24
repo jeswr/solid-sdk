@@ -1,12 +1,14 @@
 // AUTHORED-BY Codex GPT-6
 "use client";
 import { Button } from "@jeswr/suite-ui";
+import { useDateFormat } from "@/lib/use-date-format";
 import { useAccounts } from "../session/accounts-context";
 import { RequiresOnline } from "../sync/requires-online";
 import { useNativePush } from "./provider";
 import { signedIn } from "./runtime";
 
 export function NativePushSettings() {
+  const { formatDateTime } = useDateFormat();
   const push = useNativePush();
   const accounts = useAccounts();
   if (!push) return null;
@@ -44,9 +46,7 @@ export function NativePushSettings() {
                       : "On"
                     : "Off"}
             </p>
-            {expiry !== null && (
-              <p>Pod subscriptions expire {new Date(expiry).toLocaleString()}.</p>
-            )}
+            {expiry !== null && <p>Pod subscriptions expire {formatDateTime(expiry)}.</p>}
             {enabled || removing ? (
               <Button
                 variant="outline"

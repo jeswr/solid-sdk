@@ -37,7 +37,7 @@ test("notification undo works from toast and page keyboard while search keeps na
 }) => {
   await signIn(page);
   let panel = await tray(page);
-  const first = "Avery Moss shared a folder with you";
+  const first = "Bob Meadow shared a document with you";
   await panel.getByRole("button", { name: `Dismiss ${first}`, exact: true }).click();
   await expect(panel.getByRole("button", { name: `Dismiss ${first}`, exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Undo", exact: true }).last().click();
@@ -50,7 +50,7 @@ test("notification undo works from toast and page keyboard while search keeps na
       .last(),
   ).toBeVisible();
 
-  const second = "Avery Moss mentioned you in a comment";
+  const second = "Bob Meadow commented on Fix the map labels on small screens";
   await panel.getByRole("button", { name: `Dismiss ${second}`, exact: true }).click();
   await pageBody(page);
   await page.keyboard.press("Control+z");

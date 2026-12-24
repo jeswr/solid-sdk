@@ -125,7 +125,7 @@
 .cal-month {
   width: 100%;
   min-width: 0;
-  height: calc(100dvh - 108px);
+  height: calc(100dvh - var(--music-bar-h, 0px) - 108px);
   min-height: calc(32px + var(--cal-weeks, 6) * 114px);
   display: grid;
   grid-template-rows: 32px repeat(var(--cal-weeks, 6), minmax(114px, 1fr));
@@ -329,7 +329,7 @@
   min-height: 24px;
 }
 .cal-time-scroll {
-  height: calc(100dvh - 110px);
+  height: calc(100dvh - var(--music-bar-h, 0px) - 110px);
   min-height: 320px;
   overflow: auto;
   overscroll-behavior: contain;
@@ -774,7 +774,7 @@
     padding: 0 12px;
   }
   .cal-time-scroll {
-    height: calc(100dvh - 213px);
+    height: calc(100dvh - var(--music-bar-h, 0px) - 213px);
   }
 }
 .cal-month,

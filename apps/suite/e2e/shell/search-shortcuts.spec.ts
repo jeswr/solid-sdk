@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
@@ -53,8 +54,6 @@ test("groups, caps and labels local results; keyboard opens a result", async ({ 
   await expect(
     page.getByRole("group", { name: "Files", exact: true }).getByRole("option"),
   ).toHaveCount(5);
-  await expect(page.getByText("Searching your saved copies", { exact: true })).toBeVisible();
-  await expect(page.getByText("Your storage doesn't offer search", { exact: false })).toBeVisible();
   await capture(page, info, "search-grouped");
   await input.press("ArrowDown");
   const active = await input.getAttribute("aria-activedescendant");
@@ -73,6 +72,9 @@ test("scope chip and primary-modifier shortcut work while typing", async ({ page
   await input.fill("project");
   await expect(page.getByRole("group", { name: "Files", exact: true })).toBeVisible();
   await expect(page.getByRole("group", { name: "Documents", exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole("group", { name: "In other apps", exact: true }).getByRole("option"),
+  ).toHaveCount(4);
   await input.press("Control+Shift+F");
   await expect(page.getByRole("button", { name: "Everywhere, search only in Drive" })).toHaveText(
     "Everywhere",
@@ -83,12 +85,10 @@ test("scope chip and primary-modifier shortcut work while typing", async ({ page
   await capture(page, info, "search-scoped");
 });
 
-test("recent searches and hint dismissal persist and can be cleared", async ({ page }, info) => {
+test("recent searches persist and can be cleared", async ({ page }, info) => {
   await ready(page);
   let input = await searchInput(page);
   await input.fill("project");
-  await expect(page.getByText("Searching your saved copies", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Dismiss search hint" }).click();
   await input.press("Enter");
   await expect(page.getByText("All results for project in drive", { exact: true })).toBeVisible();
   await page.reload();
@@ -102,8 +102,6 @@ test("recent searches and hint dismissal persist and can be cleared", async ({ p
   await input.press("ArrowDown");
   await input.press("Enter");
   await expect(input).toHaveValue("project");
-  await expect(page.getByText("Searching your saved copies", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Dismiss search hint" })).toHaveCount(0);
   await input.fill("");
   // The component fixture renders search with no signed-in account, so the list has the
   // unscoped key; the shell, which shows search only when signed in, keys it per account
@@ -308,8 +306,13 @@ test("results body filters and error recovery", async ({ page }, info) => {
   await ready(page);
   await page.getByLabel("Fixture state").selectOption("results");
   await expect(page.getByText("12 results", { exact: true })).toBeVisible();
+  // On a phone the filters start folded away, so the results are seen first.
+  if ((page.viewportSize()?.width ?? 1280) < 768) {
+    await expect(page.getByLabel("Type", { exact: true })).toBeHidden();
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+  }
   await page.getByLabel("Type", { exact: true }).selectOption("document");
-  await expect(page.getByText("1 results", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 result", { exact: true })).toBeVisible();
   await page.getByLabel("App", { exact: true }).selectOption("drive");
   await expect(page.getByText("No results for 'project'", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Clear filters", exact: true }).first().click();

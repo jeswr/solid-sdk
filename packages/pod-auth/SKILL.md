@@ -290,8 +290,9 @@ adapter. `dispose()` cancels work/releases cores without removing persisted cred
 Match remembered pointers by WebID **and scope**, including stale removal and restore. Check durable
 presence before cached credentials leave the core; missing pointers count as expiry for established
 durable sessions. Fence asynchronous expiry checks against current identity and lifecycle generations.
-Track every owned core through pending add, retirement and restore. Disposal closes their listeners
-and cancels revocation deadlines immediately, preserving remembered credentials.
+Never await the network under the manager lock; re-read pointers under it before committing. Sign-out
+records its scope as `ended` in the write that drops the pointer, before revocation; `restoreAll()`
+finishes scopes a closed tab left. Disposal closes every owned core's listeners and deadlines at once.
 Expiry supersedes the scope's generation and stays latched until explicit login establishes a session;
 fetch and restore cannot revive cached authority. Check manager lifetime after remembered-list reads
 and before constructing cores, and forward its signal into OIDC `restore({ signal })`.
@@ -468,8 +469,7 @@ rotation, storage failures and logout/restore races. Never log tokens, authoriza
 
 Build reactive-authentication before pod-auth, then run `lint`, `build`, `typecheck`, `test` and the
 root gate. Generator regressions live in `test/client-id.test.mjs` under `pnpm run test:root`, with
-offline OIDC schema/JSON-LD checks. Keep development tool versions aligned with root; pnpm 10.4.1
-with `ignore-scripts` requires local tool declarations for filtered scripts.
+offline OIDC schema/JSON-LD checks. Declare development tools here too, at the root's versions.
 
 ## CSS self-registration
 
@@ -498,7 +498,7 @@ the existing auth.login, require the exact new WebID/issuer, then write only its
 auth.fetch. Build names with wrapper/n3, preserving server assertions; the final login returns the
 established Identity. Keep passwords/account tokens outside OIDC/UI hooks and persistent storage.
 
-Keep new-file thresholds at 100% and exercise the real protocol engine as well as fake account APIs.
+Keep new files at 100% coverage; exercise the real protocol engine as well as fake account APIs.
 `tools/storage-conformance/integration/registration.test.ts` is the real CSS 7.2.0 lane; run with
 `pnpm --filter @jeswr/storage-conformance run test:registration` after dependency-first builds.
 No socket/CI skip switches: integration lives separately from the offline gate per ADR-009.

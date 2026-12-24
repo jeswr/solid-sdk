@@ -41,6 +41,7 @@ import { type AddressMode, useUrlQuery } from "@/apps/bookmarks/components/use-u
 import { matchExcerpt, searchTerms } from "@/apps/bookmarks/lib/highlight";
 import { UNDO_MS, undoHovered } from "@/apps/bookmarks/state/undo-window";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
+import { useCreateIntent } from "@/shell/create-intent";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { draftSavedAs, type JournalDraft } from "../lib/drafts";
@@ -321,6 +322,12 @@ export function JournalPage() {
         : [],
     ),
   ];
+  useCreateIntent({
+    entry: () => {
+      newEntry();
+      return true;
+    },
+  });
   const shortcuts: AppShortcut[] = [["c", "New entry", () => newEntry()]];
   /** The address of a view, with nothing else kept. */
   const viewQuery = (next: View) => (next === "timeline" ? "" : `view=${next}`);

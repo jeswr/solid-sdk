@@ -1,5 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
+
+import { Check } from "lucide-react";
 
 export interface FilterChip {
   id: string;
@@ -34,6 +37,8 @@ export function FilterChips({ label, options, value, onChange, resultCount }: Fi
               )
             }
           >
+            {/* Shown by CSS when pressed, in room every chip keeps for it, so a toggle moves nothing. */}
+            <Check className="suite-chip-check" size={14} strokeWidth={2.5} aria-hidden="true" />
             {option.label}
           </button>
         ))}

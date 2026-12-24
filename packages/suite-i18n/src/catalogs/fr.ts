@@ -161,7 +161,9 @@ export const fr = {
     advanced: "Avancé",
     language: "Langue et région",
     languageLabel: "Langue",
-    languageHelp: "Choisissez la langue de Solid Suite.",
+    languageHelp:
+      "Les menus et les noms des applications sont traduits. Une grande partie du texte des applications est encore en anglais. Les dates et les heures suivent votre langue.",
+    partlyTranslated: "traduction partielle",
     automatic: "Suivre la langue du navigateur",
     saved: "Enregistré",
     visitOnly: "Les modifications sont conservées pour cette visite seulement",
@@ -180,6 +182,10 @@ export const fr = {
     followSystem: "Suivre le système",
     reduce: "Réduire",
     colours: "Afficher les couleurs des apps dans la barre",
+    timeFormat: "Format de l’heure",
+    timeSystem: "Par défaut",
+    time12: "12 heures",
+    time24: "24 heures",
     startPage: "Page de démarrage",
   },
   shell: {

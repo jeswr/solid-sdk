@@ -2,9 +2,11 @@
 import { describe, expect, it } from "vitest";
 import { defaultSearchFilters, filterSearchResults } from "../src/shell/lib/search-filters";
 import {
+  emptySearchMessage,
   groupSearchResults,
   readRecentSearches,
   type SearchResult,
+  searchCoverageNote,
   updateRecentSearches,
 } from "../src/shell/lib/search-results";
 import { createLocalSearchSource } from "../src/shell/search/local-source";
@@ -164,5 +166,23 @@ describe("local index adapter", () => {
       name: "AbortError",
     });
     expect((await source.search("", { signal: new AbortController().signal })).results).toEqual([]);
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.6
+describe("search coverage", () => {
+  it("claims no more than was searched", () => {
+    expect(emptySearchMessage("tea", {})).toBe("No results for “tea”");
+    expect(emptySearchMessage("tea", { indexing: true, partial: true })).toBe(
+      "No results for “tea” yet. Your storage is still being indexed.",
+    );
+    expect(emptySearchMessage("tea", { partial: true })).toBe(
+      "No results for “tea” in the part of your storage that was searched.",
+    );
+  });
+  it("notes when more results may exist", () => {
+    expect(searchCoverageNote({})).toBeUndefined();
+    expect(searchCoverageNote({ indexing: true })).toContain("still being indexed");
+    expect(searchCoverageNote({ partial: true })).toContain("Only part");
   });
 });

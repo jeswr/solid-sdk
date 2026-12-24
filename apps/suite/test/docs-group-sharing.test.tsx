@@ -92,12 +92,12 @@ it.each([
   const share = screen.getByRole("button", { name: "Share" });
   await waitFor(() => expect(share.getAttribute("aria-disabled")).toBe("false"));
   fireEvent.click(share);
-  const picker = await screen.findByRole("combobox", { name: "Add groups" });
+  const picker = await screen.findByRole("combobox", { name: "Add people" });
   await waitFor(() => expect(picker.matches(":disabled")).toBe(false));
   fireEvent.focus(picker);
   fireEvent.change(picker, { target: { value: "Reviewers" } });
   fireEvent.click(await screen.findByRole("option", { name: /Reviewers/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
   const remove = await screen.findByRole("button", { name: "Remove group access" });
   await checkGrants(true);
   expect(remove.matches(":disabled")).toBe(false);
