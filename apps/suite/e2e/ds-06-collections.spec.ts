@@ -30,6 +30,9 @@ async function tabToItem(page: Page) {
   throw new Error("No collection item was reachable by Tab");
 }
 
+/** What `machine` below takes to lay out its table where the budget was set, in ms. */
+const TABLE_MS = 25;
+
 for (const component of ["data-table", "file-grid"]) {
   test(`${component}: keyboard-only selects three and opens one`, async ({ page }, info) => {
     await page.goto(`/dev/components/${component}`);
@@ -127,44 +130,60 @@ for (const component of ["data-table", "file-grid"]) {
     const viewport = page
       .locator(component === "data-table" ? ".suite-table-viewport" : ".suite-grid-viewport")
       .first();
-    // CDP TaskDuration measures main-thread work, excluding the idle wait for vsync.
+    // CDP TaskDuration measures main-thread work, excluding the idle wait for vsync, and in
+    // thread ticks also the time another process had the core.
     // Wall-clock rAF gaps on a 60Hz display are inherently 16.67ms and are not a work budget.
     const metered = async (target: typeof page) => {
       const session = await target.context().newCDPSession(target);
-      await session.send("Performance.enable");
+      await session.send("Performance.enable", { timeDomain: "threadTicks" });
       return async () => {
         const result = await session.send("Performance.getMetrics");
         return result.metrics.find((metric) => metric.name === "TaskDuration")?.value ?? 0;
       };
     };
-    // Each sample also pays for the CDP evaluate round trip and an idle frame. A blank page
-    // sampled before each scroll pays that harness cost under the same load but runs none of the
-    // component's work, so the rest is the component's. The round's typical cost is taken off,
-    // because one inflated sample of it would hide work.
-    const blank = await page.context().newPage();
-    const blankDuration = await metered(blank);
-    const duration = await metered(page);
     const twoFrames = () =>
       new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
       );
-    const harness = async () => {
-      const before = await blankDuration();
-      await blank.evaluate(twoFrames);
-      return ((await blankDuration()) - before) * 1000;
+    const at = (values: number[], part: number) =>
+      [...values].sort((a, b) => a - b)[Math.floor(values.length * part)] ?? Infinity;
+    // A blank page, under the same load and with none of the component's work, tells what each
+    // sample pays for the CDP round trip and an idle frame, and how fast this machine is now: how
+    // long it takes to lay out a table, against the machine the budget was set on. It is closed
+    // again before the scrolling, because a page behind another one draws less often.
+    const machine = async () => {
+      const blank = await page.context().newPage();
+      const blankDuration = await metered(blank);
+      const typical = async (work: () => unknown) => {
+        const taken: number[] = [];
+        for (let turn = 0; turn < 20; turn++) {
+          const before = await blankDuration();
+          await blank.evaluate(work);
+          taken.push(((await blankDuration()) - before) * 1000);
+        }
+        return at(taken, 0.5);
+      };
+      const harness = await typical(twoFrames);
+      const table = await typical(() => {
+        const row = `<tr>${"<td><button>Some words</button></td>".repeat(6)}</tr>`;
+        document.body.innerHTML = `<table>${row.repeat(200)}</table>`;
+        return document.body.offsetHeight;
+      });
+      await blank.close();
+      return { harness, slowness: Math.max(1, table / TABLE_MS) };
     };
     const initialLast = await page
       .locator("[data-collection-item]")
       .last()
       .getAttribute("aria-label");
-    const measured: { raw: number; overhead: number }[][] = [];
+    const duration = await metered(page);
+    const measured: Record<string, unknown>[] = [];
     /** Scrolls through 40 more frames and answers the typical and the slow one, in ms. */
     const round = async () => {
+      const { harness, slowness } = await machine();
       const samples: number[] = [];
-      const taken: (typeof measured)[number] = [];
       const first = measured.length * 40;
       for (let frame = 0; frame < 40; frame++) {
-        const overhead = await harness();
         const before = await duration();
         await viewport.evaluate(async (element, frame) => {
           element.scrollTop = (frame + 1) * 320;
@@ -173,24 +192,18 @@ for (const component of ["data-table", "file-grid"]) {
           );
         }, first + frame);
         const raw = ((await duration()) - before) * 1000;
-        taken.push({ raw, overhead });
         if (frame >= 5) samples.push(raw); // warm up browser/JIT and initial virtual measurements
       }
-      measured.push(taken);
-      const at = (values: number[], part: number) =>
-        [...values].sort((a, b) => a - b)[Math.floor(values.length * part)] ?? Infinity;
-      const cost = at(
-        taken.map(({ overhead }) => overhead),
-        0.5,
-      );
-      return [at(samples, 0.5) - cost, at(samples, 0.9) - cost];
+      const [median, slow] = [0.5, 0.9].map((part) => (at(samples, part) - harness) / slowness);
+      measured.push({ harness, slowness, median, slow, samples });
+      return [median, slow];
     };
     // Other specs run beside this one. Slow code is over the budget in every round; a machine
     // that was busy for a moment is not.
     let [median = Infinity, slow = Infinity] = await round();
     for (let more = 0; more < 3 && (median >= 16 || slow >= 33); more++)
       [median = Infinity, slow = Infinity] = await round();
-    await blank.close();
+    console.log(component, JSON.stringify(measured.map(({ samples: _, ...rest }) => rest)));
     expect(await page.locator("[data-collection-item]").count()).toBeLessThan(100);
     expect(await page.locator("[data-collection-item]").last().getAttribute("aria-label")).not.toBe(
       initialLast,
