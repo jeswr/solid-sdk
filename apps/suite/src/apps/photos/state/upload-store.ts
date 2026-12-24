@@ -14,12 +14,17 @@ export interface KeptUpload {
   readonly size: number;
   readonly type: string;
   readonly stripLocation: boolean;
+  /** Upload it although the library has it. */
+  readonly anyway?: true;
+  /** `stripLocation` changed after a part may have been sent: what is there has to go first. */
+  readonly renew?: true;
   /** Missing when this device had no room for a copy: it has to be chosen again. */
   readonly file?: Blob;
 }
 export interface UploadStore {
   /** What is left, in the order it was chosen, and which of those had been started. */
   all(): Promise<{ kept: KeptUpload[]; started: ReadonlySet<string> }>;
+  /** Rejects when it could not be kept, also after this device's copies were deleted. */
   keep(upload: KeptUpload): Promise<void>;
   start(id: string): Promise<void>;
   forget(ids: readonly string[]): Promise<void>;
@@ -80,7 +85,10 @@ export function uploadStore(webId: string, storageUrl: string): UploadStore {
       ]);
       return { kept: kept.sort((a, b) => a.at - b.at), started: new Set(started.map(String)) };
     },
-    keep: (upload) => write((transaction) => transaction.objectStore(FILES).put(upload)),
+    keep: async (upload) => {
+      if (closed) throw new Error("The copies on this device were deleted");
+      await write((transaction) => transaction.objectStore(FILES).put(upload));
+    },
     start: (id) => write((transaction) => transaction.objectStore(STARTED).put(true, id)),
     forget: (ids) =>
       write((transaction) => {

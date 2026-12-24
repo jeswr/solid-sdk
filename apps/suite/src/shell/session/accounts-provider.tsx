@@ -184,7 +184,7 @@ function noticeQueuedNotes(
             discardQueuedContactChangesFor(webId);
             discardUnsavedKeys(webId);
           }
-          if (left.length && copies.documents + copies.spreadsheets + copies.queued)
+          if (left.length && Object.keys(keptCopies(copies)).length)
             void discardCopies(left)
               .catch(() => false)
               .then((gone) => {
