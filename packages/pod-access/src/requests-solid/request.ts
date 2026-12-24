@@ -16,6 +16,7 @@ import { roleFor } from "./acl.js";
 import { agentUrl, httpUrl, publicHttpsUrl, publicTransport, read, transport } from "./http.js";
 import type { RequestMode } from "./inbox.js";
 import { set, turtle, values } from "./rdf.js";
+import { establishedRoot } from "./storage-root.js";
 import { ACCM, DCT, DPV, FOAF, LDP, PIM, RDF } from "./vocab.js";
 
 /** Longest purpose or requester name a request may carry, in UTF-16 code units (after trim). */
@@ -254,43 +255,33 @@ function inboxOf(profile: DatasetCore, owner: string): string | undefined {
   return inboxes.length === 1 && inbox?.termType === "NamedNode" ? inbox.value : undefined;
 }
 
-/** Storage roots sit at the top of a host or just below it: `/`, `/alice/`, `/people/alice/`. */
-const MAX_ROOT_CANDIDATES = 3;
-
 /**
  * The owner of the storage that holds every target, for a server whose refusals and storage
- * description name nobody (Community Solid Server 7). Each folder above the targets that may be the
- * storage, outermost first so nobody who can write further down answers for it, is tried by its
- * conventional profile, `<root>profile/card#me`, read without credentials. It counts only when that
- * profile itself says its storage is exactly that folder. Undefined when none does.
+ * description name nobody (Community Solid Server 7): its conventional profile,
+ * `<root>profile/card#me`, read without credentials, when that profile itself says its storage is
+ * exactly `root`. The root must be one the server establishes (`establishedRoot`); an assumed one
+ * could be somebody else's, and the request would be sent to them. `described` is the root a storage
+ * description gave the session, if any: the two must agree. Undefined when anything is in doubt.
  */
 async function ownerFromProfile(
   targets: readonly string[],
-  root: string | undefined,
+  described: string | undefined,
   publicFetch: typeof fetch,
   signal: AbortSignal | undefined,
 ): Promise<{ owner: string; dataset: DatasetCore } | undefined> {
-  const anchor = new URL(targets[0] as string);
-  const folders = anchor.pathname.split("/").slice(0, -1);
-  const roots =
-    root === undefined
-      ? folders
-          .slice(0, MAX_ROOT_CANDIDATES)
-          .map((_, depth) => `${anchor.origin}${folders.slice(0, depth + 1).join("/")}/`)
-      : [root];
-  for (const candidate of roots) {
-    if (!targets.every((target) => isWithinPodScope(candidate, target))) continue;
-    const document = `${candidate}profile/card`;
+  try {
+    const root = await establishedRoot(targets, publicFetch);
+    if (root === undefined || (described !== undefined && described !== root)) return undefined;
+    const document = `${root}profile/card`;
     const owner = `${document}#me`;
-    try {
-      const profile = await read(publicHttpsUrl(document), publicFetch);
-      if (profile && values(profile.dataset, owner, PIM.storage).includes(candidate))
-        return { owner, dataset: profile.dataset };
-    } catch {
-      signal?.throwIfAborted();
-    }
+    const profile = await read(publicHttpsUrl(document), publicFetch);
+    return profile && values(profile.dataset, owner, PIM.storage).includes(root)
+      ? { owner, dataset: profile.dataset }
+      : undefined;
+  } catch {
+    signal?.throwIfAborted();
+    return undefined;
   }
-  return undefined;
 }
 
 /** An inbox usable for an LDN POST: an http(s) container with no query or fragment. */
@@ -311,7 +302,8 @@ function inboxUrl(value: string): string {
  * every data type and target to the requester, the shape `listRequests()` lists and `decide()`
  * approves. The inbox is `options.inbox`, else the single NamedNode `ldp:inbox` of the owner's
  * profile (`req.owner`, else the targets' storage description's solid:owner, else, read only with
- * `publicFetch`, the conventional profile of that storage when it names the storage itself). The session
+ * `publicFetch`, the conventional profile of the storage the server establishes, when it names that
+ * storage itself). An assumed storage root is refused with `no-inbox`. The session
  * `fetch`, when given, reads storage discovery on the first target's origin and reads the profile
  * and POSTs only inside the targets' described storage root; anything elsewhere goes through
  * `publicFetch` or not at all. Validation and discovery fail closed before the single write.

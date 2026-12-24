@@ -9,10 +9,11 @@ export type {
   DecisionPreview,
   DecisionResult,
   DecisionTarget,
+  DenialResult,
   RecordedChoices,
   RequestDecision,
 } from "./approval.js";
-export { decide, deriveGrantId, PROJECTION_VERSION, previewDecision } from "./approval.js";
+export { decide, deny, deriveGrantId, PROJECTION_VERSION, previewDecision } from "./approval.js";
 export type {
   ApprovalAudit,
   ApprovalAuditFinding,
@@ -24,6 +25,8 @@ export { accmAliases, accmTerm, canonicalizeAccmDataset } from "./canonical-voca
 export {
   ApprovalRevokedError,
   DecisionPreviewConflictError,
+  MixedRequestError,
+  RequestControlDocumentError,
   RequestTargetMissingError,
 } from "./errors.js";
 export {
@@ -57,7 +60,7 @@ export {
   request,
   requestTurtle,
 } from "./request.js";
-export { requestedResources } from "./resources.js";
+export { isMixedRequest, requestedResources } from "./resources.js";
 export type { UnreadableDenial } from "./unreadable.js";
 export { denyUnreadable } from "./unreadable.js";
 export { ACCM, ACL, DCT, DPV, FOAF, LDP, ODRL, PIM, PROV, RDF, RDFS, SOLID, XSD } from "./vocab.js";

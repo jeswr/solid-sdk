@@ -8,21 +8,35 @@ import {
   recordsKey,
   UnsupportedAccessModelError,
 } from "./acl.js";
-import { deriveGrantId, readRecord, recordBody, recordsFolder } from "./approval.js";
-import { put, read, scoped, transport } from "./http.js";
+import {
+  deriveGrantId,
+  readRecord,
+  recordBody,
+  recordsFolder,
+  recordsRefused,
+} from "./approval.js";
+import {
+  MAX_LISTING_BYTES,
+  put,
+  RequestConflictError,
+  read,
+  remove,
+  scoped,
+  transport,
+} from "./http.js";
 import {
   type AccessRequestEntry,
+  childrenOf,
   discoverInbox,
   isListedMember,
   type ListRequestsOptions,
-  members,
   project,
 } from "./inbox.js";
 
 export interface UnreadableDenial {
   status: "denied";
-  /** The owner's record of the denial. */
-  recordUrl: string;
+  /** The owner's record of the denial. Absent when the item was deleted instead (`orDelete`). */
+  recordUrl?: string;
 }
 
 function storageOf(storage: string): string {
@@ -52,11 +66,12 @@ async function isDenied(
  * listings leave it out. Fails closed before any write unless the id is a listed member of the
  * owner's own inbox inside `storage` and still can't be read as an access request (a readable
  * request must go through decide()). The member itself is not changed and nobody is notified.
- * Idempotent: a denial already recorded for the member is returned as it is.
+ * Idempotent: a denial already recorded for the member is returned as it is. With `orDelete`, an item
+ * that was read and is no request is deleted where the storage can't keep a private record.
  */
 export async function denyUnreadable(
   entry: Pick<AccessRequestEntry, "id">,
-  options: ListRequestsOptions,
+  options: ListRequestsOptions & { orDelete?: boolean },
 ): Promise<UnreadableDenial> {
   const storage = storageOf(options.storage);
   options = { ...options, storage };
@@ -64,22 +79,40 @@ export async function denyUnreadable(
   const fetchFn = transport(options.fetch, options.signal);
   const inbox = await discoverInbox(options, fetchFn);
   if (inbox === undefined) throw new Error("The owner's inbox can't be found");
-  const listing = await read(inbox, fetchFn);
-  if (!listing || !isListedMember(id) || !members(listing.dataset, inbox).includes(id))
+  const listing = await read(inbox, transport(options.fetch, options.signal, MAX_LISTING_BYTES));
+  if (!listing || !isListedMember(id) || !childrenOf(listing.dataset, inbox).includes(id))
     throw new Error("This item is not in your inbox");
   let readable = false;
+  let etag: string | null = null;
   try {
     const document = await read(id, fetchFn);
-    readable =
-      document !== null &&
-      project(id, document.dataset, document.etag).entry.status !== "unreadable";
+    if (document) {
+      etag = document.etag;
+      readable = project(id, document.dataset, etag).entry.status !== "unreadable";
+    }
   } catch {
     options.signal?.throwIfAborted();
   }
   if (readable) throw new Error("This request can be read; review it instead");
+  try {
+    return { status: "denied", recordUrl: await record(id, storage, options.webId, fetchFn) };
+  } catch (error) {
+    // Deleting needs to have seen what is deleted: without a version there is nothing to compare.
+    if (!options.orDelete || etag === null || !recordsRefused(error)) throw error;
+    if (!(await remove(id, etag, fetchFn))) throw new RequestConflictError(id, "unreadable");
+    return { status: "denied" };
+  }
+}
+
+/** The address of the owner's create-only record of this denial. */
+async function record(
+  id: string,
+  storage: string,
+  owner: string,
+  fetchFn: typeof fetch,
+): Promise<string> {
   const model = await accessModel({ fetch: fetchFn, storage });
   if (model === "unknown") throw new UnsupportedAccessModelError(model);
-  const owner = options.webId;
   const key = await ensureOwnerOnlyContainer(
     recordsFolder(storage),
     storage,
@@ -93,7 +126,7 @@ export async function denyUnreadable(
     if ((await readRecord(url, id, fetchFn))?.outcome !== "denied")
       throw new Error("This item's decision was recorded differently");
   }
-  return { status: "denied", recordUrl: url };
+  return url;
 }
 
 /**

@@ -1433,6 +1433,8 @@ can't be read as a request (readable requests go through `decide()`). The denial
 record in the sealed `settings/access-records/` folder, named from the records key and the member
 URL; the member is not changed, nobody is notified, and repeating the call returns the same
 `{ status: "denied", recordUrl }`. A listing that can't check the records keeps the item listed.
+With `orDelete: true`, an item that was read and is no request is deleted (`If-Match`) where the
+storage can't keep a private record, and the result has no `recordUrl`.
 
 Requester side: `request(req, options)` (see **Sending a request** below) is the one sender. With
 a session `fetch` it reads storage discovery on the first target's origin and uses the session
@@ -1457,7 +1459,7 @@ if (request) {
   const result = await decide(request, decision, { ...options, expected: preview });
   // result.status, grantUrl, receiptUrl, notified, expiryEnforced, choices
 }
-// Deny: await decide(request, { approve: false }, options).
+// Deny: await deny(request, options). It returns { status: "denied", receiptUrl?, notified }.
 // Detect: await accessModel({ fetch: authenticatedFetch, storage, target? }).
 ```
 
@@ -1466,13 +1468,39 @@ lies inside the owner's `storage` asks for exactly that resource. It is listed u
 (and in `dataTypes`, with its own `modesByType`), resolves to itself and never through the Type
 Index, and every rule below applies to it unchanged. A request that declares any class keeps the
 class meaning: a resource named beside the class is shown, never granted. Beyond the refusals for
-every approval, such a request can never share the owner's own WebID document, the inbox holding the
-request, anything in that inbox, or a folder that contains either. A target that no longer exists
+every approval, such a request can never share a place that says who the owner is or who may open
+their things, anything in one, or a folder that holds one: the WebID document, the inbox holding the
+request, whatever the profile and its preferences file link to (`ldp:inbox`, Type Indexes,
+preferences, `rdfs:seeAlso`), and the suite's own `groups/`, `profile/`, `inbox/`, `inbox-<id>/`,
+`agent/`, `private/pkg/`, `wallet/`, `access-manager/`, `integrations/connections.json` and folders
+that start with a dot. A target that no longer exists
 (404 or 410) is refused with `RequestTargetMissingError` (`target` names it), in the preview and
 again before anything is written. A folder's role covers everything inside it, now and later: say so
 to the owner (`target.url` ends in `/`). A grant is for an address, so whatever the owner later keeps
 at that address is what the requester reads. Show the owner the file's name as *they* store it, never
 text from the request.
+
+**Never editable from a request.** Whatever is asked for, by address or as a kind of data, and
+whatever an app adds to it, an approval refuses to give Editor on a document that controls access or
+identity, wherever it is kept (`RequestControlDocumentError`): a group of people (`vcard:Group`,
+`foaf:Group`, or an untyped subject with `vcard:hasMember`), a Type Index, a profile, access rules, or
+RDF that doesn't parse. For a folder every document inside is looked at, up to 500 files and folders;
+more is refused. The people a tracker assigns tasks to (`wf:assigneeGroup`) and things with a type of
+their own, such as chat rooms, are not groups here. This is checked when the owner approves. An editor
+of a folder can still add such a document later, so never point `acl:agentGroup` at a folder that
+others can edit.
+
+**Mixed requests.** A request that declares no class and names both a resource in the storage and
+something else (`isMixedRequest`) is listed with everything it names and never approved
+(`MixedRequestError`), only denied.
+
+**Denying where nothing can be approved.** `deny(request, options)` is `decide()` with
+`approve: false`, except where the storage can keep no private record of a decision, so that no
+approval works either: an access model this can't write, rules above the storage that its owner can't
+read (a server whose root all its people share), or a records folder open to others. There it deletes
+the request (`If-Match`) and tells the requester; the result has no `receiptUrl`. A server that is
+only failing (5xx, 429) keeps the request. A request that says approving had started is deleted only
+when there is no records folder at all.
 
 An app may need more than the file itself to open it (a document's folder, a note's pictures).
 `options.companions(resource, role)` returns those as `{ url, role }[]`, from the owner's own code.
@@ -1482,10 +1510,12 @@ no longer exist are left out, and at most 100 targets are shared. It is not call
 approval is resumed. `options.resourceName`, the owner's own name for the file, is sent to the
 requester with an approval and never with a denial.
 
-`listRequests({ fetch, webId, storage, inbox?, profile?, publicFetch?, signal? })` discovers
+`listRequests({ fetch, webId, storage, inbox?, profile?, publicFetch?, signal?, onTruncated? })` discovers
 `ldp:inbox` unless supplied. A WebID profile inside `storage` is read with `fetch`; one hosted
-elsewhere is read only through `publicFetch` (never the session), and is skipped without it. It visits at most 100 inbox members and reads at most 256 KiB per RDF document,
-including streamed responses. Results can be incomplete at these caps. A malformed, oversized,
+elsewhere is read only through `publicFetch` (never the session), and is skipped without it. It reads the newest 100 inbox members, by the `dct:modified` dates
+in the inbox's listing (the server's order where it gives none), and at most 256 KiB per document (4 MiB
+for the listing), including streamed responses. When there are more, `onTruncated(listed, read)` says
+so: tell the owner. A malformed, oversized,
 missing, or non-request member becomes `{ id, status: "unreadable" }`; containers and ACLs are skipped.
 Other statuses are `pending`, `approving`, `approved`, and `denied`. Entries carry `requester`,
 notification-local `requesterName?`, `purpose?` (IRI or label), `message?` (the requester's
@@ -1732,9 +1762,13 @@ purpose and `requesterName` are capped at `MAX_PURPOSE_LENGTH` (500), `message` 
 validated before any I/O. The inbox is `inbox`, else the single NamedNode `ldp:inbox` of the
 owner's profile (`owner`, else the targets' storage description's `solid:owner`), and must be a
 container without query or fragment. Community Solid Server names no owner, and links no storage from
-a refusal: then `<root>profile/card#me` is read through `publicFetch` only, for the described root or
-else for up to three folders above the targets, outermost first, and is believed only when that
-profile itself names exactly that root as its `pim:storage`. Its inbox is reached without the
+a refusal: then `<root>profile/card#me` is read through `publicFetch` only, and is believed only when
+that profile itself names exactly that root as its `pim:storage`. The root is never assumed: it is the
+nearest folder above the first target, at most three deep, that the server types `pim:Storage` to
+anybody. Each folder on the way, and `<root>profile/`, must be shown not to be another storage, by
+being readable without that type or, when hidden, by having no `.well-known/solid` description on a
+server whose root has one. On a host that people share by path, somebody can be called "profile", so
+anything unclear is refused with `no-inbox`: ask the person to contact the owner themselves. Its inbox is reached without the
 session. Transport: the session `fetch` (optional) reads storage
 discovery only on the first target's origin, and reads the profile and POSTs only inside the
 targets' storage root as its storage description establishes it (an ancestor advertising

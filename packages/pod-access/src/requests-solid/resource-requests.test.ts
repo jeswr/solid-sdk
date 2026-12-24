@@ -1,7 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // Requests for one exact file or folder (sst-c88c), stamped records (sst-50a2) and finding an owner
 // that the server does not name.
-import type { Term } from "@rdfjs/types";
 import { DataFactory, Parser, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -11,6 +10,7 @@ import {
   decisionUrl,
   INBOX,
   OWNER,
+  offer,
   POD,
   PREFIXES,
   RECORDS,
@@ -40,37 +40,14 @@ import {
   requestedResources,
   SOLID,
 } from "./index.js";
-import { turtle, values } from "./rdf.js";
+import { values } from "./rdf.js";
 
 const ALICE = `${POD}contacts/alice.ttl`;
 const REPORT = `${POD}docs/report.ttl`;
 const FOLDER = `${POD}docs/`;
 const PICTURE = `${POD}docs/media/plan.png`;
 const EDITOR = ["append", "read", "write"];
-const nn = DataFactory.namedNode;
 
-async function offer(
-  rules: [string, string[]][],
-  { classes = [], id = REQUEST, agent = REQUESTER } = {} as {
-    classes?: string[];
-    id?: string;
-    agent?: string;
-  },
-) {
-  const dataset = new Store();
-  const root = properties(nn(id), dataset);
-  root.add(RDF.type, ODRL.Offer);
-  for (const type of classes) root.add(ACCM.dataClass, type);
-  for (const [target, modes] of rules)
-    for (const mode of modes) {
-      const permission = properties(DataFactory.blankNode(), dataset);
-      permission.add(`${ODRL.ns}assignee`, agent);
-      permission.add(`${ODRL.ns}target`, target);
-      permission.add(`${ODRL.ns}action`, ODRL.ns + mode);
-      root.terms(`${ODRL.ns}permission`).add(permission as Term);
-    }
-  return turtle(dataset);
-}
 /** The owner's Type Index says this IRI stands for a contact: it must never be asked. */
 function decoyIndex(type: string) {
   const dataset = new Store();
@@ -527,10 +504,24 @@ describe("asking an owner the server does not name", () => {
   const PodRoot = "https://pod.example/alice/";
   const AliceId = `${PodRoot}profile/card#me`;
   const Target = `${PodRoot}docs/rota.ttl`;
+  const turtleHeaders = { headers: { "content-type": "text/turtle" } };
+  const StorageType = "http://www.w3.org/ns/pim/space#Storage";
   const profile = (id: string, storage: string, inbox = `<${id}> ldp:inbox <../inbox/> .`) =>
     `${PREFIXES}<${id}> pim:storage <${storage}> . ${inbox}`;
-  /** Community Solid Server 7: a refusal links no storage description and names nobody. */
-  function server(documents: Record<string, string>) {
+  /**
+   * Community Solid Server 7: a refusal links no storage description and names nobody. The host's
+   * own root and every storage below it are typed as storages to anybody, and each describes itself.
+   */
+  function server(
+    documents: Record<string, string>,
+    {
+      storages = [POD, PodRoot],
+      override = () => undefined,
+    }: {
+      storages?: string[];
+      override?: (method: string, url: string) => Response | undefined;
+    } = {},
+  ) {
     const calls: { via: "session" | "public"; method: string; url: string; init?: RequestInit }[] =
       [];
     const answer =
@@ -539,11 +530,21 @@ describe("asking an owner the server does not name", () => {
         const url = String(input).split("#")[0] as string;
         const method = init?.method ?? "GET";
         calls.push({ via, method, url, ...(init && { init }) });
+        const special = override(method, url);
+        if (special) return special;
         if (method === "POST") return new Response(null, { status: 201 });
+        const turtleType = { "content-type": "text/turtle" };
         const body = documents[url];
-        return body === undefined
-          ? new Response(null, { status: url === Target ? 403 : 404 })
-          : new Response(body, { headers: { "content-type": "text/turtle" } });
+        if (body !== undefined) return new Response(body, { headers: turtleType });
+        if (storages.includes(url))
+          return new Response(null, {
+            headers: { ...turtleType, link: `<${StorageType}>; rel="type"` },
+          });
+        const described = storages.find((root) => url === `${root}.well-known/solid`);
+        if (described)
+          return new Response(`<${described}> a <${StorageType}>.`, { headers: turtleType });
+        if (url === Target) return new Response(null, { status: 403 });
+        return new Response(null, { status: url.endsWith("/") ? 401 : 404 });
       };
     return { calls, session: answer("session"), publicFetch: answer("public") };
   }
@@ -618,6 +619,103 @@ describe("asking an owner the server does not name", () => {
     await expect(ask({ session: pods.session })).rejects.toThrow(AccessRequestError);
     await expect(ask(pods, [Target, "https://pod.example/bob/docs/x.ttl"])).rejects.toMatchObject({
       code: "no-inbox",
+    });
+  });
+
+  describe("on a host that people share", () => {
+    const refused = async (pods: ReturnType<typeof server>, targets = [Target]) => {
+      await expect(ask(pods, targets)).rejects.toMatchObject({ code: "no-inbox" });
+      expect(pods.calls.some(({ method }) => method === "POST")).toBe(false);
+    };
+    /** Somebody took the name "profile": their pod is where the host's own owner would be. */
+    const taken = `${POD}profile/`;
+    const planted = {
+      [`${taken}card`]: `${profile(`${taken}card#me`, POD)} <${taken}card#me> pim:storage <${taken}> .`,
+    };
+
+    it("never asks somebody whose name is profile", async () => {
+      const storages = [POD, PodRoot, taken];
+      // Alice has no profile of her own, or hers says nothing: still not Mallory's to answer.
+      await refused(server(planted, { storages }));
+      await refused(server({ ...planted, [`${PodRoot}profile/card`]: "" }, { storages }));
+      // A file straight under the host, where no nearer storage could answer.
+      await refused(server(planted, { storages }), [`${POD}docs/rota.ttl`]);
+      // The same when Mallory hides that the folder is a storage.
+      const hides = (method: string, url: string) =>
+        method === "HEAD" && url === taken ? new Response(null, { status: 401 }) : undefined;
+      await refused(server(planted, { storages, override: hides }), [`${POD}docs/rota.ttl`]);
+      // Alice, whose storage the server does establish, is still asked.
+      const alice = { ...planted, [`${PodRoot}profile/card`]: profile(AliceId, PodRoot) };
+      expect(await ask(server(alice, { storages }))).toEqual({ inbox: `${PodRoot}inbox/` });
+    });
+
+    it("asks a storage whose own root is private, by its description", async () => {
+      const hides = (method: string, url: string) =>
+        method === "HEAD" && url === PodRoot ? new Response(null, { status: 401 }) : undefined;
+      // The nearest storage it can show is the host's: Alice's is hidden but described.
+      await refused(server(planted, { override: hides }));
+    });
+
+    it("asks the owner of a host that is one storage", async () => {
+      const own = { [`${POD}profile/card`]: profile(OWNER, POD) };
+      const pods = server(own, { storages: [POD] });
+      expect(await ask(pods, [`${POD}docs/a/b/c/rota.ttl`])).toEqual({ inbox: INBOX });
+    });
+
+    it("needs no description where every folder can be looked at", async () => {
+      const own = { [`${POD}profile/card`]: profile(OWNER, POD) };
+      const open = (method: string, url: string) =>
+        method === "HEAD" && url !== POD && url.endsWith("/") ? new Response(null) : undefined;
+      const pods = server(own, { storages: [POD], override: open });
+      expect(await ask(pods, [`${POD}docs/rota.ttl`])).toEqual({ inbox: INBOX });
+      expect(pods.calls.some(({ url }) => url.endsWith("/.well-known/solid"))).toBe(false);
+    });
+
+    it("doesn't take a hidden folder for part of the storage unless the server describes them", async () => {
+      const own = { [`${POD}profile/card`]: profile(OWNER, POD) };
+      for (const answer of [
+        () => new Response(null, { status: 404 }),
+        () => new Response(null, { status: 401 }),
+        () => new Response(null, { status: 500 }),
+        () => new Response(`<${PodRoot}> a <${StorageType}>.`, turtleHeaders),
+        () => new Response("not turtle <", turtleHeaders),
+      ])
+        await refused(
+          server(own, {
+            storages: [POD],
+            override: (_, url) => (url === `${POD}.well-known/solid` ? answer() : undefined),
+          }),
+          [`${POD}docs/rota.ttl`],
+        );
+    });
+
+    it.each([500, 429, 302])("sends nothing when a folder answers %i", async (status) => {
+      const own = { [`${POD}profile/card`]: profile(OWNER, POD) };
+      for (const folder of [`${POD}docs/`, taken, POD])
+        await refused(
+          server(own, {
+            storages: [POD],
+            override: (method, url) =>
+              method === "HEAD" && url === folder ? new Response(null, { status }) : undefined,
+          }),
+          [`${POD}docs/rota.ttl`],
+        );
+    });
+
+    it("sends nothing where no folder is a storage, or the storage is somebody else's too", async () => {
+      const own = { [`${PodRoot}profile/card`]: profile(AliceId, PodRoot) };
+      await refused(server(own, { storages: [] }));
+      await refused(server(own), [Target, `${POD}bob/docs/x.ttl`]);
+      // A storage inside Alice's holds the file, and has no profile.
+      await refused(server(own, { storages: [POD, PodRoot, `${PodRoot}docs/`] }));
+      // Only a type the folder gives itself counts, not one it gives something else.
+      const about = (method: string, url: string) =>
+        method === "HEAD" && url === PodRoot
+          ? new Response(null, {
+              headers: { link: `<${StorageType}>; rel="type"; anchor="${POD}"` },
+            })
+          : undefined;
+      await refused(server(own, { override: about, storages: [PodRoot] }));
     });
   });
 

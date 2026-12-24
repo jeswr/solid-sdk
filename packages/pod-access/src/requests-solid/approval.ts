@@ -20,7 +20,13 @@ import {
   roleFor,
   UnsupportedAccessModelError,
 } from "./acl.js";
-import { ApprovalRevokedError, DecisionPreviewConflictError } from "./errors.js";
+import { assertEditable, linkedControls } from "./controls.js";
+import {
+  ApprovalRevokedError,
+  DecisionPreviewConflictError,
+  MixedRequestError,
+  RequestControlDocumentError,
+} from "./errors.js";
 import {
   agentUrl,
   httpUrl,
@@ -30,6 +36,7 @@ import {
   put,
   RequestConflictError,
   read,
+  remove,
   requireStrongEtag,
   scoped,
   transport,
@@ -42,7 +49,13 @@ import {
   type RequestMode,
 } from "./inbox.js";
 import { set, turtle, values } from "./rdf.js";
-import { assertGrantable, assertSharable, requestedResources } from "./resources.js";
+import {
+  assertGrantable,
+  assertSharable,
+  isKeptPlace,
+  isMixedRequest,
+  requestedResources,
+} from "./resources.js";
 import { resolveTargets } from "./targets.js";
 import { ACCM, DCT, DPV, LDP, RDF } from "./vocab.js";
 
@@ -138,6 +151,14 @@ export interface DecisionResult {
     expiresAt?: Date;
   };
   /** Always false: expiresAt is receipt metadata; WAC/ACP roles do not enforce it. */
+  expiryEnforced: false;
+}
+
+/** What `deny()` did. Without a `receiptUrl` the request was deleted, as no record could be kept. */
+export interface DenialResult {
+  status: "denied";
+  receiptUrl?: string;
+  notified: boolean;
   expiryEnforced: false;
 }
 
@@ -822,12 +843,50 @@ async function notify(
 }
 
 /**
+ * Whether decisions can't be recorded here at all, so that no approval can work either: an access
+ * model this can't write, rules above the storage that its owner can't read, or a records folder
+ * that isn't the owner's alone. A server that is merely down is none of these.
+ */
+export function recordsRefused(error: unknown): boolean {
+  return (
+    error instanceof UnsupportedAccessModelError ||
+    (error instanceof Error &&
+      /^(?:The server's (?:root access rules are unreadable|parent access rules can't be checked)|The access records folder (?:is shared|does not give|already has|has records))/.test(
+        error.message,
+      ) &&
+      !error.message.includes("try again)"))
+  );
+}
+
+/**
+ * Deny where nothing can be recorded: delete the request, so that it stops waiting, and tell the
+ * person who asked. Nobody's access changes. A request that says approving had started is deleted
+ * only when there is no records folder, so no approval of the owner's can have been half applied.
+ */
+async function denyUnrecorded(
+  id: string,
+  storage: string,
+  options: DecideOptions,
+  fetchFn: typeof fetch,
+  cause: unknown,
+): Promise<DenialResult> {
+  const { entry, etag } = await current(id, fetchFn);
+  if (entry.status === "approving") {
+    const records = await fetchFn(recordsFolder(storage), { method: "HEAD" });
+    if (records.status !== 404) throw cause;
+  } else if (entry.status !== "pending") throw cause;
+  if (!(await remove(id, etag, fetchFn))) throw await conflict(id, fetchFn);
+  return { status: "denied", notified: await notify(entry, false, options), expiryEnforced: false };
+}
+
+/**
  * Decide an explicitly user-confirmed request; entry.id is re-read, never trusted as state.
  * Supports WAC and the roles layer's CSS ACP subset; unknown/mixed models and unsupported
  * ACP dialects fail closed. Storage, records and targets must agree on the model.
  * Approving retries use the persisted snapshot; omitted role/expiry are compared as values.
  * Inbox children must be owner-write-only (public Append to the inbox is fine): a hash
  * is an idempotency key, not an authenticity proof for requester-writable snapshots.
+ * Where no record can be kept, denying is refused too: `deny()` works there.
  */
 export async function decide(
   entry: Pick<AccessRequestEntry, "id">,
@@ -835,6 +894,26 @@ export async function decide(
   options: DecideOptions,
 ): Promise<DecisionResult> {
   return (await runDecision(entry, decision, options, false)) as DecisionResult;
+}
+
+/**
+ * Deny a request wherever it was sent. Like `decide(entry, { approve: false }, options)`, except on
+ * a storage where no record of a decision can be kept, so that nothing can be approved either
+ * (`recordsRefused`): the request is then deleted, instead of waiting for good.
+ */
+export async function deny(
+  entry: Pick<AccessRequestEntry, "id">,
+  options: Omit<DecideOptions, "expected">,
+): Promise<DenialResult> {
+  try {
+    const { receiptUrl, notified } = await decide(entry, { approve: false }, options);
+    return { status: "denied", receiptUrl, notified, expiryEnforced: false };
+  } catch (error) {
+    if (!recordsRefused(error)) throw error;
+    const storage = options.storage.endsWith("/") ? options.storage : `${options.storage}/`;
+    const fetchFn = transport(options.fetch, options.signal);
+    return denyUnrecorded(scoped(storage, entry.id), storage, options, fetchFn, error);
+  }
 }
 
 /** Resolve and check exactly what decide() would do, without sealing records or writing. */
@@ -962,6 +1041,7 @@ async function runDecision(
     await validateSnapshot(snapshot, parsed, slot.url, options);
     if (parsed.status === "pending") await moveToApproving(request, id, snapshot, fetchFn);
   } else {
+    if (isMixedRequest(parsed, storage)) throw new MixedRequestError();
     const dataTypes = [...new Set(decision.dataTypes ?? parsed.dataTypes)].sort();
     if (dataTypes.length === 0 || !dataTypes.every((type) => parsed.dataTypes.includes(type)))
       throw new Error("Approved dataTypes must be a nonempty requested subset");
@@ -978,7 +1058,12 @@ async function runDecision(
     const granted: string[] = [];
     // A file or folder asked for by its own address resolves to itself and nothing else.
     const resources = new Set(requestedResources(parsed, storage));
-    const sharing = { storage, webId: owner, request: id };
+    const sharing = {
+      storage,
+      webId: owner,
+      request: id,
+      linked: await linkedControls(options),
+    };
     for (const type of dataTypes) {
       const typeModes = (parsed.modesByType[type] ?? []).filter(
         (mode) => !viewer || mode === "read",
@@ -1029,6 +1114,13 @@ async function runDecision(
         [...ROLE_MODES[roleFor([...(perTarget.get(target) as Set<RequestMode>)])]],
       ]),
     ) as Record<string, RequestMode[]>;
+    // A kind of data the owner registered may include their profile: others may read it so.
+    for (const target of targets.filter((url) =>
+      targetModes[url]?.some((mode) => mode !== "read"),
+    )) {
+      if (isKeptPlace(target, sharing)) throw new RequestControlDocumentError(target);
+      await assertEditable(target, options);
+    }
     const modes = [...new Set(Object.values(targetModes).flat())].sort();
     snapshot = {
       grantId: "", // Derived only once the records folder has been sealed.

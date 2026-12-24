@@ -227,15 +227,17 @@ async function discover(
   let model: "wac" | "acp" | undefined;
   for await (const { resource: current, head } of walkResources(resource, options)) {
     const strictAncestor = options.requireAncestorAccess;
-    const parentRefusal = () =>
+    const parentRefusal = ({ status } = { status: 0 }) =>
       roleError(
         "invalid-response",
         current,
-        current === root
+        (current === root
           ? `The server's root access rules are unreadable at ${current}`
-          : `The server's parent access rules can't be checked at ${current}`,
+          : `The server's parent access rules can't be checked at ${current}`) +
+          // A server that is down or busy may answer next time: callers can tell it apart.
+          (status >= 500 || status === 429 ? ` (${status}, try again)` : ""),
       );
-    if (strictAncestor && !head.ok) throw parentRefusal();
+    if (strictAncestor && !head.ok) throw parentRefusal(head);
     requireOk(head, current);
     if (current === resource) resourceEtag = head.headers.get("etag");
     const endpoints = [
@@ -256,7 +258,7 @@ async function discover(
         headers: { accept: "text/turtle, application/ld+json;q=0.9" },
       });
       const exists = response.status !== 404;
-      if (strictAncestor && exists && !response.ok) throw parentRefusal();
+      if (strictAncestor && exists && !response.ok) throw parentRefusal(response);
       if (exists) {
         requireOk(response, endpoint);
         if (response.status !== 200)

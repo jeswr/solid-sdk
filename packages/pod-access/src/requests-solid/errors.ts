@@ -32,3 +32,19 @@ export class ApprovalRevokedError extends Error {
     this.name = "ApprovalRevokedError";
   }
 }
+
+/** Editing this would let the requester change who the owner is, or who may open their things. */
+export class RequestControlDocumentError extends Error {
+  constructor(readonly target: string) {
+    super(`${target} controls who has access, so editing it can't be approved from a request`);
+    this.name = "RequestControlDocumentError";
+  }
+}
+
+/** The request names files and kinds of data together without saying which it means. */
+export class MixedRequestError extends Error {
+  constructor() {
+    super("This request asks for files and kinds of data at once, so it can't be approved");
+    this.name = "MixedRequestError";
+  }
+}

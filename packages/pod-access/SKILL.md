@@ -298,7 +298,7 @@ Finishing a half-applied approval refuses with exported `ApprovalRevokedError` w
 record or receipt says it was revoked; the check runs before the first target and before each
 later one. A finish racing a revoke can still re-apply one target: revoke again afterwards.
 
-`request()` (typed `AccessRequestError` codes) and `denyUnreadable` are detailed in README; a request with no declared class for a URL in the owner's storage grants exactly that URL (`resources.ts`), plus the owner app's `companions`.
+`request()` (typed `AccessRequestError` codes), `denyUnreadable`, `deny()` (use it to deny: it also works where no approval can) and what is never approvable are detailed in README; a request with no declared class for a URL in the owner's storage grants exactly that URL (`resources.ts`), plus the owner app's `companions`.
 
 `listRequests` display fields and class approval rules are in [request and notification details](references/requests-and-notifications.md).
 

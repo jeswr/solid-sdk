@@ -10,6 +10,7 @@ import { accmTerm } from "./canonical-vocab.js";
 import {
   agentUrl,
   httpUrl,
+  MAX_LISTING_BYTES,
   MAX_MEMBERS,
   publicTransport,
   read,
@@ -79,6 +80,8 @@ export interface ListRequestsOptions {
    */
   publicFetch?: typeof fetch;
   signal?: AbortSignal;
+  /** Called when the inbox holds more than was read: the newest `read` of `listed` items. */
+  onTruncated?: (listed: number, read: number) => void;
 }
 
 const ACTIONS: Readonly<Record<string, RequestMode>> = Object.freeze({
@@ -247,8 +250,8 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
   }
 }
 
-/** Anchor membership to the requested container; hostile sibling subjects carry no authority. */
-export function members(dataset: DatasetCore, container: string): string[] {
+/** Every child a listing names; hostile sibling subjects carry no authority. */
+export function childrenOf(dataset: DatasetCore, container: string): string[] {
   const node = new Container(container, dataset, DataFactory);
   const out: string[] = [];
   // The upstream all-or-nothing getter can throw on a malformed sibling: filter each term first.
@@ -258,9 +261,23 @@ export function members(dataset: DatasetCore, container: string): string[] {
   )) {
     if (q.object.termType !== "NamedNode") continue;
     out.push(q.object.value);
-    if (out.length >= MAX_MEMBERS) break;
   }
   return [...new Set(out)];
+}
+
+/** At most MAX_MEMBERS children, in the server's order: callers refuse a listing that reaches it. */
+export function members(dataset: DatasetCore, container: string): string[] {
+  return childrenOf(dataset, container).slice(0, MAX_MEMBERS);
+}
+
+/** Newest first by the dates the listing itself gives, then what it doesn't date, in its order. */
+function newestFirst(dataset: DatasetCore, urls: readonly string[]): string[] {
+  const dated = urls.map((url) => {
+    const time = Date.parse(values(dataset, url, DCT.modified)[0] ?? "");
+    return { url, time: Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time };
+  });
+  // Two without dates give NaN: like equal dates, they keep the listing's order.
+  return dated.sort((a, b) => b.time - a.time || 0).map(({ url }) => url);
 }
 
 /** The owner's storage-scoped ldp:inbox (supplied, or from the profile), if there is one. */
@@ -285,17 +302,19 @@ export function isListedMember(member: string): boolean {
   return !member.endsWith("/") && !member.endsWith(".acl");
 }
 
-/** Discover ldp:inbox and list at most MAX_MEMBERS, each bounded to MAX_NOTIFICATION_BYTES. */
+/** Discover ldp:inbox and list its newest MAX_MEMBERS, each bounded to MAX_NOTIFICATION_BYTES. */
 export async function listInbox(options: ListRequestsOptions): Promise<AccessRequestEntry[]> {
   const fetchFn = transport(options.fetch, options.signal);
   const inbox = await discoverInbox(options, fetchFn);
   if (inbox === undefined) return [];
-  const listing = await read(inbox, fetchFn);
+  const listing = await read(inbox, transport(options.fetch, options.signal, MAX_LISTING_BYTES));
   if (!listing) return [];
+  const all = childrenOf(listing.dataset, inbox).filter(isListedMember);
+  const newest = newestFirst(listing.dataset, all).slice(0, MAX_MEMBERS);
+  if (newest.length < all.length) options.onTruncated?.(all.length, newest.length);
   const out: AccessRequestEntry[] = [];
-  for (const member of members(listing.dataset, inbox)) {
+  for (const member of newest) {
     options.signal?.throwIfAborted();
-    if (!isListedMember(member)) continue;
     try {
       const id = scoped(options.storage, member);
       const notification = await read(id, fetchFn);

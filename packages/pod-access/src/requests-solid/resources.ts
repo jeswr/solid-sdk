@@ -21,6 +21,19 @@ export function requestedResources(
 }
 
 /**
+ * A request that declares no class and names both something in the storage and something else, which
+ * could only be a kind of data. No sender in the suite makes one, and an owner shown the file could
+ * miss the rest, so it is never approved.
+ */
+export function isMixedRequest(
+  entry: Pick<RequestEntry, "dataTypes" | "declaredDataTypes">,
+  storage: string,
+): boolean {
+  const { length } = requestedResources(entry, storage);
+  return length > 0 && length < entry.dataTypes.length;
+}
+
+/**
  * Targets an approval may never grant: see `isGrantableTarget` (outside storage, the storage
  * root, the owner's settings, access-control and metadata documents and ambiguous encodings).
  */
@@ -36,23 +49,61 @@ const folded = (url: string) =>
   decodeURIComponent(new URL(url).pathname).toUpperCase().toLowerCase();
 
 /**
- * A resource somebody else named, or a file an app adds to it: besides `assertGrantable`, never the
- * owner's own WebID document (an editor of it could take over the account), the inbox that holds
- * the request, anything in that inbox, or a folder that holds either.
+ * Where the suite keeps what decides who the owner is and who may open their things, beside
+ * `settings/`, which `isGrantableTarget` refuses: sharing groups (`groups/`, trusted by the server),
+ * profiles, inboxes, what assistants may do and see, credentials, older decision records and the list
+ * of connected services.
  */
-export function assertSharable(
-  target: string,
-  owner: { storage: string; webId: string; request: string },
-): void {
-  assertGrantable(target, owner.storage);
+const KEPT: readonly string[] = [
+  "groups/",
+  "profile/",
+  "inbox/",
+  "agent/",
+  "private/pkg/",
+  "wallet/",
+  "access-manager/",
+  "integrations/connections.json",
+];
+/** `.well-known/` and other server folders, and the further inboxes `inbox-1a2b3c4d/`. */
+const KEPT_NAME = /^(?:\.|inbox-[0-9a-f]{8}(?:\/|$))/;
+
+export interface Sharing {
+  storage: string;
+  webId: string;
+  request: string;
+  /** What the owner's profile links to (`linkedControls`), wherever it is kept. */
+  linked: readonly string[];
+}
+
+/** Whether `target` is, is inside, or holds one of the places that control access or identity. */
+export function isKeptPlace(target: string, owner: Sharing): boolean {
   const path = folded(target);
-  const inbox = folded(new URL(".", owner.request).href);
-  const holds = (kept: string) =>
-    path === kept || `${path}/` === kept || (path.endsWith("/") && kept.startsWith(path));
-  if (
-    holds(inbox) ||
-    path.startsWith(inbox) ||
-    (new URL(owner.webId).origin === new URL(target).origin && holds(folded(owner.webId)))
-  )
+  const root = folded(owner.storage);
+  const { origin } = new URL(target);
+  const kept = [
+    ...KEPT.map((place) => root + place),
+    ...[new URL(".", owner.request).href, owner.webId, ...owner.linked]
+      .filter((url) => new URL(url).origin === origin)
+      .map(folded),
+  ];
+  return (
+    KEPT_NAME.test(path.slice(root.length)) ||
+    kept.some(
+      (place) =>
+        path === place ||
+        `${path}/` === place ||
+        (path.endsWith("/") && place.startsWith(path)) ||
+        (place.endsWith("/") && path.startsWith(place)),
+    )
+  );
+}
+
+/**
+ * A resource somebody else named, or a file an app adds to it: besides `assertGrantable`, never one
+ * of the places that control access or identity, or a folder that holds one.
+ */
+export function assertSharable(target: string, owner: Sharing): void {
+  assertGrantable(target, owner.storage);
+  if (isKeptPlace(target, owner))
     throw new Error(`${target} can't be shared through an access request`);
 }
