@@ -1,12 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it, vi } from "vitest";
+import "./drive-ui-dom";
 import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
 import { listTrash } from "../src/apps/drive/lib/operations/operations";
 import { axes, cells, LOCAL_ORIGIN, sheetStates } from "../src/apps/sheets/lib/collaboration/model";
 import type { WorkbookCollaboration } from "../src/apps/sheets/lib/collaboration/persistence";
 import { harness, POD, snapshot, WEBID } from "./sheets-workbook-helpers";
 
-async function edited() {
+async function edited(online = true) {
   const pod_ = await harness();
   const book = await pod_.service.create({ title: "Budget", snapshot: snapshot() });
   const open = async () =>
@@ -22,6 +23,13 @@ async function edited() {
     ReturnType<ReturnType<typeof sheetStates>["get"]>
   >;
   const { rowIds, colIds } = axes(state);
+  // Writes to the log fail from here on.
+  if (!online)
+    pod_.setHook(({ method, url }) =>
+      method === "PUT" && url.startsWith(`${book.container}collab/`)
+        ? new Response(null, { status: 503 })
+        : undefined,
+    );
   collaboration.doc.transact(
     () => cells(state).set(`${rowIds[1]}|${colIds[0]}`, { v: "Only in the log", t: 1 }),
     LOCAL_ORIGIN,
@@ -39,6 +47,18 @@ it("moves a spreadsheet to Drive's Trash under its title, and restores its log w
   expect([entry?.name, entry?.original]).toEqual(["Budget", book.container]);
   expect(await trashed.restore()).toBe(book.container);
   expect((await service.list()).map(({ title }) => title)).toEqual(["Budget"]);
+  const back = await open();
+  expect(JSON.stringify(sheetStates(back.doc).toJSON())).toContain("Only in the log");
+  await back.destroy();
+});
+
+it("keeps edits the pod has not received on this device, for when the spreadsheet is back", async () => {
+  const { service, book, open, setHook, collaboration } = await edited(false);
+  await expect(collaboration.flush()).rejects.toThrow();
+  const trashed = await service.trash(book.container, "Budget");
+  expect(trashed.whole).toBe(true);
+  setHook(() => undefined);
+  await trashed.restore();
   const back = await open();
   expect(JSON.stringify(sheetStates(back.doc).toJSON())).toContain("Only in the log");
   await back.destroy();

@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
+import { openLocalMirror } from "@jeswr/y-solid/local";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { Doc } from "yjs";
 import {
   forgetOthersWorkbooks,
   showUnsentEdits,
@@ -70,12 +72,14 @@ async function shared(change: (snapshot: Snapshot) => Snapshot = (it) => it) {
       body: JSON.stringify(change(stored)),
     });
   }
-  const access = { writes: true, says: true };
+  const access = { writes: true, says: true, log: true };
   const writes: string[] = [];
   const bob = createDemoPod({ root: BOB.storageUrl, seed: [] });
   const fetchAsBob: typeof fetch = async (input, init) => {
     if (String(input).startsWith(BOB.storageUrl)) return bob.fetch(input, init);
     const method = init?.method ?? "GET";
+    if (!access.log && method === "GET" && /\/collab\/[^/]+\/\d[^/]*$/.test(String(input)))
+      return new Response(null, { status: 403 });
     if (!["GET", "HEAD"].includes(method)) {
       if (!access.writes) return new Response(null, { status: 403 });
       writes.push(`${method} ${String(input).slice(book.container.length)}`);
@@ -154,6 +158,12 @@ it("says nothing about edits that all arrived, or that another account made", as
   const writer = await here.collaborate(service, opened.snapshot);
   write(writer, "Sent");
   await writer.destroy();
+  // Even while part of the log can't be read back.
+  here.access.log = false;
+  const partial = await here.collaborate(service, opened.snapshot, true);
+  expect([partial.skippedUpdates > 0, partial.unsent]).toEqual([true, false]);
+  await partial.destroy();
+  here.access.log = true;
   const viewer = await here.collaborate(service, opened.snapshot, true);
   expect([viewer.unsent, shown(viewer).includes("Sent")]).toEqual([false, true]);
   await viewer.destroy();
@@ -193,16 +203,19 @@ it("forgets other people's spreadsheets at sign-out, except the only copy of uns
   await writer.destroy();
   const own = workbookMirrorName(BOB.webId, `${BOB.storageUrl}sheets/mine/`);
   const other = workbookMirrorName("https://carol.example/#me", sent.book.container);
-  for (const name of [own, other, "suite.sheets.workbook:[broken"]) {
+  for (const name of [own, other, "suite.sheets.workbook:[broken]"]) {
     await new Promise<void>((resolve) => {
       indexedDB.open(name).onsuccess = () => resolve();
     });
   }
   rememberWorkbook(BOB.webId, sent.book.container, "Budget");
   rememberWorkbook(BOB.webId, "https://carol.example/sheets/read-only/", "Only read");
+  // Closed before its first edit was kept.
+  const unused = workbookMirrorName(BOB.webId, "https://carol.example/sheets/unused/");
+  await (await openLocalMirror(unused, new Doc())).destroy();
   await forgetOthersWorkbooks(BOB);
   expect(localStorage).toHaveLength(0);
-  expect((await names()).sort()).toEqual([own, other, "suite.sheets.workbook:[broken"].sort());
+  expect((await names()).sort()).toEqual([own, other, "suite.sheets.workbook:[broken]"].sort());
 
   vi.stubGlobal("indexedDB", new IDBFactory());
   const refused = await shared();
@@ -229,7 +242,10 @@ it("forgets other people's spreadsheets at sign-out, except the only copy of uns
   expect(openedWorkbooks(BOB.webId)).toHaveLength(1);
 });
 
-it("clears by the list in a browser that can't name its databases, and without any", async () => {
+it.each([
+  ["can't name its databases", undefined],
+  ["refuses to", () => Promise.reject(new Error("Denied"))],
+])("clears by the list in a browser that %s", async (_why, databases) => {
   const here = await shared();
   const { service, opened } = await here.visit();
   await (await here.collaborate(service, opened.snapshot)).destroy();
@@ -238,12 +254,31 @@ it("clears by the list in a browser that can't name its databases, and without a
   vi.stubGlobal("indexedDB", {
     open: factory.open.bind(factory),
     deleteDatabase: factory.deleteDatabase.bind(factory),
+    databases,
   });
   await forgetOthersWorkbooks(BOB);
   expect(localStorage).toHaveLength(0);
   expect(await factory.databases()).toEqual([]);
+});
+
+it("keeps a spreadsheet listed while its copy can't be checked for unsent edits", async () => {
+  const container = "https://carol.example/sheets/plan/";
+  rememberWorkbook(BOB.webId, container, "Plan");
+  const databases = async () => [
+    {},
+    { name: "notes" },
+    { name: workbookMirrorName(BOB.webId, container) },
+  ];
+  const open = () => {
+    throw new DOMException("Storage denied", "SecurityError");
+  };
+  vi.stubGlobal("indexedDB", { databases, open });
+  await forgetOthersWorkbooks(BOB);
+  expect(openedWorkbooks(BOB.webId)).toHaveLength(1);
+  const doc = new Doc();
+  expect(await showUnsentEdits(BOB.webId, container, "x", doc, undefined)).toBe(false);
+  // Without any storage there is no copy to lose.
   vi.stubGlobal("indexedDB", undefined);
-  rememberWorkbook(BOB.webId, here.book.container, "Budget");
   await forgetOthersWorkbooks(BOB);
   expect(localStorage).toHaveLength(0);
 });
@@ -257,6 +292,10 @@ it("never changes someone else's workbook by opening it, and names it with the f
   expect((await service.openShared(here.book.container)).snapshot.id).toBe(opened.snapshot.id);
   expect(await here.collaborate(service, opened.snapshot)).toBeUndefined();
   expect(here.writes).toEqual([]);
+  here.access.writes = false;
+  const reader = await here.visit();
+  expect([reader.opened.readOnly, reader.opened.snapshot.id]).toEqual([true, undefined]);
+  here.access.writes = true;
   await service.save(here.book.container, opened.snapshot, opened.version);
   const stored = (await here.alice.service.open(here.book.container)).snapshot;
   expect(stored.id).toBe(opened.snapshot.id);

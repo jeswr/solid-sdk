@@ -740,10 +740,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     },
     async dropUnsent(container) {
       container = sharedLink(container);
-      await collaborations
-        .get(container)
-        ?.destroy()
-        .catch(() => {});
+      await collaborations.get(container)?.destroy();
       const { clearWorkbookMirrors } = await import("../collaboration/persistence");
       await clearWorkbookMirrors(options.webId, container);
     },

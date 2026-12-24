@@ -13,7 +13,7 @@ const NAME = /^suite\.sheets\.workbook:(\[.*\])(?::retired)?$/;
 /** The names of this device's databases; undefined in a browser that can't list them. */
 async function databases(): Promise<string[] | undefined> {
   if (typeof indexedDB === "undefined") return [];
-  const found = await indexedDB.databases?.().catch(() => []);
+  const found = await indexedDB.databases?.().catch(() => undefined);
   return found?.flatMap(({ name }) => name ?? []);
 }
 
@@ -58,8 +58,8 @@ export async function showUnsentEdits(
     } finally {
       await mirror.destroy();
     }
-  } catch (error) {
-    if (!(error instanceof local.LocalMirrorError)) throw error;
+  } catch {
+    // Unreadable, or kept by a newer version of the app: the workbook itself still opens.
     return false;
   } finally {
     copy.destroy();
