@@ -10,6 +10,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   Button,
+  Checkbox,
   EmptyState,
   ErrorState,
   IconButton,
@@ -23,6 +24,7 @@ import {
 import { ChevronLeft, ChevronRight, Download, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { saveBlob } from "@/lib/native/save-file";
+import { useDisplayNames } from "@/lib/profile/use-display-names";
 import {
   type Answer,
   answerTexts,
@@ -33,7 +35,7 @@ import {
   summarise,
 } from "../lib/answers";
 import { answersCsv, csvName } from "../lib/csv";
-import { MAX_ANSWERS, type ReceivedAnswers } from "../lib/data/store";
+import { type ReceivedAnswers, TooManyAnswersError } from "../lib/data/store";
 import { answersFolder } from "../lib/form-url";
 import { asked, type FormModel } from "../lib/questions";
 import { type FormEntry, useForms, useLibrary } from "./forms-context";
@@ -41,15 +43,17 @@ import { type FormEntry, useForms, useLibrary } from "./forms-context";
 export const answerViews = ["summary", "each", "table"] as const;
 export type AnswerView = (typeof answerViews)[number];
 const REFRESH_MS = 30_000;
+/** Anyone can put any address in an answer, so only so many are asked for a name at once. */
+const MAX_NAMES = 50;
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 const idOf = (answer: Answer) => answer.urls[0] as string;
 
 /** The answers to a form, read again while the page is open so that new ones appear. */
-function useAnswers(entry: FormEntry) {
+function useAnswers(entry: FormEntry, page: number) {
   const { put, session } = useForms();
   const { store } = useLibrary();
   const [received, setReceived] = useState<ReceivedAnswers>();
-  const [status, setStatus] = useState<"reading" | "ready" | "failed">("reading");
+  const [status, setStatus] = useState<"reading" | "ready" | "failed" | "too-many">("reading");
   const latest = useRef(entry);
   latest.current = entry;
   const { shape } = entry.model;
@@ -58,15 +62,16 @@ function useAnswers(entry: FormEntry) {
     const read = ++reads.current;
     setStatus("reading");
     try {
-      const next = await store.answers(latest.current.model);
+      const next = await store.answers(latest.current.model, page);
       if (read !== reads.current) return;
       setReceived(next);
       setStatus("ready");
-      if (!next.more) put({ ...latest.current, answers: next.answers.length });
-    } catch {
-      if (read === reads.current) setStatus("failed");
+      put({ ...latest.current, answers: next.pages > 1 ? next.total : next.answers.length });
+    } catch (error) {
+      if (read === reads.current)
+        setStatus(error instanceof TooManyAnswersError ? "too-many" : "failed");
     }
-  }, [store, put]);
+  }, [store, put, page]);
   useEffect(() => {
     let soon: ReturnType<typeof setTimeout> | undefined;
     const look = () => {
@@ -109,27 +114,44 @@ export function AnswersView({
   share: () => void;
 }) {
   const { store } = useLibrary();
-  const { received, status, refresh } = useAnswers(entry);
+  const [wanted, setWanted] = useState(0);
+  const { received, status, refresh } = useAnswers(entry, wanted);
   const [removing, setRemoving] = useState<{ urls: string[]; what: string }>();
   const [chosen, setChosen] = useState<string>();
   const heading = useRef<HTMLHeadingElement>(null);
   const form = entry.model;
+  const open = typeof entry.access === "object" && entry.access.status === "open";
+  if (status === "too-many")
+    return (
+      <EmptyState
+        title="Too much was sent to this form to show it"
+        body={
+          open
+            ? "Close the form so that no more can arrive. To start again, duplicate it from All forms, then delete this one."
+            : "To start again, duplicate the form from All forms, then delete this one."
+        }
+        {...(open && { primaryAction: <Button onClick={share}>Close the form</Button> })}
+      />
+    );
   if (!received)
     return status === "failed" ? (
       <ErrorState error="unreachable" actions={{ retry: () => void refresh() }} />
     ) : (
       <LoadingSkeleton preset="table" label="Loading answers…" />
     );
-  const { answers, unreadable, more } = received;
-  const open = typeof entry.access === "object" && entry.access.status === "open";
+  const { answers, unreadable, page, pages, total } = received;
+  const unopened =
+    typeof entry.access === "object" && entry.access.status === "closed" && entry.access.unopened;
   const remove = async () => {
     if (!removing) return;
+    const note = removing.urls.length > 8 ? toast.loading("Deleting…") : undefined;
     try {
       await store.deleteAnswers(removing.urls, form);
       toast.success(`${removing.what} deleted`);
     } catch {
-      toast.error("Couldn't delete that. Try again.");
+      toast.error("Couldn't delete all of that. Try again.");
     }
+    if (note !== undefined) toast.dismiss(note);
     heading.current?.focus();
     await refresh();
   };
@@ -143,14 +165,16 @@ export function AnswersView({
       <div className="fm-toolbar">
         <div>
           <h2 ref={heading} tabIndex={-1}>
-            {plural(answers.length, "answer")}
+            {plural(pages > 1 ? total : answers.length, "answer")}
           </h2>
           <p className="fm-muted" role="status">
             {status === "failed"
               ? "Couldn't check for new answers. These are the last ones we read."
               : open
                 ? "New answers appear here as they arrive."
-                : "The form is closed, so no new answers can arrive."}
+                : unopened
+                  ? "The form isn't open yet, so no answers can arrive."
+                  : "The form is closed, so no new answers can arrive."}
           </p>
         </div>
         <div className="fm-actions">
@@ -180,17 +204,38 @@ export function AnswersView({
           </Button>
         </div>
       </div>
-      {more && (
-        <p className="fm-notice">
-          There are more answers than we show at once. These are the newest {MAX_ANSWERS}.
-        </p>
+      {pages > 1 && (
+        <div className="fm-notice">
+          <p>
+            Page {page + 1} of {pages}, newest first. The summary, the table and the CSV file cover
+            this page only.
+          </p>
+          <div className="fm-actions">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={page === 0 || status === "reading"}
+              onClick={() => setWanted(page - 1)}
+            >
+              Newer page
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={page === pages - 1 || status === "reading"}
+              onClick={() => setWanted(page + 1)}
+            >
+              Older page
+            </Button>
+          </div>
+        </div>
       )}
       {unreadable.length > 0 && (
         <div className="fm-notice">
           <p>
             {plural(unreadable.length, "thing")} sent to this form{" "}
             {unreadable.length === 1 ? "isn't an answer" : "aren't answers"} we can read, so{" "}
-            {unreadable.length === 1 ? "it isn't" : "they aren't"} counted here.
+            {unreadable.length === 1 ? "it isn't" : "they aren't"} shown.
           </p>
           <Button
             size="sm"
@@ -203,7 +248,9 @@ export function AnswersView({
           </Button>
         </div>
       )}
-      {!answers.length ? (
+      {!answers.length && pages > 1 ? (
+        <p>There are no answers we can read on this page.</p>
+      ) : !answers.length ? (
         <EmptyState
           title="No answers yet"
           body={
@@ -270,7 +317,12 @@ export function AnswersView({
             <AnswersTable
               form={form}
               answers={answers}
-              remove={(answer) => setRemoving({ urls: answer.urls, what: "Answer" })}
+              remove={(chosen) =>
+                setRemoving({
+                  urls: chosen.flatMap(({ urls }) => urls),
+                  what: chosen.length === 1 ? "Answer" : plural(chosen.length, "answer"),
+                })
+              }
             />
           </TabsContent>
         </Tabs>
@@ -282,7 +334,7 @@ export function AnswersView({
               Delete {removing?.what === "Answer" ? "this answer" : removing?.what}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              It is removed from your storage. You can't undo this.
+              What you delete is removed from your storage and can't be brought back.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -297,12 +349,21 @@ export function AnswersView({
   );
 }
 
-/** Nobody checked who sent an answer, so a name in it is only ever something the sender said. */
+/**
+ * Nobody checked who sent an answer, so a name is only ever something the sender said. The name
+ * comes from the profile at the address they gave, which is shown with it.
+ */
 function Sender({ sender }: { sender: string | undefined }) {
+  const nameOf = useDisplayNames([sender]);
   return sender ? (
-    <p className="fm-sender">
-      They say they are <bdi>{sender}</bdi>. This hasn't been checked.
-    </p>
+    <div className="fm-sender">
+      <p>
+        They say they are <bdi>{nameOf(sender)}</bdi>. This hasn't been checked.
+      </p>
+      <p className="fm-muted">
+        Address they gave: <bdi>{sender}</bdi>
+      </p>
+    </div>
   ) : (
     <p className="fm-sender">They didn't say who they are.</p>
   );
@@ -415,58 +476,102 @@ function AnswersTable({
 }: {
   form: FormModel;
   answers: readonly Answer[];
-  remove: (answer: Answer) => void;
+  remove: (answers: Answer[]) => void;
 }) {
   const fields = asked(form);
+  const senders = [...new Set(answers.flatMap(({ sender }) => sender ?? []))];
+  const nameOf = useDisplayNames(senders.slice(0, MAX_NAMES));
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  // An answer that has gone since it was ticked no longer counts.
+  const chosen = answers.filter((answer) => ticked.has(idOf(answer)));
+  const tick = (ids: string[], on: boolean) =>
+    setTicked((current) => {
+      const next = new Set(current);
+      for (const id of ids)
+        if (on) next.add(id);
+        else next.delete(id);
+      return next;
+    });
   return (
-    // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard access to horizontal scrolling
-    <section className="fm-table" aria-label="Answers table" tabIndex={0}>
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">Arrived</th>
-            {fields.map((field) => (
-              <th scope="col" key={field.key}>
-                {field.label ?? "Question"}
+    <div className="fm-stack">
+      {chosen.length > 0 && (
+        <div className="fm-notice" role="toolbar" aria-label="Selected answers">
+          <span role="status">{chosen.length} selected</span>
+          <div className="fm-actions">
+            <Button size="sm" variant="destructive" onClick={() => remove(chosen)}>
+              Delete selected
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setTicked(new Set())}>
+              Clear selection
+            </Button>
+          </div>
+        </div>
+      )}
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard access to horizontal scrolling */}
+      <section className="fm-table" aria-label="Answers table" tabIndex={0}>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col" className="fm-cell-action">
+                <Checkbox
+                  aria-label="Select all answers on this page"
+                  checked={
+                    chosen.length === answers.length || (chosen.length ? "indeterminate" : false)
+                  }
+                  onCheckedChange={(on) => tick(answers.map(idOf), on === true)}
+                />
               </th>
-            ))}
-            <th scope="col">Says they are</th>
-            <th scope="col">
-              <span className="sr-only">Delete</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {answers.map((answer, index) => (
-            <tr key={idOf(answer)}>
-              <th scope="row">{sentText(answer.sent)}</th>
-              {fields.map((field) => {
-                const texts = answerTexts(field, answer.values);
-                return (
-                  <td key={field.key}>
-                    {texts.length ? (
-                      <bdi>{texts.join(", ")}</bdi>
-                    ) : (
-                      <span className="fm-muted">No answer</span>
-                    )}
-                  </td>
-                );
-              })}
-              <td>{answer.sender ? <bdi>{answer.sender}</bdi> : null}</td>
-              <td className="fm-cell-action">
-                <IconButton
-                  variant="ghost"
-                  size="icon-sm"
-                  label={`Delete answer ${index + 1}`}
-                  onClick={() => remove(answer)}
-                >
-                  <Trash2 />
-                </IconButton>
-              </td>
+              <th scope="col">Arrived</th>
+              {fields.map((field) => (
+                <th scope="col" key={field.key}>
+                  {field.label ?? "Question"}
+                </th>
+              ))}
+              <th scope="col">Says they are (not checked)</th>
+              <th scope="col">
+                <span className="sr-only">Delete</span>
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
+          </thead>
+          <tbody>
+            {answers.map((answer, index) => (
+              <tr key={idOf(answer)}>
+                <td className="fm-cell-action">
+                  <Checkbox
+                    aria-label={`Select answer ${index + 1}`}
+                    checked={ticked.has(idOf(answer))}
+                    onCheckedChange={(on) => tick([idOf(answer)], on === true)}
+                  />
+                </td>
+                <th scope="row">{sentText(answer.sent)}</th>
+                {fields.map((field) => {
+                  const texts = answerTexts(field, answer.values);
+                  return (
+                    <td key={field.key}>
+                      {texts.length ? (
+                        <bdi>{texts.join(", ")}</bdi>
+                      ) : (
+                        <span className="fm-muted">No answer</span>
+                      )}
+                    </td>
+                  );
+                })}
+                <td>{answer.sender ? <bdi>{nameOf(answer.sender)}</bdi> : null}</td>
+                <td className="fm-cell-action">
+                  <IconButton
+                    variant="ghost"
+                    size="icon-sm"
+                    label={`Delete answer ${index + 1}`}
+                    onClick={() => remove([answer])}
+                  >
+                    <Trash2 />
+                  </IconButton>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    </div>
   );
 }

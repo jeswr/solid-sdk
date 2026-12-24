@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { validate as Validate } from "@jeswr/shacl-forms";
+import { formatDay } from "@/lib/dates";
 import {
   asked,
   type FieldDescriptor,
@@ -100,12 +101,14 @@ export interface Answer {
 
 const MAX_TEXT = 5_000;
 const MAX_VALUES = 50;
-const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "UTC" });
-const moment = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
+const moment = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 export const sentText = (sent: Date | undefined) => (sent ? moment.format(sent) : "Time not known");
 
 function oneText(field: FieldDescriptor, value: FormValue): string {
-  if (value instanceof Date) return (field.kind === "date" ? date : moment).format(value);
+  if (value instanceof Date)
+    return field.kind === "date"
+      ? formatDay(value.toISOString().slice(0, 10))
+      : moment.format(value);
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value === "object") return "";
   const text = String(value);
@@ -180,7 +183,7 @@ export function summarise(form: FormModel, answers: readonly Answer[]): Summary[
 }
 
 export const shortNumber = (value: number) =>
-  value.toLocaleString("en-GB", { maximumFractionDigits: 1 });
+  value.toLocaleString(undefined, { maximumFractionDigits: 1 });
 
 /** Whether this app can offer a control for every question. */
 export const answerable = (form: FormModel) =>

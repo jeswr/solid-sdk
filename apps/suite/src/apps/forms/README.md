@@ -57,17 +57,28 @@ rules but does not enforce them, so the answer page also checks that the form is
 
 ## Reading answers
 
-Anyone can write to an open form's folder. `FormsStore.answers` caps the listing, the size and the
-number of answers, keeps only the form's own questions, counts what it cannot read, and never
-fetches anything an answer mentions. A name in an answer is shown as something the sender said. The
-time is the storage's own. Copies of one answer count once, when both their name and their content
+Anyone can write to an open form's folder. `FormsStore.answers` lists all of it, sorts it newest
+first, and reads one page at a time. Documents too large to be answers are set aside unread, so they
+take no answer's place. It keeps only the form's own questions and counts what it cannot read. A
+folder too large to list is an error of its own (`TooManyAnswersError`), never a partial list.
+
+A sender's address is shown as something the sender said. To show a name, the "One by one" and
+"Table" views read the profile at that address, without credentials and for at most 50 senders at
+once; the summary reads none. Nothing else that an answer mentions is ever fetched. The time is the storage's own. Copies of one answer count once, when both their name and their content
 match. Answers stay readable after a question's choices or limits change (`readingModel`).
 
 ## Editing
 
 `state/autosave.ts` saves a moment after the last key, one save at a time, and on leaving the page.
-A change made elsewhere is never written over: the person chooses which version to keep. Unfinished
+The draft of a form outlives its page (`openDraft`), so going back to the list and in again carries
+on from words that are still being saved. A change made elsewhere is never written over: the person chooses which version to keep. Unfinished
 parts (an empty choice, say) are left out of what is stored and stop a form from being opened.
+
+## Deleting (`lib/data/remove.ts`)
+
+A form is closed before it is deleted, unless it is known to be closed. One with no answers goes at
+once and Undo writes it again at the same address, open to the same people. One with answers asks
+first: when each answer arrived is known only to the storage, so they can't be put back.
 
 ## Demo
 

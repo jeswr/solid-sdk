@@ -38,7 +38,7 @@ type Kind = Audience["kind"];
 export function accessText(access: FormAccess | "unknown" | undefined): string {
   if (access === undefined) return "Checking…";
   if (access === "unknown") return "Couldn't check";
-  if (access.status === "closed") return "Closed";
+  if (access.status === "closed") return access.unopened ? "Not open yet" : "Closed";
   if (access.status === "custom") return "Shared another way";
   if (access.audience.kind === "anyone") return "Open to anyone";
   if (access.audience.kind === "signed-in") return "Open to people signed in";

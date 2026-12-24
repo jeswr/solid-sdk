@@ -65,10 +65,32 @@
   padding: 0;
 }
 
-.fm-sidebar {
+.fm-sidebar,
+.fm-sidebar nav {
   display: grid;
   gap: var(--space-3);
+}
+.fm-sidebar {
   padding: var(--space-2);
+}
+.fm-fab {
+  display: none;
+}
+@media (max-width: 767px) {
+  .fm-page:has(.fm-fab) {
+    padding-bottom: 88px;
+  }
+  .fm-fab[data-slot] {
+    position: fixed;
+    bottom: 72px;
+    right: 16px;
+    z-index: 10;
+    width: 56px;
+    height: 56px;
+    display: inline-flex;
+    border-radius: 50%;
+    box-shadow: var(--shadow-2);
+  }
 }
 .fm-sidebar ul {
   display: grid;
@@ -458,6 +480,9 @@
 }
 
 /* Answers */
+.fm-answers {
+  padding-top: var(--space-4);
+}
 .fm-bars {
   display: grid;
   gap: var(--space-2);
@@ -547,6 +572,7 @@
 }
 .fm-table .fm-cell-action {
   min-width: 0;
+  width: 1px;
 }
 .fm-table thead {
   background: var(--surface-2);

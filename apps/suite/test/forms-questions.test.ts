@@ -48,6 +48,7 @@ import {
   unfinished,
 } from "../src/apps/forms/lib/questions";
 import { buildForm, templates } from "../src/apps/forms/lib/templates";
+import { formatDay } from "../src/lib/dates";
 
 const SHAPE = "https://pod.example/forms/a.ttl#form";
 const literal = (...values: string[]) => ({
@@ -403,8 +404,8 @@ describe("answers", () => {
       [key("One")]: "a",
       [key("Link")]: { nested: "x" } as never,
     };
-    expect(answerTexts(field("Day"), values)).toEqual(["2 Jan 2027"]);
-    expect(answerTexts(field("At"), values)[0]).toMatch(/2 Jan 2027/);
+    expect(answerTexts(field("Day"), values)).toEqual([formatDay("2027-01-02")]);
+    expect(answerTexts(field("At"), values)[0]).toMatch(/2027/);
     expect(answerTexts(field("Coming"), values)).toEqual(["Yes"]);
     expect(answerTexts(field("Coming"), { [key("Coming")]: false })).toEqual(["No"]);
     expect(answerTexts(field("Name"), values)[0]).toHaveLength(5001);
@@ -417,7 +418,7 @@ describe("answers", () => {
     };
     expect(answerTexts(named, values)).toEqual(["Apple"]);
     expect(sentText(undefined)).toBe("Time not known");
-    expect(sentText(new Date("2027-01-02T10:30:00Z"))).toMatch(/2 Jan 2027/);
+    expect(sentText(new Date("2027-01-02T10:30:00Z"))).toMatch(/2027/);
   });
   it("sums up each question", () => {
     const model = all();
@@ -522,6 +523,22 @@ describe("CSV", () => {
     expect(lines.at(-2)).toBe('"","","",""');
     const { label: _label, ...untitled } = model.fields[1] as FieldDescriptor;
     expect(answersCsv({ ...model, fields: [untitled] }, [])).toContain('"Question"');
+  });
+  it("keeps text a formula-free cell even where a spreadsheet splits on semicolons or lines", () => {
+    const model = form(["text", "Words"], ["integer", "N", { maxCount: 3 }]);
+    const cellOf = (...texts: string[]) =>
+      answersCsv(model, [
+        { urls: ["u"], sent: undefined, sender: undefined, values: { q_1: texts, q_2: [3, -2] } },
+      ]).slice('"Sent","Says they are (not checked)","Words","N"\r\n"","",'.length);
+    expect(cellOf("hi;=1+1;x")).toContain(`"hi;'=1+1;x"`);
+    expect(cellOf("hi\t@x")).toContain(`"hi\t'@x"`);
+    expect(cellOf("hi\r\n +1+1")).toContain(`"hi\r\n '+1+1"`);
+    expect(cellOf('hi;"=1+1"')).toContain(`"hi;""'=1+1"""`);
+    // The separator this app puts between several values makes such a place too.
+    expect(cellOf("a", "=1+1")).toContain(`"a; '=1+1"`);
+    expect(cellOf("a+b = c, -d")).toContain('"a+b = c, -d"');
+    // Plain numbers stay numbers.
+    expect(cellOf("a")).toContain('"3; -2"');
   });
   it("names the file after the form", () => {
     expect(csvName(form())).toBe("tea-answers.csv");

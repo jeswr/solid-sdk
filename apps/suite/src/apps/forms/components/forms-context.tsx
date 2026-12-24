@@ -11,9 +11,11 @@ import {
   useState,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useAppSearchItems } from "@/shell/search/search-context";
 import type { FormAccess } from "../lib/data/access";
 import { type FormsLibrary, openForms } from "../lib/data/open-store";
 import type { StoredForm } from "../lib/data/store";
+import { formHref } from "../lib/form-url";
 
 /** A form in the list. Who can answer and how many have arrive after the form itself. */
 export interface FormEntry extends StoredForm {
@@ -33,6 +35,8 @@ interface FormsValue extends FormsState {
   /** Add a form, or what is newly known about one. */
   put(form: StoredForm | FormEntry): void;
   drop(url: string): void;
+  /** Show a form again after `drop`. */
+  restore(form: FormEntry): void;
 }
 const FormsContext = createContext<FormsValue | undefined>(undefined);
 
@@ -66,10 +70,12 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
       setState((current) => ({
         status: "ready",
         // What is already known about a form stays while it is checked again.
-        entries: newest.map((form) => ({
-          ...current.entries.find((entry) => entry.url === form.url),
-          ...form,
-        })),
+        entries: newest
+          .filter(({ url }) => !dropped.current.has(url))
+          .map((form) => ({
+            ...current.entries.find((entry) => entry.url === form.url),
+            ...form,
+          })),
         skipped: skipped.length,
       }));
       for (const { url, model } of newest) {
@@ -100,6 +106,22 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
       live = false;
     };
   }, [session, attempt]);
+  useAppSearchItems(
+    session.webId,
+    "forms",
+    state.status === "ready"
+      ? state.entries.map(({ url, model, modified }) => ({
+          id: url,
+          title: model.label ?? "Untitled form",
+          body: model.description ?? "",
+          type: "document",
+          app: "forms",
+          href: formHref(url, library?.store.formsFolder ?? ""),
+          owner: session.webId,
+          ...(modified && { modified }),
+        }))
+      : undefined,
+  );
   const value = useMemo<FormsValue>(
     () => ({
       ...state,
@@ -118,6 +140,10 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
           ...current,
           entries: current.entries.filter((entry) => entry.url !== url),
         }));
+      },
+      restore(form) {
+        dropped.current.delete(form.url);
+        put(form);
       },
     }),
     [state, session, library, put],

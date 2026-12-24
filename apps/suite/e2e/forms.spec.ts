@@ -176,9 +176,15 @@ test("the list copies and deletes forms, and the samples have answers", async ({
   await button(page, "More for Can you help at the open day?").click();
   await page.getByRole("menuitem", { name: "Duplicate", exact: true }).click();
   const copy = card("Copy of Can you help at the open day?");
-  // A copy starts closed and empty: only its author can see it.
-  await expect(copy).toContainText("Closed");
+  // A copy starts private and empty: only its author can see it.
+  await expect(copy).toContainText("Not open yet");
   await expect(copy).toContainText("0 answers");
+  // With no answers to lose, it is deleted at once and can be brought back.
+  await button(page, "More for Copy of Can you help at the open day?").click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(copy).toBeHidden();
+  await button(page, "Undo").click();
+  await expect(copy).toBeVisible();
   await button(page, "More for Can you help at the open day?").click();
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await expect(page.getByRole("alertdialog")).toContainText("its 3 answers");
@@ -188,6 +194,21 @@ test("the list copies and deletes forms, and the samples have answers", async ({
   await page.reload();
   await expect(copy).toContainText("0 answers");
   await expect(help).toBeHidden();
+});
+
+test("the header search finds a form by its title, and the round button makes one on phones", async ({
+  page,
+}) => {
+  await list(page);
+  await page.locator("input[data-global-search]").fill("open day");
+  await page.getByRole("option", { name: /Can you help at the open day/ }).click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Can you help at the open day?" }),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await list(page);
+  await button(page, "New form").click();
+  await expect(page.getByLabel("Form title", { exact: true })).toBeVisible();
 });
 
 test("someone with no account can open the answer page, and other links are explained", async ({

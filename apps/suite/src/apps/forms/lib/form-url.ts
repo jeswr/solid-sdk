@@ -57,3 +57,7 @@ export function fillLink(origin: string, shape: string): string {
 export function formParam(url: string, container: string): string {
   return url.startsWith(container) ? url.slice(container.length) : url;
 }
+/** Where the app shows one of the person's own forms. */
+export function formHref(url: string, container: string): string {
+  return `/forms?form=${encodeURIComponent(formParam(url, container))}`;
+}

@@ -21,20 +21,26 @@ import {
   ErrorState,
   IconButton,
   LoadingSkeleton,
-  toast,
 } from "@jeswr/suite-ui";
-import { MoreHorizontal } from "lucide-react";
+import { MoreHorizontal, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
 import { formParam } from "../lib/form-url";
-import { atAddress, type FormModel } from "../lib/questions";
+import { atAddress } from "../lib/questions";
 import { type FormTemplate, templates } from "../lib/templates";
 import { type AnswerView, answerViews } from "./answers-view";
 import { FormPage, type FormView, formViews } from "./form-page";
 import { type FormEntry, useForms } from "./forms-context";
 import { accessText, copyFillLink, ShareDialog } from "./share-dialog";
+import { useDeleteForm } from "./use-delete-form";
+import { useMakeForm } from "./use-make-form";
+
+/** The day it was here, as `formatDay` takes it. */
+const localDay = (date: Date) =>
+  new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 
 /** The address bar names the open form and what is showing, so Back and reload both work. */
 function address(name: string, view?: FormView, answers?: AnswerView) {
@@ -85,40 +91,21 @@ export function FormsHome() {
 }
 
 function FormsList() {
-  const { status, entries, skipped, library, put, reload } = useForms();
-  const router = useRouter();
-  const [making, setMaking] = useState<string>();
+  const { status, entries, skipped, library, reload } = useForms();
+  const { make, making } = useMakeForm();
   const [sharing, setSharing] = useState<FormEntry>();
-  const [deleting, setDeleting] = useState<FormEntry>();
   const heading = useRef<HTMLHeadingElement>(null);
+  const deleting = useDeleteForm(() => heading.current?.focus());
   useEffect(() => {
     document.title = "Forms · Solid Suite";
   }, []);
-  const make = async (id: string, build: (shape: string) => FormModel, open: boolean) => {
-    if (!library || making) return;
-    setMaking(id);
-    try {
-      const { formsFolder } = library.store;
-      const stored = await library.store.create(build(`${formsFolder}new.ttl#form`));
-      put({ ...stored, access: { status: "closed" }, answers: 0 });
-      if (open) router.push(address(formParam(stored.url, formsFolder)));
-      else toast.success(`Made “${stored.model.label}”`);
-    } catch {
-      toast.error("Couldn't make the form. Check your connection and try again.");
-    } finally {
-      setMaking(undefined);
-    }
-  };
   if (status === "loading") return <LoadingSkeleton preset="grid" label="Loading forms…" />;
   if (status === "error") return <ErrorState error="unreachable" actions={{ retry: reload }} />;
   return (
     <section className="fm-stack">
-      <header>
-        <AppHeading ref={heading} tabIndex={-1}>
-          Forms
-        </AppHeading>
-        <p className="fm-muted">Ask questions, send a link, and read the answers here.</p>
-      </header>
+      <AppHeading ref={heading} tabIndex={-1}>
+        Forms
+      </AppHeading>
       <section className="fm-stack" aria-labelledby="fm-start">
         <h2 id="fm-start">Start a form</h2>
         <ul className="fm-templates">
@@ -128,7 +115,7 @@ function FormsList() {
                 type="button"
                 className="fm-template"
                 aria-disabled={!!making || undefined}
-                onClick={() => void make(template.id, template.build, true)}
+                onClick={() => void make(template.id, template.build)}
               >
                 <strong>{making === template.id ? "Making it…" : template.name}</strong>
                 <span className="fm-muted">{template.about}</span>
@@ -157,7 +144,7 @@ function FormsList() {
                   address(formParam(form.url, library?.store.formsFolder ?? ""), view)
                 }
                 share={() => setSharing(form)}
-                remove={() => setDeleting(form)}
+                remove={() => deleting.remove(form)}
                 duplicate={() =>
                   void make(
                     form.url,
@@ -174,11 +161,17 @@ function FormsList() {
         )}
       </section>
       {sharing && <ShareDialog form={sharing} close={() => setSharing(undefined)} />}
-      <DeleteForm
-        form={deleting}
-        close={() => setDeleting(undefined)}
-        done={() => heading.current?.focus()}
-      />
+      <DeleteForm form={deleting.asking} close={deleting.cancel} confirm={deleting.confirm} />
+      <IconButton
+        className="fm-fab"
+        size="icon"
+        variant="default"
+        label="New form"
+        disabled={!!making}
+        onClick={() => void make()}
+      >
+        <Plus />
+      </IconButton>
     </section>
   );
 }
@@ -233,11 +226,7 @@ function Card({
           {answers === undefined ? "Answers" : `${answers} ${answers === 1 ? "answer" : "answers"}`}
           <span className="sr-only"> to {label}</span>
         </Link>
-        {modified && (
-          <span className="fm-muted">
-            Edited {modified.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}
-          </span>
-        )}
+        {modified && <span className="fm-muted">Edited {formatDay(localDay(modified))}</span>}
       </div>
     </li>
   );
@@ -246,42 +235,27 @@ function Card({
 function DeleteForm({
   form,
   close,
-  done,
+  confirm,
 }: {
   form: FormEntry | undefined;
   close: () => void;
-  done: () => void;
+  confirm: () => void;
 }) {
-  const { library, drop } = useForms();
   const answers = form?.answers;
-  const remove = async (gone: FormEntry) => {
-    if (!library) return;
-    try {
-      // Nobody may still be sending answers to a form that is being deleted.
-      if (typeof gone.access === "object" && gone.access.status !== "closed")
-        await library.access.close(gone.model.shape);
-      await library.store.remove(gone);
-      drop(gone.url);
-      toast.success("Form deleted");
-      done();
-    } catch {
-      toast.error("Couldn't delete all of the form. Try again.");
-    }
-  };
   return (
     <AlertDialog open={!!form} onOpenChange={(value) => !value && close()}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Delete “{form?.model.label ?? "Untitled form"}”?</AlertDialogTitle>
           <AlertDialogDescription>
-            {answers === 0
-              ? "The form is deleted. You can't undo this."
-              : `The form and ${answers ? `its ${answers} ${answers === 1 ? "answer" : "answers"}` : "all its answers"} are deleted. You can't undo this.`}
+            The form and{" "}
+            {answers ? `its ${answers} ${answers === 1 ? "answer" : "answers"}` : "all its answers"}{" "}
+            are deleted. You can't undo this.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={() => form && void remove(form)}>
+          <AlertDialogAction variant="destructive" onClick={confirm}>
             Delete form
           </AlertDialogAction>
         </AlertDialogFooter>

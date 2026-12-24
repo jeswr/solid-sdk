@@ -1,42 +1,50 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { EmptyState, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
+import { Button, EmptyState, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
+import { Plus } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
-import { leavingNeedsWarning } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/offline-provider";
+import { formHref, formParam } from "../lib/form-url";
 import { FormsProvider, useForms } from "./forms-context";
+import { useMakeForm } from "./use-make-form";
 
 function Sidebar() {
   const { entries, library } = useForms();
   const params = useSearchParams();
   const open = params.get("form");
-  const name = (url: string) => (library ? url.slice(library.store.formsFolder.length) : url);
+  const { make, making } = useMakeForm();
+  const folder = library?.store.formsFolder ?? "";
   return (
-    <nav className="fm-sidebar" aria-label="Forms">
-      <Link href="/forms" aria-current={open ? undefined : "page"}>
-        All forms
-      </Link>
-      {entries.length > 0 && (
-        <ul>
-          {entries.slice(0, 12).map(({ url, model }) => (
-            <li key={url}>
-              <Link
-                href={`/forms?form=${encodeURIComponent(name(url))}`}
-                aria-current={open === name(url) ? "page" : undefined}
-              >
-                {model.label ?? "Untitled form"}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </nav>
+    <div className="fm-sidebar">
+      <Button disabled={!library || !!making} onClick={() => void make()}>
+        <Plus size={16} aria-hidden="true" /> New form
+      </Button>
+      <nav aria-label="Forms">
+        <Link href="/forms" aria-current={open ? undefined : "page"}>
+          All forms
+        </Link>
+        {entries.length > 0 && (
+          <ul>
+            {entries.slice(0, 12).map(({ url, model }) => (
+              <li key={url}>
+                <Link
+                  href={formHref(url, folder)}
+                  aria-current={open === formParam(url, folder) ? "page" : undefined}
+                >
+                  {model.label ?? "Untitled form"}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </nav>
+    </div>
   );
 }
 

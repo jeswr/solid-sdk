@@ -13,14 +13,16 @@ import {
 } from "../src/apps/forms/lib/data/access";
 import { type FillError, isOwnForm, openForm, sendAnswer } from "../src/apps/forms/lib/data/fill";
 import { openForms } from "../src/apps/forms/lib/data/open-store";
+import { deleteForm, restoreForm } from "../src/apps/forms/lib/data/remove";
 import {
+  ANSWERS_PER_PAGE,
   createFormsStore,
   discard,
   FormChangedError,
   MAX_ANSWER_BYTES,
-  MAX_ANSWERS,
   readingModel,
   type StoredForm,
+  TooManyAnswersError,
 } from "../src/apps/forms/lib/data/store";
 import { answersFolder, formDocument } from "../src/apps/forms/lib/form-url";
 import {
@@ -30,6 +32,7 @@ import {
   unfinished,
 } from "../src/apps/forms/lib/questions";
 import { buildForm, templates } from "../src/apps/forms/lib/templates";
+import { openDraft } from "../src/apps/forms/state/autosave";
 import { DEMO_ROOT } from "../src/lib/demo-pod/constants";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -265,6 +268,52 @@ describe("keeping forms", () => {
       .map(({ init }) => init.keepalive);
     expect(puts).toEqual([true, false]);
   });
+  it("keeps the last words when a form is reopened during a slow save", async () => {
+    const { alice, make } = await setup();
+    const first = await make();
+    let hold: Promise<void> | undefined;
+    const slow = {
+      ...alice,
+      fetch: (async (input, init) => {
+        if (init?.method === "PUT") await hold;
+        return alice.fetch(input, init);
+      }) as typeof fetch,
+    } as PodSession;
+    const { store } = await openForms(slow);
+    let release = () => {};
+    hold = new Promise((resolve) => {
+      release = resolve;
+    });
+    const draft = openDraft(store, first, () => {});
+    draft.change({ ...first.model, description: "The last words" });
+    const saving = draft.flush();
+    // Back to the list and in again, where the form is still the one last saved.
+    const saved = vi.fn();
+    const again = openDraft(store, first, saved);
+    expect(again.getState().model.description).toBe("The last words");
+    again.change({ ...again.getState().model, label: "New title" });
+    release();
+    await saving;
+    await again.flush();
+    expect((await store.read(first.url)).model).toMatchObject({
+      label: "New title",
+      description: "The last words",
+    });
+    expect(saved).toHaveBeenCalled();
+    // A saved form that has moved on since is opened as it is now.
+    const elsewhere = { ...first, etag: "newer", model: { ...first.model, label: "Elsewhere" } };
+    expect(openDraft(store, elsewhere, saved).getState().model.label).toBe("Elsewhere");
+  });
+  it("never takes an older save of its own for one whose reply was lost", async () => {
+    const { store, make } = await setup();
+    const first = await make();
+    await store.save(first, { ...first.model, label: "Saved" });
+    // `first` is out of date, as a list read before that save would be.
+    await expect(store.save(first, { ...first.model, label: "Stale" })).rejects.toBeInstanceOf(
+      FormChangedError,
+    );
+    expect((await store.read(first.url)).model.label).toBe("Saved");
+  });
   it("deletes a form with its answers, and nothing else", async () => {
     const { store, access, make, visitor, pod } = await setup();
     const [gone, kept] = [await make("Gone"), await make("Kept")];
@@ -292,12 +341,104 @@ describe("keeping forms", () => {
   });
 });
 
+describe("deleting a form", () => {
+  it("deletes one with no answers, and can bring it back as it was", async () => {
+    const { store, access, make, as } = await setup();
+    const form = await make();
+    await access.open(form.model.shape, anyone);
+    // Who can answer was not known yet, so nothing is taken for granted.
+    for (const known of ["unknown", undefined, { status: "open", audience: anyone }] as const) {
+      const entry = { ...form, ...(known ? { access: known } : {}) };
+      expect(await deleteForm({ store, access }, entry, { withAnswers: false })).toBe(0);
+      await expect(store.read(form.url)).rejects.toMatchObject({ code: "not-found" });
+      const back = await restoreForm({ store, access }, entry);
+      expect(back.stored.model).toEqual(form.model);
+      const open = typeof known === "object";
+      expect((await access.read(form.model.shape)).status).toBe(open ? "open" : "closed");
+      expect((await as()(form.url)).status).toBe(open ? 200 : 401);
+    }
+  });
+  it("closes the form before anything is deleted, and keeps one with answers", async () => {
+    const { store, access, make, visitor } = await setup();
+    const form = await make();
+    const { model } = form;
+    const steps: string[] = [];
+    const watched = {
+      store: {
+        ...store,
+        remove: async (gone: StoredForm) => {
+          steps.push("remove");
+          await store.remove(gone);
+        },
+      },
+      access: {
+        ...access,
+        close: async (shape: string) => {
+          steps.push("close");
+          await access.close(shape);
+        },
+      },
+    };
+    await access.open(model.shape, anyone);
+    await sendAnswer(model, values(model), { id: "one", route: "visitor", session: visitor });
+    expect(await deleteForm(watched, form, { withAnswers: false })).toBe(1);
+    expect(steps).toEqual([]);
+    expect(await deleteForm(watched, form, { withAnswers: true })).toBe(0);
+    expect(steps).toEqual(["close", "remove"]);
+
+    // One that arrives while the form is closing is noticed too.
+    const late = await make();
+    const slow = {
+      ...watched,
+      access: {
+        ...watched.access,
+        close: async (shape: string) => {
+          await access.open(shape, anyone);
+          await sendAnswer(late.model, values(late.model), {
+            id: "late",
+            route: "visitor",
+            session: visitor,
+          });
+          await access.close(shape);
+        },
+      },
+    };
+    expect(await deleteForm(slow, late, { withAnswers: false })).toBe(1);
+    expect((await store.read(late.url)).model).toEqual(late.model);
+
+    // A form known to be closed is not closed again.
+    steps.length = 0;
+    await deleteForm(watched, { ...late, access: { status: "closed" } }, { withAnswers: true });
+    expect(steps).toEqual(["remove"]);
+  });
+  it("stops when the form can't be closed, unless it could never have been open", async () => {
+    const { store, access, make } = await setup();
+    const form = await make();
+    const failing = (problem: "stuck-open" | "unsupported") => ({
+      store,
+      access: {
+        ...access,
+        close: async () => {
+          throw new FormAccessError(problem);
+        },
+      },
+    });
+    const all = { withAnswers: true };
+    await expect(deleteForm(failing("stuck-open"), form, all)).rejects.toThrow("couldn't close");
+    expect((await store.read(form.url)).model).toEqual(form.model);
+    expect(await deleteForm(failing("unsupported"), form, all)).toBe(0);
+    const odd = await make();
+    const elsewhere = { ...odd, model: { ...odd.model, shape: `${ROOT}x` } };
+    expect(await deleteForm(failing("stuck-open"), elsewhere, { withAnswers: false })).toBe(0);
+  });
+});
+
 describe("opening a form for answers", () => {
   it("lets anyone add an answer and nothing more", async () => {
     const { store, access, make, as, visitor, bob } = await setup();
     const [form, other] = [await make(), await make("Private")];
     const { shape } = form.model;
-    expect(await access.read(shape)).toEqual({ status: "closed" });
+    expect(await access.read(shape)).toEqual({ status: "closed", unopened: true });
     expect(await access.open(shape, anyone)).toEqual({ status: "open", audience: anyone });
     // Checking leaves nothing behind.
     expect(await store.count(form.model)).toBe(0);
@@ -314,8 +455,8 @@ describe("opening a form for answers", () => {
     });
 
     const folder = answersFolder(shape);
-    const { answers, unreadable, more } = await store.answers(form.model);
-    expect({ unreadable, more }).toEqual({ unreadable: [], more: false });
+    const { answers, unreadable, pages, total } = await store.answers(form.model);
+    expect({ unreadable, pages, total }).toEqual({ unreadable: [], pages: 1, total: 2 });
     expect(
       answers.map(({ sender, values: given }) => [sender, given[firstOf(form.model)]]).sort(),
     ).toEqual(
@@ -624,6 +765,22 @@ describe("opening a form for answers", () => {
       problem: "stuck-open",
     });
   });
+  it("still makes the form private when its answers folder can't be checked", async () => {
+    const { alice, make, as } = await setup();
+    const { model } = await make();
+    await (await openForms(alice)).access.open(model.shape, anyone);
+    const folder = answersFolder(model.shape);
+    const session = {
+      ...alice,
+      fetch: (async (input, init) =>
+        String(input) === folder && init?.method === "HEAD"
+          ? new Response(null, { status: 500 })
+          : alice.fetch(input, init)) as typeof fetch,
+    } as PodSession;
+    const { access } = await openForms(session);
+    await expect(access.close(model.shape)).rejects.toMatchObject({ problem: "stuck-open" });
+    expect((await as()(formDocument(model.shape))).status).toBe(401);
+  });
   it("refuses too many or no people", async () => {
     const { access, make } = await setup();
     const { model } = await make();
@@ -631,7 +788,7 @@ describe("opening a form for answers", () => {
       await expect(access.open(model.shape, { kind: "people", webIds })).rejects.toMatchObject({
         problem: "failed",
       });
-    expect(await access.read(model.shape)).toEqual({ status: "closed" });
+    expect(await access.read(model.shape)).toEqual({ status: "closed", unopened: true });
   });
 });
 
@@ -872,7 +1029,7 @@ describe("reading answers from anyone", () => {
     const { answers } = await store.answers(model);
     expect(answers.map(({ urls }) => urls.length).sort()).toEqual([1, 2]);
   });
-  it("shows the newest when there are very many, and ignores folders inside", async () => {
+  it("ignores folders inside the answers folder", async () => {
     const { store, model, folder, pod } = await received({});
     await pod.fetch(`${folder}inside/`, {
       method: "PUT",
@@ -880,16 +1037,7 @@ describe("reading answers from anyone", () => {
       body: "",
     });
     expect(await store.count(model)).toBe(0);
-    for (let index = 0; index <= MAX_ANSWERS; index++)
-      await pod.fetch(`${folder}${index}.ttl`, {
-        method: "PUT",
-        headers: TTL,
-        body: `<#a> <${Dct}conformsTo> <${model.shape}>; <${asked(model)[0]?.path}> "${index}" .`,
-      });
-    const { answers, more } = await store.answers(model);
-    expect(answers).toHaveLength(MAX_ANSWERS);
-    expect(more).toBe(true);
-  }, 30_000);
+  });
   it("reads each answer once, and survives one that breaks the storage or has just been deleted", async () => {
     const { alice, model, folder, requests } = await received({
       "a.ttl": `<#a> <${Dct}conformsTo> <FORM>; <FIELD0> "A" .`,
@@ -1059,24 +1207,72 @@ describe("storages of other kinds", () => {
     );
     expect(model).toMatchObject({ shape: `${url}#form`, label: "Tea" });
   });
-  it("copes with listings that leave out times and sizes, and stops at a limit", async () => {
-    const { store, files } = await plain(
-      Array.from({ length: 5_001 }, (_, index) => ({
+  const Answers = `${ROOT}forms/9f3-answers/`;
+  const tea = async (store: Awaited<ReturnType<typeof plain>>["store"]) =>
+    (
+      await store.create(
+        buildForm("https://x.example/a.ttl#form", { label: "Tea" }, [["text", "Name"]]),
+      )
+    ).model;
+  it("reads every page of answers, the newest first, however they are listed", async () => {
+    const count = 6 * ANSWERS_PER_PAGE + 1;
+    const { store, files } = await plain([
+      // Things too large to be answers must not push the real ones out of sight.
+      ...Array.from({ length: 3 }, (_, index) => ({
         kind: "resource",
-        url: `${ROOT}forms/9f3-answers/${index}.ttl`,
+        url: `${Answers}big${index}.ttl`,
+        modified: new Date(1e9),
+        size: MAX_ANSWER_BYTES + 1,
+      })),
+      // The storage lists the oldest first.
+      ...Array.from({ length: count }, (_, index) => ({
+        kind: "resource",
+        url: `${Answers}${index}.ttl`,
+        modified: new Date(index * 1000),
+        size: 10,
+      })),
+    ]);
+    const model = await tea(store);
+    for (let index = 0; index < count; index++)
+      files.set(
+        `${Answers}${index}.ttl`,
+        `<#a> <http://purl.org/dc/terms/conformsTo> <${model.shape}> .`,
+      );
+    const newest = await store.answers(model);
+    expect(newest).toMatchObject({ page: 0, pages: 7, total: count });
+    expect(newest.answers).toHaveLength(ANSWERS_PER_PAGE);
+    expect(newest.answers[0]?.urls).toEqual([`${Answers}${count - 1}.ttl`]);
+    expect(newest.unreadable).toHaveLength(3);
+    // A page that is no longer there gives the last one.
+    const oldest = await store.answers(model, 99);
+    expect(oldest).toMatchObject({ page: 6, pages: 7 });
+    expect(oldest.answers.map(({ urls }) => urls[0])).toEqual([`${Answers}0.ttl`]);
+  }, 30_000);
+  it("copes with listings that leave out times and sizes", async () => {
+    const { store, files } = await plain([{ kind: "resource", url: `${Answers}0.ttl` }]);
+    const model = await tea(store);
+    files.set(`${Answers}0.ttl`, `<#a> <http://purl.org/dc/terms/conformsTo> <${model.shape}> .`);
+    expect(await store.count(model)).toBe(1);
+    expect((await store.answers(model)).answers).toMatchObject([{ sent: undefined }]);
+  });
+  it("says so when too much was sent to list it all", async () => {
+    const many = await plain(
+      Array.from({ length: 50_001 }, (_, index) => ({
+        kind: "resource",
+        url: `${Answers}${index}.ttl`,
       })),
     );
-    const { model } = await store.create(
-      buildForm("https://x.example/a.ttl#form", { label: "Tea" }, [["text", "Name"]]),
-    );
-    files.set(
-      `${ROOT}forms/9f3-answers/0.ttl`,
-      `<#a> <http://purl.org/dc/terms/conformsTo> <${model.shape}> .`,
-    );
-    expect(await store.count(model)).toBe(5_000);
-    const { answers, more } = await store.answers(model);
-    expect(answers).toMatchObject([{ sent: undefined }]);
-    expect(more).toBe(true);
+    const large = await plain([], {
+      // biome-ignore lint/correctness/useYield: it fails before the first entry
+      async *listAll() {
+        throw new StorageError("payload-too-large", { method: "GET", url: Answers });
+      },
+    });
+    for (const { store } of [many, large]) {
+      const model = await tea(store);
+      await expect(store.answers(model)).rejects.toBeInstanceOf(TooManyAnswersError);
+      await expect(store.count(model)).rejects.toBeInstanceOf(TooManyAnswersError);
+    }
   });
   it("fails when answers can't be listed, and deletes without a version when there is none", async () => {
     const { store, storage } = await plain([], {

@@ -22,7 +22,7 @@ export class FormDraft {
   constructor(
     private readonly store: Pick<FormsStore, "save">,
     private stored: StoredForm,
-    private readonly onSaved: (stored: StoredForm) => void = () => {},
+    private onSaved: (stored: StoredForm) => void = () => {},
   ) {
     this.state = { model: stored.model, status: "saved" };
   }
@@ -36,6 +36,13 @@ export class FormDraft {
   private set(patch: Partial<DraftState>) {
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
+  }
+  /** Whether this draft is at least as new as `stored`, so opening the form again shows it. */
+  covers(stored: StoredForm): boolean {
+    return this.unsaved || this.stored.etag === stored.etag;
+  }
+  tell(onSaved: (stored: StoredForm) => void) {
+    this.onSaved = onSaved;
   }
   /** Whether closing the page now could lose something. */
   get unsaved(): boolean {
@@ -88,4 +95,26 @@ export class FormDraft {
       this.onSaved(this.stored);
     } else await this.flush();
   }
+}
+
+const drafts = new WeakMap<object, Map<string, FormDraft>>();
+/**
+ * The one draft of a form. It outlives the page that shows it, so that coming back while the last
+ * words are still being saved carries on from those words.
+ */
+export function openDraft(
+  store: Pick<FormsStore, "save">,
+  stored: StoredForm,
+  onSaved: (stored: StoredForm) => void,
+): FormDraft {
+  const known = drafts.get(store) ?? new Map<string, FormDraft>();
+  drafts.set(store, known);
+  const kept = known.get(stored.url);
+  if (kept?.covers(stored)) {
+    kept.tell(onSaved);
+    return kept;
+  }
+  const draft = new FormDraft(store, stored, onSaved);
+  known.set(stored.url, draft);
+  return draft;
 }

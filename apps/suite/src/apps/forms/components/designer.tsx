@@ -491,10 +491,10 @@ function Question({
             <button
               ref={shown}
               type="button"
-              aria-label={`Edit question ${number}: ${field.label?.trim() || "Question without words"}`}
+              aria-label={`Edit question ${number}: ${field.label?.trim() || "Untitled question"}`}
               onClick={() => activate(field.key)}
             >
-              {field.label?.trim() || <span className="fm-muted">Question without words</span>}
+              {field.label?.trim() || <span className="fm-muted">Untitled question</span>}
             </button>
             {field.minCount > 0 && (
               <>

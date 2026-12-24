@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import type { Inputs } from "../lib/answers";
-import { FormDraft } from "../state/autosave";
+import { openDraft } from "../state/autosave";
 import { AnswerForm } from "./answer-form";
 import { AnswersView, type AnswerView } from "./answers-view";
 import { Designer } from "./designer";
@@ -37,7 +37,7 @@ export function FormPage({
 }) {
   const { put } = useForms();
   const { store } = useLibrary();
-  const [draft] = useState(() => new FormDraft(store, entry, put));
+  const [draft] = useState(() => openDraft(store, entry, put));
   const { model, status } = useSyncExternalStore(draft.subscribe, draft.getState, draft.getState);
   const [sharing, setSharing] = useState(false);
   const shareButton = useRef<HTMLButtonElement>(null);
@@ -148,7 +148,7 @@ export function FormPage({
             />
           </div>
         </TabsContent>
-        <TabsContent value="answers">
+        <TabsContent value="answers" className="fm-answers">
           <AnswersView
             entry={current}
             view={answerView}

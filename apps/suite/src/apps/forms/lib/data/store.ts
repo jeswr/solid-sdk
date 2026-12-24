@@ -22,10 +22,21 @@ export interface StoredForm {
 }
 export interface ReceivedAnswers {
   answers: Answer[];
-  /** Documents in the answers folder that hold no answer to this form that can be read. */
+  /** Documents that hold no answer to this form that can be read. */
   unreadable: string[];
-  /** There are more than are shown. */
-  more: boolean;
+  /** Which part of everything received this is, newest first, starting at 0. */
+  page: number;
+  pages: number;
+  /** How many answers there are on all pages, before any is read. */
+  total: number;
+}
+
+/** So much was sent to this form that its answers folder can't be listed. */
+export class TooManyAnswersError extends Error {
+  constructor(options?: ErrorOptions) {
+    super("Too much was sent to this form to list it.", options);
+    this.name = "TooManyAnswersError";
+  }
 }
 
 /** Another tab or app saved this form since it was read. `latest` is what it saved. */
@@ -38,8 +49,8 @@ export class FormChangedError extends Error {
 
 /** Anyone can write to an open form's answers folder, so everything read from it has a limit. */
 export const MAX_ANSWER_BYTES = 128 * 1024;
-export const MAX_ANSWERS = 500;
-const MAX_LISTED = 5_000;
+export const ANSWERS_PER_PAGE = 500;
+const MAX_LISTED = 50_000;
 const MAX_LISTING_BYTES = 8 * 1024 * 1024;
 const MAX_FORM_BYTES = 1024 * 1024;
 /** Browsers refuse a request that outlives its page when its body is larger than this. */
@@ -113,7 +124,8 @@ export interface FormsStore {
   remove(stored: StoredForm): Promise<void>;
   /** How many answers are in the folder, without reading them. */
   count(form: FormModel): Promise<number>;
-  answers(form: FormModel): Promise<ReceivedAnswers>;
+  /** One page of answers, newest first. A page past the end gives the last one. */
+  answers(form: FormModel, page?: number): Promise<ReceivedAnswers>;
   deleteAnswers(urls: readonly string[], form: FormModel): Promise<void>;
   /** Keep the person's own copy of an answer they sent, in a folder only they can open. */
   keepCopy(form: FormModel, values: FormValues): Promise<void>;
@@ -161,9 +173,12 @@ export function createFormsStore(options: {
           stamp: `${entry.modified?.getTime()}:${entry.size}`,
           size: entry.size ?? 0,
         });
-        if (entries.length === MAX_LISTED) break;
+        // Stopping part way would leave out some answers without saying which.
+        if (entries.length > MAX_LISTED) throw new TooManyAnswersError();
       }
     } catch (error) {
+      if (error instanceof StorageError && error.code === "payload-too-large")
+        throw new TooManyAnswersError({ cause: error });
       // The folder is made when the form is first opened.
       if (!missing(error)) throw error;
     }
@@ -235,6 +250,8 @@ export function createFormsStore(options: {
       }
       const { stored: saved, dataset } = await readForm(url);
       if (!same(graph, dataset)) throw new FormChangedError(saved);
+      // This save is known to have arrived. A later clash is with somebody else.
+      attempts.delete(url);
       return { ...saved, modified: new Date() };
     },
     async remove({ url, model }) {
@@ -248,16 +265,20 @@ export function createFormsStore(options: {
       await discard(storage, url);
     },
     count: async (form) => (await listAnswers(form)).length,
-    async answers(form) {
+    async answers(form, asked = 0) {
       const listed = await listAnswers(form);
       const model = readingModel(form);
-      const unreadable: string[] = [];
+      const tooLarge = ({ size }: { size: number }) => size > MAX_ANSWER_BYTES;
+      // Things too large to be answers are known without reading them, and take no answer's place.
+      const unreadable = listed.filter(tooLarge).map(({ url }) => url);
+      const possible = listed.filter((entry) => !tooLarge(entry));
+      const pages = Math.max(1, Math.ceil(possible.length / ANSWERS_PER_PAGE));
+      const page = Math.min(asked, pages - 1);
       const found = new Map<string, Answer>();
       const results = await mapConcurrent(
-        listed.slice(0, MAX_ANSWERS),
-        async ({ url, sent, stamp, size }) => {
+        possible.slice(page * ANSWERS_PER_PAGE, (page + 1) * ANSWERS_PER_PAGE),
+        async ({ url, sent, stamp }) => {
           try {
-            if (size > MAX_ANSWER_BYTES) throw new Error("Too large to be an answer");
             let dataset = read.get(url)?.stamp === stamp ? read.get(url)?.dataset : undefined;
             if (!dataset) {
               ({ dataset } = await storage.readRdf(url, { maxBytes: MAX_ANSWER_BYTES }));
@@ -286,15 +307,16 @@ export function createFormsStore(options: {
         if (twin) twin.urls.push(...answer.urls);
         else found.set(id, answer);
       }
-      return { answers: [...found.values()], unreadable, more: listed.length > MAX_ANSWERS };
+      return { answers: [...found.values()], unreadable, page, pages, total: possible.length };
     },
     async deleteAnswers(urls, form) {
       const folder = answersFolder(form.shape);
-      for (const url of urls) {
-        if (!url.startsWith(folder)) throw new Error("Not an answer to this form");
+      if (!urls.every((url) => url.startsWith(folder)))
+        throw new Error("Not an answer to this form");
+      await mapConcurrent(urls, async (url) => {
         await discard(storage, url);
         read.delete(url);
-      }
+      });
     },
     async keepCopy(form, values) {
       const folder = await options.copiesFolder();

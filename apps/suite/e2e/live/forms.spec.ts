@@ -113,7 +113,10 @@ test("a form open to anyone takes answers that only its author can read, until i
     const table = page.getByRole("table");
     await expect(table).toContainText("Garlic");
     await expect(table).toContainText("Leeks");
-    await expect(table).toContainText(bob.person.webId);
+    // The newest is Bob's. Who he said he is comes with the address he gave, unchecked.
+    await page.getByRole("tab", { name: "One by one", exact: true }).click();
+    await expect(page.getByRole("article")).toContainText(bob.person.webId);
+    await expect(page.getByRole("article")).toContainText("This hasn't been checked.");
     expect(names.length).toBeGreaterThan(1);
   });
   await test.step("nobody else can list, read, change or delete them", async () => {

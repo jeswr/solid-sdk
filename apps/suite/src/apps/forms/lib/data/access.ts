@@ -19,7 +19,8 @@ export type Audience =
   | { kind: "signed-in" }
   | { kind: "people"; webIds: readonly string[] };
 export type FormAccess =
-  | { status: "closed" }
+  /** `unopened`: nobody has ever been able to answer it. */
+  | { status: "closed"; unopened?: true }
   | { status: "open"; audience: Audience }
   /** Shared some other way, such as from Files. Nothing is changed until the owner says so. */
   | { status: "custom" };
@@ -162,7 +163,9 @@ export function createFormAccess(
     if (!readers || !senders || !inside || inside.length) return { status: "custom" };
     const names = (found: readonly AgentRef[]) => found.map(nameOf).sort().join("\n");
     if (names(readers) !== names(senders)) return { status: "custom" };
-    if (!senders.length) return { status: "closed" };
+    // Opening a form for the first time makes its answers folder.
+    if (!senders.length)
+      return hasFolder ? { status: "closed" } : { status: "closed", unopened: true };
     const audience = audienceOf(senders);
     return audience ? { status: "open", audience } : { status: "custom" };
   }
@@ -199,9 +202,10 @@ export function createFormAccess(
   async function close(shape: string) {
     const { form, folder } = places(shape);
     // Answers stop first. Both are tried even if one fails, so that as little as possible is left.
-    const done = [];
-    if (await exists(folder)) done.push(await settle(seal(folder)));
-    done.push(await settle(seal(form)));
+    const sealFolder = async () => {
+      if (await exists(folder)) await seal(folder);
+    };
+    const done = [await settle(sealFolder()), await settle(seal(form))];
     const failure = done.find((result) => result.status === "rejected");
     if (failure) throw failure.reason;
     if ((await read(shape)).status !== "closed") throw new FormAccessError("stuck-open");

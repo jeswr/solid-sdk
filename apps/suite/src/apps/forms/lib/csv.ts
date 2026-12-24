@@ -3,18 +3,22 @@
 import { type Answer, answerTexts } from "./answers";
 import { asked, type FormModel } from "./questions";
 
+/** What starts a formula, unless it is a plain negative number, which is data. */
+const FORMULA = String.raw`(?!-\d+(?:\.\d+)?\s*(?:$|[;\t\r\n]))[=+\-@|＝＋－＠]`;
+const AT_START = new RegExp(String.raw`^(?=[\s\p{Cc}\p{Cf}]*${FORMULA})`, "u");
+/** Some spreadsheets split on semicolons or tabs, and then a cell can start inside this one. */
+const INSIDE = new RegExp(String.raw`(?<=[;\t\r\n][\s\p{Cc}\p{Cf}"]*)(?=${FORMULA})`, "gu");
+
 /**
  * RFC 4180: always quote, double embedded quotes, and end records with CRLF. Answers are written by
- * anyone, so a cell that a spreadsheet would run as a formula starts with an apostrophe.
+ * anyone, so an apostrophe goes before anything that a spreadsheet would run as a formula.
  */
 export function answersCsv(form: FormModel, answers: readonly Answer[]): string {
   const fields = asked(form);
   const cell = (value: string) => {
-    const safe = /^[\s\p{Cc}\p{Cf}]*[=+\-@|＝＋－＠]/u.test(value) ? `'${value}` : value;
+    const safe = value.replace(AT_START, "'").replace(INSIDE, "'");
     return `"${safe.replaceAll('"', '""')}"`;
   };
-  // A plain negative number is data, not a formula.
-  const answer = (text: string) => (/^-?\d+(\.\d+)?$/.test(text) ? `"${text}"` : cell(text));
   const rows = [
     [
       "Sent",
@@ -24,7 +28,7 @@ export function answersCsv(form: FormModel, answers: readonly Answer[]): string 
     ...answers.map(({ sent, sender, values }) => [
       cell(sent?.toISOString() ?? ""),
       cell(sender ?? ""),
-      ...fields.map((field) => answer(answerTexts(field, values).join("; "))),
+      ...fields.map((field) => cell(answerTexts(field, values).join("; "))),
     ]),
   ];
   return `${rows.map((row) => row.join(",")).join("\r\n")}\r\n`;
