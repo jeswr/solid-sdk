@@ -104,6 +104,10 @@ describe("the drop-down list panel", () => {
     const { container, add, eased } = panel();
     expect([add.getAttribute("role"), add.tabIndex]).toEqual(["button", 0]);
     add.click();
+    // Something else on the page is drawn before the option is.
+    container.append(document.createElement("p"));
+    await Promise.resolve();
+    expect(document.activeElement).toBe(document.body);
     await drawn();
     const [, added] = container.querySelectorAll("input:not([type=radio])");
     expect(document.activeElement).toBe(added);
@@ -119,8 +123,9 @@ describe("the drop-down list panel", () => {
     expect(enter(added as Element, { key: "a" })).toBe(false);
     expect(enter(added as Element, { isComposing: true })).toBe(false);
     expect(enter(container.querySelector("[type=radio]") as Element)).toBe(false);
-    (container.lastElementChild as HTMLElement).click();
-    expect(container.lastElementChild?.hasAttribute("tabindex")).toBe(false);
+    const elsewhere = container.querySelector<HTMLElement>(":scope > a");
+    elsewhere?.click();
+    expect(elsewhere?.hasAttribute("tabindex")).toBe(false);
     eased.dispose();
     expect(enter(add)).toBe(false);
   });

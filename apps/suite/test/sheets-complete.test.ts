@@ -35,6 +35,7 @@ function setUp(functions = ["SUM", "SUMIF", "SUBTOTAL"]) {
   let text = "";
   let caret = [{ startOffset: 0, endOffset: 0, collapsed: true }];
   let focused = true;
+  let filled = true;
   const listeners = new Set<Listener>();
   const handlers = new Map<string, () => boolean>();
   const keys: { id: string; binding: number; priority: number; preconditions: () => boolean }[] =
@@ -43,7 +44,7 @@ function setUp(functions = ["SUM", "SUMIF", "SUBTOTAL"]) {
   let listed = false;
   const editor = {
     getEditorId: () => "cell",
-    getDocumentData: () => ({ body: { dataStream: `${text}\r\n` } }),
+    getDocumentData: () => (filled ? { body: { dataStream: `${text}\r\n` } } : {}),
     getSelectionRanges: () => caret,
     setSelectionRanges: (ranges: typeof caret) => {
       caret = ranges;
@@ -104,6 +105,9 @@ function setUp(functions = ["SUM", "SUMIF", "SUBTOTAL"]) {
     },
     select: (startOffset: number, endOffset: number) => {
       caret = [{ startOffset, endOffset, collapsed: false }];
+    },
+    empty: () => {
+      filled = false;
     },
     blur: () => {
       focused = false;
@@ -205,6 +209,10 @@ describe("taking a suggested function", () => {
       ["=nothing", 8],
       ["=SUM(", 5],
       ['="su"', 5],
+      ["=(", 2],
+      ["=)su", 4],
+      ["=,", 2],
+      ["=''", 3],
     ] as const) {
       sheet.write(text, at);
       expect([text, taken()]).toEqual([text, false]);
@@ -222,6 +230,8 @@ describe("taking a suggested function", () => {
     sheet.tell({ id: LIST, params: { keyCode: 27 } });
     expect(taken()).toBe(false);
     sheet.write("=su");
+    sheet.empty();
+    expect(taken()).toBe(false);
     sheet.blur();
     expect(taken()).toBe(false);
     expect([...sheet.handlers.values()][0]?.()).toBe(false);
