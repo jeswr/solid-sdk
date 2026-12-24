@@ -6,6 +6,7 @@ import {
   type CategoryRule,
   type CsvOptions,
   categoriseTransactions,
+  cellText,
   detectDuplicates,
   type ImportedTransaction,
   importCsv,
@@ -40,6 +41,7 @@ export function suggestMapping(text: string) {
   const hasHeader = dateFormat === null;
   const currency = find(/^currency$/i);
   const balanceColumn = find(/^(balance|running balance)$/i);
+  const accountColumn = hasHeader ? find(/^(account|account name)$/i) : -1;
   const columns = !hasHeader
     ? { date: 0, description: 1, amount: 2 }
     : {
@@ -54,6 +56,14 @@ export function suggestMapping(text: string) {
     headers,
     rows,
     balanceColumn,
+    accountColumn,
+    /** The accounts a file of several names, such as one downloaded from Money. */
+    fileAccounts:
+      accountColumn < 0
+        ? []
+        : [...new Set(rows.slice(1).map((row) => cellText(row[accountColumn] as string)))].filter(
+            Boolean,
+          ),
     sample: rows.slice(hasHeader ? 1 : 0, hasHeader ? 4 : 3),
     options: {
       delimiter,
@@ -63,10 +73,13 @@ export function suggestMapping(text: string) {
     } satisfies CsvOptions,
   };
 }
-/** Stable content identity, independent of file name and chosen account. */
-export function statementId(text: string) {
+/**
+ * Stable content identity, independent of file name and chosen account. The rows of one account in
+ * a file of several are a statement of their own, so each account can have its part.
+ */
+export function statementId(text: string, only?: CsvOptions["only"]) {
   let hash = BigInt("14695981039346656037");
-  for (const character of text)
+  for (const character of only ? `${text}\u0000${only.value}` : text)
     hash = BigInt.asUintN(
       64,
       (hash ^ BigInt(character.codePointAt(0) as number)) * BigInt("1099511628211"),
@@ -138,8 +151,8 @@ export class PendingImportError extends Error {
     );
   }
 }
-async function planOf(client: MoneyClient, text: string) {
-  return readImportPlan(client, statementId(text));
+async function planOf(client: MoneyClient, text: string, only?: CsvOptions["only"]) {
+  return readImportPlan(client, statementId(text, only));
 }
 export async function readImportPlan(client: MoneyClient, key: string) {
   const journal = storeOf(client).resolve(`statements/${key}.import.json`);
@@ -157,6 +170,8 @@ async function savedPlanVersion(client: MoneyClient, key: string, saved: ImportP
   if (previous?.attempt !== saved.attempt) throw new MoneyIoError(412);
   return response.headers.get("etag") ?? "";
 }
+/** A transaction can't go while the import that adds it could still be resumed. */
+export class UnfinishedImportError extends Error {}
 /** Recovery fills missing deterministic rows; keep pending rows until it has finished. */
 export async function assertImportDeletionAllowed(client: MoneyClient, derivedFrom?: string) {
   const prefix = storeOf(client).resolve("statements/");
@@ -165,7 +180,7 @@ export async function assertImportDeletionAllowed(client: MoneyClient, derivedFr
   if (!/^statement-[a-f0-9]+\.(csv|ofx)$/.test(source)) return;
   const { previous } = await readImportPlan(client, source.replace(/\.(csv|ofx)$/, ""));
   if (previous?.status === "pending")
-    throw new Error(
+    throw new UnfinishedImportError(
       "This transaction belongs to an unfinished import. Resume the statement import before deleting its transactions.",
     );
 }
@@ -179,8 +194,9 @@ export async function recoveryPreview(
   currency: string,
   text: string,
   format: "csv" | "ofx",
+  only?: CsvOptions["only"],
 ): Promise<PreviewRow[] | undefined> {
-  const { previous } = await planOf(client, text);
+  const { previous } = await planOf(client, text, only);
   if (!previous) return undefined;
   if (previous.status === "completed")
     throw new Error("This statement has already been imported. Open the ledger to review it.");
@@ -213,8 +229,8 @@ export async function commitImport(
   recover = false,
 ) {
   const store = storeOf(client);
-  const key = statementId(text);
-  const { journal, response, previous } = await planOf(client, text);
+  const key = statementId(text, options.only);
+  const { journal, response, previous } = await planOf(client, text, options.only);
   const alreadyImported = () =>
     new Error("This statement has already been imported. Open the ledger to review it.");
   if (previous?.status === "completed") throw alreadyImported();

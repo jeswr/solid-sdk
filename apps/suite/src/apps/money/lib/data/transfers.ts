@@ -30,11 +30,17 @@ import {
   assertStatementsImported,
   type DeletedRecords,
   documentOf,
+  MAYBE_DELETED,
+  MAYBE_OFFER,
+  PartlyDeletedError,
   READ_ONLY_TRANSACTION,
   sameTransaction,
   saveDocument,
   transactionKey,
 } from "./ledger";
+import { outcomeOf } from "./mutations";
+
+export { PartlyDeletedError };
 
 const HALF_SAVED =
   "Only one side of this transfer was saved. Save again to finish; until then the two sides don't match.";
@@ -173,7 +179,7 @@ export function editedTransfer(
   ];
 }
 /** The documents that hold these IDs, each read once. */
-async function openDocuments(store: MoneyStore, ids: readonly string[]) {
+export async function openDocuments(store: MoneyStore, ids: readonly string[]) {
   const documents = new Map<string, Awaited<ReturnType<MoneyStore["read"]>>>();
   for (const url of new Set(ids.map(documentOf))) documents.set(url, await store.read(url));
   const at = (id: string) =>
@@ -182,7 +188,7 @@ async function openDocuments(store: MoneyStore, ids: readonly string[]) {
 }
 const find = (document: MoneyDocument, id: string) =>
   document.transactions().find((row) => row.id === id);
-const holds = (document: MoneyDocument, row: Transaction) => {
+export const holds = (document: MoneyDocument, row: Transaction) => {
   const stored = find(document, row.id);
   return stored !== undefined && sameTransaction(stored, row);
 };
@@ -316,15 +322,6 @@ export async function updateTransfer(
 
 /* ------------------------------------------------------------- deleting and taking apart */
 
-/** One side of a transfer went and the other didn't. `deleted` brings back the one that went. */
-export class PartlyDeletedError extends Error {
-  constructor(
-    readonly deleted: DeletedRecords[],
-    cause: unknown,
-  ) {
-    super(HALF_DELETED, { cause });
-  }
-}
 /** One side alone may only be changed while its other side really isn't stored anywhere. */
 async function assertAlone(client: MoneyClient, rows: readonly Transaction[]) {
   if (rows.length > 1) return;
@@ -363,17 +360,19 @@ export async function deleteTransfer(
     deleted.push({ rows: current, turtle: await serialiseMoney(removed) });
   }
   for (const [index, [url, loaded]] of [...documents].entries()) {
-    try {
-      await saveDocument(store, loaded, (document) =>
-        own(url).every((row) => !find(document, row.id)),
-      );
-    } catch (cause) {
-      // The answer may be all that was lost, and then this side is gone too.
-      const now = await store.read(url).catch(() => undefined);
-      if (now && own(url).every((row) => !find(now.document, row.id))) continue;
-      // Every side, for this one may have gone unseen; putting back skips what is still there.
-      throw index ? new PartlyDeletedError(deleted, cause) : cause;
-    }
+    const isGone = (document: MoneyDocument) => own(url).every((row) => !find(document, row.id));
+    // The answer may be all that was lost, and then this side is gone too.
+    const outcome = await outcomeOf(
+      () => saveDocument(store, loaded, isGone),
+      () => store.read(url),
+      (now) => isGone(now.document),
+    );
+    if (outcome.state === "done") continue;
+    // Every side, for this one may have gone unseen; putting back skips what is still there.
+    if (index) throw new PartlyDeletedError(deleted, outcome.cause, HALF_DELETED);
+    if (outcome.state === "unknown")
+      throw new PartlyDeletedError(deleted, outcome.cause, MAYBE_DELETED, ...MAYBE_OFFER);
+    throw outcome.cause;
   }
   return deleted;
 }
@@ -395,10 +394,20 @@ export const rejoinTransfer = (
   plain: readonly Transaction[],
   rows: readonly Transaction[],
 ) => relink(client, plain, rows);
-async function relink(
+/** Stores whether a record is a side of a transfer, and of which; the rest of it stays. */
+export function setSides(document: MoneyDocument, row: Transaction) {
+  const node = document.node(row.id);
+  node.types.add(V.transactionClass);
+  if (isTransfer(row)) node.types.add(V.transferClass);
+  else node.types.delete(V.transferClass);
+  node.debitAccount = row.debitAccount;
+  node.creditAccount = row.creditAccount;
+}
+export async function relink(
   client: MoneyClient,
   before: readonly Transaction[],
   after: readonly Transaction[],
+  halfDone = HALF_SEPARATED,
 ) {
   const store = storeOf(client);
   const { documents } = await openDocuments(
@@ -412,19 +421,12 @@ async function relink(
     if (!before.every((row) => documentOf(row.id) !== url || holds(document, row)))
       throw new MoneyIoError(412);
   for (const [url, { document }] of pending)
-    for (const row of after.filter((side) => documentOf(side.id) === url)) {
-      const node = document.node(row.id);
-      node.types.add(V.transactionClass);
-      if (isTransfer(row)) node.types.add(V.transferClass);
-      else node.types.delete(V.transferClass);
-      node.debitAccount = row.debitAccount;
-      node.creditAccount = row.creditAccount;
-    }
+    for (const row of after.filter((side) => documentOf(side.id) === url)) setSides(document, row);
   for (const [index, [url, loaded]] of pending.entries()) {
     try {
       await saveDocument(store, loaded, isDone(url));
     } catch (cause) {
-      throw index ? new Error(HALF_SEPARATED, { cause }) : cause;
+      throw index ? new Error(halfDone, { cause }) : cause;
     }
   }
 }
