@@ -391,7 +391,7 @@ function usePatchedRows(
 }
 
 export function useThreads(key: string, pageSize = 50) {
-  const { client, account } = useMail();
+  const { client, account, patches, show } = useMail();
   const identity = `${account}:${key}:${pageSize}`;
   const [paging, setPaging] = useState({ key: identity, limit: pageSize });
   const limit = paging.key === identity ? paging.limit : pageSize;
@@ -401,10 +401,32 @@ export function useThreads(key: string, pageSize = 50) {
     String(limit),
   );
   const items = usePatchedRows(result.data?.items, result.loadedVersion, key);
+  /** Every conversation of the folder, also those the list hasn't come to yet. */
+  const loadAll = async (): Promise<ThreadRow[]> => {
+    const page = await client.threads(
+      account,
+      folderIriFromKey(client.root(account), key),
+      0,
+      Number.MAX_SAFE_INTEGER,
+    );
+    const all = patchRows(
+      page.items,
+      patches.filter(({ confirmedAt }) => confirmedAt === undefined),
+      key,
+    );
+    show(all);
+    return all;
+  };
   return {
     ...result,
-    data: result.data && { ...result.data, items: items ?? [] },
+    data: result.data && {
+      ...result.data,
+      items: items ?? [],
+      // Rows that are being moved away no longer count, though the folder still lists them.
+      total: result.data.total - result.data.items.length + (items?.length ?? 0),
+    },
     loadMore: () => setPaging({ key: identity, limit: limit + pageSize }),
+    loadAll,
   };
 }
 export function useThread(iri: string) {
@@ -433,11 +455,16 @@ export function useMailSearch(query: string) {
 }
 type Conversation = Pick<ThreadRow, "iri" | "subject">;
 const MOVED: Record<Place, string> = {
-  inbox: "Moved to Inbox",
-  archive: "Archived",
-  spam: "Moved to Spam",
-  trash: "Moved to Trash",
+  inbox: "moved to Inbox",
+  archive: "archived",
+  spam: "moved to Spam",
+  trash: "moved to Trash",
 };
+/** "Archived" for one conversation, "12 conversations archived" for more. */
+const said = (what: string, conversations: number) =>
+  conversations === 1
+    ? `${what.charAt(0).toUpperCase()}${what.slice(1)}`
+    : `${conversations} conversations ${what}`;
 const away = (place: Place) => place === "trash" || place === "spam";
 /**
  * Where each message of a conversation goes, leaving out those that stay as they are. One that is
@@ -463,11 +490,9 @@ function placement(
 }
 /** How long a move may take to look at the mail before Undo is offered without having done so. */
 const OFFER_MS = 150;
-const count = (conversations: number) =>
-  conversations === 1 ? "" : `: ${conversations} conversations`;
 
 export function useMailActions() {
-  const { client, run, rows, invalidate } = useMail();
+  const { client, run, rows, show, invalidate } = useMail();
   const history = useOptionalUndo();
   const change = (thread: string, fields: PatchFields) =>
     changeOf(thread, rows.get(thread), fields);
@@ -515,6 +540,64 @@ export function useMailActions() {
     return !(await run(changes, () => these(iris, starring(thread, starred), thread))).size;
   };
   /**
+   * Offers Undo through the suite's own history, so that Ctrl+Z undoes it as well as the button.
+   * Without that history (false) the message alone has it.
+   */
+  const offerUndo = (label: string, undo: () => Promise<void>, id: string): boolean => {
+    if (history?.push({ label, undo })) return true;
+    toast(label, {
+      id,
+      duration: 8000,
+      action: { label: "Undo", onClick: () => void undo().catch(() => undefined) },
+    });
+    return false;
+  };
+  /**
+   * Marks every unread conversation of a folder as read. Undo makes the messages unread again
+   * that were, and no others.
+   */
+  const markAllRead = async (all: () => Promise<readonly ThreadRow[]>) => {
+    let unread: string[];
+    try {
+      unread = (await all()).filter((row) => row.unread).map(({ iri }) => iri);
+    } catch (error) {
+      toast.error(mailErrorMessage(error));
+      return false;
+    }
+    if (!unread.length) return true;
+    const threadOf = new Map<string, string>();
+    const failed = await run(
+      unread.map((iri) => change(iri, { unread: false })),
+      () =>
+        save(unread, (thread, messages) =>
+          messages.flatMap(({ iri, read }) => {
+            if (read) return [];
+            threadOf.set(iri, thread);
+            return [[iri, { read: true }] as const];
+          }),
+        ),
+    );
+    const done = unread.filter((iri) => !failed.has(iri));
+    const undo = async () => {
+      const back = await run(
+        done.map((iri) => change(iri, { unread: true })),
+        async () => {
+          const messages = [...threadOf].filter(([, thread]) => !failed.has(thread));
+          const result = await client.change(
+            new Map(messages.map(([iri]) => [iri, { read: false }])),
+          );
+          return new Map(
+            result.failed.map(({ iri, error }) => [threadOf.get(iri) as string, error]),
+          );
+        },
+      );
+      if (back.size) throw new Error("Some mail couldn't be marked as unread");
+    };
+    if (done.length)
+      offerUndo(said("marked as read", done.length), undo, `mail-read-${crypto.randomUUID()}`);
+    return !failed.size;
+  };
+  /**
    * Moves conversations at once, with one message and one Undo for all of them, offered while
    * they are still being saved. `from` is the folder they are taken from: only its messages go
    * back to the Inbox.
@@ -541,18 +624,11 @@ export function useMailActions() {
       if (back.size) throw new Error("Some mail couldn't be moved back");
     };
     const offer = (label: string) => {
-      // The suite's own history, so that Ctrl+Z undoes it as well as the button.
       if (taken || (offered && inHistory)) return;
       offered = true;
-      inHistory = !!history?.push({ label, undo });
-      if (!inHistory)
-        toast(label, {
-          id,
-          duration: 8000,
-          action: { label: "Undo", onClick: () => void undo().catch(() => undefined) },
-        });
+      inHistory = offerUndo(label, undo, id);
     };
-    const soon = setTimeout(() => offer(`${MOVED[place]}${count(threads.length)}`), OFFER_MS);
+    const soon = setTimeout(() => offer(said(MOVED[place], threads.length)), OFFER_MS);
     const failed = await run(
       changes,
       () =>
@@ -573,7 +649,7 @@ export function useMailActions() {
           },
           () => {
             clearTimeout(soon);
-            if (before.size) offer(`${MOVED[place]}${count(before.size)}`);
+            if (before.size) offer(said(MOVED[place], before.size));
             else if (offered) toast.dismiss(id);
           },
         ),
@@ -612,15 +688,21 @@ export function useMailActions() {
       toast(
         gone === 0
           ? `Nothing was deleted. This mail isn't in ${place === "trash" ? "Trash" : "Spam"} any more.`
-          : gone === 1
-            ? "Deleted for good"
-            : `${gone} conversations deleted for good`,
+          : said("deleted for good", gone),
       );
     return done;
   };
   /** Deletes everything in Trash or Spam, also what the list hasn't loaded. Can't be undone. */
   const empty = async (account: string, place: "trash" | "spam") => {
     const root = client.root(account);
+    // Those the list hasn't come to as well, so that they don't take the place of the others.
+    const listed = await client
+      .threads(account, folderIriFromKey(root, place), 0, Number.MAX_SAFE_INTEGER)
+      .then(
+        ({ items }) => items,
+        () => [],
+      );
+    show(listed.filter(({ iri }) => !rows.has(iri)));
     const shown = [...rows.values()].filter(
       ({ iri, folders }) => iri.startsWith(root) && folders?.includes(place),
     );
@@ -666,5 +748,15 @@ export function useMailActions() {
     );
     return threads.map((iri) => !failed.has(iri));
   };
-  return { markRead, star, move, deleteForever, empty, label, forRows, refresh: invalidate };
+  return {
+    markRead,
+    markAllRead,
+    star,
+    move,
+    deleteForever,
+    empty,
+    label,
+    forRows,
+    refresh: invalidate,
+  };
 }

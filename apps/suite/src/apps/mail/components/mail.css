@@ -146,6 +146,13 @@
   accent-color: var(--primary);
   margin-inline: var(--space-1);
 }
+.mail-select-all {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm);
+  text-align: center;
+}
 .mail-row {
   position: relative;
   display: grid;
@@ -501,6 +508,13 @@
     overflow-y: auto;
     border-inline-start: 1px solid var(--border);
     margin-inline-start: var(--space-4);
+  }
+  /* An empty folder has nothing to choose from, so its message has the whole width. */
+  .mail-split[data-empty="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mail-split[data-empty="true"] .mail-reading-panel {
+    display: none;
   }
   /* With nothing open the invitation to choose fills the pane. */
   .mail-reading-panel:has(> .mail-empty) {

@@ -145,7 +145,9 @@ export function ThreadList({
   title,
   folder = "",
   next,
+  total = rows.length,
   loadMore,
+  loadAll,
   refresh,
 }: {
   rows: ThreadRow[];
@@ -153,7 +155,11 @@ export function ThreadList({
   /** The open folder's key; search has none. */
   folder?: string;
   next?: number | null;
+  /** How many conversations the folder has, with those not loaded yet. */
+  total?: number;
   loadMore?: () => void;
+  /** Reads every conversation of the folder. Without it (search) the rows are all there is. */
+  loadAll?: () => Promise<ThreadRow[]>;
   refresh: () => void;
 }) {
   const actions = useMailActions();
@@ -168,7 +174,38 @@ export function ThreadList({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [focused, setFocused] = useState<string>();
   const refs = useRef(new Map<string, HTMLTableRowElement>());
-  const selectedRows = rows.filter((row) => selected.has(row.iri));
+  /** Every conversation of the folder, once the person has asked to select them all. */
+  const [whole, setWhole] = useState<ThreadRow[]>();
+  const [gathering, setGathering] = useState(false);
+  const selectedRows = (whole ?? rows).filter((row) => selected.has(row.iri));
+  const allShown = rows.length > 0 && rows.every((row) => selected.has(row.iri));
+  const select = (iris: string[] = [], from?: ThreadRow[]) => {
+    setWhole(from);
+    setSelected(new Set(iris));
+  };
+  const selectWhole = async () => {
+    if (!loadAll || gathering) return;
+    setGathering(true);
+    try {
+      const all = await loadAll();
+      select(
+        all.map((row) => row.iri),
+        all,
+      );
+      // The button that was pressed is gone; the next steps are in the toolbar.
+      list.current?.querySelector<HTMLElement>(".mail-toolbar input")?.focus();
+    } catch (error) {
+      toast.error(mailErrorMessage(error));
+    } finally {
+      setGathering(false);
+    }
+  };
+  const unread = folder && !away && folders.data?.find(({ key }) => key === folder)?.unread;
+  const markAll = () => {
+    // Its button goes with the last unread conversation.
+    if (active) refs.current.get(active)?.focus();
+    void actions.markAllRead(loadAll ?? (() => Promise.resolve(rows)));
+  };
   /** The row ticked last, where a Shift-click starts from. */
   const anchor = useRef<string>(undefined);
   const toggle = (iri: string, range = false) => {
@@ -258,7 +295,7 @@ export function ThreadList({
     // In a label's list, archived mail keeps its row; only the toolbar's buttons go.
     if (leavesFolder(place, folder || undefined)) focusWithout(moving)();
     else if (!inRow) refs.current.get(moving[0]?.iri as string)?.focus();
-    setSelected(new Set());
+    select();
     void actions.move(moving, place, folder);
   };
   const askDelete = (what: ThreadRow[] | "all") => {
@@ -362,10 +399,11 @@ export function ThreadList({
         <input
           type="checkbox"
           aria-label="Select all conversations"
-          checked={rows.length > 0 && selectedRows.length === rows.length}
-          onChange={(event) =>
-            setSelected(new Set(event.target.checked ? rows.map((row) => row.iri) : []))
-          }
+          checked={allShown}
+          ref={(node) => {
+            if (node) node.indeterminate = selectedRows.length > 0 && !allShown;
+          }}
+          onChange={(event) => select(event.target.checked ? rows.map((row) => row.iri) : [])}
         />
         {selectedRows.length > 0 ? (
           <>
@@ -402,8 +440,15 @@ export function ThreadList({
               <RefreshCw size={18} aria-hidden="true" />
             </IconButton>
             <span className="mail-muted">
-              {rows.length === 1 ? "1 conversation" : `${rows.length} conversations`}
+              {rows.length < total && `${rows.length} of `}
+              {total === 1 ? "1 conversation" : `${total} conversations`}
             </span>
+            {!!unread && (
+              <Button variant="ghost" size="sm" onClick={markAll}>
+                <MailCheck size={18} aria-hidden="true" />
+                Mark all as read
+              </Button>
+            )}
             {away && (
               <Button
                 variant="ghost"
@@ -417,6 +462,29 @@ export function ThreadList({
           </>
         )}
       </div>
+      {allShown && total > rows.length && (
+        <p className="mail-select-all" role="status">
+          {selectedRows.length > rows.length
+            ? `${selectedRows.length} conversations in ${title} are selected.`
+            : `The ${rows.length} conversations shown here are selected.`}{" "}
+          {whole ? (
+            <Button variant="link" size="sm" onClick={() => select()}>
+              Clear selection
+            </Button>
+          ) : (
+            loadAll && (
+              <Button
+                variant="link"
+                size="sm"
+                aria-disabled={gathering}
+                onClick={() => void selectWhole()}
+              >
+                {gathering ? "Selecting…" : `Select all ${total} in ${title}`}
+              </Button>
+            )
+          )}
+        </p>
+      )}
       <table
         // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: A grid uses row keyboard navigation on the native table.
         role="grid"
@@ -499,7 +567,7 @@ export function ThreadList({
       {away && deleting === "all" ? (
         <ConfirmDelete
           title={`Empty ${title}?`}
-          body={`Everything in ${title} is removed from your pod. This can't be undone.`}
+          body={`${total === 1 ? "The 1 conversation" : `All ${total} conversations`} in ${title} will be deleted from your pod for good, with ${total === 1 ? "its" : "their"} files. This can't be undone.`}
           action={`Empty ${title}`}
           onClose={() => setDeleting(undefined)}
           onClosed={() => afterDialog.current?.()}
@@ -520,7 +588,7 @@ export function ThreadList({
             onClosed={() => afterDialog.current?.()}
             onConfirm={() => {
               afterDialog.current = focusWithout(deleting);
-              setSelected(new Set());
+              select();
               void actions.deleteForever(deleting, away);
             }}
           />

@@ -33,6 +33,7 @@ export interface ThreadRow {
 export interface FiledMessage {
   iri: string;
   labels: string[];
+  read: boolean;
   /** An unsent draft, which stays in Drafts whatever happens to its conversation. */
   draft: boolean;
 }

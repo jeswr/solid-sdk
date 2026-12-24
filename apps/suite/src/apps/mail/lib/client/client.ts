@@ -477,6 +477,7 @@ export class MailClient {
     return (await loadThread(this.store, threadIri)).map((message) => ({
       iri: message.value,
       labels: [...message.folderIris],
+      read: message.isRead,
       draft: isAppDraft(root, message.value) && isUnsentDraft(root, message),
     }));
   }

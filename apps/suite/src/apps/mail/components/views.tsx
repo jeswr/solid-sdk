@@ -5,6 +5,7 @@
 import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect } from "react";
 import { decodeRef } from "@/lib/refs";
 import { usePageRouteParams } from "@/lib/route-params";
 import { AppHeading } from "@/shell/app-frame";
@@ -24,11 +25,22 @@ function selectedThread(ref: string | null) {
     return null;
   }
 }
+function ChooseConversation() {
+  return (
+    <MailEmptyState title="Choose a conversation" body="Open one from the list to read it here." />
+  );
+}
+function LoadRest({ loadMore }: { loadMore: () => void }) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each page that turns out empty
+  useEffect(loadMore, []);
+  return <LoadingSkeleton preset="list" />;
+}
 function FolderContent({ folderKey }: { folderKey: string }) {
   const folders = useFolders();
   const threads = useThreads(folderKey);
   const params = useSearchParams();
   const selected = selectedThread(params.get("t"));
+  const empty = threads.data?.items.length === 0;
   return (
     <MailAsync state={folders}>
       {(data) => {
@@ -42,17 +54,22 @@ function FolderContent({ folderKey }: { folderKey: string }) {
               </AppHeading>
               {!folder.system && <LabelOptions folder={folder} />}
             </div>
-            <div className="mail-split" data-reading={!!selected}>
+            <div className="mail-split" data-reading={!!selected} data-empty={empty && !selected}>
               <div className="mail-list-panel">
                 <MailAsync state={threads}>
                   {(page) =>
-                    page.items.length ? (
+                    // The rows shown were all moved away, and the folder has more.
+                    !page.items.length && page.next != null ? (
+                      <LoadRest key={page.next} loadMore={threads.loadMore} />
+                    ) : page.items.length ? (
                       <ThreadList
                         rows={page.items}
                         title={folder.title}
                         folder={folderKey}
                         next={page.next}
+                        total={page.total}
                         loadMore={threads.loadMore}
+                        loadAll={threads.loadAll}
                         refresh={threads.retry}
                       />
                     ) : (
@@ -71,10 +88,7 @@ function FolderContent({ folderKey }: { folderKey: string }) {
                     back={`/mail/${encodeURIComponent(folderKey)}`}
                   />
                 ) : (
-                  <MailEmptyState
-                    title="Choose a conversation"
-                    body="Open one from the list to read it here."
-                  />
+                  !empty && <ChooseConversation />
                 )}
               </div>
             </div>
@@ -113,6 +127,7 @@ export function SearchPage() {
   const state = useMailSearch(query);
   const selected = selectedThread(params.get("t"));
   const asked = query.trim() !== "";
+  const found = asked && !!state.data?.length;
   const words = wordsOf(query);
   return (
     <div className="mail-page">
@@ -130,7 +145,7 @@ export function SearchPage() {
           router.replace(`/mail/search?q=${encodeURIComponent(next)}`, { scroll: false })
         }
       />
-      <div className="mail-split" data-reading={!!selected}>
+      <div className="mail-split" data-reading={!!selected} data-empty={!found && !selected}>
         <div className="mail-list-panel">
           {asked ? (
             <MailAsync state={state}>
@@ -158,13 +173,15 @@ export function SearchPage() {
           )}
         </div>
         <div className="mail-reading-panel">
-          {selected && (
+          {selected ? (
             <ThreadView
               key={selected}
               iri={selected}
               headingLevel={2}
               back={`/mail/search?q=${encodeURIComponent(query)}`}
             />
+          ) : (
+            found && <ChooseConversation />
           )}
         </div>
       </div>

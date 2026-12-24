@@ -33,9 +33,10 @@ let folders: ReturnType<typeof useFolders>;
 let found: ReturnType<typeof useMailSearch>;
 let actions: ReturnType<typeof useMailActions>;
 let folder = "inbox";
+let pageSize = 100;
 function Probe() {
   context = useMail();
-  threads = useThreads(folder, 100);
+  threads = useThreads(folder, pageSize);
   folders = useFolders();
   found = useMailSearch("Subject");
   actions = useMailActions();
@@ -48,6 +49,7 @@ const MESSAGES = 60;
 async function setup() {
   vi.clearAllMocks();
   folder = "inbox";
+  pageSize = 100;
   const pod = createDemoPod({ root: "https://bulk.example/" });
   const other = new MailClient(pod.fetch, pod.root);
   async function* mailbox() {
@@ -185,7 +187,7 @@ it("shows a move and its counts at once, and undoes it while it is still being s
   expect(leavingNeedsWarning()).toBe(true);
   await pause(0);
   expect(notices.toast).toHaveBeenLastCalledWith(
-    "Moved to Trash: 10 conversations",
+    "10 conversations moved to Trash",
     expect.anything(),
   );
   await act(undo);
@@ -415,5 +417,76 @@ it("reports a stored message that vanished as a failure of its conversation", as
   await settled();
   expect(items()).toHaveLength(MESSAGES);
   vi.restoreAllMocks();
+  await view.unmount();
+});
+
+it("marks a folder as read, and Undo makes unread again only what was", async () => {
+  const { other, view, stored } = await setup();
+  const [first] = items();
+  await act(() => actions.forRows([first!], "read", true));
+  await settled();
+  expect(unread("inbox")).toBe(MESSAGES - 1);
+  // Also what the list hasn't come to yet.
+  pageSize = 10;
+  await view.render(h(MailProvider, { session: context.session, children: h(Probe) }));
+  await settled();
+  expect([items().length, threads.data!.total]).toEqual([10, MESSAGES]);
+  await act(async () => {
+    expect(await actions.markAllRead(threads.loadAll)).toBe(true);
+  });
+  await settled();
+  expect(unread("inbox")).toBe(0);
+  expect(notices.toast).toHaveBeenLastCalledWith(
+    `${MESSAGES - 1} conversations marked as read`,
+    expect.anything(),
+  );
+  await act(undo);
+  await settled();
+  expect(unread("inbox")).toBe(MESSAGES - 1);
+  const page = await other.threads(
+    "imported",
+    folderIriFromKey(other.root("imported"), "inbox"),
+    0,
+    100,
+  );
+  expect(page.items.filter((row) => !row.unread).map((row) => row.iri)).toEqual([first!.iri]);
+  expect(await stored("inbox")).toHaveLength(MESSAGES);
+  await view.unmount();
+});
+
+it("moves and empties a whole folder, also what the list hasn't come to", async () => {
+  const { hold, stored, view } = await setup();
+  pageSize = 10;
+  await view.render(h(MailProvider, { session: context.session, children: h(Probe) }));
+  await settled();
+  let all: ThreadRow[] = [];
+  await act(async () => {
+    all = await threads.loadAll();
+  });
+  expect(all).toHaveLength(MESSAGES);
+  const release = hold();
+  let done: Promise<boolean> = Promise.resolve(false);
+  await act(() => {
+    done = actions.move(all, "trash", "inbox");
+  });
+  // The next ones don't take their place while they are being moved.
+  expect(items()).toHaveLength(0);
+  expect(unread("trash")).toBe(MESSAGES);
+  await act(async () => {
+    release();
+    await done;
+  });
+  await settled();
+  expect(await stored("trash")).toHaveLength(MESSAGES);
+  folder = "trash";
+  await view.render(h(MailProvider, { session: context.session, children: h(Probe) }));
+  await settled();
+  expect(threads.data!.total).toBe(MESSAGES);
+  await act(async () => {
+    expect(await actions.empty("imported", "trash")).toBe(true);
+  });
+  await settled();
+  expect([items().length, threads.data!.total, unread("trash")]).toEqual([0, 0, 0]);
+  expect(await stored("trash")).toEqual([]);
   await view.unmount();
 });

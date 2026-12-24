@@ -17,8 +17,10 @@ const mocks = vi.hoisted(() => ({
   pathname: "/mail/inbox",
   binaryFetch: vi.fn(),
   loadMore: vi.fn(),
+  loadAll: vi.fn(),
   actions: {
     markRead: vi.fn(),
+    markAllRead: vi.fn(),
     star: vi.fn(),
     forRows: vi.fn(),
     move: vi.fn(),
@@ -48,10 +50,18 @@ vi.mock("../src/apps/mail/state/mail-context", () => ({
   useMailActions: () => mocks.actions,
   useThread: () => ready({ iri: "x", subject: "Subject", messages }),
   useFolders: () =>
-    ready(["inbox", "drafts"].map((name) => ({ key: name, title: name, system: true }))),
+    ready(
+      ["inbox", "drafts", "trash"].map((name) => ({
+        key: name,
+        title: name[0]!.toUpperCase() + name.slice(1),
+        system: true,
+        unread: rows.filter((row) => row.unread).length,
+      })),
+    ),
   useThreads: () => ({
-    ...ready({ items: rows, total: rows.length, next }),
+    ...ready({ items: rows, total: total ?? rows.length, next }),
     loadMore: mocks.loadMore,
+    loadAll: mocks.loadAll,
   }),
 }));
 const client = {
@@ -61,6 +71,7 @@ const client = {
 let theme = "light";
 let rows: ThreadRow[];
 let next: number | null = null;
+let total: number | undefined;
 let messages: MessageView[];
 const ready = <T>(data: T) => ({ status: "ready", data, loadedVersion: 0, retry: vi.fn() });
 
@@ -118,6 +129,7 @@ beforeEach(() => {
   mocks.pathname = "/mail/inbox";
   theme = "light";
   next = null;
+  total = undefined;
   rows = ["A", "B", "C", "D"].map((name) => ({
     iri: thread(name),
     subject: name,
@@ -515,4 +527,98 @@ it("reads only invitations, and names days by the last one", () => {
   expect(eventTime(days)).toMatch(/10.*11/);
   const day = invitedEvent(ics(["DTSTART;VALUE=DATE:20270110", "DTEND;VALUE=DATE:20270111"]))!;
   expect(eventTime(day)).not.toMatch(/11/);
+});
+
+const pressable = (host: ParentNode, text: string) =>
+  [...host.querySelectorAll("button")].find((node) => node.textContent?.trim() === text);
+it("says that mail has no date, in the list, the message and its details", async () => {
+  // It used to read 1 January 1970.
+  rows = [{ ...rows[0]!, latest: new Date(0), undated: true }, rows[1]!];
+  messages = [message({ date: new Date(0), undated: true })];
+  mocks.params.set("t", encodeRef(thread("A")));
+  const view = await mount(page());
+  const [undated, dated] = [...view.host.querySelectorAll("tr .mail-row-meta, .mail-row-meta")];
+  expect(undated?.textContent).toBe("No date");
+  expect(undated?.querySelector("time")).toBeNull();
+  expect(dated?.querySelector("time")).not.toBeNull();
+  const open = view.host.querySelector(".mail-thread")!;
+  expect(open.textContent).toContain("No date");
+  await key(open.querySelector('[aria-label="More about this message"]')!, "Enter");
+  const details = [...document.querySelectorAll('[role="menuitem"]')].find(
+    (item) => item.textContent === "Show details",
+  );
+  await click(details!);
+  expect(open.textContent).toMatch(/Date\s*No date/);
+  expect(view.host.textContent).not.toContain("1970");
+  await view.unmount();
+});
+it("selects a whole folder, not only the rows on screen", async () => {
+  next = 4;
+  total = 6;
+  const all = [...rows, { ...rows[0]!, iri: thread("E") }, { ...rows[0]!, iri: thread("F") }];
+  mocks.loadAll.mockResolvedValue(all);
+  const view = await mount(page());
+  expect(view.host.querySelector(".mail-toolbar")?.textContent).toContain("4 of 6 conversations");
+  const every = () =>
+    view.host.querySelector<HTMLInputElement>('[aria-label="Select all conversations"]')!;
+  await click(every());
+  const notice = () => view.host.querySelector(".mail-select-all")?.textContent;
+  expect(notice()).toContain("The 4 conversations shown here are selected.");
+  expect(mocks.loadAll).not.toHaveBeenCalled();
+  await click(pressable(view.host, "Select all 6 in Inbox")!);
+  expect(notice()).toContain("6 conversations in Inbox are selected.");
+  // One can still be left out.
+  await click(view.host.querySelector(".mail-row-check input")!);
+  expect(every().indeterminate).toBe(true);
+  await click(view.host.querySelector('[aria-label="Archive"]')!);
+  expect(mocks.actions.move).toHaveBeenCalledExactlyOnceWith(all.slice(1), "archive", "inbox");
+  await click(every());
+  expect(notice()).toContain("The 4 conversations shown here are selected.");
+  await click(pressable(view.host, "Select all 6 in Inbox")!);
+  await click(pressable(view.host, "Clear selection")!);
+  expect(notice()).toBeUndefined();
+  expect(view.host.querySelectorAll("tr input:checked")).toHaveLength(0);
+  await view.unmount();
+});
+it("goes on to the folder's other mail when all that was shown is moved away", async () => {
+  // It used to say that there was no mail, and offered to import some.
+  rows = [];
+  total = 7;
+  next = 50;
+  const view = await mount(page());
+  expect(mocks.loadMore).toHaveBeenCalledOnce();
+  expect(view.host.textContent).not.toContain("No mail yet");
+  next = null;
+  total = 0;
+  await view.render(page());
+  expect(view.host.textContent).toContain("No mail yet");
+  // With nothing to choose from there is no invitation to choose.
+  expect(view.host.textContent).not.toContain("Choose a conversation");
+  await view.unmount();
+});
+it("marks a whole folder as read, and only offers it when something is unread", async () => {
+  const view = await mount(page());
+  expect(pressable(view.host, "Mark all as read")).toBeUndefined();
+  rows = rows.map((row, index) => ({ ...row, unread: index === 1 }));
+  await view.render(page());
+  const button = pressable(view.host, "Mark all as read")!;
+  button.focus();
+  await click(button);
+  expect(mocks.actions.markAllRead).toHaveBeenCalledExactlyOnceWith(mocks.loadAll);
+  // The button goes, and the keys go on working from the list.
+  expect(focused()).toBe("A");
+  await view.unmount();
+});
+it("says how much goes when Trash is emptied", async () => {
+  total = 212;
+  next = 4;
+  const view = await mount(inShell(h(FolderPage, { folderKey: "trash" })));
+  await click(pressable(view.host, "Empty Trash")!);
+  const question = () => document.querySelector('[role="alertdialog"]')!;
+  expect(question().textContent).toContain(
+    "All 212 conversations in Trash will be deleted from your pod for good, with their files. This can't be undone.",
+  );
+  await click(pressable(question(), "Cancel")!);
+  expect(mocks.actions.empty).not.toHaveBeenCalled();
+  await view.unmount();
 });
