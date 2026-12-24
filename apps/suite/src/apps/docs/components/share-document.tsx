@@ -8,10 +8,15 @@ import {
   loadDocumentSharing,
 } from "../lib/sharing/document-sharing";
 
+/** The versions and the log of changes are shared with the document, and hold what was taken out. */
+export const SHARE_HISTORY_NOTICE =
+  "People with access can also see earlier versions of this document, including text that has since been deleted.";
+
 /** Drive's Share for a document together with the comments, versions and pictures it owns. */
 export function ShareDocument({
   url,
   title,
+  collabNote,
   ...props
 }: { url: string; title: string } & Pick<
   DriveShareDialogProps,
@@ -22,6 +27,7 @@ export function ShareDocument({
       {...props}
       item={{ url, name: title || "Untitled document" }}
       kind="document"
+      collabNote={[collabNote, SHARE_HISTORY_NOTICE].filter(Boolean).join(" ")}
       link={`/docs/d/${encodeRef(url)}`}
       load={loadDocumentSharing}
       scopedEditor={false}

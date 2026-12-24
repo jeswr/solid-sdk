@@ -428,7 +428,8 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
     return false;
   };
 
-  const read = async (url: string, head: boolean): Promise<Response> => {
+  const read = async (url: string, head: boolean, given: Headers): Promise<Response> => {
+    const known = etagList(given.get("if-none-match"));
     const resource = resources.get(url);
     if (resource) {
       const headers = {
@@ -439,6 +440,7 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
         link: linkHeader(url),
         "wac-allow": 'user="read write append control",public=""',
       };
+      if (known?.includes("*") || known?.includes(resource.etag)) return respond(304, headers);
       const asset = assetOf(resource.body);
       if (asset) return respond(200, headers, head ? undefined : assetStream(asset));
       return respond(200, headers, head ? undefined : new Uint8Array(resource.body));
@@ -633,9 +635,9 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
         : init;
     switch (method) {
       case "GET":
-        return read(url, false);
+        return read(url, false, headers);
       case "HEAD":
-        return read(url, true);
+        return read(url, true, headers);
       case "PUT":
         return write(url, effectiveInit, headers);
       case "POST":

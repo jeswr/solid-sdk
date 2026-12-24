@@ -2,7 +2,7 @@
 /** Charts, between a workbook's DrawingML and this app's chart settings. */
 import type { IWorksheetData } from "@univerjs/core";
 import { chartData, detectHeaders, numeric } from "../charts/model";
-import { chartValues, parseChartRange } from "../charts/range";
+import { parseChartRange, specValues } from "../charts/range";
 import type { ChartSpec } from "../charts/spec";
 import type { Snapshot } from "../model/snapshot";
 import { cellRef, REL, xml } from "./common";
@@ -147,6 +147,8 @@ export function readChart(
   id: string,
   snapshot: Snapshot,
   sheetIds: ReadonlyMap<string, string>,
+  /** Told, in words for the person, what is drawn another way than in Excel. */
+  changed: (what: string) => void,
 ): ChartSpec | undefined {
   try {
     const chart = kid(doc.documentElement, "chart");
@@ -173,8 +175,16 @@ export function readChart(
       legend: kid(chart, "legend") !== undefined,
       series: source.series,
     };
-    const drawn = chartData(spec, chartValues(snapshot, sheetId, source.a1)).series.length;
-    return drawn === series.length + (type === "scatter" ? 1 : 0) ? spec : undefined;
+    const grouping = val(kid(plot, "grouping"));
+    if (/stacked/i.test(grouping) && (type === "column" || type === "bar")) spec.stacked = true;
+    const drawn = chartData(spec, specValues(snapshot, spec)).series.length;
+    if (drawn !== series.length + (type === "scatter" ? 1 : 0)) return undefined;
+    if (plot.localName === "doughnutChart") changed("Doughnut charts are now pie charts");
+    if (grouping === "percentStacked")
+      changed("Charts stacked to 100% now show the amounts themselves");
+    else if (type === "line" && grouping === "stacked")
+      changed("Stacked line charts now show each line from zero");
+    return spec;
   } catch {
     return undefined;
   }
@@ -194,7 +204,7 @@ export function chartXml(
   let values: unknown[][];
   let range: ReturnType<typeof parseChartRange>;
   try {
-    values = chartValues(snapshot, spec.sheetId, spec.range);
+    values = specValues(snapshot, spec);
     range = parseChartRange(spec.range as string);
   } catch {
     return undefined;
@@ -266,7 +276,7 @@ export function chartXml(
         : `${
             spec.type === "line"
               ? `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${series}<c:marker val="1"/>${ids}</c:lineChart>`
-              : `<c:barChart><c:barDir val="${bar ? "bar" : "col"}"/><c:grouping val="clustered"/><c:varyColors val="0"/>${series}<c:gapWidth val="50"/>${ids}</c:barChart>`
+              : `<c:barChart><c:barDir val="${bar ? "bar" : "col"}"/><c:grouping val="${spec.stacked ? "stacked" : "clustered"}"/><c:varyColors val="0"/>${series}<c:gapWidth val="50"/>${spec.stacked ? '<c:overlap val="100"/>' : ""}${ids}</c:barChart>`
           }${axis("cat", 1, 2, bar ? "l" : "b")}${axis("val", 2, 1, bar ? "b" : "l")}`;
   const title = spec.title.trim();
   return `<c:chartSpace xmlns:c="${CHART}" xmlns:a="${DRAWING}" xmlns:r="${REL}"><c:roundedCorners val="0"/><c:chart>${

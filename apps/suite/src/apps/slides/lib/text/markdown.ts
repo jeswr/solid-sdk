@@ -50,6 +50,16 @@ export function isSlideLink(href: string): boolean {
   return SAFE_LINK.test(href);
 }
 
+const named = new Map<string, string>(Object.entries(ENTITIES));
+/** What the browser shows for a named character such as `&copy;`: itself, if it knows none. */
+function namedCharacter(name: string): string {
+  const known = named.get(name);
+  if (known !== undefined) return known;
+  const page = new DOMParser().parseFromString(`&${name};`, "text/html");
+  const shown = page.body.textContent as string;
+  named.set(name, shown);
+  return shown;
+}
 function decode(text: string): string {
   return text.replace(/&(#\d{1,7}|#x[\da-f]{1,6}|\w+);/gi, (_whole, name: string) => {
     if (name.startsWith("#")) {
@@ -59,9 +69,7 @@ function decode(text: string): string {
       if (code < 1 || code > 0x10ffff) throw new Unsupported();
       return String.fromCodePoint(code);
     }
-    const known = ENTITIES[name];
-    if (known === undefined) throw new Unsupported();
-    return known;
+    return namedCharacter(name);
   });
 }
 const textNode = (text: string, marks: TextMark[]): TextNode[] =>
@@ -164,14 +172,31 @@ function blockNode(token: Token): TextNode {
       throw new Unsupported();
   }
 }
+/** The words of a table's cell, without what the editor has no way to hold. */
+function cellWords({ text }: Tokens.TableCell): TextNode[] {
+  const { body } = new DOMParser().parseFromString(marked.parseInline(text) as string, "text/html");
+  for (const element of body.querySelectorAll("script,style")) element.remove();
+  for (const picture of body.querySelectorAll("img")) picture.replaceWith(picture.alt);
+  return textNode((body.textContent as string).trim(), []);
+}
+const cellNodes = ({ tokens }: Tokens.TableCell) => inlineNodes(tokens, []);
+function shownCell(cell: Tokens.TableCell): TextNode[] {
+  try {
+    return cellNodes(cell);
+  } catch {
+    return cellWords(cell);
+  }
+}
 /** A table stands on its own: the editor has none inside a list or quote. */
-function tableNode({ header, rows }: Tokens.Table): TextNode {
+function tableNode({ header, rows }: Tokens.Table, words = cellNodes): TextNode {
   const row = (cells: Tokens.TableCell[], type: string): TextNode => ({
     type: "tableRow",
-    content: cells.map(({ tokens, align }) => ({
+    content: cells.map((cell) => ({
       type,
-      ...(align === "center" || align === "right" ? { attrs: { align } } : {}),
-      content: [{ type: "paragraph", content: inlineNodes(tokens, []) }],
+      ...(cell.align === "center" || cell.align === "right"
+        ? { attrs: { align: cell.align } }
+        : {}),
+      content: [{ type: "paragraph", content: words(cell) }],
     })),
   });
   return {
@@ -217,18 +242,37 @@ export function parseSlideMarkdown(markdown: string): { lead: string; blocks: So
   return { lead, blocks };
 }
 
+/**
+ * The table to show for a block kept as it was written, if it is one. A cell that holds something
+ * the editor can't (a picture, say) shows its words.
+ */
+export function shownTable(source: string): TextNode | undefined {
+  const [token, ...others] = marked.lexer(source, { gfm: true });
+  return token?.type === "table" && !others.length
+    ? tableNode(token as Tokens.Table, shownCell)
+    : undefined;
+}
 /** A slide's text for showing it: Markdown for the model's renderer, and the tables between. */
 export function slideParts(markdown: string): (string | TextNode)[] {
   const { blocks } = parseSlideMarkdown(markdown);
-  if (!blocks.some(({ node }) => node.type === "table")) return [markdown];
+  const tables = blocks.map(({ node, raw }) => (node.type === "table" ? node : shownTable(raw)));
+  if (!tables.some(Boolean)) return [markdown];
   const parts: (string | TextNode)[] = [];
-  for (const { node, raw, gap } of blocks) {
+  blocks.forEach(({ raw, gap }, at) => {
     const last = parts.at(-1);
-    if (node.type === "table") parts.push(node);
+    const table = tables[at];
+    if (table) parts.push(table);
     else if (typeof last === "string") parts[parts.length - 1] = last + raw + gap;
     else parts.push(raw + gap);
-  }
-  return parts;
+  });
+  // A link may name an address that is written in another part.
+  const addresses = marked
+    .lexer(markdown, { gfm: true })
+    .flatMap((token) => (token.type === "def" ? [token.raw.trim()] : []));
+  if (!addresses.length) return parts;
+  return parts.map((part) =>
+    typeof part === "string" ? `${part.trimEnd()}\n\n${addresses.join("\n")}` : part,
+  );
 }
 
 // --- Writing ---------------------------------------------------------------------------------

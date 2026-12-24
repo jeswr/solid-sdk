@@ -212,6 +212,17 @@ describe("long texts", () => {
     expect(index.search("diary")[0]?.snippet).toMatchObject({ start: 0, highlights: [] });
   });
 
+  // The passage was chosen for having both words, and then shown without the last one.
+  it("shows every word that a passage was chosen for", () => {
+    for (let fillers = 0; fillers < 40; fillers++) {
+      const index = new SearchIndex();
+      const near = `ferry ${"filler ".repeat(fillers)}harbour`;
+      index.add(doc("a", "Trip", `${"Some words before it. ".repeat(20)}${near} and more after.`));
+      const shown = index.search("ferry harbour")[0]?.snippet.highlights.length;
+      expect([fillers, shown]).toEqual([fillers, near.length <= 136 ? 2 : 1]);
+    }
+  });
+
   it("shows a passage of a text without spaces", () => {
     const index = new SearchIndex();
     index.add(doc("a", "", `${"世界".repeat(400)}你好${"世界".repeat(400)}`));

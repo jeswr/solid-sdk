@@ -41,6 +41,8 @@ const headless = await vi.hoisted(async () => {
   return {
     core,
     sheets,
+    formula,
+    sheetsFormula,
     sheetsValidation,
     formatting,
     create,
@@ -66,7 +68,11 @@ vi.mock("@univerjs/presets", () => ({
 vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: () => ({}),
   ILayoutService: "layout",
-  BaseFunction: class {},
+  BaseFunction: headless.formula.BaseFunction,
+  FormulaDataModel: headless.formula.FormulaDataModel,
+  NumberValueObject: headless.formula.NumberValueObject,
+  functionDate: headless.formula.functionDate,
+  IDescriptionService: headless.formula.IDescriptionService,
 }));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
   UniverSheetsDataValidationPreset: () => ({}),
@@ -980,7 +986,11 @@ it("imports workbook sheets into the real engine and seeds their collaborative s
         sheet2: { id: "sheet2", name: "Notes", rowCount: 1, columnCount: 1, cellData: {} },
       },
     } as unknown as Snapshot;
-    expect(p.left.engine.importSheets?.(source)).toEqual({ status: "imported", sheets: 2 });
+    expect(p.left.engine.importSheets?.(source)).toEqual({
+      status: "imported",
+      sheets: 2,
+      leftOut: [],
+    });
     const saved = p.left.engine.snapshot() as unknown as IWorkbookData;
     expect(saved.sheetOrder).toHaveLength(3);
     const [, first, second] = saved.sheetOrder as [string, string, string];

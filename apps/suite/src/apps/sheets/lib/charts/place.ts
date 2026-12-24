@@ -3,7 +3,7 @@
 import type { GridLayout } from "../contract";
 import type { Snapshot } from "../model/snapshot";
 import { chartSource } from "./range";
-import { type ChartPlace, type ChartSpec, MIN_HEIGHT, MIN_WIDTH } from "./spec";
+import { type ChartPlace, type ChartSpec, MAX_SIZE, MIN_HEIGHT, MIN_WIDTH } from "./spec";
 
 /** In sheet pixels: pixels at 100% zoom from the corner of A1. */
 export interface Rect {
@@ -56,8 +56,8 @@ export function rectOf(place: ChartPlace, { rows, columns }: GridLayout): Rect {
 
 /** Holds a rectangle on the sheet and to a size that can be read. */
 export function placeAt(rect: Rect, { rows, columns }: GridLayout): ChartPlace {
-  const width = Math.round(Math.max(MIN_WIDTH, rect.width));
-  const height = Math.round(Math.max(MIN_HEIGHT, rect.height));
+  const width = Math.round(Math.min(MAX_SIZE, Math.max(MIN_WIDTH, rect.width)));
+  const height = Math.round(Math.min(MAX_SIZE, Math.max(MIN_HEIGHT, rect.height)));
   const hold = (at: number, size: number, ends: ArrayLike<number>) =>
     Math.round(Math.max(0, Math.min(at, start(ends, ends.length) - size)));
   const left = hold(rect.left, width, columns);

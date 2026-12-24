@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import type { ICellData, IRange, IWorkbookData, IWorksheetData } from "@univerjs/core";
 import { strFromU8, Unzip, UnzipInflate } from "fflate";
+import { MAX_CHARTS } from "../charts/spec";
 import type { Snapshot } from "../model/snapshot";
 import { type PlacedChart, readChart, readDrawing } from "./charts";
 import {
@@ -837,13 +838,21 @@ export function readXlsx(data: Uint8Array, options: XlsxOptions): Snapshot {
       delete (snapshot.sheets.sheet1 as Partial<IWorksheetData>).hidden;
     // As many charts as a workbook can hold here.
     const charts: PlacedChart[] = [];
-    optional(found.slice(0, 100).map((chart) => chart.path));
+    const drawn = found.slice(0, MAX_CHARTS);
+    left.add(`Charts beyond the first ${MAX_CHARTS}`, found.length - drawn.length);
+    optional(drawn.map((chart) => chart.path));
     const sheetIds = new Map(names.map((name, i) => [name.toLowerCase(), ids[i] as string]));
-    for (const { path, place, sheet } of found) {
+    for (const { path, place, sheet } of drawn) {
       const doc = parse(path);
       const chart =
         doc &&
-        readChart(doc, `chart${charts.length + 1}`, snapshot as unknown as Snapshot, sheetIds);
+        readChart(
+          doc,
+          `chart${charts.length + 1}`,
+          snapshot as unknown as Snapshot,
+          sheetIds,
+          (what) => left.add(what),
+        );
       if (!chart) left.add("Charts of a kind Sheets can't draw", 1);
       // A chart lives with its data here, so its place on another sheet means nothing.
       else charts.push(chart.sheetId === sheet && place ? { ...chart, place } : chart);
@@ -853,6 +862,7 @@ export function readXlsx(data: Uint8Array, options: XlsxOptions): Snapshot {
       workbook,
       sheetElements.map((sheet) => ids[sheets.indexOf(sheet)]),
       (value) => formula(value, "", 0),
+      left,
     );
     left.add("Chart sheets", sheetElements.length - sheets.length);
     if (related(relationships, workbookPath, "externalLink").length)

@@ -10,6 +10,7 @@ import { workbookHref } from "../lib/routes";
 import { csvImportFailure } from "../lib/univer-spike/csv";
 import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
 import { useWorkbookService } from "../state/service";
+import { tellLeftOut } from "./left-out";
 
 /** Upload a CSV or Excel file as a new spreadsheet and open it. */
 export function UploadSpreadsheet() {
@@ -61,18 +62,7 @@ export function UploadSpreadsheet() {
                   delimiter: fileDelimiter(file.name, file.type),
                 });
             router.push(workbookHref(opened.container));
-            if (leftOut.length)
-              toast.info("Some of this Excel file was left out", {
-                description: (
-                  <ul className="list-disc pl-4">
-                    {leftOut.map((item) => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
-                ),
-                // Until it is closed: nothing else says what is missing.
-                duration: Number.POSITIVE_INFINITY,
-              });
+            tellLeftOut(leftOut);
           } catch (error) {
             // An Excel file's own problem (too large, a password, macros) says what's wrong.
             toast.error(

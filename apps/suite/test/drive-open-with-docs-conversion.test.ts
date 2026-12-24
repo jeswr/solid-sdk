@@ -8,9 +8,11 @@ import type { JSONContent } from "@tiptap/react";
 import { yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyUpdate, Doc } from "yjs";
+import { copyDocument } from "../src/apps/docs/editor/copy";
 import { openWithDocs } from "../src/apps/docs/hooks/open-with-docs";
 import { importTransaction } from "../src/apps/docs/lib/convert/import-transaction";
-import { createDocsStore, docContainerUrls } from "../src/apps/docs/lib/model";
+import { createDocsStore, docContainerUrls, type StoredDocument } from "../src/apps/docs/lib/model";
+import { validatorOf } from "../src/apps/docs/lib/model/rdf-io";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -141,6 +143,52 @@ describe("Drive conversion through Docs' real create and import path", () => {
     expect(after.resources.find(([url]) => url === source.url)).toEqual(
       before.resources.find(([url]) => url === source.url),
     );
+  });
+
+  // Community Solid Server answers a save without an ETag. No file could be imported there: the
+  // second save was refused before it was sent, and so was tidying up what the first had made.
+  describe("on a server that doesn't answer a save with a validator", () => {
+    const quiet =
+      (http: typeof fetch): typeof fetch =>
+      async (input, init) => {
+        const response = await http(input, init);
+        if (init?.method === "PUT") response.headers.delete("etag");
+        return response;
+      };
+    it("imports a document and copies it", async () => {
+      const { pod, source, session } = await fixture("plan.md", "# Plan\n\n**Ready**");
+      const http = quiet(pod.fetch);
+      const { url } = await openWithDocs(source, { ...session, fetch: http }, vi.fn());
+      const store = createDocsStore({ podRoot: DEMO_ROOT, webId: DEMO_WEBID, fetchImpl: http });
+      const stored = (await store.read(url)) as StoredDocument;
+      expect(stored.data.body).toContain("Ready");
+      const copy = await copyDocument(store, stored, { ...session, fetch: http });
+      expect((await store.read(copy.url))?.data.body).toContain("Ready");
+    });
+    it("leaves nothing behind when the import fails", async () => {
+      const { pod, source, session } = await fixture("broken.md");
+      const before = pod.snapshot().resources.map(([url]) => url);
+      const http: typeof fetch = async (input, init) =>
+        init?.method === "PUT" && new Headers(init.headers).has("if-match")
+          ? new Response(null, { status: 500 })
+          : quiet(pod.fetch)(input, init);
+      const failed = openWithDocs(source, { ...session, fetch: http }, vi.fn());
+      await expect(failed).rejects.not.toThrow("couldn't be fully removed");
+      expect(pod.snapshot().resources.map(([url]) => url)).toEqual(before);
+    });
+    it("doesn't take another writer's version for its own", async () => {
+      const http = vi.fn<typeof fetch>(async (_input, init) =>
+        init?.method === "PUT"
+          ? new Response(null, { status: 201 })
+          : new Response("theirs", { headers: { etag: '"theirs"' } }),
+      );
+      const url = `${DEMO_ROOT}docs/x.ttl`;
+      expect(await validatorOf(url, "theirs", http)).toBe('"theirs"');
+      expect(await validatorOf(url, new TextEncoder().encode("other!"), http)).toBeNull();
+      expect(
+        await validatorOf(url, "longer", async () => new Response(null, { status: 404 })),
+      ).toBe(null);
+    });
   });
 
   it("reports a cleanup refusal instead of hiding a partial create", async () => {

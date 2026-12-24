@@ -8,6 +8,9 @@ const RELATIONSHIPS = "http://schemas.openxmlformats.org/package/2006/relationsh
 const STRICT_WORD = "http://purl.oclc.org/ooxml/wordprocessingml/main";
 /** Inflated text and structure in one file. A 2,000-page report is about 40 MiB. */
 const MAX_XML_BYTES = 100 * 1024 * 1024;
+/** With its pictures, whose own bytes are mostly compressed already. */
+const MAX_BYTES = 300 * 1024 * 1024;
+const PICTURE = /\.(?:png|jpe?g|gif|bmp|tiff?|emf|wmf|webp|svg|wdp|jxr)$/i;
 const CHUNK = 16 * 1024;
 
 export type DocxArchive = Awaited<ReturnType<typeof openArrayBuffer>>;
@@ -16,21 +19,24 @@ export const UNREADABLE =
   "We couldn't read this file. It may be damaged, or not a Word document. Open it in Word, save it as a .docx file and try again.";
 const PROTECTED =
   "This file has a password, or was saved in the older .doc format. Open it in Word, save it as a .docx file without a password and try again.";
-const TOO_LARGE =
+export const TOO_LARGE =
   "This document is too large to import. Split it into smaller files and try again.";
 
 /** Older Office files and password-protected ones are this kind of container, not a ZIP. */
 const COMPOUND_FILE = [0xd0, 0xcf, 0x11, 0xe0];
 
-/** The sizes a ZIP declares can't be trusted, so count the XML as it inflates, and stop early. */
+/** The sizes a ZIP declares can't be trusted, so count what inflates, and stop early. */
 function checkSize(data: Uint8Array) {
   let total = 0;
+  let xml = 0;
   const unzip = new Unzip((file) => {
-    if (!/\.(xml|rels)$/i.test(file.name)) return;
+    // The document itself may have any name, so only what is named as a picture isn't text.
+    const picture = PICTURE.test(file.name);
     file.ondata = (error, chunk) => {
       if (error) throw error;
       total += chunk.length;
-      if (total > MAX_XML_BYTES) throw new DocxImportError(TOO_LARGE);
+      if (!picture) xml += chunk.length;
+      if (xml > MAX_XML_BYTES || total > MAX_BYTES) throw new DocxImportError(TOO_LARGE);
     };
     file.start();
   });
@@ -103,5 +109,7 @@ export async function docxParts(archive: DocxArchive) {
 
 /** A Word part, in the namespace of ordinary files when it was saved as "Strict Open XML". */
 export async function readWordPart(archive: DocxArchive, path: string): Promise<string> {
-  return (await archive.read(path, "utf-8")).replaceAll(STRICT_WORD, WORD);
+  const text = await archive.read(path, "utf-8");
+  if (text.length > MAX_XML_BYTES) throw new DocxImportError(TOO_LARGE);
+  return text.replaceAll(STRICT_WORD, WORD);
 }

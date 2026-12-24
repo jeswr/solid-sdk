@@ -15,6 +15,11 @@ export interface SearchSnippet {
   highlights: HighlightRange[];
 }
 
+/** Graphemes in a snippet. */
+export const SNIPPET = 160;
+/** Graphemes shown before a match, so that it can be seen in a line that is cut short. */
+export const LEAD = 24;
+
 /**
  * A grapheme-safe window around the first matching word (or the beginning if none).
  * maxLength is a positive safe integer in graphemes, a soft cap enlarged to include
@@ -25,7 +30,7 @@ export interface SearchSnippet {
 export function createSnippet(
   text: string,
   query: string,
-  maxLength = 160,
+  maxLength = SNIPPET,
   near?: { at: number; lead: number },
 ): SearchSnippet {
   const tokens = tokenize(text);
@@ -58,9 +63,6 @@ export function createSnippet(
 /** Read before and after a match: enough for a snippet, whatever the length of the text. */
 const BEFORE = 60;
 const AFTER = 240;
-/** Graphemes shown before a match, so that it can be seen in a line that is cut short. */
-const LEAD = 24;
-
 /** The snippet of a long text that shows its passage at `at`, without reading the rest. */
 export function createPassage(text: string, query: string, at: number): SearchSnippet {
   const gap = /\s/gu;

@@ -635,6 +635,39 @@ it("keeps a half-written comment when Comment is pressed again, for the cell now
   await waitFor(async () => expect((await store.list())[0]?.root.text).toBe("Check this bill"));
   expect((await store.list())[0]?.root.anchor?.cell).toBe("C5");
 });
+// Starting a comment used to throw away a reply that was half written.
+it("keeps each half-written form while another one is open", async () => {
+  await seed();
+  await mount();
+  const box = () => screen.getByRole("textbox") as HTMLTextAreaElement;
+  const type = (value: string) => fireEvent.change(box(), { target: { value } });
+  fireEvent.click(button(/^Comments/));
+  fireEvent.click(button("Reply"));
+  type("I think that");
+  fireEvent.click(button("Comment"));
+  expect(box().value).toBe("");
+  type("New one");
+  fireEvent.click(button("Continue reply"));
+  expect(box().value).toBe("I think that");
+  // Resolving the thread leaves the words alone, and so does closing the panel.
+  fireEvent.click(button("Resolve"));
+  await waitFor(() => expect(button("Reopen")).toBeTruthy());
+  expect(box().value).toBe("I think that");
+  fireEvent.click(button("Close comments"));
+  fireEvent.click(button(/^Comments/));
+  await waitFor(() => expect(button("Continue reply")).toBeTruthy());
+  fireEvent.click(button("Comment"));
+  expect(box().value).toBe("New one");
+  type(" ");
+  fireEvent.click(button("Continue reply"));
+  fireEvent.click(button("Cancel"));
+  expect(button("Reply")).toBeTruthy();
+  fireEvent.click(button("Reply"));
+  expect(box().value).toBe("");
+  fireEvent.click(button("Comment"));
+  expect(box().value).toBe("");
+});
+
 it("moves an open draft with its cell and prevents sending after that cell is deleted", async () => {
   await mount();
   fireEvent.click(button("Comment"));

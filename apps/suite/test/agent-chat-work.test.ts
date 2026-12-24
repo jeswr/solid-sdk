@@ -13,8 +13,13 @@ import {
   backInBox,
   chatWork,
   createChatWork,
+  dropChatWork,
+  focusNew,
+  keepSearch,
   openChatWork,
   type PendingTurn,
+  searchedFor,
+  takeFocusNew,
   turnTime,
   withoutChange,
 } from "../src/apps/agent/lib/chat-work";
@@ -32,6 +37,27 @@ afterEach(() => {
 const waiting = (at: string): PendingTurn => ({ key: at, text: "Hello", at, failed: false });
 
 describe("what is being written in a conversation", () => {
+  it("goes when the conversation is deleted", () => {
+    const session = {};
+    chatWork(session, "trip").set({ text: "Half a thou" });
+    const before = chatWork(session, "trip");
+    dropChatWork(session, "trip");
+    expect(before.dropped).toBe(true);
+    expect(chatWork(session, "trip")).toMatchObject({ dropped: false });
+    expect(chatWork(session, "trip").get().text).toBe("");
+  });
+  it("gives New the focus once", () => {
+    const session = {};
+    expect(takeFocusNew(session)).toBe(false);
+    focusNew(session);
+    expect([takeFocusNew(session), takeFocusNew(session)]).toEqual([true, false]);
+  });
+  it("keeps what was searched for, for each session", () => {
+    const session = {};
+    expect(searchedFor(session)).toBe("");
+    keepSearch(session, "ferry");
+    expect([searchedFor(session), searchedFor({})]).toEqual(["ferry", ""]);
+  });
   it("is kept for each session and conversation, and moves to the page of a new one", () => {
     const [alice, bob] = [{}, {}];
     const fresh = chatWork(alice, undefined);

@@ -46,6 +46,9 @@ export function ImageUpload({
   const [alt, setAlt] = useState(
     transfer?.images[0]?.alt ?? (file ? "" : String(editor.getAttributes("image").alt ?? "")),
   );
+  // Docs asks for a description but doesn't hold the picture back for it.
+  const optional = figure && !transfer;
+  const describe = () => (decorative ? "" : alt.trim() || null);
   const [decorative, setDecorative] = useState(false);
   const [state, setState] = useState<"idle" | "uploading" | "error">("idle");
   const selectionAnchor = useRef<ReturnType<typeof insertionAnchor> | undefined>(undefined);
@@ -74,14 +77,14 @@ export function ImageUpload({
     close();
   };
   const upload = async () => {
-    if (!decorative && !alt.trim()) return;
+    if (!optional && describe() === null) return;
     if (!file) {
       // Mutations retain the selection; EditorPopoverContent alone restores
       // focus on close, respecting outside interactions during an upload.
       editor
         .chain()
         .updateAttributes("image", {
-          alt: decorative ? "" : alt,
+          alt: describe(),
           ...(captioned ? { caption: imageCaption(caption) } : {}),
         })
         .run();
@@ -126,7 +129,7 @@ export function ImageUpload({
       }
       const attrs = {
         src,
-        alt: decorative ? "" : alt.trim(),
+        alt: describe(),
         ...(captioned ? { caption: imageCaption(caption) } : {}),
       };
       anchor.insert(() => {
@@ -174,11 +177,17 @@ export function ImageUpload({
           <Input
             id={`${id}-alt`}
             autoFocus
-            required={!decorative}
+            required={!decorative && !optional}
+            aria-describedby={optional && initialFile ? `${id}-later` : undefined}
             disabled={decorative || state === "uploading"}
             value={alt}
             onChange={(event) => setAlt(event.target.value)}
           />
+          {optional && initialFile && (
+            <p id={`${id}-later`} className="docs-form-note">
+              To add it later, select the image and choose Alt text.
+            </p>
+          )}
           <label className="docs-checkbox">
             <input
               type="checkbox"
@@ -234,7 +243,10 @@ export function ImageUpload({
             </div>
           )}
           {state === "error" && <p role="alert">We couldn't upload this image. Try again.</p>}
-          <Button type="submit" disabled={state === "uploading" || (!decorative && !alt.trim())}>
+          <Button
+            type="submit"
+            disabled={state === "uploading" || (!optional && describe() === null)}
+          >
             {state === "error"
               ? "Retry"
               : replacement

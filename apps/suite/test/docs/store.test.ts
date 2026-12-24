@@ -935,10 +935,12 @@ describe("makeCopy", () => {
       );
     expect(s.resources.has(`${POD}docs/plan-copy-2.ttl`)).toBe(false);
   });
+  // Without an ETag in the answer, the one read back names the reservation itself: the server
+  // refuses the last save if another writer has been there since.
   it.each([
-    'W/"reservation"',
-    null,
-  ])("refuses to finalize a copy with an unusable reservation validator (%j)", async (etag) => {
+    ['W/"reservation"', ConcurrencyValidatorError],
+    [null, ResourceWriteError],
+  ])("refuses to finalize a copy over another writer's (validator %j)", async (etag, refusal) => {
     const s = await server();
     const copyUrl = `${POD}docs/plan-copy.ttl`;
     const fetchImpl: typeof fetch = async (url, init) => {
@@ -962,12 +964,13 @@ describe("makeCopy", () => {
           s.resources.set(copyUrl, remote);
         },
       }),
-    ).rejects.toBeInstanceOf(ConcurrencyValidatorError);
+    ).rejects.toBeInstanceOf(refusal);
     expect(s.resources.get(copyUrl)).toEqual(remote);
     const writes = s.calls.filter((call) => call.url === copyUrl && call.method === "PUT");
-    expect(writes).toHaveLength(1);
+    expect(writes).toHaveLength(etag === null ? 2 : 1);
     expect(writes[0]?.headers["if-none-match"]).toBe("*");
     expect(writes[0]?.headers["if-match"]).toBeUndefined();
+    if (etag === null) expect(writes[1]?.headers["if-match"]).not.toBe(remote.etag);
   });
 
   it.each([

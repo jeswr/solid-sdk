@@ -8,6 +8,7 @@ import { type ExportImage, toDocx } from "../lib/convert/docx-export";
 import { exportMarkdown } from "../lib/convert/markdown";
 import { htmlDocument } from "../lib/convert/schema";
 import { normaliseImageDestination } from "../lib/editor/destination";
+import { contentsAsList } from "../lib/editor/page-parts";
 import { documentScopedFetch, type ImageConsent, imageConsent } from "./document-fetch";
 import { baseExtensions } from "./extensions";
 import { imagePng } from "./image-blob";
@@ -58,11 +59,19 @@ export async function downloadDocument(
   const name = `${title || "Untitled document"}.${format}`;
   const blob =
     format === "md"
-      ? new Blob([exportMarkdown(json)], { type: "text/markdown;charset=utf-8" })
+      ? new Blob([exportMarkdown(contentsAsList(json))], { type: "text/markdown;charset=utf-8" })
       : format === "html"
-        ? new Blob([htmlDocument(generateHTML(json, baseExtensions(globalThis.fetch)), title)], {
-            type: "text/html;charset=utf-8",
-          })
+        ? new Blob(
+            [
+              htmlDocument(
+                generateHTML(contentsAsList(json), baseExtensions(globalThis.fetch)),
+                title,
+              ),
+            ],
+            {
+              type: "text/html;charset=utf-8",
+            },
+          )
         : await Packer.toBlob(await toDocx(json, readImage));
   const url = downloadBlobUrl(blob);
   const link = document.createElement("a");

@@ -119,6 +119,16 @@ const manifest = {
       },
       "fields": [
         {
+          "name": "objectUrls",
+          "predicate": "http://schema.org/hasPart",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
           "name": "image",
           "predicate": "http://schema.org/image",
           "kind": "iri",
@@ -216,6 +226,189 @@ const manifest = {
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "maxCount": 1,
           "guards": {}
+        }
+      ]
+    },
+    {
+      "name": "SlideObject",
+      "typeIris": [
+        "https://jeswr.org/ns/slides#SlideObject"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "alt",
+          "predicate": "http://schema.org/description",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "image",
+          "predicate": "http://schema.org/image",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "position",
+          "predicate": "http://schema.org/position",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true,
+            "minInclusive": 0
+          }
+        },
+        {
+          "name": "text",
+          "predicate": "http://schema.org/text",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "behindText",
+          "predicate": "https://jeswr.org/ns/slides#behindText",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#boolean",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "fill",
+          "predicate": "https://jeswr.org/ns/slides#fill",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "flip",
+          "predicate": "https://jeswr.org/ns/slides#flip",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "height",
+          "predicate": "https://jeswr.org/ns/slides#height",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true,
+            "minInclusive": 0
+          }
+        },
+        {
+          "name": "rotation",
+          "predicate": "https://jeswr.org/ns/slides#rotation",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "maxCount": 1,
+          "guards": {
+            "minInclusive": 0
+          }
+        },
+        {
+          "name": "shape",
+          "predicate": "https://jeswr.org/ns/slides#shape",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "stroke",
+          "predicate": "https://jeswr.org/ns/slides#stroke",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "strokeWidth",
+          "predicate": "https://jeswr.org/ns/slides#strokeWidth",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "maxCount": 1,
+          "guards": {
+            "minInclusive": 0
+          }
+        },
+        {
+          "name": "textAlign",
+          "predicate": "https://jeswr.org/ns/slides#textAlign",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "textColour",
+          "predicate": "https://jeswr.org/ns/slides#textColour",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "textSize",
+          "predicate": "https://jeswr.org/ns/slides#textSize",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "maxCount": 1,
+          "guards": {
+            "minInclusive": 0
+          }
+        },
+        {
+          "name": "width",
+          "predicate": "https://jeswr.org/ns/slides#width",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true,
+            "minInclusive": 0
+          }
+        },
+        {
+          "name": "x",
+          "predicate": "https://jeswr.org/ns/slides#x",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true,
+            "minInclusive": -1000000
+          }
+        },
+        {
+          "name": "y",
+          "predicate": "https://jeswr.org/ns/slides#y",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true,
+            "minInclusive": -1000000
+          }
         }
       ]
     }

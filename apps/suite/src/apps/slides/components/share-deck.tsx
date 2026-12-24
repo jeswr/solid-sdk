@@ -22,8 +22,8 @@ export function shareNotice(
       {pictures.length > 0 && (
         <p>
           {pictures.length === 1 ? "The picture" : `The ${pictures.length} pictures`} uploaded to
-          this presentation {pictures.length === 1 ? "is" : "are"} shared with it. If you add
-          pictures later, open Share again and choose Share pictures.
+          this presentation {pictures.length === 1 ? "is" : "are"} shared with it. So are pictures
+          you add later.
         </p>
       )}
       {elsewhere.length + drawings.length > 0 && (
