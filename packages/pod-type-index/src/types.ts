@@ -51,10 +51,10 @@ export interface TypeIndexOptions {
    * Whether something newly created in `container` could be reached by the signed-in person alone,
    * who also controls the container. Solid only, and asked only where neither the root nor its
    * access document came with a report of the session's own access, as on Community Solid Server
-   * with ACP: without it, a pod there that has no index yet cannot be given one. `document` is the
-   * private document about to be created: access rules may already wait for it under its name.
+   * with ACP. `document` is the private document about to be created: access rules may already wait
+   * for it under its name.
    *
-   * Answer from the access documents with `@jeswr/pod-access`: `true` only when
+   * By default the access documents answer, read with `@jeswr/pod-access`: `true` only when
    * `checkOwnerOnlyAuto({ …, url: container, forNewMember: true })` finds the container private
    * and, given a `document`, `checkPresetAccess({ …, url: document, acpDialect: "detect" })`
    * passes. Anything else creates nothing; what it throws, `register` rejects with. The answer is
