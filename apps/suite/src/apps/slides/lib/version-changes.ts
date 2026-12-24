@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Deck, Slide } from "@jeswr/solid-slides";
+import { sameLook } from "./design";
 
 /** How a slide of an earlier version stands in the current one. */
 export type SlideChange = "same" | "changed" | "gone";
@@ -32,7 +33,7 @@ export function slideChanges(
     count("gone") && `${slidesOf(count("gone"))} deleted`,
     order !== kept(now, new Set(slides.keys())).join() && "slides moved",
     earlier.name !== now.name && "renamed",
-    (earlier.theme !== now.theme || earlier.aspectRatio !== now.aspectRatio) && "new look",
+    !(sameLook(earlier, now) && earlier.transition === now.transition) && "new look",
   ].filter((part) => typeof part === "string");
   return {
     slides,

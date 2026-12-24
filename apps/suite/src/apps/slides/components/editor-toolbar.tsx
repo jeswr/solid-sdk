@@ -54,7 +54,14 @@ import {
 } from "../lib/text/formatting";
 import type { SlideActions } from "./filmstrip";
 import { shortcutKeys } from "./shortcut-keys";
-import { LayoutChoices, ThemeChoices } from "./slide-choices";
+import {
+  AccentChoices,
+  FontChoices,
+  LayoutChoices,
+  type LookChange,
+  ThemeChoices,
+  TransitionChoice,
+} from "./slide-choices";
 
 /** Pressing a toolbar button leaves the cursor where it is in the text. */
 const keepCursor = (event: { preventDefault: () => void }) => event.preventDefault();
@@ -377,7 +384,7 @@ export function EditorToolbar({
   onStep,
   onNewSlide,
   onLayout,
-  onTheme,
+  onLook,
   onAspectRatio,
   onUploadPicture,
   onLinkPicture,
@@ -394,7 +401,7 @@ export function EditorToolbar({
   onStep: (direction: "undo" | "redo") => void;
   onNewSlide: (layout?: Slide["layout"]) => void;
   onLayout: (layout: Slide["layout"]) => void;
-  onTheme: (theme: Deck["theme"]) => void;
+  onLook: (change: LookChange) => void;
   onAspectRatio: (ratio: Deck["aspectRatio"]) => void;
   onUploadPicture: () => void;
   onLinkPicture: () => void;
@@ -473,7 +480,10 @@ export function EditorToolbar({
         />
       </Choices>
       <Choices label="Theme" icon={Palette} open={open === "theme"} setOpen={toggle("theme")}>
-        <ThemeChoices value={deck.theme} onChoose={onTheme} />
+        <ThemeChoices deck={deck} onLook={onLook} />
+        <FontChoices deck={deck} onLook={onLook} />
+        <AccentChoices deck={deck} onLook={onLook} />
+        <TransitionChoice value={deck.transition} onLook={onLook} />
         <fieldset className="sld-ratio">
           <legend>Slide shape</legend>
           <RadioGroup

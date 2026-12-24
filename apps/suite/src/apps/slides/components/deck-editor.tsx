@@ -65,6 +65,7 @@ import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { choosePicture } from "../lib/data/pictures";
 import { LAYOUT_LABELS } from "../lib/design";
 import { downloadMarkdown, downloadPptx } from "../lib/export";
+import { restyled } from "../lib/look";
 import { PICTURE_TYPES, pictureProblem } from "../lib/picture-files";
 import { blankDeck, UNTITLED } from "../lib/templates";
 import { changedSlide, DECK_FIELD, historyShortcut } from "../state/history";
@@ -78,6 +79,7 @@ import { Presenter } from "./presenter";
 import { SaveState } from "./save-state";
 import { ShareDeck } from "./share-deck";
 import { shortcutKeys } from "./shortcut-keys";
+import type { LookChange } from "./slide-choices";
 import { SlideSessionContext } from "./slide-picture";
 import { type SlideField, SlideStage, type UpdateSlide, ViewedSlide } from "./slide-stage";
 import { useCopyDeck } from "./use-copy-deck";
@@ -253,7 +255,7 @@ export function DeckEditor({
   useEffect(() => {
     // A link to a comment opens on it.
     const read = () => {
-      const id = new URLSearchParams(location.hash.slice(1)).get("comment");
+      const id = new URLSearchParams(window.location.hash.slice(1)).get("comment");
       if (!id) return;
       setLinkedComment(id);
       setCommentsOpen(true);
@@ -281,6 +283,12 @@ export function DeckEditor({
   const edit = (change: (deck: Deck) => Partial<Deck>, typing?: string) => {
     const now = latest()?.deck;
     if (now && !readOnly) store.edit(url, { ...now, ...change(now) }, typing);
+  };
+  /** Dragging through the colours of the system's picker is one step to undo. */
+  const look = (change: LookChange) => {
+    const now = latest()?.deck;
+    if (now && !readOnly)
+      store.edit(url, restyled(now, change), "accent" in change ? "accent" : undefined);
   };
   const changeSlide = (id: string, patch: Partial<Slide>, typing?: string) =>
     edit(
@@ -719,7 +727,7 @@ export function DeckEditor({
               showSlide(true);
             }}
             onLayout={(layout) => update({ layout })}
-            onTheme={(theme) => edit(() => ({ theme }))}
+            onLook={look}
             onAspectRatio={(aspectRatio) => edit(() => ({ aspectRatio }))}
             onUploadPicture={() => fileInput.current?.click()}
             onLinkPicture={() => setDialog("picture-address")}

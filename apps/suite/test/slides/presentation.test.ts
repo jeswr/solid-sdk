@@ -7,8 +7,11 @@ import {
   elapsedTime,
   isPresenterCommand,
   keepsKey,
+  laserAt,
   presentationStep,
   presenterChannel,
+  readLaser,
+  slideNumberKeys,
   startingSlide,
   swipeStep,
   visibleSlides,
@@ -76,4 +79,30 @@ it("turns the page on a sideways swipe only", () => {
   expect(swipeStep(80, 10)).toBe("ArrowLeft");
   expect(swipeStep(20, 0)).toBeUndefined();
   expect(swipeStep(60, 60)).toBeUndefined();
+});
+it("goes to a slide by its number, and stays within the presentation", () => {
+  expect(presentationStep("#3", 0, 5)).toBe(2);
+  expect(presentationStep("#99", 0, 5)).toBe(4);
+  expect(presentationStep("#0", 3, 5)).toBe(0);
+  expect(presentationStep("#", 3, 5)).toBeUndefined();
+  expect(isPresenterCommand({ key: "#4" })).toBe(true);
+  const numbered = slideNumberKeys();
+  expect(["1", "2", "Enter"].map(numbered)).toEqual([undefined, undefined, "#12"]);
+  // Enter alone still moves on, and any other key forgets the number.
+  expect(numbered("Enter")).toBe("Enter");
+  expect(["4", "ArrowRight", "Enter"].map(numbered)).toEqual([undefined, "ArrowRight", "Enter"]);
+});
+it("follows the pointer on the slide, and hides the laser beside it", () => {
+  const slide = { left: 100, top: 50, width: 400, height: 200 };
+  expect(laserAt(slide, { clientX: 200, clientY: 150 })).toEqual({ x: 0.25, y: 0.5 });
+  expect(laserAt(slide, { clientX: 90, clientY: 150 })).toBeNull();
+  expect(laserAt(slide, { clientX: 200, clientY: 251 })).toBeNull();
+});
+it("takes a laser position from presenter view, and nothing else", () => {
+  expect(readLaser({ laser: { x: 0.2, y: 1 } })).toEqual({ x: 0.2, y: 1 });
+  expect(readLaser({ laser: null })).toBeNull();
+  for (const laser of [{ x: 2, y: 0 }, { x: "0", y: 0 }, { x: 0 }, "here"])
+    expect(readLaser({ laser })).toBeNull();
+  for (const other of [undefined, null, "ended", { key: "b" }])
+    expect(readLaser(other)).toBeUndefined();
 });

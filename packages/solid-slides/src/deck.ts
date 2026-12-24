@@ -2,7 +2,20 @@
 // AUTHORED-BY Claude Opus 5.5
 import type { PresentationData, SlideData } from "./generated/model.js";
 
-export const THEMES = ["light", "dark", "contrast", "warm"] as const;
+export const THEMES = [
+  "light",
+  "dark",
+  "contrast",
+  "warm",
+  "forest",
+  "ocean",
+  "berry",
+  "slate",
+  "citrus",
+  "dusk",
+] as const;
+export const FONTS = ["modern", "editorial", "classic", "plain", "technical"] as const;
+export const TRANSITIONS = ["fade", "slide", "rise"] as const;
 export const LAYOUTS = [
   "title",
   "title-and-body",
@@ -12,6 +25,8 @@ export const LAYOUTS = [
   "blank",
 ] as const;
 export type Theme = (typeof THEMES)[number];
+export type Fonts = (typeof FONTS)[number];
+export type Transition = (typeof TRANSITIONS)[number];
 export type Layout = (typeof LAYOUTS)[number];
 export type Slide = SlideData & { id: string };
 export type Deck = Omit<PresentationData, "slideUrls"> & { slides: Slide[] };

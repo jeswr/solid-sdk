@@ -8,7 +8,9 @@ A release of the Slides ontology made in [Concord](https://github.com/standards-
 
 The presentation class is `http://schema.org/PresentationDigitalDocument`. Its name, description and parts use schema:name, schema:description and schema:hasPart; dates use dct:created/modified. Slides use `https://jeswr.org/ns/slides#Slide`, schema:position/name/text/image and suite layout/secondBody/imageAlt/speakerNotes/hidden/drawing. Presentation theme and aspectRatio are suite properties. The drawing value is an opaque IRI, without rendering or a class assertion on the linked document.
 
-No federation presentation sector exists in this checkout. This is a new narrow profile: themes light/dark/contrast/warm, ratios 16:9/4:3 and six slide layouts. The generator can project exactly one child per composite link, so a repeated `hasPart` set uses generated flat entities and a document facade. Slides are hash IRIs; a whole deck saves with one If-Match. Positions determine order; slide operations renumber without mutating their inputs.
+No federation presentation sector exists in this checkout. This is a new narrow profile: ten themes, optional typefaces, accent colour and transition, ratios 16:9/4:3 and six slide layouts. The generator can project exactly one child per composite link, so a repeated `hasPart` set uses generated flat entities and a document facade. Slides are hash IRIs; a whole deck saves with one If-Match. Positions determine order; slide operations renumber without mutating their inputs.
+
+`deckPalette(deck)` and `deckFonts(deck)` give the colours and typefaces to draw a presentation with. `accentColour` is free text in the model, because the generator admits no colour pattern: `deckPalette` ignores anything but `#rrggbb`, and moves an accent that could not be read on the theme's paper towards the text colour.
 
 `deckFromMarkdown` splits lines exactly `---`, takes the first `# ` heading as title, and recognises `???` or `Note:` speaker notes. `deckToMarkdown` emits readable Markdown plus URI-encoded JSON comments for deck and layout metadata, escaping literal convention lines. Importing exported files revives dates and validates through the generated model. Standard Markdown has no front matter. Export requires at least one slide. Markdown preview uses marked and a strict sanitize-html allowlist; external images belong in the dedicated image field.
 
@@ -24,6 +26,6 @@ The repository rejects serialized decks over 4 MiB. Write receipts reflect the g
 
 Saved and exported decks normalise CRLF and CR to LF. A multi-line slide title is exported as one heading line and travels exactly in the slide metadata comment.
 
-The package deliberately does not supply PPTX interchange, collaboration, transitions, drawing rendering or comments. Suite UI graduation remains a separate change.
+The package deliberately does not supply PPTX interchange, collaboration, drawing rendering or comments. Suite UI graduation remains a separate change.
 
 `openDeckRepository({ …, sharedFetch })` also reads, saves and deletes presentations in other people's storage: `read(url)` on an address outside `storageUrl` uses a client scoped to that file's folder over `sharedFetch`, which alone decides whether credentials are sent. Such a deck carries `canWrite` when the server answered with WAC-Allow, or says so when asked (`withWriteAccess` in `@jeswr/storage-client`); a file anyone may read carries none, because it is answered without knowing who is asking. Saving keeps the same If-Match conflict protection; `isOwn(url)` tells the two apart. `readSlideImage` throws `SlideImageError` with the HTTP status, so a caller can tell a private picture (401) from a missing one.

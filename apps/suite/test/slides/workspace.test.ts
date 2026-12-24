@@ -170,7 +170,13 @@ async function open(search = `?deck=${encodeURIComponent(url)}`, elsewhere?: Sto
     remove: vi.fn(),
   } as unknown as DeckRepository;
   const store = new SlidesStore(repository, [stored()], vi.fn());
-  const session = { mode: "demo", webId: "https://pod.example/me", storageUrl: container };
+  const session = {
+    mode: "demo",
+    webId: "https://pod.example/me",
+    storageUrl: container,
+    fetch: async () => new Response(null, { status: 404 }),
+    subscribe: () => () => {},
+  };
   const earlier = { ...stored().deck, name: "Before", slides: stored().deck.slides.slice(0, 1) };
   const versions = {
     covers: (address: string) => address.startsWith(container),

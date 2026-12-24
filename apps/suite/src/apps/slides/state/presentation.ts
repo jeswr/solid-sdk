@@ -2,12 +2,15 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 import type { Slide } from "@jeswr/solid-slides";
+/** What a key does. `#4` is slide 4, chosen from the list or typed as a number and Enter. */
 export function presentationStep(
   key: string,
   current: number,
   length: number,
 ): number | "exit" | "black" | undefined {
   if (key === "Escape") return "exit";
+  const chosen = /^#(\d{1,5})$/.exec(key);
+  if (chosen) return Math.min(Math.max(0, length - 1), Math.max(0, Number(chosen[1]) - 1));
   if (key === "b" || key === "B" || key === ".") return "black";
   if (key === "Home") return 0;
   if (key === "End") return Math.max(0, length - 1);
@@ -43,6 +46,45 @@ export function isPresenterCommand(value: unknown): value is { key: string } {
     typeof value.key === "string" &&
     presentationStep(value.key, 0, 1) !== undefined
   );
+}
+/**
+ * Collects the digits typed while presenting, so that a number and Enter goes to that slide.
+ * Gives the key to act on, or nothing while a number is being typed.
+ */
+export function slideNumberKeys(): (key: string) => string | undefined {
+  let typed = "";
+  return (key) => {
+    if (/^\d$/.test(key)) {
+      typed = `${typed}${key}`.slice(-5);
+      return;
+    }
+    const number = typed;
+    typed = "";
+    return key === "Enter" && number ? `#${number}` : key;
+  };
+}
+/** A place on the slide, as fractions of its width and height. */
+export interface LaserPoint {
+  x: number;
+  y: number;
+}
+/** Where on a slide the pointer is; null beside it. */
+export function laserAt(
+  slide: Pick<DOMRect, "left" | "top" | "width" | "height">,
+  at: { clientX: number; clientY: number },
+): LaserPoint | null {
+  const x = (at.clientX - slide.left) / slide.width;
+  const y = (at.clientY - slide.top) / slide.height;
+  return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null;
+}
+/** The pointer's place as sent by presenter view; undefined if the message is something else. */
+export function readLaser(value: unknown): LaserPoint | null | undefined {
+  if (typeof value !== "object" || value === null || !("laser" in value)) return;
+  const point = value.laser;
+  if (typeof point !== "object" || point === null) return null;
+  const { x, y } = point as Partial<LaserPoint>;
+  const inside = (part: unknown) => typeof part === "number" && part >= 0 && part <= 1;
+  return inside(x) && inside(y) ? { x: x as number, y: y as number } : null;
 }
 const ACTIVATES =
   "button, a[href], input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [role='button'], [role='checkbox'], [role='switch'], [role='option'], [role='menuitem'], [role='tab']";

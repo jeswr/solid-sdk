@@ -23,9 +23,10 @@ import {
   ContextMenuTrigger,
 } from "@jeswr/suite-ui";
 import { EyeOff } from "lucide-react";
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useRef } from "react";
 import { shortcutKeys } from "./shortcut-keys";
 import { SlideCanvas } from "./slide-canvas";
+import { useCoarsePointer } from "./use-coarse-pointer";
 
 /** What can be done to one slide, from its thumbnail, the toolbar or the keyboard. */
 export interface SlideActions {
@@ -206,8 +207,7 @@ export function Filmstrip({
   comments?: ReadonlyMap<string, number>;
 }) {
   const help = useId();
-  const [coarse, setCoarse] = useState(false);
-  useEffect(() => setCoarse(matchMedia("(pointer: coarse)").matches), []);
+  const coarse = useCoarsePointer();
   // Touch needs a short hold first, so a swipe still scrolls the strip.
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),

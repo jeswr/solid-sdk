@@ -17,6 +17,7 @@ import {
 } from "./slide-canvas";
 import { SlideTextField, SlideTitleField } from "./slide-fields";
 import { DRAWING_ALT, SlidePicture } from "./slide-picture";
+import { useCoarsePointer } from "./use-coarse-pointer";
 
 export type SlideField = "body" | "secondBody";
 export type UpdateSlide = (patch: Partial<Slide>, typing?: keyof Slide) => void;
@@ -77,6 +78,7 @@ export function SlideStage({
     event.dataTransfer.dropEffect = "copy";
     setDragging(true);
   };
+  const touch = useCoarsePointer() ? "Tap" : "Click";
   const text = (field: SlideField, box: Box, value: string, label: string) => (
     <FitText
       box={box}
@@ -88,13 +90,9 @@ export function SlideStage({
       <SlideTextField
         value={value}
         label={label}
-        placeholder={
-          layout === "title"
-            ? "Click to add a subtitle"
-            : field === "secondBody"
-              ? "Click to add a second column"
-              : "Click to add text"
-        }
+        placeholder={`${touch} to add ${
+          layout === "title" ? "a subtitle" : field === "secondBody" ? "a second column" : "text"
+        }`}
         onChange={(markdown) => update({ [field]: markdown }, field)}
         onEditor={(editor, focused) => onEditor(field, editor, focused)}
         onLink={onLink}

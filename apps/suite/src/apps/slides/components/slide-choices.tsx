@@ -1,9 +1,32 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** Choosing a layout or theme by what it looks like. */
-import { type Deck, LAYOUTS, type Slide, THEMES } from "@jeswr/solid-slides";
-import type { KeyboardEvent } from "react";
-import { LAYOUT_LABELS, type Regions, regions, slideHeight, THEME_LABELS } from "../lib/design";
+import {
+  type Deck,
+  FONT_PAIRS,
+  FONTS,
+  isColour,
+  LAYOUTS,
+  PALETTES,
+  type Slide,
+  THEME_FONTS,
+  THEMES,
+  TRANSITIONS,
+} from "@jeswr/solid-slides";
+import { Label, RadioGroup, RadioGroupItem } from "@jeswr/suite-ui";
+import { Check, Pipette } from "lucide-react";
+import { type CSSProperties, type KeyboardEvent, useId } from "react";
+import {
+  ACCENTS,
+  FONTS_LABELS,
+  LAYOUT_LABELS,
+  type Look,
+  type Regions,
+  regions,
+  slideHeight,
+  THEME_LABELS,
+  TRANSITION_LABELS,
+} from "../lib/design";
 import { SlideCanvas } from "./slide-canvas";
 
 /** Arrow keys move between the pictures; Tab leaves them, as in any toolbar. */
@@ -107,12 +130,16 @@ const SPECIMEN: Slide = {
   title: "Heading",
   body: "- First point\n- Second point",
 };
+/** A change to how the whole presentation looks; undefined goes back to the theme's own. */
+export type LookChange = Partial<{
+  [Field in "theme" | "fonts" | "accent" | "transition"]: Deck[Field] | undefined;
+}>;
 export function ThemeChoices({
-  value,
-  onChoose,
+  deck,
+  onLook,
 }: {
-  value: Deck["theme"];
-  onChoose: (theme: Deck["theme"]) => void;
+  deck: Look;
+  onLook: (change: LookChange) => void;
 }) {
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset can't be a grid in every browser.
@@ -122,8 +149,8 @@ export function ThemeChoices({
           key={theme}
           type="button"
           className="sld-choice"
-          aria-pressed={value === theme}
-          onClick={() => onChoose(theme)}
+          aria-pressed={deck.theme === theme}
+          onClick={() => onLook({ theme })}
         >
           <span aria-hidden="true" inert>
             <SlideCanvas slide={SPECIMEN} deck={{ theme, aspectRatio: "16:9" }} mode="thumbnail" />
@@ -132,5 +159,108 @@ export function ThemeChoices({
         </button>
       ))}
     </div>
+  );
+}
+export function FontChoices({ deck, onLook }: Parameters<typeof ThemeChoices>[0]) {
+  const id = useId();
+  const chosen = deck.fonts ?? THEME_FONTS[deck.theme];
+  return (
+    <div className="sld-look">
+      <h3 id={id}>Fonts</h3>
+      {/* biome-ignore lint/a11y/useSemanticElements: a fieldset can't be a grid in every browser. */}
+      <div className="sld-fonts" role="group" aria-labelledby={id} onKeyDown={moveWithin}>
+        {FONTS.map((fonts) => (
+          <button
+            key={fonts}
+            type="button"
+            aria-pressed={chosen === fonts}
+            onClick={() => onLook({ fonts })}
+          >
+            <span aria-hidden="true">
+              <b data-typeface={FONT_PAIRS[fonts].heading}>A</b>
+              <span data-typeface={FONT_PAIRS[fonts].body}>a</span>
+            </span>
+            <span>{FONTS_LABELS[fonts]}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+export function AccentChoices({ deck, onLook }: Parameters<typeof ThemeChoices>[0]) {
+  const id = useId();
+  const own = isColour(deck.accent) ? deck.accent.toLowerCase() : undefined;
+  const custom = own !== undefined && !ACCENTS.some(([, colour]) => colour === own);
+  return (
+    <div className="sld-look">
+      <h3 id={id}>Accent colour</h3>
+      {/* biome-ignore lint/a11y/useSemanticElements: a fieldset can't be a flex row in every browser. */}
+      <div className="sld-accents" role="group" aria-labelledby={id}>
+        <button
+          type="button"
+          data-own=""
+          aria-pressed={own === undefined}
+          onClick={() => onLook({ accent: undefined })}
+        >
+          From theme
+        </button>
+        {ACCENTS.map(([name, colour]) => (
+          <button
+            key={colour}
+            type="button"
+            aria-label={name}
+            title={name}
+            aria-pressed={own === colour}
+            style={{ "--swatch": colour } as CSSProperties}
+            onClick={() => onLook({ accent: colour })}
+          >
+            {own === colour && <Check aria-hidden="true" size={16} strokeWidth={3} />}
+          </button>
+        ))}
+        <label
+          title="Your own colour"
+          data-chosen={custom || undefined}
+          style={custom ? ({ "--swatch": own } as CSSProperties) : undefined}
+        >
+          <Pipette aria-hidden="true" size={15} />
+          <input
+            type="color"
+            aria-label="Your own colour"
+            value={own ?? PALETTES[deck.theme].accent}
+            onChange={(event) => onLook({ accent: event.target.value })}
+          />
+        </label>
+      </div>
+    </div>
+  );
+}
+const AT_ONCE = "none";
+export function TransitionChoice({
+  value,
+  onLook,
+}: {
+  value: Deck["transition"];
+  onLook: (change: LookChange) => void;
+}) {
+  const id = useId();
+  return (
+    <fieldset className="sld-ratio">
+      <legend>Moving between slides when presenting</legend>
+      <RadioGroup
+        value={value ?? AT_ONCE}
+        onValueChange={(chosen) =>
+          onLook({ transition: TRANSITIONS.find((transition) => transition === chosen) })
+        }
+      >
+        {([AT_ONCE, ...TRANSITIONS] as const).map((choice) => (
+          <div key={choice}>
+            <RadioGroupItem id={`${id}-${choice}`} value={choice} />
+            <Label htmlFor={`${id}-${choice}`}>
+              {choice === AT_ONCE ? "At once" : TRANSITION_LABELS[choice]}
+            </Label>
+          </div>
+        ))}
+      </RadioGroup>
+    </fieldset>
   );
 }

@@ -10,18 +10,27 @@
  * it does here. Linked drawings are not exported: `pptxExportWarning` says which slides lose one.
  * Every string passes through `xmlText` before it reaches a part.
  */
-import { type Deck, EXTRA_ACCENTS, type Slide } from "@jeswr/solid-slides";
+import {
+  type Deck,
+  type DeckLook,
+  EXTRA_ACCENTS,
+  mixColours,
+  type Slide,
+  type Typeface,
+} from "@jeswr/solid-slides";
 import { strToU8, zipSync } from "fflate";
 import { createConcurrentMapper } from "@/lib/parallel";
 import {
   BODY_SIZE,
   type Box,
+  deckFonts,
+  deckPalette,
   isOpening,
-  PALETTES,
   regions,
   SLIDE_WIDTH,
   TITLE_SIZE,
 } from "./design";
+import { lookName } from "./look";
 import {
   type BlockNote,
   blockNote,
@@ -200,16 +209,10 @@ function textShape(
   }</p:txBody></p:sp>`;
 }
 /** The line under a row: the text's colour, faint on the slide's own. */
-function rowLine(theme: Deck["theme"], section: boolean): string {
-  const { paper, ink, accent, onAccent } = PALETTES[theme];
-  const [text, ground] = section ? [onAccent, accent] : [ink, paper];
-  const part = (colour: string, at: number) => Number.parseInt(colour.slice(at, at + 2), 16);
-  const mixed = [1, 3, 5].map((at) =>
-    Math.round(part(text, at) * 0.28 + part(ground, at) * 0.72)
-      .toString(16)
-      .padStart(2, "0"),
-  );
-  return `<a:solidFill><a:srgbClr val="${mixed.join("").toUpperCase()}"/></a:solidFill>`;
+function rowLine(look: DeckLook, section: boolean): string {
+  const { paper, ink, accent, onAccent } = deckPalette(look);
+  const mixed = section ? mixColours(onAccent, accent, 0.28) : mixColours(ink, paper, 0.28);
+  return `<a:solidFill><a:srgbClr val="${mixed.slice(1).toUpperCase()}"/></a:solidFill>`;
 }
 const TABLE_URI = "http://schemas.openxmlformats.org/drawingml/2006/table";
 /** A table with the look it has on the slide: a line under each row, the heading's in the accent. */
@@ -318,14 +321,7 @@ function slideXml(
       if (isPptxTable(part)) {
         const rows = rowHeights(part, box.w, size * fit).map((height) => height * emu);
         shapes.push(
-          tableXml(
-            number,
-            place,
-            part,
-            rows,
-            style(fit),
-            rowLine(deck.theme, layout === "section"),
-          ),
+          tableXml(number, place, part, rows, style(fit), rowLine(deck, layout === "section")),
         );
       } else {
         // The slide's first text is its body; the rest are boxes of their own.
@@ -347,8 +343,15 @@ function slideXml(
 function notesXml(notes: string, number: number): string {
   return `${DECLARATION}<p:notes ${NS}><p:cSld><p:spTree>${GROUP}<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide image"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>${textShape(3, "Notes", '<p:ph type="body" idx="1"/>', { x: 685800, y: 4400550, w: 5486400, h: 3600450 }, plainParagraphs(notes), { size: 12 })}<p:sp><p:nvSpPr><p:cNvPr id="4" name="Slide number"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldNum" sz="quarter" idx="10"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB"/><a:t>${number}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
 }
-function themeXml(name: string, theme: Deck["theme"]): string {
-  const { paper, ink, muted, soft, accent } = PALETTES[theme];
+const TYPEFACES: Record<Typeface, string> = {
+  sans: "Arial",
+  plain: "Arial",
+  serif: "Georgia",
+  mono: "Courier New",
+};
+function themeXml(name: string, look: DeckLook): string {
+  const { paper, ink, muted, soft, accent } = deckPalette(look);
+  const { heading, body } = deckFonts(look);
   const colours = {
     dk1: ink,
     lt1: paper,
@@ -372,7 +375,7 @@ function themeXml(name: string, theme: Deck["theme"]): string {
     )
     .join(
       "",
-    )}</a:clrScheme><a:fontScheme name="Suite"><a:majorFont>${font(theme === "warm" ? "Georgia" : "Arial")}</a:majorFont><a:minorFont>${font("Arial")}</a:minorFont></a:fontScheme><a:fmtScheme name="Suite"><a:fillStyleLst>${solid.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${line.repeat(3)}</a:lnStyleLst><a:effectStyleLst>${effect.repeat(3)}</a:effectStyleLst><a:bgFillStyleLst>${solid.repeat(3)}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
+    )}</a:clrScheme><a:fontScheme name="Suite"><a:majorFont>${font(TYPEFACES[heading])}</a:majorFont><a:minorFont>${font(TYPEFACES[body])}</a:minorFont></a:fontScheme><a:fmtScheme name="Suite"><a:fillStyleLst>${solid.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${line.repeat(3)}</a:lnStyleLst><a:effectStyleLst>${effect.repeat(3)}</a:effectStyleLst><a:bgFillStyleLst>${solid.repeat(3)}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
 }
 type Relationship = [type: string, target: string, external?: "external"];
 const relationships = (entries: Relationship[]) =>
@@ -512,8 +515,8 @@ export function deckToPptx(
       ...slideParts.map(({ number }): [string, string] => ["slide", `slides/slide${number}.xml`]),
     ]),
   );
-  put("ppt/theme/theme1.xml", themeXml(`Suite ${deck.theme}`, deck.theme));
-  put("ppt/theme/theme2.xml", themeXml("Suite notes", "light"));
+  put("ppt/theme/theme1.xml", themeXml(lookName(deck), deck));
+  put("ppt/theme/theme2.xml", themeXml("Suite notes", { theme: "light" }));
   put(
     "ppt/slideMasters/slideMaster1.xml",
     `${DECLARATION}<p:sldMaster ${NS}><p:cSld>${BACKGROUND}<p:spTree>${GROUP}${placeholders("title-and-body")}</p:spTree></p:cSld>${COLOUR_MAP}<p:sldLayoutIdLst>${LAYOUT_PARTS.map((_, index) => `<p:sldLayoutId id="${2147483649 + index}" r:id="rId${index + 1}"/>`).join("")}</p:sldLayoutIdLst><p:txStyles><p:titleStyle>${LEVEL_STYLE(titleSize * 100, "+mj-lt")}</p:titleStyle><p:bodyStyle>${LEVEL_STYLE(bodySize * 100)}</p:bodyStyle><p:otherStyle>${LEVEL_STYLE(1800)}</p:otherStyle></p:txStyles></p:sldMaster>`,

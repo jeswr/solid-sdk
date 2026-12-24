@@ -9,8 +9,9 @@
  * person. Reading happens in memory: nothing is requested from the network, whatever the file
  * points at, and nothing is written.
  */
-import { type Deck, decodeDeck, newDeck, newSlide, type Slide, THEMES } from "@jeswr/solid-slides";
+import { type Deck, decodeDeck, newDeck, newSlide, type Slide } from "@jeswr/solid-slides";
 import type { Box } from "../design";
+import { readLookName } from "../look";
 import { PICTURE_LIMIT } from "../picture-files";
 import { type BlockNote, blockNote } from "../pptx-text";
 import { UNTITLED } from "../templates";
@@ -713,7 +714,7 @@ export function readPptx(data: Uint8Array, name: string, now = new Date()): Impo
     const size = { w: number(sizes, "cx", 12192000), h: number(sizes, "cy", 6858000) };
     const theme = [...relations.values()].find(({ type }) => type === "theme");
     const own = theme && file.xml(resolvePart(path, theme.target)).getAttribute("name");
-    const look = THEMES.find((value) => own === `Suite ${value}`);
+    const look = readLookName(own || "");
     const reader = new PresentationReader(file, look !== undefined);
     const slides = listed.map((entry, position) => {
       const relation = relations.get(String(reference(entry, "id")));
@@ -728,7 +729,7 @@ export function readPptx(data: Uint8Array, name: string, now = new Date()): Impo
           .slice(0, 200) || UNTITLED,
         now,
       ),
-      theme: look ?? "light",
+      ...look,
       // Halfway between 4:3 and 16:9.
       aspectRatio: size.w / size.h < 1.55 ? "4:3" : "16:9",
       slides,

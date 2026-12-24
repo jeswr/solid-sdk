@@ -4,7 +4,9 @@ import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
 
 const title = (page: Page) => page.getByRole("textbox", { name: "Slide title", exact: true });
-const saved = (page: Page) => expect(page.getByText("Saved", { exact: true })).toBeVisible();
+// After trouble it is there twice: once to see and once to hear.
+const saved = (page: Page) =>
+  expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
 const deckName = (page: Page) => page.getByLabel("Presentation name", { exact: true });
 async function history(page: Page) {
   await page.getByRole("button", { name: "File", exact: true }).click();

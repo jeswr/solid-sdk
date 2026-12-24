@@ -8,6 +8,7 @@ import { slideTextExtensions } from "../lib/text/extensions";
 import { typeOverAll } from "../lib/text/formatting";
 import { DECK_FIELD, historyShortcut } from "../state/history";
 import { RefitContext } from "./slide-canvas";
+import { useCoarsePointer } from "./use-coarse-pointer";
 
 export function SlideTitleField({
   value,
@@ -19,7 +20,7 @@ export function SlideTitleField({
   /** Enter moves on to the slide's text; Shift and Enter starts a new line. */
   onEnter: () => void;
 }) {
-  const placeholder = "Click to add a title";
+  const placeholder = `${useCoarsePointer() ? "Tap" : "Click"} to add a title`;
   return (
     // The hidden copy of the text gives the field its height, line by line.
     <div className="sld-title-edit" data-value={`${value || placeholder} `}>

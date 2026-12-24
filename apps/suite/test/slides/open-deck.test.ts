@@ -35,6 +35,7 @@ import { SlidesContext } from "../../src/apps/slides/state/slides-context";
 import { SlidesStore } from "../../src/apps/slides/state/slides-store";
 
 const url = "https://alice.example/slides/plan.ttl";
+const comments = "https://alice.example/slides/.comments/plan/";
 const deck = newDeck("Plan", new Date(0));
 const failed = (status: number) => Object.assign(new Error("no"), { status });
 const read = vi.fn<(url: string) => Promise<StoredDeck>>();
@@ -98,7 +99,8 @@ it("asks before a private presentation learns who the reader is", async () => {
   expect(view.host.textContent).toContain("This presentation is private");
   expect(grant).not.toHaveBeenCalled();
   await press("Open with your account");
-  expect(grant.mock.calls).toEqual([[url]]);
+  // Its comments are kept beside it, so one answer covers both.
+  expect(grant.mock.calls).toEqual([[url], [comments]]);
   expect(canWrite()).toBe("false");
   expect(view.host.textContent).toContain("Alice Wilder (alice.example) shared this presentation.");
   expect(readSharedDecks(() => localStorage, "shared")[0]).toMatchObject({
@@ -127,7 +129,8 @@ it("shows a presentation anyone may read as view only, until the reader opens it
   await press("Can you edit this? Open it with your account");
   expect(canWrite()).toBe("false");
   await press("Open with your account");
-  expect(grant.mock.calls).toEqual([[url]]);
+  // Its comments are kept beside it, so one answer covers both.
+  expect(grant.mock.calls).toEqual([[url], [comments]]);
   expect(canWrite()).toBe("true");
   expect(view.host.textContent).toContain("Your changes are saved to their copy.");
   expect(button("Can you edit this? Open it with your account")).toBeUndefined();
