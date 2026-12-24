@@ -4,13 +4,24 @@ import { endOfMonth, longDay, onDay, startOfMonth } from "../calendar.js";
 import { type Corpus, type Entry, fact, passages } from "../corpus.js";
 import { amountIn, type Measure, measured } from "../measures.js";
 import type { Period } from "../period.js";
-import { amountOf, clean, join, listed, money, quote, result, titleOf } from "../phrases.js";
+import {
+  amountOf,
+  bookingType,
+  capital,
+  clean,
+  join,
+  listed,
+  money,
+  quote,
+  result,
+  titleOf,
+} from "../phrases.js";
 import { fold, isStop, normalise, stem, stemmed, stems, words } from "../words.js";
-import { type Answerer, about, during, having, inPeriod, typed } from "./common.js";
+import { type Answerer, about, type Context, during, having, inPeriod, typed } from "./common.js";
 import { rowOf } from "./passage.js";
 
-const isTransfer = ({ item }: Entry) => /^transfers?$/iu.test(item.group ?? "");
-const value = ({ item }: Entry) => item.amount?.value ?? 0;
+export const isTransfer = ({ item }: Entry) => /^transfers?$/iu.test(item.group ?? "");
+export const value = ({ item }: Entry) => item.amount?.value ?? 0;
 
 /** A sum in a single currency, to compare with another one. */
 function sumOf(entries: readonly Entry[], exact: boolean): Measure | undefined {
@@ -19,7 +30,7 @@ function sumOf(entries: readonly Entry[], exact: boolean): Measure | undefined {
 }
 
 /** Sums per currency, in ten-thousandths so that pennies add up exactly. */
-function totals(entries: readonly Entry[]): Map<string, number> {
+export function totals(entries: readonly Entry[]): Map<string, number> {
   const sums = new Map<string, number>();
   for (const entry of entries) {
     const currency = entry.item.amount?.currency ?? "";
@@ -27,7 +38,7 @@ function totals(entries: readonly Entry[]): Map<string, number> {
   }
   return new Map([...sums].map(([currency, sum]) => [currency, sum / 10_000]));
 }
-const written = (sums: Map<string, number>) =>
+export const written = (sums: Map<string, number>) =>
   join([...sums].map(([currency, sum]) => money(sum, currency)));
 
 export function spent(entry: Entry, corpus: Corpus): string {
@@ -46,20 +57,20 @@ export const balances: Answerer = ({ corpus, reading, claims }) => {
       full,
     );
   const drop = stemmed(
-    "budget balance bank money account left amount total current remain spend still",
+    "budget balance bank money account left amount total current remain spend still net worth altogether overall over exceed overspent",
   );
   const kept = reading.subject.filter((term) => !drop.has(term));
   const { period } = reading;
   const { today } = corpus.calendar;
   const budget =
-    /\bbudgets?\b/u.test(full) ||
+    /\bbudgets?\b|\boverspent\b/u.test(full) ||
     (remaining &&
       kept.length > 0 &&
       corpus.entries.some(
         ({ item, title }) => fact(item, "budget") && kept.every((term) => title.has(term)),
       ));
   const balance =
-    /\bbalances?\b|\bhow much (?:money )?(?:do i have|have i got|is there|is) (?:in|left in|saved)\b|\bhow much (?:money )?(?:do i have|have i got)\b(?! (?:to|spent|paid))|\b(?:what|how much) (?:is|are) (?:in )?my .*\b(?:savings|account)\b/u.test(
+    /\bbalances?\b|\bnet worth\b|\bhow much (?:money )?(?:do i have|have i got|is there|is) (?:in|left in|saved)\b|\bhow much (?:money )?(?:do i have|have i got)\b(?! (?:to|spent|paid))|\b(?:what|how much) (?:is|are) (?:in )?my .*\b(?:savings|account)\b/u.test(
       full,
     );
   if (period?.to && period.to < today) return undefined;
@@ -78,6 +89,48 @@ export const balances: Answerer = ({ corpus, reading, claims }) => {
     kept.every((term) => title.has(term)),
   );
   if (!found.length) return undefined;
+  // "Am I over budget on anything?" names only those that are.
+  const under = budget && claims.says(/\b(?:not (?:i |we )?over|under|within)\b/gu);
+  if (
+    under ||
+    (budget &&
+      claims.says(
+        /\bover (?:my |the )?budget\b|\bbudgets?\b.*\bover\b|\boverspent\b|\bexceeded\b/gu,
+      ))
+  ) {
+    claims.says(/\b(?:any|anything|anywhere|which|am|have)\b/gu);
+    const over = found.filter(({ item }) => fact(item, "left")?.value.startsWith("-"));
+    if (under && !kept.length) {
+      const fine = found.filter((entry) => !over.includes(entry));
+      return result(
+        fine.length ? "list" : "not-found",
+        fine.length
+          ? `${capital(amountOf(fine.length, "budget"))} ${fine.length === 1 ? "is" : "are"} not overspent: ${listed(
+              fine.map(({ item }) => quote(titleOf(item))),
+              14,
+            )}.`
+          : "All of your budgets are overspent.",
+        fine,
+        "Budgets that are not overspent",
+      );
+    }
+    return result(
+      over.length || kept.length ? "fact" : "not-found",
+      over.length
+        ? `${kept.length ? "Yes. " : ""}${listed(
+            over.map(
+              ({ item }) =>
+                `${quote(titleOf(item))} is ${clean(fact(item, "left")?.value ?? "", 40).slice(1)} over the ${clean(fact(item, "budget")?.value ?? "", 40)} planned`,
+            ),
+            8,
+          )}.`
+        : kept.length
+          ? `No. ${listed(found.map(({ item }) => `${quote(titleOf(item))} has ${clean(fact(item, "left")?.value ?? "", 40)} left`))}.`
+          : "None of your budgets is overspent.",
+      over.length ? over : kept.length ? found : [],
+      `Budgets that are overspent${about(reading, kept)}`,
+    );
+  }
   const text = found.map(({ item }) => {
     const title = quote(titleOf(item));
     const planned = clean(fact(item, "budget")?.value ?? "", 40);
@@ -95,11 +148,34 @@ export const balances: Answerer = ({ corpus, reading, claims }) => {
     `${budget ? "Budgets" : "Account balances"}${about(reading, kept)}`,
   );
   const [only, ...others] = found as [Entry];
+  const inAll =
+    others.length > 0 && /\b(?:total|altogether|in all|overall|net worth|worth)\b/u.test(full);
+  if (inAll) {
+    claims.says(/\b(?:altogether|in all|overall|net|worth)\b/gu);
+    const sums = found.map(({ item }) => signed(fact(item, budget ? "left" : "balance")?.value));
+    const currency = sums[0]?.currency;
+    if (currency && sums.every((sum) => sum?.currency === currency)) {
+      const all = sums.reduce((sum, each) => sum + Math.round((each?.amount ?? 0) * 100), 0) / 100;
+      return measured(
+        {
+          ...answer,
+          text: `${money(all, currency)}${budget ? " is left" : ""} in all. ${answer.text}`,
+        },
+        { amount: all, currency, exact: true },
+      );
+    }
+  }
   const stated = fact(only.item, budget ? "left" : "balance")?.value ?? "";
   const sum = amountIn(stated);
   const amount = (sum?.amount ?? 0) * (stated.startsWith("-") ? -1 : 1);
   return measured(answer, sum && !others.length ? { ...sum, amount, exact: true } : undefined);
 };
+
+/** "-£615.20" as a number below zero. */
+function signed(text = ""): { amount: number; currency: string } | undefined {
+  const sum = amountIn(text);
+  return sum && { ...sum, amount: text.startsWith("-") ? -sum.amount : sum.amount };
+}
 
 const WITHOUT =
   /\b(?:except(?: for)?|excluding|besides|other than|apart from|without|(?:not|anything|everything|all) (?:including|counting|but)|leaving out|ignoring)\b/gu;
@@ -108,76 +184,25 @@ function excluded(full: string): string | undefined {
   const match = [...full.matchAll(WITHOUT)][0];
   return match && full.slice(match.index + match[0].length);
 }
-const MONEY_WORDS = new Set(
+export const MONEY_WORDS = new Set(
   "first small smallest lowest least less more usual typic spend pay buy cost pric money total amount earn incom receiv cash pound euro dollar expens cheap biggest larg largest high highest top averag purchas payment transaction out altogether overall sum bill each per category sort type".split(
     " ",
   ),
 );
 
-export const spending: Answerer = (context) => {
-  const { corpus, reading, claims } = context;
-  const { full, period } = reading;
-  // "How many emails have I received?" is not about money.
-  if (reading.kind?.kinds.some((kind) => kind === "email" || kind === "chat")) return undefined;
-  const cost = /\bcosts?\b|\bprice\b/u.test(full);
-  const income = /\b(?:earn\w*|income|receive\w*|get paid|got paid|been paid|salary|wages)\b/u.test(
-    full,
-  );
-  const spend =
-    /\b(?:spen[dt]|spending|pay|paid|buy|bought|purchases?|payments?|transactions?|expenses?|outgoings|(?:biggest|largest|highest) bills?)\b/u.test(
-      full,
-    );
-  const price = /\bhow much (?:is|are|was|were) (?:my|our|the)\b/u.test(full);
-  if ((!cost && !income && !spend && !price) || /\bshould\b/u.test(full)) return undefined;
-  // "What does Bob still need to pay?" is about his money, not the owner's.
-  if (
-    reading.mentions.some(({ said }) =>
-      new RegExp(
-        `\\b(?:do|does|did|has|have|can|will|should|is) ${normalise(said).replace(/[^a-z0-9 ]/gu, ".")}\\b`,
-        "u",
-      ).test(full),
-    )
-  )
-    return undefined;
-  const most = /\b(?:most|biggest|largest|highest|top)\b/u.test(full);
-  const amounts =
-    /\bhow much\b|\bhow many\b|\bwhat (?:did|have|do|is|was|were|are)\b|\btotal\b|\bmy (?:spending|income|expenses)\b|\bshow\b|\blist\b|\bwhich\b/u.test(
-      full,
-    ) ||
-    most ||
-    (spend && !/\bwhen\b|\bwho\b|\bwhere\b/u.test(full) && !/^(?:have|has|did|do)\b/u.test(full));
-  if (!amounts) return undefined;
-  claims.says(
-    /\b(?:spen[dt]|spending|pay|paid|buy|bought|costs?|pric\w*|money|total|amounts?|earn\w*|income|incoming|receive\w*|purchases?|payments?|transactions?|expenses?|outgoings|out|altogether|overall|in all|sum|bills?|salary|wages|cash|made|make|need|bought)\b/gu,
-  );
-  claims.period();
-  const without = excluded(full);
-  // "Bills" says no more than "payments", unless the owner has a category of that name.
-  const bills = corpus.entries.some(({ item }) =>
-    [item.group, fact(item, "part of")?.value].some((name) => /^bills$/iu.test(name ?? "")),
-  );
-  const leaving = new Set(without === undefined ? [] : stemmed("apart leaving ignoring counting"));
-  const terms = reading.subject.filter(
-    (term) =>
-      !leaving.has(term) &&
-      (!MONEY_WORDS.has(term) || (bills && term === "bill")) &&
-      !(income && ["salary", "wage"].includes(term)),
-  );
-  // Only all spending can leave something out: "trains, but not to Ghent" is not worked out.
-  if (
-    without !== undefined &&
-    !(terms.length && terms.every((term) => stems(without).includes(term)))
-  )
-    return undefined;
-  const pool = corpus.entries.filter(
-    (entry) =>
-      entry.item.kind === "transaction" &&
-      entry.item.amount &&
-      !isTransfer(entry) &&
-      (!period || inPeriod(entry.date, period)),
-  );
-  if (!corpus.entries.some(({ item }) => item.kind === "transaction"))
-    return cost ? priceInText(context) : undefined;
+interface Picked {
+  readonly matches: readonly Entry[];
+  /** What the payments have in common, for "on groceries" or "on “bakery”". */
+  readonly filedAs: string;
+  /** Set when a category of the pod decided. */
+  readonly category?: string;
+}
+/** The payments that these words mean. */
+export function pick(
+  { corpus, reading, claims }: Context,
+  terms: readonly string[],
+  pool: readonly Entry[],
+): Picked {
   // A category that has the same name as the subject decides alone; else any payment that matches.
   const filed = (entry: Entry, label: string | undefined) => {
     const parts = new Set(
@@ -200,7 +225,7 @@ export const spending: Answerer = (context) => {
       )
     : [];
   const category = new Set(inCategory);
-  let matches = !terms.length
+  let matches: readonly Entry[] = !terms.length
     ? pool
     : pool.filter((entry) =>
         category.size ? category.has(entry) : corpus.relevance(entry, terms).all,
@@ -208,34 +233,150 @@ export const spending: Answerer = (context) => {
   // "Groceries and rent" are two things, and no payment is both.
   let several = "";
   if (!matches.length && terms.length > 1 && claims.says(/\b(?:and|or)\b/gu)) {
-    const each = terms.map((term) => {
+    // "Council tax" is one of them, when that is what a category is called.
+    const names = new Map<string, readonly string[]>();
+    for (const { item } of pool)
+      for (const name of [item.group, fact(item, "part of")?.value]) {
+        const parts = stems(name ?? "").filter((word) => !isStop(word));
+        if (name && parts.length > 1 && parts.every((part) => terms.includes(part)))
+          names.set(clean(name, 60).toLowerCase(), parts);
+      }
+    const inName = new Set([...names.values()].flat());
+    const single = terms.filter((term) => !inName.has(term));
+    const each = [...single.map((term) => [term]), ...names.values()].map((parts) => {
       const own = pool.filter(({ item }) =>
-        [item.group, fact(item, "part of")?.value].some((name) => stems(name ?? "").includes(term)),
+        [item.group, fact(item, "part of")?.value].some((name) =>
+          parts.every((part) => stems(name ?? "").includes(part)),
+        ),
       );
-      return own.length ? own : pool.filter((entry) => corpus.relevance(entry, [term]).all);
+      return own.length ? own : pool.filter((entry) => corpus.relevance(entry, parts).all);
     });
     if (each.every((own) => own.length)) {
       matches = [...new Set(each.flat())];
-      several = join(terms.map((term) => typed(reading, [term])));
+      several = join([...single.map((term) => typed(reading, [term])), ...names.keys()]);
       claims.terms(terms);
     }
   }
   if (!matches.length && !category.size && terms.length) {
     // "The hotel in Ghent" is a booking, and its payment carries the name of the booking.
-    const names = having(corpus, terms, ["booking"]).map(({ entry }) =>
-      stems(entry.item.title.replace(/\([^)]*\)/gu, "")),
+    // A room is not a train because the trip is called "Ghent by train".
+    const types = terms.filter((term) => ["train", "flight", "stay"].includes(term));
+    const bookings = having(corpus, terms, ["booking"]).filter(({ entry: { item } }) =>
+      types.every((type) => bookingType(item) === type),
     );
+    const names = bookings.map(({ entry }) => stems(entry.item.title.replace(/\([^)]*\)/gu, "")));
     matches = pool.filter(({ title }) =>
       names.some((name) => name.length > 1 && name.every((term) => title.has(term))),
     );
+    // The train to Ghent was paid to a railway: "Example Rail · Ghent return".
+    const things = terms.filter((term) => !types.includes(term));
+    if (!matches.length && types.length && things.length)
+      matches = pool.filter(({ title }) =>
+        bookings.some(({ entry }) => {
+          const seller = stems(fact(entry.item, "booked with")?.value ?? "");
+          return seller.length > 0 && [...seller, ...things].every((term) => title.has(term));
+        }),
+      );
+    if (matches.length) claims.terms(terms);
   }
+  const categoryName = inCategory[0]
+    ? filed(inCategory[0], inCategory[0].item.group)
+      ? inCategory[0].item.group
+      : fact(inCategory[0].item, "part of")?.value
+    : undefined;
+  return {
+    matches,
+    filedAs:
+      several ||
+      (categoryName ? clean(categoryName, 60).toLowerCase() : quote(typed(reading, terms), 120)),
+    ...(categoryName ? { category: clean(categoryName, 60) } : {}),
+  };
+}
+
+export const spending: Answerer = (context) => {
+  const { corpus, reading, claims } = context;
+  const { full, period } = reading;
+  // "How many emails have I received?" is not about money.
+  if (reading.kind?.kinds.some((kind) => kind === "email" || kind === "chat")) return undefined;
+  const cost = /\bcosts?\b|\bprice\b/u.test(full);
+  const income =
+    /\b(?:earn\w*|income|receive\w*|get paid|got paid|been paid|salary|wages|(?:pay|pays|paid) me|(?:came|come|coming) in)\b/u.test(
+      full,
+    );
+  const spend =
+    /\b(?:spen[dt]|spending|pay|paid|buy|bought|purchases?|payments?|transactions?|expenses?|outgoings|(?:biggest|largest|highest) bills?)\b/u.test(
+      full,
+    );
+  const price = /\bhow much (?:is|are|was|were) (?:my|our|the)\b/u.test(full);
+  // "How much do I pay for broadband?" is about one bill, and not all of them together.
+  const bill = !period && /\bhow much do (?:i|we) pay (?:for|in) (?!total\b)/u.test(full);
+  if ((!cost && !income && !spend && !price) || /\bshould\b/u.test(full)) return undefined;
+  // "What does Bob still need to pay?" is about his money, not the owner's.
+  if (
+    !/\bpa(?:y|ys|id) me\b/u.test(full) &&
+    reading.mentions.some(({ said }) =>
+      new RegExp(
+        `\\b(?:do|does|did|has|have|can|will|should|is) ${normalise(said).replace(/[^a-z0-9 ]/gu, ".")}\\b`,
+        "u",
+      ).test(full),
+    )
+  )
+    return undefined;
+  const most = /\b(?:most|biggest|largest|highest|top)\b/u.test(full);
+  const amounts =
+    /\bhow much\b|\bhow many\b|\bwhat (?:did|have|do|is|was|were|are)\b|\btotal\b|\bmy (?:spending|income|expenses)\b|\bshow\b|\blist\b|\bwhich\b/u.test(
+      full,
+    ) ||
+    most ||
+    (spend && !/\bwhen\b|\bwho\b|\bwhere\b/u.test(full) && !/^(?:have|has|did|do)\b/u.test(full));
+  if (!amounts) return undefined;
+  claims.says(
+    /\b(?:spen[dt]|spending|pay|paid|buy|bought|costs?|pric\w*|money|total|amounts?|earn\w*|income|incoming|receive\w*|purchases?|payments?|transactions?|expenses?|outgoings|out|altogether|overall|in all|sum|bills?|salary|wages|cash|came in|come in|me|made|make|need|bought)\b/gu,
+  );
+  claims.period();
+  const without = excluded(full);
+  // "Bills" says no more than "payments", unless the owner has a category of that name.
+  const bills = corpus.entries.some(({ item }) =>
+    [item.group, fact(item, "part of")?.value].some((name) => /^bills$/iu.test(name ?? "")),
+  );
+  const leaving = new Set(without === undefined ? [] : stemmed("apart leaving ignoring counting"));
+  const terms = reading.subject.filter(
+    (term) =>
+      !leaving.has(term) &&
+      (!MONEY_WORDS.has(term) || (bills && term === "bill")) &&
+      !(income && ["salary", "wage"].includes(term)),
+  );
+  const outsideOf =
+    without === undefined ? [] : terms.filter((term) => stems(without).includes(term));
+  if (without !== undefined && !outsideOf.length) return undefined;
+  // "In euros" is about the payments in that currency, and not a sum that has none.
+  const [, currency = ""] = /\bin (euros?|pounds?|dollars?)\b/u.exec(full) ?? [];
+  const wanted = { e: "EUR", p: "GBP", d: "USD" }[currency[0] ?? ""];
+  if (wanted) claims.says(/\bin (?:euros?|pounds?|dollars?)\b/gu);
+  const pool = corpus.entries.filter(
+    (entry) =>
+      entry.item.kind === "transaction" &&
+      entry.item.amount &&
+      !isTransfer(entry) &&
+      (!wanted || entry.item.amount.currency === wanted) &&
+      (!period || inPeriod(entry.date, period)),
+  );
+  if (!corpus.entries.some(({ item }) => item.kind === "transaction"))
+    return cost ? priceInText(context) : undefined;
+  const kept = terms.filter((term) => !outsideOf.includes(term));
+  // "Groceries, except at the grocer": the first words choose, and the others leave out of that.
+  const both = outsideOf.length > 0 && kept.length > 0;
+  const picked = pick(context, both ? kept : terms, pool);
+  let { matches } = picked;
   // "Anything but groceries": all of it without what these words found.
-  const outside = without !== undefined && matches.length > 0;
+  const unwanted = both ? pick(context, outsideOf, matches) : picked;
+  if (both && !unwanted.matches.length) return undefined;
+  const outside = without !== undefined && unwanted.matches.length > 0;
   if (outside) {
     claims.says(WITHOUT);
     claims.terms(terms);
-    const left = new Set(matches);
-    matches = pool.filter((entry) => !left.has(entry));
+    const left = new Set(unwanted.matches);
+    matches = (both ? matches : pool).filter((entry) => !left.has(entry));
   }
   const out = matches.filter((entry) => value(entry) < 0);
   const back = matches.filter((entry) => value(entry) > 0);
@@ -243,48 +384,84 @@ export const spending: Answerer = (context) => {
   const byDate = [...chosen].sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0));
   const { today } = corpus.calendar;
   const topic = typed(reading, terms);
-  const categoryName = inCategory[0]
-    ? filed(inCategory[0], inCategory[0].item.group)
-      ? inCategory[0].item.group
-      : fact(inCategory[0].item, "part of")?.value
-    : undefined;
-  const filedAs = several || (categoryName ? clean(categoryName, 60).toLowerCase() : `“${topic}”`);
-  const on = !topic ? "" : outside ? `, leaving out ${filedAs},` : ` on ${filedAs}`;
-  const understood = `${income ? "Money received" : "Spending"}${topic ? (outside ? ` that is not ${filedAs}` : categoryName ? ` in ${clean(categoryName, 60)}` : ` that mentions “${topic}”`) : ""}${during(period)}`;
+  const { filedAs, category: categoryName } = picked;
+  const on = !topic
+    ? ""
+    : outside
+      ? `${both ? ` on ${filedAs}` : ""}, leaving out ${unwanted.filedAs},`
+      : ` on ${filedAs}`;
+  const understood = `${income ? "Money received" : "Spending"}${topic ? (outside ? `${both ? ` on ${filedAs}` : ""} that is not ${unwanted.filedAs}` : categoryName ? ` in ${categoryName}` : ` that mentions “${topic}”`) : ""}${during(period)}`;
   if (!chosen.length) {
     // A word that is nowhere has its own answer.
     if (terms.length > 1 && !terms.every((term) => corpus.knows(term))) return undefined;
     if (price && !cost && !spend) return undefined;
-    if (!category.size && terms.length) {
+    if (!categoryName && terms.length) {
       const price = priceInText(context);
       if (price) return price;
       if (cost || !pool.length) return undefined;
     }
-    return result(
+    // Nothing in October is a sum too, when there are such payments at another time.
+    const ever = outside
+      ? []
+      : pick(
+          context,
+          terms,
+          corpus.entries.filter(
+            (entry) =>
+              entry.item.kind === "transaction" &&
+              !!entry.item.amount &&
+              value(entry) > 0 === income,
+          ),
+        ).matches;
+    const none = result(
       "not-found",
-      !income && topic && !category.size && !outside
+      !income && topic && !categoryName && !outside
         ? `I found no payment that mentions “${topic}”${say(period)}.`
-        : `Your pod shows ${income ? "no money received" : `no spending${on}`}${say(period)}.`,
+        : `Your pod shows ${income ? "no money received" : `no spending${on}${wanted ? ` in ${currency}` : ""}`}${say(period)}.`,
       [],
       understood,
     );
+    const [one] = ever;
+    return measured(
+      none,
+      one && { amount: 0, currency: one.item.amount?.currency ?? "", exact: true },
+    );
   }
-  if (price && !cost && !spend && !income && !outside) {
+  // "My last council tax payment", and "my salary": the latest payment alone.
+  const latest =
+    /\b(?:last|latest|most recent)\b/u.test(reading.text) &&
+    !reading.kind?.kinds.includes("trip") &&
+    !/\bhow many\b/u.test(full);
+  const regular = income && /\bmy (?:\w+ )?(?:salary|wages?|pay|income)\b/u.test(full) && !period;
+  if (!outside && (latest || regular || bill || (price && !cost && !spend && !income))) {
     claims.terms(terms);
-    const [last] = byDate as [Entry];
+    claims.says(/\b(?:last|latest|most recent|time)\b/gu);
+    // Among all that came in, the salary is what "my pay" means.
+    const wages = byDate.filter(({ item }) => /\b(?:salary|wages?|pay)\b/iu.test(item.group ?? ""));
+    const paid = income && wages.length ? wages : byDate;
+    const [last] = paid as [Entry];
     const { amount } = last.item;
+    const sum = money(Math.abs(value(last)), amount?.currency ?? "");
+    const day = last.date ? ` ${onDay(last.date.day, today)}` : "";
     // "The electricity bill" can be found under another word, so say what it was paid to.
     const literal = new Set(words(fold(last.item.title)));
     const known = reading.said.some(({ word }) => literal.has(fold(word)));
     const filed = [last.item.group, fact(last.item, "part of")?.value].some((name) =>
       terms.every((term) => stems(name ?? "").includes(term)),
     );
+    const name = quote(titleOf(last.item), 80);
     return measured(
       result(
         "fact",
-        `Your last payment for ${quote(topic, 60)} was ${money(Math.abs(value(last)), amount?.currency ?? "")}${last.date ? ` ${onDay(last.date.day, today)}` : ""}${known || filed ? "" : `, to ${quote(titleOf(last.item), 80)}`}.`,
-        byDate,
-        `The last payment for ${quote(topic, 60)}`,
+        income
+          ? `You last received ${sum}${day}: ${name}.`
+          : !topic
+            ? `Your last payment was ${sum}${day}, to ${name}.`
+            : `Your last payment for ${quote(topic, 60)} was ${sum}${day}${known || filed ? "" : `, to ${name}`}.`,
+        paid,
+        income
+          ? "The last money received"
+          : `The last payment${topic ? ` for ${quote(topic, 60)}` : ""}`,
       ),
       sumOf([last], false),
     );
@@ -369,11 +546,14 @@ export const spending: Answerer = (context) => {
           .map((entry) => `${quote(titleOf(entry.item), 80)}, ${written(totals([entry]))}`),
       )}.`,
     );
-  if (!income && !outside && terms.length && back.length)
-    text.push(`You also got ${written(totals(back))} back.`);
+  // Without a subject, what came in is a refund only when it is from somebody who was paid.
+  const payees = new Set(chosen.map(({ item }) => item.title));
+  const refunds = terms.length ? back : back.filter(({ item }) => payees.has(item.title));
+  if (!income && !outside && refunds.length)
+    text.push(`You also got ${written(totals(refunds))} back.`);
   return measured(result("total", text.join(" "), byDate, understood), sumOf(chosen, !cost));
 };
-function say(period: Period | undefined): string {
+export function say(period: Period | undefined): string {
   if (!period) return "";
   return /^[A-Z]/u.test(period.label) ? ` from ${period.label}` : ` ${period.label}`;
 }
@@ -382,6 +562,8 @@ const AMOUNT =
   /(?:[£$€¥]\s?\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s?(?:GBP|EUR|USD|pounds|euros|dollars)\b)/u;
 /** A price written in an email, note or sheet, quoted from it. */
 const priceInText: Answerer = ({ corpus, reading }) => {
+  // A text says nothing of when it was paid.
+  if (reading.period) return undefined;
   const terms = reading.subject.filter((term) => !MONEY_WORDS.has(term));
   if (!terms.length) return undefined;
   const people = reading.mentions.flatMap(({ stems }) => stems);

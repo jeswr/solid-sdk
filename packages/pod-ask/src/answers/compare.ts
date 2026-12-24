@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 /** "Did I spend more than £500 on groceries?" is "How much did I spend on groceries?" and a sum. */
+import { MONTHS, WEEKDAYS } from "../calendar.js";
 import type { PodAnswer } from "../items.js";
 import { amountIn, type Measure, measureOf } from "../measures.js";
-import { capital, money } from "../phrases.js";
+import { capital, clean, money } from "../phrases.js";
 
 const NUMBERS =
   "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(
@@ -84,4 +85,110 @@ export function compared(
         : `${text} That is ${relation} ${written}.`,
     understood: `${capital(answer.understood ?? "The number")}, compared with ${written}`,
   };
+}
+
+interface Versus {
+  readonly questions: readonly [string, string];
+  /** What each side is called: "in November", "on coffee". */
+  readonly names: readonly [string, string];
+  /** "Did I spend more" is a question for yes or no. */
+  readonly more?: boolean;
+}
+const TIME = `(?:(?:in|on|during|over|at|since) )?(?:the )?(?:this|last|next|yesterday|today|${MONTHS.join("|")}|${WEEKDAYS.join("|")}|week|month|year|\\d{4})\\b`;
+const TIME_AT = new RegExp(`(?:^| )(?=${TIME})`, "iu");
+const NAMED = new RegExp(`\\b(?:${[...MONTHS, ...WEEKDAYS].join("|")})\\b`, "gu");
+const ACT = "(spend|pay|earn|receive)";
+const VERSUS = [
+  // "Did I spend more on groceries in November than in October?"
+  new RegExp(`^(did) i ${ACT} (more|less) (?:money )?(.*?) ?than (?:i did )?(.+?)\\W*$`, "iu"),
+  // "How much more did I spend in November than in October?"
+  new RegExp(`^how much (more|less) did i ${ACT} (.*?) ?than (?:i did )?(.+?)\\W*$`, "iu"),
+  // "Did I spend more in November or October?"
+  new RegExp(`^did i ${ACT} (?:more|less) (?:money )?(.+?) or (.+?)\\W*$`, "iu"),
+  // "What did I spend this month compared to last month?"
+  new RegExp(
+    `^(?:what|how much) did i ${ACT} (.*?),? (?:compared (?:to|with)|versus|vs\\.?|against) (.+?)\\W*$`,
+    "iu",
+  ),
+  // "Compare my coffee spending in October and November"
+  new RegExp(
+    `^compare my (.*?) ?(spending|payments) (${TIME}.*?) (?:and|with|to) (.+?)\\W*$`,
+    "iu",
+  ),
+] as const;
+
+/** "on groceries in November" as what and when. */
+function split(part: string): [thing: string, time: string] {
+  const at = part.search(TIME_AT);
+  // "november" is typed often enough, and its name is said back.
+  const time = (at < 0 ? "" : part.slice(at).trim()).replace(NAMED, (name) => capital(name));
+  const month = MONTHS.some((name) => time.toLowerCase().startsWith(name));
+  return [(at < 0 ? part : part.slice(0, at)).trim(), month ? `in ${time}` : time];
+}
+/** "More on groceries in November than in October" is one question asked of two months. */
+export function versus(question: string): Versus | undefined {
+  const at = VERSUS.findIndex((pattern) => pattern.test(question));
+  const [, ...parts] = VERSUS[at]?.exec(question) ?? [];
+  if (!parts.length) return undefined;
+  const [one = "", two = ""] =
+    at === 4 ? [`${parts[0] ? `on ${parts[0]} ` : ""}${parts[2]}`, parts[3]] : parts.slice(-2);
+  const act = at === 4 ? "spend" : at < 2 ? parts[1] : parts[0];
+  const [thing, time] = split(one);
+  const [other, otherTime] = split(two);
+  const on = other && !/^(?:on|for|at) /iu.test(other) ? `on ${other}` : other;
+  // What only one side says goes for both.
+  const a = [thing || on, time || otherTime] as const;
+  const b = [on || thing, otherTime || time] as const;
+  const name = ([what, when]: readonly [string, string]) =>
+    [...(a[0] === b[0] ? [] : [what]), ...(a[1] === b[1] ? [] : [when])].join(" ");
+  const ask = ([what, when]: readonly [string, string]) =>
+    `How much did I ${act} ${what} ${when}`.trim();
+  return {
+    questions: [ask(a), ask(b)],
+    names: [name(a), name(b)],
+    ...(at === 0 ? { more: parts[2]?.toLowerCase() === "more" } : {}),
+  };
+}
+
+/** Both answers, with what the difference between them comes to. */
+export function difference(
+  { more, names }: Versus,
+  ...answers: PodAnswer[]
+): PodAnswer | undefined {
+  const [one, two] = answers as [PodAnswer, PodAnswer];
+  const [a, b] = [measureOf(one), measureOf(two)];
+  if (one.unchecked || two.unchecked || !a?.exact || !b?.exact || a.currency !== b.currency)
+    return undefined;
+  const [first, second] = names.map((name) => clean(name, 80)) as [string, string];
+  if (!first || !second) return undefined;
+  const gap = Math.round((a.amount - b.amount) * 100) / 100;
+  const sum = money(Math.abs(gap), a.currency ?? "");
+  const verdict = more === undefined ? "" : gap && more === gap > 0 ? "Yes. " : "No. ";
+  const lead = gap
+    ? `${capital(first)} it was ${sum} ${gap > 0 ? "more" : "less"} than ${second}.`
+    : `It was the same ${first} and ${second}.`;
+  const running = /\bthis (week|month|year)\b/iu.exec(`${first} ${second}`)?.[1];
+  return {
+    kind: "fact",
+    text: `${verdict}${lead} ${one.text} ${two.text}${running ? ` This ${running.toLowerCase()} is not over yet.` : ""}`,
+    sources: [...new Set([...one.sources, ...two.sources])],
+    understood: [one, two].map(({ understood }) => understood).join("; "),
+  };
+}
+
+/** "Which tasks are due except the ones for the launch?" as the question and what to leave out. */
+export function without(question: string): { question: string; rest: string } | undefined {
+  const [, asked, rest] =
+    /^(.+?),? (?:except(?: for)?|besides|apart from|aside from|other than|not counting|not including|excluding|ignoring|but not) (.+?)\W*$/iu.exec(
+      question,
+    ) ?? [];
+  return asked && rest
+    ? {
+        question: `${asked}?`,
+        rest: rest.replace(
+          /^(?:(?:the )?(?:ones?|those|things?) )?(?:for|about|with|in|on|from|at|to) /iu,
+          "",
+        ),
+      }
+    : undefined;
 }

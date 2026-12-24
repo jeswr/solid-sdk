@@ -112,7 +112,7 @@ const plain: readonly Case[] = [
   ["How do I make the soup?", "answers", "Onion, carrot, celery"],
 ];
 const traps: readonly Case[] = [
-  ["Which emails haven't I answered?", "limit", "“haven't”"],
+  ["Which emails haven't I answered?", "answers", "You have not written back to", "Re: Open day"],
   ["Is there anything I'm not doing on Friday?", "limit", "“not”"],
   ["Which tasks don't have a due date?", "answers", "Find a present for Carol", "!umbrella"],
   ["Who isn't going to Lisbon?", "limit", "“isn't”"],

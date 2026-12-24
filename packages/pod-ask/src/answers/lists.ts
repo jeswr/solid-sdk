@@ -36,7 +36,7 @@ import { detailOf } from "./facts.js";
 import { excerptOf } from "./passage.js";
 
 const TASK_TALK =
-  /\btasks?\b|\btodos?\b|\bnot (?:i |we |yet )*done\b|\boverdue\b|\bchores?\b|\bneeds? doing\b|\b(?:need|have|want|got|supposed|left|still) to (?:do|finish)\b|\bwhat should i do\b|\b(?:is|are|what is) (?:left|due|outstanding)\b|\bdue\b|\bdeadlines?\b|\b(?:finish|finished|completed?|get done|got done)\b/u;
+  /\btasks?\b|\btodos?\b|\bnot (?:i |we |yet )*done\b|\boverdue\b|\bchores?\b|\bneeds? doing\b|\b(?:need|have|want|got|supposed|left|still) to (?:do|finish)\b|\bwhat should i do\b|\b(?:is|are|what is) (?:left|due|outstanding)\b|\bdue\b|\bdeadlines?\b|\bworking on\b|\b(?:finish|finished|completed?|get done|got done)\b/u;
 
 /** What is asked for is not done yet, whatever else the question says about finishing. */
 const OPEN =
@@ -78,7 +78,9 @@ export const tasks: Answerer = ({ corpus, reading, claims }) => {
         ? "medium"
         : "";
   const inName = nameWords(corpus, reading);
-  const kept = (term: string) => !drop.has(term) || inName.has(term);
+  const working = claims.says(/\bworking on\b/gu);
+  const kept = (term: string) =>
+    (!drop.has(term) || inName.has(term)) && !(working && term === "work");
   const terms = reading.terms.filter(kept);
   const people = mentions.flatMap(({ people }) => people);
   const names = new Set(people.map(({ tokens }) => tokens.join(" ")));
@@ -88,9 +90,10 @@ export const tasks: Answerer = ({ corpus, reading, claims }) => {
     mentions.length > 0 &&
     /\b(?:assigned|for|does|did|has|have|is|are|on)\b/u.test(full) &&
     corpus.entries.some((entry) => entry.item.kind === "task" && isTheirs(entry));
+  if (working && mentions.length && !forThem) return undefined;
   const notTheirs = forThem && claims.says(/\bnot (?:assigned to|for)\b/gu);
   const personal =
-    /\b(?:do|must|should|can|did|have) (?:i|we)\b|\b(?:i|we) (?:not )?(?:need|have|must|should|am|finish\w*|complet\w*|did)\b|\bmy (?:tasks?|todos?|list)\b|\b(?:to|for) me\b/u.test(
+    /\b(?:do|must|should|can|did|have) (?:i|we)\b|\b(?:i|we) (?:not )?(?:need|have|must|should|am|finish\w*|complet\w*|did)\b|\bmy (?:tasks?|todos?|list)\b|\b(?:to|for) me\b|\bam i working on\b/u.test(
       full,
     );
   const late = (entry: Entry) =>
@@ -230,15 +233,17 @@ export const done: Answerer = ({ corpus, reading, claims }) => {
     );
   const [first] = found;
   if (!first) return undefined;
+  // "Did Maya book the flat?" is not answered by "Choose a flat", which has the label "Book".
+  const act = terms.find((term) => !names.has(term));
   const { item, date } = first.entry;
-  // "Did Bob order the cake?" is not answered by a task of somebody else.
-  if (
-    [...names].some((term) => !first.entry.title.has(term)) &&
-    !mentions.some(({ people }) =>
-      people.some(({ name }) => name === corpus.person(assignee(item, corpus) ?? "")?.name),
-    )
-  )
+  const theirs = mentions.some(({ people }) =>
+    people.some(({ name }) => name === corpus.person(assignee(item, corpus) ?? "")?.name),
+  );
+  // A task of their own that is still open does say "not yet", whatever it calls the thing to do.
+  if (!finished && names.size && act && !first.entry.title.has(act) && (item.done || !theirs))
     return undefined;
+  // "Did Bob order the cake?" is not answered by a task of somebody else.
+  if (!theirs && [...names].some((term) => !first.entry.title.has(term))) return undefined;
   const name = quote(titleOf(item));
   const person = assignee(item, corpus);
   claims.terms(terms);
@@ -319,8 +324,12 @@ export const list: Answerer = ({ corpus, reading, claims }) => {
   // Every place in the pod is one that the owner has been to.
   const visited =
     kind.kinds.includes("place") && claims.says(/\bvisit(?:ed)?\b/gu) ? stem("visit") : undefined;
+  const media = kind.kinds.includes("media");
   const terms = reading.subject.filter(
-    (term) => term !== visited && (!filler.has(term) || kind.term === term),
+    (term) =>
+      term !== visited &&
+      !(media && term === stem("take")) &&
+      (!filler.has(term) || kind.term === term),
   );
   const time = kind.kinds.some((name) => ["event", "booking", "trip"].includes(name));
   const upcoming = time && !past && !period && !many;
@@ -397,13 +406,24 @@ export const list: Answerer = ({ corpus, reading, claims }) => {
       return briefly(entry, span, period?.from !== undefined && period.from === period.to, today);
     return kind.one === "contact" ? clean(entry.item.title, 80) : quote(titleOf(entry.item), 80);
   });
+  // Photos are also kept together, and the album is what a person looks for.
+  const albums =
+    kind.term === "photo" && topical.length
+      ? having(corpus, topical, ["media"])
+          .map(({ entry }) => entry)
+          .filter(({ item }) => fact(item, "type")?.value === "album")
+      : [];
   const total = amountOf(times.length, kind.one, kind.many);
   const lead = `${yes ? "Yes. " : ""}${yes || many || !subject ? "You have " : ""}${yes || many || !subject ? total : capital(total)}${upcoming ? " coming up" : ""}${subject ? (yes || many ? subject : ` ${unique.length === 1 ? "mentions" : "mention"} ${about(reading, topical).replace(/^ about /u, "")}`) : ""}${during(period).replace(/^, /u, " ")}`;
   return measured(
     result(
       many ? "total" : "list",
-      times.length > 30 && many ? `${lead}.` : `${lead}: ${listed(parts, 5)}.`,
-      unique,
+      `${times.length > 30 && many ? `${lead}.` : `${lead}: ${listed(parts, 5)}.`}${
+        albums.length
+          ? ` There ${albums.length === 1 ? "is an album" : "are albums"} too: ${listed(albums.map(({ item }) => quote(titleOf(item), 80)))}.`
+          : ""
+      }`,
+      [...unique, ...albums],
       understood,
     ),
     { amount: times.length, exact: true },
@@ -427,7 +447,7 @@ const NOUNS: Partial<Record<PodItemKind, readonly [string, string?]>> = {
   place: ["place"],
   recipe: ["recipe"],
   bookmark: ["bookmark"],
-  media: ["photo or album", "photos and albums"],
+  media: ["photo, video or song", "photos, videos and songs"],
 };
 
 const READABLE = new Set<PodItemKind>(["note", "document", "sheet", "slides", "recipe", "journal"]);

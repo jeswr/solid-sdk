@@ -42,6 +42,7 @@ import { MemoryScreen } from "../src/apps/agent/components/memory";
 import { AgentSidebar } from "../src/apps/agent/components/sidebar";
 import { createAgentClient } from "../src/apps/agent/lib/client";
 import { demoApprovalKey } from "../src/apps/agent/lib/seed";
+import { createAgentVerifier } from "../src/apps/agent/lib/verify";
 
 vi.stubGlobal("matchMedia", window.matchMedia);
 vi.stubGlobal("location", window.location);
@@ -71,7 +72,11 @@ async function fixture() {
     storage: DEMO_ROOT,
     workspace: `${DEMO_ROOT}agent/`,
   });
-  const [request] = await memories.readMemoryRequests(client, DEMO_WEBID);
+  const [request] = await memories.readMemoryRequests(
+    client,
+    DEMO_WEBID,
+    createAgentVerifier(session),
+  );
   if (!request || !("record" in request)) throw new Error("Missing seeded request");
   const show = async (...screens: ReturnType<typeof h>[]) =>
     (
@@ -178,6 +183,23 @@ it("doesn't promise to save a memory soon when the agent has no permissions", as
   await says(host, "Approved, but your agent has no permissions, so it can't use this yet.");
   expect(host.textContent).not.toContain("within a minute");
   expect(named(host, "Choose its permissions").getAttribute("href")).toBe("/agent/permissions");
+});
+
+// Declining used to end the memory kept at the same address without a word about it.
+it("says what the agent would forget too, before a request in its place is declined", async () => {
+  const f = await fixture();
+  // Another app hides an approved memory behind a request of its own.
+  await f.client.create(f.request.terms.target, f.request.terms.trig, "application/trig");
+  await f.approve();
+  const host = await f.show(h(ApprovalsScreen, {}), h(ChatScreen, { id: "preferences" }));
+  await until(() => Boolean(named(host, `Decline: ${ASKED}`)));
+  const card = named(host, `Decline: ${ASKED}`).closest("li") as HTMLElement;
+  await says(card, "something your agent already remembers:");
+  expect(card.querySelector("q")?.textContent).toBe("I prefer afternoon meetings");
+  expect(card.textContent).toContain("If you decline this, your agent forgets that too.");
+  await press(host, `Decline: ${ASKED}`);
+  await says(host, "Declined. Your agent won't remember this.");
+  expect(card.textContent).not.toContain("forgets that too");
 });
 
 it("offers only Decline for something it can't show, as text", async () => {

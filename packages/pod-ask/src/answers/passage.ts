@@ -1,9 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 /** The part of a text that answers best, and who wrote it. */
 import { onDay } from "../calendar.js";
-import { type Corpus, type Entry, isDraft, passages } from "../corpus.js";
+import { type Corpus, type Entry, fact, isDraft, passages } from "../corpus.js";
 import { clean, quote, titleOf } from "../phrases.js";
 import { fold, stem, stems, words } from "../words.js";
+import { spent } from "./money.js";
 
 export const LIMIT = 300;
 const GREETING = /^(?:hi|hello|hey|dear)\b.{0,40}$/iu;
@@ -109,7 +110,10 @@ export function excerptOf(entry: Entry, terms: readonly string[], corpus: Corpus
   }
   if ((item.kind === "email" || item.kind === "chat") && item.from)
     return wrote(entry, terms, corpus);
+  if (item.kind === "transaction" && item.amount) return spent(entry, corpus);
   const line = bestPassage(entry, terms, corpus);
+  const by = fact(item, "by")?.value;
+  if (!line && by) return `${title} is by ${clean(by, 80)}.`;
   if (!line) return `${title} is the closest match.`;
   if (item.kind === "contact")
     // The owner's own words about someone, never something that person said.

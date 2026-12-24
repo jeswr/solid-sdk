@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Who wrote what: chats, email and what was agreed with someone. */
+
+import { onDay } from "../calendar.js";
 import { type Corpus, type Entry, fact, isDraft, type Mention } from "../corpus.js";
 import type { PodItemKind } from "../items.js";
 import { measured } from "../measures.js";
@@ -9,7 +11,7 @@ import { type Answerer, about, type Context, during, inPeriod } from "./common.j
 import { bestPassage, wrote } from "./passage.js";
 
 const SAID =
-  /\b(?:say|said|saying|tell|told|ask|asks|asked|mention|mentioned|write|wrote|written|message|messaged|messages|text|texted|email|emailed|emails|answer|answered|hear|heard|suggest|suggested|think|thought|want|wants|wanted|agree|agreed|discuss|discussed|talk|talked|chat|chats|sent|send)\b/gu;
+  /\b(?:say|said|saying|tell|told|ask|asks|asked|mention|mentioned|write|wrote|written|message|messaged|messages|text|texted|email|emailed|emails|answer|answered|hear|heard|suggest|suggested|think|thought|want|wants|wanted|agree|agreed|discuss|discussed|talk|talked|chat|chats|sent|send|latest from|news from)\b/gu;
 const REPLY = /\b(?:reply|replied|replies)\b/gu;
 /** "Did I send", "I told", "my reply" and "from me". */
 const OUTGOING =
@@ -63,7 +65,10 @@ export const messages: Answerer = (context) => {
   const counting = /\bhow many\b/u.test(full);
   if (counting && !byKind) return undefined;
   // "What did Bob want to buy" and tasks to "tell" somebody belong to other answers.
-  if (!byKind && kind && !kind.kinds.includes("chat")) return undefined;
+  const telling = mentions.length > 0 && /\bdid (?:i|we) (?:tell|say)\b/u.test(full);
+  if (!byKind && kind && !kind.kinds.includes("chat") && !telling) return undefined;
+  // "Did Maya ask me a question?" is about a question mark, and not about that word.
+  const question = claims.says(/\bask(?:ed)? (?:me |us )?(?:an?|any|some|the) questions?\b/gu);
   claims.period();
   claims.says(/\b(?:or|anyone|anybody|someone|somebody)\b/gu);
   const kinds: readonly PodItemKind[] =
@@ -101,7 +106,10 @@ export const messages: Answerer = (context) => {
   );
   let terms = [
     ...new Set([
-      ...reading.terms.filter((term) => !drop.has(term) && term !== "reply"),
+      ...reading.terms.filter(
+        (term) => !drop.has(term) && term !== "reply" && !(question && term === "question"),
+      ),
+      ...(telling && !byKind ? reading.kindStems : []),
       ...topics.flatMap(({ stems }) => stems),
     ]),
   ];
@@ -122,6 +130,7 @@ export const messages: Answerer = (context) => {
         (period && !inPeriod(date, period))
       )
         return false;
+      if (question && !item.text?.includes("?")) return false;
       const status = fact(item, "status")?.value.toLowerCase();
       if (unread && status !== "unread") return false;
       const own = corpus.isOwner(item.from);
@@ -292,3 +301,63 @@ const summary = (entry: Entry, corpus: Corpus, named: boolean) =>
   entry.item.kind === "email"
     ? `${quote(titleOf(entry.item), 100)}${named && entry.item.from && !corpus.isOwner(entry.item.from) ? ` from ${clean(entry.item.from, 60)}` : ""}`
     : `${quote(entry.item.text ?? entry.item.title, 100)}${named && entry.item.from && !corpus.isOwner(entry.item.from) ? ` from ${clean(entry.item.from, 60)}` : ""}`;
+
+const subjectOf = (title: string) => title.replace(/^(?:(?:re|fwd?): ?)+/iu, "").toLowerCase();
+/** "Which emails do I need to reply to?": those from a contact with nothing from the owner since. */
+export const unanswered: Answerer = ({ corpus, reading, claims }) => {
+  const { full, mentions, period } = reading;
+  const asks =
+    /\b(?:need|have|got|should|must|ought) (?:i |we )?(?:to )?(?:reply|respond|answer|write back)\b|\bnot (?:i |we |yet )*(?:replied|responded|answered|written back)\b|\b(?:unanswered|unreplied)\b|\bneeds? (?:a|my) (?:reply|answer|response)\b/u;
+  if (!asks.test(full) || mentions.length || period) return undefined;
+  const drop = stemmed(
+    "reply replied respond responded answer answered unanswered unreplied write written back email mail message response",
+  );
+  if (reading.terms.some((term) => !drop.has(term))) return undefined;
+  const emails = corpus.entries.filter((entry) => entry.item.kind === "email" && entry.date);
+  const own = emails.filter((entry) => corpus.isOwner(entry.item.from) && !isDraft(entry));
+  const contact = (name = "") =>
+    corpus.entries.some(
+      ({ item }) =>
+        item.kind === "contact" && corpus.person(item.title)?.name === corpus.person(name)?.name,
+    );
+  const at = ({ date }: Entry) => date?.at ?? 0;
+  const waiting = emails
+    .filter(
+      (entry) =>
+        !isDraft(entry) &&
+        !corpus.isOwner(entry.item.from) &&
+        !!corpus.person(entry.item.from ?? "") &&
+        contact(entry.item.from) &&
+        !own.some(
+          (sent) =>
+            at(sent) >= at(entry) &&
+            (subjectOf(sent.item.title) === subjectOf(entry.item.title) ||
+              sent.item.people?.includes(entry.item.from ?? "")),
+        ),
+    )
+    .sort((a, b) => at(b) - at(a));
+  claims.terms(drop);
+  claims.says(/\b(?:need|have|got|should|must|ought|not|yet|still)\b/gu);
+  const understood = "Emails from your contacts that you have not written back to";
+  if (!waiting.length)
+    return emails.length
+      ? result(
+          "not-found",
+          "You have written back to every email from your contacts.",
+          [],
+          understood,
+        )
+      : undefined;
+  return result(
+    "list",
+    `You have not written back to ${listed(
+      waiting.map(
+        ({ item, date }) =>
+          `${quote(titleOf(item), 80)} from ${clean(item.from ?? "", 80)} ${onDay(date?.day ?? "", corpus.calendar.today)}`,
+      ),
+      5,
+    )}. Your pod doesn't say which of them need an answer.`,
+    waiting,
+    understood,
+  );
+};
