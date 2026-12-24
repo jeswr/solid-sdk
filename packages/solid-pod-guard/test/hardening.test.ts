@@ -184,6 +184,7 @@ describe("a public origin that is not one", () => {
     "app.example",
     "http://app.example",
     "https://app.example/shop",
+    "https://admin:hunter2@app.example",
   ])("%s closes the rail (503) and names the setting", async (publicOrigin) => {
     const guard = createPodRouteGuard({
       config: {
@@ -196,7 +197,9 @@ describe("a public origin that is not one", () => {
       Response.json({}),
     );
     expect(response.status).toBe(503);
-    expect(((await response.json()) as { detail: string }).detail).toContain("publicOrigin");
+    const { detail } = (await response.json()) as { detail: string };
+    expect(detail).toContain("publicOrigin");
+    expect(detail).not.toContain(publicOrigin);
   });
 });
 

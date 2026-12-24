@@ -234,9 +234,9 @@ export function createPodRouteGuard(options: PodGuardOptions): PodRouteGuard {
     let apiVerifier: DpopApiVerifier;
     try {
       apiVerifier = getVerifier();
-    } catch (error) {
-      // The verifier rejects a malformed publicOrigin; its message names the setting.
-      return notConfigured((error as Error).message);
+    } catch {
+      // Name the setting only: the answer is public, and the value may hold a password.
+      return notConfigured("publicOrigin must be an https origin without a path or credentials");
     }
     return verifyApiRequest(
       { headers: request.headers, method: request.method, url: publicRequestUrl(request) },
