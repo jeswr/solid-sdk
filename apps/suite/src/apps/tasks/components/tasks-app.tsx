@@ -151,8 +151,8 @@ function TasksChrome({ children }: { children: ReactNode }) {
   const closeDetails = useCallback(() => {
     // A Sheet dismisses on document capture, before a TagInput can consume Escape.
     if (document.querySelector('.tsk-detail input[role="combobox"][aria-expanded="true"]')) return;
-    // The sub-task composer consumes Escape to collapse its own row first.
-    if (document.activeElement?.matches('.tsk-detail input[aria-label="Sub-task title"]')) return;
+    // The sub-task composer consumes Escape to close itself first.
+    if (document.activeElement?.closest(".tsk-composer")) return;
     if (
       document.activeElement?.closest(
         ".tsk-detail [data-tsk-attachment-form], .tsk-detail [data-tsk-comment-form]",

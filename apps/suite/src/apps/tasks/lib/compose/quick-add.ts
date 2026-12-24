@@ -22,12 +22,19 @@ export interface ComposeDue {
   date: Date;
   allDay?: string;
 }
+export interface ComposeSection {
+  id: string;
+  name: string;
+  projectUrl: string;
+}
 export interface ComposeContext {
   now: Date;
   tz: string;
   locale?: "en-GB" | "en-US";
   projects: { url: string; title: string }[];
   labels: string[];
+  /** Named with "/" once the task's project is known. */
+  sections?: ComposeSection[];
   defaults?: { projectUrl?: string; sectionId?: string; sectionName?: string; due?: ComposeDue };
   /** Suppressed chip ids from removeChip; those tokens remain literal title text. */
   keepText?: Set<ChipId>;
@@ -133,6 +140,24 @@ function dueValue(due: NonNullable<ReturnType<typeof parseTokens>["due"]>, tz: s
   return { date, allDay: due.date };
 }
 
+/** The longest section name of this project written after a "/", spaces included. */
+function sectionToken(text: string, projectUrl: string | undefined, ctx: ComposeContext) {
+  const sections = (ctx.sections ?? [])
+    .filter((section) => section.name && section.projectUrl === projectUrl)
+    .sort((a, b) => b.name.length - a.name.length);
+  for (const marker of [...text.matchAll(/(?<!\S)\/(?=\S)/g)].slice(0, MAX_MARKERS)) {
+    const start = marker.index;
+    if (ctx.keepText?.has(`section:${start}`)) continue;
+    const rest = text.slice(start + 1);
+    const section = sections.find(
+      ({ name }) =>
+        rest.slice(0, name.length).toLowerCase() === name.toLowerCase() &&
+        /^(?:\s|$)/.test(rest.slice(name.length)),
+    );
+    if (section) return { section, start, end: start + 1 + section.name.length };
+  }
+}
+
 /** Pure adapter: scheduling values use the model's shape; token offsets always refer to text. */
 export function parseQuickAdd(text: string, ctx: ComposeContext): ComposeResult {
   let working = text;
@@ -181,7 +206,19 @@ export function parseQuickAdd(text: string, ctx: ComposeContext): ComposeResult 
       });
     }
   }
-  const parsed = parseTokens(working, ctx);
+  let parsed = parseTokens(working, ctx);
+  const titles = ctx.projects.map((project) => project.title);
+  const named = parsed.project && matchName(parsed.project, titles);
+  const inSection = sectionToken(
+    working,
+    ctx.projects.find((project) => project.title === named)?.url ?? ctx.defaults?.projectUrl,
+    ctx,
+  );
+  if (inSection) {
+    // A section called "Friday" is not a date.
+    mask(inSection.start, inSection.end);
+    parsed = parseTokens(working, ctx);
+  }
   const dueSpan = parsed.spans.find((span) => span.kind === "due");
   const repeatSpan = parsed.spans.find((span) => span.kind === "recurrence");
   const projectSpan = parsed.spans.find((span) => span.kind === "project");
@@ -221,11 +258,7 @@ export function parseQuickAdd(text: string, ctx: ComposeContext): ComposeResult 
       continue;
     let label: string;
     if (kind === "project") {
-      const name = matchName(
-        parsed.project as string,
-        ctx.projects.map((project) => project.title),
-      );
-      const project = ctx.projects.find((project) => project.title === name);
+      const project = ctx.projects.find((project) => project.title === named);
       result.project = project
         ? { kind: "existing", url: project.url }
         : { kind: "create", name: parsed.project as string };
@@ -252,6 +285,18 @@ export function parseQuickAdd(text: string, ctx: ComposeContext): ComposeResult 
   if (!result.project && ctx.defaults?.projectUrl && !keep("project", projectSpan?.start))
     result.project = { kind: "existing", url: ctx.defaults.projectUrl };
   if (
+    inSection &&
+    result.project?.kind === "existing" &&
+    result.project.url === inSection.section.projectUrl
+  ) {
+    result.sectionId = inSection.section.id;
+    chips.push({
+      id: `section:${inSection.start}`,
+      kind: "section",
+      label: `/${inSection.section.name}`,
+      span: { start: inSection.start, end: inSection.end },
+    });
+  } else if (
     ctx.defaults?.sectionId &&
     !keep("section") &&
     result.project?.kind === "existing" &&

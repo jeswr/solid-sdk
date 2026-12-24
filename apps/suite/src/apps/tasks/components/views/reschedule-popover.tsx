@@ -49,6 +49,7 @@ export function ReschedulePopover({
   children,
   trigger,
   onCloseFocus,
+  align = "end",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -59,6 +60,7 @@ export function ReschedulePopover({
   children?: ReactNode;
   trigger?: ReactNode;
   onCloseFocus?: () => void;
+  align?: "start" | "end";
 }) {
   const now = useNow();
   const id = useId();
@@ -91,7 +93,7 @@ export function ReschedulePopover({
       )}
       <PopoverContent
         aria-label="Reschedule"
-        align="end"
+        align={align}
         className="tsk-reschedule-popover"
         onOpenAutoFocus={(event) => {
           // A phone's keyboard would cover the presets.

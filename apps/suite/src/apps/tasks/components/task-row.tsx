@@ -44,6 +44,7 @@ import { formatDue, isOverdue } from "../lib/format/due";
 import { formatTime } from "../lib/format/locale";
 import { attachmentCount } from "../lib/views/attachments";
 import { addDays, localDayKey } from "../lib/views/days";
+import { firstLine } from "../lib/views/first-line";
 import { labelColour } from "../lib/views/label-colours";
 import { storedTask } from "../lib/views/lookup";
 import type { Row } from "../lib/views/project-groups";
@@ -72,6 +73,7 @@ import { useIssueAccess } from "./issues/use-issue-access";
 import { LabelChip } from "./label-chip";
 import { MoveMenuItems, moveDown, moveUp, useTaskMoves } from "./move-menu";
 import { ProjectDot } from "./project-dot";
+import { RowMenuItems } from "./row-menu-items";
 import { RowProperties } from "./row-properties";
 import { TaskCheck, useCompleting } from "./task-check";
 import { TaskProgress, TreeToggle } from "./tree-controls";
@@ -194,6 +196,7 @@ export function TaskRow({
         },
   );
   const attachments = attachmentCount(storedTask(tasks.tasks[task.projectUrl]?.items, task.url));
+  const note = firstLine(task.description);
   const hasMeta = Boolean(
     task.due ||
       task.allDay ||
@@ -463,6 +466,7 @@ export function TaskRow({
             {task.title}
           </Link>
         )}
+        {note && <p className="tsk-row-note">{note}</p>}
         {hasMeta && (
           <div className="tsk-meta">
             {(task.due || task.allDay) && (
@@ -652,6 +656,12 @@ export function TaskRow({
                 >
                   Repeat…
                 </DropdownMenuItem>
+                <RowMenuItems
+                  task={task}
+                  href={href}
+                  disabled={pending || completing}
+                  issue={issue}
+                />
                 {task.recurring && task.state === "open" && (
                   <DropdownMenuItem
                     disabled={pending || completing || saving}

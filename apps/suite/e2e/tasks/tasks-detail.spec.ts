@@ -57,6 +57,16 @@ async function addTask(page: Page, title: string) {
   if (!url) throw new Error("Missing task URL");
   return { row, url };
 }
+async function setDue(page: Page, text: string) {
+  await page
+    .locator(".tsk-detail")
+    .getByRole("button", { name: /^Due date, / })
+    .click();
+  const field = page.getByRole("textbox", { name: "Type a date", exact: true });
+  await field.fill(text);
+  await field.press("Enter");
+  await expect(field).toBeHidden();
+}
 async function closeDetails(page: Page) {
   if ((page.viewportSize()?.width ?? 1280) < 768)
     await page.getByRole("button", { name: "Back", exact: true }).click();
@@ -103,9 +113,7 @@ test("sub-task progress, properties, exact RDF and focus return", async ({ page 
     detail.getByRole("checkbox", { name: "Complete 'Water plants'", exact: true }),
   ).not.toBeChecked();
   await detail.getByRole("radio", { name: "P1", exact: true }).click();
-  const due = detail.getByRole("textbox", { name: "Due date", exact: true });
-  await due.fill("3 November 2027 5pm");
-  await due.press("Tab");
+  await setDue(page, "3 November 2027 5pm");
   const labels = detail.getByRole("combobox", { name: "Labels", exact: true });
   await labels.fill("garden");
   await labels.press("Enter");
@@ -205,8 +213,7 @@ test("unknown/invalid refs, row Edit link, title commit, recurrence clearing and
   await expect(title).toHaveValue("Original");
   await title.fill("Renamed");
   await title.press("Enter");
-  await detail.getByRole("textbox", { name: "Due date", exact: true }).fill("3 November 2027");
-  await detail.getByRole("textbox", { name: "Due date", exact: true }).press("Tab");
+  await setDue(page, "3 November 2027");
   await detail.getByRole("button", { name: "Repeat", exact: true }).click();
   await page.getByRole("combobox", { name: "Frequency", exact: true }).selectOption("DAILY");
   await page.keyboard.press("Escape");
@@ -220,9 +227,8 @@ test("unknown/invalid refs, row Edit link, title commit, recurrence clearing and
   ).toBeVisible();
   await page.getByRole("button", { name: "The day before at 09:00", exact: true }).click();
   await page.keyboard.press("Escape");
-  const due = detail.getByRole("textbox", { name: "Due date", exact: true });
-  await due.fill("");
-  await due.press("Tab");
+  await detail.getByRole("button", { name: /^Due date, / }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "No due date", exact: true }).click();
   await expect
     .poll(
       async () =>

@@ -75,7 +75,10 @@ export function applyControls(
   }
   if (controls.projectUrl !== undefined) {
     result.project = { kind: "existing", url: controls.projectUrl };
-    if (controls.projectUrl !== ctx.defaults?.projectUrl) {
+    const typed = ctx.sections?.find((section) => section.id === parsed.sectionId);
+    if (typed?.projectUrl === controls.projectUrl) {
+      // The section named in the title is one of the chosen project's.
+    } else if (controls.projectUrl !== ctx.defaults?.projectUrl) {
       delete result.sectionId;
       replace("section", []);
     } else if (ctx.defaults?.sectionId && !ctx.keepText?.has("section:0")) {

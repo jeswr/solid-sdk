@@ -80,6 +80,7 @@ import { TitleField } from "./title-field";
 import { useDictation } from "./use-dictation";
 
 export const TASK_PLACEHOLDER = "Add a task… e.g. Pay rent Friday 5pm p2";
+const SUBTASK_PLACEHOLDER = "Add a sub-task… e.g. Buy paint Friday p2";
 type TaskSave = () => Promise<{ task: StoredTask; project: StoredProject } | undefined>;
 interface PasteBatch {
   entries: PasteEntry[];
@@ -103,6 +104,7 @@ export function Composer({
   onClose,
   modal = false,
   labels,
+  parent,
 }: {
   project: StoredProject;
   sectionId?: string | undefined;
@@ -111,6 +113,8 @@ export function Composer({
   modal?: boolean;
   /** Labels every new task starts with, as in a label's own view. */
   labels?: string[] | undefined;
+  /** Adds sub-tasks of this task, which stay in its project. */
+  parent?: StoredTask | undefined;
 }) {
   const { cache, projects, webId } = useTasks();
   const mobile = usePhone();
@@ -130,7 +134,11 @@ export function Composer({
   const [storageKey] = useState(() =>
     draftKey(
       webId,
-      modal ? "quick-add" : `${project.url} ${sectionId ?? ""} ${due?.allDay ?? ""}`.trim(),
+      modal
+        ? "quick-add"
+        : parent
+          ? `${parent.url} sub-task`
+          : `${project.url} ${sectionId ?? ""} ${due?.allDay ?? ""}`.trim(),
     ),
   );
   const [restored] = useState(() => readDraft(storageKey));
@@ -163,6 +171,17 @@ export function Composer({
     inputLocale(),
   );
   ctx.keepText = keepText;
+  /** A sub-task goes where its parent is, so a "#" in its title is only text. */
+  const interpret = (title: string, context: ComposeContext) => {
+    const read = parseQuickAdd(title, context);
+    const named = parent && read.chips.find((chip) => chip.kind === "project");
+    return named
+      ? parseQuickAdd(title, {
+          ...context,
+          keepText: new Set([...(context.keepText ?? []), named.id]),
+        })
+      : read;
+  };
   let parsed: ComposeResult = {
     title: text,
     priority: 4,
@@ -174,7 +193,7 @@ export function Composer({
   let result = parsed;
   let parseError = false;
   try {
-    parsed = parseQuickAdd(text, ctx);
+    parsed = interpret(text, ctx);
     result = applyControls(parsed, controls, ctx, text);
   } catch {
     parseError = true;
@@ -188,7 +207,7 @@ export function Composer({
     try {
       setKeepText(rebaseKeepText(text, next, keepText, ctx));
       // What was typed last wins over a choice made earlier with a button.
-      const typed = parseQuickAdd(next, ctx);
+      const typed = interpret(next, ctx);
       setControls((previous) => preferTyped(previous, parsed, typed));
     } catch {
       // An invalid previous phrase must not prevent the next edit from recovering.
@@ -220,7 +239,9 @@ export function Composer({
   useSentDraft(storageKey, reset);
   const requestClose = () => {
     dictation.cancel();
-    if (text.trim() || description.trim() || batch) setDiscard(true);
+    // What is on its way to the pod needs no question; if it fails, the words come back as a draft.
+    if (busyRef.current && !batch && preparedSave.current?.revision === revision.current) onClose();
+    else if (text.trim() || description.trim() || batch) setDiscard(true);
     else onClose();
   };
   requestCloseRef.current = requestClose;
@@ -320,7 +341,7 @@ export function Composer({
       // Capture a fresh interpretation once; retries keep this submission and its reservations.
       const current = { ...ctx, now: new Date() };
       try {
-        const draft = applyControls(parseQuickAdd(text, current), controls, current, text);
+        const draft = applyControls(interpret(text, current), controls, current, text);
         if (!draft.canSubmit) return;
         preparedSave.current = {
           revision: revision.current,
@@ -349,6 +370,7 @@ export function Composer({
     setKeepText(new Set());
     setControls(initial);
     setLabelName("");
+    setDiscard(false);
     setNow(new Date());
   }
   async function saveDraft(prepared: DraftSave) {
@@ -357,7 +379,11 @@ export function Composer({
     busyRef.current = true;
     setBusy(true);
     try {
-      prepared.save ??= prepareSave(prepared.draft, undefined, () => void saveDraft(prepared));
+      prepared.save ??= prepareSave(
+        prepared.draft,
+        parent && { task: parent, project },
+        () => void saveDraft(prepared),
+      );
       const saved = await prepared.save?.();
       if (saved && prepared.draft.reminders.length) offerNotificationPermission();
       if (saved && revision.current === prepared.revision) {
@@ -382,9 +408,11 @@ export function Composer({
     try {
       while (pending.index < pending.entries.length) {
         const entry = pending.entries[pending.index] as PasteEntry;
-        const parent =
-          entry.parentIndex === undefined ? undefined : pending.created.get(entry.parentIndex);
-        pending.save ??= prepareSave(entry.result, parent, () => void addPaste(pending));
+        const under =
+          entry.parentIndex === undefined
+            ? parent && { task: parent, project }
+            : pending.created.get(entry.parentIndex);
+        pending.save ??= prepareSave(entry.result, under, () => void addPaste(pending));
         const saved = await pending.save?.();
         if (!saved) {
           setPasteFailed(true);
@@ -407,7 +435,8 @@ export function Composer({
       focus();
     }
   }
-  const titleLabel = sectionId ? "Task title in section" : "Task title";
+  const add = parent ? "Add sub-task" : "Add task";
+  const titleLabel = parent ? "Sub-task title" : sectionId ? "Task title in section" : "Task title";
   const chipOf = (kind: Chip["kind"]) => result.chips.find((chip) => chip.kind === kind);
   const removeButton = (chip: Chip) => (
     <button
@@ -437,7 +466,7 @@ export function Composer({
     <>
       <form
         className="tsk-composer"
-        aria-label="Add task"
+        aria-label={add}
         onKeyDown={(event) => {
           if (event.defaultPrevented) return;
           if (event.key === "Escape") {
@@ -457,11 +486,17 @@ export function Composer({
         <TitleField
           id={id}
           label={titleLabel}
-          placeholder={TASK_PLACEHOLDER}
+          placeholder={parent ? SUBTASK_PLACEHOLDER : TASK_PLACEHOLDER}
           ref={input}
           text={text}
           chips={parsed.chips}
-          context={ctx}
+          context={{
+            projects: parent ? [] : ctx.projects,
+            labels: ctx.labels,
+            sections: parent
+              ? []
+              : (ctx.sections ?? []).filter((section) => section.projectUrl === projectValue),
+          }}
           invalid={parseError}
           describedBy={parseError ? `${id}-error` : undefined}
           onChange={editText}
@@ -523,7 +558,7 @@ export function Composer({
           />
         </div>
         <fieldset className="tsk-composer-chips" aria-label="Task properties">
-          {listed("section")}
+          {!parent && listed("section")}
           <span
             className="tsk-compose-chip"
             data-set={dueChip ? "" : undefined}
@@ -717,40 +752,42 @@ export function Composer({
           </div>
         )}
         <div className="tsk-composer-actions">
-          <span className="tsk-composer-project">
-            <Select
-              value={projectValue}
-              onValueChange={(url) => {
-                // Radix's native form bridge can emit an empty change while its
-                // options update after parsing. It is not a project selection.
-                if (!url) return;
-                editControls((previous) => {
-                  const next = { ...previous };
-                  if (url === "__create__") delete next.projectUrl;
-                  else next.projectUrl = url;
-                  return next;
-                });
-              }}
-            >
-              <SelectTrigger aria-label="Project" size="sm">
-                <SelectValue placeholder="Project" />
-              </SelectTrigger>
-              <SelectContent>
-                {ctx.projects.map((item) => (
-                  <SelectItem key={item.url} value={item.url}>
-                    {item.title}
-                  </SelectItem>
-                ))}
-                {newProject && (
-                  <SelectItem value="__create__">
-                    <FolderPlus size={16} aria-hidden="true" />
-                    Create project '{newProject}'
-                  </SelectItem>
-                )}
-              </SelectContent>
-            </Select>
-            {projectChip && removeButton(projectChip)}
-          </span>
+          {!parent && (
+            <span className="tsk-composer-project">
+              <Select
+                value={projectValue}
+                onValueChange={(url) => {
+                  // Radix's native form bridge can emit an empty change while its
+                  // options update after parsing. It is not a project selection.
+                  if (!url) return;
+                  editControls((previous) => {
+                    const next = { ...previous };
+                    if (url === "__create__") delete next.projectUrl;
+                    else next.projectUrl = url;
+                    return next;
+                  });
+                }}
+              >
+                <SelectTrigger aria-label="Project" size="sm">
+                  <SelectValue placeholder="Project" />
+                </SelectTrigger>
+                <SelectContent>
+                  {ctx.projects.map((item) => (
+                    <SelectItem key={item.url} value={item.url}>
+                      {item.title}
+                    </SelectItem>
+                  ))}
+                  {newProject && (
+                    <SelectItem value="__create__">
+                      <FolderPlus size={16} aria-hidden="true" />
+                      Create project '{newProject}'
+                    </SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+              {projectChip && removeButton(projectChip)}
+            </span>
+          )}
           <span role="status" className="tsk-composer-status">
             {busy ? "Saving…" : added ? `Added '${added}'` : ""}
           </span>
@@ -763,7 +800,7 @@ export function Composer({
             onMouseDown={(event) => event.preventDefault()}
             disabled={parseError || !result.canSubmit || busy || Boolean(batch)}
           >
-            Add task
+            {add}
           </Button>
         </div>
       </form>

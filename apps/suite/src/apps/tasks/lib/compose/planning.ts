@@ -20,6 +20,9 @@ export function composeContext(
     labels: [...unionLabels(active.map((project) => project.tracker)).values()].flatMap((labels) =>
       labels.slice(0, 1).map((label) => label.name),
     ),
+    sections: active.flatMap((project) =>
+      project.tracker.sections.map(({ id, name }) => ({ id, name, projectUrl: project.url })),
+    ),
     ...(defaults ? { defaults } : {}),
     now,
     tz,

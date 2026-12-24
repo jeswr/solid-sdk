@@ -49,6 +49,7 @@ beforeEach(() => {
     "DocumentFragment",
   ] as const)
     vi.stubGlobal(name, window[name]);
+  vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
     configurable: true,
     value: vi.fn(),
@@ -320,10 +321,10 @@ describe("unlimited task trees", () => {
     expect(host.querySelectorAll('[role="treeitem"]')).toHaveLength(2);
     await render(h(Detail, { url: grand.url }));
     await click(byText("button", "Add sub-task"));
-    const field = host.querySelector<HTMLInputElement>('input[aria-label="Sub-task title"]');
+    const field = host.querySelector<HTMLTextAreaElement>(".tsk-composer textarea[placeholder]");
     if (!field) throw new Error("Missing composer");
     await act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
         field,
         "New deep child",
       );

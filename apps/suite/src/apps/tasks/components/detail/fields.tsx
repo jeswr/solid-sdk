@@ -27,7 +27,7 @@ import {
 import { Bell, CalendarDays, Flag, Folder, Plus, Repeat2, Tag, User, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { fromEditorRule, recurrenceAnchor, toEditorRule } from "../../lib/detail/recurrence-map";
-import { fieldLocale, formatTime, inputLocale } from "../../lib/format/locale";
+import { fieldLocale, inputLocale } from "../../lib/format/locale";
 import { isIssuesProject } from "../../lib/issues/model";
 import { humanise } from "../../lib/model/recurrence";
 import type { Reminder } from "../../lib/model/reminders";
@@ -39,6 +39,7 @@ import { announceAssignment, canAnnounce } from "../../state/assignment-announce
 import { offerNotificationPermission, reminderPromise } from "../../state/reminders";
 import { useTasks } from "../../state/tasks-context";
 import { LabelsField } from "../labels-field";
+import { DueField } from "./due-field";
 
 export function localDate(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -302,26 +303,14 @@ export function TaskProperties({
   const allDayId = useId();
   const [repeatError, setRepeatError] = useState("");
   const [custom, setCustom] = useState(false);
-  const due: DateTimeValue | null = view.allDay
-    ? { kind: "date", date: view.allDay }
-    : view.due
-      ? { kind: "dateTime", dateTime: view.due.toISOString() }
-      : null;
   const rule = stored.task.recurrence;
   const anchor = recurrenceAnchor(view.due ?? new Date(), view.allDay);
   const reminders = stored.task.reminders;
-  const updateDue = (value: DateTimeValue | null) => {
+  const setAllDay = (allDay: boolean) => {
     void tasks.updateTask(stored, (task) => {
-      if (!value) {
-        task.reminders = [];
-        task.recurrence = undefined;
-        task.dueDate = undefined;
-        return;
-      }
-      if (value.kind === "date") task.allDay = value.date;
-      else task.dueDate = new Date(value.dateTime);
-      if ((value.kind === "date") !== Boolean(view.allDay))
-        task.reminders = fitReminders(task.reminders, value.kind === "date");
+      if (allDay) task.allDay = localDate(view.due as Date);
+      else task.dueDate = new Date(`${view.allDay}T00:00:00`);
+      task.reminders = fitReminders(task.reminders, allDay);
     });
   };
   const reminderName = (reminder: Reminder) => reminderLabel(reminder, view);
@@ -345,27 +334,11 @@ export function TaskProperties({
   return (
     <div className="tsk-detail-properties">
       <Property icon={<CalendarDays size={16} aria-hidden="true" />} label="Due">
-        <CommitDateField label="Due date" value={due} onCommit={updateDue} />
+        <DueField view={view} />
         {view.due && (
           <div className="tsk-detail-inline">
-            <Switch
-              id={allDayId}
-              checked={Boolean(view.allDay)}
-              onCheckedChange={(checked) => {
-                if (!view.due) return;
-                updateDue(
-                  checked
-                    ? { kind: "date", date: localDate(view.due) }
-                    : {
-                        kind: "dateTime",
-                        dateTime: new Date(`${view.allDay}T00:00:00`).toISOString(),
-                      },
-                );
-              }}
-            />
+            <Switch id={allDayId} checked={Boolean(view.allDay)} onCheckedChange={setAllDay} />
             <label htmlFor={allDayId}>All day</label>
-            {/* The field above has no room for a long date and its time. */}
-            {!view.allDay && <span className="tsk-detail-time">{formatTime(view.due)}</span>}
             <Popover>
               <PopoverTrigger asChild>
                 <Button size="sm" variant="ghost" disabled={!view.due}>
