@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
-import { createPassage, createSnippet, type SearchSnippet } from "./snippet";
+import { createPassage, createSnippet, LEAD, type SearchSnippet, SNIPPET } from "./snippet";
 import { queryTerms, SearchIndexError, tokenizePieces, validateText } from "./text";
 
 export interface SearchDocument {
@@ -28,8 +28,11 @@ export interface PreparedDocument {
   readonly starts: Uint32Array;
 }
 
-/** A search looks for the passage with the most of the words within this many characters. */
-const PASSAGE = 160;
+/**
+ * A search looks for the passage with the most of the words within this many characters, up to the
+ * end of the last: what a snippet shows from its first match on.
+ */
+const PASSAGE = SNIPPET - LEAD;
 /** What is read of a text when only the title matches: its beginning is shown. */
 const OPENING = 400;
 
@@ -110,7 +113,7 @@ type Match = { frequency: number; places: number[] };
 
 /** Where the passage starts that has the most of the words looked for, the first of its equals. */
 function passageStart(
-  { words, starts }: PreparedDocument,
+  { words, starts, terms }: PreparedDocument,
   matches: readonly Match[],
 ): number | undefined {
   const wanted = new Map<number, number>();
@@ -127,7 +130,8 @@ function passageStart(
     const at = starts[word] as number;
     hits.push({ at, group });
     within.set(group, (within.get(group) ?? 0) + 1);
-    for (let hit = hits[first]; hit && hit.at < at - PASSAGE; hit = hits[++first]) {
+    const end = at + (terms[words[word] as number] as string).length;
+    for (let hit = hits[first]; hit && hit.at < Math.min(at, end - PASSAGE); hit = hits[++first]) {
       const left = (within.get(hit.group) as number) - 1;
       if (left) within.set(hit.group, left);
       else within.delete(hit.group);

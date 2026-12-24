@@ -39,6 +39,7 @@ import {
   commentDisabledReason,
   commentError,
   commentGone,
+  commentsLoadError,
   type DocumentComment,
   DocumentCommentStore,
 } from "../lib/model/comments";
@@ -152,7 +153,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
         setLoadError(undefined);
       }
     } catch (cause) {
-      if (sequence === request.current) setLoadError(commentError(cause));
+      if (sequence === request.current) setLoadError(commentsLoadError(cause));
     }
   }, [store, editor]);
   useEffect(() => {
@@ -461,6 +462,8 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
                 restoreCommentMarks(editor, [root]);
               await posted(current.document, root);
               setActive(root.url);
+              // It won't appear in a list this account can't read.
+              if (loadError) toast.success("Comment added");
             },
             wrote("comment", text),
           )

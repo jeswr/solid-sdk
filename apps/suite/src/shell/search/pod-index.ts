@@ -38,8 +38,8 @@ const TEXT_TYPES = new Set([`${NS.XSD}string`, `${NS.RDF}langString`]);
 /** Text searched per item: some 400 pages. Only a passage is read again to show a match. */
 export const MAX_BODY = 1_000_000;
 const MAX_TITLE = 500;
-/** What a document says now. Each earlier version repeats it, with words since taken out. */
 const BODY = `${NS.POD_DOCS}body`;
+/** An earlier version: it repeats the title and the text, with words since taken out. */
 const REVISION = /#rev-\d+$/u;
 /** Named items taken from a document that has no main one, such as a list of categories. */
 const MAX_ITEMS = 100;
@@ -113,7 +113,7 @@ export function describeDocument(url: string, dataset: DatasetCore): Map<string,
   const texts = new Set<string>();
   for (const { subject, predicate, object } of dataset) {
     const literal = object.termType === "Literal" ? object : undefined;
-    if (predicate.value === BODY && REVISION.test(subject.value)) continue;
+    if (REVISION.test(subject.value)) continue;
     // The name of a part, such as a slide's title, counts even when it is a single word.
     if (
       literal &&
@@ -181,7 +181,10 @@ export class PodIndex {
    * Each document or folder with an entry: what it put in the index and when it had changed. One
    * without a date still has to be read.
    */
-  readonly #documents = new Map<string, { ids: string[]; modified: number | undefined }>();
+  readonly #documents = new Map<
+    string,
+    { ids: string[]; modified: number | undefined; cut?: boolean }
+  >();
   readonly #children = new Map<string, Set<string>>();
 
   constructor(root: string) {
@@ -255,18 +258,18 @@ export class PodIndex {
   /**
    * `text` is what the item says in a file of its own, such as the cells of a spreadsheet. Long
    * texts are taken a piece at a time, so the page stays usable; nothing changes in the index until
-   * all of it is ready. False when there was more text than is searched.
+   * all of it is ready.
    */
   async describe(
     entry: Entry,
     dataset: DatasetCore,
     text = "",
     signal?: AbortSignal,
-  ): Promise<boolean> {
+  ): Promise<void> {
     const items = describeDocument(entry.url, dataset);
     if (!items.size) {
       this.name(entry);
-      return true;
+      return;
     }
     let whole = true;
     const prepared: PreparedDocument[] = [];
@@ -278,7 +281,12 @@ export class PodIndex {
       signal?.throwIfAborted();
     }
     this.#set(entry, items, prepared);
-    return whole;
+    (this.#documents.get(entry.url) as { cut?: boolean }).cut = !whole;
+  }
+
+  /** Whether a document has more text than is searched, however long ago it was read. */
+  get cut(): boolean {
+    return [...this.#documents.values()].some((document) => document.cut);
   }
 
   /** Forget a document, or a folder with everything in it. */

@@ -9,13 +9,14 @@
  * they return `{ done, failed }` so the UI can report partial results.
  */
 
-import { fetchRdf } from "@jeswr/fetch-rdf";
+import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { type PodDocument, parseDocument } from "@jeswr/solid-docs/document";
 import { docContainerUrls } from "@jeswr/solid-docs/layout";
 import type { QueueingStorageClient } from "@jeswr/suite-sdk/offline";
 import { Store } from "n3";
 import { mapConcurrent } from "../../../../lib/parallel";
 import { relocateDocument, writeRestoreSnapshot } from "../../../docs/editor/relocate";
+import { DOCUMENT_BUDGET } from "../../../docs/lib/model/rdf-io";
 import { discardVersion, ownsEmptyContainer } from "../client/cleanup";
 import {
   type DriveClient,
@@ -1405,11 +1406,16 @@ async function restoreEntriesUnlocked(
         const { body, etag, verifyHeaders } = await client.readVersion(source);
         try {
           const { dataset } = await fetchRdf(documentUrl, {
+            // A long document must be recognised too: restored as it is under another name, its
+            // text would still belong to the old address and it could never open again.
+            ...DOCUMENT_BUDGET,
             fetch: async () => new Response(body, { headers: { "content-type": "text/turtle" } }),
           });
           const data = parseDocument(documentUrl, dataset);
           return data ? { data, etag, ...discoveryOptions({ verifyHeaders }) } : undefined;
-        } catch {
+        } catch (error) {
+          // Too long to read says nothing about what it is; anything else isn't a document.
+          if (error instanceof RdfFetchError && error.code === "PARSE_LIMIT") throw error;
           return undefined;
         }
       })();

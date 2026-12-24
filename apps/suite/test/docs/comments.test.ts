@@ -6,6 +6,7 @@ import {
   type CommentAnchor,
   commentDisabledReason,
   commentError,
+  commentsLoadError,
   DocumentCommentStore,
 } from "../../src/apps/docs/lib/model/comments";
 import { ResourceDeleteError, ResourceWriteError } from "../../src/apps/docs/lib/model/errors";
@@ -409,4 +410,32 @@ it("allows a freshly verified owner to delete another person's comment but not e
   await manager.delete(comment, actor);
   expect(await store.list()).toEqual([]);
   expect(canManage).toHaveBeenCalledTimes(2);
+});
+
+// Commenters on documents shared under older rules may add a comment but not see the others. The
+// check before it was refused, so nothing they wrote was ever sent.
+it("lets the server decide when the check before a comment says nothing about rights", async () => {
+  const { store, http, pod } = setup();
+  await store.create("First", actor, anchor);
+  http.mockImplementation(async (input, init) =>
+    (init?.method ?? "GET") === "POST"
+      ? pod.fetch(input, init)
+      : new Response(null, { status: 403 }),
+  );
+  await store.create("Second", other, anchor);
+  expect(await new DocumentCommentStore(container, document, pod.fetch).list()).toHaveLength(2);
+  expect(commentsLoadError(new RdfFetchError("Forbidden", { status: 403 }))).toContain(
+    "Ask its owner",
+  );
+  expect(commentsLoadError(new Error("Offline"))).toBe(commentError(new Error("Offline")));
+});
+it.each([
+  200, 403,
+])("sends nothing when a %d says that the reader may only read", async (status) => {
+  const { store, http } = setup();
+  http.mockImplementation(
+    async () => new Response(null, { status, headers: { "WAC-Allow": 'user="read",public=""' } }),
+  );
+  await expect(store.create("No", actor, anchor)).rejects.toMatchObject({ status: 403 });
+  expect(http.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
 });

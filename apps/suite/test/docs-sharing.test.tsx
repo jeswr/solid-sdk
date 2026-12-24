@@ -199,7 +199,9 @@ it("updates the open share dialog when live co-editing becomes available", async
   const unavailable = /Co-editing isn't available on this storage/;
   expect(screen.getByText(unavailable)).toBeTruthy();
   view.rerender(<Harness live />);
-  expect(screen.getByText("People you share with can edit at the same time.")).toBeTruthy();
+  expect(screen.getByText(/People you share with can edit at the same time\./)).toBeTruthy();
+  // Taking words out before sharing doesn't take them out of the versions that are shared too.
+  expect(screen.getByText(/can also see earlier versions of this document/)).toBeTruthy();
   expect(screen.queryByText(unavailable)).toBeNull();
 });
 

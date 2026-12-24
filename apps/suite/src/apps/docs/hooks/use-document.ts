@@ -9,6 +9,33 @@ import { useSuiteEnvironment } from "@/shell/environment";
 import { currentDraftId } from "../editor/drafts";
 import { DocumentPersistence } from "../editor/persistence";
 import { startPollMerge } from "../lib/editor/poll-merge";
+
+/**
+ * What the page shows of the document besides its text. Every letter typed is reported twice
+ * (changed, then kept on this device), and drawing the whole page each time made typing lag.
+ */
+function shown(runtime: DocumentPersistence): readonly unknown[] {
+  const { state, localState, online, trashed } = runtime;
+  return [
+    state,
+    // On its way to the pod already says that it is being saved.
+    state === "saving" && localState === "saving" && online && !trashed ? "saved" : localState,
+    online,
+    trashed,
+    runtime.title,
+    runtime.lastSaved,
+    runtime.stored,
+    runtime.readOnly,
+    runtime.conflict,
+    runtime.accessConflict,
+    runtime.recoveredCopy,
+    runtime.switchingLog,
+    runtime.doc,
+    runtime.notifyAgents,
+    runtime.collaboration?.mode,
+    runtime.collaboration?.provider,
+  ];
+}
 export function useDocument(session: PodSession, resource: string | undefined) {
   const router = useRouter();
   const { SUITE_TEST_CAPS: caps } = useSuiteEnvironment();
@@ -52,8 +79,14 @@ export function useDocument(session: PodSession, resource: string | undefined) {
     }
     setRuntime(null);
     setError(null);
+    let drawn: readonly unknown[] = [];
     next.notify = () => {
-      if (current.current === next) render((n) => n + 1);
+      if (current.current !== next) return;
+      const now = shown(next);
+      if (now.length === drawn.length && now.every((value, index) => value === drawn[index]))
+        return;
+      drawn = now;
+      render((n) => n + 1);
     };
     next.onCreated = (url) => {
       if (current.current === next) router.replace(`/docs/d/${encodeRef(url)}`);
