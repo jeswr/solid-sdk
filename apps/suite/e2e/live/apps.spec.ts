@@ -210,7 +210,10 @@ test("Calendar's settings, names and deletions are kept in the pod", async ({ pa
   await ask.getByRole("button", { name: "Delete calendar", exact: true }).click();
   await expect(ask).toBeHidden();
   await reload(page);
-  await expect(page.getByText(/events loaded/)).toBeAttached();
+  // It was the only calendar, so the account is as new again.
+  await expect(
+    page.getByRole("heading", { name: "Your calendar starts here", exact: true }),
+  ).toBeVisible();
   await expect(box("Garden")).toHaveCount(0);
 });
 
