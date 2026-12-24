@@ -563,6 +563,18 @@ function clockIn(text: string, sure: boolean): Clock | undefined {
 /** A time of day limits a single day, and means today when no day is named. */
 function atTime(text: string, today: string, found: PeriodReading): PeriodReading {
   if (found.period && found.period.from !== found.period.to) return found;
+  // "On 10 January in the morning", where only a weekday has its own rule for it.
+  const part =
+    found.period && !found.period.fromTime
+      ? /\b(?:(?:in|during) the (morning|afternoon|evening)|at (night))\b/u.exec(text)
+      : null;
+  const [fromTime, toTime] = PART[part?.[1] ?? part?.[2] ?? ""] ?? [];
+  if (part && found.period && fromTime && toTime)
+    return {
+      period: { ...found.period, fromTime, toTime, label: `${found.period.label}, ${part[0]}` },
+      rest: found.rest.replace(part[0], " ").replace(/\s+/gu, " ").trim(),
+      taken: [...found.taken, [part.index, part.index + part[0].length]],
+    };
   // The "12-20" of a date in figures is no pair of hours.
   const undated = text.replace(/\b\d{4}-\d{2}-\d{2}\b/gu, "          ");
   const match = clockIn(undated, !!found.period || /\b(?:free|busy|available)\b/u.test(text));

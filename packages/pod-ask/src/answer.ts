@@ -21,6 +21,7 @@ import { busiest, lastTime } from "./answers/days.js";
 import { bestDay, mood } from "./answers/diary.js";
 import {
   attends,
+  calledOff,
   hoursWorked,
   inherits,
   leaders,
@@ -105,6 +106,7 @@ const ANSWERERS: readonly Answerer[] = [
   partOf,
   restOfDay,
   attends,
+  calledOff,
   gaps,
   clashes,
   clashing,
@@ -242,7 +244,8 @@ function standing(
     const isNamed = off.some(
       ({ title }) => corpus.stemsOf(title).filter((term) => said.has(term)).length > 1,
     );
-    if (isClear(rest) || !isNamed) return rest;
+    const says = isClear(rest) && !LOST.test(rest.text) && !UNKNOWN.test(rest.text);
+    if (says || !isNamed) return rest;
   }
   if (/\bcancel|\bcalled off\b|\bpostpone|\bmoved\b/iu.test(question)) return all;
   const { today } = corpus.calendar;

@@ -19,7 +19,7 @@ import { type Answerer, asks, during, having, inPeriod, occurrence } from "./com
 import { isOwn } from "./gaps.js";
 import { isTransfer, totals, value, written } from "./money.js";
 import { ended, linesOf } from "./passage.js";
-import { shiftsOf } from "./shifts.js";
+import { CANCELLED, shiftsOf } from "./shifts.js";
 import { relationIn, relative } from "./state.js";
 
 const newest = (a: Entry, b: Entry) => (b.date?.at ?? 0) - (a.date?.at ?? 0);
@@ -440,6 +440,43 @@ export const attends: Answerer = (context) => {
     `Whether ${clean(who ?? "", 80)} is down for ${quote(titleOf(entry.item), 80)}`,
     [first],
   );
+};
+
+const OFF =
+  /^(?:what|which (?:events?|things|classes|meetings?)) (?:is|are|has been|have been|got|was|were) (?:cancell?ed|called off|postponed)$|^(?:is|has|have|are) (?:anything|any of my (?:events|plans|meetings)) (?:been )?(?:cancell?ed|called off|postponed)$/u;
+/** "What has been cancelled?" */
+export const calledOff: Answerer = (context) => {
+  const { corpus, reading } = context;
+  if (!asks(context, OFF)) return undefined;
+  const { period } = reading;
+  const found = corpus.entries
+    .filter(({ item }) => item.kind === "event" && CANCELLED.test(item.title))
+    .flatMap((entry) =>
+      entry.spans
+        .filter((span) => (period ? inPeriod(span.start, period) : !isOver(span, corpus)))
+        .map((span) => ({ entry, span })),
+    )
+    .sort((a, b) => a.span.start.at - b.span.start.at);
+  const understood = `What is marked as cancelled in your calendar${during(period)}`;
+  return found.length
+    ? result(
+        "list",
+        `Marked as cancelled or postponed in your calendar: ${listed(
+          found.map(
+            ({ entry, span }) => `${quote(titleOf(entry.item), 80)} ${whenOf(span, corpus)}`,
+          ),
+          6,
+        )}.`,
+        found.map(({ entry }) => entry),
+        understood,
+        found,
+      )
+    : result(
+        "not-found",
+        `Nothing ${period ? period.label : "that is coming up"} is marked as cancelled in your calendar.`,
+        [],
+        understood,
+      );
 };
 
 const REST_OF_DAY =

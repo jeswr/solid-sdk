@@ -81,6 +81,7 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   ],
   [/\bin date\b(?=\W*$)/gu, "still valid"],
   [/\bmusic by\b/gu, "songs by"],
+  [/\bon the (morning|afternoon|evening) of (.+?)(?=\W*$)/gu, "on $2 in the $1"],
   [/\bwi-?fi (?:details?|code|login|info(?:rmation)?|key)\b/gu, "wifi password"],
   [/\bnotice period\b/gu, "notice"],
   [/\bjobs(?= .*\bpriority\b)/gu, "tasks"],
