@@ -317,6 +317,11 @@ export interface FormFillCheck {
   readonly nonce: string;
 }
 
+/** Nobody is signed in any more: take form filling out of the page. */
+export interface FormFillStop {
+  readonly type: 'SOLID_FORMFILL_STOP';
+}
+
 /** ISOLATED-only request: no page origin, DOM, or values are accepted. */
 export interface FormFillRequest {
   readonly type: 'SOLID_FORMFILL_REQUEST';
@@ -354,6 +359,8 @@ export interface FormFillPreview {
 export interface FormFillResponse {
   readonly origin?: string;
   readonly values: readonly FormFillValue[];
+  /** The person's details could not be read, so there was nothing to review. */
+  readonly failed?: true;
 }
 export interface FormFillReport {
   readonly type: 'SOLID_FORMFILL_REPORT';

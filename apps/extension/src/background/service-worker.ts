@@ -115,9 +115,10 @@ import { type MessageSender, resolveRequestingOrigin } from './core/requesting-o
 import { filterResponseHeaders } from './core/response-headers';
 import { SingleFlight } from './core/single-flight';
 import { parseWebIdProfile } from './core/webid';
-import { FormFillWorker, registerFormFillMenu } from './formfill';
+import { FormFillWorker, registerFormFillMenu, syncFormFillMenu } from './formfill';
 import { loadFormFillData } from './formfill-data-loader';
 import { makeFormFillFetch } from './formfill-fetch';
+import { syncFormFillPages } from './formfill-register';
 import { syncOriginFetchInjection } from './global-fetch-register';
 import { profileAuthority } from './profile-authority';
 import { openSavePod } from './save/pod';
@@ -252,6 +253,8 @@ async function reconcileOriginGrants(): Promise<void> {
   const { profiles } = await store.list();
   const active = new Set(profiles.filter((p) => p.sessionState === 'active').map((p) => p.id));
   await formFill.reconcile(profiles);
+  await syncFormFillPages(active.size > 0);
+  syncFormFillMenu(active.size > 0);
   const gone: OriginGrant[] = [];
   const expired: ClassGrant[] = [];
   const live: ClassGrant[] = [];

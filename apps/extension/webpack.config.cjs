@@ -16,6 +16,7 @@ module.exports = {
     'popup/popup': './src/popup/popup.ts',
     'sidepanel/sidepanel': './src/sidepanel/sidepanel.ts',
     'content/content-script': './src/content/content-script.ts',
+    'content/formfill': './src/content/formfill-page.ts',
     'inject/fetch-patch': './src/inject/fetch-patch.ts',
     'inject/inject': './src/inject/inject.ts',
     'consent/consent': './src/consent/consent.ts',
@@ -74,7 +75,7 @@ module.exports = {
         { from: 'src/options/options.css', to: 'options/options.css' },
         { from: 'src/save/save.html', to: 'save/save.html' },
         { from: 'src/save/save.css', to: 'save/save.css' },
-        { from: 'src/icons', to: 'icons' },
+        { from: 'src/icons/*.png', to: 'icons/[name][ext]' },
         // Generated from client-id-template.ts and the manifest's pinned public key.
         { from: 'public/clientid.jsonld', to: 'clientid.jsonld' },
       ],

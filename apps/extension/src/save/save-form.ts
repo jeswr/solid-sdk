@@ -631,7 +631,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         h(
           'p',
           { className: 'form-hint' },
-          'Chrome doesn’t let extensions read this page, so only its address and title are filled in.',
+          'Your browser doesn’t let extensions read this page, so only its address and title are filled in.',
         ),
       );
     if (kinds.length > 1) {
