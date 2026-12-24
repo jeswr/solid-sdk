@@ -60,7 +60,7 @@ type Patch<T, K extends keyof T> = { [Key in K]?: T[Key] | undefined };
 /** What a person can change about a place. `undefined` clears an optional field. */
 export type PlacePatch = Patch<
   PlaceData,
-  "name" | "category" | "notes" | "saved" | "address" | "latitude" | "longitude"
+  "name" | "category" | "notes" | "saved" | "lists" | "address" | "latitude" | "longitude"
 >;
 export type VisitPatch = Patch<VisitData, "startTime" | "endTime" | "notes" | "confidence">;
 /** What was deleted, with the document as it was, so that `restore` can put it back. */
@@ -73,11 +73,13 @@ export type RestoredRecord = {
 }[RecordKind];
 const DERIVED_NAME = /^[0-9a-f]{64}\.ttl$/;
 const time = (value: Date) => value.getTime();
-/** Whether a stored record is the same imported item as `next`, by the fields its timeline import
- * key is built from. Used only for records a server stored under a name of its own choosing. */
+/** Whether a stored record is the same imported item as `next`: by the key its import kept, which
+ * outlasts another name or position, and without one on both sides by the fields that key is built
+ * from. Used only for records a server stored under a name of its own choosing. */
 export function sameImportedRecord(kind: RecordKind, stored: AnyRecord, next: AnyRecord): boolean {
   if (kind === "Place") {
     const [a, b] = [stored as PlaceData, next as PlaceData];
+    if (a.importKey && b.importKey) return a.importKey === b.importKey;
     if (a.externalId || b.externalId) return a.externalId === b.externalId;
     return (
       a.latitude.toFixed(5) === b.latitude.toFixed(5) &&
@@ -804,7 +806,13 @@ export function createPlacesRepository(
     for (const place of input.places) {
       placeUrls.set(
         place.id,
-        await createRecord(collection, place.id, "Place", place.data, signal),
+        await createRecord(
+          collection,
+          place.id,
+          "Place",
+          { ...place.data, importKey: place.id },
+          signal,
+        ),
       );
       await checkpoint();
     }

@@ -7,7 +7,7 @@ Private places history for Solid Suite. All RDF accessors, shapes and runtime ma
 
 | Entity | Class | Properties |
 | --- | --- | --- |
-| Place | `https://schema.org/Place` | schema:name, address (text), latitude/longitude (double, bounded), category (home/work/food/shop/travel/outdoors/culture/health/other), description (notes), identifier (Google place ID); places:saved; dct:created/modified |
+| Place | `https://schema.org/Place` | schema:name, address (text), latitude/longitude (double, bounded), category (home/work/food/shop/travel/outdoors/culture/health/other), description (notes), identifier (Google place ID); places:saved, list (the names of the person's own lists, any number), importKey (what the imported file called it); dct:created/modified |
 | Visit | `https://jeswr.org/ns/places#Visit` | schema:location (absolute Place subject IRI), startTime/endTime; places:confidence (decimal 0–1); dct:source (google-timeline/manual/photo/check-in); schema:description (notes) |
 | Journey | `https://jeswr.org/ns/places#Journey` | schema:startTime/endTime, distance (metres); places:startLatitude/startLongitude/endLatitude/endLongitude, activityType (walking/cycling/running/driving/train/bus/flight/ferry/other); dct:source |
 
@@ -37,7 +37,7 @@ Duplicate keys use Google place ID, otherwise coordinates rounded to five decima
 
 Hard budgets: 32 MiB UTF-8 input, 50,000 top-level records and 200,000 processed path points. Maps/Sets keep deduplication linear in input size. Names and external IDs over 256 UTF-16 code units are skipped rather than truncated, preventing identity collisions. Other text metadata is trimmed/capped; coordinate strings and date strings have small caps. No raw source file is persisted. Imports do not make any request to Google.
 
-`haversine`, `coordinates`, `localDay`, `historyDays`, `dayBounds`, `periodBounds`, `timelineForDay`, `groupByDay`, `placeVisitIndex`, `periodStats`, `periodPlaces` and `mapLinks` are pure helpers. Day grouping keys use the browser’s local calendar dates ; daily views also include overlapping overnight records. Periods are half-open local calendar ranges, including daylight-saving days of 23 or 25 hours; storage instants and month shard names remain UTC. Journey distance is apportioned by elapsed time at period boundaries, which is an estimate rather than reconstruction of a track. No reverse geocoding is performed.
+`haversine`, `coordinates`, `localDay`, `historyDays`, `dayBounds`, `periodBounds`, `timelineForDay`, `groupByDay`, `placeVisitIndex`, `periodStats`, `periodPlaces`, `mapLinks` and `directionLinks` are pure helpers. Day grouping keys use the browser’s local calendar dates ; daily views also include overlapping overnight records. Periods are half-open local calendar ranges, including daylight-saving days of 23 or 25 hours; storage instants and month shard names remain UTC. Journey distance is apportioned by elapsed time at period boundaries, which is an estimate rather than reconstruction of a track. No reverse geocoding is performed.
 
 ## Private repository
 
@@ -69,7 +69,7 @@ Private Type Index registration through `@jeswr/pod-type-index` is best effort. 
 
 ### Import and editing
 
-Places serialises records against server-assigned URLs. On WAC a renamed file needs a conditional rewrite, with conditional cleanup on failure. On ACP the empty reservation already has its assigned name before the content write. De-duplication by name requires a server that honours requested names. The storage client creates named Solid children with `PUT` and `If-None-Match: *`.
+Places serialises records against server-assigned URLs. On WAC a renamed file needs a conditional rewrite, with conditional cleanup on failure. On ACP the empty reservation already has its assigned name before the content write. De-duplication by name requires a server that honours requested names. On any other, an imported place is found again by the `importKey` its file keeps, so that it can be renamed and moved; one without a key is matched by its Google place ID, or else its position and name. The storage client creates named Solid children with `PUT` and `If-None-Match: *`.
 
 Import keys are hashed with Web Crypto SHA-256 before becoming file names. Writes use create-only exact names; existing typed records are kept, preserving manual names, notes, saved status and categories across re-imports. Imports are serial, yield every twenty records, report progress and accept cancellation. A cancelled/failed import can leave a partial batch; retrying the same input skips committed records. Place edits apply a generated field delta to the existing dataset, preserving unmodelled triples and unedited RDF terms. They require one observed strong or weak ETag (kept verbatim in If-Match), reject concurrent edits and reconcile follow-up validators against their matching body.
 
