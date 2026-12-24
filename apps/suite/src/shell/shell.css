@@ -126,6 +126,10 @@
 .shell-public-note {
   margin: 0;
 }
+.shell-public-status {
+  min-block-size: 1lh;
+  text-align: center;
+}
 /* AUTHORED-BY Claude Opus 5.5: the signed-out language picker. */
 .shell-language {
   display: inline-flex;

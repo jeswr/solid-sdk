@@ -220,8 +220,8 @@ function SignIn() {
           }
         />
       </fieldset>
-      {/* Below the buttons, so that they don't move when it goes. */}
-      <p role="status" className="shell-public-note" hidden={!signingOut}>
+      {/* Always here, one line high: it is read out when it fills, and moves no button. */}
+      <p role="status" className="shell-public-note shell-public-status">
         {signingOut && t("signin.signingOut")}
       </p>
     </>
