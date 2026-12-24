@@ -3,6 +3,7 @@
 import { DateTimeField, type DateTimeValue } from "@jeswr/suite-ui/date-time";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { inputLocale } from "../../lib/format/locale";
 import { replaceQuery } from "../../lib/route/replace-query";
 import {
   completedRanges,
@@ -73,7 +74,7 @@ export function DateRangeControl({
   return (
     <div className="tsk-date-range">
       <label>
-        Date range
+        <span className="tsk-sr-only">Date range</span>
         <select
           value={custom ? "custom" : selected}
           onChange={(event) => {
@@ -96,14 +97,14 @@ export function DateRangeControl({
         <>
           <DateTimeField
             label="From"
-            locale="en-GB"
+            locale={inputLocale()}
             referenceDate={now}
             value={draft.from ? { kind: "date", date: draft.from } : null}
             onChange={(value) => update("from", value)}
           />
           <DateTimeField
             label="To"
-            locale="en-GB"
+            locale={inputLocale()}
             referenceDate={now}
             value={draft.to ? { kind: "date", date: draft.to } : null}
             onChange={(value) => update("to", value)}

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import type { Category } from "../model/tracker";
+import { memberName } from "../views/member-name";
 import type { TaskView } from "../views/types";
 
 export type BoardGrouping = "none" | "priority" | "assignee" | "label";
@@ -43,7 +44,7 @@ export function boardLanes(
               ]),
             ]
               .sort()
-              .map((value) => ({ value, name: value })),
+              .map((value) => ({ value, name: memberName(value) })),
           ]
         : [
             { value: "", name: "No label" },

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   DropdownMenu,
@@ -19,12 +20,13 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { useConnectionState } from "../../../../shell/sync/connection-state";
-import { type BoardGrouping, boardLanes, inLane, type Swimlane } from "../../lib/board/swimlanes";
+import { boardLanes, inLane, type Swimlane } from "../../lib/board/swimlanes";
 import { formatDue, isOverdue } from "../../lib/format/due";
 import { classifyError } from "../../lib/model/errors";
 import type { StoredProject } from "../../lib/model/store";
 import type { Category } from "../../lib/model/tracker";
 import { labelColour } from "../../lib/views/label-colours";
+import { storedTask } from "../../lib/views/lookup";
 import { projectGroups, type Row } from "../../lib/views/project-groups";
 import type { TaskView } from "../../lib/views/types";
 import { completeTask, deleteTask } from "../../state/actions";
@@ -46,10 +48,12 @@ import { TaskCheck, useCompleting } from "../task-check";
 import { SectionEnd, SectionHeader } from "../task-list";
 import { TaskProgress } from "../tree-controls";
 import { NoTaskMatches } from "../view-search";
+import { ViewToolsSlot } from "../view-tools";
 import { ProjectError } from "../views/project-error";
 import { ProjectForbidden } from "../views/project-forbidden";
 import "./board.css";
 import { setDocumentTitle } from "../../../../shell/lib/document-title";
+import { useLaneNames } from "./use-lane-names";
 
 function BoardCard({
   task,
@@ -67,8 +71,7 @@ function BoardCard({
   const pathname = usePathname();
   const params = useSearchParams();
   const { readOnly } = useIssueAccess(task);
-  const pending =
-    readOnly || !tasks.tasks[task.projectUrl]?.items.find((item) => item.url === task.url)?.etag;
+  const pending = readOnly || !storedTask(tasks.tasks[task.projectUrl]?.items, task.url)?.etag;
   const completing = useCompleting(task);
   const drag = useTaskDrag(
     task,
@@ -92,7 +95,6 @@ function BoardCard({
       {...drag.pointer}
       {...drag.touch}
     >
-      <AssigneeAvatar task={task} />
       <div className="tsk-card-top">
         {drag.handle && (
           <button
@@ -165,6 +167,7 @@ function BoardCard({
         ))}
         {labels.length > 3 && <span>+{labels.length - 3}</span>}
         {task.priority < 4 && <span className="tsk-sr-only">Priority P{task.priority}</span>}
+        <AssigneeAvatar task={task} />
       </div>
     </li>
   );
@@ -297,7 +300,7 @@ function AddColumn({ project }: { project: StoredProject }) {
 export function BoardView({ projectUrl }: { projectUrl: string }) {
   const tasks = useTasks();
   const offline = useConnectionState() !== "online";
-  const { preferences, dispatch } = useTasksPreferences();
+  const { preferences } = useTasksPreferences();
   const grouping = preferences.boardGrouping[encodeRef(projectUrl)] ?? "none";
   const project = tasks.projects.find((item) => item.url === projectUrl);
   const load = tasks.tasks[projectUrl];
@@ -313,6 +316,7 @@ export function BoardView({ projectUrl }: { projectUrl: string }) {
   }, [title]);
   const searched = useSearchedViews();
   const { query } = useViewSearch();
+  const laneNames = useLaneNames(project);
   const groups = projectGroups(
     searched.filter((task) => task.projectUrl === projectUrl),
     project?.tracker.sections ?? [],
@@ -338,39 +342,24 @@ export function BoardView({ projectUrl }: { projectUrl: string }) {
     <TaskListFocus className="tsk-content tsk-board-view">
       <header className="tsk-view-header">
         {project && <ProjectBreadcrumb project={project} />}
-        <h1>
-          {project && <ProjectDot colour={project.tracker.color} />}
-          {project ? (
-            <EditableText
-              label="Project name"
-              value={title}
-              validate={(value) => (value.trim() ? undefined : "A name is required")}
-              onCommit={(value) => {
-                void tasks.renameProject(project, value);
-              }}
-            />
-          ) : (
-            title
-          )}
-        </h1>
-        <label className="tsk-board-group">
-          Group rows by
-          <select
-            value={grouping}
-            onChange={(event) =>
-              dispatch({
-                type: "boardGrouping",
-                viewId: encodeRef(projectUrl),
-                value: event.target.value as BoardGrouping,
-              })
-            }
-          >
-            <option value="none">None</option>
-            <option value="priority">Priority</option>
-            <option value="assignee">Assignee</option>
-            <option value="label">Label</option>
-          </select>
-        </label>
+        <div className="tsk-heading-line">
+          <h1>
+            {project && <ProjectDot colour={project.tracker.color} />}
+            {project ? (
+              <EditableText
+                label="Project name"
+                value={title}
+                validate={(value) => (value.trim() ? undefined : "A name is required")}
+                onCommit={(value) => {
+                  void tasks.renameProject(project, value);
+                }}
+              />
+            ) : (
+              title
+            )}
+          </h1>
+          <ViewToolsSlot />
+        </div>
       </header>
       <LabelFilterBar projectUrl={projectUrl} />
       {renderAsync({
@@ -421,11 +410,13 @@ export function BoardView({ projectUrl }: { projectUrl: string }) {
               <AddColumn project={project} />
             </div>
             {grouping !== "none" &&
-              boardLanes(
-                columns.flatMap((column) => column.rows.map((row) => row.task)),
-                grouping,
-                project.tracker.labels,
-                project.tracker.groupMembers,
+              laneNames(
+                boardLanes(
+                  columns.flatMap((column) => column.rows.map((row) => row.task)),
+                  grouping,
+                  project.tracker.labels,
+                  project.tracker.groupMembers,
+                ),
               ).map(({ lane, name }) => (
                 <section
                   className="tsk-swimlane"

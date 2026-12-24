@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
@@ -13,15 +14,22 @@ import {
 } from "@jeswr/suite-ui";
 import { useLayoutEffect, useRef, useState } from "react";
 import { bulkActionLabels, bulkNeedsConnection, notesBulkActions } from "../lib/bulk";
+import type { StoredNote } from "../lib/model/store";
 import { useNotesContext } from "../state/notes-context";
 import type { useNotesSelection } from "../state/use-notes-selection";
 import { ColourPicker, ConfirmDialog } from "./controls";
 
 export function NotesSelectionToolbar({
   state,
+  moveBy,
   onUnmountWithFocus,
 }: {
   state: ReturnType<typeof useNotesSelection>;
+  /**
+   * Moves one card among its neighbours, where the list can be rearranged. Touch screens show no
+   * actions on the cards themselves, so this is their way to do it.
+   */
+  moveBy?: ((url: string, step: 1 | -1) => void) | undefined;
   /** Called when the toolbar unmounts while focus is inside it, so the page can take focus. */
   onUnmountWithFocus?: () => void;
 }) {
@@ -57,6 +65,18 @@ export function NotesSelectionToolbar({
           else void run({ type });
         },
       })),
+    ...(moveBy && selected.length === 1
+      ? ([
+          ["Move earlier", -1],
+          ["Move later", 1],
+        ] as const)
+      : []
+    ).map(([name, step]) => ({
+      id: name,
+      label: name,
+      disabled: busy,
+      onSelect: () => moveBy?.((selected[0] as StoredNote).url, step),
+    })),
   ];
   return (
     <div className="notes-selection-heading" ref={root}>

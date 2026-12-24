@@ -4,6 +4,7 @@
 import { Button } from "@jeswr/suite-ui";
 import { Sun } from "lucide-react";
 import { useRef, useState } from "react";
+import { readerLocale } from "../../lib/format/locale";
 import { localDayKey } from "../../lib/views/days";
 import { todayGroups } from "../../lib/views/today";
 import type { TaskView } from "../../lib/views/types";
@@ -32,7 +33,11 @@ export function TodayView() {
       title="Today"
       headingRef={heading}
       rows={rows}
-      subtitle={`${now.toLocaleDateString("en-GB", { weekday: "long" })}, ${now.toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`}
+      subtitle={now.toLocaleDateString(readerLocale(), {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+      })}
       emptyTitle="Nothing due today"
       emptyBody="Enjoy the quiet, or add a task for today"
       emptyIcon={<Sun size={24} strokeWidth={1.5} aria-hidden="true" />}

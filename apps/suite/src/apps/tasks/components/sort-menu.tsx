@@ -40,10 +40,10 @@ export function SortMenu({
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" className="tsk-sort">
           <ArrowDownWideNarrow size={16} aria-hidden="true" />
-          Sort: {options[value]}
+          <span className="tsk-tool-label">Sort: {options[value]}</span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent>
+      <DropdownMenuContent align="end">
         <DropdownMenuLabel>Sort</DropdownMenuLabel>
         <DropdownMenuRadioGroup
           value={value}

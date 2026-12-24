@@ -13,7 +13,7 @@ async function navigate(page: Page, label: string) {
     .getByRole("link", { name: label, exact: true })
     .filter({ visible: true });
   if (!(await link.count()))
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   await link.click();
 }
 function card(page: Page, title: string) {

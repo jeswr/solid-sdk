@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   AlertDialog,
@@ -39,9 +40,11 @@ import {
 import { encodeRef } from "@/lib/refs";
 import type { DropContainer } from "../lib/dnd/types";
 import { formatDue, isOverdue } from "../lib/format/due";
+import { formatTime } from "../lib/format/locale";
 import { attachmentCount } from "../lib/views/attachments";
 import { addDays, localDayKey } from "../lib/views/days";
 import { labelColour } from "../lib/views/label-colours";
+import { storedTask } from "../lib/views/lookup";
 import type { Row } from "../lib/views/project-groups";
 import { planTreeMove, taskLevel, taskProgress } from "../lib/views/tree";
 import { priorityValue } from "../lib/views/types";
@@ -54,7 +57,7 @@ import { type MoveSubmenu, openMoveSubmenu } from "../state/menu-shortcut";
 import { useTasksShortcuts } from "../state/shortcuts";
 import { useTasks } from "../state/tasks-context";
 import { changeTaskDepth } from "../state/tree-actions";
-import { reopenTask, rescheduleTasks } from "../state/view-actions";
+import { clearTaskDue, reopenTask, rescheduleTasks, setTaskDue } from "../state/view-actions";
 import { AssigneeAvatar } from "./assignee-avatar";
 import { useTaskDrag } from "./dnd/use-task-drag";
 import { useIssueAccess } from "./issues/use-issue-access";
@@ -137,8 +140,7 @@ export function TaskRow({
       .find((project) => project.url === task.projectUrl)
       ?.tracker.labels.filter((label) => task.labelIds.includes(label.id)) ?? [];
   const { issue, readOnly } = useIssueAccess(task);
-  const pending =
-    readOnly || !tasks.tasks[task.projectUrl]?.items.find((item) => item.url === task.url)?.etag;
+  const pending = readOnly || !storedTask(tasks.tasks[task.projectUrl]?.items, task.url)?.etag;
   const now = useNow();
   const moves = useTaskMoves(task);
   const toggleSelected = () => {
@@ -171,9 +173,7 @@ export function TaskRow({
   );
   const selecting = (focus?.selection.size ?? 0) > 0;
   const selected = focus?.selection.has(task.url) ?? false;
-  const attachments = attachmentCount(
-    tasks.tasks[task.projectUrl]?.items.find((item) => item.url === task.url),
-  );
+  const attachments = attachmentCount(storedTask(tasks.tasks[task.projectUrl]?.items, task.url));
   const hasMeta = Boolean(
     task.due ||
       task.allDay ||
@@ -198,7 +198,7 @@ export function TaskRow({
         tasks.tasks[view.projectUrl]?.items.some((item) => item.url === view.url && item.etag),
     );
   };
-  const onKeyDown = useTasksShortcuts(selectedTasks().length > 0, (command) => {
+  const onKeyDown = useTasksShortcuts((command) => {
     if (command.type === "focus") return onMove(command.direction);
     if (command.type === "open") return router.push(href);
     if (command.type === "clear") return focus?.clearSelection();
@@ -217,6 +217,9 @@ export function TaskRow({
       const selected = editableViews(selectedTasks(), tasks);
       focus?.clearSelection();
       if (selected.length) void completeTasks(selected, tasks);
+      else if (!editableViews([task], tasks).length) return;
+      else if (task.state === "closed") void reopenTask(task, tasks);
+      else void completeTask(task, tasks, { animate: true });
     }
     if (command.type === "edit") setEditing(true);
     if (command.type === "delete") void deleteTask(task, tasks);
@@ -226,7 +229,7 @@ export function TaskRow({
     if (command.type === "reschedule")
       void rescheduleTasks([task], localDayKey(addDays(now, command.days)), tasks);
     if (command.type === "priority") {
-      const stored = tasks.tasks[task.projectUrl]?.items.find((item) => item.url === task.url);
+      const stored = storedTask(tasks.tasks[task.projectUrl]?.items, task.url);
       if (stored)
         void tasks.updateTask(stored, (task) => {
           task.priority = priorityValue(command.level);
@@ -361,9 +364,7 @@ export function TaskRow({
               value={task.title}
               validate={(value) => (value.trim() ? undefined : "A title is required")}
               onCommit={(value) => {
-                const stored = tasks.tasks[task.projectUrl]?.items.find(
-                  (item) => item.url === task.url,
-                );
+                const stored = storedTask(tasks.tasks[task.projectUrl]?.items, task.url);
                 if (stored)
                   void tasks.updateTask(stored, (task) => {
                     task.title = value.trim();
@@ -378,8 +379,11 @@ export function TaskRow({
             className="tsk-task-title"
             tabIndex={-1}
             href={href}
-            onPointerDown={() => {
-              titleWasFocused.current = document.activeElement === rowElement.current;
+            onPointerDown={(event) => {
+              // A tap always opens: closing the details leaves the row focused, which a phone
+              // does not show, so renaming on the next tap would come as a surprise.
+              titleWasFocused.current =
+                event.pointerType !== "touch" && document.activeElement === rowElement.current;
             }}
             onClick={(event) => {
               if (
@@ -426,10 +430,7 @@ export function TaskRow({
             )}
             {task.state === "closed" && task.completedAt && (
               <time dateTime={task.completedAt.toISOString()} title="Completed at">
-                {task.completedAt.toLocaleTimeString("en-GB", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
+                {formatTime(task.completedAt)}
               </time>
             )}
             {task.hasReminders && (
@@ -487,6 +488,16 @@ export function TaskRow({
           onSelect={(dayKey) => {
             void rescheduleTasks([task], dayKey, tasks);
           }}
+          onDue={(due) => {
+            void setTaskDue(task, due, tasks);
+          }}
+          onClear={
+            task.due || task.allDay
+              ? () => {
+                  void clearTaskDue(task, tasks);
+                }
+              : undefined
+          }
           onCloseFocus={() => {
             document
               .querySelector<HTMLElement>(`[data-tsk-row="${CSS.escape(task.url)}"]`)

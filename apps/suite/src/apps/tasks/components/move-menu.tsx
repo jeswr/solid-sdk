@@ -14,7 +14,7 @@ import {
 import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { boardLanes, inLane, LABEL_LANE_MESSAGE, laneFor } from "../lib/board/swimlanes";
-import { dropMessage, failedMessage, projectNames, sectionToast } from "../lib/dnd/announce";
+import { dropMessage, failedMessage, moveToast, projectNames } from "../lib/dnd/announce";
 import {
   effectiveParent,
   moveTarget,
@@ -28,11 +28,13 @@ import {
 } from "../lib/dnd/plan";
 import type { DropPlan, PlanOptions } from "../lib/dnd/types";
 import { isIssuesProject } from "../lib/issues/model";
+import { projectViews } from "../lib/views/lookup";
 import type { TaskView } from "../lib/views/types";
 import { announceRetries, applyDropPlan, replanner } from "../state/drop-actions";
 import { useTaskListFocus } from "../state/list-focus";
 import { useTasksPreferences } from "../state/preferences";
 import { useTasks } from "../state/tasks-context";
+import { useLaneNames } from "./board/use-lane-names";
 
 const NO_SECTION = "__none";
 
@@ -69,17 +71,20 @@ export function useTaskMoves(task: TaskView, flat = false) {
   // Sorted or grouped lists offer no manual reordering; boards keep their flat order.
   const grouped = (preferences.groupBy[pathname] ?? "none") !== "none";
   const manual = flat || ((preferences.sort[pathname] ?? "manual") === "manual" && !grouped);
-  const all = tasks.views.filter((view) => view.projectUrl === task.projectUrl);
+  const all = projectViews(tasks.views, task.projectUrl);
   const groupRowsBy = flat ? preferences.boardGrouping[encodeRef(task.projectUrl)] : undefined;
   const options: PlanOptions = { all, manual, flat, groupRowsBy };
-  const views = visibleTasks(all, preferences.showCompletedInProject);
+  // Only a menu, a shortcut or a drop needs these, so a long list does not work them out per row.
+  const visible = () => visibleTasks(all, preferences.showCompletedInProject);
   const issue = tasks.projects.some(
     (project) => project.url === task.projectUrl && isIssuesProject(project),
   );
-  const plan = (make: Planner): DropPlan => (issue ? { kind: "none" } : make(task, views, options));
+  const plan = (make: Planner): DropPlan =>
+    issue ? { kind: "none" } : make(task, visible(), options);
   /** Announces the outcome once the write settles; Retry plans again from fresh state. */
   const run = (relativeMake: Planner) => {
     if (issue) return Promise.resolve(false);
+    const views = visible();
     const make = relativeMake.anchor?.(task, views, options) ?? relativeMake;
     const first = make(task, views, options);
     if (first.kind === "none") return Promise.resolve(false);
@@ -106,12 +111,12 @@ export function useTaskMoves(task: TaskView, flat = false) {
     });
     return applyDropPlan(first, tasks, replan, retried).then((written) => {
       focus?.announce(written ? message : failedMessage(task));
-      const moved = written && sectionToast(first, names);
+      const moved = written && moveToast(first, names);
       if (moved) toast.success(moved);
       return written;
     });
   };
-  return { views, options, manual, grouped, plan, run };
+  return { visible, options, manual, grouped, plan, run };
 }
 
 export function MoveMenuItems({
@@ -134,17 +139,19 @@ export function MoveMenuItems({
   const moves = useTaskMoves(task, flat);
   const focus = useTaskListFocus();
   const project = tasks.projects.find((item) => item.url === task.projectUrl);
+  const visible = moves.visible();
+  const rows = useLaneNames(project);
   const up = moves.plan(moveUp);
   const down = moves.plan(moveDown);
-  const parents = nesting ? nestCandidates(task, moves.views, moves.options.all) : [];
-  const parent = nesting ? effectiveParent(task, moves.views) : undefined;
+  const parents = nesting ? nestCandidates(task, visible, moves.options.all) : [];
+  const parent = nesting ? effectiveParent(task, visible) : undefined;
   const section = (parent ?? task).sectionId;
   if (project && isIssuesProject(project)) return null;
   const grouping = moves.options.groupRowsBy ?? "none";
   const lanes =
     grouping === "none"
       ? []
-      : boardLanes(moves.views, grouping, project?.tracker.labels, project?.tracker.groupMembers);
+      : rows(boardLanes(visible, grouping, project?.tracker.labels, project?.tracker.groupMembers));
   return (
     <>
       <DropdownMenuSeparator />

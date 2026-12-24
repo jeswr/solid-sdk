@@ -272,7 +272,7 @@ test.describe("two people", () => {
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await settled(page);
     await page.getByRole("main").getByText("Water butt").first().click();
-    await page.getByRole("button", { name: "Collaborator", exact: true }).click();
+    await page.getByRole("button", { name: "Share note", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: /^Share / });
     await shareWithBob(page, dialog, "Viewer");
     const theirs = await openShared(await copiedLink(page, dialog));

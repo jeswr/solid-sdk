@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { Button, FilterChips } from "@jeswr/suite-ui";
+import { Button } from "@jeswr/suite-ui";
 import { CircleCheck } from "lucide-react";
 import { useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
@@ -75,26 +75,26 @@ export function CompletedView() {
       emptyIcon={<CircleCheck size={24} strokeWidth={1.5} aria-hidden="true" />}
       actions={project && <DeleteCompletedButton project={project} shown={count} />}
       toolbar={
-        <>
+        <div className="tsk-completed-filters">
           <DateRangeControl kind="completed" now={now} range={range} onChange={change} />
-          <FilterChips
-            label="Filter by project"
-            options={[
-              { id: "all", label: "All projects" },
-              ...tasks.projects.map((project) => ({
-                id: project.url,
-                label: project.tracker.title ?? "Project",
-              })),
-            ]}
-            value={[projectUrl ?? "all"]}
-            resultCount={count}
-            onChange={(value) => {
-              const next = value.at(-1);
-              setProjectUrl(next && next !== "all" ? next : undefined);
-              setPage(0);
-            }}
-          />
-        </>
+          <div className="tsk-date-range">
+            <select
+              aria-label="Filter by project"
+              value={projectUrl ?? ""}
+              onChange={(event) => {
+                setProjectUrl(event.target.value || undefined);
+                setPage(0);
+              }}
+            >
+              <option value="">All projects</option>
+              {tasks.projects.map((project) => (
+                <option key={project.url} value={project.url}>
+                  {project.tracker.title ?? "Project"}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
       }
     >
       {mode !== "none" && (

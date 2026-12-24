@@ -15,6 +15,8 @@ type MockNotesContext = {
   archived: { data: StoredNote[] };
   trashed: { data: StoredNote[] };
   refresh: ReturnType<typeof vi.fn>;
+  commit: ReturnType<typeof vi.fn>;
+  updatePrefs: ReturnType<typeof vi.fn>;
   store: object;
   move: ReturnType<typeof vi.fn<(note: StoredNote, action: string) => Promise<StoredNote>>>;
   mutations: { save: ReturnType<typeof vi.fn>; deleteForever: ReturnType<typeof vi.fn> };
@@ -117,7 +119,13 @@ beforeEach(() => {
   localStorage.clear();
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   const notes = [saved("Alpha"), saved("Beta"), saved("Gamma")];
-  const prefs: NotesPreferences = { pinned: [saved("Alpha").url], colours: {}, view: "grid" };
+  const prefs: NotesPreferences = {
+    pinned: [saved("Alpha").url],
+    colours: {},
+    view: "grid",
+    order: [],
+    showTicked: false,
+  };
   const move = vi.fn(async (note: StoredNote, action: string) => {
     mocks.context.notes = mocks.context.notes.filter((item: StoredNote) => item.url !== note.url);
     return {
@@ -151,6 +159,8 @@ beforeEach(() => {
     archived: { data: [] },
     trashed: { data: [] },
     refresh: vi.fn(async () => {}),
+    commit: vi.fn(),
+    updatePrefs: vi.fn(),
     store: {},
     move,
     mutations: { save, deleteForever: vi.fn(async () => {}) },
@@ -485,10 +495,10 @@ it("reports notes whose offline change this device couldn't keep, and never dele
   });
   const ui = await mount(render());
   await click(checkbox("Alpha"));
-  await click(button("Move to trash", toolbar()));
+  await click(button("Delete", toolbar()));
   expect(mocks.toast.success).not.toHaveBeenCalled();
   expect(mocks.toast.error).toHaveBeenCalledWith(
-    "1 of 1 notes couldn't be moved to trash",
+    "1 of 1 notes couldn't be deleted",
     expect.anything(),
   );
   mocks.context.notes = [saved("Old", "trashed")];
@@ -544,7 +554,7 @@ it("handles shifted #, ignores editable targets and dialogs, and lists Notes key
     "Previous note",
     "Open note",
     "Archive or unarchive notes",
-    "Move notes to trash",
+    "Delete notes",
     "Pin or unpin notes",
     "Select note",
     "New note",
@@ -636,6 +646,9 @@ it("clears selection on a load error and never offers a mutation for read-only n
   await click(checkbox("Alpha"));
   expect([...toolbar().querySelectorAll("button")].map((element) => element.textContent)).toEqual([
     "Clear selection",
+    // Its place in the list is this browser's, not the note's.
+    "Move earlier",
+    "Move later",
   ]);
   expect(document.querySelector(".notes-selection-heading")?.textContent).toContain(
     "Read-only or pending",

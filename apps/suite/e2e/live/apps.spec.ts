@@ -99,9 +99,9 @@ test("Whiteboard keeps a board", async ({ page }) => {
   const shapes = page.locator(".wb-svg > g > *:not(.wb-selection)");
   await expect(shapes).toHaveCount(0);
   const canvas = (await page.locator(".wb-svg").boundingBox()) as { x: number; y: number };
-  await page.mouse.move(canvas.x + 200, canvas.y + 200);
+  await page.mouse.move(canvas.x + 420, canvas.y + 200);
   await page.mouse.down();
-  await page.mouse.move(canvas.x + 360, canvas.y + 300, { steps: 4 });
+  await page.mouse.move(canvas.x + 580, canvas.y + 300, { steps: 4 });
   await page.mouse.up();
   await expect(shapes).toHaveCount(1);
   await expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
@@ -223,11 +223,8 @@ test("Chat keeps a room and its messages", async ({ page }) => {
 
 test("Bookmarks keeps a link", async ({ page }) => {
   await page.goto("/bookmarks");
-  await button(page, "Add bookmark").click();
-  const editor = page.getByRole("dialog");
-  await editor.getByLabel("URL", { exact: true }).fill("https://example.org/pruning");
-  await editor.getByLabel("Title", { exact: true }).fill("Pruning guide");
-  await editor.getByRole("button", { name: "Save bookmark" }).click();
+  await page.getByLabel("Link to save", { exact: true }).fill("https://example.org/pruning-guide");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(main(page).getByText("Pruning guide").first()).toBeVisible();
   await reload(page);
   await expect(main(page).getByText("Pruning guide").first()).toBeVisible();
@@ -454,9 +451,8 @@ test("Health keeps a diary entry, a goal and a dose, and Insights reads them", a
   await page.goto("/health/medications");
   await button(page, "Add medication").click();
   await sheet.getByLabel("Name", { exact: true }).fill("Vitamin C");
-  // Due from the first minute of the day: a dose can be marked only once it is due, and the usual
-  // 08:00 failed every run before breakfast.
-  await sheet.getByLabel(/^Reminder time/).fill("00:00");
+  // Due from the start of the day: at the usual 08:00, a run before then has no dose to take yet.
+  await sheet.getByLabel("Reminder time").fill("00:00");
   await sheet.getByRole("button", { name: /^(Save|Add)/ }).click();
   await expect(sheet).toBeHidden();
   await button(page, /Vitamin C/).click();
