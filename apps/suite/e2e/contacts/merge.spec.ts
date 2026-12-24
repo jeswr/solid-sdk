@@ -89,7 +89,7 @@ test("merges two contacts with chosen fields, unioning labels and emails, and su
     "theodore.sage@example.org",
   ]);
   await expect(detail.getByRole("link", { name: /^Call Theodore Sage: / })).toHaveCount(2);
-  await expect(detail.getByText("Fictional Observatory", { exact: true })).toBeVisible();
+  await expect(detail.getByText(/, Fictional Observatory$/)).toBeVisible();
   await expect(
     detail.getByRole("button", { name: "Remove label Book club", exact: true }),
   ).toBeVisible();
@@ -140,6 +140,8 @@ test("merges selected contacts, keeping both notes, and writes to the rest", asy
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   }
   await page.goto("/contacts?q=Hale");
+  if ((page.viewportSize()?.width ?? 1280) < 640)
+    await page.getByRole("button", { name: "Select", exact: true }).click();
   for (const name of ["Rowan Hale", "R. Hale"]) await row(page, name).getByRole("checkbox").check();
   const bar = page.getByRole("group", { name: "Selected contacts", exact: true });
   await expect(bar).toContainText("No email addresses");

@@ -155,6 +155,8 @@ for (const width of [375, 1280]) {
 // AUTHORED-BY Claude Opus 5.5
 it("adds a contact with a birthday and a photo address, labelled and validated (sst-4b1z)", async () => {
   const view = await editor(1280);
+  await click(view.button("Use a link to a picture"));
+  expect(document.activeElement).toBe(view.field("photo"));
   expect(view.form.querySelector('label[for="con-photo"]')?.textContent).toBe("Photo address");
   await fill(view.field("name"), "Dated");
   await fill(view.field("photo"), "http://img.example/p.jpg");

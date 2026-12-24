@@ -160,11 +160,11 @@ describe("contact search", () => {
       { field: "organization", index: 0, start: 10, end: 13 },
     ]);
     expect(results[4]?.highlights).toEqual([{ field: "displayName", index: 0, start: 1, end: 4 }]);
-    // A guess is listed only when little else matches.
-    const few = searchContacts(input.slice(0, 2), "555");
-    expect(ids(few)).toEqual(["substring", "typo"]);
-    expect(few[1]?.score).toBe(50);
-    expect(few[1]?.highlights).toEqual([{ field: "displayName", index: 0, start: 0, end: 3 }]);
+    // "Hale" used to list Amir Vale below Rowan Hale. A guess is for when nothing else matches.
+    expect(ids(searchContacts(input.slice(0, 2), "555"))).toEqual(["substring"]);
+    const [guess] = searchContacts(input.slice(0, 1), "555");
+    expect(guess?.score).toBe(50);
+    expect(guess?.highlights).toEqual([{ field: "displayName", index: 0, start: 0, end: 3 }]);
   });
 
   it("matches each name token and each array entry, retaining the original field offsets", () => {

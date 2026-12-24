@@ -71,7 +71,7 @@ export function BirthdayField({
           aria-describedby={described}
           onChange={(event) => set("month", event.target.value)}
         >
-          <option value="">Month</option>
+          <option value="">Choose</option>
           {months.map((name, index) => (
             <option key={name} value={String(index + 1).padStart(2, "0")}>
               {name}

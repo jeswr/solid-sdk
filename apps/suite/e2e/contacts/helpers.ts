@@ -67,6 +67,8 @@ export async function searchContacts(page: Page, query: string) {
   const input = searchInput(page);
   await input.fill(query);
   await input.press("Enter");
+  // The list filters at once; reloading finds the same matches once the address has them.
+  await expect(page).toHaveURL((url) => (url.searchParams.get("q") ?? "") === query.trim());
 }
 
 // Match Money's WCAG checks, including contrast, without rule exclusions.

@@ -6,8 +6,6 @@ import { ContactListError, context, type ListContext, text, validateContacts } f
 
 /** Below this a match is a guess: a name one letter away, or a number in another country. */
 const SURE = 70;
-/** Guesses are listed only when fewer contacts than this match for sure. */
-const FEW = 3;
 
 interface Match {
   score: number;
@@ -241,8 +239,8 @@ function queryTerms(query: string, ctx: ListContext): Term[] {
 }
 
 /**
- * AND search, strongest field per term, best match first. Guesses come last, and only when little
- * else matches. An empty query returns all contacts alphabetically.
+ * AND search, strongest field per term, best match first. Guesses are listed only when nothing
+ * matches for sure. An empty query returns all contacts alphabetically.
  */
 export function searchContacts(
   contacts: readonly ListContact[],
@@ -269,7 +267,7 @@ export function searchContacts(
     });
   }
   const sure = results.filter(({ result }) => result.score >= SURE);
-  return (terms.length && sure.length >= FEW ? sure : results)
+  return (terms.length && sure.length ? sure : results)
     .sort(
       (a, b) =>
         b.result.score - a.result.score ||

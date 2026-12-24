@@ -165,6 +165,7 @@ test("closing the only Starred contact after unstarring focuses the empty-state 
     .click();
   const nav = await openSidebar(page);
   await nav.getByRole("link", { name: /^Starred/ }).click();
+  await expect(page.getByRole("heading", { name: "Starred", exact: true })).toBeVisible();
   await page.getByRole("row", { name: "Ada Fern", exact: true }).press("Enter");
   const detail = page.getByRole("region", { name: "Contact details", exact: true });
   await detail.getByRole("button", { name: "Star Ada Fern", exact: true }).click();

@@ -23,7 +23,7 @@ import {
   SheetTitle,
   Textarea,
 } from "@jeswr/suite-ui";
-import { Plus, X } from "lucide-react";
+import { Link2, Plus, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -262,6 +262,11 @@ function ContactDraft({
     target?.focus();
   };
   const [wide, setWide] = useState(false);
+  /** The box for a picture's address, which few people have, is there once it is asked for. */
+  const [linking, setLinking] = useState(false);
+  useEffect(() => {
+    if (linking) form.setFocus("photo");
+  }, [linking, form]);
   const [discard, setDiscard] = useState(false);
   const [conflict, setConflict] = useState<{ error: EditConflictError; mine: ContactPatch }>();
   // A picture chosen here is stored only when the form is saved.
@@ -534,12 +539,19 @@ function ContactDraft({
           >
             {!picture &&
               !isStoredPhoto(bookUrl, values.photo) &&
-              input(
-                "photo",
-                "Photo address",
-                "url",
-                "Or a link to a picture, starting with https://.",
-              )}
+              (linking || values.photo ? (
+                input(
+                  "photo",
+                  "Photo address",
+                  "url",
+                  "A link to a picture, starting with https://.",
+                )
+              ) : (
+                <Button type="button" variant="ghost" onClick={() => setLinking(true)}>
+                  <Link2 size={16} aria-hidden="true" />
+                  Use a link to a picture
+                </Button>
+              ))}
           </ContactPhotoField>
           <fieldset>
             <legend>Emails</legend>
@@ -900,7 +912,9 @@ function ContactDraft({
         }}
       >
         <SheetTitle>{title}</SheetTitle>
-        <SheetDescription>Keep contact details in your address book.</SheetDescription>
+        <SheetDescription className="sr-only">
+          Keep contact details in your address book.
+        </SheetDescription>
         {content}
       </SheetContent>
     </Sheet>

@@ -116,6 +116,8 @@ function ContactsChrome({ children }: { children: ReactNode }) {
   const sought = params.get("q") ?? "";
   const [typed, setTyped] = useState<string>();
   const written = useRef(sought);
+  /** What Enter was last pressed for. Going to a search from a link counts too. */
+  const entered = useRef(sought);
   const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(pause.current), []);
   useEffect(() => {
@@ -294,8 +296,10 @@ function ContactsChrome({ children }: { children: ReactNode }) {
         suggest: true,
         onSubmit: (q) => {
           clearTimeout(pause.current);
-          // The matches are listed as you type, so Enter opens the first of them.
-          if (q && q === (typed ?? sought).trim() && bestMatch.current) open(bestMatch.current);
+          // Enter keeps to the matches; Enter again opens the first of them.
+          const again = q && q === entered.current;
+          entered.current = q;
+          if (again && bestMatch.current) open(bestMatch.current);
           else router.push(q ? `${basePath}?q=${encodeURIComponent(q)}` : basePath);
         },
       }}
