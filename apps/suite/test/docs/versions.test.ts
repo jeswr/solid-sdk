@@ -339,3 +339,64 @@ it("throttles automatic versions, counts named snapshots, permits one in flight 
   log.mockRestore();
   original.destroy();
 });
+
+it("keeps work saved after the last version, before the next day's edit replaces it", async () => {
+  const pod = createDemoPod({ root: "https://pod.example/", seed: [] });
+  const store = new DocumentVersionStore(container, pod.fetch);
+  const value = doc();
+  const text = value.getText("text");
+  const start = Date.parse(entry.created);
+  const minute = 60_000;
+  const day = 24 * 60 * minute;
+  const words = async () => {
+    const found = [];
+    for (const version of await store.list()) {
+      const loaded = await store.load(version, "plan");
+      found.push([Date.parse(version.created) - start, loaded.getText("text").toString()]);
+      loaded.destroy();
+    }
+    return found;
+  };
+  const first = new AutomaticVersions();
+  await first.afterSave(store, value, true, webId, start);
+  text.insert(text.length, " and more");
+  await first.afterSave(store, value, true, webId, start + 10 * minute);
+  expect(await words()).toEqual([[0, "Old content"]]);
+
+  const next = new AutomaticVersions();
+  next.opened(value, start + 10 * minute);
+  text.delete(0, text.length);
+  text.insert(0, "All gone");
+  await next.afterSave(store, value, true, webId, start + day);
+  expect(await words()).toEqual([
+    [10 * minute, "Old content and more"],
+    [0, "Old content"],
+  ]);
+  // The new words get a version of their own once they are edited in turn.
+  text.insert(text.length, "!");
+  await next.afterSave(store, value, true, webId, start + day + minute);
+  expect((await words())[0]).toEqual([day, "All gone"]);
+  value.destroy();
+});
+
+it("keeps the replaced words for the next save when their version could not be stored", async () => {
+  const value = doc();
+  const start = Date.parse(entry.created);
+  const list = vi.fn<DocumentVersionStore["list"]>().mockResolvedValue([entry]);
+  const create = vi
+    .fn<DocumentVersionStore["create"]>()
+    .mockRejectedValueOnce(new Error("quota"))
+    .mockResolvedValue(entry);
+  const store = { list, create } as unknown as DocumentVersionStore;
+  const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const automatic = new AutomaticVersions();
+  automatic.opened(value, start + 60_000);
+  await automatic.afterSave(store, value, true, webId, start + 60 * 60_000);
+  await automatic.afterSave(store, value, true, webId, start + 61 * 60_000);
+  expect(create.mock.calls.map(([, { now }]) => now?.getTime())).toEqual([
+    start + 60_000,
+    start + 60_000,
+  ]);
+  log.mockRestore();
+  value.destroy();
+});

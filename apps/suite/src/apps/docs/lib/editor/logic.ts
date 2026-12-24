@@ -1,13 +1,21 @@
 // AUTHORED-BY Codex
+import { formatDay } from "@/lib/dates";
 import { buildOutline, documentStatistics, projectPlainText } from "../outline";
 
 export type SaveState = "saving" | "saved" | "retrying" | "failed";
+/** The reader's own calendar day, as `yyyy-mm-dd`. */
+export function localDay(date: Date): string {
+  const part = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${part(date.getMonth() + 1)}-${part(date.getDate())}`;
+}
+/** How long ago for a week, then the day. */
 export function relativeTime(timestamp: number, now: number): string {
   const minutes = Math.max(0, Math.floor((now - timestamp) / 60_000));
   if (minutes === 0) return "just now";
   if (minutes < 60) return `${minutes} min ago`;
   if (minutes < 1440) return `${Math.floor(minutes / 60)} hr ago`;
   const days = Math.floor(minutes / 1440);
+  if (days > 7) return formatDay(localDay(new Date(timestamp)));
   return `${days} ${days === 1 ? "day" : "days"} ago`;
 }
 export function saveStatus(

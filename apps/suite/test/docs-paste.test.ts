@@ -39,6 +39,12 @@ it("handles Word lists that start deep, skip levels or carry odd markers", () =>
   expect(paste(`${word(2, "o", "Deep")}${word(1, "C.", "Third")}${word(1, "I.", "Roman")}`)).toBe(
     '<ul><li><p>Deep</p></li></ul><ol data-list-type="A" start="3" type="A"><li><p>Third</p></li><li><p>Roman</p></li></ol>',
   );
+  const items = (...levels: number[]) =>
+    paste(levels.map((level, index) => word(level, "·", `${index}`)).join(""));
+  const item = (index: number, nested = "") => `<li><p>${index}</p>${nested}</li>`;
+  // Items at the same level stay beside each other when Word skipped a level above them.
+  expect(items(2, 2)).toBe(`<ul>${item(0)}${item(1)}</ul>`);
+  expect(items(1, 3, 3)).toBe(`<ul>${item(0, `<ul>${item(1)}${item(2)}</ul>`)}</ul>`);
   // A style that names mso-list without a level is an ordinary paragraph.
   expect(paste("<p style='mso-list:none'>Plain</p>")).toBe("<p>Plain</p>");
   // Text inside an o:p element is kept.

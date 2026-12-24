@@ -432,7 +432,10 @@ export function VersionHistory({
                       <span>{version.name ?? "Autosaved"}</span>{" "}
                       <time dateTime={version.created}>
                         {group.key === "named"
-                          ? new Date(version.created).toLocaleString()
+                          ? new Date(version.created).toLocaleString(undefined, {
+                              dateStyle: "medium",
+                              timeStyle: "short",
+                            })
                           : new Date(version.created).toLocaleTimeString([], {
                               timeStyle: "short",
                             })}

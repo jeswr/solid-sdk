@@ -20,7 +20,7 @@ function wordMarker(text: string): { type?: string; start: number } | undefined 
  * Rebuild real lists from its level markers, so they stay lists instead of becoming "· text".
  */
 function wordLists(root: ParentNode) {
-  let open: { list: HTMLElement; ordered: boolean }[] = [];
+  let open: { list: HTMLElement; ordered: boolean; level: number }[] = [];
   let last: Element | undefined;
   for (const paragraph of root.querySelectorAll("p[style*='mso-list' i]")) {
     const level = Number(WORD_LIST.exec(paragraph.getAttribute("style") as string)?.[1]);
@@ -33,9 +33,11 @@ function wordLists(root: ParentNode) {
     const document = paragraph.ownerDocument;
     // Anything between two items, such as an ordinary paragraph, ends the list.
     if (!last || paragraph.previousElementSibling !== last) open = [];
-    open.length = Math.min(open.length, level);
-    if (open.at(-1) && open.length === level && open.at(-1)?.ordered !== !!marker) open.pop();
-    if (open.length < level) {
+    // A list may start below level 1 or skip a level, so Word's own levels are compared.
+    open = open.filter(
+      (list) => list.level < level || (list.level === level && list.ordered === !!marker),
+    );
+    if (open.at(-1)?.level !== level) {
       const list = document.createElement(marker ? "ol" : "ul");
       if (marker?.type) list.setAttribute("type", marker.type);
       if (marker && marker.start > 1) list.setAttribute("start", String(marker.start));
@@ -46,7 +48,7 @@ function wordLists(root: ParentNode) {
         paragraph.before(list);
         last = list;
       }
-      open.push({ list, ordered: !!marker });
+      open.push({ list, ordered: !!marker, level });
     }
     const item = document.createElement("li");
     const text = document.createElement("p");
