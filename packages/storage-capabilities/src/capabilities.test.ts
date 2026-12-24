@@ -2,7 +2,7 @@
 // AUTHORED-BY GPT-6.1-Sol
 import { describe, expect, test, vi } from "vitest";
 import { createMemoryCache } from "./cache.js";
-import { capabilities } from "./capabilities.js";
+import { capabilities, discoverStorage } from "./capabilities.js";
 import { resolveStorageDescription } from "./resolve.js";
 import {
   cssStorage,
@@ -316,5 +316,122 @@ describe("fixtureFetch", () => {
       "GET https://lws.example/missing",
       "HEAD https://lws.example/data/file",
     ]);
+  });
+});
+
+describe("discoverStorage()", () => {
+  const root = "https://css72.example/alice/";
+  /** As Community Solid Server 7.2 answers: access links on HEAD only, none on OPTIONS. */
+  function css72(over: Partial<Record<string, () => Promise<Response>>> = {}) {
+    const calls: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const call = `${init?.method} ${String(input)}`;
+      calls.push(call);
+      const own = over[call];
+      if (own) return own();
+      if (call.startsWith("GET"))
+        return new Response(`<${root}> a <http://www.w3.org/ns/pim/space#Storage> .`, {
+          headers: { "content-type": "text/turtle" },
+        });
+      if (call === `HEAD ${root}`)
+        return new Response(null, {
+          headers: {
+            link: '<http://www.w3.org/ns/pim/space#Storage>; rel="type", <.acl>; rel="acl", </.well-known/solid>; rel="http://www.w3.org/ns/solid/terms#storageDescription"',
+          },
+        });
+      return new Response(null, { status: call.startsWith("OPTIONS") ? 204 : 200 });
+    };
+    return { fetch, calls };
+  }
+
+  test("gives what the description and capabilities() give", async () => {
+    for (const fixture of storageFixtures) {
+      const { description, features } = await discoverStorage(
+        fixture.resource,
+        options(fixtureFetch(fixture)),
+      );
+      const expected = options(fixtureFetch(fixture));
+      expect(description).toEqual(await resolveStorageDescription(fixture.resource, expected));
+      expect(features).toEqual(await capabilities(fixture.resource, expected));
+    }
+    const early = css72();
+    const later = css72();
+    expect((await discoverStorage(root, options(early.fetch))).features).toEqual(
+      await capabilities(root, options(later.fetch)),
+    );
+    expect(early.calls).toHaveLength(4);
+    expect(later.calls).toHaveLength(5);
+  });
+
+  test("probes a Solid root while its description is read, from the root's own HEAD", async () => {
+    let answer = (_: Response) => {};
+    const held = new Promise<Response>((resolve) => {
+      answer = resolve;
+    });
+    const { fetch, calls } = css72({
+      "GET https://css72.example/.well-known/solid": () => held,
+    });
+    const opts = options(fetch);
+    const discovering = discoverStorage(root, opts);
+    const all = [
+      `HEAD ${root}`,
+      "GET https://css72.example/.well-known/solid",
+      `OPTIONS ${root}`,
+      `HEAD ${root}.acl`,
+    ];
+    // Nothing waits for the description but the answer itself.
+    await vi.waitFor(() => expect(calls).toEqual(all));
+    answer(new Response("", { headers: { "content-type": "text/turtle" } }));
+    expect((await discovering).features.accessControl.detail.model).toBe("wac");
+    // Cached: neither the description nor the probe is asked for again.
+    await discoverStorage(`${root}other`, opts);
+    expect(calls).toEqual(all);
+  });
+
+  test("asks for the root itself when the headers in hand answered another request", async () => {
+    const seeded = css72();
+    const { headers } = await seeded.fetch(root, { method: "HEAD" });
+    seeded.calls.length = 0;
+    await discoverStorage(root, { ...options(seeded.fetch), seedHeaders: headers });
+    expect(seeded.calls).toContain(`HEAD ${root}`);
+    const queried = css72({
+      [`HEAD ${root}?a`]: () => css72().fetch(root, { method: "HEAD" }),
+    });
+    await discoverStorage(`${root}?a`, options(queried.fetch));
+    expect(queried.calls).toContain(`HEAD ${root}`);
+  });
+
+  test("the root's HEAD stands in for a refused OPTIONS; an ACR behind it still means ACP", async () => {
+    const { fetch, calls } = css72({
+      [`OPTIONS ${root}`]: async () => new Response(null, { status: 405 }),
+      [`HEAD ${root}.acl`]: async () =>
+        new Response(null, {
+          status: 401,
+          headers: {
+            link: '<http://www.w3.org/ns/solid/acp#AccessControlResource>; rel="type"',
+          },
+        }),
+    });
+    const { features } = await discoverStorage(root, options(fetch));
+    expect(features.accessControl.detail.model).toBe("acp");
+    expect(calls).toHaveLength(4);
+  });
+
+  test("an unverified access document leaves the model unknown, and an abort ends discovery", async () => {
+    const refused = css72({
+      [`HEAD ${root}.acl`]: () => Promise.reject(new TypeError("offline")),
+    });
+    const { features } = await discoverStorage(root, options(refused.fetch));
+    expect(features.accessControl.state).not.toBe("available");
+    const controller = new AbortController();
+    const left = css72({
+      [`HEAD ${root}.acl`]: async () => {
+        controller.abort(new Error("left"));
+        throw controller.signal.reason;
+      },
+    });
+    await expect(
+      discoverStorage(root, { ...options(left.fetch), signal: controller.signal }),
+    ).rejects.toThrow();
   });
 });
