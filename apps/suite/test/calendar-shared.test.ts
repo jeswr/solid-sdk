@@ -16,11 +16,12 @@ import {
   sharedProblem,
 } from "../src/apps/calendar/state/shared";
 import { sharedCalendarHref } from "../src/apps/calendar/state/shared-link";
-import { type CalendarInfo, isReadOnly } from "../src/apps/calendar/state/view";
+import { type CalendarInfo, isReadOnly, PALETTE } from "../src/apps/calendar/state/view";
 import { type SolidSession, THEIRS, twoPeople } from "./calendar-shared-pods";
 import { ALICE } from "./forms-pod";
 
 const plan: CalendarEvent = { name: "Plan", start: "2026-11-02", end: "2026-11-03" };
+const COLOUR = PALETTE[3] as string;
 const FROM = new Date(2026, 10, 1);
 const TO = new Date(2026, 10, 30);
 
@@ -159,11 +160,11 @@ describe("opening another person's calendar", () => {
   it("prefers the name and colour the person knows it by", async () => {
     const pods = await twoPeople();
     const team = await pods.calendar("team", "Team", {}, "link");
-    const known = { title: "Old", owner: "Alice", colour: "#123456" };
+    const known = { title: "Old", owner: "Alice", colour: COLOUR };
     const { calendar } = await loadSharedCalendar(pods.session(), team.url, { known });
     expect(calendar).toMatchObject({
       title: "Team",
-      colour: "#123456",
+      colour: COLOUR,
       shared: { owner: "Alice" },
     });
   });
@@ -172,7 +173,7 @@ describe("opening another person's calendar", () => {
     const blank = await pods.calendar("blank", "\u200b", {}, "link");
     const title = async (known?: { title: string; colour: string }) =>
       (await loadSharedCalendar(pods.session(), blank.url, { known })).calendar.title;
-    expect(await title({ title: "Team", colour: "#123456" })).toBe("Team");
+    expect(await title({ title: "Team", colour: COLOUR })).toBe("Team");
     expect(await title()).toBe("Calendar");
   });
   it("gives up on a pod that never answers, and passes on the caller's own signal", async () => {
