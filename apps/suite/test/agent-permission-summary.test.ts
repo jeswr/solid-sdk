@@ -83,12 +83,12 @@ describe("permissions in plain words", () => {
     expect(texts(summary)).toEqual({
       auto: [],
       ask: [
-        "Send messages to your own Personal Gmail",
+        "Send messages to the account saved as “Personal Gmail”",
         "Book free appointments",
         "Remember things about you",
       ],
       never: [
-        "Send messages to anyone except your own Personal Gmail",
+        "Send messages to anyone except the account saved as “Personal Gmail”",
         "Book anything that costs money",
         "Move money",
         "Sign documents",
@@ -124,14 +124,14 @@ describe("permissions in plain words", () => {
     );
     expect(texts(summary)).toEqual({
       auto: [
-        "Send messages from Personal Gmail and Work mail to your own accounts",
+        "Send messages from Personal Gmail and Work mail to the accounts saved in your pod",
         "Send messages from Personal Gmail to 2 people you chose",
       ],
       ask: [
-        "Send messages from any account except Personal Gmail and Work mail to your own accounts",
+        "Send messages from any account except Personal Gmail and Work mail to the accounts saved in your pod",
         "Send messages from any account except Personal Gmail to 1 of the people you chose",
         "Send messages from any account except Personal Gmail and Matrix to 1 of the people you chose",
-        "Send messages to anyone except your own accounts and 2 people you chose",
+        "Send messages to anyone except the accounts saved in your pod and 2 people you chose",
         "Book appointments",
         "Remember things about you",
         "Move money",
@@ -203,7 +203,7 @@ describe("permissions in plain words", () => {
       NOW,
     );
     expect(texts(summary).auto).toEqual([
-      "Send messages to your own Personal Gmail for one particular task you chose",
+      "Send messages to the account saved as “Personal Gmail” for one particular task you chose",
     ]);
     expect(texts(summary).ask).toContain("Send messages to anyone");
   });
@@ -265,6 +265,88 @@ describe("permissions in plain words", () => {
       "Book appointments until Mon 2 Nov, 12:00, then does it by itself",
     );
     expect(summary.never).toEqual(["Sign documents", "Something else (“delete”)"]);
+  });
+  describe("every change in time", () => {
+    const day = (n: number) => new Date(NOW.getTime() + n * 86400000).toISOString();
+    const booking = async (autonomous: Rule[], prohibitions: Rule[] = []) => {
+      const summary = await permissionSummary(
+        { ...empty(), autonomous: { id: "urn:auto", permissions: autonomous }, prohibitions },
+        [GMAIL],
+        NOW,
+      );
+      const about = (lines: { text: string }[]) =>
+        lines.map(({ text }) => text).filter((text) => text.startsWith("Book"));
+      return { auto: about(summary.auto), ask: about(summary.ask), never: about(summary.never) };
+    };
+    // The first change used to be the only one named, which hid a permission that came back.
+    it("says that a permission ends and that it comes back by itself later", async () => {
+      expect(
+        await booking([
+          rule("permission", "BookAppointment", [on("dateTime", "lt", day(1))]),
+          rule("permission", "BookAppointment", [on("dateTime", "gteq", day(7))]),
+        ]),
+      ).toEqual({
+        auto: [
+          "Book appointments until Mon 2 Nov, 12:00, then asks you first until Sun 8 Nov, 12:00, then does it by itself",
+        ],
+        ask: [],
+        never: [],
+      });
+    });
+    it("lists what it will do by itself later under what it does by itself", async () => {
+      expect(
+        await booking([
+          rule("permission", "BookAppointment", [
+            on("dateTime", "gteq", day(1)),
+            on("dateTime", "lt", day(7)),
+          ]),
+          rule("permission", "BookAppointment", [on("dateTime", "gteq", day(14))]),
+        ]),
+      ).toEqual({
+        auto: [
+          "Book appointments from Mon 2 Nov, 12:00 until Sun 8 Nov, 12:00",
+          "Book appointments from Sun 15 Nov, 12:00",
+        ],
+        ask: [
+          "Book appointments until Mon 2 Nov, 12:00, then does it by itself until Sun 8 Nov, 12:00, then asks you first until Sun 15 Nov, 12:00, then does it by itself",
+        ],
+        never: [],
+      });
+    });
+    it("says when something allowed is ruled out for a while", async () => {
+      const { auto } = await booking(
+        [rule("permission", "BookAppointment")],
+        [
+          rule("prohibition", "BookAppointment", [
+            on("dateTime", "gteq", day(1)),
+            on("dateTime", "lt", day(7)),
+          ]),
+        ],
+      );
+      expect(auto).toEqual([
+        "Book appointments until Mon 2 Nov, 12:00, then never until Sun 8 Nov, 12:00, then does it by itself",
+      ]);
+    });
+    it("mentions an answer that holds for a single moment", async () => {
+      const { auto } = await booking([
+        rule("permission", "BookAppointment", [on("dateTime", "eq", day(1))]),
+      ]);
+      expect(auto).toEqual([
+        "Book appointments, in some other cases that only the exact rules spell out",
+      ]);
+    });
+  });
+  it("mentions the limit on spending only when it can do something by itself that costs money", async () => {
+    const limits = async (autonomous: Rule[]) =>
+      (
+        await permissionSummary(
+          { ...empty(), autonomous: { id: "urn:auto", permissions: autonomous } },
+          [GMAIL],
+          NOW,
+        )
+      ).limits.map((limit) => JSON.stringify(limit));
+    expect((await limits([])).join()).not.toContain("spend");
+    expect((await limits([rule("permission", "BookAppointment")])).join()).toContain("spend");
   });
   it.each([
     [{ profile: "urn:unknown:profile" }, "Only under terms this app doesn't know"],
@@ -328,7 +410,7 @@ describe("permissions in plain words", () => {
           NOW,
         ),
       ).never,
-    ).toEqual(["Send messages to your own Gmail account"]);
+    ).toEqual(["Send messages to the account saved as “Gmail”"]);
     // With no accounts at all the summary still answers for any account.
     expect(texts(await permissionSummary(empty(), [], NOW)).ask).toContain(
       "Send messages to anyone",

@@ -87,6 +87,8 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
       channel: "email",
       state: "connected",
       read: true,
+      // The demo agent writes from this account, and follows these switches.
+      send: true,
     },
     {
       slug: "graph-mail",
@@ -95,6 +97,7 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
       channel: "email",
       state: "setup-required",
       read: true,
+      send: false,
     },
     {
       slug: "matrix",
@@ -103,6 +106,7 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
       channel: "matrix",
       state: "none",
       read: false,
+      send: false,
     },
     {
       slug: "conflict",
@@ -111,6 +115,7 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
       channel: "email",
       state: "error",
       read: false,
+      send: false,
     },
   ] as const;
   for (const config of configs)
@@ -122,7 +127,12 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
       channel: config.channel,
       bindingState: config.state,
       channelHandleHash: demoAccountHash(config.slug),
-      restrictions: { read: config.read, triage: config.read, draft: false, send: false },
+      restrictions: {
+        read: config.read,
+        triage: config.read,
+        draft: config.send,
+        send: config.send,
+      },
       inventory: {
         channelHandles:
           config.slug === "conflict"
@@ -337,13 +347,13 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
   for (let seq = 1; seq <= 12; seq++) {
     const kinds = [
       "ingest",
-      "model-call",
+      "conversation",
       "proposal",
       "decision",
       "approval-seen",
       "control",
       "mandate-change",
-      "model-call",
+      "conversation",
       "ingest",
       "ingest",
       "transmission",

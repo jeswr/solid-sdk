@@ -222,8 +222,6 @@ it.each([
     remembered: mandate,
     agent: mandate.subject,
     accounts: [{ ...exampleRecords.account, channelHandleHash: HASH }],
-    emailBindings: ["gmail"],
-    sentHashes: [HASH],
   };
   vi.mocked(hooks.useAgentQuery).mockReturnValue({ status: "loading", reload });
   const view = render(<PermissionsScreen />);
@@ -231,11 +229,10 @@ it.each([
   view.rerender(<PermissionsScreen />);
   const chosen = (name: string) =>
     (screen.getByRole("checkbox", { name }) as HTMLInputElement).checked;
-  // Two of the starting points need no choices, so they go straight to the review.
+  // One of the starting points needs no choices, so it goes straight to the review.
   for (const [starter, edits] of [
     ["Choose for myself", true],
     ["Book free meetings for me", true],
-    ["Help with my replies", false],
     ["Try it out", false],
   ] as const) {
     await user.click(screen.getByRole("button", { name: starter }));

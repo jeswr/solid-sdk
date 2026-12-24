@@ -50,16 +50,20 @@ const EVERYONE = [...DEMO_CONTACTS, COURIER, NEWSLETTER, PARCEL];
 
 export const personByHash = (hash: string) => EVERYONE.find((person) => person.hash === hash);
 export const addressLine = ({ name, email }: DemoPerson) => `${name} <${email}>`;
-/** The person a sentence names, by first or full name. The earliest name wins. */
-export function personNamed(text: string): DemoPerson | undefined {
-  const words = text.toLowerCase();
-  return EVERYONE.map((person) => ({
-    person,
-    at: words.search(new RegExp(`\\b(?:${person.called.join("|")})\\b`)),
-  }))
-    .filter(({ at }) => at >= 0)
-    .sort((a, b) => a.at - b.at)[0]?.person;
+export interface NamedPerson {
+  readonly person: DemoPerson;
+  /** Where the name starts and ends in the text. */
+  readonly at: number;
+  readonly end: number;
 }
+/** The people a sentence names, by first or full name, each once and in order. */
+export const peopleNamed = (text: string): NamedPerson[] =>
+  EVERYONE.flatMap((person) => {
+    const name = new RegExp(`\\b(?:${person.called.join("|")})\\b`, "i").exec(text);
+    return name ? [{ person, at: name.index, end: name.index + name[0].length }] : [];
+  }).sort((a, b) => a.at - b.at);
+/** The person a sentence names. The earliest name wins. */
+export const personNamed = (text: string): DemoPerson | undefined => peopleNamed(text)[0]?.person;
 
 export interface DemoMessage {
   readonly slug: string;
