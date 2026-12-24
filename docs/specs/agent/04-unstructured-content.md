@@ -18,7 +18,7 @@ draft number is unchanged, as Answerable Core's is: configurations name Answerab
 which this document is part, by its draft number.
 
 Revised 24 December 2026: UNS-9 says when the message a prose answer replies to counts as clear
-context.
+context. UNS-14 says that the action decides whether a person is asked.
 
 **Question: what does an agent do with words, pictures and judgement that no agreed
 vocabulary can carry?**
@@ -216,7 +216,9 @@ hotel", and the agent does.
 
 - **UNS-14. Decisions for a person.** A domain profile names the decisions that rest on
   judgement and belong to a person: discretion, a novel request, a term with no agreed
-  meaning. The gate holds the action for step-up authorization only if the mandate lets
+  meaning. The gate decides this from the action, not from the support the core names for it: a
+  decision of a listed kind goes to the person even when the core cites only accepted
+  statements. The gate holds the action for step-up authorization only if the mandate lets
   the principal or a designated approver decide that case (CORE-C-3, CORE-OUT-7). Otherwise
   the gate stops the action. The record keeps the digest of what the approver was shown and
   what they decided.
