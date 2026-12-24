@@ -1,11 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
-import { podScopedUrl } from "@jeswr/guarded-fetch";
 import { decodeRef, encodeRef } from "../../../lib/refs";
 import { type CalendarDate, expandEvent } from "../lib/model";
-import { decodeEventRef, storedEvent } from "./editing";
+import { calendarHolding, decodeEventRef, storedEvent } from "./editing";
 import { importedEvent } from "./imported";
 import type { CalendarAccount } from "./repository";
-import type { CalendarInfo, Occurrence } from "./view";
+import { accountOf, type CalendarInfo, type Occurrence } from "./view";
 
 /** The open event in an address: `event` names its document, `at` which repeat of it. */
 export const SELECTION_PARAMS = ["event", "at"] as const;
@@ -45,10 +44,10 @@ export async function loadSelection(
   const [document] = decodeRef(ref).split("#");
   const imported = calendars.find((c) => c.imported && c.url === document);
   const url = imported ? decodeRef(ref) : decodeEventRef(ref, account.storageUrl, calendars);
-  const calendar =
-    imported ??
-    (calendars.find((c) => podScopedUrl(c.container, url, { allowRoot: false })) as CalendarInfo);
-  const item = await (imported ? importedEvent(account, imported, url) : storedEvent(account, url));
+  const calendar = imported ?? (calendarHolding(calendars, url) as CalendarInfo);
+  const item = await (imported
+    ? importedEvent(account, imported, url)
+    : storedEvent(accountOf(account, calendar), url));
   if (!item) return undefined;
   let data: Occurrence["data"] | undefined = item.data;
   if (at && item.data.recurrence) {

@@ -37,6 +37,24 @@ function strongEtag(etag: string): string {
 }
 /** Event documents read at the same time, across every calendar read through one `calendarIO`. */
 const READS_AT_ONCE = 12;
+/** The dates of one series worked through at most: a daily event for 68 years. */
+const MAX_DATES = 25_000;
+export interface EventLimits {
+  maxDates?: number;
+  /** Event documents read at most; the rest are reported as unreadable. */
+  maxEvents?: number;
+  /** Leave out an event that this reader may not open, or that has just gone, without a word. */
+  skipRefused?: boolean;
+}
+/** An answer that came but is no RDF, unlike one that never came or was refused. */
+function malformed(error: unknown): boolean {
+  if (!(error instanceof RdfFetchError) || error.status !== undefined) return false;
+  if (error.code === "REDIRECT") return false;
+  for (let cause: unknown = error.cause; cause; cause = (cause as { cause?: unknown }).cause)
+    if (cause instanceof TypeError || (cause as Error).name === "AbortError") return false;
+  return true;
+}
+const REFUSED = new Set([401, 403, 404, 410]);
 /** Explicit scope + fetch; no authentication or ambient global fetch assumptions. */
 export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
   const scoped = createPodScopedFetch(podRoot, { fetch });
@@ -92,9 +110,24 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
         return !new URL(url).pathname.endsWith("/");
       });
   }
+  async function stored(url: string): Promise<DatasetCore | undefined> {
+    try {
+      const { dataset } = await fetchRdf(document(url), {
+        fetch: scoped,
+        headers: { "Cache-Control": "no-cache" },
+      });
+      return dataset;
+    } catch (error) {
+      if (error instanceof RdfFetchError && (error.status === 404 || error.status === 410))
+        return undefined;
+      throw error;
+    }
+  }
   return {
     loadCalendar: (url: string) => load(url, parseCalendar),
     loadEvent: (url: string) => load(url, parseEvent),
+    /** The document as stored, for what the model cannot show; undefined once it is gone. */
+    stored,
     saveCalendar: (
       url: string,
       data: Calendar,
@@ -106,33 +139,27 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
      * returned exactly the `etag` version the If-Match PUT names: writing without it would
      * silently drop those objects. A document that is gone or has moved on is a conflict
      * (412, as the PUT would report); any other refusal (403, 5xx) keeps the server's status.
-     * A create with `retainFrom` copies those objects from the series it was split off.
+     * A create with `retainFrom` copies those objects from the series it was split off, read
+     * through `origin` when that is in another person's calendar.
      */
     async saveEvent(
       url: string,
       data: CalendarEvent,
       precondition: { create: true } | { etag: string },
+      origin?: { stored: typeof stored },
     ): Promise<string | null> {
       if ("create" in precondition) {
         // A document split off a series copies the series' retained objects (a Place
         // location); a series that is already gone has none left to copy.
         if (data.retainFrom === undefined) return put(url, buildEvent(url, data), precondition);
-        const source = document(data.retainFrom);
-        let series: DatasetCore | undefined;
-        try {
-          series = (
-            await fetchRdf(source, { fetch: scoped, headers: { "Cache-Control": "no-cache" } })
-          ).dataset;
-        } catch (error) {
-          if (!(error instanceof RdfFetchError && (error.status === 404 || error.status === 410)))
-            throw error;
-        }
+        const source = data.retainFrom;
+        const series = await (origin?.stored ?? stored)(source);
         return put(url, buildEvent(url, data, series, source), precondition);
       }
       const expected = strongEtag(precondition.etag);
-      let stored: Awaited<ReturnType<typeof fetchRdf>>;
+      let latest: Awaited<ReturnType<typeof fetchRdf>>;
       try {
-        stored = await fetchRdf(document(url), {
+        latest = await fetchRdf(document(url), {
           fetch: scoped,
           headers: { "Cache-Control": "no-cache" },
         });
@@ -143,9 +170,9 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
         throw new CalendarHttpError(gone ? 412 : error.status, null);
       }
       // Never merge another document's objects, or another version's, into this one.
-      if (stored.url !== document(url) || stored.etag !== expected)
-        throw new CalendarHttpError(412, stored.etag ?? null);
-      return put(url, buildEvent(url, data, stored.dataset), precondition);
+      if (latest.url !== document(url) || latest.etag !== expected)
+        throw new CalendarHttpError(412, latest.etag ?? null);
+      return put(url, buildEvent(url, data, latest.dataset), precondition);
     },
     listResources,
     async eventsInRange(
@@ -154,11 +181,15 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
       to: Date,
       timeZone = "UTC",
       onUnreadable?: (url: string, error: unknown) => void,
+      { maxDates = MAX_DATES, maxEvents, skipRefused }: EventLimits = {},
     ): Promise<StoredItem<CalendarEvent>[]> {
       const events: StoredItem<CalendarEvent>[] = [];
-      const reads = await concurrently(await listResources(containerUrl), async (url) => {
-        // One event that fails validation must not hide the rest of the range. Network, scope
-        // and RDF syntax errors still propagate.
+      const listed = await listResources(containerUrl);
+      if (maxEvents !== undefined && listed.length > maxEvents)
+        onUnreadable?.(containerUrl, new RangeError("Too many events"));
+      const reads = await concurrently(listed.slice(0, maxEvents), async (url) => {
+        // One event that can't be understood must not hide the rest of the range: other people
+        // may be able to add to the folder. Network and scope errors still propagate.
         const unreadable: unknown[] = [];
         try {
           const item = await load(url, (target, dataset) => {
@@ -171,6 +202,9 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
           });
           return { url, item, unreadable };
         } catch (error) {
+          if (malformed(error)) return { url, unreadable: [error] };
+          if (skipRefused && REFUSED.has((error as { status?: number }).status ?? 0))
+            return { url, unreadable };
           return { url, failed: { error }, unreadable };
         }
       });
@@ -178,9 +212,13 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
       for (const { url, item, failed, unreadable } of reads) {
         if (failed) throw failed.error;
         for (const error of unreadable) onUnreadable?.(url, error);
-        if (item)
-          for (const data of expandEvent(item.data, from, to, timeZone))
+        if (!item) continue;
+        try {
+          for (const data of expandEvent(item.data, from, to, timeZone, { maxDates }))
             events.push({ ...item, data });
+        } catch (error) {
+          onUnreadable?.(url, error);
+        }
       }
       return events.sort((a, b) => +new Date(a.data.start) - +new Date(b.data.start));
     },

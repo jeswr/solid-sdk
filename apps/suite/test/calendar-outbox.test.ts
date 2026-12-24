@@ -425,3 +425,30 @@ it("holds writes for another storage of the same WebID until Calendar opens ther
   expect(back.mock.calls.map(([item]) => item.url)).toEqual([write.url]);
   expect(queued()).toEqual([]);
 });
+it("takes back a deletion that waits, and not one that is on its way", async () => {
+  const gone: EventWrite = { kind: "delete", url: write.url, etag: '"1"' };
+  let online = false;
+  let finish!: () => void;
+  const send = vi.fn(async () => {
+    if (!online) throw new TypeError("Calendar network unavailable");
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+  });
+  const { box, changed } = setup(store(), send);
+  expect(box.withdrawal(write.url)).toBeUndefined();
+  await box.save(gone);
+  const withdraw = box.withdrawal(write.url);
+  expect(withdraw?.()).toBe(true);
+  expect(changed).toHaveBeenLastCalledWith([], true);
+  expect(withdraw?.()).toBe(false);
+  await box.save(gone);
+  const late = box.withdrawal(write.url);
+  online = true;
+  const sending = box.flush();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(late?.()).toBe(false);
+  finish();
+  await sending;
+  expect(box.withdrawal(write.url)).toBeUndefined();
+});

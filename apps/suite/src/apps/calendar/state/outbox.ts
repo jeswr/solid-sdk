@@ -151,6 +151,20 @@ export function createEventOutbox(
   return {
     restore: publish,
     flush,
+    /**
+     * What takes back a deletion that is still waiting, undefined when none is; it returns
+     * false once the deletion is on its way.
+     */
+    withdrawal(url: string): (() => boolean) | undefined {
+      const waiting = entries.findLast((entry) => entry.url === url);
+      if (waiting?.kind !== "delete") return undefined;
+      return () => {
+        if (!entries.includes(waiting) || waiting === sending) return false;
+        entries = entries.filter((entry) => entry !== waiting);
+        publish();
+        return true;
+      };
+    },
     compound: intents
       ? async (...args: Parameters<typeof intents.run>) => {
           await flush();

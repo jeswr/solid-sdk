@@ -84,6 +84,7 @@ interface CalendarContextValue {
   syncStatus: string;
   mutate: (write: EventWrite, requireConfirmation?: boolean) => Promise<void>;
   compound: ReturnType<typeof createEventOutbox>["compound"];
+  withdrawal: ReturnType<typeof createEventOutbox>["withdrawal"];
   /** Show a write's result without sending it; the returned function removes the preview. */
   preview: (write: EventWrite) => () => void;
   resolveEventEtag: (
@@ -390,6 +391,7 @@ function SessionCalendarProvider({
         syncStatus,
         mutate: outbox.save,
         compound: outbox.compound,
+        withdrawal: outbox.withdrawal,
         preview,
         resolveEventEtag: outbox.resolve,
         create,
@@ -582,11 +584,12 @@ export function useEventsInRange(
   return { ...state, reload };
 }
 export function useEventMutations() {
-  const { mutate, compound, preview, resolveEventEtag } = useCalendarState();
+  const { mutate, compound, withdrawal, preview, resolveEventEtag } = useCalendarState();
   return useMemo(
     () => ({
       resolve: resolveEventEtag,
       compound,
+      withdrawal,
       preview,
       create: (url: string, data: CalendarEvent, requireConfirmation?: boolean) =>
         mutate({ kind: "create", url, data }, requireConfirmation),
@@ -595,7 +598,7 @@ export function useEventMutations() {
       delete: (url: string, etag: string, requireConfirmation?: boolean) =>
         mutate({ kind: "delete", url, etag }, requireConfirmation),
     }),
-    [mutate, compound, preview, resolveEventEtag],
+    [mutate, compound, withdrawal, preview, resolveEventEtag],
   );
 }
 export type { CalendarInfo, CalendarView };
