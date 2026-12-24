@@ -388,6 +388,53 @@ describe("composer component with the real cache and model", () => {
     expect(cache.getSnapshot().views.map((task) => task.priority)).toEqual([4, 2]);
     expect(input().value).toBe("");
   });
+  // The first task's words used to stay in front of the next one's: "MilkEggs", never cleared.
+  it("takes the next task while the last is still being saved", async () => {
+    const create = cache.store.createTask.bind(cache.store);
+    const releases: (() => void)[] = [];
+    vi.spyOn(cache.store, "createTask").mockImplementation(async (...args) => {
+      await new Promise<void>((resolve) => releases.push(resolve));
+      return create(...args);
+    });
+    await act(async () =>
+      root.render(createElement(Composer, { project: inbox, onClose: vi.fn() })),
+    );
+    const enter = () =>
+      act(async () => {
+        query<HTMLFormElement>("form.tsk-composer").dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      });
+    input().focus();
+    await type("Milk");
+    await enter();
+    await act(() => vi.waitFor(() => expect(releases).toHaveLength(1)));
+    // Selected, so what a person types next takes its place.
+    expect([input().selectionStart, input().selectionEnd]).toEqual([0, 4]);
+    // Entered twice by a nervous thumb: still one task.
+    await enter();
+    await type("Eggs");
+    await enter();
+    await act(async () => releases[0]?.());
+    await act(() => vi.waitFor(() => expect(releases).toHaveLength(2)));
+    await act(async () => releases[1]?.());
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    expect(
+      cache
+        .getSnapshot()
+        .views.map((task) => task.title)
+        .sort(),
+    ).toEqual(["Eggs", "Milk"]);
+    await act(() => vi.waitFor(() => expect(input().value).toBe("")));
+    // A tap on Add leaves the keyboard up.
+    await type("Bread");
+    const add = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent === "Add task",
+    );
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    add?.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+  });
   it("interprets new input and later drafts using the current clock", async () => {
     await act(async () =>
       root.render(createElement(Composer, { project: inbox, onClose: vi.fn() })),
