@@ -43,6 +43,52 @@ test("Notes keeps a note", async ({ page }) => {
   await expect(main(page).getByText("Seed order").first()).toBeVisible();
 });
 
+test("Notes keeps what was imported from Google Keep", async ({ page }) => {
+  await page.goto("/notes");
+  await button(page, "More").click();
+  await page.getByRole("menuitem", { name: "Import from Keep", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Import from Google Keep", exact: true });
+  const note = (value: object) =>
+    strToU8(JSON.stringify({ isTrashed: false, isPinned: false, isArchived: false, ...value }));
+  await dialog.getByLabel("Takeout ZIP or note files", { exact: true }).setInputFiles({
+    name: "takeout.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(
+      zipSync({
+        "Takeout/Keep/Walk.json": note({
+          title: "Walk",
+          textContent: "Read the guide first",
+          textContentHtml:
+            '<p>Read <a href="https://example.org/guide">the guide</a> <b>first</b></p>',
+        }),
+        "Takeout/Keep/Bag.json": note({
+          title: "Bag",
+          listContent: [
+            { text: "Map", isChecked: true },
+            { text: "Water", isChecked: false },
+          ],
+          labels: [{ name: "Hiking" }],
+        }),
+      }),
+    ),
+  });
+  await dialog.getByRole("button", { name: "Import 2 notes", exact: true }).click();
+  await expect(dialog.getByRole("status")).toHaveText("Imported 2 notes.");
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await reload(page, "/notes");
+  const bag = page.getByRole("article", { name: "Bag", exact: true });
+  await expect(bag.getByRole("checkbox", { name: "Map", exact: true })).toBeChecked();
+  await expect(bag.getByRole("checkbox", { name: "Water", exact: true })).not.toBeChecked();
+  await expect(bag).toContainText("Hiking");
+  await page
+    .getByRole("article", { name: "Walk", exact: true })
+    .getByRole("button", { name: "Walk" })
+    .click();
+  const body = page.getByRole("textbox", { name: "Note body", exact: true });
+  await expect(body.getByRole("link", { name: "the guide" })).toBeVisible();
+  await expect(body.locator("strong")).toHaveText("first");
+});
+
 test("Docs keeps a document", async ({ page }) => {
   await page.goto("/docs/new");
   await page.getByRole("textbox", { name: "Document title", exact: true }).fill("Trellis plan");

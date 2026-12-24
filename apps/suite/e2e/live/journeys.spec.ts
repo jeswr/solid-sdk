@@ -2,6 +2,7 @@
 // The whole life of an account on a real server, and two people working together.
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { type Locator, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
 import { markKnownGap } from "./known-gaps";
@@ -451,6 +452,109 @@ test.describe("two people", () => {
     await shareWithBob(page, dialog, "Viewer");
     const theirs = await openShared(await copiedLink(page, dialog));
     await expect(theirs.getByText("Check the tap").first()).toBeVisible();
+    await theirs.close();
+    await page.close();
+  });
+
+  /** Alice writes a note and opens it. */
+  async function newNote(title: string, text: string): Promise<{ page: Page; dialog: Locator }> {
+    const page = await alice.context.newPage();
+    await page.goto("/notes");
+    await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+    await page.getByRole("textbox", { name: "Note title", exact: true }).fill(title);
+    await page.getByRole("textbox", { name: "Note text", exact: true }).fill(text);
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await settled(page);
+    await page.getByRole("article", { name: title }).getByRole("button", { name: title }).click();
+    const dialog = page.getByRole("dialog", { name: "Edit note", exact: true });
+    await expect(noteBody(dialog)).toBeVisible();
+    return { page, dialog };
+  }
+  const noteBody = (on: Page | Locator) =>
+    on.getByRole("textbox", { name: "Note body", exact: true });
+  const shareNote = async (page: Page, role: "Viewer" | "Editor") => {
+    await page.getByRole("button", { name: "Share note", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: /^Share / });
+    await shareWithBob(page, dialog, role);
+    return copiedLink(page, dialog);
+  };
+
+  test("a shared checklist keeps what both people tick at the same time", async () => {
+    const { page, dialog } = await newNote("Camping", "[ ] Tent\n[ ] Stove\n[ ] Torch");
+    const theirs = await openShared(await shareNote(page, "Editor"));
+    const box = (on: Page | Locator, name: string) =>
+      on.getByRole("checkbox", { name, exact: true, includeHidden: true });
+    await expect(box(theirs, "Tent")).toBeVisible();
+    // Both start from the same version of the note, so one save meets the other.
+    await Promise.all([box(dialog, "Tent").check(), box(theirs, "Torch").check()]);
+    await expect(theirs.getByRole("status").first()).toHaveText("Saved for everyone with access");
+    await expect(dialog.getByRole("status")).toHaveText("Saved");
+    await settled(page);
+    await settled(theirs);
+    await Promise.all([page.reload(), theirs.reload()]);
+    await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+    for (const on of [dialog, theirs]) {
+      await expect(box(on, "Tent")).toBeChecked();
+      await expect(box(on, "Torch")).toBeChecked();
+      await expect(box(on, "Stove")).not.toBeChecked();
+    }
+    await theirs.close();
+    await page.close();
+  });
+
+  test("a note shared to view cannot be changed by that person", async () => {
+    const { page } = await newNote("Rules", "[ ] Shut the gate");
+    const link = await shareNote(page, "Viewer");
+    const theirs = await openShared(link);
+    await expect(theirs.getByText("Shut the gate").first()).toBeVisible();
+    const box = theirs.getByRole("checkbox", { name: "Shut the gate", exact: true });
+    // A server that doesn't say who may write is asked by the first change, which it refuses.
+    if (await noteBody(theirs).getAttribute("aria-readonly")) {
+      await expect(noteBody(theirs)).toHaveAttribute("contenteditable", "false");
+    } else {
+      await box.click();
+    }
+    await expect(theirs.getByText(/^View only/)).toBeVisible();
+    await expect(noteBody(theirs)).toHaveAttribute("contenteditable", "false");
+    await settled(theirs);
+    await page.reload();
+    await expect(
+      page
+        .getByRole("dialog", { name: "Edit note" })
+        .getByRole("checkbox", { name: "Shut the gate" }),
+    ).not.toBeChecked();
+    await theirs.close();
+    await page.close();
+  });
+
+  test("a picture in a shared note is there for the other person, until it is taken back", async () => {
+    const { page, dialog } = await newNote("Patio", "What we agreed");
+    await dialog
+      .getByLabel("Choose note image", { exact: true })
+      .setInputFiles(fileURLToPath(new URL("../fixtures/notes-image.svg", import.meta.url)));
+    await page
+      .getByRole("textbox", { name: "Describe this image for people who can't see it" })
+      .fill("The new slabs");
+    await page.getByRole("button", { name: "Insert image", exact: true }).click();
+    await expect(dialog.getByRole("status")).toHaveText("Saved");
+    await settled(page);
+    const link = await shareNote(page, "Viewer");
+    await settled(page);
+    const theirs = await openShared(link);
+    const picture = theirs.getByRole("img", { name: "The new slabs", exact: true });
+    const width = () =>
+      picture.evaluate((image) => (image as HTMLImageElement).naturalWidth).catch(() => 0);
+    await expect.poll(width, { timeout: 20_000 }).toBeGreaterThan(0);
+
+    await page.getByRole("button", { name: "Share note", exact: true }).click();
+    const share = page.getByRole("dialog", { name: /^Share / });
+    await expect(share).toContainText("The picture in this note is shared along with it");
+    await personIn(share).getByRole("combobox").click();
+    await page.getByRole("option", { name: /Remove/ }).click();
+    await expect(personIn(share)).toHaveCount(0);
+    await settled(page);
+    await theirs.reload();
+    await expect(picture).toHaveCount(0);
     await theirs.close();
     await page.close();
   });
