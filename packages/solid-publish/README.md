@@ -94,7 +94,8 @@ scripts) owner-only at `publish/<site>/images/<uuid>.<ext>` and returns its addr
 page's Markdown or `image`. Publishing copies the pictures a page uses beside its HTML,
 `public/sites/<site>/<slug>/<uuid>.<ext>`, and points the HTML at the copies: the originals
 stay private, so a draft's pictures are never public. Updating removes copies no longer used,
-and unpublishing removes them all. A missing picture is left out with a warning.
+and unpublishing removes them all. Every rebuild looks for copies no longer used, so one that
+could not be removed is tried again. A missing picture is left out with a warning.
 
 ### Edits to a published page
 
@@ -102,13 +103,17 @@ and unpublishing removes them all. A missing picture is left out with a warning.
 `publish/<site>/changes/<id>.ttl`, as a draft of the same page model. `listPages` returns them
 as `page.changes`; readers see nothing until `publish`. `discardChanges` drops them. Changes
 older than their page were already published and are ignored. `unpublish` carries the newest
-writing on as the draft.
+writing on as the draft. `publish`, `unpublish`, `discardChanges` and `deletePage` refuse when the
+stored changes are not the ones in `page.changes`: another tab or device wrote them. Publishing a
+page exactly as it is (to finish an update) and re-ordering keep its changes.
 
 ### Deleting
 
 `deletePage` takes a page off the public site before deleting its source, and `deleteSite`
 removes the public site, then every source, picture and change. Both can be repeated after an
-interruption.
+interruption. `deleteSite` first saves the site without its public URL, so a site whose deletion
+stopped is never brought up to date again by itself. A picture stays while any page or change of
+any site uses it, or when one of those can't be read.
 
 ### Keeping the public copy current
 
@@ -134,7 +139,10 @@ or `unpublish`), judged against the stored page rather than the caller's copy, s
 exception is a position-only change, which the app's re-order uses. Unpublishing removes a page's HTML and pictures and
 refreshes all remaining public navigation and RSS; removing the last published page
 also removes the index/feed, empty slug folders and the site's public grant, and clears
-the public URL. Rebuild/repair removes stale validated slug folders strictly within the
+the public URL. Unpublishing rewrites the front page and the feed without the page before it deletes the page's
+own folder, and saves the source as a draft after that. Until it is done the front page's
+`publish-version` names the page's source, so the next rebuild finishes an unpublish that stopped,
+unless that page is being published again. Rebuild/repair removes stale validated slug folders strictly within the
 site's own public container, so interrupted renames and unpublishes can be repaired.
 While any page source is in `listPages(site).invalid`, a rebuild deletes no slug folders
 (that page may still be live) and warns with the unreadable URLs. Unpublishing requires
@@ -150,7 +158,8 @@ unreadable slug-folder ACL fails as a `PublicationError` naming the folder.
 A failed permission change still surfaces rather than claiming the folder is private.
 It cannot recall reader copies.
 
-All writes/deletes use observed strong ETags; stale saves are refused. Saved source
+Every read, listing and HEAD is revalidated, so a copy kept by the browser never decides what is
+deleted or who may read it. All writes/deletes use observed strong ETags; stale saves are refused. Saved source
 versions must come from the write response itself: a later HEAD's ETag may belong to
 another writer, so an uncertain response requires a reload before another edit. Publication is a
 sequence of conditional operations, not a pod transaction. A network/permission failure

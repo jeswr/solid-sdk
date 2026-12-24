@@ -340,7 +340,9 @@ describe("pod source, Type Index and public artifacts", () => {
       fetch,
       owner,
     );
-    await expect(noDelete.unpublish(published.site, published.page)).rejects.toThrow("offline");
+    await expect(noDelete.unpublish(published.site, published.page)).rejects.toMatchObject({
+      cause: { message: "offline" },
+    });
     expect(parsePage(page.url, (await storage.readRdf(page.url)).dataset)?.status).toBe(
       "published",
     );

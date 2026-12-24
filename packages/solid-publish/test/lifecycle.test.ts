@@ -220,7 +220,7 @@ describe("edits to a published page", () => {
     expect(saved.changes?.data.body).toBe("Newest");
     // The other device never saw those words: its own must not replace them.
     await expect(pod.repo.saveChanges(live.site, live.page, newest)).rejects.toThrow(
-      /somewhere else/,
+      /on another device/,
     );
     const stillStuck = await stuck.unpublish(live.site, saved);
     expect(stillStuck.page.data.body).toBe("Newest");
@@ -235,12 +235,13 @@ describe("edits to a published page", () => {
     });
     expect(await only(pod.repo, pod.site)).toEqual(pod.page);
     expect(pod.warning).toHaveBeenCalledWith(expect.stringContaining("unpublished changes"));
-    const refused = (status: number) =>
+    const codes = { 401: "unauthenticated", 403: "forbidden", 404: "not-found" } as const;
+    const refused = (status: 401 | 403 | 404 | 503) =>
       publishRepository(
         pod.wrap({
           readRdf: async (target, options) => {
             if (target === url)
-              throw new StorageError(status === 404 ? "not-found" : "server", {
+              throw new StorageError(status === 503 ? "server" : codes[status], {
                 url,
                 method: "GET",
                 status,
@@ -253,6 +254,12 @@ describe("edits to a published page", () => {
       );
     expect(await only(refused(404), pod.site)).toEqual(pod.page);
     await expect(refused(503).listPages(pod.site)).rejects.toThrow();
+    await expect(refused(401).listPages(pod.site)).rejects.toThrow(/Reconnect/);
+    // Without its edits a page could lose them, so it is not offered at all.
+    expect(await refused(403).listPages(pod.site)).toMatchObject({
+      items: [],
+      invalid: [{ url: pod.page.url }],
+    });
     const unlisted = publishRepository(
       pod.wrap({
         listAll: (target, options) => {
@@ -374,12 +381,13 @@ describe("deleting", () => {
       contentType: "text/plain",
     });
     const half = failing(pod, "delete", (url) => url === picture);
-    await expect(half.deleteSite(live.site)).rejects.toThrow("offline");
+    await expect(half.deleteSite(live.site)).rejects.toThrow(/nothing of it is public any more/);
     const publicRoot = repo.publicUrl(live.site);
     for (const file of ["index.html", "feed.xml", `${pageData.slug}/index.html`])
       expect(await exists(pod, publicRoot + file)).toBe(false);
-    expect((await repo.listSites()).items).toHaveLength(1);
-    await repo.deleteSite(live.site);
+    const [left] = (await repo.listSites()).items;
+    expect(left?.data.publicUrl).toBeUndefined();
+    await repo.deleteSite(left as StoredSite);
     expect((await repo.listSites()).items).toEqual([]);
     expect(await exists(pod, picture)).toBe(false);
     // Only files Publish made are deleted.
@@ -405,6 +413,6 @@ describe("deleting", () => {
     expect(await exists(pod, pod.site.url)).toBe(false);
     const again = await pod.repo.createSite("again", siteData);
     const denied = failing(pod, "delete", (url) => url.endsWith("/again/"));
-    await expect(denied.deleteSite(again)).rejects.toThrow("offline");
+    await expect(denied.deleteSite(again)).rejects.toMatchObject({ cause: { message: "offline" } });
   });
 });

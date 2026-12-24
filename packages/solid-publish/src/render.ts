@@ -401,6 +401,15 @@ export async function publicationFingerprint(
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+/**
+ * Stands in for the fingerprint while a page is being unpublished, naming that page's private
+ * source and nothing readers knew it by. It matches no fingerprint, so an unpublish that stopped
+ * is noticed, and can be told from an update.
+ */
+export const leavingMark = (id: string) => `leaving ${id}`;
+export function readLeaving(html: string): string | undefined {
+  return new RegExp(`<meta name="${FINGERPRINT}" content="leaving ([0-9a-z-]+)">`).exec(html)?.[1];
+}
 export function readFingerprint(html: string): string | undefined {
   return new RegExp(`<meta name="${FINGERPRINT}" content="([0-9a-f]+)">`).exec(html)?.[1];
 }
