@@ -234,7 +234,8 @@ body limits. Both caches share a contract suite; IndexedDB is tested with fake-i
 table with the draft's absence and profile rules. `capabilities(url, options)` resolves the storage, probes a Solid root (OPTIONS, then HEAD)
 only when the description leaves `accessControl` or `patch` unknown, caches the probe with the
 description, and returns `Features`. LWS storages are never probed. A failed probe leaves those
-features `unknown` and is retried on the next call.
+features `unknown` and is retried on the next call, as is one that a passing fault (no answer,
+408, 429 or a 5xx) left without the access-control model.
 
 The public signatures and `FeatureState` union stay unchanged. A missing entry means `unknown`,
 even in a fetched description (SSD-CLI-10); applications must check `state === 'available'`

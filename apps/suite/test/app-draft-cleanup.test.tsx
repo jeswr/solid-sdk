@@ -10,6 +10,7 @@ import {
   isAccountRecordKey,
   purgeAccountRecords,
 } from "../src/lib/session/app-draft-cleanup";
+import { accountCapabilities } from "../src/lib/session/capabilities-cache";
 import { beforeSignOut } from "../src/shell/session/sign-out-cleanup";
 import type { SuiteAccount } from "../src/shell/session/types";
 
@@ -71,6 +72,17 @@ it("runs on sign-out once mounted, and not after unmounting", async () => {
   await act(async () => root.unmount());
   expect(beforeSignOut(account)).toBeUndefined();
   expect(localStorage.getItem(mine[0] as string)).toBe("{}");
+});
+
+it("forgets what the account's pod supports", async () => {
+  // Someone else may sign in to the same pod next, or the server may have changed.
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<AppDraftCleanup />));
+  const kept = accountCapabilities(account);
+  expect(accountCapabilities(account)).toBe(kept);
+  await beforeSignOut(account);
+  expect(accountCapabilities(account)).not.toBe(kept);
+  await act(async () => root.unmount());
 });
 
 it("closes messages holding the account's unsaved text", async () => {

@@ -219,9 +219,9 @@ export function commitHttp<T>(
 /**
  * A read that names a version with `If-Match`. A Community Solid Server puts the media type in its
  * ETags and reads it back only up to the first hyphen, so it answers 304 to a read naming the very
- * version it holds of every Office file and every `application/octet-stream`. That answer says
- * nothing about the version (a failed If-Match is a 412), so ask again without the condition: the
- * caller compares the ETag that comes back.
+ * version it holds of every Office file and every `application/octet-stream`, as it does when the
+ * file really has changed. So ask again without the condition. The answer may then be of another
+ * version: the caller MUST compare the ETag that comes back before it acts on it.
  */
 export async function askVersion(
   read: (headers: Headers) => Promise<Response>,

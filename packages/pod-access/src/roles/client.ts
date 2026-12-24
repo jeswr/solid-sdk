@@ -279,8 +279,9 @@ interface Write {
   body: string;
   snapshot: Snapshot;
   /**
-   * The document replaces what is inherited and keeps the caller's own Control, so nothing above
-   * it can make this write wrong; its precondition covers the document itself.
+   * The document keeps the caller's own Control and takes nothing from the folders above, so a
+   * change there can't make this write wrong, although on ACP their rules still add to it. Its
+   * precondition covers the document itself.
    */
   standsAlone?: boolean;
 }

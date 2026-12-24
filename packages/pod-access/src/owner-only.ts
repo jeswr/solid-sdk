@@ -325,7 +325,7 @@ async function inspect(
         if (explicitModel) throw ownerOnlyConflict("model", "wac", "acp");
         return done(refused("unknown"));
       }
-      // Only a revalidated HEAD 404 establishes absence and permits inheritance. An unreadable
+      // Only a revalidated 404 establishes absence and permits inheritance. An unreadable
       // document never establishes private access. On ACP only CSS leaves a resource without an
       // ACR, and it then applies the ancestors' member rules alone; a missing ACR anywhere else,
       // or one the server names with the ACP relation, refuses.

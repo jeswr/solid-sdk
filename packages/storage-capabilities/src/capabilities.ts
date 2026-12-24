@@ -10,7 +10,8 @@ import type { DescriptionCache, Features, ResolveOptions } from "./types.js";
  * Resolve the storage of `url`, probe a Solid root only when the description leaves
  * `accessControl` or `patch` unknown, and derive the features. The probe is cached with the
  * description, so a fresh hit needs no network. LWS storages are never probed.
- * A failed probe is not fatal: the affected features stay `unknown` and the next call retries.
+ * A failed probe is not fatal: the affected features stay `unknown` and the next call retries. So
+ * does one that a passing fault (no answer, 408, 429, a 5xx) left without the access-control model.
  * Calls made together for one `url` and cache take turns, so the server is asked once.
  * @throws {CapabilitiesError} When the description itself cannot be resolved.
  */
@@ -36,8 +37,16 @@ async function derive(
     return features;
   }
   let result: Awaited<ReturnType<typeof probe>>;
+  let faulty = false;
+  const watched: typeof globalThis.fetch = async (input, init) => {
+    const asked = options.fetch(input, init);
+    // A server without OPTIONS says 501, and always will.
+    const { status } = await asked.catch(() => ({ status: 503 }));
+    faulty ||= status === 408 || status === 429 || (status >= 500 && status !== 501);
+    return asked;
+  };
   try {
-    result = await probe(description.root, options.fetch, {
+    result = await probe(description.root, watched, {
       signal: options.signal,
       now: options.now,
     });
@@ -45,9 +54,13 @@ async function derive(
     if (options.signal?.aborted || !(error instanceof CapabilitiesError)) throw error;
     return features;
   }
+  const probed = deriveFeatures(description, result);
+  // Everyone who shares this cache would be told "unknown" for as long as the record lasts.
+  if (faulty && (probed.accessControl.state === "unknown" || result.aclLinkType === "unverified"))
+    return probed;
   // Only attach the probe to the same cache generation: if the record was deleted (logout,
   // invalidation) or replaced while the probe was in flight, do not resurrect or overwrite it.
   // A cache without the atomic attachProbe() is never written: the probe is simply repeated.
   await cache.attachProbe?.(description.id, description, result);
-  return deriveFeatures(description, result);
+  return probed;
 }

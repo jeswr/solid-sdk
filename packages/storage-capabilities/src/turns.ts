@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { DescriptionCache } from "./types.js";
 
-/** A caller whose request hangs keeps nobody else waiting for longer than this. */
+/** A caller whose request hangs keeps nobody else waiting for longer than this, for each answer. */
 const PATIENCE_MS = 2_000;
 const running = new WeakMap<DescriptionCache, Map<string, Promise<unknown>>>();
 

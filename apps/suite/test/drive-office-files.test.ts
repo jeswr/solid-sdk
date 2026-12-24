@@ -5,9 +5,15 @@
 import { expect, it } from "vitest";
 import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
 import { askVersion } from "../src/apps/drive/lib/client/commit";
+import {
+  deleteForever,
+  listTrash,
+  restoreItems,
+  trashItems,
+} from "../src/apps/drive/lib/operations/operations";
 import { moveWithValidator } from "../src/apps/drive/state/undo";
 import { rdfPod } from "./drive-rdf-pod";
-import { OWNER, PRIVATE, ROOT } from "./drive-wac-pod";
+import { DRIVE, OWNER, PRIVATE, ROOT } from "./drive-wac-pod";
 
 const WORD = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
@@ -73,14 +79,43 @@ it("undoes a move of a Word file", async () => {
   expect(await (await client.read(to)).text()).toBe("first");
 });
 
+it("brings a Word file back from Trash, and deletes one forever", async () => {
+  const { f, from, client, put } = await office();
+  await put("first");
+  const bin = async () => {
+    await trashItems(client, DRIVE, [await client.stat(from)], { webId: OWNER });
+    const [entry] = await listTrash(client, DRIVE);
+    if (!entry) throw new Error("Nothing in Trash");
+    return entry;
+  };
+  await restoreItems(client, DRIVE, [await bin()]);
+  expect(await (await client.read(from)).text()).toBe("first");
+  const entry = await bin();
+  await deleteForever(client, DRIVE, [entry]);
+  expect([f.pod.has(from), f.pod.has(entry.url)]).toEqual([false, false]);
+});
+
+it("won't act on a Word file that changed since it was looked at", async () => {
+  const { from, client, put } = await office();
+  await put("first");
+  const { etag } = await client.stat(from);
+  await put("theirs", etag);
+  await expect(client.stat(from, { ifMatch: etag as string })).rejects.toThrow();
+  await expect(client.remove(from, { ifMatch: etag as string })).rejects.toThrow();
+  expect(await (await client.read(from)).text()).toBe("theirs");
+});
+
 it.each([
   ["a real 304", { "if-none-match": '"a"' }],
   ["one that names both", { "if-match": '"a"', "if-none-match": '"a"' }],
 ])("asks once for %s", async (_name, headers) => {
   let asked = 0;
-  const response = await askVersion(async () => {
-    asked += 1;
-    return new Response(null, { status: 304 });
-  }, new Headers(headers as Record<string, string>));
+  const response = await askVersion(
+    async () => {
+      asked += 1;
+      return new Response(null, { status: 304 });
+    },
+    new Headers(headers as Record<string, string>),
+  );
   expect([response.status, asked]).toEqual([304, 1]);
 });

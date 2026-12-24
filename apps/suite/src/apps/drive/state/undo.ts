@@ -2,7 +2,7 @@
 import { wacView } from "../../../lib/wac-view";
 import { accessControl } from "../lib/client/access";
 import { createSolidDriveClient, DriveError, type MoveResource } from "../lib/client/client";
-import { discoveryOptions, askVersion, requireResourceAssertion } from "../lib/client/commit";
+import { askVersion, discoveryOptions, requireResourceAssertion } from "../lib/client/commit";
 
 /**
  * Bind a reverse move to the version captured after the original move. The
