@@ -96,6 +96,7 @@ export const placeFrom = (
 /** What is known of a new place already. */
 export interface PlaceStart {
   position?: Position | undefined;
+  name?: string | undefined;
   /** Words to search for. They are sent only when the person presses Search. */
   query?: string | undefined;
   notes?: string | undefined;
@@ -127,6 +128,7 @@ export function PlaceForm({
   snapshot,
   place,
   position: initial,
+  name: initialName = "",
   query: sought = "",
   notes: initialNotes = "",
   lists = NO_LISTS,
@@ -143,7 +145,7 @@ export function PlaceForm({
   // A native shell can't identify the app to these services, or ask for the location, yet.
   const web = !isNativeApp();
   const [fields, setFields] = useState<Fields>({
-    name: place?.name ?? (web ? "" : sought),
+    name: place?.name ?? (initialName || (web ? "" : sought)),
     category: place?.category ?? "other",
     address: place?.address ?? "",
     notes: place?.notes ?? initialNotes,

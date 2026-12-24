@@ -1,6 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it } from "vitest";
-import { MAX_ITEM, packingFrom, readNotes, writeNotes } from "../src/apps/trips/lib/packing";
+import {
+  MAX_ITEM,
+  packingFrom,
+  readNotes,
+  readWords,
+  writeNotes,
+  writeWords,
+} from "../src/apps/trips/lib/packing";
 
 it("reads the packing list out of the notes and writes it back", () => {
   const notes = "Bring cash\n\n- [ ] Passport\n- [x] Charger\n* [X] Adapter";
@@ -32,4 +39,25 @@ it("takes one item from each line that is pasted", () => {
     ["3 shirts", false],
   ]);
   expect(packingFrom("x".repeat(500))[0]?.text).toHaveLength(MAX_ITEM);
+});
+it("keeps the list in its own field, with one that was kept in the notes and what is beside it", () => {
+  const words = readWords({
+    notes: "Bring cash\n\n- [x] Charger",
+    checklist: "Before Friday\n- [ ] Passport",
+  });
+  expect(words).toEqual({
+    text: "Bring cash",
+    beside: "Before Friday",
+    packing: [
+      { text: "Passport", done: false },
+      { text: "Charger", done: true },
+    ],
+  });
+  const written = writeWords(words);
+  expect(written).toEqual({
+    notes: "Bring cash",
+    checklist: "Before Friday\n\n- [ ] Passport\n- [x] Charger",
+  });
+  expect(readWords(written)).toEqual(words);
+  expect(writeWords(readWords({}))).toEqual({ notes: undefined, checklist: undefined });
 });

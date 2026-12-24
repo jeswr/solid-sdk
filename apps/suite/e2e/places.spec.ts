@@ -828,23 +828,14 @@ test("says why it can't find you", async ({ page, context }) => {
   await expect(page.getByRole("main").getByRole("alert")).toContainText(/location/);
 });
 
-test("takes the name and position from a link pasted as the name", async ({ page }) => {
+test("takes the name and position from a link pasted in the search", async ({ page }) => {
   await page.goto("/places");
-  await page.getByRole("button", { name: "New place" }).first().click();
-  const add = page.getByRole("dialog", { name: "New place" });
-  const name = add.getByLabel("Name", { exact: true });
-  const pasteLink = (link: string) =>
-    name.evaluate((field, text) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text", text);
-      field.dispatchEvent(
-        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
-      );
-    }, link);
-  await pasteLink("https://maps.app.goo.gl/abc123");
+  const add = await openNew(page);
+  await searchBox(add).fill("https://maps.app.goo.gl/abc123");
+  await searchBox(add).press("Enter");
   await expect(add.getByRole("alert")).toContainText("Short links");
-  await pasteLink("https://www.google.com/maps/place/Heron+bridge/@51.0543,3.7205,17z");
-  await expect(name).toHaveValue("Heron bridge");
+  await searchBox(add).fill("https://www.google.com/maps/place/Heron+bridge/@51.0543,3.7205,17z");
+  await expect(add.getByLabel("Name", { exact: true })).toHaveValue("Heron bridge");
   await expect(add.getByRole("alert")).toHaveCount(0);
   await add.getByRole("button", { name: "Save place" }).click();
   const details = page.getByRole("region", REGION);
@@ -869,11 +860,14 @@ test("keeps the visit being written while its place is added", async ({ page }) 
   await visit.getByPlaceholder("Search your places").fill("Heron bridge");
   await visit.getByRole("button", { name: "It’s a new place" }).click();
   const add = page.getByRole("dialog", { name: "New place" });
-  await expect(add.getByLabel("Name", { exact: true })).toHaveValue("Heron bridge");
+  await expect(searchBox(add)).toHaveValue("Heron bridge");
   await add.getByRole("button", { name: "Cancel" }).click();
   await expect(add).toHaveCount(0);
   await expect(visit.getByLabel("Notes")).toHaveValue("Scones");
   await visit.getByRole("button", { name: "It’s a new place" }).click();
+  await otherWays(add);
+  // What was typed to find it is what it is called.
+  await expect(add.getByLabel("Name", { exact: true })).toHaveValue("Heron bridge");
   await paste(add, "52.1, 1.5");
   await add.getByRole("button", { name: "Save place" }).click();
   await expect(add).toHaveCount(0);
@@ -888,14 +882,20 @@ test("lists the places that were not visited yet, and keeps that after a reload"
   page,
 }) => {
   await page.goto("/places?view=places");
+  const add = await openNew(page);
+  await otherWays(add);
+  await add.getByLabel("Name", { exact: true }).fill("Quiet cove");
+  await paste(add, "52.1, 1.5");
+  await add.getByRole("button", { name: "Save place" }).click();
+  await expect(add).toHaveCount(0);
+  await closeDetails(page);
+  const names = placeRows(page).getByRole("heading");
   await page.getByLabel("Filter by visits").click();
   await page.getByRole("option", { name: "Not visited yet" }).click();
-  const items = placeRows(page).getByRole("listitem");
-  const shown = await items.count();
-  await expect(page.getByText("Not visited", { exact: true })).toHaveCount(shown);
+  await expect(names).toHaveText(["Quiet cove"]);
   await page.reload();
   await expect(page.getByLabel("Filter by visits")).toHaveText("Not visited yet");
-  await expect(items).toHaveCount(shown);
+  await expect(names).toHaveText(["Quiet cove"]);
   await check(page);
 });
 

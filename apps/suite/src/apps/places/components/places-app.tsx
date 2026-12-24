@@ -328,10 +328,10 @@ function Connected({ controller, session }: { controller: PlacesController; sess
     deleted(await controller.removeJourney(journey), { what: `'${name}'` }, next);
   };
   const deletePlace = async (target: RecordValue<PlaceData>) => {
-    // A place opened by its address, or whose row has been drawn again, is still marked in the list.
-    const opened = row.current?.isConnected
-      ? row.current
-      : document.querySelector<HTMLElement>('.pl-rows [aria-pressed="true"]');
+    // The list marks its row, however the place was opened. Another view has only what was pressed,
+    // which is not always where the keyboard was: a closing message takes that back to itself.
+    const opened =
+      document.querySelector<HTMLElement>('.pl-rows [aria-pressed="true"]') ?? row.current;
     const next = neighbour(opened);
     // The place leaves the list, and its details close, before the server has answered.
     const goneTo = next ?? null;
@@ -571,8 +571,8 @@ function Connected({ controller, session }: { controller: PlacesController; sess
                 showDay={(day) => go({ view: "timeline", day, place: undefined })}
                 showMap={() => goTo("map")}
                 places={snapshot.places}
-                find={({ name: query, ...known }) =>
-                  setTask({ kind: "add-place", query, ...known, stay: true })
+                find={(known) =>
+                  setTask({ kind: "add-place", query: known.name, ...known, stay: true })
                 }
               />
             )}
@@ -592,6 +592,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
           webId={webId}
           snapshot={snapshot}
           position={task.position}
+          name={task.name}
           query={task.query}
           notes={task.notes}
           lists={task.lists ?? (intoList ? [intoList] : [])}

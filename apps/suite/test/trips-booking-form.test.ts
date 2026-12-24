@@ -177,6 +177,9 @@ describe("a filled-in form", () => {
     expect(problem(draft("FlightReservation", { startDay: "20270-01-01" }))).toBe(
       "Check the dates and times.",
     );
+    expect(problem(draft("LodgingReservation", { endDay: "20270-01-01" }))).toBe(
+      "Check the dates and times.",
+    );
     expect(problem(draft("LodgingReservation", { endDay: "2027-01-07" }))).toBe(
       "“Check out” must be after “Check in”.",
     );
@@ -249,5 +252,56 @@ describe("editing a booking", () => {
     expect(draftOf({ kind: "LodgingReservation", start: "2027-01-09" }, trip).endDay).toBe(
       "2027-01-09",
     );
+  });
+});
+
+describe("what a booking costs, notes and plans without a date", () => {
+  it("keeps a price with its currency, and notes", () => {
+    const value = draft("EventReservation", {
+      startTime: "",
+      price: "1,234.50",
+      currency: "GBP",
+      notes: " Bring the tickets ",
+    });
+    expect(saved(value)).toMatchObject({
+      price: 1234.5,
+      currency: "GBP",
+      notes: "Bring the tickets",
+    });
+    const none = saved(draft("EventReservation", { price: " ", currency: "GBP" }));
+    expect([none.price, none.currency, none.notes]).toEqual([undefined, undefined, undefined]);
+    expect(draftOf(saved(value), trip)).toMatchObject({ price: "1234.5", currency: "GBP" });
+    expect(draftOf(none, trip, false, "CHF").currency).toBe("CHF");
+  });
+  it("asks about an amount that can't be read or can be read two ways, and rounds nothing", () => {
+    const cost = (price: string, currency = "EUR") => {
+      const result = bookingOf(draft("EventReservation", { price, currency }), trip);
+      return "error" in result ? [result.field, result.error] : result.booking.price;
+    };
+    expect(cost("cheap")).toEqual(["price", "Enter the cost as an amount, such as €48.50."]);
+    expect(cost("-5")).toEqual(["price", expect.stringContaining("such as")]);
+    expect(cost("1,234")).toEqual(["price", expect.stringContaining("Is this 1234 or 1.23")]);
+    expect(cost("5.255")).toEqual(["price", expect.any(String)]);
+    expect(cost("12.5", "JPY")).toEqual(["price", expect.any(String)]);
+    expect(cost("€12,50")).toBe(12.5);
+  });
+  it("saves something that has no date yet, and gives it one later", () => {
+    const idea = saved(
+      draft("EventReservation", {
+        undated: true,
+        text: { title: "Tile museum" },
+        endTime: "18:00",
+      }),
+    );
+    expect(idea).toMatchObject({ title: "Tile museum" });
+    expect([idea.start, idea.end, idea.status]).toEqual([undefined, undefined, undefined]);
+    const again = draftOf(idea, trip);
+    expect(again).toMatchObject({ undated: true, startDay: trip.startDate });
+    expect(saved({ ...again, undated: false }, trip, idea)).toMatchObject({
+      start: trip.startDate,
+      status: "http://schema.org/ReservationConfirmed",
+    });
+    // One that is read from a confirmation is about to get its date.
+    expect(draftOf(idea, trip, true).undated).toBe(false);
   });
 });
