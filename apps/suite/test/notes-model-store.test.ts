@@ -364,6 +364,75 @@ describe("notes store", () => {
     const gone = await s.store.save(latest, { reminder: null, title: "Done" }, latest.etag);
     expect(gone).toMatchObject({ title: "Done" });
     expect(gone.reminder).toBeUndefined();
+    const once = await s.store.save(gone, { reminder }, gone.etag);
+    await s.store.save(once, { reminder, repeat: "monthly" }, once.etag);
+    // Only how often it repeats was changed, on both sides.
+    for (const repeat of ["daily", null] as const)
+      await expect(s.store.save(once, { reminder, repeat }, once.etag)).rejects.toBeInstanceOf(
+        NoteConflictError,
+      );
+  });
+
+  it("reads each note again when the folder doesn't say when it changed", async () => {
+    const s = await fixture();
+    const kept = await s.store.create({ title: "Kept", body: "" });
+    const { Container } = await import("@solid/object");
+    const { LiteralFrom, NamedNodeAs, NamedNodeFrom, OptionalAs, SetFrom, TermWrapper } =
+      await import("@rdfjs/wrapper");
+    for (const dated of [false, true]) {
+      const dataset = new Store();
+      const container = new Container(ROOT, dataset, DataFactory);
+      container.type.add("http://www.w3.org/ns/ldp#BasicContainer");
+      SetFrom.subjectPredicate(
+        container,
+        "http://www.w3.org/ns/ldp#contains",
+        NamedNodeAs.string,
+        NamedNodeFrom.string,
+      ).add(kept.url);
+      if (dated)
+        OptionalAs.object(
+          new TermWrapper(kept.url, dataset, DataFactory),
+          "http://purl.org/dc/terms/modified",
+          new Date("2026-01-01T00:00:00Z"),
+          LiteralFrom.dateTime,
+        );
+      const body = await serializeTurtle(dataset);
+      s.intercept(async (url) =>
+        url === ROOT
+          ? new Response(body, { headers: { "content-type": "text/turtle" } })
+          : undefined,
+      );
+      const reads = async () => {
+        s.calls.length = 0;
+        expect((await s.store.list("active")).map((note) => note.title)).toEqual(["Kept"]);
+        return s.calls.filter(({ url }) => url === kept.url).length;
+      };
+      expect(await reads()).toBe(1);
+      expect(await reads()).toBe(dated ? 0 : 1);
+    }
+  });
+
+  it("says so when the note went while it was being changed", async () => {
+    const s = await fixture();
+    const start = await s.store.create({ title: "Shop", body: "" });
+    const answers: [Response, object][] = [
+      [new Response(null, { status: 404 }), { name: "NoteConflictError" }],
+      [new Response(null, { status: 500 }), { status: 500 }],
+      // Something else is at the address now.
+      [
+        new Response("", { headers: { "content-type": "text/turtle", etag: '"x"' } }),
+        { name: "NoteConflictError" },
+      ],
+    ];
+    for (const [answer, failure] of answers) {
+      s.intercept(async (url, init) => {
+        if (url !== start.url) return undefined;
+        return init?.method === "PUT" ? new Response(null, { status: 412 }) : answer;
+      });
+      await expect(s.store.save(start, { title: "Food" }, start.etag)).rejects.toMatchObject(
+        failure,
+      );
+    }
   });
 
   it("does not take its own save, whose answer was lost, for someone else's change", async () => {

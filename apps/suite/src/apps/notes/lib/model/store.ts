@@ -436,7 +436,11 @@ export class NotesStore {
   ): Promise<{ saved: StoredNote; from: string | null }> {
     let sent = this.unanswered.get(note.url);
     for (let attempt = 1; ; attempt++) {
-      const latest = await this.read(note.url);
+      const latest = await this.read(note.url).catch((error) => {
+        // Moved or deleted since: the person decides, as for any other change they can't share.
+        if (error instanceof RdfFetchError && error.status === 404) throw conflict;
+        throw error;
+      });
       if (!latest) throw conflict;
       // Two people set different reminders: neither can stand for the other.
       if (
