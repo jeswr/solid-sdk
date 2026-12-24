@@ -8,6 +8,7 @@ import { toast } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChipSearch } from "@/components/chips";
+import { watchLive } from "@/lib/session/watch-live";
 import { useSuiteEnvironment } from "@/shell/environment";
 import type { Unsaved } from "@/shell/lib/unsaved";
 import { useLeftUnsaved } from "@/shell/unsaved/use-left-unsaved";
@@ -178,6 +179,11 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
       request.current++;
     };
   }, [open, refresh]);
+  // Others' comments, as they are posted, whether or not the list is open.
+  useEffect(() => {
+    if (!resource || runtime.session.mode === "demo") return;
+    return watchLive(runtime.session, docContainerUrls(resource).comments, () => void refresh());
+  }, [resource, runtime.session, refresh]);
   const writable =
     !!editor && !editor.isDestroyed && editor.isEditable && !runtime.readOnly && !reason;
 
