@@ -14,9 +14,10 @@ const ensure = vi.hoisted(() => vi.fn());
 const createFolder = vi.hoisted(() => vi.fn());
 const recheckDeletions = vi.hoisted(() => vi.fn());
 const toastError = vi.hoisted(() => vi.fn());
+const toastWarning = vi.hoisted(() => vi.fn());
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<object>()),
-  toast: Object.assign(vi.fn(), { error: toastError }),
+  toast: Object.assign(vi.fn(), { error: toastError, warning: toastWarning }),
 }));
 vi.mock("../src/apps/docs/lib/model/type-index", () => ({
   discoverProfileRegistrations: discovery,
@@ -119,6 +120,37 @@ it("checks the folder again when another tab was the one creating it", async () 
   expect(createFolder).toHaveBeenCalledTimes(2);
 });
 
+it("opens a new Drive folder without waiting for it to be registered", async () => {
+  discovery.mockResolvedValue([]);
+  let registered = () => {};
+  ensure.mockReturnValue(new Promise<void>((resolve) => (registered = resolve)));
+  let drive!: ReturnType<typeof useDrive>;
+  function Probe() {
+    drive = useDrive();
+    return null;
+  }
+  await mount(h(DriveProvider, { session, children: h(Probe) }));
+  expect(ensure).toHaveBeenCalledOnce();
+  expect(drive.driveRoot).toBe("https://pod.example/drive/");
+  await act(async () => registered());
+  expect(toastWarning).not.toHaveBeenCalled();
+});
+
+it("does not open a folder it could not make", async () => {
+  discovery.mockResolvedValue([]);
+  const refused = new DriveError("forbidden", 403, "https://pod.example/drive/");
+  createFolder.mockRejectedValue(refused);
+  let drive!: ReturnType<typeof useDrive>;
+  function Probe() {
+    drive = useDrive();
+    return null;
+  }
+  await mount(h(DriveProvider, { session, children: h(Probe) }));
+  expect(drive.driveRoot).toBeUndefined();
+  expect(drive.rootError).toBe(refused);
+  expect(ensure).not.toHaveBeenCalled();
+});
+
 it("bounds bootstrap restarts and uses fresh conditional-write captures each time", async () => {
   discovery.mockResolvedValue([]);
   const error = new BootstrapIdentityError("https://pod.example/settings/privateTypeIndex.ttl");
@@ -129,7 +161,10 @@ it("bounds bootstrap restarts and uses fresh conditional-write captures each tim
     return null;
   }
   await mount(h(DriveProvider, { session, children: h(Probe) }));
-  expect(drive.rootError).toBe(error);
+  // The folder was made before registering failed, so Drive stays usable and says what is missing.
+  expect(drive.driveRoot).toBe("https://pod.example/drive/");
+  expect(drive.rootError).toBeUndefined();
+  expect(toastWarning).toHaveBeenCalledOnce();
   expect(ensure).toHaveBeenCalledTimes(4);
   expect(new Set(ensure.mock.calls.map(([options]) => options.fetchImpl)).size).toBe(4);
 });
@@ -146,8 +181,9 @@ it.each([
     return null;
   }
   await mount(h(DriveProvider, { session, children: h(Probe) }));
-  expect(drive.rootError).toBe(error);
-  expect(drive.driveRoot).toBeUndefined();
+  expect(drive.driveRoot).toBe("https://pod.example/drive/");
+  expect(drive.rootError).toBeUndefined();
+  expect(toastWarning).toHaveBeenCalledOnce();
   expect(ensure).toHaveBeenCalledOnce();
   expect(discovery).toHaveBeenCalledOnce();
 });

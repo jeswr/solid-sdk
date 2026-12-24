@@ -22,6 +22,7 @@ import { useDateRefresh } from "../use-date-format";
 import { coalesceReads } from "./coalesce-reads";
 import { ABSENT, useSolidExtension } from "./extension-session";
 import { openNativePodCache } from "./native-pod-cache";
+import { sharePodDescription } from "./pod-client";
 import type { PodSession, SessionState } from "./types";
 
 export const SessionContext = createContext<SessionState>({
@@ -155,6 +156,7 @@ export function ShellPodSessionProvider({
       if (!usable(sending)) throw new Error("Sign in to continue");
       return response;
     };
+    sharePodDescription(fetch, account);
     const subscribe = (listener: (url: string) => void) => {
       const onChange = (url: string) => {
         if (usable()) listener(url);

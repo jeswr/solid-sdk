@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { warnRegistrationFailed } from "@/lib/registration-notice";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { boundedRead } from "../../../lib/session/bounded-read";
 import type { PodSession } from "../../../lib/session/pod-session";
@@ -99,12 +100,13 @@ async function resolveDriveRoot(
   session: PodSession,
   signal: AbortSignal,
   provision: boolean,
+  onFolder: (root: string) => void,
 ): Promise<string> {
   const created = new Set<string>();
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     try {
-      return await resolveDriveRootAttempt(client, session, signal, provision, created);
+      return await resolveDriveRootAttempt(client, session, signal, provision, created, onFolder);
     } catch (error) {
       const conflict =
         error instanceof BootstrapIdentityError ||
@@ -123,6 +125,7 @@ async function resolveDriveRootAttempt(
   signal: AbortSignal,
   provision: boolean,
   created: Set<string>,
+  onFolder: (root: string) => void,
 ): Promise<string> {
   try {
     const discover = () =>
@@ -165,6 +168,8 @@ async function resolveDriveRootAttempt(
       if (!(error instanceof DriveError && error.kind === "conflict")) throw error;
     }
   }
+  // The folder is ready to use: listing it does not wait for the rest.
+  if (created.has(root)) onFolder(root);
   // Register the root so other apps (and Drive on another device) find it.
   await ensureTypeRegistrations({
     webId: session.webId,
@@ -305,9 +310,18 @@ export function DriveProvider({
     const controller = new AbortController();
     setDriveRoot(undefined);
     setRootError(undefined);
-    resolveDriveRoot(client, session, controller.signal, provision).then(
+    let ready = false;
+    resolveDriveRoot(client, session, controller.signal, provision, (root) => {
+      ready = true;
+      if (live) setDriveRoot(root);
+    }).then(
       (root) => live && setDriveRoot(root),
-      (error: unknown) => live && setRootError(error),
+      (error: unknown) => {
+        if (!live) return;
+        // Files can be saved without the registration, and the next visit registers again.
+        if (ready) warnRegistrationFailed("Your files");
+        else setRootError(error);
+      },
     );
     return () => {
       live = false;
