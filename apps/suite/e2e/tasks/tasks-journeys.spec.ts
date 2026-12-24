@@ -201,6 +201,24 @@ test.describe("signed in", () => {
     await expect(page.getByRole("menuitem").last()).toHaveText("Delete");
   });
 
+  // Offline, a click on a task left the suite for the browser's "no internet" page.
+  test("a task's details open without a connection, and Back closes them", async ({
+    page,
+    context,
+  }) => {
+    await add(page, "Fix the tap");
+    await expect(row(page, "Fix the tap")).toBeVisible();
+    await saved(page);
+    await context.setOffline(true);
+    await row(page, "Fix the tap").locator(".tsk-task-title").click();
+    await expect(page.locator(".tsk-detail")).toBeVisible();
+    await expect(page).toHaveURL(/task=/);
+    await page.goBack();
+    await expect(page.locator(".tsk-detail")).toHaveCount(0);
+    await expect(row(page, "Fix the tap")).toBeVisible();
+    await context.setOffline(false);
+  });
+
   // It said "Tasks resource request failed (0)."
   test("a task that can't be saved stays typed, says why, and saves once connected", async ({
     page,

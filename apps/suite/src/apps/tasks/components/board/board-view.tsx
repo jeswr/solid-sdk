@@ -16,8 +16,7 @@ import {
   renderAsync,
 } from "@jeswr/suite-ui";
 import { Ellipsis, GripVertical, Plus, Repeat2 } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { memo, useEffect, useId, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { useConnectionState } from "../../../../shell/sync/connection-state";
@@ -57,6 +56,8 @@ import { ProjectError } from "../views/project-error";
 import { ProjectForbidden } from "../views/project-forbidden";
 import "./board.css";
 import { setDocumentTitle } from "../../../../shell/lib/document-title";
+import { pushTask } from "../../lib/route/replace-query";
+import { TaskLink } from "../task-link";
 import { useLaneNames } from "./use-lane-names";
 
 interface BoardCardProps {
@@ -70,7 +71,6 @@ const BoardCard = memo(function BoardCard({ task, project, sectionId, lane }: Bo
   const tasksNow = useTasksNow();
   const now = useNow();
   const pathname = usePathname();
-  const router = useRouter();
   const editFromMenu = useRef(false);
   const params = useSearchParams();
   const { readOnly } = useIssueAccess(task);
@@ -121,9 +121,9 @@ const BoardCard = memo(function BoardCard({ task, project, sectionId, lane }: Bo
           </button>
         )}
         <TaskCheck task={task} pending={pending} completing={completing} tabIndex={0} />
-        <Link className="tsk-card-title" href={href} draggable={false}>
+        <TaskLink className="tsk-card-title" href={href} draggable={false}>
           {task.title}
-        </Link>
+        </TaskLink>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <IconButton
@@ -140,7 +140,7 @@ const BoardCard = memo(function BoardCard({ task, project, sectionId, lane }: Bo
               if (!editFromMenu.current) return;
               event.preventDefault();
               editFromMenu.current = false;
-              router.push(href);
+              pushTask(href);
             }}
           >
             <DropdownMenuItem

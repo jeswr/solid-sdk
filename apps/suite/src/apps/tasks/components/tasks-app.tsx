@@ -5,7 +5,7 @@
 "use client";
 import { Button, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
 import { Plus } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import {
   type ReactNode,
   useCallback,
@@ -26,7 +26,7 @@ import { parseQuickAdd } from "../lib/compose/quick-add";
 import { isIssuesProject } from "../lib/issues/model";
 import { IssuesTaskStore } from "../lib/issues/store";
 import { classifyError } from "../lib/model/errors";
-import { replaceQuery } from "../lib/route/replace-query";
+import { pushTask, replaceQuery } from "../lib/route/replace-query";
 import { projectLabels } from "../lib/views/label-colours";
 import { isEditing, openAddTask } from "../state/add-focus";
 import { useLiveUpdates } from "../state/live-updates";
@@ -50,7 +50,6 @@ function TasksChrome({ children }: { children: ReactNode }) {
   const listRef = useRouteParams<{ ref: string }>("/tasks/p/[ref]")?.ref;
   const boardRef = useRouteParams<{ ref: string }>("/tasks/p/[ref]/board")?.ref;
   const ref = listRef ?? boardRef;
-  const router = useRouter();
   const [quickAdd, setQuickAdd] = useState(false);
   const restoreFocus = useRef<HTMLElement | null>(null);
   let projectUrl: string | undefined;
@@ -117,7 +116,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
     (url) => {
       const query = new URLSearchParams(params.toString());
       query.set("task", encodeRef(url));
-      router.push(`${pathname}?${query}`, { scroll: false });
+      pushTask(`${pathname}?${query}`);
     },
     undefined,
     tasks.webId,

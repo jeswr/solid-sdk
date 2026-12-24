@@ -29,8 +29,7 @@ import {
   Pencil,
   Repeat2,
 } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   type CSSProperties,
   useCallback,
@@ -83,6 +82,8 @@ import { useRowSwipe } from "./use-row-swipe";
 import { ReschedulePopover } from "./views/reschedule-popover";
 import "./views/views.css";
 import "./selection.css";
+import { pushTask } from "./../lib/route/replace-query";
+import { TaskLink } from "./task-link";
 export interface TaskRowProps {
   row: Row;
   tree?:
@@ -117,7 +118,6 @@ export function TaskRow({
   const completing = useCompleting(task);
   const pathname = usePathname();
   const params = useSearchParams();
-  const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
   const editFromMenu = useRef(false);
   const submenu = useRef<MoveSubmenu | undefined>(undefined);
@@ -245,7 +245,7 @@ export function TaskRow({
     const focus = listFocus();
     const tasks = now();
     if (command.type === "focus") return onMove(command.direction);
-    if (command.type === "open") return router.push(href);
+    if (command.type === "open") return pushTask(href);
     if (command.type === "clear") return focus?.clearSelection();
     if (command.type === "selectAll") return focus?.selectAll();
     if (command.type === "extend") return focus?.extendSelection(task.url, command.direction);
@@ -467,7 +467,7 @@ export function TaskRow({
             />
           </div>
         ) : (
-          <Link
+          <TaskLink
             className="tsk-task-title"
             tabIndex={-1}
             href={href}
@@ -493,7 +493,7 @@ export function TaskRow({
             }}
           >
             {task.title}
-          </Link>
+          </TaskLink>
         )}
         {hasMeta && (
           <div className="tsk-meta">
@@ -611,14 +611,14 @@ export function TaskRow({
             >
               <CalendarDays size={16} aria-hidden="true" />
             </IconButton>
-            <Link
+            <TaskLink
               className="tsk-wide-action tsk-icon-link"
               href={href}
               tabIndex={-1}
               aria-label={`Edit '${task.title}'`}
             >
               <Pencil size={16} aria-hidden="true" />
-            </Link>
+            </TaskLink>
             <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
               <DropdownMenuTrigger asChild>
                 <IconButton label={`Actions for '${task.title}'`} variant="ghost" tabIndex={-1}>
@@ -631,7 +631,7 @@ export function TaskRow({
                   // Details opened over the closing menu kept the page's taps switched off.
                   if (editFromMenu.current) {
                     editFromMenu.current = false;
-                    router.push(href);
+                    pushTask(href);
                     return;
                   }
                   if (confirmForever || rescheduleOpen || panel) return;

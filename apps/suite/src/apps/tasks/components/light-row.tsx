@@ -1,6 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type CSSProperties, memo } from "react";
 import { encodeRef } from "@/lib/refs";
@@ -8,6 +7,7 @@ import { isOverdue } from "../lib/format/due";
 import { rowName } from "../lib/format/row-name";
 import type { TaskView } from "../lib/views/types";
 import { useNow } from "../state/clock";
+import { TaskLink } from "./task-link";
 import { DueText, PriorityTag } from "./task-signs";
 
 /** A row far from view: enough to find, link and select it, at the height of the full row. */
@@ -43,14 +43,14 @@ export const LightRow = memo(function LightRow({
         <span className="tsk-check-target" />
       </td>
       <td className="tsk-row-body">
-        <Link
+        <TaskLink
           className="tsk-task-title"
           tabIndex={-1}
           prefetch={false}
           href={`${pathname}?task=${encodeRef(task.url)}`}
         >
           {task.title}
-        </Link>
+        </TaskLink>
         {(task.due || task.allDay || task.priority < 4) && (
           <div className="tsk-meta">
             {(task.due || task.allDay) && (

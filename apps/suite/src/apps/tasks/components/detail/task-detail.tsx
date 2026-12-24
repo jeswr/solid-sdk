@@ -16,7 +16,6 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { ArrowLeft, Ellipsis, Plus, X } from "lucide-react";
-import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
@@ -35,6 +34,7 @@ import { undoMove } from "../../state/undo-move";
 import { useSavedDraft } from "../../state/use-saved-draft";
 import { undoToast } from "../../state/view-actions";
 import { IssuesDetail } from "../issues/issues-detail";
+import { TaskLink } from "../task-link";
 import { TaskProgress, TreeToggle, useCollapsedTasks } from "../tree-controls";
 import { TaskAttachments } from "./attachments";
 import { TaskComments } from "./comments";
@@ -316,9 +316,9 @@ export function TaskDetail({
       {view.parentId && (
         <p className="tsk-detail-muted">
           Part of{" "}
-          <Link href={href(parent?.url ?? (view.parentId.split("#")[0] as string))}>
+          <TaskLink href={href(parent?.url ?? (view.parentId.split("#")[0] as string))}>
             {parent?.title ?? "parent task"}
-          </Link>
+          </TaskLink>
         </p>
       )}
       <TaskProperties
@@ -410,7 +410,7 @@ export function TaskDetail({
                     }}
                   />
                 </label>
-                <Link href={href(child.url)}>{child.title}</Link>
+                <TaskLink href={href(child.url)}>{child.title}</TaskLink>
                 <TaskProgress {...taskProgress(tasks.views, child.id)} />
               </li>
             );
