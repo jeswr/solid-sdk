@@ -146,10 +146,23 @@ it("knows the recipients that signed permissions name, and no others", () => {
   });
   // "Try it out" names every account saved in the pod, whoever saved it, and shows none of them.
   expect(signedRecipients(tried)).toEqual(new Set());
-  const mandate = {
+  const mandate: typeof tried = {
     ...tried,
-    limits: [{ leftOperand: `${AGENT}sendsPerDay`, operator: "lteq", rightOperand: 10 }],
-  } as never as typeof tried;
+    prohibitions: [
+      { type: "prohibition", action: `${AGENT}SendMessage` },
+      {
+        type: "prohibition",
+        action: `${AGENT}SendMessage`,
+        constraints: [
+          {
+            leftOperand: `${AGENT}recipientSet`,
+            operator: "isNoneOf",
+            rightOperand: `sha256:${"1".repeat(64)}`,
+          },
+        ],
+      },
+    ],
+  };
   expect(signedRecipients(undefined)).toEqual(new Set());
   expect(signedRecipients(mandate)).toEqual(new Set([`sha256:${"1".repeat(64)}`]));
   const rule = {

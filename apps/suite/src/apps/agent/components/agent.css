@@ -1216,7 +1216,7 @@
     position: absolute;
     inset: -11px -3px;
   }
-  .agent-app :is(p, dd, .agent-notice span) > a {
+  .agent-app :is(p, dd, p span, .agent-notice span) > a {
     display: inline;
     min-height: 0;
   }

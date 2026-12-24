@@ -38,7 +38,7 @@ it.each([
   { clientSecret: "has space" },
   { clientId: "" },
   { extra: true },
-  { madeBy: "someone" },
+  { madeBy: "someone" as "setup" },
 ])("refuses an invalid record without replacing the stored one: %o", (change) => {
   const store = new CredentialStore(join(dir, "store"));
   store.putPodClient(record);

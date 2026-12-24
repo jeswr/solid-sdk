@@ -420,6 +420,8 @@ it("never drafts for, or sends to, someone the permissions leave out", async () 
     "agent: I can't write to the Merewick Courier: your permissions only cover the people you chose. You can change them in Permissions.",
   );
   expect(await f.newest()).toBeUndefined();
+  await f.say("Tell Harbour News I read it");
+  expect((await f.talk()).at(-1)).toContain("I can't write to Harbour News: your permissions only");
   const courier = (await f.proposals()).find((row) => row.id.includes("prohibited-send"));
   await f.decide(courier as ActionProposal, "approve");
   await f.runtime.pass();

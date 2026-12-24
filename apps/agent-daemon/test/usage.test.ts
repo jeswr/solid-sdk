@@ -104,7 +104,7 @@ it("counts a run that never ended, and one that failed", async () => {
 
 it("charges at least the amount held for a request that failed without saying what it cost", async () => {
   const { tokens: _tokens, inputTokens: _in, outputTokens: _out, ...bare } = call();
-  const unfinished = { ...bare, failed: true };
+  const unfinished = { ...bare, failed: true as const };
   const fail = async (...calls: ModelCall[]) => {
     await rm(file(), { force: true });
     const failing = gateway(async () => {
