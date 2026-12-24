@@ -22,9 +22,12 @@ function signature(line: string, { item }: Entry, author = item.from): boolean {
 }
 /** The readable lines of an entry, without the greeting and the signature of a letter. */
 export const linesOf = (entry: Entry, author?: string): string[] =>
-  passages(entry.item.text ?? "").filter(
-    (line) => !GREETING.test(line) && !signature(line, entry, author),
-  );
+  passages(entry.item.text ?? "").flatMap((typed) => {
+    const line = typed.replace(/^#{1,6}\s+/u, "");
+    // A heading that repeats the title says nothing new.
+    const again = line !== typed && fold(line).trim() === fold(entry.item.title).trim();
+    return again || GREETING.test(line) || signature(line, entry, author) ? [] : [line];
+  });
 
 /** How much a set of words has of what was asked, with the words of the title counting less. */
 const weigh = (

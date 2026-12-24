@@ -350,6 +350,19 @@ export const spending: Answerer = (context) => {
       (!MONEY_WORDS.has(term) || (bills && term === "bill")) &&
       !(income && ["salary", "wage"].includes(term)),
   );
+  // "On the holiday" is a kind of thing in a calendar, and here it can be a category.
+  const holiday = [...reading.kindStems].filter(
+    (term) =>
+      reading.kind?.kinds.includes("trip") &&
+      !terms.length &&
+      corpus.entries.some(
+        ({ item }) => item.kind === "transaction" && stems(item.group ?? "").includes(term),
+      ),
+  );
+  if (holiday.length) {
+    terms.push(...holiday);
+    claims.says(/\b(?:holidays?|trips?|travel|travell?ing)\b/gu);
+  }
   const outsideOf =
     without === undefined ? [] : terms.filter((term) => stems(without).includes(term));
   if (without !== undefined && !outsideOf.length) return undefined;

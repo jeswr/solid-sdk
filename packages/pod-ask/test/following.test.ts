@@ -566,7 +566,7 @@ const conversations: [items: readonly PodItem[], turns: Turn[]][] = [
       ],
       [
         "and back?",
-        "When is my flight home?",
+        "When do I fly to London Heathrow?",
         "You fly from Lisbon to London Heathrow on Monday 11 January at 17:20, arriving at 20:00, on flight EX205, booking EX9BACK.",
       ],
       [

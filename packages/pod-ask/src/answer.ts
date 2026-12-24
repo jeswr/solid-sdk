@@ -43,7 +43,7 @@ import { cells, namedSheet } from "./answers/sheets.js";
 import { shifts } from "./answers/shifts.js";
 import { ages, isOn, state, whoDoes } from "./answers/state.js";
 import { symptoms } from "./answers/symptoms.js";
-import { contents, excerpt, guide } from "./answers/text.js";
+import { contents, excerpt, guide, pointer } from "./answers/text.js";
 import { ticks } from "./answers/ticks.js";
 import {
   agenda,
@@ -200,6 +200,9 @@ function corpusOf(items: readonly PodItem[], options: AnswerOptions): Corpus {
   return corpus;
 }
 
+/** An answer that says nothing about the pod, so what comes nearest is worth showing instead. */
+const CLUELESS = /^(?:I couldn't find an answer|I didn't understand)/u;
+
 export function answerQuestion(
   question: string,
   items: readonly PodItem[],
@@ -209,10 +212,13 @@ export function answerQuestion(
   return writingIn(options.locale, () => {
     const after =
       options.after && (plainly(tidied(options.after), corpus)?.question ?? options.after);
-    const answer =
+    const found =
       following(question, after, corpus) ??
       unnamed(question, corpus) ??
       pointed(question, after, solve(question, corpus), corpus);
+    const answer = CLUELESS.test(found.text)
+      ? (pointer(corpus, read(tidied(question), corpus)) ?? found)
+      : found;
     const followUps = follow(answer, answer.asked ?? question, corpus);
     return followUps.length ? { ...answer, followUps } : answer;
   });
@@ -252,15 +258,22 @@ function wayBack(rest: string, first: PodAnswer, corpus: Corpus): PodAnswer | un
   const [from, to] = [fact(out, "from")?.value, fact(out, "to")?.value];
   if (!from || !to) return undefined;
   const type = clean(fact(out, "type")?.value ?? "journey", 20);
-  const question = `When is my ${type} home?`;
-  const answer = solve(question, corpus);
-  const [back] = answer.sources;
-  return isClear(answer) &&
-    back &&
-    fact(back, "from")?.value === to &&
-    fact(back, "to")?.value === from
-    ? { ...answer, asked: question }
-    : undefined;
+  const home = clean(from, 60);
+  for (const question of [
+    type === "flight" ? `When do I fly to ${home}?` : `When is my ${type} to ${home}?`,
+    `When is my ${type} home?`,
+  ]) {
+    const answer = solve(question, corpus);
+    const [back] = answer.sources;
+    if (
+      isClear(answer) &&
+      back &&
+      fact(back, "from")?.value === to &&
+      fact(back, "to")?.value === from
+    )
+      return { ...answer, asked: question };
+  }
+  return undefined;
 }
 
 const tidied = (question: string) =>
