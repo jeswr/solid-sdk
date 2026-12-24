@@ -9,8 +9,10 @@
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
+# AUTHORED-BY Claude Opus 5.6
 @prefix sec: <https://w3id.org/security#> .
 @prefix awp: <https://w3id.org/jeswr/awp#> .
+@prefix ans: <https://answerableagents.org/ns#> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix vc: <https://www.w3.org/2018/credentials#> .
 @prefix odrl: <http://www.w3.org/ns/odrl/2/> .
@@ -211,6 +213,8 @@ awp:RecordCheckpointShape a sh:NodeShape;
     sh:property [ sh:path awp:lastPrunedSeq; sh:name "lastPrunedSeq"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:integer ];
     sh:property [ sh:path awp:lastPrunedHash; sh:name "lastPrunedHash"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:checkpointNote; sh:name "checkpointNote"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path ans:keptStatement; sh:name "statement"; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path ans:keptWitnessReceipts; sh:name "witnessReceipts"; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ];
     sh:property [ sh:path awp:recordFieldOrder; sh:name "recordFieldOrder"; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
 
 awp:UntypedRecordShape a sh:NodeShape;
@@ -725,3 +729,63 @@ awp:SubjectQueryRecordShape a sh:NodeShape;
     sh:property [ sh:path awp:subjectConsentDigest; sh:name "consent"; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:subjectConsentApprovalLevel; sh:name "approvalLevel"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:reason; sh:name "reason"; sh:maxCount 1; sh:nodeKind sh:IRI ] .
+
+# The record policy of accountability profile local-ledger 0.2 (AC-4a), and the entries it needs.
+ans:RecordPolicyShape a sh:NodeShape;
+    sh:targetClass ans:RecordPolicy;
+    sh:name "RecordPolicy";
+    sh:property [ sh:path ans:recordReader; sh:minCount 4; sh:maxCount 4; sh:nodeKind sh:BlankNodeOrIRI; sh:class ans:RecordReader ];
+    sh:property [ sh:path ans:recordPeriod; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:duration; sh:pattern "^P([3-9][0-9]|[1-9][0-9]{2,5})D$" ];
+    sh:property [ sh:path ans:timeForClaimsGiven; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:boolean ];
+    sh:property [ sh:path ans:timeForClaims; sh:maxCount 1; sh:datatype xsd:duration; sh:pattern "^P[1-9][0-9]{0,5}D$" ];
+    sh:property [ sh:path ans:afterDeletion; sh:minCount 1; sh:maxCount 1; sh:in ( <https://answerableagents.org/ns/record-policy/entry-unchanged> ) ];
+    sh:property [ sh:path ans:endOfPeriod; sh:minCount 1; sh:maxCount 1; sh:in ( <https://answerableagents.org/ns/record-policy/oldest-segments-removed> ) ].
+
+ans:RecordReaderShape a sh:NodeShape;
+    sh:targetClass ans:RecordReader;
+    sh:name "RecordReader";
+    sh:property [ sh:path ans:readerClass; sh:minCount 1; sh:maxCount 1; sh:in ( <https://answerableagents.org/ns/record-policy/principal> <https://answerableagents.org/ns/record-policy/operator> <https://answerableagents.org/ns/record-policy/other-party> <https://answerableagents.org/ns/record-policy/forum> ) ];
+    sh:property [ sh:path ans:mayRead; sh:minCount 1; sh:maxCount 1; sh:in ( <https://answerableagents.org/ns/record-policy/every-entry> <https://answerableagents.org/ns/record-policy/witnessed-range> <https://answerableagents.org/ns/record-policy/filed-claim> ) ];
+    sh:property [ sh:path ans:readOnlyFor; sh:maxCount 1; sh:in ( <https://answerableagents.org/ns/record-policy/run-and-repair> ) ].
+
+ans:RecordRangeFiledShape a sh:NodeShape;
+    sh:targetClass ans:RecordRangeFiled;
+    sh:name "RecordRangeFiled";
+    sh:property [ sh:path ans:forumCase; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path ans:forum; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:conversation; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path ans:rangeFrom; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:integer; sh:minInclusive 0 ];
+    sh:property [ sh:path ans:rangeThrough; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:integer; sh:minInclusive 0 ];
+    sh:property [ sh:path ans:rangeSegmentDigest; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
+ans:ForumClaimClosedShape a sh:NodeShape;
+    sh:targetClass ans:ForumClaimClosed;
+    sh:name "ForumClaimClosed";
+    sh:property [ sh:path ans:forumCase; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path ans:forum; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path ans:forumDecisionDigest; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
+ans:AgreementEndedShape a sh:NodeShape;
+    sh:targetClass ans:AgreementEnded;
+    sh:name "AgreementEnded";
+    sh:property [ sh:path awp:agreement; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:conversation; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path ans:agreementEndCondition; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path ans:agreementEndedAt; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
+ans:WitnessReceiptHeldShape a sh:NodeShape;
+    sh:targetClass ans:WitnessReceiptHeld;
+    sh:name "WitnessReceiptHeld";
+    sh:property [ sh:path ans:witness; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:party; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path ans:witnessedSequence; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:integer; sh:minInclusive 0 ];
+    sh:property [ sh:path ans:witnessedHash; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path ans:witnessReceipt; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].

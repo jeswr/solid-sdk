@@ -1,0 +1,656 @@
+// AUTHORED-BY Claude Opus 5.6
+import { parseRdf } from "@jeswr/fetch-rdf";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+} from "fs";
+import { DataFactory, Store } from "n3";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { tmpdir } from "os";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { join } from "path";
+import ShaclValidator from "rdf-validate-shacl";
+import { afterEach, describe, expect, it } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
+import {
+  buildRecordPolicy,
+  type EntryPeriod,
+  publishedRecordPolicy,
+  recordPeriods,
+} from "../src/mechanisms/record-policy.js";
+import { RecordPolicyNode } from "../src/model/store/record-policy.js";
+import {
+  type EvidenceLedger,
+  FileLedger,
+  keptPoint,
+  type LedgerEntry,
+  type LedgerRecord,
+  MemoryLedger,
+  readLedgerSegment,
+  verifyLedger,
+  verifyLedgerAtHead,
+  verifyLedgerRange,
+} from "../src/store/ledger.js";
+import { required } from "./helpers/runtime-controls.js";
+
+const DAY = 86_400_000;
+const START = Date.parse("2026-11-13T09:00:00.000Z");
+/** The time `days` after the first entry. */
+const day = (days: number) => new Date(START + days * DAY).toISOString();
+const policy = buildRecordPolicy({ period: "P30D" });
+const conversation = (name: string) => `urn:test:conversation:${name}`;
+
+const directories: string[] = [];
+afterEach(() => {
+  for (const path of directories.splice(0)) rmSync(path, { recursive: true, force: true });
+});
+function ledgerPath() {
+  const directory = mkdtempSync(join(tmpdir(), "record-policy-"));
+  directories.push(directory);
+  return join(directory, "evidence.ledger");
+}
+
+/** An unsigned statement: these tests are about the chain, which checks form only. */
+function activation(recordPolicy?: unknown, version = "1") {
+  const body = {
+    id: `urn:test:implementation:${version}`,
+    description: { type: "ImplementationDescription", ...(recordPolicy ? { recordPolicy } : {}) },
+  };
+  const digest = digestOf(body);
+  const payload = Buffer.from(JSON.stringify(body)).toString("base64url");
+  return {
+    digest,
+    record: { type: "implementation-statement", digest, jws: `e30.${payload}.c2ln` },
+  };
+}
+
+type Row = readonly [record: LedgerRecord & Record<string, unknown>, days: number];
+const talk = (name: string, extra: Record<string, unknown> = {}) => ({
+  type: "message-in",
+  conversation: conversation(name),
+  ...extra,
+});
+const closing = (name: string) => ({ type: "closed-by-peer", conversation: conversation(name) });
+
+function fill<L extends EvidenceLedger>(ledger: L, rows: readonly Row[], stated: unknown = policy) {
+  const { record, digest } = activation(stated);
+  ledger.append(record, day(0), digest);
+  for (const [row, days] of rows) ledger.append(row, day(days), digest);
+  return { ledger, digest };
+}
+
+function periodsOf(rows: readonly Row[], given = policy) {
+  const { ledger } = fill(new MemoryLedger(), rows, given);
+  return recordPeriods(ledger.entries(), given);
+}
+const endsOn = (period: EntryPeriod | undefined) => (required(period).ends - START) / DAY;
+
+describe("the published policy", () => {
+  it("states the readers, the period, what stays after deletion and the end of the period", () => {
+    expect(policy).toEqual({
+      readers: [
+        { reader: "principal", entries: "every-entry" },
+        { reader: "operator", entries: "every-entry", purpose: "run-and-repair" },
+        { reader: "other-party", entries: "witnessed-range" },
+        { reader: "forum", entries: "filed-claim" },
+      ],
+      period: "P30D",
+      timeForClaims: { given: false },
+      afterDeletion: "entry-unchanged",
+      endOfPeriod: "oldest-segments-removed",
+    });
+    expect(publishedRecordPolicy({ recordPolicy: policy })).toEqual(policy);
+    expect(buildRecordPolicy({ period: "P400D", timeForClaims: "P180D" }).timeForClaims).toEqual({
+      given: true,
+      duration: "P180D",
+    });
+  });
+
+  it.each([
+    "P29D",
+    "P1D",
+    "P0D",
+    "PT720H",
+    "P1M",
+    "P1Y",
+    "P30DT1H",
+    "-P30D",
+    "P030D",
+    "30",
+    "",
+  ])("refuses the period %j", (period) => {
+    expect(() => buildRecordPolicy({ period })).toThrow("Invalid record policy");
+    expect(publishedRecordPolicy({ recordPolicy: { ...policy, period } })).toBeUndefined();
+  });
+
+  it("refuses a policy that widens a reader, leaves a part out or adds one", () => {
+    const [principal, operator, party, forum] = policy.readers;
+    for (const altered of [
+      { ...policy, readers: [principal, operator, party] },
+      {
+        ...policy,
+        readers: [principal, { reader: "operator", entries: "every-entry" }, party, forum],
+      },
+      { ...policy, readers: [principal, operator, { ...party, entries: "every-entry" }, forum] },
+      { ...policy, readers: [...policy.readers, { reader: "anyone", entries: "every-entry" }] },
+      { ...policy, afterDeletion: "entry-removed" },
+      { ...policy, timeForClaims: { given: true } },
+      { ...policy, timeForClaims: undefined },
+      { ...policy, note: "kept for less" },
+    ])
+      expect(publishedRecordPolicy({ recordPolicy: altered })).toBeUndefined();
+    expect(publishedRecordPolicy({})).toBeUndefined();
+    expect(publishedRecordPolicy(undefined)).toBeUndefined();
+  });
+
+  it("has an RDF form that its shape accepts, and refuses a period under 30 days", async () => {
+    const shapes = await parseRdf(
+      readFileSync(new URL("../vocab/answerable-stores.shacl.ttl", import.meta.url), "utf8"),
+      "text/turtle",
+    );
+    const validator = new ShaclValidator(shapes as never);
+    const id = "urn:test:record-policy";
+    for (const given of [policy, buildRecordPolicy({ period: "P90D", timeForClaims: "P180D" })]) {
+      const store = new Store();
+      RecordPolicyNode.write(id, given, store);
+      expect((await validator.validate(store as never)).conforms).toBe(true);
+      expect(new RecordPolicyNode(id, store).toPolicy()).toEqual(given);
+    }
+    const store = new Store();
+    RecordPolicyNode.write(id, { ...policy, period: "P29D" }, store);
+    expect((await validator.validate(store as never)).conforms).toBe(false);
+    expect(() => new RecordPolicyNode(id, store).toPolicy()).toThrow();
+    const partial = new Store();
+    RecordPolicyNode.write(id, policy, partial);
+    for (const quad of partial.getQuads(
+      null,
+      DataFactory.namedNode("https://answerableagents.org/ns#readOnlyFor"),
+      null,
+      null,
+    ))
+      partial.delete(quad);
+    expect(() => new RecordPolicyNode(id, partial).toPolicy()).toThrow();
+  });
+});
+
+describe("the period of an entry", () => {
+  it("runs from the time its conversation closed", () => {
+    const periods = periodsOf([
+      [talk("a"), 1],
+      [closing("a"), 5],
+    ]);
+    expect(periods.slice(1).map(endsOn)).toEqual([35, 35]);
+  });
+
+  it("runs from the last entry of a conversation that never closes", () => {
+    const periods = periodsOf([
+      [talk("a"), 1],
+      [talk("b"), 2],
+      [talk("a"), 20],
+    ]);
+    expect(periods.slice(1).map(endsOn)).toEqual([50, 32, 50]);
+  });
+
+  it("runs from the entry's own time when it belongs to no conversation", () => {
+    const periods = periodsOf([
+      [talk("a"), 1],
+      [{ type: "principal-instruction", action: "stop" }, 3],
+      [{ type: "mandate-revoked", id: "urn:test:mandate" }, 4],
+      [talk("a"), 20],
+    ]);
+    expect(periods.map(endsOn)).toEqual([30, 50, 33, 34, 50]);
+  });
+
+  it("follows a message or action digest to the conversation of an entry that names none", () => {
+    const periods = periodsOf([
+      [{ type: "gate-check", messageDigest: "sha-256:m" }, 1],
+      [talk("a", { digest: "sha-256:m" }), 1],
+      [{ type: "approval-consumed", id: "urn:test:approval" }, 2],
+      [{ type: "approval", id: "urn:test:approval", actionDigest: "sha-256:act" }, 2],
+      [
+        {
+          type: "authorisation-decision",
+          action: { conversation: conversation("a") },
+          actionDigest: "sha-256:act",
+        },
+        2,
+      ],
+      [closing("a"), 9],
+      [talk("b"), 40],
+    ]);
+    expect(periods.slice(1, 7).map(endsOn)).toEqual([39, 39, 39, 39, 39, 39]);
+  });
+
+  it("gives an entry it can't place the latest end of any conversation it could belong to", () => {
+    const periods = periodsOf([
+      [talk("a"), 1],
+      [talk("b"), 1],
+      [{ type: "unknown-kind" }, 2],
+      [closing("b"), 8],
+      [talk("c"), 9],
+      [closing("a"), 25],
+      [closing("c"), 60],
+    ]);
+    // Conversations a and b were running, and c was the next to begin.
+    expect(endsOn(periods[3])).toBe(90);
+  });
+
+  it("extends to the end of the time for claims", () => {
+    const rows: Row[] = [
+      [talk("a"), 1],
+      [closing("a"), 5],
+    ];
+    const longer = buildRecordPolicy({ period: "P30D", timeForClaims: "P180D" });
+    expect(endsOn(periodsOf(rows, longer)[1])).toBe(185);
+    const shorter = buildRecordPolicy({ period: "P30D", timeForClaims: "P10D" });
+    expect(endsOn(periodsOf(rows, shorter)[1])).toBe(35);
+  });
+
+  it("keeps the longest period any statement in the record stated", () => {
+    const { ledger } = fill(
+      new MemoryLedger(),
+      [[talk("a"), 1]],
+      buildRecordPolicy({ period: "P90D" }),
+    );
+    expect(endsOn(recordPeriods(ledger.entries(), policy)[1])).toBe(91);
+  });
+
+  it("holds the entries of an agreement until its end, and counts from that end", () => {
+    const agreement = "urn:test:agreement";
+    const rows: Row[] = [
+      [talk("a"), 1],
+      [{ type: "agreement", id: agreement, conversation: conversation("a") }, 2],
+      [closing("a"), 3],
+      [talk("b", { basis: { kind: "agreement", agreement } }), 4],
+      [talk("c"), 5],
+    ];
+    const held = periodsOf(rows);
+    expect(held.map(({ heldBy }) => heldBy)).toEqual([
+      "activation",
+      "agreement",
+      "agreement",
+      "agreement",
+      "agreement",
+      undefined,
+    ]);
+    for (const type of ["agreement-voided", "agreement-ended"]) {
+      const ended = periodsOf([
+        ...rows,
+        [{ type, agreement, conversation: conversation("a") }, 50],
+      ]);
+      expect(ended.some(({ heldBy }) => heldBy)).toBe(false);
+      expect(ended.slice(1, 5).map(endsOn)).toEqual([80, 80, 80, 80]);
+      expect(endsOn(ended[5])).toBe(35);
+    }
+  });
+
+  it("holds a pending agreement, and one it can't show the end of", () => {
+    const agreement = "urn:test:agreement";
+    const transition = (status: string): Row => [
+      { type: "agreement-transition", agreement, status },
+      2,
+    ];
+    expect(periodsOf([transition("pending")])[1]?.heldBy).toBe("agreement");
+    expect(periodsOf([transition("complete")])[1]?.heldBy).toBe("agreement");
+    expect(periodsOf([transition("ended"), transition("pending")])[1]?.heldBy).toBe("agreement");
+    expect(periodsOf([transition("replaced")])[1]?.heldBy).toBeUndefined();
+    expect(periodsOf([[talk("a", { agreement }), 1]])[1]?.heldBy).toBe("agreement");
+  });
+
+  it("holds exactly the filed range until the forum closes that claim", () => {
+    const filed = (name: string, from: number, through: number): Row => [
+      { type: "record-range-filed", case: name, forum: "urn:test:forum", from, through },
+      3,
+    ];
+    const closed = (name: string, forum = "urn:test:forum"): Row => [
+      { type: "forum-claim-closed", case: name, forum },
+      9,
+    ];
+    const rows: Row[] = [[talk("a"), 1], [talk("b"), 1], [talk("c"), 1], filed("one", 2, 3)];
+    const held = (extra: Row[]) =>
+      periodsOf([...rows, ...extra]).flatMap(({ seq, heldBy }) =>
+        heldBy === "open-claim" ? [seq] : [],
+      );
+    expect(held([])).toEqual([3]);
+    expect(held([closed("two")])).toEqual([3]);
+    expect(held([closed("one", "urn:test:another-forum")])).toEqual([3]);
+    expect(held([closed("one")])).toEqual([]);
+    expect(held([closed("one"), filed("one", 1, 2)])).toEqual([2]);
+    // Bounds that can't be read hold everything up to the filing.
+    expect(held([[{ type: "record-range-filed", case: "x", forum: "f" }, 3]])).toEqual([
+      1, 2, 3, 4, 5, 6,
+    ]);
+  });
+});
+
+const makers = {
+  memory: () => new MemoryLedger({ segmentMaxEntries: 3 }),
+  file: () => new FileLedger(ledgerPath(), { segmentMaxEntries: 3 }),
+};
+describe.each(Object.entries(makers))("removal from a %s ledger", (_name, make) => {
+  /** One conversation for each three entries; the activation is the first entry. */
+  const rows: Row[] = [
+    [talk("a"), 1],
+    [closing("a"), 1],
+    [talk("b"), 2],
+    [talk("b"), 2],
+    [closing("b"), 2],
+    [talk("c"), 10],
+    [talk("c"), 10],
+    [closing("c"), 10],
+    [talk("d"), 40],
+  ];
+  const kept = (extra: readonly Row[] = rows, stated: unknown = policy) => {
+    const made = fill(make(), extra, stated);
+    made.ledger.enableRangeCommitments();
+    made.ledger.keepByPolicy(policy);
+    return made;
+  };
+  const seqs = (ledger: EvidenceLedger) => ledger.entries().map(({ seq }) => seq);
+
+  it("does nothing before a period has ended", () => {
+    const { ledger } = kept();
+    const before = structuredClone(ledger.entries());
+    expect(ledger.prepareRemoval(day(30.9))).toBeUndefined();
+    // The clock is behind the last entry, so no period can be shown to have ended.
+    expect(ledger.prepareRemoval(day(39))).toBeUndefined();
+    expect(ledger.entries()).toEqual(before);
+  });
+
+  it("removes whole segments from the oldest end, and the rest verifies from the kept point", () => {
+    const { ledger, digest } = kept();
+    const before = structuredClone(ledger.entries());
+    const removal = required(ledger.prepareRemoval(day(40)));
+    // Nothing goes until the caller has saved the new head.
+    expect(ledger.entries().slice(0, before.length)).toEqual(before);
+    expect(verifyLedger(ledger.entries()).ok).toBe(true);
+    removal.remove();
+    expect(removal).toMatchObject({
+      segments: 3,
+      entries: 9,
+      through: { seq: 9, hash: before[8]?.hash },
+    });
+    const entries = ledger.entries();
+    expect(entries[0]).toEqual(before[9]);
+    expect(seqs(ledger)).toEqual([10, 11, 12, 13]);
+    expect(verifyLedgerAtHead(entries, ledger.head()).ok).toBe(true);
+    const point = required(keptPoint(entries));
+    expect(point).toEqual({
+      point: removal.through,
+      statement: digest,
+      activation: before[0],
+      witnessReceipts: [],
+    });
+    expect(
+      verifyLedgerRange(entries, point.point, ledger.head(), undefined, point.statement).ok,
+    ).toBe(true);
+    expect(
+      verifyLedgerRange(entries, point.point, ledger.head(), undefined, digestOf("another")),
+    ).toMatchObject({ ok: false, problem: "implementation statement is not in force" });
+    expect(
+      verifyLedgerRange(
+        entries,
+        { ...point.point, hash: digestOf("x") },
+        ledger.head(),
+        undefined,
+        digest,
+      ),
+    ).toMatchObject({ ok: false, problem: "anchor link" });
+    // The record goes on, and a second removal keeps a later point.
+    ledger.append(talk("e"), day(80), digest);
+    required(ledger.prepareRemoval(day(80))).remove();
+    expect(keptPoint(ledger.entries())?.activation).toEqual(before[0]);
+    expect(verifyLedgerAtHead(ledger.entries(), ledger.head()).ok).toBe(true);
+  });
+
+  it("stops at the first segment it can't remove and never takes one from the middle", () => {
+    // Conversation a is still running on day 20, so its segment stays and so does b's.
+    const { ledger } = kept([
+      [talk("a"), 1],
+      [talk("a"), 1],
+      ...rows.slice(2, 5),
+      [talk("a"), 20],
+      ...rows.slice(5),
+    ]);
+    expect(ledger.prepareRemoval(day(40))).toBeUndefined();
+    expect(seqs(ledger)).toHaveLength(11);
+    // Day 50 ends conversation a. Conversation d, on day 40, stays.
+    required(ledger.prepareRemoval(day(50))).remove();
+    expect(seqs(ledger)[0]).toBe(10);
+  });
+
+  it("keeps the segment that is still being written", () => {
+    const { ledger } = kept(rows.slice(0, 5));
+    // Six entries fill two segments, and the second is the current one.
+    expect(required(ledger.prepareRemoval(day(100))).through.seq).toBe(3);
+  });
+
+  it.each([
+    [
+      "an agreement in effect",
+      { type: "agreement", id: "urn:test:agreement", conversation: conversation("b") },
+    ],
+    [
+      "an open claim",
+      { type: "record-range-filed", case: "one", forum: "urn:test:forum", from: 3, through: 4 },
+    ],
+  ] as const)("keeps an entry held by %s long after its period", (_what, record) => {
+    const { ledger } = kept([...rows.slice(0, 5), [record, 2], ...rows.slice(5)]);
+    const before = structuredClone(ledger.entries());
+    // The hold also keeps the activation of its statement, which is in the first segment.
+    expect(ledger.prepareRemoval(day(4000))).toBeUndefined();
+    expect(ledger.entries()).toEqual(before);
+  });
+
+  it("removes the segments before a held one when another statement was in force there", () => {
+    const { ledger } = kept(rows.slice(0, 5));
+    const next = activation(policy, "2");
+    ledger.append(next.record, day(3), next.digest);
+    ledger.append(
+      {
+        type: "agreement",
+        id: "urn:test:agreement",
+        conversation: conversation("z"),
+      } as LedgerRecord,
+      day(3),
+      next.digest,
+    );
+    for (let i = 0; i < 4; i++) ledger.append(talk("z"), day(3), next.digest);
+    const removal = required(ledger.prepareRemoval(day(400), next.digest));
+    removal.remove();
+    expect(removal.through.seq).toBe(6);
+    expect(keptPoint(ledger.entries())?.activation?.record.digest).not.toBe(next.digest);
+    expect(verifyLedger(ledger.entries()).ok).toBe(true);
+  });
+
+  it("keeps the longer period an earlier statement published", () => {
+    const { ledger } = kept(rows, buildRecordPolicy({ period: "P90D" }));
+    expect(ledger.prepareRemoval(day(60))).toBeUndefined();
+    expect(required(ledger.prepareRemoval(day(91))).through.seq).toBe(3);
+  });
+
+  it("carries the witness receipts a remaining range relies on into the kept point", () => {
+    const receipt = (seq: number, hash: string, from?: number) => {
+      const body = { seq, hash, ...(from ? { interval: { from: { seq: from } } } : {}) };
+      return `e30.${Buffer.from(JSON.stringify(body)).toString("base64url")}.c2ln`;
+    };
+    const { ledger } = kept(rows);
+    const hash = (seq: number) => required(ledger.entries()[seq - 1]).hash;
+    const receipts = {
+      boundary: receipt(9, hash(9)),
+      forged: receipt(9, hash(8)),
+      removed: receipt(4, hash(4)),
+      spanning: receipt(10, hash(10), 6),
+      insideRemoved: receipt(7, hash(7), 3),
+      later: receipt(10, hash(10)),
+    };
+    for (const [name, value] of Object.entries(receipts))
+      ledger.append(
+        { type: "witness-receipt-held", receipt: value, name } as LedgerRecord,
+        day(41),
+      );
+    required(ledger.prepareRemoval(day(41))).remove();
+    expect(keptPoint(ledger.entries())?.witnessReceipts).toEqual([
+      receipts.boundary,
+      receipts.spanning,
+    ]);
+  });
+
+  it("needs a policy, and the statement in force", () => {
+    const { ledger } = fill(make(), rows);
+    expect(() => ledger.prepareRemoval(day(400))).toThrow("not kept under a record policy");
+    ledger.keepByPolicy(policy);
+    expect(() => ledger.prepareRemoval(day(400), digestOf("another"))).toThrow(
+      "activation interval",
+    );
+  });
+});
+
+describe("an altered kept point", () => {
+  function removed() {
+    const { ledger, digest } = fill(new MemoryLedger({ segmentMaxEntries: 3 }), [
+      [talk("a"), 1],
+      [closing("a"), 1],
+      [talk("b"), 40],
+    ]);
+    ledger.keepByPolicy(policy);
+    required(ledger.prepareRemoval(day(40), digest)).remove();
+    return { entries: structuredClone(ledger.entries()) as LedgerEntry[], digest };
+  }
+
+  it("fails when a member of the checkpoint is changed", () => {
+    const { entries } = removed();
+    const index = entries.findIndex(({ record }) => record.type === "ledger-checkpoint");
+    expect(verifyLedger(entries).ok).toBe(true);
+    for (const change of [
+      { lastPrunedSeq: 2 },
+      { lastPrunedHash: digestOf("x") },
+      { statement: digestOf("x") },
+      { implementation: undefined },
+      { witnessReceipts: ["x"] },
+    ]) {
+      const altered = structuredClone(entries);
+      const target = required(altered[index]);
+      altered[index] = { ...target, record: { ...target.record, ...change } };
+      expect(verifyLedger(altered).ok).toBe(false);
+    }
+  });
+
+  it("fails when the checkpoint is sealed with a kept statement its activation doesn't show", () => {
+    const { entries } = removed();
+    const [first] = entries;
+    const checkpoint = required(entries.find(({ record }) => record.type === "ledger-checkpoint"));
+    for (const [change, problem] of [
+      [{ statement: digestOf("x") }, "kept statement digest differs from the kept activation"],
+      [{ implementation: undefined }, "kept statement digest differs from the kept activation"],
+      [{ implementation: { seq: 1 } }, "invalid checkpointed implementation activation"],
+      [{ lastPrunedHash: digestOf("x") }, "missing prefix without a checkpoint"],
+    ] as const) {
+      // A writer that seals its own false kept point still can't make it agree with the rest.
+      const forged = new MemoryLedger();
+      const entry = forged.append({ ...checkpoint.record, ...change }, day(41), first?.statement);
+      expect(verifyLedger([required(first), entry])).toMatchObject({ ok: false, problem });
+    }
+  });
+
+  it("fails when an entry is missing from the middle", () => {
+    const { ledger } = fill(new MemoryLedger(), [
+      [talk("a"), 1],
+      [talk("a"), 1],
+      [talk("a"), 1],
+    ]);
+    const entries = [...ledger.entries()];
+    entries.splice(1, 1);
+    expect(verifyLedger(entries)).toMatchObject({ ok: false, problem: "sequence gap" });
+  });
+
+  it("does not reload in place of the entries that were removed", () => {
+    const { entries } = removed();
+    const last = required(entries.at(-1));
+    const head = { seq: last.seq, hash: last.hash };
+    const reloaded = MemoryLedger.from(entries, { expectedHead: head, segmentMaxEntries: 3 });
+    expect(reloaded.entries()).toEqual(entries);
+    expect(reloaded.entriesSince({ seq: 3, hash: required(entries[0]).prev })).toEqual(entries);
+    expect(() => reloaded.entriesSince({ seq: 2, hash: digestOf("x") })).toThrow(
+      "not on this ledger",
+    );
+    expect(() => MemoryLedger.from(entries.slice(0, 1), { expectedHead: head })).toThrow(
+      "missing prefix without a checkpoint",
+    );
+  });
+});
+
+describe("a file ledger whose agent published a policy", () => {
+  const many: Row[] = Array.from({ length: 12 }, (_, i) => [talk(`c${i}`), i * 100]);
+  const bounds = { segmentMaxEntries: 2, maxSegments: 1 };
+
+  it("is never pruned by count, even by a writer opened without the policy", () => {
+    const withPolicy = fill(new FileLedger(ledgerPath(), bounds), many);
+    expect(withPolicy.ledger.entries()).toHaveLength(13);
+    expect(withPolicy.ledger.segments()).toHaveLength(6);
+    const configured = new FileLedger(ledgerPath(), bounds);
+    configured.keepByPolicy(policy);
+    fill(configured, many, undefined);
+    expect(configured.entries()).toHaveLength(13);
+    expect(configured.preparePruning(day(5000))).toBeUndefined();
+  });
+
+  it("still prunes by count, with the same checkpoint, when no policy was published", () => {
+    const { record, digest } = activation();
+    const ledger = new FileLedger(ledgerPath(), bounds);
+    ledger.append(record, day(0), digest);
+    for (const [row, days] of many) ledger.append(row, day(days), digest);
+    expect(ledger.segments()).toHaveLength(1);
+    const checkpoint = ledger.entries().find((entry) => entry.record.type === "ledger-checkpoint");
+    expect(Object.keys(required(checkpoint).record)).toEqual([
+      "type",
+      "prunedSegments",
+      "lastPrunedSeq",
+      "lastPrunedHash",
+      "note",
+      "implementation",
+    ]);
+  });
+
+  it("leaves a verifiable record when removal is interrupted, and finishes it later", () => {
+    const path = ledgerPath();
+    const { ledger, digest } = fill(new FileLedger(path, bounds), many.slice(0, 4));
+    ledger.keepByPolicy(policy);
+    const [first] = ledger.segments();
+    ledger.prepareRemoval(day(2000), digest);
+    // Stopped after the first deletion of two.
+    rmSync(required(first));
+    const reopened = new FileLedger(path, bounds);
+    reopened.keepByPolicy(policy);
+    expect(verifyLedgerAtHead(reopened.entries(), reopened.head()).ok).toBe(true);
+    expect(keptPoint(reopened.entries())?.point.seq).toBe(2);
+    required(reopened.prepareRemoval(day(2000), digest)).remove();
+    expect(keptPoint(reopened.entries())?.point.seq).toBeGreaterThanOrEqual(4);
+    expect(verifyLedgerAtHead(reopened.entries(), reopened.head()).ok).toBe(true);
+    expect(existsSync(required(first))).toBe(false);
+  });
+
+  it("sets aside the entries recovery takes off the chain, and only under a policy", () => {
+    for (const stated of [policy, undefined]) {
+      const path = ledgerPath();
+      const { record, digest } = activation(stated);
+      const ledger = new FileLedger(path);
+      ledger.append(record, day(0), digest);
+      const head = ledger.append(talk("a"), day(1), digest);
+      const lost = [
+        ledger.append(talk("a"), day(2), digest),
+        ledger.append(talk("b"), day(3), digest),
+      ];
+      const reopened = new FileLedger(path);
+      reopened.recoverUncommittedSuffix({ seq: head.seq, hash: head.hash });
+      expect(reopened.entries()).toHaveLength(2);
+      const aside = readdirSync(join(path, "..")).filter((name) => name.includes(".uncommitted-"));
+      expect(aside).toHaveLength(stated ? 1 : 0);
+      for (const name of aside) expect(readLedgerSegment(join(path, "..", name))).toEqual(lost);
+    }
+  });
+});

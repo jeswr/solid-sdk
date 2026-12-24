@@ -11,9 +11,11 @@
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
+# AUTHORED-BY Claude Opus 5.6
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix sec: <https://w3id.org/security#> .
 @prefix awp: <https://w3id.org/jeswr/awp#> .
+@prefix ans: <https://answerableagents.org/ns#> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix vc: <https://www.w3.org/2018/credentials#> .
 @prefix odrl: <http://www.w3.org/ns/odrl/2/> .
@@ -1274,3 +1276,212 @@ awp:subjectConsentApprovalLevel a rdf:Property;
     rdfs:label "Subject consent approval level";
     rdfs:comment "The level stated in the subject's signed consent.";
     rdfs:domain awp:SubjectQueryRecord; rdfs:range xsd:string .
+
+# The record policy of accountability profile local-ledger 0.2 (AC-4a), and the entries it needs.
+ans:RecordPolicy a owl:Class;
+    rdfs:label "Record policy";
+    rdfs:comment "Who may read an agent's record, how long each entry is kept, what an entry still holds once the data it concerns is deleted, and what happens at the end of the period (AC-4a).".
+
+ans:RecordReader a owl:Class;
+    rdfs:label "Record reader";
+    rdfs:comment "One class of reader in a record policy, with the entries it may read.".
+
+ans:recordPolicy a rdf:Property;
+    rdfs:label "Record policy";
+    rdfs:comment "The record policy an agent publishes in its description (AC-4a, CORE-L-9).";
+    rdfs:domain rdfs:Resource;
+    rdfs:range ans:RecordPolicy.
+
+ans:recordReader a rdf:Property;
+    rdfs:label "Record reader";
+    rdfs:comment "A class of reader the policy admits. No other reader is admitted.";
+    rdfs:domain ans:RecordPolicy;
+    rdfs:range ans:RecordReader.
+
+ans:readerClass a rdf:Property;
+    rdfs:label "Reader class";
+    rdfs:comment "Whom the reader entry is about.";
+    rdfs:domain ans:RecordReader;
+    rdfs:range skos:Concept.
+
+ans:mayRead a rdf:Property;
+    rdfs:label "May read";
+    rdfs:comment "The entries the reader may read.";
+    rdfs:domain ans:RecordReader;
+    rdfs:range skos:Concept.
+
+ans:readOnlyFor a rdf:Property;
+    rdfs:label "Read only for";
+    rdfs:comment "The one purpose the reader may read the entries for.";
+    rdfs:domain ans:RecordReader;
+    rdfs:range skos:Concept.
+
+ans:recordPeriod a rdf:Property;
+    rdfs:label "Record period";
+    rdfs:comment "How long an entry is kept, counted from the entry's start. Stated in whole days, and at least 30 days under local-ledger 0.2.";
+    rdfs:domain ans:RecordPolicy;
+    rdfs:range xsd:duration.
+
+ans:timeForClaimsGiven a rdf:Property;
+    rdfs:label "Time for claims given";
+    rdfs:comment "Whether the domain profile gives a time for bringing a claim about an exchange.";
+    rdfs:domain ans:RecordPolicy;
+    rdfs:range xsd:boolean.
+
+ans:timeForClaims a rdf:Property;
+    rdfs:label "Time for claims";
+    rdfs:comment "How long after an exchange closes the domain profile lets a party bring a claim about it, in whole days.";
+    rdfs:domain ans:RecordPolicy;
+    rdfs:range xsd:duration.
+
+ans:afterDeletion a rdf:Property;
+    rdfs:label "After deletion";
+    rdfs:comment "What an entry still holds once the data it concerns is deleted.";
+    rdfs:domain ans:RecordPolicy;
+    rdfs:range skos:Concept.
+
+ans:endOfPeriod a rdf:Property;
+    rdfs:label "End of period";
+    rdfs:comment "What happens to an entry when its period ends.";
+    rdfs:domain ans:RecordPolicy;
+    rdfs:range skos:Concept.
+
+<https://answerableagents.org/ns/record-policy/principal> a skos:Concept;
+    rdfs:label "Principal";
+    rdfs:comment "The principal of the agent whose record it is.".
+
+<https://answerableagents.org/ns/record-policy/operator> a skos:Concept;
+    rdfs:label "Operator";
+    rdfs:comment "The operator of the agent.".
+
+<https://answerableagents.org/ns/record-policy/other-party> a skos:Concept;
+    rdfs:label "Other party";
+    rdfs:comment "The other party to an exchange.".
+
+<https://answerableagents.org/ns/record-policy/forum> a skos:Concept;
+    rdfs:label "Forum";
+    rdfs:comment "A forum that a claim is filed with.".
+
+<https://answerableagents.org/ns/record-policy/every-entry> a skos:Concept;
+    rdfs:label "Every entry";
+    rdfs:comment "Every entry of the record.".
+
+<https://answerableagents.org/ns/record-policy/witnessed-range> a skos:Concept;
+    rdfs:label "Witnessed range";
+    rdfs:comment "A witnessed range the reader is shown, and nothing more.".
+
+<https://answerableagents.org/ns/record-policy/filed-claim> a skos:Concept;
+    rdfs:label "Filed claim";
+    rdfs:comment "What a claim files under regulator-claim.".
+
+<https://answerableagents.org/ns/record-policy/run-and-repair> a skos:Concept;
+    rdfs:label "Run and repair";
+    rdfs:comment "Running and repairing the agent.".
+
+<https://answerableagents.org/ns/record-policy/entry-unchanged> a skos:Concept;
+    rdfs:label "Entry unchanged";
+    rdfs:comment "The entry stays byte for byte what it was, and the deletion is an entry of its own.".
+
+<https://answerableagents.org/ns/record-policy/oldest-segments-removed> a skos:Concept;
+    rdfs:label "Oldest segments removed";
+    rdfs:comment "Entries are removed in whole segments from the oldest end, and a point is kept that the rest verifies from.".
+
+ans:keptStatement a rdf:Property;
+    rdfs:label "Kept statement";
+    rdfs:comment "The digest of the implementation statement in force at the last entry removed.";
+    rdfs:domain awp:RecordCheckpoint;
+    rdfs:range xsd:string.
+
+ans:keptWitnessReceipts a rdf:Property;
+    rdfs:label "Kept witness receipts";
+    rdfs:comment "An ordered list of the signed witness receipts that name a removed point and that a remaining range relies on.";
+    rdfs:domain awp:RecordCheckpoint;
+    rdfs:range schema:ItemList.
+
+ans:RecordRangeFiled a owl:Class;
+    rdfs:label "Record range filed";
+    rdfs:comment "A range of the agent's own record that it filed with a forum. The entries in it are held until the forum closes the claim.".
+
+ans:ForumClaimClosed a owl:Class;
+    rdfs:label "Forum claim closed";
+    rdfs:comment "The forum's admitted decision that settles a claim the agent filed a range for.".
+
+ans:AgreementEnded a owl:Class;
+    rdfs:label "Agreement ended";
+    rdfs:comment "An agreement ended at the time or on the condition its own terms state.".
+
+ans:WitnessReceiptHeld a owl:Class;
+    rdfs:label "Witness receipt held";
+    rdfs:comment "A receipt another party signed for a point of this agent's record, kept with the record.".
+
+ans:forumCase a rdf:Property;
+    rdfs:label "Forum case";
+    rdfs:comment "The identifier of the case the forum opened for a claim.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+ans:forum a rdf:Property;
+    rdfs:label "Forum";
+    rdfs:comment "The forum a claim is filed with.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+ans:rangeFrom a rdf:Property;
+    rdfs:label "Range from";
+    rdfs:comment "The sequence number of the point the range follows, or 0 for the start of the record.";
+    rdfs:domain ans:RecordRangeFiled;
+    rdfs:range xsd:integer.
+
+ans:rangeThrough a rdf:Property;
+    rdfs:label "Range through";
+    rdfs:comment "The sequence number of the last entry in the range.";
+    rdfs:domain ans:RecordRangeFiled;
+    rdfs:range xsd:integer.
+
+ans:rangeSegmentDigest a rdf:Property;
+    rdfs:label "Range segment digest";
+    rdfs:comment "The digest of the signed record segment that was filed.";
+    rdfs:domain ans:RecordRangeFiled;
+    rdfs:range xsd:string.
+
+ans:forumDecisionDigest a rdf:Property;
+    rdfs:label "Forum decision digest";
+    rdfs:comment "The digest of the admitted decision statement.";
+    rdfs:domain ans:ForumClaimClosed;
+    rdfs:range xsd:string.
+
+ans:agreementEndCondition a rdf:Property;
+    rdfs:label "Agreement end condition";
+    rdfs:comment "The time or condition in the agreement's own terms that ended it.";
+    rdfs:domain ans:AgreementEnded;
+    rdfs:range xsd:string.
+
+ans:agreementEndedAt a rdf:Property;
+    rdfs:label "Agreement ended at";
+    rdfs:comment "The time the agreement ended.";
+    rdfs:domain ans:AgreementEnded;
+    rdfs:range xsd:dateTime.
+
+ans:witness a rdf:Property;
+    rdfs:label "Witness";
+    rdfs:comment "The agent that signed the receipt.";
+    rdfs:domain ans:WitnessReceiptHeld;
+    rdfs:range rdfs:Resource.
+
+ans:witnessedSequence a rdf:Property;
+    rdfs:label "Witnessed sequence";
+    rdfs:comment "The sequence number of the point the receipt names.";
+    rdfs:domain ans:WitnessReceiptHeld;
+    rdfs:range xsd:integer.
+
+ans:witnessedHash a rdf:Property;
+    rdfs:label "Witnessed hash";
+    rdfs:comment "The chain digest of the point the receipt names.";
+    rdfs:domain ans:WitnessReceiptHeld;
+    rdfs:range xsd:string.
+
+ans:witnessReceipt a rdf:Property;
+    rdfs:label "Witness receipt";
+    rdfs:comment "The signed receipt as received.";
+    rdfs:domain ans:WitnessReceiptHeld;
+    rdfs:range xsd:string.

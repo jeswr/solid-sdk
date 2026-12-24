@@ -9,6 +9,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
+// AUTHORED-BY Claude Opus 5.6
 import { parseRdfSync, type Term } from "@jeswr/fetch-rdf";
 import { isSafeAbsoluteIri, readLiteral, tryRead } from "@jeswr/model-runtime";
 import { RequiredAs, TermFrom } from "@rdfjs/wrapper";
@@ -73,6 +74,7 @@ const iri = (property: string, optional = false) => field("iri", property, optio
 const open = (property: string, optional = false) => field("open", property, optional);
 const list = (property: string, optional = false) => field("strings", property, optional);
 const at = field("time", "at");
+const ANS = "https://answerableagents.org/ns#";
 const SKOS = "http://www.w3.org/2004/02/skos/core#";
 const REASON_SCHEME = "https://answerableagents.org/ns/reason-codes";
 class ReasonConcept extends RdfNode {
@@ -127,6 +129,10 @@ interface PayloadSpec {
   readonly className: string;
   readonly fields: Readonly<Record<string, Field>>;
 }
+
+/** Classes from the first model are named in the AWP namespace; later ones carry a full IRI. */
+const classIri = ({ className }: PayloadSpec) =>
+  className.includes(":") ? className : AWP + className;
 
 const message: PayloadSpec = {
   className: "MessageRecord",
@@ -441,12 +447,57 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       lastPrunedHash: text("lastPrunedHash"),
       note: text("checkpointNote"),
       implementation: open("checkpointImplementation", true),
+      // Written only when entries are removed under a record policy (AC-4a).
+      statement: text(ANS + "keptStatement", true),
+      witnessReceipts: list(ANS + "keptWitnessReceipts", true),
+    },
+  },
+  "record-range-filed": {
+    className: ANS + "RecordRangeFiled",
+    fields: {
+      case: iri(ANS + "forumCase"),
+      forum: iri(ANS + "forum"),
+      conversation: iri("conversation"),
+      from: field("integer", ANS + "rangeFrom"),
+      through: field("integer", ANS + "rangeThrough"),
+      segment: text(ANS + "rangeSegmentDigest"),
+      at,
+    },
+  },
+  "forum-claim-closed": {
+    className: ANS + "ForumClaimClosed",
+    fields: {
+      case: iri(ANS + "forumCase"),
+      forum: iri(ANS + "forum"),
+      decision: text(ANS + "forumDecisionDigest"),
+      at,
+    },
+  },
+  "agreement-ended": {
+    className: ANS + "AgreementEnded",
+    fields: {
+      agreement: iri("agreement"),
+      conversation: iri("conversation"),
+      condition: text(ANS + "agreementEndCondition"),
+      endedAt: field("time", ANS + "agreementEndedAt"),
+      at,
+    },
+  },
+  "witness-receipt-held": {
+    className: ANS + "WitnessReceiptHeld",
+    fields: {
+      witness: iri(ANS + "witness"),
+      party: iri("party"),
+      seq: field("integer", ANS + "witnessedSequence"),
+      hash: text(ANS + "witnessedHash"),
+      receipt: text(ANS + "witnessReceipt"),
+      at,
     },
   },
 };
 
 export const REQUIRED_TYPED_RECORDS: ReadonlyMap<string, string> = new Map(
-  Object.entries(payloads).map(([type, spec]) => [type, AWP + spec.className]),
+  Object.entries(payloads).map(([type, spec]) => [type, classIri(spec)]),
 );
 
 function setTerm(node: RdfNode, predicate: string, value: Term): void {
@@ -615,7 +666,7 @@ for (const [type, spec] of Object.entries(payloads)) {
   registerModel(
     model,
     {
-      type: AWP + spec.className,
+      type: classIri(spec),
       fields: { type: { kind: "constant", term: RECORD_TYPE, constant: type }, ...spec.fields },
     },
     class extends RecordPayloadNode {
