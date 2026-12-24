@@ -26,6 +26,7 @@ it("the real demo inbox yields four named shares outside the demo storage, with 
     ["Trip budget", "sheets", "Viewer"],
     ["Weekend plans", "tasks", "Editor"],
     ["Team calendar", "calendar", "Viewer"],
+    ["A seed library for Little Lantern", "slides", "Viewer"],
   ]);
   expect(items.every((item) => item.sharedAt && item.sharedBy)).toBe(true);
   expect(items.every((item) => item.url.startsWith(FRIENDS_ROOT))).toBe(true);

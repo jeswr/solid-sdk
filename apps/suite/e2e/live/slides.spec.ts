@@ -2,6 +2,7 @@
 // Presentations shared between two real accounts on the live server.
 
 import { type Locator, type Page, test } from "@playwright/test";
+import { encodeRef } from "../../src/lib/refs";
 import { markKnownGap } from "./known-gaps";
 import { expect, pageErrors, type SignedIn, settled, signedIn } from "./people";
 
@@ -122,6 +123,25 @@ test("a presentation shared to edit carries the other person's change back", asy
   await page.reload();
   await page.getByRole("navigation", { name: "Slides" }).getByRole("button").nth(1).click();
   await expect(slideText(page)).toHaveText("By the gate, from ten");
+  await theirs.close();
+  await page.close();
+});
+
+test("a presentation reached through Drive opens in Slides", async () => {
+  const page = await alice.context.newPage();
+  await presentation(page, "Harvest supper");
+  await settled(page);
+  const deck = new URL(page.url()).searchParams.get("deck") as string;
+  const dialog = await openShare(page);
+  await shareWithBob(page, dialog, "Viewer");
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  // Drive hands it on, and Slides asks before Bob's account goes to Alice's pod.
+  const theirs = await openShared(`/drive/p/${encodeRef(deck)}`);
+  await expect(theirs).toHaveURL(/\/slides\?deck=/);
+  await expect(
+    theirs.getByText(/shared this presentation\. You can view and present it\./),
+  ).toBeVisible();
+  await expect(theirs.getByRole("heading", { name: "Harvest supper" }).first()).toBeVisible();
   await theirs.close();
   await page.close();
 });

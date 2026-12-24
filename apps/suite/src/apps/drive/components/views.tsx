@@ -30,11 +30,10 @@ import {
   parentOf,
 } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
-import { listDocuments } from "../lib/documents/documents";
+import { documentApp, listDocuments } from "../lib/documents/documents";
 import { keeperOf } from "../lib/documents/rules";
 import { listTrash, recentFiles, searchByName, trashFolderOf } from "../lib/operations/operations";
 import type { TrashEntry } from "../lib/operations/trash-index";
-import { isWorkbookAddress } from "../lib/preview/workbook";
 import { withInboxShares } from "../lib/sharing/inbox-rows";
 import { formatLocalDay, formatSize } from "../lib/view/view";
 import { loadTitles, useTitledItems, withTitles } from "../state/documents";
@@ -54,7 +53,7 @@ import { useDriveActions, useDriveUi } from "../state/ui";
 import { Breadcrumbs } from "./breadcrumbs";
 import { KeptBanner } from "./documents-view";
 import { type BrowserItem, FileBrowser } from "./file-browser";
-import { ForeignWorkbook, WorkbookRedirect } from "./foreign-workbook";
+import { ForeignDocument, WorkbookRedirect } from "./foreign-document";
 import { trashMenu } from "./item-menu";
 import { PreviewPage } from "./preview";
 import { RecentTiles } from "./recent-tiles";
@@ -174,11 +173,7 @@ export function FolderRefView() {
     );
   return (
     <ForeignPreviewScope url={url}>
-      {!isOwnStorage(url, session.storageUrl) && isWorkbookAddress(url) ? (
-        <ForeignWorkbook url={url} fallback={<FolderView url={url} />} />
-      ) : (
-        <FolderView url={url} />
-      )}
+      <ForeignDocument url={url} fallback={<FolderView url={url} />} />
     </ForeignPreviewScope>
   );
 }
@@ -513,7 +508,8 @@ export function SharedView() {
   }, [client, urls, version, updatePrefs]);
   const current = snapshot?.client === client && snapshot.urls === urls ? snapshot : undefined;
   // DRV-12: share notifications add rows (never requested until opened, then preview-only,
-  // except a spreadsheet, which Drive's page hands to Sheets once it has read its title).
+  // except a spreadsheet or presentation, which Drive's page hands to its app once it has read
+  // its title).
   const inbox = useSharedInbox(session);
   const items = useMemo<BrowserItem[]>(
     () =>
@@ -524,12 +520,14 @@ export function SharedView() {
         ),
         visibleSharedItems(inbox.items ?? [], hidden),
       ).map((row) => {
+        const app = documentApp(row, session.storageUrl);
+        if (app) return { ...row, app };
         if (row.kind !== "file" || row.contentType !== undefined) return row;
         // The URL names the file; the sender's title is display text only.
         const contentType = sharedContentType(nameOf(row.url));
         return contentType === undefined ? row : { ...row, contentType };
       }),
-    [saved, current?.missing, hidden, inbox.items],
+    [saved, current?.missing, hidden, inbox.items, session.storageUrl],
   );
   return (
     <FileBrowser
@@ -545,8 +543,8 @@ export function SharedView() {
           <Users aria-hidden="true" size={16} />
           <AlertDescription>
             Items appear here when someone notifies you that they shared them, or when you open
-            their link. Items from notifications open only as a preview, except spreadsheets, which
-            open in Sheets.
+            their link. Items from notifications open only as a preview, except spreadsheets and
+            presentations, which open in Sheets and Slides.
             {inbox.failure
               ? " Your inbox couldn't be read, so only items you've opened are listed."
               : ""}
@@ -605,7 +603,7 @@ export function PreviewRouteView() {
     );
   return (
     <ForeignPreviewScope url={url}>
-      <ResolvedPreviewRouteView url={url} />
+      <ForeignDocument url={url} fallback={<ResolvedPreviewRouteView url={url} />} />
     </ForeignPreviewScope>
   );
 }

@@ -46,10 +46,10 @@ describe("demo seed and binary fixtures", () => {
       .filter((path) => !path.startsWith("agent/"));
     // Groups & family adds two group records, two folder ACLs and the family sharing state.
     // The named demo app and folder grants (#521) add four more.
-    // Shared with me (#504) seeds four share notifications; the shared resources themselves live
+    // Shared with me (#504) seeds five share notifications; the shared resources themselves live
     // in the friends' pod (seed-friends), outside this storage.
     // Per-connection records (#595) add one record for each of the two demo assistants.
-    expect(nonAgentPaths).toHaveLength(113);
+    expect(nonAgentPaths).toHaveLength(114);
     expect(nonAgentPaths).toEqual(
       expect.arrayContaining([
         "groups/.acl",

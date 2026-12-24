@@ -2,13 +2,16 @@
 // AUTHORED-BY Claude Opus 5.5
 // An item that arrived as an inbox announcement stays preview-only once opened, and Drive's
 // Shared view never requests an announced URL on its own.
+import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { encodeRef } from "../src/lib/refs";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { h, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
   client: { list: vi.fn(), stat: vi.fn(), createFolder: vi.fn() },
   inbox: { items: [] as unknown[] },
+  push: vi.fn(),
 }));
 vi.mock("../src/apps/drive/state/shared-inbox", () => ({ useSharedInbox: () => mocks.inbox }));
 vi.mock("../src/apps/drive/lib/client/client", async (original) => ({
@@ -24,7 +27,7 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ ref: "" }),
   usePathname: () => "/drive/shared",
   useSearchParams: () => new URLSearchParams(),
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({ push: mocks.push, replace: vi.fn() }),
   notFound: () => {
     throw new Error("NOT_FOUND");
   },
@@ -105,6 +108,36 @@ it("the Shared view requests an opened URL on its own only if it was not announc
   expect(requested).toEqual([`${SENDER}pasted.txt`]);
   // The announced rows are still listed, from the stored metadata.
   expect(view.host.querySelectorAll("[data-url]")).toHaveLength(3);
+  await view.unmount();
+});
+
+it.each([
+  true,
+  false,
+])("opens another person's presentation through Drive's page (announced: %s)", async (announced) => {
+  const url = `${SENDER}slides/plan.ttl`;
+  localStorage.setItem(
+    prefsKey,
+    JSON.stringify({
+      openedShared: [
+        {
+          url,
+          name: "Plan",
+          openedAt: "2026-10-28T10:00:00Z",
+          ...(announced ? { announced } : {}),
+        },
+      ],
+    }),
+  );
+  const view = await mount(wrap(h(SharedView)));
+  const row = view.host.querySelector<HTMLElement>(`[data-url="${url}"]`);
+  // It keeps the name it was opened under, with the icon of Slides.
+  expect(row?.textContent).toContain("Plan");
+  expect(row?.querySelector(".drv-app-icon")).not.toBeNull();
+  await act(async () => row?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  expect(mocks.push).toHaveBeenCalledExactlyOnceWith(
+    `/drive/p/${encodeRef(url)}${announced ? "?from=announced" : ""}`,
+  );
   await view.unmount();
 });
 

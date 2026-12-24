@@ -69,6 +69,7 @@ const THINGS: Readonly<Record<string, string>> = {
   note: "a note",
   photo: "a photo",
   playlist: "a playlist",
+  presentation: "a presentation",
   spreadsheet: "a spreadsheet",
   task: "a task",
   "task-list": "a task list",

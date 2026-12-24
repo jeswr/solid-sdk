@@ -32,6 +32,14 @@ export async function seedShared(now: number): Promise<DemoSeedFile[]> {
       "Editor",
       3,
     ],
+    [
+      "slides",
+      `${FRIENDS_ROOT}slides/seed-library.ttl`,
+      "A seed library for Little Lantern",
+      "maya",
+      "Viewer",
+      5,
+    ],
     ["calendar", `${FRIENDS_ROOT}calendar/work.ttl`, "Team calendar", "sam", "Viewer", 4],
   ] as const) {
     const path = `inbox/shared-${id}.ttl`;

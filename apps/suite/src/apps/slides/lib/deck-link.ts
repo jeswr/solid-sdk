@@ -15,6 +15,11 @@ export function deckFromSearch(search: string): string | null {
   const value = new URLSearchParams(search).get(DECK_PARAM);
   return value && safeHttpIri(value) === value ? value : null;
 }
+/** Whether an address has the layout Slides gives a presentation: a file directly in `slides/`. */
+export function isDeckAddress(url: string): boolean {
+  const { pathname, search, hash } = new URL(url);
+  return !search && !hash && /\/slides\/[^/]+\.ttl$/.test(pathname);
+}
 /**
  * Whether a link may be followed. A presentation outside the reader's own server must be at a
  * public https address, so a link can't make their browser ask something on their own network.

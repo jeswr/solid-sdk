@@ -45,9 +45,10 @@ import {
 } from "../lib/client/client";
 import { unconfirmedIdentityMessage } from "../lib/client/commit";
 import { DriveDeletePendingError } from "../lib/client/deletion";
+import { isOwnStorage } from "../lib/client/ownership";
 import { DriveOperationInProgressError } from "../lib/client/source-operations";
 import { documentApp, documentHref } from "../lib/documents/documents";
-import { hrefFor, openHrefFor } from "../lib/files/urls";
+import { foreignHrefFor, hrefFor } from "../lib/files/urls";
 import type { FolderColour } from "../lib/model/prefs";
 import {
   type BatchResult,
@@ -593,15 +594,22 @@ export function useDriveActions() {
   const open = useCallback(
     (item: DriveItem, siblings?: readonly DriveItem[], setPreview?: DriveUiValue["setPreview"]) => {
       // An inbox announcement (DRV-12) opens only as Drive's own page, marked so that page keeps
-      // it preview-only and records where it came from. That page hands on only a spreadsheet, to
-      // Sheets, which reads it as cautiously: no account, no other address, nothing written.
-      if (item.kind === "folder" || (item as { announced?: boolean }).announced) {
+      // it preview-only and records where it came from. That page hands on only a spreadsheet or
+      // presentation, to an app that reads it as cautiously: no account, no other site's address
+      // unasked, nothing written.
+      const app = item.app ?? documentApp(item, session.storageUrl);
+      const foreign = !isOwnStorage(item.url, session.storageUrl);
+      if ((item as { announced?: boolean }).announced || (foreign && app)) {
         if (!mayLeavePreview()) return;
-        router.push(openHrefFor(item));
+        router.push(foreignHrefFor(item));
+        return;
+      }
+      if (item.kind === "folder") {
+        if (!mayLeavePreview()) return;
+        router.push(hrefFor(item));
         return;
       }
       // Documents from other suite apps open in their editor, not the generic preview.
-      const app = item.app ?? documentApp(item, session.storageUrl);
       if (app) {
         if (!mayLeavePreview()) return;
         router.push(documentHref(app, item.url));

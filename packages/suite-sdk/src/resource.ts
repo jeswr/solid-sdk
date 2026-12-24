@@ -6,6 +6,7 @@ import { canonicalize, NS } from "@jeswr/suite-vocab";
 export const sharedApps = [
   "docs",
   "sheets",
+  "slides",
   "notes",
   "tasks",
   "calendar",
@@ -39,6 +40,7 @@ const types: readonly [string, ResourceResolution["app"], string, ResourceResolu
   [`${NS.WF}Task`, "tasks", "task", "task"],
   [`${NS.WF}Tracker`, "tasks", "task-list", "task"],
   [`${NS.SCHEMA}SpreadsheetDigitalDocument`, "sheets", "spreadsheet", "document"],
+  [`${NS.SCHEMA}PresentationDigitalDocument`, "slides", "presentation", "document"],
   [`${NS.SCHEMA}TextDigitalDocument`, "notes", "note", "document"],
   [`${NS.POD_DOCS}Document`, "docs", "document", "document"],
   [`${NS.SCHEMA}DigitalDocument`, "docs", "document", "document"],
@@ -70,6 +72,13 @@ const hints: readonly [SharedApp, string, RegExp, RegExp, RegExp][] = [
     /(?:spreadsheet|excel|text\/csv)/,
     /\.(?:csv|xlsx?|ods)$/,
     /\/(?:sheets|pod-sheets)\//,
+  ],
+  [
+    "slides",
+    "presentation",
+    /(?:presentation|powerpoint)/,
+    /\.(?:pptx?|odp)$/,
+    /\/slides\/[^/]+\.ttl$/,
   ],
   ["notes", "note", /^application\/vnd\.jeswr\.note$/, /\.note$/, /\/(?:notes|pod-notes)\//],
   [
@@ -233,6 +242,8 @@ export function resolveSuiteResource(
     case "drive":
       if (kind === "folder") href = `/drive/f/${ref}`;
       break;
+    // Another person's presentation opens through Drive, which checks that it is one.
+    case "slides":
     case "photos":
     case "music":
       break;

@@ -11,7 +11,7 @@ import { SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { mapConcurrent } from "@/lib/parallel";
 import { encodeRef } from "@/lib/refs";
-import { deckHref } from "../../../slides/lib/deck-link";
+import { deckHref, isDeckAddress } from "../../../slides/lib/deck-link";
 import {
   type DocumentApp,
   type DriveClient,
@@ -55,14 +55,17 @@ export function documentNoun(app: DocumentApp): string {
   return NOUN[app];
 }
 
-/** The app that opens this item as a document, by where it is kept. */
+/**
+ * The app that opens this item as a document, by where it is kept. In another person's pod the
+ * address only suggests it: Drive's page for the item checks before the app opens.
+ */
 export function documentApp(
   item: Pick<DriveItem, "url" | "kind" | "workbook">,
   storageUrl: string,
 ): DocumentApp | undefined {
   if (item.workbook) return "sheets";
-  if (item.kind !== "file" || !item.url.endsWith(".ttl") || !isOwnStorage(item.url, storageUrl))
-    return undefined;
+  if (item.kind !== "file" || !item.url.endsWith(".ttl")) return undefined;
+  if (!isOwnStorage(item.url, storageUrl)) return isDeckAddress(item.url) ? "slides" : undefined;
   return DOCUMENT_FOLDERS.find(
     ([folder, app]) =>
       app !== "sheets" && isDirectChild(item.url, new URL(`${folder}/`, storageUrl).href),
