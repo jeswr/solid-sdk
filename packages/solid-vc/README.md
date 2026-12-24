@@ -103,7 +103,8 @@ generic boolean with no explanation. Neither function throws on what a credentia
   status, related-resource or proof member the data model here does not have (`@context` aside), a
   `null` or an empty list anywhere in a subject, a type or `id` that is not an IRI, and status
   entries or related resources that share an `id`. `issue` leaves `null` and empty lists out of the
-  credential it returns and throws on the rest, as does `countersign`. A custom suite that signs
+  credential it returns and throws on the rest, as does `countersign`. Code that
+  rebuilds a credential from RDF gets the same form from `withoutEmptyMembers`. A custom suite that signs
   more proof members lists them in `ProofSuite.signedMembers`.
 - **Dates are `xsd:dateTime`.** Any other `validFrom` or `validUntil`, or an invalid `now`, is
   `MALFORMED`, and `issue` throws. A date alone (`2027-01-01`) is not a `dateTime`.

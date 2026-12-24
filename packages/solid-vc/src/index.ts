@@ -55,6 +55,7 @@ export {
 export { canonicalNQuads, dataIntegrityHash } from "./canonicalize.js";
 // --- countersigning (a Data Integrity proof SET — G15b) --------------------
 export { type CountersignOptions, countersign } from "./countersign.js";
+export { withoutEmptyMembers } from "./coverage.js";
 // --- data model + RDF ------------------------------------------------------
 export {
   agentAuthorizationFromRdf,

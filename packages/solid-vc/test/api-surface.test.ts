@@ -123,6 +123,7 @@ const RUNTIME_SURFACE: ReadonlyArray<readonly [string, string]> = [
   ["verifyCredential", "function"],
   ["verifyRelatedResources", "function"],
   ["withStatusBit", "function"],
+  ["withoutEmptyMembers", "function"],
   ["wrapVc", "function"],
 ];
 
