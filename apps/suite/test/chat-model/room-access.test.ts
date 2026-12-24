@@ -71,6 +71,8 @@ function pod(root: string | undefined) {
       return answer(200, existing.etag, method === "GET" ? body : null);
     }
     if (method === "DELETE") {
+      if ([...files.keys()].some((child) => child !== url && child.startsWith(url)))
+        return answer(409);
       files.delete(url);
       return answer(204);
     }
@@ -273,22 +275,57 @@ const giving = (folder: string, agent: string, how: string) => `
   <${folder}.acr#c> <${ACP}apply> <${folder}.acr#p>. <${folder}.acr#p> <${ACP}anyOf> <${folder}.acr#m>;
     <${ACP}allow> <${ACL}Read>. <${folder}.acr#m> <${ACP}agent> <${agent}>.`;
 it.each([
-  ["someone removed", bob, "memberAccessControl", false],
-  ["everyone", `${ACP}PublicAgent`, "memberAccessControl", false],
-  ["someone still in the room", carol, "memberAccessControl", true],
-  ["the owner", alice, "memberAccessControl", true],
-  ["everyone, but only to its own listing", `${ACP}PublicAgent`, "accessControl", true],
-])("says so when the folder above a room still lets in %s", async (_, agent, how, confirmed) => {
+  ["the person", bob, "memberAccessControl", "chat/rooms/", false],
+  ["everyone", `${ACP}PublicAgent`, "memberAccessControl", "chat/", false],
+  ["the person, by the room's own folder", bob, "memberAccessControl", "chat/rooms/team/members/", false],
+  ["someone else", carol, "memberAccessControl", "chat/rooms/", true],
+  ["the owner", alice, "memberAccessControl", "chat/rooms/", true],
+  ["everyone, but only to its own listing", `${ACP}PublicAgent`, "accessControl", "chat/", true],
+])("says so when a folder still lets in %s after a removal", async (_, agent, how, folder, gone) => {
   const p = pod(rootAcr());
   await createRoom(p.fetch, storage, "team", { ...input, members: [bob, carol] });
-  const above = `${storage}chat/rooms/`;
+  const above = `${storage}${folder}`;
   p.files.set(`${above}.acr`, { body: giving(above, agent, how), etag: '"above"' });
   const removal = removeRoomMembers(p.fetch, storage, room, alice, [bob]);
-  if (confirmed) await removal;
-  else await expect(removal).rejects.toMatchObject({ code: "access-unverified" });
-  // What the room itself says is right either way.
+  if (gone) await removal;
+  else await expect(removal).rejects.toMatchObject({ code: "access-elsewhere" });
+  // What the room itself says is right either way, so a recheck of it succeeds.
   expect(await p.access(room)).toEqual({ [alice]: owns, [carol]: reads });
-  const check = repairRoomAccess(p.fetch, storage, room, alice);
-  if (confirmed) await check;
-  else await expect(check).rejects.toMatchObject({ code: "access-unverified" });
+  await repairRoomAccess(p.fetch, storage, room, alice);
+});
+
+it("asks the folders above too when the answer to a removal was lost", async () => {
+  const p = pod(rootAcr());
+  await createRoom(p.fetch, storage, "team", input);
+  const above = `${storage}chat/rooms/`;
+  p.files.set(`${above}.acr`, {
+    body: giving(above, bob, "memberAccessControl"),
+    etag: '"above"',
+  });
+  const lossy: typeof globalThis.fetch = async (target, init) => {
+    const response = await p.fetch(target, init);
+    return init?.method === "PUT" && String(target) === `${room}index.ttl`
+      ? new Response(null, { status: 502 })
+      : response;
+  };
+  await expect(removeRoomMembers(lossy, storage, room, alice, [bob])).rejects.toMatchObject({
+    code: "access-elsewhere",
+  });
+});
+
+it("does not call a removal done when a folder above could not be read", async () => {
+  const p = pod(rootAcr());
+  await createRoom(p.fetch, storage, "team", input);
+  p.failing.add(`${storage}chat/.acr`);
+  await expect(removeRoomMembers(p.fetch, storage, room, alice, [bob])).rejects.toMatchObject({
+    code: "access-unverified",
+  });
+});
+
+it("asks again about a pod that had no rules at its root", async () => {
+  const p = pod(undefined);
+  await createRoom(p.fetch, storage, "early", input);
+  p.files.set(`${storage}.acr`, { body: rootAcr(), etag: '"late"' });
+  await createRoom(p.fetch, storage, "team", input);
+  expect(await p.access(room)).toEqual({ [alice]: owns, [bob]: reads });
 });

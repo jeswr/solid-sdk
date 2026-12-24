@@ -858,25 +858,32 @@ async function syncAcl(
   return true;
 }
 /**
- * Whether a folder above the room lets someone in who is not in it. Under WAC a room's own rules
- * replace those above, so there is nothing to ask.
+ * Rejects with `access-elsewhere` when rules Chat does not own still let one of `people` into a
+ * room they were taken out of. Under ACP the rules of every folder above add up, and one on the
+ * room reaches the member folders, so Chat's own rules cannot keep them out. Under WAC each
+ * folder's own rules replace those above, so there is nothing to ask.
  */
-async function openFromAbove(
+async function assertShutOut(
   fetch: typeof globalThis.fetch,
   base: string,
   container: string,
   owner: string,
-): Promise<boolean> {
-  const own = await advertisedAcl(fetch, base, container);
-  if ((await accessModel(fetch, base, own, () => rootRules(fetch, base))) === "wac") return false;
-  const index = await loadChat(fetch, base, roomIndex(container));
-  const members = new Set((await readRoomLayout(container, index.dataset))?.members);
-  for (const folder of [base, `${base}chat/`, `${base}chat/rooms/`]) {
-    const rules = await advertisedAcl(fetch, base, folder);
-    const { document } = await optionalCondition(fetch, base, rules);
-    if (opensBelow(folder, rules, document.dataset, owner, members)) return true;
+  people: ReadonlySet<string>,
+): Promise<void> {
+  let open = false;
+  try {
+    const own = await advertisedAcl(fetch, base, container);
+    if ((await accessModel(fetch, base, own, () => rootRules(fetch, base))) === "wac") return;
+    const folders = [base, `${base}chat/`, `${base}chat/rooms/`, container, `${container}members/`];
+    for (const folder of folders) {
+      const rules = await advertisedAcl(fetch, base, folder);
+      const { document } = await optionalCondition(fetch, base, rules);
+      open ||= opensBelow(folder, rules, document.dataset, owner, people);
+    }
+  } catch (error) {
+    throw unverified(error);
   }
-  return false;
+  if (open) throw new ChatModelError("access-elsewhere");
 }
 /** The folder names Chat gives member containers (see `memberContainer`): 32 hex digits. */
 const MEMBER_FOLDER = /^[a-f0-9]{32}\/$/;
@@ -978,7 +985,6 @@ export async function repairRoomAccess(
   if (!layout || layout.memberContainers === undefined) throw new ChatModelError("invalid-input");
   if (layout.creator !== actor) throw new ChatModelError("not-author");
   if (!(await reconcile(fetch, base, container, actor, new Map()))) throw unverified();
-  if (await openFromAbove(fetch, base, container, actor)) throw unverified();
   return loadChat(fetch, base, roomIndex(container));
 }
 /**
@@ -994,6 +1000,8 @@ export async function repairRoomAccess(
  * When access cannot be confirmed afterwards (or the member-list write failed in a way that
  * leaves its outcome unknown and the recheck fails too), the call rejects with
  * `access-unverified`: they may still read the room until `repairRoomAccess` confirms.
+ * `access-elsewhere` means the room is right, but a rule the owner made on a folder still lets
+ * them in; only changing that rule helps.
  */
 export async function removeRoomMembers(
   fetch: typeof globalThis.fetch,
@@ -1033,10 +1041,11 @@ export async function removeRoomMembers(
       const now = await loadChat(fetch, base, index.url).catch(() => undefined);
       const listed = now && (await readRoomLayout(container, now.dataset))?.members;
       if (!now || !listed || removed.some((person) => listed.includes(person))) throw error;
+      await assertShutOut(fetch, base, container, actor, new Set(removed));
       return { document: now, removed };
     }
     if (!(await reconcile(fetch, base, container, actor, granted))) throw unverified();
-    if (await openFromAbove(fetch, base, container, actor).catch(() => true)) throw unverified();
+    await assertShutOut(fetch, base, container, actor, new Set(removed));
     return { document: { url: index.url, dataset, etag }, removed };
   }
 }

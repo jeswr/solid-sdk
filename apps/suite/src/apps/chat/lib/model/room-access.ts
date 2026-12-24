@@ -189,15 +189,15 @@ export function letsOthersWrite(
 }
 
 /**
- * Whether the ACP rules of a folder above a room let someone into the room who is not in it. ACP
- * adds up the rules of every folder above, so nothing written on the room can keep them out.
+ * Whether a folder's ACP rules may let one of `people` into what is in it. A rule that does not
+ * go by who someone is (everyone, anyone signed in, one app) may.
  */
 export function opensBelow(
   folder: string,
   document: string,
   dataset: DatasetCore,
   owner: string,
-  members: ReadonlySet<string>,
+  people: ReadonlySet<string>,
 ): boolean {
   const grants = acpGrants(folder, document, dataset, owner);
   return (
@@ -205,9 +205,8 @@ export function opensBelow(
     grants.some(
       ({ appliesTo, others }) =>
         appliesTo !== "resource" &&
-        others.some(
-          (clause) =>
-            !clause.some((subject) => subject.kind === "agent" && members.has(subject.webId)),
+        others.some((clause) =>
+          clause.every((subject) => subject.kind !== "agent" || people.has(subject.webId)),
         ),
     )
   );
