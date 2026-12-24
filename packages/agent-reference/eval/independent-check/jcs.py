@@ -7,8 +7,6 @@ from decimal import Decimal
 
 
 def _number(value):
-    if isinstance(value, bool):
-        raise TypeError("boolean is not a number")
     if isinstance(value, int):
         if abs(value) <= 2**53:
             return str(value)
