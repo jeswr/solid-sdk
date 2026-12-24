@@ -29,7 +29,8 @@ export function openWithSlidesState(
     writable?: boolean | undefined;
   },
 ): OpenWithSlidesState | undefined {
-  if (item.kind !== "file" || !isPresentationName(item.name)) return undefined;
+  // A document of another app is listed by its title, which can end like a file name.
+  if (item.kind !== "file" || item.app || !isPresentationName(item.name)) return undefined;
   const disabledReason = !isOwnStorage(item.url, context.storageUrl)
     ? SLIDES_FOREIGN_REASON
     : (item.size ?? 0) > MAX_PPTX_BYTES

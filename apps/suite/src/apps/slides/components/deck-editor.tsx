@@ -52,6 +52,7 @@ import { blankDeck, UNTITLED } from "../lib/templates";
 import { changedSlide, DECK_FIELD, historyShortcut } from "../state/history";
 import { useSlides } from "../state/slides-context";
 import { DeckPrint } from "./deck-print";
+import { deleteWithUndo } from "./delete-deck";
 import { EditorToolbar } from "./editor-toolbar";
 import { Filmstrip, type SlideActions, slideName } from "./filmstrip";
 import { Presenter } from "./presenter";
@@ -586,13 +587,8 @@ export function DeckEditor({
                   <DropdownMenuItem
                     variant="destructive"
                     onSelect={() => {
-                      const gone = store.resolveUrl(url);
-                      store.remove(gone);
+                      deleteWithUndo(store, store.resolveUrl(url), deck.name.trim() || UNTITLED);
                       onBack();
-                      toast.success(`Deleted “${deck.name.trim() || UNTITLED}”`, {
-                        action: { label: "Undo", onClick: () => store.undo(gone) },
-                        duration: 6000,
-                      });
                     }}
                   >
                     Delete presentation

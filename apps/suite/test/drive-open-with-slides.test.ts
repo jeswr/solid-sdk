@@ -32,6 +32,7 @@ describe("Open with Slides", () => {
     expect(state(talk)).toEqual({ kind: "convert" });
     expect(state({ ...talk, name: "Notes.md" })).toBeUndefined();
     expect(state({ ...talk, kind: "folder" })).toBeUndefined();
+    expect(state({ ...talk, app: "docs" })).toBeUndefined();
     const refused = (disabledReason: string) => ({ kind: "convert", disabledReason });
     expect(state({ ...talk, url: "https://pod.test/bob/Talk.pptx" })).toEqual(
       refused(SLIDES_FOREIGN_REASON),

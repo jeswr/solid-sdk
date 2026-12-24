@@ -38,6 +38,10 @@ interface Removal {
   item: StoredDeck;
   deadline: number;
   timer: ReturnType<typeof setTimeout> | undefined;
+  /** Set once the deletion is under way. */
+  running?: Promise<void>;
+  /** The file is on its way to Trash, so this can no longer be taken back here. */
+  moving?: boolean;
 }
 /** Snapshots remembered per presentation to recognise this store's own earlier writes. */
 const SENT_LIMIT = 4;
@@ -122,7 +126,11 @@ export class SlidesStore {
             url,
             item: removed.item,
             deadline: removed.deadline,
-            ...(this.unsaved.has(removed.item.url) ? { unsaved: true } : {}),
+            ...(this.unsaved.has(removed.item.url)
+              ? { unsaved: true }
+              : this.dirty.has(removed.item.url)
+                ? { edited: true }
+                : {}),
           })),
         }),
       );
@@ -204,10 +212,9 @@ export class SlidesStore {
         if (!this.inCollection(removed.url) || !Number.isFinite(removed.deadline)) continue;
         const item = this.decodeStored(removed.item);
         // An unsaved creation is never deleted from the pod, and an undo resumes creating it.
-        if (removed.unsaved === true) {
-          this.unsaved.add(item.url);
+        if (removed.unsaved === true) this.unsaved.add(item.url);
+        if (removed.unsaved === true || removed.edited === true)
           this.dirty.set(item.url, ++this.generation);
-        }
         const deletion: Removal = { item, deadline: removed.deadline, timer: undefined };
         deletion.timer = setTimeout(
           () => {
@@ -548,25 +555,42 @@ export class SlidesStore {
     this.trash.set(url, deletion);
     this.publish({ decks: this.state.decks.filter((entry) => entry.url !== url) });
   }
-  /** Whether the presentation is back; not if it was already deleted for good. */
+  /** Whether the presentation is back; not if it is already in Trash, or on its way there. */
   undo(url: string): boolean {
     const removed = this.trash.get(url);
-    if (!removed) return false;
+    if (!removed || removed.moving) return false;
+    this.putBack(url, removed);
+    return true;
+  }
+  private putBack(url: string, removed: Removal) {
     clearTimeout(removed.timer);
     this.trash.delete(url);
     this.publish({ decks: [removed.item, ...this.state.decks] });
-    if (this.dirty.has(url)) this.schedule();
-    return true;
+    if (this.dirty.has(removed.item.url)) this.schedule();
+  }
+  private deleteAfterUndo(url: string, removed: Removal): Promise<void> {
+    removed.running ??= this.deleteDeck(url, removed);
+    return removed.running;
   }
   /**
    * Deletes the presentation file only. Its uploaded images stay: another window, device or
    * unsaved draft may still show them, and unused uploads are not garbage-collected yet.
    */
-  private async deleteAfterUndo(url: string, removed: Removal) {
+  private async deleteDeck(url: string, removed: Removal) {
     if (this.saving) await this.saving;
     if (this.trash.get(url) !== removed) return;
+    removed.moving = true;
     try {
-      if (!this.unsaved.has(removed.item.url)) await this.repository.remove(removed.item);
+      if (!this.unsaved.has(removed.item.url)) {
+        // What comes back from Trash has to hold the last edits too.
+        if (this.dirty.has(removed.item.url)) {
+          const { deck } = removed.item;
+          this.remember(removed.item.url, deck);
+          removed.item = { ...(await this.repository.save(removed.item, deck)), deck };
+          this.dirty.delete(removed.item.url);
+        }
+        await this.repository.remove(removed.item);
+      }
       this.dirty.delete(url);
       this.dirty.delete(removed.item.url);
       this.unsaved.delete(removed.item.url);
@@ -575,7 +599,7 @@ export class SlidesStore {
       this.trash.delete(url);
       this.publish({});
     } catch {
-      this.undo(url);
+      this.putBack(url, removed);
       this.report("Couldn't delete this presentation. It has been restored.");
     }
   }

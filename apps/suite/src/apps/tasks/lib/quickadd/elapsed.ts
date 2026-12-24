@@ -22,7 +22,7 @@ const numbers: Record<string, number> = {
   few: 3,
   several: 7,
 };
-const amount = `(?:\\d+(?:\\.\\d+)?|half(?:\\s+an?)?|an?\\s+few|a?\\s*couple\\s*(?:of)?|after this|${Object.keys(numbers).join("|")})`;
+const amount = `(?:\\d+(?:\\.\\d+)?|half(?:\\s+an?)?|an?\\s+few|a?\\s*couple(?:\\s*of)?|after this|${Object.keys(numbers).join("|")})`;
 const units = [
   ["years?|yrs?|y", 12],
   ["quarters?|qtr", 3],
