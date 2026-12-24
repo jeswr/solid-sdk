@@ -66,7 +66,9 @@ be compared (except under `conflict: "perm"` with a matching permission, outside
 Supply every operand a policy may constrain. For a list value, permissions and duties need
 every member to comply; prohibitions need one.
 
-The readers never drop a limit. Unread constraints, targets and assignees leave a permission
+The readers never drop a limit. Terms from other vocabularies (such as a profile's) on a rule or
+constraint count as unread, except those that only describe it (RDFS, Dublin Core, SKOS, PROV).
+Unread constraints, targets and assignees leave a permission
 unmatched, unread duties stay unfulfilled, and an unread prohibition or policy-level term
 makes `parsePolicy`/`policyFromRdf` return `undefined`. Treat `undefined` as no permission,
 and an `undefined` result of `requestContextFromA2AIntent` as a refused request.

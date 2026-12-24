@@ -54,7 +54,7 @@ describe("permissions", () => {
       ),
     ],
     ["a target and an assignee", `odrl:target <${ASSET}> ; odrl:assignee <${AGENT}>`],
-    ["terms outside the ODRL namespace", 'ex:note "kept simple"'],
+    ["terms that only describe it", '<http://purl.org/dc/terms/description> "kept simple"'],
     [
       "a type, uid and assigner",
       `a odrl:Permission ; odrl:uid <urn:r:1> ; odrl:assigner <${ALICE}>`,
@@ -136,6 +136,17 @@ describe("permissions", () => {
     ["a duty with a refined action", "odrl:duty [ odrl:action [ rdf:value odrl:inform ] ]"],
     ["a duty with no action", `odrl:duty [ odrl:target <${ASSET}> ]`],
     ["another rule term this reader does not know", `odrl:output <${OTHER}>`],
+    ["a limit that a profile defines", "ex:onlyInCountry <urn:country:GB>"],
+    [
+      "a term of a near-miss namespace",
+      "<https://www.w3.org/ns/odrl/2/constraint> [ odrl:leftOperand odrl:recipient ]",
+    ],
+    [
+      "a constraint that a profile narrows",
+      constraint(
+        `odrl:leftOperand odrl:recipient ; odrl:operator odrl:eq ; odrl:rightOperand <${BOB}> ; ex:within "P1D"`,
+      ),
+    ],
   ])("does not grant with %s", async (_, terms) => {
     expect(decide(await read(permission(terms)))).not.toBe("permit");
   });

@@ -66,6 +66,7 @@ import {
   GraphBuilder,
   iriRef,
   isRefined,
+  limitingPredicates,
   type NodeRef,
   odrlPredicates,
   type PolicyNode,
@@ -642,9 +643,9 @@ const POLICY_TERMS: ReadonlySet<string> = new Set([
   ODRL_OBLIGATION,
 ]);
 
-/** Whether every ODRL term stated about `node` is one of `known`. */
+/** Whether every term stated about a rule, duty or constraint that may limit it is `known`. */
 function understood(node: TermWrapperType, known: ReadonlySet<string>): boolean {
-  return [...odrlPredicates(node)].every((predicate) => known.has(predicate));
+  return [...limitingPredicates(node)].every((predicate) => known.has(predicate));
 }
 
 /** The terms that name one thing outright: an IRI that no refinement narrows. */
@@ -683,7 +684,7 @@ function projectPolicy(
   node: PolicyNode,
   allowedActionIris: readonly string[],
 ): OdrlPolicy | undefined {
-  if (!understood(node, POLICY_TERMS)) return undefined;
+  if (![...odrlPredicates(node)].every((term) => POLICY_TERMS.has(term))) return undefined;
   const type = firstPolicyType(node.types);
   const profiles = [...node.profiles].filter((t) => t.termType === "NamedNode").map((t) => t.value);
   const assigner = firstIri(node.assigners);

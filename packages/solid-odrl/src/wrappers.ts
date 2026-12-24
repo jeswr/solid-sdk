@@ -25,7 +25,6 @@ import {
 import { DataFactory, Store } from "n3";
 import {
   LEGACY_ODRLD_NS,
-  ODRL,
   ODRL_ACTION,
   ODRL_AGREEMENT,
   ODRL_ASSIGNEE,
@@ -110,11 +109,34 @@ class AliasedTermSet extends Set<TermWrapperType> {
 
 /** Every ODRL-namespace predicate stated about `node` in its dataset. */
 export function odrlPredicates(node: TermWrapperType): Set<string> {
-  const out = new Set<string>();
-  for (const quad of node.dataset.match(node as unknown as Term)) {
-    if (quad.predicate.value.startsWith(ODRL)) out.add(quad.predicate.value);
-  }
-  return out;
+  return new Set(
+    [...predicates(node)].filter((iri) => /^https?:\/\/www\.w3\.org\/ns\/odrl\//.test(iri)),
+  );
+}
+
+/** Vocabularies whose terms describe a rule and never limit it. */
+const DESCRIBING = [
+  "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+  "http://www.w3.org/2000/01/rdf-schema#",
+  "http://www.w3.org/2004/02/skos/core#",
+  "http://www.w3.org/ns/prov#",
+  "http://purl.org/dc/terms/",
+  "http://purl.org/dc/elements/1.1/",
+];
+
+/** The predicates stated about `node` that may limit it: a profile can define its own. */
+export function limitingPredicates(node: TermWrapperType): Set<string> {
+  return new Set(
+    [...predicates(node)].filter(
+      (iri) => !DESCRIBING.some((vocabulary) => iri.startsWith(vocabulary)),
+    ),
+  );
+}
+
+function predicates(node: TermWrapperType): Set<string> {
+  return new Set(
+    [...node.dataset.match(node as unknown as Term)].map((quad) => quad.predicate.value),
+  );
 }
 
 /** Whether `term` carries an `odrl:refinement`: it then stands for only part of what it names. */
