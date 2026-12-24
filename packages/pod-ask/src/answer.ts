@@ -1,0 +1,518 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * Answers a question from the items of a pod, with rules and word counts only: no model, no
+ * network, no clock but the one it is given. Whatever a sentence states comes from its sources.
+ */
+
+import { type Answerer, about, occurrence, type Question } from "./answers/common.js";
+import { compared, comparison } from "./answers/compare.js";
+import { attribute, missingAttribute, owned, reachable, who } from "./answers/facts.js";
+import { done, list, tasks, topic } from "./answers/lists.js";
+import { messages } from "./answers/messages.js";
+import { balances, payer, spending } from "./answers/money.js";
+import { contents, excerpt, guide } from "./answers/text.js";
+import {
+  agenda,
+  around,
+  arrival,
+  company,
+  edge,
+  howLong,
+  howOften,
+  next,
+  order,
+  venue,
+  when,
+  where,
+  whole,
+} from "./answers/times.js";
+import { Calendar, daysBetween } from "./calendar.js";
+import { Claims } from "./claims.js";
+import { Corpus, type Entry, fact } from "./corpus.js";
+import type { AnswerOptions, PodAnswer, PodItem } from "./items.js";
+import { measured, measureOf } from "./measures.js";
+import { capital, clean, isOver, join, quote } from "./phrases.js";
+import { type Reading, read } from "./reading.js";
+import { introduces, isStop, words } from "./words.js";
+
+const MAX_QUESTION = 2000;
+
+/** Most specific first. Each one leaves a question that it does not understand to the next. */
+const ANSWERERS: readonly Answerer[] = [
+  arrival,
+  balances,
+  attribute,
+  missingAttribute,
+  reachable,
+  payer,
+  spending,
+  howLong,
+  howOften,
+  who,
+  messages,
+  next,
+  done,
+  tasks,
+  owned,
+  edge,
+  agenda,
+  venue,
+  company,
+  when,
+  where,
+  missingAttribute,
+  contents,
+  guide,
+  list,
+  topic,
+  excerpt,
+];
+
+interface Indexed {
+  readonly key: string;
+  readonly corpus: Corpus;
+}
+/** The last index of each list of items: several questions are usually asked of one reading. */
+const indexed = new WeakMap<readonly PodItem[], Indexed>();
+function corpusOf(items: readonly PodItem[], options: AnswerOptions): Corpus {
+  // Only the days that times fall on are in the index, so it outlives the moment it was made.
+  const key = `${options.timeZone ?? ""}|${options.owner ?? ""}|${items.length}`;
+  const known = indexed.get(items);
+  const calendar = new Calendar(options.now, options.timeZone);
+  const corpus = new Corpus(
+    items,
+    calendar,
+    options.owner,
+    known?.key === key ? known.corpus : undefined,
+  );
+  indexed.set(items, { key, corpus });
+  return corpus;
+}
+
+export function answerQuestion(
+  question: string,
+  items: readonly PodItem[],
+  options: AnswerOptions,
+): PodAnswer {
+  const corpus = corpusOf(items, options);
+  const answer = solve(question, corpus);
+  const followUps = follow(answer, question, corpus);
+  return followUps.length ? { ...answer, followUps } : answer;
+}
+
+function solve(question: string, corpus: Corpus): PodAnswer {
+  const asked = question
+    .slice(0, MAX_QUESTION)
+    .replace(/\p{Surrogate}/gu, "\ufffd")
+    .replace(/\s+/gu, " ")
+    .trim();
+  const limit = comparison(asked);
+  const against = limit && compared(limit, solveOne(limit.question, corpus));
+  return against ?? both(asked, corpus) ?? solveOne(asked, corpus);
+}
+
+/** "Did Maya email me or did I email Maya?" is two questions, when each has an answer. */
+function both(asked: string, corpus: Corpus): PodAnswer | undefined {
+  const [, one, two] =
+    /^((did|do|does|have|has|is|are|was|were) .+?),? or ((?:did|do|does|have|has|is|are|was|were) .+)$/iu
+      .exec(asked)
+      ?.filter((_, at) => at !== 2) ?? [];
+  if (!one || !two) return undefined;
+  const answers = [solveOne(one, corpus), solveOne(two, corpus)];
+  const plain = answers.every(
+    ({ kind, unchecked, understood }) => kind !== "excerpt" && !unchecked && understood,
+  );
+  if (!plain || answers[0]?.text === answers[1]?.text) return undefined;
+  return {
+    kind: answers.every(({ kind }) => kind === "not-found") ? "not-found" : "list",
+    text: answers.map(({ text }) => text).join(" "),
+    sources: [...new Set(answers.flatMap(({ sources }) => sources))],
+    understood: answers.map(({ understood }) => understood).join("; "),
+  };
+}
+
+function solveOne(asked: string, corpus: Corpus): PodAnswer {
+  if (!/[\p{L}\p{N}]/u.test(asked))
+    return { kind: "not-found", text: "Ask a question about something in your pod.", sources: [] };
+  if (!corpus.entries.length)
+    return { kind: "not-found", text: "Your pod has nothing to answer from yet.", sources: [] };
+  const reading = read(asked, corpus);
+  if (reading.impossible)
+    return {
+      kind: "not-found",
+      text: `There is no such date as ${quote(reading.impossible, 40)}.`,
+      sources: [],
+      unchecked: [reading.impossible],
+    };
+  const stranger = reading.mentions.find((mention) => mention.stranger);
+  if (stranger) {
+    const names = join(stranger.people.slice(0, 3).map(({ name }) => clean(name, 60)));
+    return {
+      kind: "not-found",
+      text: `Nothing in your pod mentions ${quote(stranger.stranger ?? "", 60)}. The closest ${stranger.people.length === 1 ? "name is" : "names are"} ${names}.`,
+      sources: [],
+      understood: `Something about ${quote(stranger.stranger ?? "", 60)}`,
+    };
+  }
+  const context: Question = { corpus, reading };
+  const anchored = anchor(context);
+  let closest: PodAnswer | undefined;
+  const attempts: [attempt: Question, answerer: Answerer][] = [
+    [context, order],
+    ...(anchored ? ANSWERERS.map((one): [Question, Answerer] => [anchored.context, one]) : []),
+    ...ANSWERERS.map((one): [Question, Answerer] => [context, one]),
+  ];
+  for (const [attempt, answerer] of attempts) {
+    const using = anchored && attempt === anchored.context ? anchored : undefined;
+    const claims = new Claims(attempt.reading, using?.applied);
+    const found = answerer({ ...attempt, claims });
+    if (!found) continue;
+    const left = claims.left(found, corpus);
+    if (left.length) {
+      // Another reading may take every word into account. If none does, the first one stands.
+      closest ??= caveated(found, left);
+      continue;
+    }
+    if (closest && !["fact", "list", "total"].includes(found.kind)) continue;
+    const answer = whole(found, attempt);
+    const corrected = reading.corrected
+      .map(([from, to]) => ` (reading ${quote(from, 40)} as ${quote(to, 40)})`)
+      .join("");
+    return measured(
+      {
+        ...answer,
+        ...(answer.understood ? { understood: `${answer.understood}${corrected}` } : {}),
+        ...(using ? { sources: [...new Set([...answer.sources, using.item])] } : {}),
+      },
+      measureOf(found),
+    );
+  }
+  return closest ?? notFound(reading, corpus);
+}
+
+/** What was found, without a yes or no, and after it says which words were left out. */
+function caveated(answer: PodAnswer, left: readonly string[]): PodAnswer {
+  const words = join(left.slice(0, 3).map((word) => quote(word, 60)));
+  const text = answer.text
+    .replace(/^(?:Yes|No)[.,] /u, "")
+    .replace(/^Not completely free: you/u, "You")
+    .replace(/^Not yet\. /u, "");
+  const { sources } = answer;
+  return {
+    ...answer,
+    kind: sources.length ? "excerpt" : "not-found",
+    text: sources.length
+      ? `I couldn't take ${words} into account, so this is only the closest I found. ${capital(text)}`
+      : `I couldn't take ${words} into account. Without that: ${text}`,
+    unchecked: left,
+  };
+}
+
+/** Turns "before the launch" into a period, for questions about what falls in it. */
+function anchor(context: Question):
+  | {
+      context: Question;
+      item: PodItem;
+      applied: readonly (readonly [start: number, end: number])[];
+    }
+  | undefined {
+  const { reading } = context;
+  if (
+    /\bwhen\b|\bwhere\b|\bhow (?:long|many (?:days|weeks|months|nights|sleeps|hours))\b/u.test(
+      reading.full,
+    )
+  )
+    return undefined;
+  const period = around(context);
+  if (!period) return undefined;
+  const { entry, word, ...span } = period;
+  const dropped = (term: string) =>
+    entry.title.has(term) || entry.side.has(term) || entry.body.has(term);
+  // "What is on during the trip?" asks for anything, not for trips.
+  const place = (wanted: (term: string, word: string) => boolean) =>
+    reading.tokens.findIndex((token) => wanted(reading.termOf(token), token.word));
+  const inside = place((term) => reading.kindStems.has(term)) > place((_, said) => said === word);
+  const terms = reading.terms.filter((term) => !dropped(term));
+  const applied = reading.tokens
+    .filter(
+      (token) =>
+        token.word === word ||
+        dropped(reading.termOf(token)) ||
+        (inside && reading.kindStems.has(reading.termOf(token))),
+    )
+    .map(({ start, end }) => [start, end] as const)
+    .concat(reading.taken);
+  const { kind, ...others } = reading;
+  return {
+    item: entry.item,
+    applied,
+    context: {
+      ...context,
+      reading: {
+        ...others,
+        ...(kind && !inside ? { kind } : {}),
+        period: span,
+        terms,
+        subject: reading.subject.filter((term) => !dropped(term)),
+        mentions: reading.mentions.filter(({ stems }) => !stems.every(dropped)),
+      },
+    },
+  };
+}
+
+function notFound(reading: Reading, corpus: Corpus): PodAnswer {
+  const missing = reading.said.find(
+    ({ term }) => !corpus.knows(term) && !reading.kindStems.has(term),
+  );
+  const first = missing?.word;
+  const topic = about(reading);
+  const understood = topic ? `Anything${topic}` : undefined;
+  return {
+    kind: "not-found",
+    text: first
+      ? isThing(reading, missing.term, first)
+        ? `Nothing in your pod mentions ${quote(first, 60)}.`
+        : `I didn't understand ${quote(first, 60)}, so I can't answer that.`
+      : "Nothing in your pod answers that.",
+    sources: [],
+    ...(understood ? { understood } : {}),
+  };
+}
+
+/** A name or a thing that somebody could have saved, and not an everyday word of the question. */
+function isThing({ tokens, termOf }: Reading, term: string, typed: string): boolean {
+  const at = tokens.findIndex((token) => termOf(token) === term);
+  const before = tokens[at - 1]?.word;
+  return (
+    // "dentist" alone, or a few words without a question around them.
+    tokens.every(({ word }) => !isStop(word)) ||
+    /^\p{Lu}|\d/u.test(at > 0 ? typed : "") ||
+    (!!before && introduces(before)) ||
+    // "Get to paris" names a place, and "want to skip" does not.
+    (before === "to" &&
+      /^(?:go|going|get|went|been|trip|travel|flight|fly|train|way|sent|send|wrote)$/u.test(
+        tokens[at - 2]?.word ?? "",
+      ))
+  );
+}
+
+/** "my passport" for “Alice's passport”, or the title in quotation marks. */
+function named(item: PodItem, corpus: Corpus): string {
+  const title = clean(item.title, 60);
+  const own = /^(\p{L}+)['’]s /u.exec(title);
+  const mine = own?.[1] !== undefined && own[1] === corpus.owner?.split(" ")[0];
+  return mine ? `my ${title.slice(own[0].length)}` : quote(title);
+}
+const saved = (name: string, corpus: Corpus) =>
+  corpus.entries.some(({ item }) => item.kind === "contact" && item.title === name);
+const givenName = (name: string) => clean(name.split(" ")[0] ?? name, 40);
+
+/** Questions of a fixed form about an item. They are offered only after they have been tried. */
+function questionsOn(entry: Entry, corpus: Corpus): string[] {
+  const { item } = entry;
+  const title = named(item, corpus);
+  const to = fact(item, "to")?.value;
+  const span = occurrence(entry, corpus, false);
+  const over = !!span && isOver(span, corpus);
+  const { today } = corpus.calendar;
+  const countdown = (name: string) =>
+    !item.occurrences && span && daysBetween(today, span.start.day) > 1
+      ? [`How long until ${name}?`]
+      : [];
+  switch (item.kind) {
+    case "booking":
+    case "trip": {
+      const place = clean(to ?? item.location ?? item.title, 40)
+        .split(",")
+        .at(-1)
+        ?.trim();
+      if (!place) return [];
+      if (over)
+        return [
+          `How much did I spend on ${place}?`,
+          `Where did we stay in ${place}?`,
+          `Tell me about ${place}`,
+        ];
+      return [
+        `Where am I staying in ${place}?`,
+        `Who is coming to ${place}?`,
+        `What is my booking reference for ${place}?`,
+        ...countdown(place),
+        `Which tasks are about ${place}?`,
+      ];
+    }
+    case "event":
+      return [
+        ...(item.location && !item.occurrences
+          ? [`${over ? "Where was" : "Where is"} ${title}?`]
+          : []),
+        ...countdown(title),
+        `Which tasks are about ${title}?`,
+      ];
+    case "task":
+      return [
+        "Which tasks are overdue?",
+        "What do I need to do this week?",
+        ...(item.group && !/^inbox$/iu.test(item.group)
+          ? [`What is left to do for ${clean(item.group, 40)}?`]
+          : []),
+      ];
+    case "contact": {
+      const name = givenName(item.title);
+      return [
+        `What did ${name} say last?`,
+        `When do I see ${name} next?`,
+        `What is ${name}'s email address?`,
+        `What is ${name}'s phone number?`,
+      ];
+    }
+    case "transaction":
+      return [
+        ...(item.group && (item.amount?.value ?? 0) < 0
+          ? [`How much did I spend on ${clean(item.group, 40).toLowerCase()} last month?`]
+          : []),
+        "What did I spend the most on this month?",
+        "What was my biggest payment last month?",
+      ];
+    case "chat":
+    case "email":
+      return item.from && !corpus.isOwner(item.from) && saved(item.from, corpus)
+        ? [
+            `When do I see ${givenName(item.from)} next?`,
+            `What is ${givenName(item.from)}'s email address?`,
+            "Which emails are unread?",
+          ]
+        : ["Which emails are unread?"];
+    default:
+      return fact(item, "expires")
+        ? [`When does ${title} expire?`, "What expires in the next two months?"]
+        : [];
+  }
+}
+
+const same = (a: string, b: string) =>
+  words(a.toLowerCase()).join(" ") === words(b.toLowerCase()).join(" ");
+function follow(answer: PodAnswer, question: string, corpus: Corpus, limit = 3): string[] {
+  const found: string[] = [];
+  const texts = new Set([answer.text]);
+  const sources = new Set(answer.sources.slice(0, 3));
+  const options = corpus.entries
+    .filter(({ item }) => sources.has(item))
+    .sort((a, b) => answer.sources.indexOf(a.item) - answer.sources.indexOf(b.item))
+    .flatMap((entry) => questionsOn(entry, corpus));
+  for (const option of [...options, "What is on today?", "What is next in my calendar?"]) {
+    if (found.length === limit) break;
+    if (same(option, question) || found.some((other) => same(other, option))) continue;
+    const reply = solve(option, corpus);
+    // Never offer a question that this pod cannot answer, or one with the same answer again.
+    if (reply.kind === "not-found" || reply.kind === "excerpt" || texts.has(reply.text)) continue;
+    texts.add(reply.text);
+    found.push(option);
+  }
+  return found;
+}
+
+/**
+ * The items that have most to do with a question, for a caller that gives them to an
+ * `AnswerModel`: what the answer was made from, then the closest other texts.
+ */
+export function relevantItems(
+  question: string,
+  items: readonly PodItem[],
+  options: AnswerOptions,
+  limit = 8,
+): PodItem[] {
+  const corpus = corpusOf(items, options);
+  const { subject } = read(question.slice(0, MAX_QUESTION), corpus);
+  const close = corpus.entries
+    .map((entry) => ({ entry, score: corpus.bm25(entry, subject) }))
+    .filter(({ entry, score }) => score > 0 && corpus.relevance(entry, subject).coverage >= 0.4)
+    .sort((a, b) => b.score - a.score)
+    .map(({ entry }) => entry.item);
+  return [...new Set([...solve(question, corpus).sources, ...close])].slice(0, limit);
+}
+
+const offers = ({ kind, unchecked }: PodAnswer) => kind !== "not-found" && !unchecked;
+
+/** Example questions that this pod can answer, each about a different kind of thing in it. */
+export function suggestQuestions(
+  items: readonly PodItem[],
+  options: AnswerOptions,
+  limit = 6,
+): string[] {
+  const corpus = corpusOf(items, options);
+  const { now, today } = corpus.calendar;
+  const ahead = corpus.entries
+    .filter(({ spans }) => spans.some(({ start }) => start.at > now.at))
+    .sort(
+      (a, b) =>
+        (a.spans.find(({ start }) => start.at > now.at)?.start.at ?? 0) -
+        (b.spans.find(({ start }) => start.at > now.at)?.start.at ?? 0),
+    );
+  const first = (kind: PodItem["kind"], test: (item: PodItem) => boolean = () => true) =>
+    (
+      ahead.find(({ item }) => item.kind === kind && test(item)) ??
+      corpus.entries.find(({ item }) => item.kind === kind && test(item))
+    )?.item;
+  const journey = ahead.find(({ item }) => item.kind === "booking" && fact(item, "to"))?.item;
+  const messages = corpus.entries
+    .filter(
+      ({ item }) =>
+        (item.kind === "chat" || item.kind === "email") && item.from && !corpus.isOwner(item.from),
+    )
+    .sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0));
+  const correspondent = messages.find(({ item }) =>
+    corpus.entries.some(
+      (entry) =>
+        entry.item.kind === "contact" &&
+        entry.item.title === item.from &&
+        fact(entry.item, "email"),
+    ),
+  )?.item.from;
+  const groups = new Map<string, number>();
+  for (const { item, date } of corpus.entries)
+    if (
+      item.kind === "transaction" &&
+      item.group &&
+      !/^transfers?$/iu.test(item.group) &&
+      (item.amount?.value ?? 0) < 0 &&
+      date?.day.slice(0, 7) === today.slice(0, 7)
+    )
+      groups.set(item.group, (groups.get(item.group) ?? 0) + 1);
+  const category = [...groups].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const expiry = ({ item }: Entry) => corpus.calendar.read(fact(item, "expires")?.value)?.day ?? "";
+  const expiring = corpus.entries
+    .filter((entry) => expiry(entry) >= today)
+    .sort(
+      (a, b) =>
+        Number(b.title.has("passport")) - Number(a.title.has("passport")) ||
+        expiry(a).localeCompare(expiry(b)),
+    )[0]?.item;
+  const event = first("event", (item) => !item.occurrences && !!item.location);
+  const candidates = [
+    ...(journey
+      ? [
+          `When do I ${/flight/iu.test(fact(journey, "type")?.value ?? "") ? "fly" : "travel"} to ${clean(fact(journey, "to")?.value ?? "", 40)}?`,
+        ]
+      : []),
+    "Which tasks are overdue?",
+    "What is on tomorrow?",
+    ...(category
+      ? [`How much did I spend on ${clean(category, 40).toLowerCase()} this month?`]
+      : []),
+    ...(correspondent ? [`What did ${givenName(correspondent)} say last?`] : []),
+    ...(expiring ? [`When does ${named(expiring, corpus)} expire?`] : []),
+    ...(event ? [`Where is ${named(event, corpus)}?`] : []),
+    ...(correspondent ? [`What is ${givenName(correspondent)}'s email address?`] : []),
+    "What do I need to do this week?",
+    "What is next in my calendar?",
+    ...(first("note") ? [`What is in ${quote(first("note")?.title ?? "", 50)}?`] : []),
+    ...(first("document") ? [`What is in ${quote(first("document")?.title ?? "", 50)}?`] : []),
+  ];
+  const found: string[] = [];
+  for (const question of candidates) {
+    if (found.length === limit) break;
+    if (!found.includes(question) && offers(solve(question, corpus))) found.push(question);
+  }
+  return found;
+}

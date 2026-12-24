@@ -70,11 +70,9 @@ export function addCsp(html) {
     .join(" ");
   const policy = [
     "default-src 'none'",
-    // The only WebAssembly in the build is sparq's pod store (static/media/sparq_wasm_bg.*.wasm,
-    // loaded by its wasm-bindgen glue chunk); compiling it needs 'wasm-unsafe-eval', which still
-    // refuses JavaScript eval and inline code. Drop the keyword when sparq_wasm_bg leaves the
-    // native bundle; writeCsp fails while the keyword outlives the module.
-    `script-src ${staticSources} 'wasm-unsafe-eval' ${scriptHashes}`,
+    // Nothing in the native build uses WebAssembly, so compiling it is refused as well as
+    // JavaScript eval. writeCsp fails if a module arrives, because it could not run.
+    `script-src ${staticSources} ${scriptHashes}`,
     "script-src-attr 'none'",
     `worker-src ${staticSources}`,
     // Radix's scroll lock (react-style-singleton) and Sonner insert <style> elements at
@@ -103,13 +101,10 @@ export function addCsp(html) {
   return result;
 }
 
-export const wasmModule = /(?:^|[\\/])sparq_wasm_bg[^\\/]*\.wasm$/;
-
 export async function writeCsp(exportDir) {
   const paths = await filesUnder(exportDir);
-  // 'wasm-unsafe-eval' exists only for this module: once it is gone, remove the keyword.
-  if (!paths.some((path) => wasmModule.test(path)))
-    throw new Error("No sparq_wasm_bg module in the export: drop 'wasm-unsafe-eval'");
+  if (paths.some((path) => path.endsWith(".wasm")))
+    throw new Error("WebAssembly in the export: script-src needs 'wasm-unsafe-eval' to run it");
   for (const path of paths) {
     if (!path.endsWith(".html")) continue;
     await writeFile(path, addCsp(await readFile(path, "utf8")));

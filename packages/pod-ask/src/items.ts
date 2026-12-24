@@ -1,0 +1,133 @@
+// AUTHORED-BY Claude Opus 5.6
+
+/** What a pod item is, in the words a person would use for it. */
+export type PodItemKind =
+  | "event"
+  | "task"
+  | "contact"
+  | "note"
+  | "document"
+  | "sheet"
+  | "slides"
+  | "chat"
+  | "email"
+  | "transaction"
+  | "booking"
+  | "trip"
+  | "journal"
+  | "place"
+  | "recipe"
+  | "bookmark"
+  | "media"
+  | "other";
+
+/** A single labelled value, such as a booking reference, a phone number or an expiry date. */
+export interface PodFact {
+  /** Lower-case label in plain words: "email", "phone", "booking reference", "expires". */
+  label: string;
+  /** Shown as it is. Dates are ISO 8601 when `kind` is "date". */
+  value: string;
+  kind?: "date" | "email" | "phone" | "reference" | "text";
+}
+
+export interface PodOccurrence {
+  start: string;
+  end?: string;
+}
+
+/**
+ * Labels that `answerQuestion` knows more about than their name: "email", "phone", "address",
+ * "birthday", "organisation", "expires", "number", "issued by", "booking reference",
+ * "flight number", "type" ("flight", "train", "stay" and so on for a booking), "from", "to",
+ * "assigned to", "status" ("unread") and "part of" (a parent category). Any other label can be
+ * asked for by its own words, for example "balance" or "servings".
+ */
+
+/**
+ * One thing from the owner's pod, reduced to what a question can be answered from. The caller
+ * reads the pod and maps its RDF to items; this package never fetches or parses RDF.
+ * Text is untrusted data: it is quoted, never followed.
+ */
+export interface PodItem {
+  /** Address of the thing itself (its RDF subject, with a fragment where it has one). */
+  url: string;
+  kind: PodItemKind;
+  /** Suite app slug that opens it. */
+  app: string;
+  /** The page that opens it, for a caller that links its sources. Never part of an answer. */
+  href?: string;
+  title: string;
+  /** Plain text of its body, if it has one. */
+  text?: string;
+  /**
+   * Start and end of an event, booking or trip: an ISO day (all day) or an ISO instant.
+   * An `end` that is a day is the last day itself, not the day after it.
+   */
+  start?: string;
+  end?: string;
+  /**
+   * Every time it takes place, soonest first, when there is more than one: a repeating event
+   * near today, or the visits to a place. `start` and `end` are then one of these.
+   */
+  occurrences?: readonly PodOccurrence[];
+  /**
+   * For a repeating event: the first and last ISO day that `occurrences` was written out for. A
+   * side is left out when nothing is missing there. An answer about another day says so.
+   */
+  repeats?: { from?: string; to?: string };
+  /** When a task is due: an ISO day or an ISO instant. */
+  due?: string;
+  done?: boolean;
+  /** When it was sent, written, paid or saved; for a task that is done, when it was finished. */
+  date?: string;
+  /** Money paid out is negative and money received is positive, as on a bank statement. */
+  amount?: { value: number; currency: string };
+  /**
+   * Spending category, project, notebook, calendar or chat name. A move between the owner's own
+   * accounts has the group "Transfers", so that it never counts as spending or income.
+   */
+  group?: string;
+  /** Names of the people in it: attendees, participants, the sender of a message. */
+  people?: readonly string[];
+  /** Who wrote or sent it, if someone in particular did. */
+  from?: string;
+  location?: string;
+  facts?: readonly PodFact[];
+  modified?: string;
+}
+
+/** `answerQuestion` reads the clock and calendar only from here, so answers are repeatable. */
+export interface AnswerOptions {
+  now: Date;
+  /** IANA zone in which "today" and event times are read. Defaults to the runtime's own. */
+  timeZone?: string;
+  /** The owner's name, so "I" and "my" can be told apart from other people. */
+  owner?: string;
+}
+
+export interface PodAnswer {
+  /**
+   * `fact`: one direct answer. `list`: a sentence and the matching items. `total`: a sum or a
+   * count, with the items it was made from. `excerpt`: the closest text, when the question was
+   * not understood as one of the others. `not-found`: nothing in the pod answers it.
+   */
+  kind: "fact" | "list" | "total" | "excerpt" | "not-found";
+  /** The answer in one or two plain sentences, for example "You fly on Friday 8 January at 09:40." */
+  text: string;
+  /** What the answer was made from, most relevant first. Everything in `text` comes from these. */
+  sources: readonly PodItem[];
+  /**
+   * For a source that repeats, the time that the answer is about, by its `url`: a lesson "last
+   * Tuesday" is not the next one.
+   */
+  times?: Readonly<Record<string, PodOccurrence>>;
+  /** How the question was read, for example "Tasks due before today", so a misreading shows. */
+  understood?: string;
+  /**
+   * Words of the question that the answer did not take into account. `text` names them, never says
+   * yes or no, and gives only the closest thing that was found.
+   */
+  unchecked?: readonly string[];
+  /** Questions that would follow naturally and that this pod can answer. */
+  followUps?: readonly string[];
+}

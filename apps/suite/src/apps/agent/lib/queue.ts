@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { type ActionProposal, decisionCovers, type Transmission } from "@jeswr/agent-model";
 import type { ApprovalExplanation } from "./approval-details";
+import { type Problem, proposalProgress } from "./proposal-state";
 import type { DisplayApproval } from "./readers";
 
 export { shownProposalDigest } from "@jeswr/agent-model";
@@ -16,11 +18,11 @@ export interface PendingApproval {
   /** Approved a while ago and still not acted on, for example because the agent's copy differs. */
   overdue: boolean;
   needsNewApproval: boolean;
-  state: "pending" | "approved" | "denied" | "sent";
+  /** `failed` is an approved request whose latest attempt didn't clearly succeed. */
+  state: "pending" | "approved" | "denied" | "sent" | "failed";
+  problem?: Problem;
   verification: DisplayApproval["verification"];
 }
-/** The agent acts within a minute of an approval it accepts; past this, say that it hasn't. */
-const OVERDUE_MS = 5 * 60_000;
 /** Display reducer. Only verified approvals may settle the queue; it never grants send authority. */
 export function pendingApprovals(
   proposals: readonly ActionProposal[],
@@ -63,18 +65,27 @@ export function pendingApprovals(
           ),
       );
       const needsNewApproval = !sent && !current && decisions.length > 0;
+      const {
+        state: reached,
+        problem,
+        overdue,
+      } = proposalProgress(proposal, approvals, transmissions, now);
+      const failed = reached === "failed" && current?.decision === "approve" && problem;
       const state = sent
         ? "sent"
-        : current?.decision === "approve"
-          ? "approved"
-          : current?.decision === "deny"
-            ? "denied"
-            : "pending";
+        : failed
+          ? "failed"
+          : current?.decision === "approve"
+            ? "approved"
+            : current?.decision === "deny"
+              ? "denied"
+              : "pending";
       if (proposal.state !== "proposed" && state === "pending") return [];
       return [
         {
           proposal,
           state,
+          ...(failed ? { problem: failed } : {}),
           reason:
             proposal.intent.parameters.prohibited === true
               ? "Never"
@@ -83,8 +94,7 @@ export function pendingApprovals(
                 : "Ask first",
           expiresIn: Date.parse(proposal.validUntil) - now,
           approvedAwaitingSend: state === "approved",
-          overdue:
-            state === "approved" && !!current && now - Date.parse(current.createdAt) > OVERDUE_MS,
+          overdue: state === "approved" && overdue === true,
           needsNewApproval,
           verification:
             current?.verification ??

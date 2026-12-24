@@ -1,37 +1,45 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useCallback, useMemo } from "react";
 import type { Row, Unreadable } from "./client";
-import { collection } from "./collections";
-import { type Query, useAgentQuery, useAgentTick, useAgentWorkspace } from "./hooks";
+import { collection, metadataOf } from "./collections";
+import { type Query, useAgentQuery, useAgentTick, useAgentWorkspace, useSteady } from "./hooks";
+import { type MemoryRequest, memoryRequests, readMemoryRequests } from "./memory";
+import type { ProposalProgress } from "./proposal-state";
 import { type PendingApproval, pendingApprovals } from "./queue";
-import { loadedRecords, readApprovals, readOutbox, readProposals } from "./readers";
-import { createAgentVerifier } from "./verify";
+import { loadedRecords } from "./readers";
+import { type RequestRecords, useRequestRecords } from "./use-requests";
 
-export function useApprovalQueue(): Query<Row<PendingApproval>[]> {
+export interface ApprovalWork {
+  queue: Query<Row<PendingApproval>[]>;
+  memories: Query<Row<MemoryRequest>[]>;
+  /** Keep a decision this screen has just saved on show until it has been read back. */
+  hold: RequestRecords["hold"];
+}
+/** A decision saved here a moment ago counts, although the pod hasn't been read since. */
+const settledHere = (row: PendingApproval, { state }: ProposalProgress): PendingApproval =>
+  row.state === "pending" && (state === "approved" || state === "denied")
+    ? { ...row, state, needsNewApproval: false, approvedAwaitingSend: state === "approved" }
+    : row;
+/**
+ * Everything the agent has asked the owner, from one read of the owner's decisions. `follow` keeps
+ * asking what came of the approved ones, for a screen that shows it.
+ */
+export function useApprovalWork({ follow = false } = {}): ApprovalWork {
   const { client, session } = useAgentWorkspace();
   // A stable tick: Date.now() per render would rebuild the queue and re-run its consumers'
   // effects on every render.
   const now = useAgentTick();
-  // One query per container, so a change reloads only the affected reader.
-  const proposals = useAgentQuery(client.paths.proposals, readProposals, 300);
-  const approvals = useAgentQuery(
-    client.paths.approvals,
-    (c) => readApprovals(c, createAgentVerifier(session)),
-    300,
+  // What is on screen stays there while any of it is read again.
+  const { proposals, approvals, outbox, progress, hold, reload } = useRequestRecords({ follow });
+  const staged = useSteady(
+    useAgentQuery(client.paths.memoryPending, (c) => readMemoryRequests(c, session.webId), 300),
+    client.paths.memoryPending,
   );
-  const outbox = useAgentQuery(client.paths.outbox, readOutbox, 300);
-  const reloadProposals = proposals.reload;
-  const reloadApprovals = approvals.reload;
-  const reloadOutbox = outbox.reload;
-  const reload = useCallback(() => {
-    reloadProposals();
-    reloadApprovals();
-    reloadOutbox();
-  }, [reloadProposals, reloadApprovals, reloadOutbox]);
   // Memoised so consumers can key effects on the result without re-running every render.
-  return useMemo((): Query<Row<PendingApproval>[]> => {
+  const queue = useMemo((): Query<Row<PendingApproval>[]> => {
     if (proposals.status !== "ready") return { ...proposals, reload };
     if (approvals.status !== "ready") return { ...approvals, reload };
     if (outbox.status !== "ready") return { ...outbox, reload };
@@ -41,6 +49,7 @@ export function useApprovalQueue(): Query<Row<PendingApproval>[]> {
     );
     return {
       status: "ready",
+      failed: proposals.failed || approvals.failed || outbox.failed,
       reload,
       data: collection(
         [
@@ -51,12 +60,14 @@ export function useApprovalQueue(): Query<Row<PendingApproval>[]> {
             loadedRecords(outbox.data),
             now,
             complete,
-          ).map((record) => ({
-            record,
-            url: record.proposal.id,
-            etag: null,
-            verified: record.verification,
-          })),
+          )
+            .map((record) => settledHere(record, progress(record.proposal)))
+            .map((record) => ({
+              record,
+              url: record.proposal.id,
+              etag: null,
+              verified: record.verification,
+            })),
         ],
         {
           truncated: proposals.data.truncated,
@@ -67,5 +78,34 @@ export function useApprovalQueue(): Query<Row<PendingApproval>[]> {
         },
       ),
     };
-  }, [proposals, approvals, outbox, reload, now]);
+  }, [proposals, approvals, outbox, progress, reload, now]);
+  const reloadStaged = staged.reload;
+  const reloadApprovals = approvals.reload;
+  const reloadMemories = useCallback(() => {
+    reloadStaged();
+    reloadApprovals();
+  }, [reloadStaged, reloadApprovals]);
+  const memories = useMemo((): Query<Row<MemoryRequest>[]> => {
+    if (staged.status !== "ready") return { ...staged, reload: reloadMemories };
+    if (approvals.status !== "ready") return { ...approvals, reload: reloadMemories };
+    const { complete } = approvals.data;
+    const decisions = loadedRecords(approvals.data);
+    return {
+      status: "ready",
+      failed: staged.failed || approvals.failed,
+      reload: reloadMemories,
+      data: collection(
+        staged.data.map((row) =>
+          "record" in row
+            ? {
+                ...row,
+                record: memoryRequests([row.record], decisions, now, complete)[0] as MemoryRequest,
+              }
+            : row,
+        ),
+        metadataOf(staged.data),
+      ),
+    };
+  }, [staged, approvals, reloadMemories, now]);
+  return { queue, memories, hold };
 }

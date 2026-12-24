@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { recordToTurtle } from "@jeswr/agent-model";
@@ -67,7 +68,7 @@ async function setup(page: Page) {
     .getByRole("dialog")
     .getByRole("button", { name: "Set up this device", exact: true })
     .click();
-  await expect(page.getByText("Key ready", { exact: true })).toBeVisible();
+  await expect(page.getByText("This device can approve", { exact: true })).toBeVisible();
 }
 
 async function inspect(page: Page, screenshot: string) {
@@ -103,36 +104,40 @@ test("8: registry accounts stay private, show conflicts and write verified owner
         ),
     )
     .toBe(true);
-  await expect(
-    page.getByText("Two different handles recorded — pick one", { exact: true }).first(),
-  ).toBeVisible();
   const conflicts = loadedRecords(await readAccounts(fixture.client)).filter(
     (row) => row.inventory?.identityConflicts.length,
   );
   expect(conflicts.length).toBeGreaterThan(0);
-  // A static warning row, not a live alert, so several conflicts don't each interrupt.
-  await expect(page.locator(".agent-banner[role='alert']")).toHaveCount(0);
+  await inspect(page, `accounts-${info.project.name}`);
+  // Nothing here is connected yet, so the list stays short and the choice is on the account itself.
+  const conflicting = conflicts[0]?.id.split("/").at(-1)?.replace(".ttl", "");
+  await page.goto(`/agent/accounts/${conflicting}`);
   const warning = page
-    .locator(".agent-banner")
-    .filter({ hasText: "Two different handles recorded — pick one" })
-    .first();
-  await warning.getByText("How to resolve this", { exact: true }).click();
+    .locator(".agent-notice")
+    .filter({ hasText: "Two different addresses are saved for this account." });
+  await expect(warning).toBeVisible();
+  // A static warning, not a live alert.
+  await expect(page.locator(".agent-notice[role='alert']")).toHaveCount(0);
+  await warning.getByText("How to fix this", { exact: true }).click();
   await expect(warning).toContainText("Only you can make this choice.");
   const account = fixture.report.settings.connections.find(
     (row) => row.channel === "email" && row.provider === "google",
   );
   expect(account).toBeDefined();
   const hash = account?.channelHandles[0] as string;
-  const card = page
-    .locator("[data-agent-account]")
-    .filter({ hasText: `Account hash: ${hash.slice(0, 16)}` });
-  const send = card.getByRole("switch", { name: /^Send for/ });
+  await page.goto(`/agent/accounts/${account?.id}`);
+  const card = page.locator("[data-agent-account]");
+  // The fingerprint is a technical detail, out of the way until it is asked for.
+  await expect(card.getByText(hash, { exact: true })).toBeHidden();
+  await card.getByText("Technical details", { exact: true }).click();
+  await expect(card.getByText(hash, { exact: true })).toBeVisible();
+  const send = card.getByRole("switch", { name: /^Send messages for/ });
   await expect(send).toBeDisabled();
   await expect(
-    card.locator(`[title="Your permissions don't let the agent send on this account yet"]`),
+    card.getByText("Your permissions don't let your agent send from here yet."),
   ).toBeVisible();
-  const read = card.getByRole("switch", { name: /^Read for/ });
-  for (const name of ["Read", "Triage", "Draft", "Send"]) {
+  const read = card.getByRole("switch", { name: /^Read messages for/ });
+  for (const name of ["Read messages", "Sort messages", "Draft replies", "Send messages"]) {
     await expect(card.getByRole("switch", { name: new RegExp(`^${name} for`) })).not.toBeChecked();
   }
   await read.focus();
@@ -158,12 +163,12 @@ test("8: registry accounts stay private, show conflicts and write verified owner
       restrictions: { read: true },
     });
   await page.reload();
-  await expect(card.getByRole("switch", { name: /^Read for/ })).toBeChecked();
+  await expect(card.getByRole("switch", { name: /^Read messages for/ })).toBeChecked();
   const html = await page.content();
   for (const privateValue of [...fixture.handles, ...fixture.refs])
     expect(html).not.toContain(privateValue);
-  await inspect(page, `accounts-${info.project.name}`);
-  await card.getByRole("button", { name: "Connect…", exact: true }).click();
+  await inspect(page, `account-switches-${info.project.name}`);
+  await card.getByRole("button", { name: /^Connect/ }).click();
   // Scoped by name: at narrow widths the account detail is itself a dialog.
   const sheet = page.getByRole("dialog", { name: /^Connect / });
   await expect(sheet).toContainText(
@@ -174,8 +179,7 @@ test("8: registry accounts stay private, show conflicts and write verified owner
     expect(await page.content()).not.toContain(privateValue);
   await inspect(page, `account-connect-${info.project.name}`);
   await sheet.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(card.getByRole("button", { name: "Connect…", exact: true })).toBeFocused();
-  await card.getByRole("link", { name: /^View / }).click();
+  await expect(card.getByRole("button", { name: /^Connect/ })).toBeFocused();
   await page.getByRole("button", { name: "Disconnect", exact: true }).click();
   await expect(page.getByRole("alertdialog")).toBeVisible();
   await inspect(page, `account-disconnect-${info.project.name}`);
@@ -193,7 +197,7 @@ test("8: registry accounts stay private, show conflicts and write verified owner
     .getByRole("alertdialog")
     .getByRole("button", { name: "Disconnect", exact: true })
     .click();
-  await expect(page.getByText("Disabled", { exact: true })).toBeVisible();
+  await expect(page.getByText("Disconnected", { exact: true })).toBeVisible();
   await expect
     .poll(async () =>
       loadedRecords(
@@ -208,7 +212,7 @@ test("8: registry accounts stay private, show conflicts and write verified owner
       ),
     )
     .toMatchObject({ kind: "SetBindingState", verification: "verified", binding: "gmail" });
-  await expect(page.getByRole("button", { name: "Connect…", exact: true })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Connect again", exact: true })).toBeFocused();
   expect(
     loadedRecords(await readAccounts(fixture.client)).filter(
       (row) => row.inventory?.identityConflicts.length,
@@ -225,19 +229,25 @@ test("8: Send becomes available only after verified permissions name its binding
     true,
   );
   await page.goto("/agent/accounts/gmail");
-  const send = page.getByRole("switch", { name: "Send for Personal Gmail", exact: true });
+  const send = page.getByRole("switch", { name: "Send messages for Personal Gmail", exact: true });
   await expect(send).toBeDisabled();
   await page.goto("/agent/permissions");
-  await page.getByRole("button", { name: "Tests between my accounts", exact: true }).click();
-  await page.getByRole("button", { name: "Preview permissions", exact: true }).click();
-  await page.getByRole("button", { name: "Sign and activate", exact: true }).click();
+  await page.getByRole("button", { name: "Try it out", exact: true }).click();
+  await page.getByRole("button", { name: "Sign and start using", exact: true }).click();
   await expect(page.getByText("Your permissions have been saved.", { exact: true })).toBeVisible();
   await page.goto("/agent/accounts/gmail");
   await expect(send).toBeEnabled();
+  // The sample account may send already. Exercise both directions.
+  await expect(send).toBeChecked();
   await send.focus();
   await page.keyboard.press("Space");
+  await expect(send).not.toBeChecked();
+  await page.keyboard.press("Space");
   await expect(send).toBeChecked();
-  for (const name of ["Triage", "Draft"]) {
+  for (const [name, field] of [
+    ["Sort messages", "triage"],
+    ["Draft replies", "draft"],
+  ] as const) {
     const toggle = page.getByRole("switch", { name: `${name} for Personal Gmail`, exact: true });
     // Seeded triage is already enabled. Exercise both directions through the signed path.
     const value = (await toggle.getAttribute("aria-checked")) !== "true";
@@ -253,7 +263,7 @@ test("8: Send becomes available only after verified permissions name its binding
           (row) =>
             row.target === `${daemon.client.paths.accounts}gmail.ttl` &&
             row.verification === "verified" &&
-            row.restrictions?.[name === "Triage" ? "triage" : "draft"] === value,
+            row.restrictions?.[field] === value,
         ),
       )
       .toBe(true);
@@ -297,18 +307,18 @@ test("12: account details show account-specific scopes and copy the exact host c
     seeded.etag as string,
   );
   await page.goto("/agent/accounts/gmail");
-  await expect(page.getByRole("heading", { name: "Scopes granted", exact: true })).toBeVisible();
+  await expect(page.locator(".agent-scopes")).toBeHidden();
   await page.getByText("Technical details", { exact: true }).click();
   await expect(page.locator(".agent-scopes")).toBeVisible();
   await expect(page.locator(".agent-scopes li")).toHaveText(descriptor.grantedScopes);
   await expect(
-    page.getByRole("row", { name: "Can carry structured data Yes", exact: true }),
+    page.locator(".agent-facts div").filter({ hasText: "Can carry event and other detailsYes" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("row", { name: "End-to-end encrypted No", exact: true }),
+    page.locator(".agent-facts div").filter({ hasText: "Private from the service itselfNo" }),
   ).toBeVisible();
   await inspect(page, `account-detail-${info.project.name}`);
-  const connect = page.getByRole("button", { name: "Connect…", exact: true });
+  const connect = page.getByRole("button", { name: "Connect again", exact: true });
   await connect.focus();
   await page.keyboard.press("Enter");
   // Scoped by name: at narrow widths the account detail is itself a dialog.

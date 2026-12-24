@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 import { defaultMandate } from "@jeswr/agent-mandate/issue";
-import { solidOdrlEngine } from "@jeswr/agent-mandate/verify";
+import { AGENT, solidOdrlEngine } from "@jeswr/agent-mandate/verify";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -216,44 +216,51 @@ it.each([
   memoryScope,
 }) => {
   const user = userEvent.setup();
-  mandate = { ...mandate, memoryScope };
+  // Permissions that rule everyone else out are ones where the owner saw who it may write to.
+  mandate = {
+    ...mandate,
+    memoryScope,
+    prohibitions: [
+      {
+        type: "prohibition",
+        action: `${AGENT}SendMessage`,
+        constraints: [
+          { leftOperand: `${AGENT}recipientSet`, operator: "isNoneOf", rightOperand: [HASH] },
+        ],
+      },
+    ],
+  };
   const data = {
     mandate,
     remembered: mandate,
     agent: mandate.subject,
     accounts: [{ ...exampleRecords.account, channelHandleHash: HASH }],
-    emailBindings: ["gmail"],
-    sentHashes: [HASH],
   };
   vi.mocked(hooks.useAgentQuery).mockReturnValue({ status: "loading", reload });
   const view = render(<PermissionsScreen />);
   vi.mocked(hooks.useAgentQuery).mockReturnValue({ status: "ready", data, reload });
   view.rerender(<PermissionsScreen />);
-  expect((screen.getByRole("checkbox", { name: "Preferences" }) as HTMLInputElement).checked).toBe(
-    false,
-  );
-  expect((screen.getByRole("checkbox", { name: "Health" }) as HTMLInputElement).checked).toBe(
-    memoryScope.length > 0,
-  );
-  for (const template of [
-    "Schedule meetings autonomously under £0",
-    "Reply to people I've emailed before (ask first)",
-    "Tests between my accounts",
-  ]) {
-    await user.click(screen.getByRole("button", { name: template }));
-    expect(
-      (screen.getByRole("checkbox", { name: "Preferences" }) as HTMLInputElement).checked,
-    ).toBe(false);
-    expect((screen.getByRole("checkbox", { name: "Health" }) as HTMLInputElement).checked).toBe(
-      memoryScope.length > 0,
-    );
-    await user.click(screen.getByRole("button", { name: "Preview permissions" }));
+  const chosen = (name: string) =>
+    (screen.getByRole("checkbox", { name }) as HTMLInputElement).checked;
+  // One of the starting points needs no choices, so it goes straight to the review.
+  for (const [starter, edits] of [
+    ["Choose for myself", true],
+    ["Book free meetings for me", true],
+    ["Try it out", false],
+  ] as const) {
+    await user.click(screen.getByRole("button", { name: starter }));
+    if (edits) {
+      await screen.findByRole("heading", { name: "Choose what it may do" });
+      expect(chosen("Preferences")).toBe(false);
+      expect(chosen("Health")).toBe(memoryScope.length > 0);
+      await user.click(screen.getByRole("button", { name: "Review permissions" }));
+    }
     await screen.findByRole("heading", { name: "Review your permissions" });
     expect(mandates.previewMandate).toHaveBeenLastCalledWith(
       expect.objectContaining({ memoryScope }),
       client,
     );
-    await user.click(screen.getByRole("button", { name: "Back to edit" }));
+    await user.click(screen.getByRole("button", { name: edits ? "Back to edit" : "Cancel" }));
   }
 });
 

@@ -1,4 +1,15 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
+export { answerQuestion, relevantItems, suggestQuestions } from "./answer.js";
+export type {
+  AnswerOptions,
+  PodAnswer,
+  PodFact,
+  PodItem,
+  PodItemKind,
+  PodOccurrence,
+} from "./items.js";
+
 export interface Passage {
   url: string;
   title: string;

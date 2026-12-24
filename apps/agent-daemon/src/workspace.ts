@@ -508,6 +508,24 @@ export class PodWorkspace {
     }
     throw new Error("Type index conflict limit");
   }
+  /**
+   * Make sure a document exists that only the owner can open. A new or still empty document gets
+   * its access rules before any content; one that already has content keeps its own rules.
+   */
+  async ensurePrivateDocument(url: string): Promise<void> {
+    let current = await this.document(url);
+    if (current.missing) {
+      try {
+        await this.create(url, "");
+      } catch (error) {
+        if (!this.nameTaken(error)) throw this.failure("Pod write failed", error);
+      }
+      current = await this.document(url);
+    }
+    if (current.store.size > 0) return;
+    const aclUrl = await this.discoverAcl(url, new Set([new URL(this.index).href]));
+    await this.put(aclUrl, await this.resourceAcl(url, aclUrl));
+  }
   private async resourceAcl(url: string, aclUrl: string) {
     const store = new Store();
     const acl = "http://www.w3.org/ns/auth/acl#";

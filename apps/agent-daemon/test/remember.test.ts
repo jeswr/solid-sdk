@@ -308,6 +308,22 @@ it("finishes an interrupted settlement with the same approval only", async () =>
   expect(other).not.toBe(approval);
 });
 
+it("uses up no approval on a proposal the owner refused under other words", async () => {
+  const f = await fixture();
+  const proposal = await f.h.memory.proposeRemember(claim);
+  const approval = await f.sign(proposal);
+  const refused = new Set([proposal.id]);
+  expect(await f.approvals.settle({ refused })).toEqual([
+    { proposal: proposal.id, status: "pending" },
+  ]);
+  expect(f.approve).not.toHaveBeenCalled();
+  expect((await f.record()).consumed).toBeUndefined();
+  // A refusal that couldn't be checked can go away again, and then the approval still counts.
+  expect(await f.approvals.settle({ refused: new Set() })).toEqual([
+    { proposal: proposal.id, status: "approved", target: proposal.target, approval },
+  ]);
+});
+
 it("refuses to requeue a proposal under different terms", async () => {
   const f = await fixture();
   const proposal = await f.h.memory.proposeRemember(claim);
@@ -484,6 +500,31 @@ it.each(
     fresh,
   ]);
   expect(await later.settle()).toEqual([]);
+});
+
+it.each(
+  steps,
+)("never brings back a memory the owner forgot after a promotion interrupted at %s", async (step) => {
+  const { f, proposal, approval } = await interrupted(step);
+  // What Forget in the owner's app deletes: any request left over, the approval, the memory and
+  // its evidence.
+  for (const url of [proposal.id, proposal.target, `${proposal.target}.approval.json`])
+    try {
+      const { etag } = await f.h.storage.head(url);
+      await f.h.storage.delete(url, { ifMatch: etag as string });
+    } catch {
+      // Already gone at this step.
+    }
+  f.documents.delete(approval);
+  for (const approvals of [f.approvals, f.open()]) {
+    expect(await approvals.settle()).toEqual([{ proposal: proposal.id, status: "pending" }]);
+    expect(await f.stored()).toEqual([]);
+  }
+  // Even an approval that comes back, say from a backup, finds no words to keep.
+  await f.sign(proposal);
+  expect(await f.open().settle()).toMatchObject([{ status: "failed" }]);
+  expect(await f.stored()).toEqual([]);
+  expect(await f.h.memory.recall(QUERY)).toEqual([]);
 });
 
 it("never promotes after a verified denial, even when recording it failed and it disappears", async () => {

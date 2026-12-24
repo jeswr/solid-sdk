@@ -318,12 +318,39 @@ describe("agent layer boundaries (DESIGN §2.2)", () => {
       "apps/suite/src/apps/agent/index.ts",
       'import "@jeswr/agent-model"; import "@jeswr/agent-mandate/issue"; import "@jeswr/agent-mandate/verify"; import "@jeswr/agent-registry"; import "@jeswr/suite-sdk/react";',
     ],
+    [
+      "apps/suite/src/apps/agent/lib/index.ts",
+      'import "@jeswr/pod-ask"; import "@jeswr/suite-sdk/chips/core"; import "@jeswr/agent-memory/contract";',
+    ],
   ])("allows the specified boundary in %s", (path, source) => {
     expect(scan(path, source)).toEqual([]);
   });
 
   it.each([
     ["packages/agent-channels/src/index.ts", 'import "@anthropic-ai/sdk";', "gateway-only"],
+    // The two extra modules are for agent data code, by exact path, never for components.
+    ["apps/suite/src/apps/agent/lib/index.ts", 'import "@jeswr/suite-sdk";', "outside DESIGN"],
+    [
+      "apps/suite/src/apps/agent/lib/index.ts",
+      'import "@jeswr/suite-sdk/pod-scoped-fetch";',
+      "outside DESIGN",
+    ],
+    [
+      "apps/suite/src/apps/agent/components/index.tsx",
+      'import "@jeswr/pod-ask";',
+      "outside DESIGN",
+    ],
+    [
+      "apps/suite/src/apps/agent/components/index.tsx",
+      'import "@jeswr/suite-sdk/chips/core";',
+      "outside DESIGN",
+    ],
+    [
+      "apps/suite/src/apps/agent/components/index.tsx",
+      'import "@jeswr/agent-memory/contract";',
+      "outside DESIGN",
+    ],
+    ["apps/suite/src/apps/agent/lib/index.ts", 'import "@jeswr/agent-memory";', "outside DESIGN"],
     ["packages/agent-executor/src/index.ts", 'import "openai";', "gateway-only"],
     [
       "packages/agent-credentials/src/index.ts",
