@@ -341,6 +341,18 @@ test.describe("two people", () => {
     // Left, with the permission given back: his page is quiet towards Alice's pod.
     await theirs.waitForTimeout(12_000);
     expect(asked).toEqual([]);
+
+    // Taken out of the room, he is turned away by the pod itself, whatever his page asks.
+    await page.goto(link);
+    await expect(log).toContainText("the shed key is under the pot");
+    await page.getByRole("button", { name: "Toggle details pane" }).click();
+    await page.getByRole("button", { name: /^Remove Bob/ }).click();
+    const sure = page.getByRole("alertdialog");
+    await sure.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(page.getByText("Removed from this room")).toBeVisible();
+    await theirs.goto(link);
+    await open.click();
+    await expect(theirs.getByText(/didn't let your account in/)).toBeVisible();
     await theirs.close();
     await page.close();
   });

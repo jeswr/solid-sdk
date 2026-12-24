@@ -40,11 +40,6 @@ const GAPS: { on: (at: typeof server) => boolean; reason: string; titles: string
     ],
   },
   {
-    on: ({ acp }) => acp,
-    reason: "Chat gives a room's members access with WAC only",
-    titles: ["a room in Alice's pod takes messages from both, once Bob agrees to open it"],
-  },
-  {
     on: ({ subdomain }) => subdomain,
     reason: "Sign-up looks for the new pod under the server's own address",
     titles: ["sign up, first run, make something, sign out and come back to it"],
