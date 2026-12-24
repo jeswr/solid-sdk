@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import type { AnyMessage, JsonObject } from "../src/core/types.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
+import { copyData } from "../src/model/copy.js";
 import { alternativeWireId, CONFIG_ED25519 } from "../src/profile/configurations.js";
 import type { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
@@ -160,4 +161,46 @@ it("carries a sender approval through the configuration hold (sst-ans.180)", asy
   expect(approved).toMatchObject({ disposition: "accepted", admitted: true });
   expect(f.onInvoke).toHaveBeenCalledTimes(calls + 1);
   expect(await held.submit()).toMatchObject({ reason: "approval-denied" });
+});
+
+it("keeps the earlier hold when the row for a new request cannot be written (sst-ans.296)", async () => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make();
+  const append = f.ledger.append.bind(f.ledger);
+  const error = new Error("Fictional ledger failure");
+  let failing = true;
+  vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
+    if (failing && record.type === "approval-requested") throw error;
+    return append(record, ...args);
+  });
+  const message = f.message(1);
+  const wire = await craftSigned(f.peer, message);
+
+  // Nothing was asked on the record, so nothing may wait for an answer.
+  await runtime.receive(wire).catch((thrown: unknown) => expect(thrown).toBe(error));
+  expect(runtime.pendingApprovals()).toEqual([]);
+
+  failing = false;
+  const next = f.message(2);
+  expect(await runtime.receive(await craftSigned(f.peer, next))).toMatchObject({
+    disposition: "pending-approval",
+  });
+  const held = required(runtime.pendingApprovals()[0]);
+  const saved = copyData(required(runtime["state"].pending[held.actionDigest]));
+  const conversation = runtime.conversation(next.conversation);
+
+  failing = true;
+  f.advance(1000);
+  expect(() =>
+    runtime["park"](next.conversation, held.intent, saved.continuation as never),
+  ).toThrow(error);
+  expect(runtime["state"].pending[held.actionDigest]).toEqual(saved);
+  expect(runtime.conversation(next.conversation)).toEqual(conversation);
+
+  failing = false;
+  const result = await runtime.submitApproval(
+    await f.cast.approval(principal.name, held.actionDigest, held.conversation),
+  );
+  expect(result.outbound).toHaveLength(1);
+  runtime.close();
 });

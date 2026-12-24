@@ -12401,6 +12401,11 @@ export class AgentRuntime {
     const prompt = this.approvalQuestions.get(digest);
     this.approvalQuestions.delete(digest);
     const namedApproval = this.takeNamedApprovalQuestion(digest);
+    const conv = this.state.conversations[ownerId];
+    const previous = this.state.pending[digest];
+    const intentKey =
+      continuation.type === "effect" ? `_effectIntent:${continuation.plan.key}` : undefined;
+    const previousIntent = intentKey ? this.state.domain[intentKey] : undefined;
     this.state.pending[digest] = {
       actionDigest: digest,
       intent: copyData(intent),
@@ -12411,17 +12416,25 @@ export class AgentRuntime {
       ...(namedApproval ? { namedApproval } : {}),
       createdAt: this.now(),
     };
-    if (continuation.type === "effect")
-      this.setDomain(`_effectIntent:${continuation.plan.key}`, intent as unknown as Json, ownerId);
-    const conv = this.state.conversations[ownerId];
-    if (changePhase && conv) this.apply(conv, { type: "approval-pending", at: this.now() });
-    this.record({
-      type: "approval-requested",
-      actionDigest: digest,
-      conversation: ownerId,
-      at: this.now(),
-      ...this.unroutedApprovalRecord(namedApproval),
-    });
+    if (intentKey) this.setDomain(intentKey, intent as unknown as Json, ownerId);
+    try {
+      if (changePhase && conv) this.apply(conv, { type: "approval-pending", at: this.now() });
+      this.record({
+        type: "approval-requested",
+        actionDigest: digest,
+        conversation: ownerId,
+        at: this.now(),
+        ...this.unroutedApprovalRecord(namedApproval),
+      });
+    } catch (error) {
+      // The record never asked this question, so the earlier hold (if any) still stands.
+      if (previous) this.state.pending[digest] = previous;
+      else delete this.state.pending[digest];
+      if (intentKey && previousIntent !== undefined) this.state.domain[intentKey] = previousIntent;
+      else if (intentKey) delete this.state.domain[intentKey];
+      if (conv) this.saveConversation(conv);
+      throw error;
+    }
     return { actionDigest: digest, intent };
   }
 
