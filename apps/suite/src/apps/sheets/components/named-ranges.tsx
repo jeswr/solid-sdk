@@ -150,13 +150,13 @@ export function NamedRanges({
                   type="button"
                   className="sht-name"
                   disabled={!name.place}
-                  aria-label={`Go to ${name.name}`}
                   onClick={() => {
                     data.goToName(name.id);
                     // A phone's panel covers the cells.
                     if (globalThis.matchMedia?.("(max-width: 639px)").matches) onClose();
                   }}
                 >
+                  <span className="sr-only">Go to </span>
                   <strong>{name.name}</strong>
                   <span>{plainRange(name.range)}</span>
                 </button>

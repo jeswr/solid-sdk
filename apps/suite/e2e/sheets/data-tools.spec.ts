@@ -196,7 +196,7 @@ test("a pivot table is made, changed, saved and downloaded", async ({ page }, in
   await expect
     .poll(() => rows(page))
     .toEqual([
-      "Sum of Cost,,,",
+      "Sum of Cost,Kind,,",
       "Region,Ink,Pens,Grand total",
       "North,5,20,25",
       "South,1,20,21",
@@ -210,6 +210,8 @@ test("a pivot table is made, changed, saved and downloaded", async ({ page }, in
   await expect.poll(async () => (await rows(page))?.length).toBe(4);
   await accessible(page, info, "pivot-table");
   await reload(page);
+  // A spreadsheet opens on its first sheet.
+  await page.getByText("Pivot table", { exact: true }).click();
   // The whole table is there again, not only its first cell.
   await expect.poll(async () => (await rows(page))?.[2]).toBe("South,1,20,20");
   await select(page, "B2");
@@ -283,7 +285,7 @@ test("a named range is added, used in a formula, renamed, deleted and brought ba
   await chooseFrom(page, "Data", "Named ranges");
   const panel = page.getByRole("region", { name: "Named ranges" });
   await panel.getByRole("button", { name: "Add a name" }).click();
-  await expect(panel.getByLabel("Range")).toHaveValue(/C2:C6$/);
+  await expect(panel.getByLabel("Range", { exact: true })).toHaveValue(/C2:C6$/);
   await panel.getByLabel("Name", { exact: true }).fill("my costs");
   await page.keyboard.press("Enter");
   await expect(panel.getByRole("alert")).toContainText("can't have spaces");
