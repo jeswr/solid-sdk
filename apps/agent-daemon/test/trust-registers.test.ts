@@ -1806,6 +1806,35 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     }
   });
 
+  it.each([
+    "suspended",
+    "withdrawn",
+  ] as const)("TF-5: a signed %s answer for one key ends the use of the party's other cached chains", async (status) => {
+    const o = options();
+    await configure(o);
+    let current: string | undefined;
+    const registerFetch = vi.fn<RegisterFetch>(async () =>
+      answer({
+        partyKeys: [peer.actorKey, keys.sub],
+        ...(current ? { status: current } : {}),
+      }),
+    );
+    const gate = await daemon.openGate({ ...o, registerFetch });
+    const second = { signer: { ...peer, actorKey: keys.sub } };
+    const refused = { outcome: "refused", reason: "status-withdrawn" };
+    try {
+      await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
+      current = status;
+      expect(await gate.check((await signedInput(o, second)).input)).toMatchObject(refused);
+      expect(await gate.check((await signedInput(o)).input)).toMatchObject(refused);
+      // A register that authorises the party again is asked again, not answered from memory.
+      current = undefined;
+      await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
+    } finally {
+      await gate.close();
+    }
+  });
+
   it("ID-4: stops using a register's key at the end of the window the register signed", async () => {
     const o = options();
     await configure(o);

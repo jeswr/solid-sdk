@@ -951,12 +951,15 @@ export class RegisterLookups {
     if (checked.path.length > 1 && checked.path[1] !== register.id)
       return { kind: "failed", says: "unverifiable" };
     const { answers } = checked;
-    if (checked.reason === "status-withdrawn")
+    if (checked.reason === "status-withdrawn") {
+      // The register's signed word about the party, so it ends the chains of its other keys too.
+      this.dropChains(register, party, purpose);
       return {
         kind: "failed",
         says: answers.some(({ status }) => status === "withdrawn") ? "withdrawn" : "suspended",
         answers,
       };
+    }
     if (checked.reason === "source-not-authoritative")
       return { kind: "failed", says: "out-of-scope", answers };
     if (!checked.ok || !checked.key) return { kind: "failed", says: "unverifiable" };
@@ -1015,11 +1018,7 @@ export class RegisterLookups {
     // register's word about the party, and it withdraws every chain cached from this register
     // for the party and purpose.
     const cacheKey = answer === null ? negativeKey : positiveKey;
-    if (answer === null) {
-      const chains = `${negativeKey.slice(0, -1)},`;
-      for (const key of [...this.#answers.keys()])
-        if (key.startsWith(chains)) this.#answers.delete(key);
-    }
+    if (answer === null) this.dropChains(register, party, purpose);
     const ttl = positive ? answerLimit(register) * 1000 : NEGATIVE_TTL_MS;
     const until = fetchedAt + ttl;
     this.#answers.set(cacheKey, { answer, fetchedAt, until });
@@ -1029,6 +1028,13 @@ export class RegisterLookups {
       this.#answers.delete(oldest);
     }
     return { answer, cached: false, fetchedAt, until, cacheKey };
+  }
+
+  /** Drop every chain cached from this register for the party and purpose, whichever key asked. */
+  private dropChains(register: TrustRegister, party: string, purpose: string) {
+    const chains = `${JSON.stringify([register.id, party, purpose]).slice(0, -1)},`;
+    for (const key of [...this.#answers.keys()])
+      if (key.startsWith(chains)) this.#answers.delete(key);
   }
 
   private async fetch(register: TrustRegister, party: string, purpose: string, deadline: number) {

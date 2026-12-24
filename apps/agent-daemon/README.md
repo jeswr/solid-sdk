@@ -455,8 +455,9 @@ scope; no acceptance outlives it.
 - **Caching and budget:** a chain is kept per register, party, purpose and key, verified
   again for every message, and reused until the earlier of the register's
   `maxAnswerSeconds` and the chain's signed expiry. A cached chain that no longer verifies
-  gets one fresh fetch. A "no entry" answer is kept per party for one minute and removes
-  every chain cached from that register for the party and purpose; a failed fetch is kept
+  gets one fresh fetch. A "no entry" answer is kept per party for one minute. It removes
+  every chain cached from that register for the party and purpose, and so does a signed
+  `suspended` or `withdrawn` status, whichever key was asked about; a failed fetch is kept
   per party and key, so another key's failed fetch never hides a current chain. Only
   fetches are budgeted, after the cache. Every fetch spends the window's total (default 60
   a minute) and needs room in the party's own count (default 6, `registerLimits`), but the
