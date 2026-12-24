@@ -7,7 +7,7 @@
  */
 import type { DriveClient, DriveItem } from "../client/client";
 import { previewKind } from "../view/view";
-import { type Excerpt, excerptOf, matchesWords } from "./match";
+import { type Excerpt, excerptOf, fold, foldedHasWords } from "./match";
 
 const MB = 1024 * 1024;
 /** Characters kept of each file. */
@@ -54,6 +54,8 @@ async function textOf(item: DriveItem, blob: Blob): Promise<string> {
 interface Kept {
   /** The words of the file; `undefined` when they can't be read from it. */
   readonly text: string | undefined;
+  /** The same, ready to be compared with a search. */
+  readonly folded: string;
 }
 // Another account, or another person's scoped client, never shares what was read.
 const caches = new WeakMap<DriveClient, Map<string, Kept>>();
@@ -126,17 +128,16 @@ export async function searchInside<T extends DriveItem>(
         unsearched += 1;
         return;
       }
-      kept = {
-        text: await textOf(item, blob).then(
-          (text) => text.replace(/\s+/gu, " "),
-          () => undefined,
-        ),
-      };
+      const text = await textOf(item, blob).then(
+        (whole) => whole.replace(/\s+/gu, " "),
+        () => undefined,
+      );
+      kept = { text, folded: fold(text ?? "") };
       signal.throwIfAborted();
       keep(cache, key, kept);
     }
     if (kept.text === undefined) unsearched += 1;
-    else if (matchesWords(kept.text, words)) {
+    else if (foldedHasWords(kept.folded, words)) {
       found.set(item, excerptOf(kept.text, words));
       options.onHits?.(hits());
     }

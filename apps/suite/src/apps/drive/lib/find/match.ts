@@ -15,12 +15,13 @@ export function queryWords(query: string): string[] {
   return [...new Set(words)].filter(Boolean);
 }
 
+/** As `matchesWords`, for a text that `fold` has already been through. */
+export const foldedHasWords = (folded: string, words: readonly string[]): boolean =>
+  words.length > 0 && words.every((word) => folded.includes(word));
+
 /** Every word is there, in any order. No words match nothing. */
-export function matchesWords(text: string, words: readonly string[]): boolean {
-  if (words.length === 0) return false;
-  const folded = fold(text);
-  return words.every((word) => folded.includes(word));
-}
+export const matchesWords = (text: string, words: readonly string[]): boolean =>
+  foldedHasWords(fold(text), words);
 
 export interface Excerpt {
   readonly text: string;
@@ -65,12 +66,26 @@ export function marksIn(text: string, words: readonly string[]): Excerpt["marks"
   return marks;
 }
 
+/** Where the first match starts; 0 without one. */
+function firstMatch(text: string, words: readonly string[]): number {
+  const folded = fold(text);
+  let first: { at: number; word: string } | undefined;
+  for (const word of words) {
+    const at = folded.indexOf(word);
+    if (at >= 0 && (!first || at < first.at)) first = { at, word };
+  }
+  if (!first) return 0;
+  // Folding seldom changes a length, and following every character of a long text is slow.
+  if (fold(text.slice(first.at, first.at + first.word.length)) === first.word) return first.at;
+  return marksIn(text, words)[0]?.[0] ?? 0;
+}
+
 const BEFORE = 40;
 
 /** A line of `text` around the first place that has one of the words. */
 export function excerptOf(text: string, words: readonly string[], length = 160): Excerpt {
   const line = text.replace(/\s+/gu, " ").trim();
-  const first = marksIn(line, words)[0]?.[0] ?? 0;
+  const first = firstMatch(line, words);
   let start = 0;
   if (first > BEFORE) {
     // Begins with a whole word, unless that word is very long.

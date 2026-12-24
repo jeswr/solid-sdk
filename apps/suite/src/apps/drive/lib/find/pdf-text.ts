@@ -9,8 +9,16 @@ import { Unzlib } from "fflate";
 
 const MAX_OBJECTS = 100_000;
 const MAX_PAGES = 500;
-/** Unpacked bytes in all, so that a small file can't fill the memory. */
-const MAX_UNPACKED = 48 * 1024 * 1024;
+/** Bytes unpacked, and read again, in all: a small file can't fill the memory or hold up the page. */
+const MAX_UNPACKED = 32 * 1024 * 1024;
+/** Entries in a font's tables. */
+const MAX_CODES = 0x20000;
+/** Characters of a trailer that are read. */
+const MAX_TRAILER = 4096;
+/** Milliseconds for one file. The page can't answer meanwhile, so a file made to be slow is left. */
+const MAX_TIME = 1500;
+/** Values read between two looks at the clock. */
+const LOOK_EVERY = 1024;
 const MAX_DEPTH = 40;
 const MAX_FORMS = 4;
 
@@ -34,10 +42,25 @@ const SPACE = /[\0\t\n\f\r ]/;
 const DELIMITER = /[()<>[\]{}/%]/;
 const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
 
+class OutOfTime extends Error {}
+/** Stops the work on a file that takes too long. */
+class Clock {
+  readonly #end = performance.now() + MAX_TIME;
+  #steps = 0;
+  step(): void {
+    this.#steps += 1;
+    if (this.#steps % LOOK_EVERY === 0) this.look();
+  }
+  look(): void {
+    if (performance.now() > this.#end) throw new OutOfTime();
+  }
+}
+
 /** Reads values from PDF syntax: both the file's objects and a page's drawing instructions. */
 class Reader {
   constructor(
     readonly text: string,
+    readonly clock: Clock,
     public at = 0,
   ) {}
 
@@ -53,6 +76,7 @@ class Reader {
 
   /** The next value, or `undefined` at the end. */
   next(depth = 0): Value | undefined {
+    this.clock.step();
     this.skipSpace();
     const { text } = this;
     const character = text[this.at];
@@ -224,7 +248,10 @@ class PdfFile {
   #unpacked = 0;
   encrypted = false;
 
-  constructor(bytes: Uint8Array) {
+  constructor(
+    bytes: Uint8Array,
+    readonly clock: Clock,
+  ) {
     this.#bytes = bytes;
     const text = toBinary(bytes);
     // The table of contents of a PDF is often damaged; its objects can be found without it.
@@ -234,7 +261,7 @@ class PdfFile {
       match && this.#objects.size < MAX_OBJECTS;
       match = start.exec(text)
     ) {
-      const reader = new Reader(text, start.lastIndex);
+      const reader = new Reader(text, clock, start.lastIndex);
       const value = this.#direct(reader);
       if (value === undefined) break;
       const stream = streamAt(text, reader, value);
@@ -243,7 +270,8 @@ class PdfFile {
       start.lastIndex = stream ? stream[1] : Math.max(reader.at, start.lastIndex);
     }
     for (const match of text.matchAll(/trailer[\0\t\n\f\r ]*(?=<<)/gu)) {
-      const trailer = new Reader(text, match.index + match[0].length).next();
+      const at = match.index + match[0].length;
+      const trailer = new Reader(text.slice(at, at + MAX_TRAILER), clock).next();
       if (trailer instanceof Map && trailer.has("Encrypt")) this.encrypted = true;
     }
     const packed: Stored[] = [];
@@ -275,13 +303,13 @@ class PdfFile {
     const first = this.get(dict.get("First"));
     const count = this.get(dict.get("N"));
     if (typeof first !== "number" || typeof count !== "number") return;
-    const header = new Reader(text);
+    const header = new Reader(text, this.clock);
     for (let n = 0; n < count && this.#objects.size < MAX_OBJECTS; n += 1) {
       const id = header.next();
       const at = header.next();
       if (typeof id !== "number" || typeof at !== "number") return;
       if (this.#objects.has(id)) continue;
-      const value = this.#direct(new Reader(text, first + at));
+      const value = this.#direct(new Reader(text, this.clock, first + at));
       if (value !== undefined) this.#objects.set(id, { value });
     }
   }
@@ -303,23 +331,26 @@ class PdfFile {
 
   /** The contents of a stream, unpacked. Empty when it is packed in a way that isn't read here. */
   data(stored: Stored | undefined): string {
-    if (!stored?.stream) return "";
+    if (!stored?.stream || this.#unpacked > MAX_UNPACKED) return "";
     const filter = this.get(dictOf(stored.value)?.get("Filter"));
     const filters = (Array.isArray(filter) ? filter : filter === undefined ? [] : [filter]).map(
       (entry) => nameOf(this.get(entry)),
     );
+    this.clock.look();
     let packed = this.#bytes.subarray(...stored.stream);
     for (const name of filters) {
       if (name === "FlateDecode" || name === "Fl") packed = this.#inflate(packed);
       else if (name === "ASCII85Decode" || name === "A85") packed = fromAscii85(packed);
       else return "";
     }
+    this.#unpacked += packed.length;
     return toBinary(packed);
   }
 
   #inflate(packed: Uint8Array): Uint8Array {
     const parts: Uint8Array[] = [];
     const inflate = new Unzlib((chunk) => {
+      this.clock.look();
       this.#unpacked += chunk.length;
       if (this.#unpacked > MAX_UNPACKED) throw new Error("Too much to unpack");
       parts.push(chunk);
@@ -404,10 +435,11 @@ const codeOf = (raw: string): number =>
   [...raw].reduce((code, character) => code * 256 + character.charCodeAt(0), 0);
 
 /** A font's own table from its codes to characters. */
-function readToUnicode(source: string): Map<number, string> {
+function readToUnicode(source: string, clock: Clock): Map<number, string> {
   const map = new Map<number, string>();
-  const reader = new Reader(source);
+  const reader = new Reader(source, clock);
   let operands: Value[] = [];
+  let left = MAX_CODES;
   for (let value = reader.next(); value !== undefined; value = reader.next()) {
     if (!(value instanceof Word)) {
       operands.push(value);
@@ -423,7 +455,8 @@ function readToUnicode(source: string): Map<number, string> {
         const [low, high, to] = [operands[n], operands[n + 1], operands[n + 2]];
         if (!(low instanceof Bytes) || !(high instanceof Bytes)) continue;
         const start = codeOf(low.raw);
-        const last = Math.min(codeOf(high.raw), start + 0xffff);
+        const last = Math.min(codeOf(high.raw), start + 0xffff, start + left);
+        left -= Math.max(0, last - start);
         for (let code = start; code <= last; code += 1) {
           if (Array.isArray(to)) {
             const entry = to[code - start];
@@ -483,6 +516,7 @@ function compositeWidths(file: PdfFile, font: Dict): Font["width"] {
   const widths = new Map<number, number>();
   const list = file.get(descendant?.get("W"));
   const entries = Array.isArray(list) ? list.map((entry) => file.get(entry)) : [];
+  let left = MAX_CODES;
   for (let n = 0; n + 1 < entries.length; ) {
     const from = Number(entries[n]);
     const next = entries[n + 1];
@@ -490,7 +524,8 @@ function compositeWidths(file: PdfFile, font: Dict): Font["width"] {
       for (const [index, width] of next.entries()) widths.set(from + index, Number(width));
       n += 2;
     } else {
-      const last = Math.min(Number(next), from + 0xffff);
+      const last = Math.min(Number(next), from + 0xffff, from + left);
+      left -= Math.max(0, last - from);
       for (let code = from; code <= last; code += 1) widths.set(code, Number(entries[n + 2]));
       n += 3;
     }
@@ -515,7 +550,7 @@ function simpleWidths(file: PdfFile, font: Dict): Font["width"] {
 function readFont(file: PdfFile, font: Dict | undefined): Font {
   if (!font) return NO_FONT;
   const composite = nameOf(file.get(font.get("Subtype"))) === "Type0";
-  const table = readToUnicode(file.data(file.stored(font.get("ToUnicode"))));
+  const table = readToUnicode(file.data(file.stored(font.get("ToUnicode"))), file.clock);
   if (composite)
     return {
       decode: (raw) => {
@@ -563,7 +598,7 @@ function drawnText(
   add: (text: string) => boolean,
   depth = 0,
 ): void {
-  const reader = new Reader(source);
+  const reader = new Reader(source, file.clock);
   const inUse = file.dict(resources?.get("Font"));
   let font = NO_FONT;
   let size = 1;
@@ -667,10 +702,22 @@ function drawnText(
   }
 }
 
+/** Hands over the text of each page, until `add` has had enough. */
+function drawPages(file: PdfFile, add: (text: string) => boolean): void {
+  if (file.encrypted) return;
+  const fonts = new Map<Dict, Font>();
+  for (const { page, resources } of file.pages()) {
+    const contents = file.stored(page.get("Contents"));
+    const streams = Array.isArray(contents?.value)
+      ? contents.value.map((entry) => file.stored(entry))
+      : [contents];
+    drawnText(file, streams.map((entry) => file.data(entry)).join("\n"), resources, fonts, add);
+    if (!add("\n")) return;
+  }
+}
+
 /** At most `limit` characters of a PDF's text; empty when there is none that can be read. */
 export function pdfText(bytes: Uint8Array, limit: number): string {
-  const file = new PdfFile(bytes);
-  if (file.encrypted) return "";
   const parts: string[] = [];
   let length = 0;
   const add = (text: string) => {
@@ -678,24 +725,20 @@ export function pdfText(bytes: Uint8Array, limit: number): string {
     length += text.length;
     return length < limit;
   };
-  const fonts = new Map<Dict, Font>();
-  for (const { page, resources } of file.pages()) {
-    if (length >= limit) break;
-    const contents = file.stored(page.get("Contents"));
-    const streams = Array.isArray(contents?.value)
-      ? contents.value.map((entry) => file.stored(entry))
-      : [contents];
-    drawnText(file, streams.map((entry) => file.data(entry)).join("\n"), resources, fonts, add);
-    add("\n");
+  try {
+    drawPages(new PdfFile(bytes, new Clock()), add);
+  } catch (error) {
+    // What was read until then can still be found.
+    if (!(error instanceof OutOfTime)) throw error;
   }
   return (
     parts
       .join("")
       .slice(0, limit)
-      // A word divided at the end of a line is one word.
-      .replace(/(\p{L})[-\u00ad]\s*\n\s*(\p{Ll})/gu, "$1$2")
-      .replace(/[ \t]+/gu, " ")
+      .replace(/[ \t\r]+/gu, " ")
       .replace(/ ?\n[ \n]*/gu, "\n")
+      // A word divided at the end of a line is one word.
+      .replace(/(\p{L})[-\u00ad]\n(\p{Ll})/gu, "$1$2")
       .toWellFormed()
       .trim()
   );
