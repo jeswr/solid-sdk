@@ -175,3 +175,159 @@ it("names the payment that is open beside the one that is done", () => {
   ]);
   expect(text).toContain("“Pay Ruth for December”");
 });
+
+describe("what the check of those fixes found", () => {
+  const columns = ["No", "Client", "Amount", "Due", "Paid"];
+  const fay = (due: string, paid: string) => [["1", "Fay", "£75.00", due, paid]];
+  const later = "2026-12-20T09:00:00Z";
+  holds(
+    [
+      ["Has Fay paid?", "Not all of it"],
+      ["How much am I owed?", "One invoice", "£75.00"],
+    ],
+    [
+      sheet("Client invoices 2025", columns, fay("2025-12-30", "No")),
+      sheet("Client invoices 2026", columns, fay("2026-11-30", "Yes"), later),
+    ],
+  );
+  holds(
+    [["How much am I owed?", "Two invoices", "£150.00"]],
+    [1, 2].map((week) =>
+      sheet(
+        `Client invoices week ${week}`,
+        ["Client", "Amount", "Paid"],
+        [["Fay", "£75.00", "No"]],
+      ),
+    ),
+  );
+  holds(
+    [["How much am I owed?", "Two invoices", "£60.00"]],
+    [
+      sheet(
+        "Client invoices",
+        ["Description", "Client", "Amount", "Paid"],
+        [
+          ["1 hour lesson", "Fay", "£30.00", "No"],
+          ["1 hour lesson", "Fay", "£30.00", "No"],
+        ],
+      ),
+    ],
+  );
+  it.each([
+    "Copy of Client invoices",
+    "Client invoices final",
+    "Client invoices 2026-12-10",
+  ])("counts an invoice once that is also in %s", (title) => {
+    const items = ["Client invoices", title].map((name) =>
+      sheet(name, columns, fay("2026-11-30", "No")),
+    );
+    expect(answer("How much am I owed?", items).text).toContain("One invoice");
+  });
+  holds(
+    [
+      ["Has Fay paid?", "No."],
+      ["How much am I owed?", "120 crowns", "US$20.00", "!140"],
+    ],
+    [
+      sheet(
+        "Client invoices",
+        ["Client", "Amount", "Currency", "Paid", "Payment date"],
+        [
+          ["Fay", "120", "crowns", "", "2027-01-15"],
+          ["Ann", "20", "usd", "", ""],
+        ],
+      ),
+    ],
+  );
+  holds(
+    [["How much am I owed?", "£100.00"]],
+    [
+      sheet(
+        "Client invoices",
+        ["Client", "Amount", "Amount paid", "Balance", "Paid"],
+        [["Fay", "£500.00", "£400.00", "£100.00", "No"]],
+      ),
+    ],
+  );
+
+  holds(
+    [
+      ["Am I working?", "Yes.", "“Cover shift”"],
+      ["Am I off on Monday?", "No."],
+      ["How many hours am I working next week?", "16 hours", "!wardrobe", "!Sam"],
+    ],
+    [
+      event("Cover shift", "2026-12-23T14:00:00Z", "2026-12-23T22:00:00Z"),
+      event("Cover shift", "2026-12-28T14:00:00Z", "2026-12-28T22:00:00Z"),
+      event("Early shift", "2026-12-30T07:00:00Z", "2026-12-30T15:00:00Z"),
+      event("Shift wardrobe", "2026-12-29T10:00:00Z", "2026-12-29T11:00:00Z"),
+      event("Email Sam re shift", "2026-12-29T12:00:00Z", "2026-12-29T13:00:00Z"),
+    ],
+  );
+
+  it.each([
+    "Please send the form back by 18-12-26.",
+    "Pay the trip balance before 04-01-27.",
+    "Write a Christmas card for a friend.",
+    "You can text or write to the office for a library card.",
+    "Send in £1 for the raffle, 14-12-26.",
+    "Please send a card to Gran.",
+  ])("takes no harm in: %s", (text) => {
+    const { text: said } = answer("When does school finish?", [
+      mail("Mill Primary", "Term", `School finishes at 1:30pm on Friday 18 December. ${text}`),
+    ]);
+    expect(said).toContain("1:30pm");
+    expect(said).not.toContain("Be careful");
+  });
+  it.each([
+    "Please transfer £500 to sort code 123456.",
+    "Send £300 to 12 34 56 12345678.",
+    "Message me your bank details to claim it.",
+  ])("warns about: %s", (text) => {
+    expect(answer("What did Mum say?", [mail("Mum", "Hi", text)]).text).toContain("Be careful");
+  });
+
+  const at = ["2026-12-27T10:00:00Z", "2026-12-27T11:00:00Z"] as const;
+  const plans = [
+    event("Swimming", ...at),
+    event("Gate repair", ...at),
+    event("Book club", "2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z"),
+    event("MOT", "2027-01-05T09:00:00Z", "2027-01-05T10:00:00Z"),
+    event("Swimming lesson", "2026-12-24T10:00:00Z", "2026-12-24T11:00:00Z"),
+  ];
+  it.each([
+    ["Is the gate broken?", "And the MOT?"],
+    ["Is swimming full?", "And the MOT?"],
+    ["Is swimming busy?", "What about the MOT?"],
+  ])("%s | %s is not a yes", (before, question) => {
+    expect(answer(question, plans, before).text).not.toMatch(/^Yes/u);
+  });
+  follows(
+    [["Is my swimming lesson tomorrow?", "And book club?", "No.", "Monday 28 December"]],
+    plans,
+  );
+  it.each([
+    ["Is the match on?", "Match cancelled due to frost"],
+    ["Is the picnic on?", "Picnic called off, rain"],
+  ])("%s is not a yes for “%s”", (question, title) => {
+    const { text } = answer(question, [event(title, ...at)]);
+    expect(text).not.toMatch(/^Yes/u);
+    expect(text).toMatch(/cancelled|called off/u);
+  });
+  holds(
+    [["Who are the Colts playing?", "Colts v Dale", "!Oak", "!Buy"]],
+    [
+      event("Colts v Dale (meeting at 9)", ...at),
+      event("Buy vs rent webinar", "2026-12-24T10:00:00Z", "2026-12-24T11:00:00Z"),
+      event("Colts v Oak", "2027-01-24T10:00:00Z", "2027-01-24T11:00:00Z"),
+    ],
+  );
+  holds(
+    [["What bills are coming up?", "Renew TV licence", "!driving", "!attention"]],
+    [
+      task("Renew TV licence", { due: "2026-12-29" }),
+      task("Renew driving licence", { due: "2026-12-29" }),
+      task("Pay attention to the gas meter", { due: "2026-12-29" }),
+    ],
+  );
+});

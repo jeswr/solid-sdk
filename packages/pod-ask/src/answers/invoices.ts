@@ -18,6 +18,8 @@ interface Invoice {
   readonly entry: Entry;
   readonly row: Row;
   readonly name: string;
+  /** Whether that is the number of the invoice, which no other one has. */
+  readonly numbered: boolean;
   readonly customer?: string;
   readonly amount?: number;
   readonly currency: string;
@@ -30,7 +32,18 @@ const CURRENCIES = new Map([
   ["£", "GBP"],
   ["$", "USD"],
   ["€", "EUR"],
+  ["pounds", "GBP"],
+  ["dollars", "USD"],
+  ["euro", "EUR"],
+  ["euros", "EUR"],
 ]);
+const currencyOf = (said: string) =>
+  CURRENCIES.get(said.toLowerCase()) ?? (/^[a-z]{3}$/iu.test(said) ? said.toUpperCase() : said);
+
+const inMoney = (amount: number, currency: string) =>
+  /^[A-Z]{3}$/u.test(currency)
+    ? money(amount, currency)
+    : `${Math.round(amount * 100) / 100} ${currency}`.trim();
 
 /** Words of a table of what the owner has to pay to others. */
 const PAYABLE = /\b(?:suppliers?|vendors?|to pay|payable|bills?|received from|from)\b/iu;
@@ -40,6 +53,7 @@ function invoicesOf(
   entry: Entry,
   sheet: Sheet,
   dayOf: (cell?: string) => string | undefined,
+  today: string,
   owedToOwner: boolean,
 ): Invoice[] {
   const column = (pattern: RegExp, holds?: Column["holds"]) =>
@@ -58,7 +72,17 @@ function invoicesOf(
   const customer = column(/\b(?:customer|client|billed to|for|name|company)\b/iu);
   const due = column(/\bdue\b/iu);
   const paidOn = column(/^(?:paid (?:date|on)|date paid|payment date)$/iu);
-  const part = column(/^(?:amount|sum|total) paid$|^paid (?:so far|amount)$/iu, "number");
+  const part = /\b(?:outstanding|balance|owed|left)\b/iu.test(amount?.name ?? "")
+    ? undefined
+    : column(/^(?:amount|sum|total) paid$|^paid (?:so far|amount)$/iu, "number");
+  const numbered = /\b(?:invoices?|number|no|ref|reference|id)\b|#/iu.test(
+    sheet.columns[sheet.label[0] ?? 0]?.name ?? "",
+  );
+  // A day that is still to come is when it should be paid.
+  const wasPaidOn = (cell?: string) => {
+    const day = dayOf(cell);
+    return !!day && day <= today;
+  };
   const unit = column(/\bcurrency\b/iu);
   // A table of what the owner has to pay looks alike, so it has to be called what it is.
   const names = [entry.item.title, sheet.name ?? "", ...sheet.columns.map(({ name }) => name)];
@@ -71,8 +95,8 @@ function invoicesOf(
     // Only a yes or a no says which it is, or a day on which it was paid.
     const isPaid =
       /^(?:yes|y|paid|true|x|✓|✔)$/iu.test(said) ||
-      !!dayOf(said) ||
-      (!said && !!paidOn && !!dayOf(row.cells[paidOn.at]));
+      wasPaidOn(said) ||
+      (!said && !!paidOn && wasPaidOn(row.cells[paidOn.at]));
     const isOpen = /^(?:|no|n|not yet|unpaid|false|outstanding|overdue|-|–|✗|✘)$/iu.test(said);
     const name = row.label || (row.cells[0] ?? "");
     // The last row of many tables adds up the others.
@@ -94,12 +118,10 @@ function invoicesOf(
         entry,
         row,
         name,
+        numbered,
         paid: isPaid,
         ...(isPaid || (isOpen && !some) ? {} : { unclear: some ? `${some} paid` : said }),
-        currency:
-          CURRENCIES.get(unitIn(cell)) ??
-          CURRENCIES.get(money) ??
-          (/^[A-Z]{3}$/u.test(money) ? money : ""),
+        currency: CURRENCIES.get(unitIn(cell)) ?? currencyOf(clean(money, 20)),
         ...(whom ? { customer: whom } : {}),
         ...(sum === undefined ? {} : { amount: sum }),
         ...(on ? { due: on } : {}),
@@ -126,20 +148,21 @@ export const invoices: Answerer = (context) => {
         entry,
         sheet,
         (cell) => dayIn(cell, calendar),
+        calendar.today,
         which !== WHICH,
       )) {
-        // Without a number of its own, an invoice is known by its day and its table.
-        const numbered = one.name !== one.customer && /\d/u.test(one.name);
-        const named = titleOf(entry.item).replace(/\W*\b(?:copy|backup|old|v?\d)\W*$/iu, "");
-        const base = [
-          one.name,
-          one.customer,
-          one.amount,
-          one.currency,
-          ...(numbered ? [] : [one.due, named]),
-        ].join("\u0000");
+        // A copy has the same days. Without days, "Invoices 2" is no copy of "Invoices 1".
+        const table = one.due
+          ? ""
+          : (titleOf(entry.item)
+              .replace(/\(\d\)|\bcopy \d\b|\d{4}-\d\d-\d\d/giu, "")
+              .match(/\d+/gu)
+              ?.join(" ") ?? "");
+        const base = [one.name, one.customer, one.amount, one.currency, one.due, table].join(
+          "\u0000",
+        );
         // The same line twice in one table is two invoices, unless both have one number.
-        const time = numbered ? 1 : (times.get(base) ?? 0) + 1;
+        const time = one.numbered ? 1 : (times.get(base) ?? 0) + 1;
         times.set(base, time);
         const key = `${base}\u0000${time}`;
         const before = kept.get(key);
@@ -156,7 +179,7 @@ export const invoices: Answerer = (context) => {
   if (!match) return undefined;
   const { today } = calendar;
   const sumOf = ({ amount, currency }: Invoice) =>
-    amount === undefined ? "" : currency ? money(amount, currency) : String(amount);
+    amount === undefined ? "" : inMoney(amount, currency);
   const described = (one: Invoice) =>
     [
       clean(one.name, 40),
@@ -228,9 +251,7 @@ export const invoices: Answerer = (context) => {
   const totals = new Map<string, number>();
   for (const { currency, amount } of open)
     if (amount !== undefined) totals.set(currency, (totals.get(currency) ?? 0) + amount);
-  const sum = [...totals].map(([currency, amount]) =>
-    currency ? money(amount, currency) : String(Math.round(amount * 100) / 100),
-  );
+  const sum = [...totals].map(([currency, amount]) => inMoney(amount, currency));
   return result(
     which === OWED ? "total" : "list",
     `${capital(amountOf(open.length, "invoice"))} in ${source} ${open.length === 1 ? "is" : "are"} ${late ? "overdue" : "not marked as paid"}${open.length > 1 && open.every(({ amount }) => amount !== undefined) ? `, ${listed(sum)} in all` : ""}: ${listed(open.map(described), 8)}.${notes.map((note) => ` ${note}`).join("")}`,

@@ -72,7 +72,7 @@ export const upcomingBills: Answerer = (context) => {
   const toPay = corpus.entries.filter(
     (entry) =>
       isOwn(entry, corpus) &&
-      /^(?:(?:pay|settle)\b(?! attention\b)|renew\b.*\b(?:insurance|policy|cover|subscription|membership|tax|permit)\b)/iu.test(
+      /^(?:(?:pay|settle)\b(?! attention\b)|renew\b.*\b(?:insurance|policy|cover|subscription|membership|tax|permit|(?<!driving )licen[cs]e)\b)/iu.test(
         entry.item.title,
       ) &&
       (!period || inPeriod(entry.due, period)),

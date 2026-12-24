@@ -21,15 +21,10 @@ interface Shift {
   readonly entry: Entry;
   readonly span: Span;
 }
-const SHIFT = {
-  /** "Shift the sofa" and "Swap shift with Jo?" are things to do. */
-  test: (title: string) =>
-    /\bshifts?\b/iu.test(title) &&
-    !/^shift (?:the|a|my|our|some|that)\b|^(?:swap|ask|cover|request|change|book|check|plan|sort|discuss|arrange)\b|\?\s*$/iu.test(
-      title,
-    ),
-};
-const MENTION = /\bshifts?\b/iu;
+const SHIFT = /\bshifts?\b/iu;
+/** "Shift the sofa" and "Swap shift with Jo?" are things to do, unless they take all day. */
+const TO_DO =
+  /^shift \p{L}|^(?:swap|ask|request|change|book|check|plan|sort|discuss|arrange|email|e-mail|call|ring|text|message|tell|remind)\b|\?\s*$/iu;
 /** "Am I on nights?" asks for one kind of shift: by its name, or by its hours. */
 const KINDS: readonly (readonly [RegExp, RegExp, (from: string, over: boolean) => boolean])[] = [
   [/\bon nights$/u, /\bnights?\b/iu, (from, over) => from >= "18:00" && over],
@@ -56,7 +51,8 @@ export function shiftsOf(corpus: Corpus): Shift[] {
     .flatMap((entry) =>
       entry.spans.flatMap((span) => {
         const long = !!span.start.time && !!span.end && span.end.at - span.start.at >= LONG;
-        return SHIFT.test(entry.item.title) || (long && groups.has(entry.item.group ?? ""))
+        return (SHIFT.test(entry.item.title) && (long || !TO_DO.test(entry.item.title))) ||
+          (long && groups.has(entry.item.group ?? ""))
           ? [{ entry, span }]
           : [];
       }),
@@ -77,7 +73,7 @@ export function isOfOthers(title: string, corpus: Corpus): boolean {
 }
 /** "Cancelled: yoga" and "Yoga (postponed)", and not "Cancelled flight refund call". */
 export const CANCELLED =
-  /^\W*(?:CANCELL?ED|POSTPONED)\b|^\W*[Cc]ancell?ed \S+$|\s(?:[Cc]ancell?ed|CANCELL?ED|[Pp]ostponed|POSTPONED)\W*$|[-–—:]\s*(?:[Cc]ancell?ed|[Pp]ostponed) by\b.*$|^\W*(?:[Cc]ancell?ed|[Pp]ostponed)\s*(?:[-–—:)\]]|$)|[([]\s*(?:[Cc]ancell?ed|CANCELL?ED|[Pp]ostponed|POSTPONED)\s*[)\]]|[-–—:]\s*(?:[Cc]ancell?ed|CANCELL?ED|[Pp]ostponed|POSTPONED)\W*$/u;
+  /^\W*(?:CANCELL?ED|POSTPONED)\b|^\W*[Cc]ancell?ed \S+$|\s(?:[Cc]ancell?ed|CANCELL?ED|[Pp]ostponed|POSTPONED)\W*$|[-–—:]\s*(?:[Cc]ancell?ed|[Pp]ostponed) by\b.*$|^\W*(?:[Cc]ancell?ed|[Pp]ostponed)\s*(?:[-–—:)\]]|$)|[([]\s*(?:[Cc]ancell?ed|CANCELL?ED|[Pp]ostponed|POSTPONED)\s*[)\]]|[-–—:]\s*(?:[Cc]ancell?ed|CANCELL?ED|[Pp]ostponed|POSTPONED)\W*$|\S\s(?:cancell?ed|postponed|called off)(?:,| (?:due|because|owing|to|until|till|by|this|for)\b|\W*$)/u;
 
 const YES =
   /^(?:am|are) (?:i|we) (?:working|(?:back )?(?:at|in) work|on (?:shift|duty|call|nights|days|earlies|lates|a shift))$|^(?:do|will) (?:i|we) (?:have to |need to |have |got )?(?:work|(?:a |any )?shifts?)$|^have (?:i|we) got (?:a |any )?shifts?$/u;
@@ -280,7 +276,7 @@ function mentioning(day: string, corpus: Corpus): Entry[] {
     ({ item }) =>
       ["task", "email", "note", "chat"].includes(item.kind) &&
       !item.done &&
-      MENTION.test(`${item.title} ${item.text ?? ""}`) &&
+      SHIFT.test(`${item.title} ${item.text ?? ""}`) &&
       new RegExp(`(?<!\\d)${date}\\b`, "u").test(`${item.title} ${item.text ?? ""}`),
   );
 }

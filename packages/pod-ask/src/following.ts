@@ -324,16 +324,21 @@ export function swapped(
       !DOES.has(term) &&
       !names.has(term),
   );
-  // "Is swimming cancelled?", "And the MOT?": what was asked of the one is asked of the other.
-  if (
-    things.length > 1 &&
-    /^(?:is|are|was|were|has|have|did|will)\b/iu.test(before.full) &&
-    /(?:ed|done|off|paid|sent|bought|ready|open|closed|on)$/iu.test(things.at(-1)?.word ?? "")
-  )
-    things.pop();
   // The words together where they stand together, and then only the last of them.
   if (things.length) {
-    tries.push(swap(result, things.map(({ word }) => word).join(" "), thing));
+    const whole = swap(result, things.map(({ word }) => word).join(" "), thing);
+    // After "Is swimming cancelled?", "And the MOT?" is no "Is the MOT?".
+    const bare =
+      things.length > 1 &&
+      /^(?:is|are|was|were|has|have|did|will) (.+)$/iu
+        .exec(whole?.replace(/[\s?.!,]+$/u, "") ?? "")?.[1]
+        ?.replace(/^(?:the|my|our|an?) /iu, "") === thing.replace(/^(?:the|my|our|an?) /iu, "");
+    if (bare) {
+      const before = things.slice(0, -1).map(({ word }) => word);
+      const kept = swap(result, before.join(" "), thing);
+      return kept ? [kept] : [];
+    }
+    tries.push(whole);
     tries.push(swap(result, things.at(-1)?.word as string, thing));
   } else if (kind && person)
     tries.push(swap(result, kind.word, thing.replace(/^(?:his|her|their)\s+/iu, "")));
