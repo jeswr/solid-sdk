@@ -41,6 +41,7 @@ import { CreateButton } from "@/components/create-button";
 import { PodSessionProvider } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { characterShortcutsEnabled } from "@/shell/lib/shortcut-settings";
+import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
 import {
   CalendarProvider,
   useAudience,
@@ -302,8 +303,12 @@ function CalendarChrome({ children }: { children: ReactNode }) {
   );
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement;
       if (event.key === "Escape" && selected) {
-        closeEvent();
+        // A menu or question on top of the event closes alone. `defaultPrevented` can't tell: the
+        // tooltip of the focused Close button sets it too.
+        const layer = target.closest?.("[role=alertdialog], [role=dialog], [role=menu]");
+        if (!layer || layer.querySelector(".cal-details")) closeEvent();
         return;
       }
       if (
@@ -313,9 +318,7 @@ function CalendarChrome({ children }: { children: ReactNode }) {
         event.metaKey ||
         event.ctrlKey ||
         event.altKey ||
-        (event.target as HTMLElement).closest(
-          "input, textarea, select, [contenteditable], [role=dialog]",
-        )
+        isShortcutLayerTarget(target)
       )
         return;
       const key = event.key.toLowerCase();
@@ -392,6 +395,14 @@ function CalendarChrome({ children }: { children: ReactNode }) {
                 aria-label="Choose date"
                 role="dialog"
                 collisionPadding={8}
+                onOpenAutoFocus={(event) => {
+                  const day = (event.currentTarget as HTMLElement).querySelector<HTMLElement>(
+                    '[aria-selected="true"] button',
+                  );
+                  if (!day) return;
+                  event.preventDefault();
+                  day.focus();
+                }}
               >
                 <JumpToDate
                   date={date}
