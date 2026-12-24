@@ -60,14 +60,12 @@ export const boundedFetch: typeof fetch = (input, init = {}) =>
 /** Only disposable local CSS origins may receive this harness's credentials. */
 export function localUrl(value: string, origin?: string): string {
   const url = new URL(value);
-  if (
-    url.protocol !== "http:" ||
-    url.hostname !== "localhost" ||
-    url.username ||
-    url.password ||
-    (origin !== undefined && url.origin !== origin)
-  )
-    throw new Error("Harness credentials must stay on the expected loopback origin");
+  // The browser journey (e2e/live) publishes its servers at reserved .test names over HTTPS.
+  const local =
+    (url.protocol === "http:" && url.hostname === "localhost") ||
+    (url.protocol === "https:" && /^(?:old|new)-pods\.test$/.test(url.hostname));
+  if (!local || url.username || url.password || (origin !== undefined && url.origin !== origin))
+    throw new Error("Harness credentials must stay on the expected loopback or journey origin");
   return url.href;
 }
 
