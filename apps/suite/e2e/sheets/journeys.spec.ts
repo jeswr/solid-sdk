@@ -105,6 +105,8 @@ test("writes a total by typing a few letters and pointing at cells, then fills i
 // key: typed in one go, "=su", Tab left "=su" and #NAME? in the cell, or made it "=SU1,2)M(".
 test("takes the suggested function however fast it is typed", async ({ page }) => {
   await open(page);
+  // Somewhere else first: a second press on a cell opens it for typing.
+  await press(page, "B4");
   let row = 1;
   for (const key of ["Tab", "Enter"])
     for (const waits of [false, true]) {
