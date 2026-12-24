@@ -340,24 +340,32 @@ form ([05](05-model-and-wire.md)) with exactly these values left out, and no oth
 - the reason code of a `challenge`, `refuse`, `unsupported` or `indeterminate`, which is
   checked against the permitted set instead.
 
-Some values differ between correct runs and are still compared. Each is replaced
-by what it stands for, and the replacements are compared. A message identifier is replaced
-by the subject key of the message it names. A digest of a message, an action or a set of
-terms is replaced by the subject key or the projection entry of the thing it is a digest
-of, and the run's digest has to be the digest of the run's own corresponding thing. Every
-other digest that depends on the run resolves the same way, such as the digest of the
+Some values differ between correct runs and are still compared. Each is replaced by what it
+stands for, and the replacements are compared. A message identifier is replaced by the subject
+key of the message it names. A digest of a message, an action or a set of terms is replaced by
+the subject key or the projection entry of the thing it is a digest of, and the run's digest
+has to be the digest of the run's own corresponding thing. An agent also makes identifiers
+during the run for things that are not messages: a conversation, an agreement, a
+representation, a challenge and the nonce it carries. The scenario lists any other kind it
+needs. Each is replaced by the kind of thing it names and a number. The
+first of its kind to appear is 1, the next new one is 2, and so on, in the order of the subject
+keys of the messages and actions they appear in. Where one message or action is the first to
+carry two of the same kind, the scenario says which member holds which. The same identifier
+always gets the same number, and two identifiers of one kind never share one, so a reply under the wrong agreement does not
+match. One identifier used for two kinds does not match either. Where Core allows two courses
+(below), each course is numbered on its own. An identifier that the scenario fixes in advance is not replaced.
+Every other digest that depends on the run resolves the same way, such as the digest of the
 mandate in an attested approval and the digest of the ledger in a receipt. A key, a key
 identifier or a thumbprint in a body is replaced by the scenario's name for that key. A
-scenario names each key it authorizes, by party and by role, such as "Sam's agent, signing
-key" or "the lender, key after rotation". The scenario publishes each named key (its thumbprint, or the seed it is made from), and
-a run's key takes a name only when it is that published key. A run cannot name its own
-keys. A key
-that the scenario does not name is not replaced. It compares as itself, so it matches
-nothing in the projection. A grant, a mandate or a confirmation bound to the wrong key
-therefore never matches, and neither does an old key where the scenario names the key it
-was rotated to. That covers a key in a mandate, in a confirmation claim (`cnf`), in a grant, in terms
-and in evidence. Such a key says who may act or who is spoken about, so it is never left
-out.
+scenario names each key it authorizes, by party and by role, such as "Sam's agent, signing key"
+or "the lender, key after rotation". The scenario publishes each named key (its thumbprint, or
+the seed it is made from), and a run's key takes a name only when it is that published key. A
+run cannot name its own keys. A key that the scenario does not name is not replaced. It
+compares as itself, so it matches nothing in the projection. A grant, a mandate or a
+confirmation bound to the wrong key therefore never matches, and neither does an old key where
+the scenario names the key it was rotated to. That covers a key in a mandate, in a confirmation
+claim (`cnf`), in a grant, in terms and in evidence. Such a key says who may act or who is
+spoken about, so it is never left out.
 
 Every other value is compared. That includes the time after which a message is not
 to be accepted, every time and period in the terms, the time and freshness of each item of
@@ -620,4 +628,6 @@ recommendations (CORE-C-6, CORE-K-5).
   configuration made from the baseline for one domain.
 - Proposed: section 1 lists the inputs that a trace leaves out and the fields that the next
   version of the format adds for them.
+- Proposed: section 2.1 says how to compare identifiers that an agent makes during a run, by
+  the order in which they first appear. Without a rule, two correct runs would differ in them.
 - Proposed: CF-12a has a claim for another configuration rest on a claim for the baseline too.
