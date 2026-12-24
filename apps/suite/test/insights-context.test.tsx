@@ -141,6 +141,11 @@ describe("Insights provider", () => {
     await look();
     expect(mocks.load).toHaveBeenCalledTimes(1);
     vi.setSystemTime(new Date("2026-11-12T08:00:00Z"));
+    // A page in the background waits until someone looks at it.
+    const visible = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await look();
+    expect(mocks.load).toHaveBeenCalledTimes(1);
+    visible.mockRestore();
     await look();
     expect(mocks.load).toHaveBeenCalledTimes(2);
     await look();

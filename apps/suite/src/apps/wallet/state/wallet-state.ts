@@ -24,7 +24,7 @@ export interface WalletSnapshot {
   /** This device couldn't keep a copy, so they won't open without a connection. */
   unsaved?: boolean;
   /** Deletes that can still be taken back, the latest last. */
-  undoable?: readonly UndoableDelete[];
+  undoable?: readonly UndoableDelete[] | undefined;
 }
 /** Deletes say whether they settled after this account's view ended (e.g. an account switch). */
 export interface WalletDeleteFailure {
@@ -266,7 +266,7 @@ export function createWalletState(
   }
   /** The deletes that can be taken back, without this one. */
   const without = (item: WalletRecord) =>
-    snapshot.undoable?.filter((entry) => entry.item !== item) ?? [];
+    snapshot.undoable?.filter((entry) => entry.item !== item);
   function remove(item: WalletRecord) {
     available(item.url);
     ++readVersion;
