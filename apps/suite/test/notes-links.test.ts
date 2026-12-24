@@ -32,6 +32,12 @@ it("finds the notes that link here, by chip or by address, also from before a mo
   expect(notesLinkingTo(notes, target)).toEqual(notes.slice(0, 3));
 });
 
+it("knows a note by its address with a name in it, as a chip gives it", () => {
+  expect(noteAddresses("https://pod.example/notes/a.ttl#it")).toEqual(
+    noteAddresses("https://pod.example/notes/a.ttl"),
+  );
+});
+
 it("follows a link to a note that was archived since", () => {
   const archived = { url: `${ROOT}archive/trip.ttl` };
   expect(movedNote([note("a"), archived], `${ROOT}trip.ttl`)).toBe(archived);

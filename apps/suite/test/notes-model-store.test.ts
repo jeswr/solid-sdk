@@ -373,6 +373,22 @@ describe("notes store", () => {
       );
   });
 
+  // The list used to come back without the notes it couldn't read, so a connection lost at the
+  // wrong moment showed an account with notes as one that had none.
+  it("fails a list whose notes the lost connection kept back, and leaves out unreadable ones", async () => {
+    const s = await fixture();
+    const kept = await s.store.create({ title: "Kept", body: "" });
+    s.intercept(async (url) => {
+      if (url === kept.url) throw new TypeError("Failed to fetch");
+      return undefined;
+    });
+    await expect(s.store.list("active")).rejects.toThrow();
+    s.intercept(async (url) =>
+      url === kept.url ? new Response(null, { status: 403 }) : undefined,
+    );
+    expect(await s.store.list("active")).toEqual([]);
+  });
+
   it("reads each note again when the folder doesn't say when it changed", async () => {
     const s = await fixture();
     const kept = await s.store.create({ title: "Kept", body: "" });

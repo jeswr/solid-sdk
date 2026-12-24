@@ -8,9 +8,11 @@ const PLACE = /\/notes\/(?:archive\/|\.trash\/)?([^/]+)$/;
  * same name, and links written before still have the old address.
  */
 export function noteAddresses(url: string): string[] {
-  const name = PLACE.exec(url)?.[1];
-  if (!name) return [url];
-  const root = url.replace(PLACE, "/notes/");
+  // The search gives a note's address with the name of the note in its file (`#it`).
+  const [file] = url.split("#") as [string];
+  const name = PLACE.exec(file)?.[1];
+  if (!name) return [file];
+  const root = file.replace(PLACE, "/notes/");
   return ["", "archive/", ".trash/"].map((folder) => `${root}${folder}${name}`);
 }
 

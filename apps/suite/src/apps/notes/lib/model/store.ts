@@ -32,7 +32,7 @@ import { NoteImageCleanup } from "../image-cleanup";
 import { notesMediaContainer } from "../images";
 import { mergeNotes } from "../merge";
 import type { NoteCopies, NoteCopy } from "../offline/copies";
-import { markUnreachable } from "../offline/snapshot";
+import { isNetworkFailure, markUnreachable } from "../offline/snapshot";
 import { deleteLabel, mergeLabels } from "../organise/labels";
 import { createBrowserFiredStore, type FiredReminderStore } from "../reminders/fired-store";
 import type { NoteRepeat } from "../reminders/repeat";
@@ -230,7 +230,10 @@ export class NotesStore {
             fresh.push(entry);
           }
           return note;
-        } catch {
+        } catch (error) {
+          // A lost connection says nothing about the note: leaving it out would show a list
+          // without it, or no notes at all. The caller shows this device's copy instead.
+          if (isNetworkFailure(error)) throw error;
           return undefined;
         }
       },
