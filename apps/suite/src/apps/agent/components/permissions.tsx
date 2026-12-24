@@ -325,8 +325,9 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
     );
   // Ending permissions gives nobody anything, so a stranger's name must not take that away.
   const standing =
-    previous.status === "error" ||
-    (previous.status === "ready" && previous.data.some(({ status }) => status === "active"));
+    !!data?.stranger &&
+    (previous.status === "error" ||
+      (previous.status === "ready" && previous.data.some(({ status }) => status === "active")));
   const stop = (
     <div className="agent-card-foot">
       <Button
