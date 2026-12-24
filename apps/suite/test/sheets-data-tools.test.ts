@@ -188,7 +188,7 @@ async function open(snapshot: Snapshot, options: { readOnly?: boolean; doc?: Y.D
   };
   /** What another person, or this one after a reload, finds in the edit log. */
   const reopen = () => open(engine.snapshot(), { doc });
-  return { engine, tools, at, select, undo, down, doc, changes, container, reopen };
+  return { engine, tools, at, select, undo, down, doc, changes, container, reopen, focus };
 }
 const done = { status: "done" };
 const TABLE: Value[][] = [
@@ -582,4 +582,30 @@ describe("a workbook that can't be changed", () => {
     expect(changes).not.toHaveBeenCalled();
     expect(JSON.stringify(engine.snapshot())).toBe(before);
   });
+});
+
+// Several commands that share one undo step used to put only the first back in the shared log.
+it("undoes a tool's change for everyone, and leaves what someone else typed meanwhile", async () => {
+  const rows = TABLE.map((row, at) => [...row, null, `note ${at}`]);
+  const mine = await open(book(rows));
+  const theirDoc = new Y.Doc();
+  Y.applyUpdate(theirDoc, Y.encodeStateAsUpdate(mine.doc));
+  const theirs = await open(mine.engine.snapshot(), { doc: theirDoc });
+  mine.doc.on("update", (update: Uint8Array) => Y.applyUpdate(theirDoc, update));
+  theirDoc.on("update", (update: Uint8Array) => Y.applyUpdate(mine.doc, update));
+  mine.select("A2");
+  const before = [0, 1, 2].map(mine.down);
+  mine.tools.removeDuplicates({ ...ALL, columns: [0] });
+  await settle();
+  expect(theirs.down(0)).toEqual(["Region", "North", "South"]);
+  theirs.select("E2");
+  expect(theirs.tools.splitText(" ")).toEqual({ ...done, rows: 6 });
+  await settle();
+  expect(mine.at(1, 5)?.v).toBe(1);
+  mine.focus();
+  await mine.undo();
+  await settle();
+  expect([0, 1, 2].map(mine.down)).toEqual(before);
+  expect([0, 1, 2].map(theirs.down)).toEqual(before);
+  expect(theirs.at(1, 5)?.v).toBe(1);
 });

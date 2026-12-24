@@ -2,7 +2,7 @@
 // One formula can fill many cells. The engine works the others out as it calculates and keeps them
 // apart from the workbook, so a copy of the workbook holds only the first. This puts them back for
 // whoever reads that copy: downloads, charts and projections.
-import type { ICellData, IRange, IWorkbookData } from "@univerjs/core";
+import type { ICellData, IRange, IWorkbookData, IWorksheetData } from "@univerjs/core";
 import type { Snapshot } from "../model/snapshot";
 
 type Cells = Record<number, Record<number, ICellData | null>>;
@@ -59,7 +59,7 @@ export function withSpills(
         }
         cellData[row] = own;
       }
-    sheets[id] = { ...sheet, cellData: cellData as typeof sheet.cellData };
+    sheets[id] = { ...sheet, cellData: cellData as IWorksheetData["cellData"] };
     filled[id] = found;
   }
   if (!Object.keys(filled).length) return snapshot;
@@ -77,7 +77,7 @@ const FILLS =
 export function forgetSpillResults(book: Partial<IWorkbookData>): Partial<IWorkbookData> {
   for (const sheet of Object.values(book.sheets ?? {}))
     for (const row of Object.values(sheet.cellData ?? {}))
-      for (const cell of Object.values(row as Record<number, ICellData | null>))
+      for (const cell of Object.values((row ?? {}) as Record<number, ICellData | null>))
         if (cell?.f && FILLS.test(cell.f)) {
           delete cell.v;
           delete cell.t;

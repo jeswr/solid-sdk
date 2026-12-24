@@ -1,9 +1,32 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
-import { isPivot, readPivot, readSource, sourceText, writePivot } from "../src/apps/sheets/lib/pivot/formula";
+import {
+  columnName,
+  fieldFor,
+  orderChoices,
+  orderKey,
+  pivotProblem,
+  valueFor,
+  withFilter,
+  withPart,
+  withSource,
+} from "../src/apps/sheets/lib/pivot/edit";
+import {
+  isPivot,
+  readPivot,
+  readSource,
+  sourceText,
+  writePivot,
+} from "../src/apps/sheets/lib/pivot/formula";
 import { BY_NAME, type PivotSettings, summaryLabel } from "../src/apps/sheets/lib/pivot/model";
 import { profile, suggestPivot } from "../src/apps/sheets/lib/pivot/suggest";
-import { type PivotCell, type PivotInput, type PivotScalar, pivotTable, summarise } from "../src/apps/sheets/lib/pivot/table";
+import {
+  type PivotCell,
+  type PivotInput,
+  type PivotScalar,
+  pivotTable,
+  summarise,
+} from "../src/apps/sheets/lib/pivot/table";
 
 const cell = (value: PivotScalar): PivotCell => ({ value });
 const SALES: PivotScalar[][] = [
@@ -46,7 +69,12 @@ describe("the table", () => {
       ["Travel", 422],
       ["Grand total", 457],
     ]);
-    expect(result).toMatchObject({ headerRows: 1, labelColumns: 1, totalRows: [3], totalColumns: [] });
+    expect(result).toMatchObject({
+      headerRows: 1,
+      labelColumns: 1,
+      totalRows: [3],
+      totalColumns: [],
+    });
   });
 
   it("puts a second field across, with totals both ways and nothing where nobody spent", () => {
@@ -93,22 +121,45 @@ describe("the table", () => {
 
   it("orders by name or by amount, either way round", () => {
     const names = (rowOrder: number[]) =>
-      plain(table([[0], [], [2]], { rowOrder, rowTotals: 0 })).slice(1).map(([name]) => name);
+      plain(table([[0], [], [2]], { rowOrder, rowTotals: 0 }))
+        .slice(1)
+        .map(([name]) => name);
     expect(names([])).toEqual(["Food", "Travel"]);
     expect(names([-1])).toEqual(["Travel", "Food"]);
     expect(names([2])).toEqual(["Food", "Travel"]);
     expect(names([-2])).toEqual(["Travel", "Food"]);
     // Equal amounts go by name, and groups without a number go last.
-    const more = [["What", "Who", "Amount"], ["b", "", 1], ["a", "", 1], ["c", "", "x"], ["d", "", 2]];
+    const more = [
+      ["What", "Who", "Amount"],
+      ["b", "", 1],
+      ["a", "", 1],
+      ["c", "", "x"],
+      ["d", "", 2],
+    ];
     const order = (rowOrder: number[]) =>
-      plain(table([[0], [], [2]], { rowOrder, summaries: ["max"], rowTotals: 0 }, more)).slice(1).map(([name]) => name);
+      plain(table([[0], [], [2]], { rowOrder, summaries: ["max"], rowTotals: 0 }, more))
+        .slice(1)
+        .map(([name]) => name);
     expect(order([-2])).toEqual(["d", "a", "b", "c"]);
     expect(order([2])).toEqual(["a", "b", "d", "c"]);
   });
 
   it("orders numbers, words, yes and no, errors and empty cells, and names the empty group", () => {
-    const mixed: PivotScalar[][] = [["K", "", "V"], [null, "", 1], [true, "", 1], ["b10", "", 1], ["b2", "", 1], [10, "", 1], [9, "", 1], [{ error: "#N/A" }, "", 1]];
-    expect(plain(table([[0], [], [2]], { rowTotals: 0 }, mixed)).slice(1).map(([name]) => name)).toEqual([9, 10, "b2", "b10", true, { error: "#N/A" }, "(blank)"]);
+    const mixed: PivotScalar[][] = [
+      ["K", "", "V"],
+      [null, "", 1],
+      [true, "", 1],
+      ["b10", "", 1],
+      ["b2", "", 1],
+      [10, "", 1],
+      [9, "", 1],
+      [{ error: "#N/A" }, "", 1],
+    ];
+    expect(
+      plain(table([[0], [], [2]], { rowTotals: 0 }, mixed))
+        .slice(1)
+        .map(([name]) => name),
+    ).toEqual([9, 10, "b2", "b10", true, { error: "#N/A" }, "(blank)"]);
   });
 
   it("leaves out rows that a filter drops, and empty rows at the end of the range", () => {
@@ -133,7 +184,9 @@ describe("the table", () => {
       ["Travel", 422],
       ["Grand total", 457],
     ]);
-    expect(plain(table([[0], [], [2, 2]], { ...bare, summaries: ["min", "max"] }, SALES.slice(1)))[0]).toEqual(["", "Smallest", "Largest"]);
+    expect(
+      plain(table([[0], [], [2, 2]], { ...bare, summaries: ["min", "max"] }, SALES.slice(1)))[0],
+    ).toEqual(["", "Smallest", "Largest"]);
   });
 
   it("shows sums as the source shows its amounts, and counts plainly", () => {
@@ -205,18 +258,46 @@ describe("the formula", () => {
     { header: false, totals: "none" },
     { columns: [{ column: 1 }], totals: "all", rows: [{ column: 0 }, { column: 2 }] },
     { rows: [], columns: [{ column: 0 }], rowOrder: BY_NAME },
-    { rows: [{ column: 0, group: "month" }, { column: 1, group: "year" }], columns: [{ column: 2, group: "quarter" }] },
-    { values: [{ column: 2, summary: "average" }, { column: 0, summary: "distinct" }, { column: 1, summary: "count" }, { column: 2, summary: "min" }, { column: 2, summary: "max" }] },
-    { rowOrder: { by: 0, descending: true }, columns: [{ column: 1 }], columnOrder: { by: "label", descending: true } },
+    {
+      rows: [
+        { column: 0, group: "month" },
+        { column: 1, group: "year" },
+      ],
+      columns: [{ column: 2, group: "quarter" }],
+    },
+    {
+      values: [
+        { column: 2, summary: "average" },
+        { column: 0, summary: "distinct" },
+        { column: 1, summary: "count" },
+        { column: 2, summary: "min" },
+        { column: 2, summary: "max" },
+      ],
+    },
+    {
+      rowOrder: { by: 0, descending: true },
+      columns: [{ column: 1 }],
+      columnOrder: { by: "label", descending: true },
+    },
     { rowOrder: { by: 0, descending: false } },
-    { filters: [{ column: 1, values: ['5" nail, long', "a*b", "}", ""] }, { column: 0, values: ["1"] }] },
+    {
+      filters: [
+        { column: 1, values: ['5" nail, long', "a*b", "}", ""] },
+        { column: 0, values: ["1"] },
+      ],
+    },
   ])("says the same after it is read back: %j", (more) => {
     const written = settings(more);
     const formula = writePivot(written);
     const read = readPivot(formula);
-    expect(read).toEqual({ ...written, source: { ...written.source, startColumn: expect.any(Number), endColumn: expect.any(Number) } });
+    expect(read).toEqual({
+      ...written,
+      source: { ...written.source, startColumn: expect.any(Number), endColumn: expect.any(Number) },
+    });
     // The engine leaves out quotes it finds needless, and Excel's file adds prefixes.
-    expect(readPivot(formula.replace("=PIVOTBY", "=_xlfn.PIVOTBY").replace(",SUM", ",_xleta.SUM"))).toEqual(read);
+    expect(
+      readPivot(formula.replace("=PIVOTBY", "=_xlfn.PIVOTBY").replace(",SUM", ",_xleta.SUM")),
+    ).toEqual(read);
   });
   it("is not read back from anything else", () => {
     expect(readPivot("=SUM(A1:A3)")).toBeUndefined();
@@ -243,8 +324,18 @@ describe("the formula", () => {
 
 describe("the first suggestion", () => {
   const source = settings().source;
-  const column = (index: number, heading: string, values: (string | number | null)[], pattern?: string) =>
-    profile(index, "ABCDEF"[index] as string, heading, values.map((value) => ({ value, pattern })));
+  const column = (
+    index: number,
+    heading: string,
+    values: (string | number | null)[],
+    pattern?: string,
+  ) =>
+    profile(
+      index,
+      "ABCDEF"[index] as string,
+      heading,
+      values.map((value) => ({ value, pattern })),
+    );
   it("groups by words that repeat and adds up the amounts", () => {
     const columns = [
       column(0, "Id", [1, 2, 3]),
@@ -254,8 +345,18 @@ describe("the first suggestion", () => {
       column(4, "Year", [2020, 2021, 2022]),
       column(5, "", [null]),
     ];
-    expect(columns.map(({ kind }) => kind)).toEqual(["number", "text", "text", "number", "number", "empty"]);
-    expect(suggestPivot(source, true, columns)).toMatchObject({ rows: [{ column: 2 }], values: [{ column: 3, summary: "sum" }] });
+    expect(columns.map(({ kind }) => kind)).toEqual([
+      "number",
+      "text",
+      "text",
+      "number",
+      "number",
+      "empty",
+    ]);
+    expect(suggestPivot(source, true, columns)).toMatchObject({
+      rows: [{ column: 2 }],
+      values: [{ column: 3, summary: "sum" }],
+    });
   });
   it("groups dates by month, and counts when there is nothing to add up", () => {
     const dates = column(0, "Day", [46000, 46001], "d mmm yyyy");
@@ -263,8 +364,86 @@ describe("the first suggestion", () => {
       rows: [{ column: 0, group: "month" }],
       values: [{ column: 0, summary: "count" }],
     });
-    expect(suggestPivot(source, true, [column(1, "What", ["x", "y"])])).toMatchObject({ rows: [{ column: 1 }], values: [{ column: 1, summary: "count" }] });
-    expect(suggestPivot(source, false, [column(0, "", [1, 2]), column(1, "", [1, 2])])).toMatchObject({ rows: [{ column: 0 }], values: [{ column: 1, summary: "sum" }] });
+    expect(suggestPivot(source, true, [column(1, "What", ["x", "y"])])).toMatchObject({
+      rows: [{ column: 1 }],
+      values: [{ column: 1, summary: "count" }],
+    });
+    expect(
+      suggestPivot(source, false, [column(0, "", [1, 2]), column(1, "", [1, 2])]),
+    ).toMatchObject({ rows: [{ column: 0 }], values: [{ column: 1, summary: "sum" }] });
     expect(suggestPivot(source, false, [])).toMatchObject({ rows: [{ column: 0 }] });
+  });
+});
+
+describe("changing the settings", () => {
+  const columns = [
+    { index: 0, letter: "A", heading: "Region", kind: "text", filled: 5, distinct: 2 },
+    { index: 1, letter: "B", heading: "", kind: "date", filled: 5, distinct: 5 },
+    { index: 2, letter: "C", heading: "Cost", kind: "number", filled: 5, distinct: 4 },
+  ] as const;
+  const source = { sheet: "Data", startRow: 0, endRow: 5, startColumn: 0, endColumn: 2 };
+  const settings = suggestPivot(source, true, columns);
+  const cost = { column: 2, summary: "sum" } as const;
+  const count = { column: 0, summary: "count" } as const;
+
+  it("names columns by their heading or letter", () => {
+    expect([0, 1, 9].map((index) => columnName(columns, index))).toEqual([
+      "Region",
+      "Column B",
+      "Column ?",
+    ]);
+  });
+  it("adds up numbers, counts words and groups dates by month", () => {
+    expect(valueFor(columns, 2)).toEqual(cost);
+    expect(valueFor(columns, 0)).toEqual(count);
+    expect(fieldFor(columns, 1)).toEqual({ column: 1, group: "month" });
+    expect(fieldFor(columns, 0)).toEqual({ column: 0 });
+  });
+  it("says what a table still needs", () => {
+    expect(pivotProblem(settings)).toBeUndefined();
+    expect(pivotProblem({ ...settings, rows: [] })).toContain("rows or the columns");
+    expect(pivotProblem({ ...settings, values: [] })).toContain("value");
+  });
+  it("keeps an order with its value, and lets it go when the value goes", () => {
+    const by = (value: number) => ({ by: value, descending: true });
+    const two = withPart(settings, "values", [cost, count]);
+    const ordered = { ...two, rowOrder: by(1), columnOrder: by(0) };
+    const left = withPart(ordered, "values", [ordered.values[1] as typeof count]);
+    expect(left.rowOrder).toEqual(by(0));
+    expect(left.columnOrder).toEqual({ by: "label", descending: false });
+    // Another summary for the same value.
+    const changed = withPart(ordered, "values", [cost, { ...count, summary: "distinct" }]);
+    expect(changed.rowOrder).toEqual(by(1));
+    expect(withPart({ ...ordered, values: [] }, "values", []).rowOrder.by).toBe("label");
+  });
+  it("has subtotals only with more than one row field", () => {
+    const deep = withPart(settings, "rows", [{ column: 0 }, { column: 1 }]);
+    const all = { ...deep, totals: "all" as const };
+    expect(withPart(all, "columns", []).totals).toBe("all");
+    expect(withPart(all, "rows", [{ column: 0 }]).totals).toBe("grand");
+  });
+  it("keeps what it can when the range changes", () => {
+    const wider = { ...source, endRow: 9 };
+    expect(withSource(settings, wider, true, columns)).toEqual({ ...settings, source: wider });
+    expect(withSource(settings, wider, true, columns.slice(0, 1)).values).toEqual([count]);
+    expect(withSource(settings, { ...source, sheet: "Other" }, true, columns).rows).toEqual([
+      { column: 0 },
+    ]);
+    expect(withSource(undefined, source, true, columns)).toEqual(settings);
+  });
+  it("has no filter that lets everything through", () => {
+    const some = withFilter(settings, { column: 0, values: ["North"] }, 2);
+    expect(some.filters).toEqual([{ column: 0, values: ["North"] }]);
+    expect(withFilter(some, { column: 0, values: ["North", "South"] }, 2).filters).toEqual([]);
+  });
+  it("offers an order by name and by each value", () => {
+    const choices = orderChoices(settings, columns);
+    expect(choices.map(({ name }) => name)).toEqual([
+      "By name, A to Z",
+      "By name, Z to A",
+      "Sum of Cost, largest first",
+      "Sum of Cost, smallest first",
+    ]);
+    expect(choices.map(({ order }) => orderKey(order))).toEqual(["label+", "label-", "0-", "0+"]);
   });
 });
