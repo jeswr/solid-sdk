@@ -52,7 +52,7 @@ describe("Docs editor decisions", () => {
           expect(saveStatus(state, localState, online, 0, 0)).toBe(
             !online
               ? `Offline. ${local[localState]}`
-              : localState === "saved"
+              : localState === "saved" || (state === "saving" && localState === "saving")
                 ? remote[state]
                 : local[localState],
           );

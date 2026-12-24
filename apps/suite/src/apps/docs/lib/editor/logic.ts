@@ -28,6 +28,8 @@ export function saveStatus(
 ): string {
   if (readOnly) return "View only";
   if (!online) return `Offline. ${deviceSaveStatus(localState)}`;
+  // Both at once is ordinary typing: one word for it, not two that alternate with each letter.
+  if (state === "saving" && localState === "saving") return "Saving…";
   if (localState !== "saved") return deviceSaveStatus(localState);
   if (state === "saving") return "Saving…";
   if (state === "retrying") return "Couldn't save. Trying again";
@@ -52,6 +54,8 @@ export const slashItems = [
   "Table",
   "Image",
   "Horizontal rule",
+  "Page break",
+  "Table of contents",
   "Date",
 ] as const;
 export type SlashItem = (typeof slashItems)[number];
@@ -105,6 +109,10 @@ export const shortcuts = [
   ["Mod+B / I / U / Shift+X", "Bold / Italic / Underline / Strikethrough"],
   ["Mod+E", "Inline code"],
   ["Mod+Shift+H", "Highlight"],
+  ["Mod+. / ,", "Superscript / subscript"],
+  ["Mod+Shift+> / <", "Larger / smaller text"],
+  ["Mod+] / [", "Increase / decrease indent"],
+  ["Mod+Enter", "Page break"],
   ["Mod+Alt+0 / 1 / 2 / 3", "Normal text / Heading 1 / 2 / 3"],
   ["Mod+Shift+7 / 8 / 9", "Numbered list / Bulleted list / Checklist"],
   ["Tab / Shift+Tab", "Indent / outdent; move between table cells"],

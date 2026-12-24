@@ -14,12 +14,14 @@ import {
   type IParagraphStyleOptions,
   type IRunOptions,
   LevelFormat,
+  PageBreak,
   Paragraph,
   type ParagraphChild,
   Tab,
   Table,
   TableCell,
   TableLayoutType,
+  TableOfContents,
   TableRow,
   TextRun,
   WidthType,
@@ -34,6 +36,7 @@ import {
   lineHeight,
   paragraphSpace,
 } from "../editor/styles";
+import { DOCX_CONTENTS } from "./docx-inspect";
 import { wordListFormat } from "./docx-list-format";
 import { type QuoteAncestor, quoteStyleName } from "./docx-quotes";
 
@@ -44,6 +47,7 @@ export interface ExportImage {
   type: "png" | "jpg" | "gif" | "bmp";
 }
 export type ReadExportImage = (src: string) => Promise<ExportImage>;
+type DocxBlock = Paragraph | Table | TableOfContents;
 const children = (node: JSONContent) => node.content ?? [];
 /** Word measures borders in eighths of a point. */
 const border = (size: number) => ({ style: BorderStyle.SINGLE, size, color: "808080" });
@@ -191,8 +195,8 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
       numbering: { reference: string; instance: number } | undefined;
       task: string | undefined;
     } = { numbering: undefined, task: undefined },
-  ): Promise<(Paragraph | Table)[]> {
-    const result: (Paragraph | Table)[] = [];
+  ): Promise<DocxBlock[]> {
+    const result: DocxBlock[] = [];
     // Every emitted paragraph carries its container context, including images,
     // unavailable-image text, rules and blocks reached through a wrapper.
     const addParagraph = ({ heading, ...options }: IParagraphOptions) => {
@@ -330,7 +334,13 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
           });
           break;
         case "horizontalRule":
-          addParagraph({ style: "HorizontalRule", border: { bottom: border(6) } });
+          if (node.attrs?.kind === "page-break") addParagraph({ children: [new PageBreak()] });
+          // Word fills in the page numbers when it updates the table.
+          else if (node.attrs?.kind === "contents")
+            result.push(
+              new TableOfContents(DOCX_CONTENTS, { hyperlink: true, headingStyleRange: "1-3" }),
+            );
+          else addParagraph({ style: "HorizontalRule", border: { bottom: border(6) } });
           break;
         case "image": {
           const alt = String(node.attrs?.alt ?? "");
@@ -387,7 +397,9 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
               cells.push(
                 new TableCell({
                   // The table carries its surrounding context; each cell starts its own.
-                  children: await blocks(children(cell)),
+                  children: (await blocks(children(cell))).filter(
+                    (block) => !(block instanceof TableOfContents),
+                  ),
                   columnSpan: Number(cell.attrs?.colspan ?? 1),
                   rowSpan: Number(cell.attrs?.rowspan ?? 1),
                   ...(cell.type === "tableHeader" ? { shading: { fill: "F2F2F2" } } : {}),
