@@ -98,16 +98,22 @@ export function useSentDraft(key: string, clear: () => void): void {
   }, [key]);
 }
 
-/** Keep `fields` as this key's draft while mounted; it survives an unmount until cleared. */
+/**
+ * Keep `fields` as this key's draft while mounted; it survives an unmount until cleared. When the
+ * key changes, the draft moves with it.
+ */
 export function useKeepDraft(key: string, fields: Record<string, string>): void {
   const serialised = JSON.stringify(fields);
   const first = useRef(true);
+  const place = useRef(key);
   useEffect(() => {
     // Opening must not clear a draft before it has been read back.
     if (first.current) {
       first.current = false;
       return;
     }
+    if (place.current !== key) writeDraft(place.current, {});
+    place.current = key;
     writeDraft(key, JSON.parse(serialised) as Record<string, string>);
   }, [key, serialised]);
 }

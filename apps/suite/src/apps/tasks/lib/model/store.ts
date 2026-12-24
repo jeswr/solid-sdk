@@ -714,6 +714,13 @@ export class TaskStore {
     const resource = await this.io.write(item.url, dataset, { etag: item.etag });
     return { ...resource, task };
   }
+  /**
+   * Requests that belong together. A store that queues writes keeps theirs in order across
+   * resources, from each `start` on, and leaves every other request alone.
+   */
+  protected ordered(): { fetch: typeof globalThis.fetch; start: () => void } {
+    return { fetch: this.options.fetch, start: () => {} };
+  }
   /** Prepare once so Retry uses the same data, destination and reference revisions. */
   prepareTaskMove(
     item: StoredTask,
@@ -731,8 +738,9 @@ export class TaskStore {
       created: item.task.created ?? now,
       modified: now,
     });
-    return new TaskMove(
-      this.io,
+    const ordered = this.ordered();
+    const move = new TaskMove(
+      new RdfIO(ordered.fetch),
       item,
       { url, dataset },
       async () => {
@@ -751,6 +759,12 @@ export class TaskStore {
       (previous) =>
         this.comments(source, item).prepareMove(`${container}comments/`, `${url}#it`, previous),
     );
+    const run = move.run.bind(move);
+    move.run = () => {
+      ordered.start();
+      return run();
+    };
+    return move;
   }
   /** Create, remap child/occurrence links, then delete, reconciling before compensation. */
   async moveTaskToProject(

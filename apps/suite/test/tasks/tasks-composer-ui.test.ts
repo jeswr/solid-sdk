@@ -389,6 +389,34 @@ describe("composer component with the real cache and model", () => {
     expect(input().value).toBe("");
   });
   // The first task's words used to stay in front of the next one's: "MilkEggs", never cleared.
+  // Enter then Escape asked "Discard task?" about a task that was already on its way.
+  it("closes at once while the entered task is being saved, and asks about words typed since", async () => {
+    const create = cache.store.createTask.bind(cache.store);
+    const releases: (() => void)[] = [];
+    vi.spyOn(cache.store, "createTask").mockImplementation(async (...args) => {
+      await new Promise<void>((resolve) => releases.push(resolve));
+      return create(...args);
+    });
+    const close = vi.fn();
+    await act(async () => root.render(createElement(Composer, { project: inbox, onClose: close })));
+    await type("Milk");
+    await act(async () => {
+      query<HTMLFormElement>("form.tsk-composer").dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+    });
+    await act(() => vi.waitFor(() => expect(releases).toHaveLength(1)));
+    await key("Escape");
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(close).toHaveBeenCalledOnce();
+    await type("Eggs");
+    await key("Escape");
+    expect(query('[role="alertdialog"]').textContent).toContain("Discard task?");
+    expect(close).toHaveBeenCalledOnce();
+    await act(async () => releases[0]?.());
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    expect(cache.getSnapshot().views.map((task) => task.title)).toEqual(["Milk"]);
+  });
   it("takes the next task while the last is still being saved", async () => {
     const create = cache.store.createTask.bind(cache.store);
     const releases: (() => void)[] = [];

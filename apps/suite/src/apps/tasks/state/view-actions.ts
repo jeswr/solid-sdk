@@ -56,7 +56,7 @@ export async function rescheduleTasks(
   return result;
 }
 
-export type Undo = () => void;
+export type Undo = () => unknown;
 export function undoToast(message: string, undo: readonly Undo[]) {
   toast.success(message, {
     duration: UNDO_WINDOW,

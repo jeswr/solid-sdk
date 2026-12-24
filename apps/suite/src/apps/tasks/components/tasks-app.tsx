@@ -5,10 +5,9 @@
 "use client";
 import { Button, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
 import { Plus } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import {
   type ReactNode,
-  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -18,16 +17,17 @@ import {
 } from "react";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { useRouteParams, useRoutePathname } from "@/lib/route-params";
-import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
-import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
+import type { PodSession } from "@/lib/session/pod-session";
+import { AppFrame } from "@/shell/app-frame";
+import { AppSession } from "@/shell/app-session";
 import { useCreateIntent } from "../../../shell/create-intent";
 import { characterShortcutsEnabled } from "../../../shell/lib/shortcut-settings";
 import { parseQuickAdd } from "../lib/compose/quick-add";
 import { isIssuesProject } from "../lib/issues/model";
 import { IssuesTaskStore } from "../lib/issues/store";
 import { classifyError } from "../lib/model/errors";
-import { unionLabels } from "../lib/model/tracker";
-import { replaceQuery } from "../lib/route/replace-query";
+import { pushTask, replaceQuery } from "../lib/route/replace-query";
+import { projectLabels } from "../lib/views/label-colours";
 import { isEditing, openAddTask } from "../state/add-focus";
 import { useLiveUpdates } from "../state/live-updates";
 import { useTasksPreferences } from "../state/preferences";
@@ -50,17 +50,23 @@ function TasksChrome({ children }: { children: ReactNode }) {
   const listRef = useRouteParams<{ ref: string }>("/tasks/p/[ref]")?.ref;
   const boardRef = useRouteParams<{ ref: string }>("/tasks/p/[ref]/board")?.ref;
   const ref = listRef ?? boardRef;
-  const router = useRouter();
   const [quickAdd, setQuickAdd] = useState(false);
   const restoreFocus = useRef<HTMLElement | null>(null);
   let projectUrl: string | undefined;
   try {
-    if (typeof ref === "string") projectUrl = decodeRef(ref);
+    if (typeof ref === "string") projectUrl = tasks.cache.addressOf(decodeRef(ref));
   } catch {
     /* The project route renders its own not-found state. */
   }
   const activeProject = tasks.projects.find((project) => project.url === projectUrl);
   useLiveUpdates(projectUrl);
+  // A new project opened before it was saved: the address follows without leaving the page.
+  const firstUrl = projectUrl && tasks.cache.firstAddressOf(projectUrl);
+  useEffect(() => {
+    if (!projectUrl || !firstUrl || firstUrl === projectUrl) return;
+    const [before, after] = [encodeRef(firstUrl), encodeRef(projectUrl)];
+    if (pathname.includes(before)) replaceQuery(pathname.replace(before, after), params);
+  }, [projectUrl, firstUrl, pathname, params]);
   const projectLoad = projectUrl ? tasks.tasks[projectUrl] : undefined;
   // Navigating to a project may reopen one removed from Shared with me; a re-render on the
   // same route may not, so a project removed while it is showing stays removed.
@@ -110,7 +116,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
     (url) => {
       const query = new URLSearchParams(params.toString());
       query.set("task", encodeRef(url));
-      router.push(`${pathname}?${query}`, { scroll: false });
+      pushTask(`${pathname}?${query}`);
     },
     undefined,
     tasks.webId,
@@ -148,11 +154,6 @@ function TasksChrome({ children }: { children: ReactNode }) {
       );
     }
   }, [taskRef, taskUrl]);
-  /** The task whose details were just closed; the address follows a moment later. */
-  const [closed, setClosed] = useState<string>();
-  useEffect(() => {
-    if (taskRef === null) setClosed(undefined);
-  }, [taskRef]);
   const closeDetails = useCallback(() => {
     // A Sheet dismisses on document capture, before a TagInput can consume Escape.
     if (document.querySelector('.tsk-detail input[role="combobox"][aria-expanded="true"]')) return;
@@ -166,10 +167,14 @@ function TasksChrome({ children }: { children: ReactNode }) {
       return;
     const query = new URLSearchParams(params.toString());
     query.delete("task");
-    setClosed(taskRef ?? undefined);
     // A shared link's pane must close after a hard load too (see replaceQuery).
     replaceQuery(pathname, query);
-  }, [params, pathname, taskRef]);
+  }, [params, pathname]);
+  // Deleting the open task closes it. Until the address follows, there is nothing to report missing.
+  const deleting = taskUrl !== undefined && tasks.cache.isHidden(taskUrl);
+  useEffect(() => {
+    if (deleting) closeDetails();
+  }, [deleting, closeDetails]);
   useEffect(() => {
     if (taskRef === null) return;
     const keydown = (event: KeyboardEvent) => {
@@ -201,7 +206,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
         (project) => !tasks.tasks[project.url] || tasks.tasks[project.url]?.status === "loading",
       ));
   const details =
-    taskRef !== null ? (
+    taskRef !== null && !deleting ? (
       selected && selectedProject ? (
         <TaskDetail
           key={selected.url}
@@ -213,7 +218,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
         <div className="tsk-detail">
           <LoadingSkeleton preset="list" />
         </div>
-      ) : taskRef === closed ? undefined : (
+      ) : (
         <section className="tsk-detail" aria-labelledby="tsk-not-found-heading">
           <h2 className="sr-only" id="tsk-not-found-heading">
             Task details
@@ -241,10 +246,12 @@ function TasksChrome({ children }: { children: ReactNode }) {
       return true;
     },
   });
+  // A new project's change of address is no navigation.
+  const place = projectUrl && firstUrl ? `${firstUrl} ${boardRef ?? ""}` : pathname;
   // biome-ignore lint/correctness/useExhaustiveDependencies: navigation closes the overlay.
   useEffect(() => {
     setQuickAdd(false);
-  }, [pathname]);
+  }, [place]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (
@@ -267,9 +274,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
   // A task added from a label's view carries that label, or it would not appear there.
   const labelKey = useRouteParams<{ label: string }>("/tasks/l/[label]")?.label;
   const viewLabel = labelKey
-    ? (unionLabels(tasks.projects.map((project) => project.tracker)).get(
-        labelKey.toLowerCase(),
-      )?.[0]?.name ?? labelKey)
+    ? (projectLabels(tasks.projects).get(labelKey.toLowerCase())?.[0]?.name ?? labelKey)
     : undefined;
   return (
     <TasksDnd>
@@ -351,35 +356,22 @@ function TasksChrome({ children }: { children: ReactNode }) {
     </TasksDnd>
   );
 }
-function SessionGate({ children }: { children: ReactNode }) {
+/** Messages outlive an account switch, so they are kept outside the session. */
+function Messages({ children }: { children: ReactNode }) {
+  return (
+    <>
+      {children}
+      <Toaster className="toaster group tsk-toaster" position="bottom-center" />
+    </>
+  );
+}
+function SignedIn({ session, children }: { session: PodSession; children: ReactNode }) {
   const pathname = useRoutePathname();
-  const state = usePodSessionState();
-  if (state.status === "loading")
-    return (
-      <div className="tsk-boot" role="status">
-        Opening your Tasks…
-      </div>
-    );
-  // Native builds start signed out until native sign-in lands.
-  if (state.status === "signed-out")
-    return (
-      <div className="tsk-boot">
-        <h1>Tasks</h1>
-        <p role="status">Sign in to open your Tasks</p>
-      </div>
-    );
-  if (state.status === "error")
-    return (
-      <div className="tsk-boot">
-        <h1>Can't open your Tasks</h1>
-        <ErrorState error="unknown" actions={{ retry: () => location.reload() }} />
-      </div>
-    );
   // `/tasks` only redirects. Offline, the sidebar's failed prefetch of the target would stall it.
   // Checked once the session is open, so the server sends a page that can be cached, not a 307.
   if (pathname === "/tasks") return children;
   return (
-    <TasksProvider key={state.session.webId} session={state.session}>
+    <TasksProvider key={session.webId} session={session}>
       <ViewSearchProvider>
         <TasksChrome>{children}</TasksChrome>
       </ViewSearchProvider>
@@ -388,19 +380,8 @@ function SessionGate({ children }: { children: ReactNode }) {
 }
 export function TasksApp({ children }: { children: ReactNode }) {
   return (
-    <AppSessionGuard>
-      <PodSessionProvider>
-        <Suspense
-          fallback={
-            <div className="tsk-boot" role="status">
-              Opening your Tasks…
-            </div>
-          }
-        >
-          <SessionGate>{children}</SessionGate>
-        </Suspense>
-        <Toaster className="toaster group tsk-toaster" position="bottom-center" />
-      </PodSessionProvider>
-    </AppSessionGuard>
+    <AppSession name="Tasks" className="tsk-boot" boundary={Messages} retry suspense>
+      {(session) => <SignedIn session={session}>{children}</SignedIn>}
+    </AppSession>
   );
 }

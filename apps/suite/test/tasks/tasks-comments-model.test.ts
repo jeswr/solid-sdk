@@ -297,6 +297,27 @@ describe("task annotations", () => {
       "Second orphan",
     ]);
   });
+  // They stayed in the folder after their task was deleted (sst-f2dd, sst-sqg8).
+  it("removes this task's replies whose root is gone with the task, and no other's", async () => {
+    const { comments, pod } = await setup();
+    const root = await comments.create("Parent");
+    const reply = await comments.reply(root, "Orphan");
+    pod.files.delete(root.url);
+    const name = reply.url.slice(reply.url.lastIndexOf("/") + 1);
+    const seed = async (file: string) => {
+      const url = `${comments.container}${file}`;
+      const text = pod.files.get(reply.url)?.body as string;
+      pod.seed(url, text.replaceAll(reply.url, url));
+      return url;
+    };
+    // Nothing says which task an older reply without a task in its name belongs to.
+    const unnamed = await seed(name.slice(name.indexOf(".") + 1));
+    const other = await seed(`another-task.${name.slice(name.indexOf(".") + 1)}`);
+    await comments.removeAll();
+    expect(pod.files.has(reply.url)).toBe(false);
+    expect(pod.files.has(unnamed)).toBe(true);
+    expect(pod.files.has(other)).toBe(true);
+  });
   it("keeps replies hidden when their root is listed but failed to load (dec16 L1)", async () => {
     const { comments, pod } = await setup();
     const root = await comments.create("Flaky parent");

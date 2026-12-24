@@ -284,7 +284,7 @@ test("Tab passes through the list without changing it, and a filter says what it
   await accessible(page);
   await page.keyboard.press("f");
   await page.getByRole("searchbox", { name: "Filter tasks", exact: true }).fill("buy");
-  await expect(page.getByRole("status").filter({ hasText: "2 tasks match" })).toBeAttached();
+  await expect(page.getByRole("status").filter({ hasText: "2 tasks" })).toBeAttached();
 });
 
 test("deleting an open task never says that it isn't here any more", async ({ page }) => {

@@ -56,10 +56,9 @@ vi.mock("@/components/interim-shell/suite-frame", () => ({
   }) => h("div", null, sidebar, h("header", null, actions), h("main", null, children)),
 }));
 vi.mock("../../src/apps/tasks/state/reminders", () => ({ useReminderScheduler: () => {} }));
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
   TasksProvider: ({ children }: { children: ReactNode }) => children,
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     webId,
     inboxUrl: cache.inboxUrl,
@@ -71,7 +70,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
     renameProject: cache.renameProject,
     createTask: cache.createTask.bind(cache),
     addSection: cache.addSection,
-  }),
+  })),
 }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),

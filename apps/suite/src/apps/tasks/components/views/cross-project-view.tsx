@@ -13,7 +13,7 @@ import { useViewSearch } from "../../state/view-search";
 import { BulkToolbar } from "../bulk-toolbar";
 import { LabelFilterBar } from "../label-filter-bar";
 import { TaskList } from "../task-list";
-import { NoTaskMatches, TaskMatches } from "../view-search";
+import { NoTaskMatches } from "../view-search";
 import { ViewToolsSlot } from "../view-tools";
 import { ProjectError } from "./project-error";
 /** Shared state handling; smart-view bodies stay in their own replaceable files. */
@@ -97,7 +97,6 @@ export function CrossProjectView({
           loading && rows.length === 0 ? <LoadingSkeleton preset="list" count={8} /> : undefined,
         children: (
           <>
-            <TaskMatches count={rows.length} />
             {!loading && !rows.length && !failures.length && query ? (
               <NoTaskMatches />
             ) : !loading && !rows.length && !failures.length && emptyTitle ? (

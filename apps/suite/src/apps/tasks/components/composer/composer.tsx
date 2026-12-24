@@ -37,7 +37,8 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { Bell, Flag, FolderPlus, Mic, Repeat2, Square, Tag, User, X } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useBackLayer } from "@/shell/lib/back-layer";
 import {
   applyControls,
@@ -65,6 +66,7 @@ import { inputLocale } from "../../lib/format/locale";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { reminderChoices } from "../../lib/reminders/choices";
 import { useMemberNames, useMemberNamesRead } from "../../lib/views/use-member-names";
+import { failureMessage } from "../../state/offline";
 import { offerNotificationPermission, reminderPromise } from "../../state/reminders";
 import {
   addReturned,
@@ -147,7 +149,7 @@ export function Composer({
   const { cache, projects, webId } = tasks;
   const mobile = usePhone();
   const [now, setNow] = useState(() => new Date());
-  const [defaults] = useState<ComposeContext["defaults"]>(() => ({
+  const [first] = useState<NonNullable<ComposeContext["defaults"]>>(() => ({
     projectUrl: project.url,
     ...(sectionId
       ? {
@@ -158,19 +160,23 @@ export function Composer({
       : {}),
     ...(due ? { due } : {}),
   }));
+  // A project that was new when this opened has its own address by now.
+  const defaults = { ...first, projectUrl: cache.addressOf(first.projectUrl as string) };
   // Each place to add from keeps its own words, so a reload gives them back where they were typed.
-  const [storageKey] = useState(() =>
-    draftKey(
-      webId,
-      modal
-        ? "quick-add"
-        : parent
-          ? `${parent.url} sub-task`
-          : `${project.url} ${sectionId ?? ""} ${due?.allDay ?? ""}`.trim(),
-    ),
+  const [day] = useState(due?.allDay ?? "");
+  const storageKey = draftKey(
+    webId,
+    modal
+      ? "quick-add"
+      : parent
+        ? `${parent.url} sub-task`
+        : `${project.url} ${sectionId ?? ""} ${day}`.trim(),
   );
   // Words from saves that failed after their form had moved on wait here for the next form.
   const unsavedKey = `${storageKey} unsaved`;
+  // A save outlives this drawing of the form: it writes to the place the form has by then.
+  const latestKey = useRef({ storageKey, unsavedKey });
+  latestKey.current = { storageKey, unsavedKey };
   const [restored] = useState(() => {
     const own = readDraft(storageKey);
     return hasWords(own) ? own : (readReturned(unsavedKey)[0] ?? {});
@@ -182,13 +188,19 @@ export function Composer({
     () => new Set((restored.literal?.split(" ") ?? []) as ChipId[]),
   );
   const [initial] = useState<ComposeOverrides>(() => (labels?.length ? { labels } : {}));
-  const [controls, setControls] = useState<ComposeOverrides>(() => {
+  const [chosen, setControls] = useState<ComposeOverrides>(() => {
     const choices = readChoices(restored.choices);
     if (!choices) return initial;
     const { projectUrl, ...rest } = choices;
     // The project may have gone since.
     return projects.some((item) => item.url === projectUrl) ? choices : rest;
   });
+  const chosenUrl = chosen.projectUrl && cache.addressOf(chosen.projectUrl);
+  const controls = useMemo(
+    () =>
+      chosenUrl && chosenUrl !== chosen.projectUrl ? { ...chosen, projectUrl: chosenUrl } : chosen,
+    [chosen, chosenUrl],
+  );
   const kept: Record<string, string> = {
     title: text,
     description,
@@ -415,8 +427,9 @@ export function Composer({
             target = await createProject();
           }
         } else if (!target) {
-          const targetUrl =
-            draft.project?.kind === "existing" ? draft.project.url : defaults?.projectUrl;
+          const targetUrl = cache.addressOf(
+            draft.project?.kind === "existing" ? draft.project.url : defaults.projectUrl,
+          );
           target =
             snapshot.projects.find((item) => item.url === targetUrl) ??
             (targetUrl === project.url ? project : undefined);
@@ -527,7 +540,7 @@ export function Composer({
     // After signing out nothing more is written for the account.
     if (tasks.groupSession?.active?.() === false) return;
     if (!prepared.closed && revision.current === prepared.revision) return;
-    if (!prepared.returned) addReturned(unsavedKey, prepared.kept);
+    if (!prepared.returned) addReturned(latestKey.current.unsavedKey, prepared.kept);
     prepared.returned = true;
     if (prepared.closed) prepared.closed = "returned";
   }
@@ -545,19 +558,21 @@ export function Composer({
       );
       const saved = await prepared.save?.();
       if (saved && prepared.draft.reminders.length) offerNotificationPermission();
-      if (saved && revision.current === prepared.revision) {
-        reset();
-        setAdded(prepared.draft.title);
-      }
+      // At once, or an Escape before the next draw still finds the saved words and asks to discard.
+      if (saved && revision.current === prepared.revision)
+        flushSync(() => {
+          reset();
+          setAdded(prepared.draft.title);
+        });
       if (!saved) returnWords(prepared);
       else if (prepared.closed !== "sent") {
         // Tried again from its message, after the words were given back.
-        dropReturned(unsavedKey, prepared.typed);
-        if (!mounted.current) dropSentDraft(storageKey, prepared.typed);
+        dropReturned(latestKey.current.unsavedKey, prepared.typed);
+        if (!mounted.current) dropSentDraft(latestKey.current.storageKey, prepared.typed);
       }
     } catch (error) {
       returnWords(prepared);
-      toast.error(error instanceof Error ? error.message : "Couldn't add task");
+      toast.error(failureMessage(error));
     } finally {
       sending.current = undefined;
       busyRef.current = false;
@@ -593,7 +608,7 @@ export function Composer({
       if (pending.entries.some((entry) => entry.result.reminders.length))
         offerNotificationPermission();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't add tasks");
+      toast.error(failureMessage(error));
       setPasteFailed(true);
     } finally {
       busyRef.current = false;
