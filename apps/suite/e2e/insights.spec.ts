@@ -201,7 +201,9 @@ test("the week, what stands out, a comparison, trends, sources and offline brows
   await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible({
     timeout: 30_000,
   });
+  // The heading is there from the start, the numbers once the samples are read.
   const week = page.getByRole("region", { name: "Last seven days" });
+  await expect(week).toBeVisible({ timeout: 30_000 });
   await expect(week.getByRole("listitem").filter({ hasText: "Steps" })).toContainText("a day");
   await expect(
     page.getByRole("region", { name: "What stands out" }).getByRole("listitem").first(),
