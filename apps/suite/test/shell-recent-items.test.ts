@@ -1,16 +1,15 @@
 // AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it, vi } from "vitest";
 import {
-  clearRecentItems,
   isAppName,
   isRecordablePath,
   parseRecentItems,
   RECENT_LIMIT,
   type RecentItem,
-  recentItemsKey,
   recordRecentItem,
   savedRecentItems,
 } from "../src/shell/lib/recent-items";
+import { clearRecentItems, recentItemsKey } from "../src/shell/lib/recent-items-storage";
 
 const now = new Date("2026-11-01T12:00:00Z");
 const item = (href: string, title = "Search"): RecentItem => ({

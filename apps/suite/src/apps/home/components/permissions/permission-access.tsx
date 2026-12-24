@@ -56,7 +56,7 @@ import {
   relativePath,
   resourceScopeLabel,
   revokeCopy,
-  SET_UP_PUBLIC,
+  setUpText,
 } from "../../lib/permissions/view";
 import type { PermissionsBinding } from "../../state/permissions";
 import { ChangeDuration } from "./change-duration";
@@ -467,7 +467,9 @@ export function PermissionAccessRow({
             revokeConfirmation={allCopy}
           />
         </DisabledHint>
-        {setUp && row.lines.length > 0 && <p className="hm-permission-groups">{SET_UP_PUBLIC}</p>}
+        {setUp && row.lines.length > 0 && (
+          <p className="hm-permission-groups">{setUpText(row, webId)}</p>
+        )}
         {groups.length > 0 && <GroupsFolderNote />}
         {leftOver.length > 0 && binding.cleanUp && (
           <div className="hm-permission-notice">

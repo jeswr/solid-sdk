@@ -19,6 +19,7 @@ import {
   isClientIdDocument,
 } from "../src/apps/home/lib/permissions/client";
 import { mergeRecord, recordForGrant, recordsFrom } from "../src/apps/home/lib/permissions/records";
+import { lineRole } from "../src/apps/home/lib/permissions/view";
 import { UnsupportedAccessError } from "../src/apps/home/lib/permissions/vocab";
 import { accessSystem, aclLink, acpHeaders } from "../src/apps/home/lib/permissions/walk";
 
@@ -115,6 +116,36 @@ describe("bounded Home permission discovery", () => {
     const budget = await pod.load({ maxRequests: 5 });
     expect(budget.truncated).toBe(true);
     expect(budget.unchecked).toContain(book);
+  });
+  it("doesn't claim someone can only read a chat room when their folder there couldn't be read", async () => {
+    const room = `${ROOT}chat/rooms/team/`;
+    const mine = `${room}members/${"a".repeat(32)}/`;
+    const share = (url: string, rule: string, modes: string) => ({
+      body: acl(
+        url,
+        `<#${rule}> a acl:Authorization; acl:agent <${BOB}>; acl:accessTo <${url}>; acl:default <${url}>; acl:mode ${modes}.`,
+      ),
+    });
+    const pod = fixture({
+      [ROOT]: { body: listing(ROOT, [room]) },
+      [room]: { body: listing(room, [`${room}members/`]) },
+      [`${room}.acl`]: share(room, "members", "acl:Read"),
+      [`${room}members/`]: { body: listing(`${room}members/`, [mine]) },
+      [mine]: { body: listing(mine) },
+      [`${mine}.acl`]: share(mine, "writer", "acl:Read, acl:Write"),
+    });
+    const role = async () => {
+      const { rows, truncated } = await pod.load();
+      expect(truncated).toBe(false);
+      return lineRole(rows.find((row) => row.id === BOB)!.lines[0]!);
+    };
+    expect(await role()).toBe("Can read and send messages");
+    for (const url of [`${mine}.acl`, `${room}members/`]) {
+      const before = pod.docs.get(url)!;
+      pod.docs.set(url, { status: 500 });
+      expect(await role(), url).toBe("Can read, and may be able to send messages");
+      pod.docs.set(url, before);
+    }
   });
   it("resolves a detail resource at its nearest ACL without ancestor public bleed", async () => {
     const folder = `${ROOT}contacts/`;

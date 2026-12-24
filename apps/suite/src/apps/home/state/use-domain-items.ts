@@ -20,6 +20,7 @@ import {
   type DomainItems,
   discoverDomainItems,
   domainItemKey,
+  isOwnItem,
   type RecordLimit,
   sortItems,
 } from "../lib/model/discovery";
@@ -31,6 +32,7 @@ import {
   type RegisteredLocation,
   readTypeIndexes,
 } from "../lib/model/type-index";
+import { isUntouched } from "../lib/model/untouched";
 import { demoStorageUsage } from "./demo-usage";
 import { cardView } from "./presentation";
 import { onStorageChange, REVALIDATE_MS } from "./storage-changes";
@@ -44,6 +46,8 @@ interface Snapshot {
   counts: ReadonlyMap<string, number>;
   /** What the apps hold that Home does not list record by record, such as Money's months. */
   apps: readonly AppSummary[];
+  /** The pod was read, and holds only what a new account comes with. */
+  untouched: boolean;
   truncated: boolean;
   /** Documents shown in part because of the record caps; Retry cannot change this. */
   limited: ReadonlyMap<string, RecordLimit>;
@@ -64,6 +68,7 @@ const initial: Snapshot = {
   failures: [],
   counts: new Map(),
   apps: [],
+  untouched: false,
   truncated: false,
   limited: new Map(),
   refreshing: false,
@@ -360,6 +365,10 @@ function createDomainStore(session: HomeSession) {
             ),
           ),
         );
+        const untouched =
+          !apps.length &&
+          !items.some((item) => isOwnItem(item, session.storageUrl, session.webId)) &&
+          (await isUntouched(fetch, session.storageUrl, session.webId));
         knownIndexes = freshIndexes;
         publish({
           status:
@@ -369,6 +378,7 @@ function createDomainStore(session: HomeSession) {
           failures,
           counts: countItems(items),
           apps,
+          untouched,
           truncated: indexes.truncated || result.truncated,
           limited: capped.limited,
           refreshing: false,

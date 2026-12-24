@@ -50,7 +50,7 @@ import {
   serializeAccounts,
 } from "../lib/accounts-store";
 import { suiteEnv } from "../lib/env";
-import { clearRecentItems } from "../lib/recent-items";
+import { clearRecentItems } from "../lib/recent-items-storage";
 import { clearRecentSearches } from "../lib/search-results";
 import {
   countKeptChanges,

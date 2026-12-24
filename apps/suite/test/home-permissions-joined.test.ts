@@ -25,6 +25,7 @@ import {
   lineLabels,
   lineRole,
   placesText,
+  setUpText,
 } from "../src/apps/home/lib/permissions/view";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
@@ -223,6 +224,56 @@ describe("a document and its folder", () => {
     expect(keptLines(row, doc, { [parts.key]: {} })).toEqual([]);
   });
 
+  it("never says someone keeps what the same click takes away", () => {
+    const folder = `${ROOT}drive/Work/`;
+    const plan = `${folder}plan.ttl`;
+    const scan = `${folder}scan.pdf`;
+    const rule = { url: `${folder}.acl`, node: `${folder}.acl#bob` };
+    const inside = (url: string): WalkedAccess => ({
+      ...place(url, read, { appliesTo: "members", source: rule }),
+      inherited: true,
+      inheritedFrom: folder,
+    });
+    const names: Record<string, string> = { [plan]: "Quarter plan", [scan]: "scan.pdf" };
+    const held = (extra: WalkedAccess[] = []) =>
+      aggregateHoldings(
+        [place(folder, read, { appliesTo: "both" }), inside(plan), inside(scan), ...extra],
+        {
+          webId: OWNER,
+          storage: ROOT,
+          classify: (url) =>
+            url === folder
+              ? classificationForType("files")
+              : classificationForType(url === scan ? "photos" : "docs"),
+          nameOf: (url) => names[url],
+        },
+      ).rows.find((row) => row.id === BOB) as AgentRow;
+    const row = held();
+    // One rule, shown once for each kind of data in the folder.
+    expect(row.lines).toHaveLength(3);
+    for (const line of row.lines) {
+      expect(keptLines(row, line, {}), line.dataType?.label).toEqual([]);
+      const text = consequenceText(line, "Bob", ROOT, undefined, keptLines(row, line, {}));
+      expect(text).toMatch(/^Bob will lose access to your /);
+      expect(text).not.toContain("still has access");
+    }
+    // A rule on the document itself is another matter: it stays when the folder's goes.
+    const both = held([place(plan, read, { rule: "own" })]);
+    const files = both.lines.find((line) => line.dataType?.id === "files");
+    const kept = keptLines(both, files as AgentRow["lines"][number], {});
+    expect(kept.map((line) => line.resources.map((r) => r.source))).toEqual([[`${plan}.acl`]]);
+    // Of a line that is only partly taken away, the rest is named.
+    const [first, second] = both.lines as [AgentRow["lines"][number], AgentRow["lines"][number]];
+    const mixed = {
+      ...first,
+      key: "mixed",
+      resources: [...first.resources, ...kept.flatMap((l) => l.resources)],
+    };
+    const partly = keptLines({ ...both, lines: [mixed, second] }, first, {});
+    expect(partly.flatMap((line) => line.resources.map((r) => r.source))).toContain(`${plan}.acl`);
+    expect(partly.flatMap((line) => line.resources.map((r) => r.source))).not.toContain(rule.url);
+  });
+
   it("leaves a folder further up, which covers more, on a line of its own", () => {
     const docs = `${ROOT}docs/`;
     const inherited = (url: string): WalkedAccess => ({
@@ -308,6 +359,18 @@ describe("a chat room", () => {
     expect(lineRole(line)).toBe("Can read, and may be able to send messages");
     const state = { rows: [row], removed: {}, failures: [], truncated: true };
     expect(leftText("Bob", accessLeft(row, state))).toContain("stays on the member list of");
+    // A member's folder that couldn't be read leaves the same doubt; one elsewhere leaves none.
+    const unread = (url: string) =>
+      lineRole(
+        aggregateHoldings([place(ROOM, read, { rule: "members" })], {
+          webId: OWNER,
+          classify: () => undefined,
+          unread: new Set([url]),
+        }).rows[0]?.lines[0] as AgentRow["lines"][number],
+      );
+    expect(unread(PART_OF_ROOM)).toBe("Can read, and may be able to send messages");
+    expect(unread(ROOM)).toBe("Can read, and may be able to send messages");
+    expect(unread(DOC)).toBe("Can see");
     // Found in the member's own folder, it is no guess.
     const found = rowsOf(room(ROOM, "members"), "docs", undefined, true).rows[0] as AgentRow;
     expect(lineRole(found.lines[0] as AgentRow["lines"][number])).toBe(
@@ -348,7 +411,54 @@ describe("an account nobody has used yet", () => {
       people: 0,
       publicItems: 3,
       publicSetUp: 3,
+      publicProfile: true,
     });
+  });
+
+  it("isn't calm about a profile anyone can change", () => {
+    const profile = `${ROOT}profile`;
+    const summary = (...nodes: WalkedAccess[]) => rowsOf(nodes).summary;
+    expect(summary(open(profile)).publicSetUp).toBe(1);
+    expect(summary(place(profile, write, { who })).publicSetUp).toBeUndefined();
+    // Two rules that together give it, one of them without Read.
+    const two = {
+      ...open(profile),
+      policy: {
+        grants: [
+          ...open(profile).policy.grants,
+          ...place(profile, new Set(["append"]), { who, rule: "add" }).policy.grants,
+        ],
+        denials: [],
+      },
+    };
+    expect(summary(two).publicSetUp).toBeUndefined();
+    // The profile's folder is counted for all that is in it.
+    const inFolder = (card: WalkedAccess) =>
+      aggregateHoldings([open(`${ROOT}profile/`, { appliesTo: "both" }), card], {
+        webId: `${ROOT}profile/card#me`,
+        storage: ROOT,
+        classify: () => undefined,
+      }).summary;
+    expect(inFolder(open(`${ROOT}profile/card`))).toMatchObject({
+      publicItems: 1,
+      publicSetUp: 1,
+      publicProfile: true,
+    });
+    const writable = inFolder(place(`${ROOT}profile/card`, write, { who }));
+    expect(writable.publicItems).toBe(1);
+    expect(writable.publicSetUp).toBeUndefined();
+  });
+
+  it("says the profile is public only when it is", () => {
+    const calm = "This is how your account was set up.";
+    const said = `${calm} Your profile is public so people can find you.`;
+    expect(setUpText(publicRow(untouched()), OWNER)).toBe(said);
+    const others = untouched().filter(({ url }) => url !== `${ROOT}profile`);
+    expect(setUpText(publicRow(others), OWNER)).toBe(calm);
+    expect(rowsOf(others).summary.publicProfile).toBeUndefined();
+    const folder = publicRow([open(`${ROOT}profile/`, { appliesTo: "members" })]);
+    expect(setUpText(folder, `${ROOT}profile/card#me`)).toBe(said);
+    expect(setUpText(folder, `${ROOT}me#me`)).toBe(calm);
   });
 
   it("still warns about anything more", () => {
