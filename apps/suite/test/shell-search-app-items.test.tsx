@@ -63,7 +63,13 @@ it("adds items kept outside the storage to those found in it, after them", async
   };
   const theirs = { ...item("Open day at Bea's"), app: "docs" as const };
   const source = withAppItems(base, [
-    { webId: ALICE, app: "docs", items: [theirs], extra: true },
+    // What the storage has is not shown twice.
+    {
+      webId: ALICE,
+      app: "docs",
+      items: [{ ...item("Open day plan"), app: "docs" }, theirs],
+      extra: true,
+    },
     { webId: ALICE, app: "forms", items: [item("Open day")] },
   ]);
   expect(await titles(source, "open", "docs")).toEqual(["Open day plan", "Open day at Bea's"]);

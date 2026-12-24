@@ -191,7 +191,7 @@ export function useAppSearchItems(
   webId: string,
   app: AppItems["app"],
   items: AppItems["items"] | undefined,
-  /** The items are not in the account's storage, which is searched as well. */
+  /** Add these to what is found in the account's storage, instead of searching only them. */
   extra = false,
 ): void {
   const register = useContext(AppItemsContext);

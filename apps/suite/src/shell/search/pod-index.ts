@@ -94,7 +94,12 @@ export function describeDocument(url: string, dataset: DatasetCore): Map<string,
   const texts = new Set<string>();
   for (const { subject, predicate, object } of dataset) {
     const literal = object.termType === "Literal" ? object : undefined;
-    if (literal && TEXT_TYPES.has(literal.datatype.value) && isText(literal.value))
+    // The name of a part, such as a slide's title, counts even when it is a single word.
+    if (
+      literal &&
+      TEXT_TYPES.has(literal.datatype.value) &&
+      (isText(literal.value) || LABELS.includes(predicate.value))
+    )
       texts.add(plainText(literal.value));
     if (subject.termType !== "NamedNode" || subject.value.split("#")[0] !== url) continue;
     const known = subjects.get(subject.value) ?? {

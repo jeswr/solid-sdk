@@ -121,6 +121,10 @@ test("the keyboard moves past a linked item, opens its card and deletes it", asy
   await page.keyboard.press("ControlOrMeta+z");
   await expect(chip).toHaveCount(1);
   await chip.click();
+  // Typing after a click used to replace the item.
+  await page.keyboard.type("?");
+  await expect(body).toHaveText("Read the Report.pdf?! today");
+  await chip.click();
   await page.keyboard.press("Enter");
   await expect(openReport(page)).toBeFocused();
   await page.keyboard.press("Enter");

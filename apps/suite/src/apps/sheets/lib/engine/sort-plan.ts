@@ -73,6 +73,40 @@ export function totalRows(area: SortArea, sheet: string, formulas: Iterable<Sort
   return area.endRow - first + 1;
 }
 
+/** What a cell of a table's first two rows holds; `text` is its value as the workbook keeps it. */
+export interface HeadingCell {
+  text: string;
+  formula: boolean;
+  /** How the number is written, such as `d mmm yyyy`. */
+  pattern?: string | undefined;
+}
+type Kind = "empty" | "words" | "year" | "date" | "number";
+function kindOf({ text, formula, pattern = "" }: HeadingCell): Kind {
+  if (!text && !formula) return "empty";
+  if (formula) return "number";
+  const value = Number(text);
+  if (!Number.isFinite(value)) return "words";
+  if (/[dy]/i.test(pattern.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, ""))) return "date";
+  return Number.isInteger(value) && value >= 1900 && value <= 2100 ? "year" : "number";
+}
+/**
+ * Whether a table's first row looks like its headings: words, and perhaps years or dates over
+ * columns that hold something else.
+ */
+export function looksLikeHeader(
+  first: readonly HeadingCell[],
+  second: readonly HeadingCell[],
+): boolean {
+  const kinds = first.map(kindOf);
+  const below = second.map(kindOf);
+  const times = kinds.flatMap((kind, at) => (kind === "year" || kind === "date" ? [at] : []));
+  return (
+    kinds.includes("words") &&
+    !kinds.includes("number") &&
+    (!times.length || times.some((at) => below[at] !== kinds[at]))
+  );
+}
+
 type Reading =
   /** A cell of the formula's own row, which moves with it. */
   | "own"
@@ -105,6 +139,36 @@ const isInside = ({ sheet, row, column }: SortFormula, area: SortArea, sorted: s
   column >= area.startColumn &&
   column <= area.endColumn;
 
+/** A sum of every moving row, cell by cell, such as `=C2+C3+C4`: the order makes no difference. */
+function addsEveryRow(cell: SortFormula, area: SortArea, sheet: string): boolean {
+  if (!sameSheet(cell.sheet, sheet) || isInside(cell, area, sheet)) return false;
+  const cells = formulaReferences(cell.formula);
+  let between = "";
+  let end = 0;
+  for (const { text, start } of cells) {
+    between += cell.formula.slice(end, start);
+    end = start + text.length;
+  }
+  if (!/^=\s*[+\s]*$/.test(between + cell.formula.slice(end))) return false;
+  const rows = new Set<number>();
+  const columns = new Set<number>();
+  for (const { ref } of cells) {
+    if (!ref.rows || !ref.columns || !sameSheet(ref.sheet ?? cell.sheet, sheet)) return false;
+    if (ref.rows.start.index !== ref.rows.end.index) return false;
+    if (ref.columns.start.index !== ref.columns.end.index) return false;
+    rows.add(ref.rows.start.index - 1);
+    columns.add(ref.columns.start.index);
+  }
+  const count = area.endRow - area.startRow + 1;
+  return (
+    columns.size === 1 &&
+    cells.length === count &&
+    rows.size === count &&
+    Math.min(...rows) === area.startRow &&
+    Math.max(...rows) === area.endRow
+  );
+}
+
 /** How many formulas, anywhere, read some of the rows that move: their results may change. */
 export function unsettledFormulas(
   area: SortArea,
@@ -116,7 +180,8 @@ export function unsettledFormulas(
     if (
       formulaReferences(cell.formula).some(
         ({ ref }) => reading(ref, cell, area, sheet) === "moving",
-      )
+      ) &&
+      !addsEveryRow(cell, area, sheet)
     )
       count++;
   return count;

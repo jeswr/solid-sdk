@@ -113,7 +113,7 @@ it("leads back to Drive from a file that isn't a presentation", async () => {
   const { view } = await open();
   expect(view.host.textContent).toContain("This isn't a presentation");
   expect(view.host.querySelector("a")?.getAttribute("href")).toBe(plainFileHref(url));
-  expect(plainFileHref(url)).toMatch(/^\/drive\/p\/[^?]+\?as=file$/);
+  expect(plainFileHref(url)).toMatch(/^\/drive\/p\/[^?]+\?as=file&from=announced$/);
   await view.unmount();
 });
 it("shows a presentation anyone may read as view only, until the reader opens it as themselves", async () => {

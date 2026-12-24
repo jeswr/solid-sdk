@@ -15,6 +15,7 @@ import {
   MAX_PPTX_BYTES,
   MAX_TEXT_BYTES,
   type Skipped,
+  skip,
   skippedLines,
 } from "../../src/apps/slides/lib/import/files";
 import { importPptx, importPresentation } from "../../src/apps/slides/lib/import/import-pptx";
@@ -41,6 +42,7 @@ import {
   pic,
   powerPointFile,
   presentation,
+  type Rel,
   rels,
   run,
   shape,
@@ -539,7 +541,10 @@ function pod() {
     save: vi.fn(
       async (_: StoredDeck, deck: Deck): Promise<StoredDeck> => ({ url, etag: '"2"', deck }),
     ),
-    remove: vi.fn(async () => {}),
+    read: vi.fn(async (): Promise<StoredDeck> => {
+      throw new Error("offline");
+    }),
+    remove: vi.fn(async (_: StoredDeck) => {}),
     uploadImage: vi.fn(
       async (_file: Blob, _name: string, _deck?: string) => `${url}-${++pictures}.png`,
     ),
@@ -589,6 +594,43 @@ it("writes nothing for a file it can't read, and takes back what it saved if sav
   refused.create.mockRejectedValue(new Error("forbidden"));
   await expect(importPptx(file(powerPointFile()), refused)).rejects.toThrow(ImportFileError);
   expect(refused.remove).not.toHaveBeenCalled();
+});
+it("takes back a presentation whose last save arrived without its answer, before its pictures", async () => {
+  const repository = pod();
+  repository.save.mockRejectedValue(new Error("connection lost"));
+  repository.remove.mockRejectedValueOnce(new Error("412"));
+  repository.read.mockResolvedValue({ url: repository.url, etag: '"2"' } as StoredDeck);
+  await expect(importPptx(file(powerPointFile()), repository)).rejects.toThrow(ImportFileError);
+  expect(repository.remove).toHaveBeenLastCalledWith(expect.objectContaining({ etag: '"2"' }));
+  expect(repository.discardImage).toHaveBeenCalledOnce();
+
+  // One that has to stay behind keeps its pictures.
+  const stuck = pod();
+  stuck.save.mockRejectedValue(new Error("connection lost"));
+  stuck.remove.mockRejectedValue(new Error("412"));
+  await expect(importPptx(file(powerPointFile()), stuck)).rejects.toThrow(ImportFileError);
+  expect(stuck.discardImage).not.toHaveBeenCalled();
+});
+it("says a presentation is too large when it can't be saved for its size", async () => {
+  const repository = pod();
+  repository.create.mockRejectedValue(new RangeError("too large"));
+  await expect(importPptx(file(powerPointFile()), repository)).rejects.toThrow(/too large/i);
+  const picture = pic('r:embed="p1"', { alt: "a".repeat(MAX_TEXT + 1) });
+  const rels: Rel[] = [["p1", "image", "../media/image1.png"]];
+  expect(said(() => only(slideXml(picture), { rels }))).toMatch(/too large/i);
+});
+it("leaves out what the author has hidden, and says so", () => {
+  const secret = shape(undefined, para(run("SECRET"))).replace("<p:cNvPr", '<p:cNvPr hidden="1"');
+  const { slide, left } = only(slideXml(secret + shape(undefined, para(run("Shown")))));
+  expect(JSON.stringify(slide)).not.toContain("SECRET");
+  expect(left).toEqual(["1 hidden object, on slide 1"]);
+});
+it("counts very many things left out without slowing down", () => {
+  const skipped: Skipped = new Map();
+  const started = performance.now();
+  for (let count = 0; count < 200_000; count++) skip(skipped, "shape", 1);
+  expect(performance.now() - started).toBeLessThan(2000);
+  expect(skippedLines(skipped)).toEqual(["200000 shapes or lines, on slide 1"]);
 });
 it("imports for another app with only a session", async () => {
   const repository = { ...pod(), initialise: vi.fn(async () => {}) };

@@ -17,6 +17,7 @@ import {
   ChipText as SharedChipText,
   ChipTextarea as SharedChipTextarea,
 } from "@jeswr/suite-ui/chips";
+import { Plugin, TextSelection } from "@tiptap/pm/state";
 import {
   type Editor,
   type NodeViewProps,
@@ -107,6 +108,27 @@ export function suiteChipExtension() {
   return createChipExtension().extend({
     addNodeView() {
       return ReactNodeViewRenderer(ChipNode);
+    },
+    addProseMirrorPlugins() {
+      return [
+        ...(this.parent?.() ?? []),
+        new Plugin({
+          props: {
+            // A click on an item selects it. Typing then goes on after it, and doesn't replace it.
+            handleTextInput: (view, from, to, text) => {
+              const { doc, tr } = view.state;
+              if (to - from !== 1 || doc.nodeAt(from)?.type.name !== this.name) return false;
+              view.dispatch(
+                tr
+                  .setSelection(TextSelection.create(tr.doc, to))
+                  .insertText(text, to)
+                  .scrollIntoView(),
+              );
+              return true;
+            },
+          },
+        }),
+      ];
     },
     addKeyboardShortcuts() {
       return {

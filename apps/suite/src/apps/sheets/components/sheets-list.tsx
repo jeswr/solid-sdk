@@ -261,7 +261,7 @@ export function SheetsList() {
             </tbody>
           </table>
         )}
-        {service.webId && <OpenedFromOthers account={service.webId} when={formatAge} />}
+        {service.webId && <OpenedFromOthers account={service.webId} own={rows} when={formatAge} />}
       </section>
       {dialog?.kind === "share" && (
         <ShareWorkbook

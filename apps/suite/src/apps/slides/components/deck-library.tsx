@@ -53,6 +53,11 @@ import { SlideCanvas } from "./slide-canvas";
 import { useCopyDeck } from "./use-copy-deck";
 
 const nameOf = (deck: Pick<Deck, "name">) => deck.name.trim() || UNTITLED;
+const deckText = (deck: Deck) =>
+  deck.slides
+    .flatMap(({ title, body, secondBody, notes }) => [title, body, secondBody, notes])
+    .filter(Boolean)
+    .join(" · ");
 const slideCount = (deck: Deck) =>
   deck.slides.length === 1 ? "1 slide" : `${deck.slides.length} slides`;
 
@@ -265,13 +270,18 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
       ? nameOf(a.deck).localeCompare(nameOf(b.deck), undefined, { numeric: true })
       : b.deck.modified.getTime() - a.deck.modified.getTime(),
   );
-  // The header's search looks in this account's storage, and these are not there.
+  // The header's search looks in this account's storage. It doesn't have other people's, nor a
+  // presentation that is large or not saved yet.
   useAppSearchItems(
     session.webId,
     "slides",
-    shared.map(({ url, name }) => ({
+    [
+      ...own.map(({ url, deck }) => ({ url, name: nameOf(deck), body: deckText(deck) })),
+      ...shared.map(({ url, name }) => ({ url, name: name || UNTITLED, body: "" })),
+    ].map(({ url, name, body }) => ({
       id: url,
-      title: name || UNTITLED,
+      title: name,
+      body,
       type: "document",
       app: "slides",
       href: deckHref(url),

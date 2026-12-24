@@ -41,6 +41,7 @@ const THINGS = {
   largePicture: ["picture that is too large", "pictures that are too large"],
   missingPicture: ["picture that isn't in the file", "pictures that aren't in the file"],
   unsavedPicture: ["picture that couldn't be saved", "pictures that couldn't be saved"],
+  hidden: ["hidden object", "hidden objects"],
   link: ["link to another slide or file", "links to other slides or files"],
 } as const;
 /** Things a slide has or hasn't, so only the slides are counted. */
@@ -56,7 +57,10 @@ export type SkippedKind = keyof typeof THINGS | keyof typeof TRAITS;
 /** For each kind of thing left out, the number of the slide each one was on. */
 export type Skipped = Map<SkippedKind, number[]>;
 export function skip(skipped: Skipped, kind: SkippedKind, slide: number) {
-  skipped.set(kind, [...(skipped.get(kind) ?? []), slide]);
+  // A file may hold very many of them, so the list grows in place.
+  const slides = skipped.get(kind);
+  if (slides) slides.push(slide);
+  else skipped.set(kind, [slide]);
 }
 
 const NAMED_SLIDES = 5;

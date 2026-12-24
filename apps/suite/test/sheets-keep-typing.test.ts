@@ -156,3 +156,16 @@ it("does nothing before the grid is ready", async () => {
   await page.unmount();
   expect(f.order).toEqual(["closed"]);
 });
+
+// Suggested functions can't take the focus, so pressing one gives it to the page around the grid.
+it("goes on typing when the focus moves to what holds the grid", async () => {
+  const f = fixture();
+  const page = await mount(h(f.Editor));
+  f.type("=SU");
+  const main = place('<main id="target"><div class="sht-univer"></div></main>');
+  fire(main, "focusin");
+  expect(f.engine.commitEdit).not.toHaveBeenCalled();
+  fire(main, "pointerdown");
+  expect(f.engine.commitEdit).toHaveBeenCalledOnce();
+  await page.unmount();
+});

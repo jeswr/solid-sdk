@@ -4,7 +4,7 @@ import { workbookText } from "../src/shell/search/workbook-text";
 
 const text = (workbook: unknown, max = 100) => workbookText(JSON.stringify(workbook), max);
 
-it("takes the names of the sheets and each different text in their cells", () => {
+it("takes the names of the sheets, then each different text and number in their cells", () => {
   const sheets = {
     a: {
       name: "Costs",
@@ -17,7 +17,7 @@ it("takes the names of the sheets and each different text in their cells", () =>
     b: { name: "Rota" },
     c: null,
   };
-  expect(text({ sheets })).toBe("Costs · Rota · Flights · Flat, three nights · Guidebook");
+  expect(text({ sheets })).toBe("Costs · Rota · Flights · Flat, three nights · Guidebook · 408");
   expect(text({ sheets }, 12)).toBe("Costs · Rota");
 });
 

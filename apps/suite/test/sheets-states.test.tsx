@@ -93,7 +93,6 @@ it("names an offline copy and when it was saved instead of asking to reconnect t
   expect(screen.getByRole("status").textContent).toContain("Offline copy");
 });
 
-
 it("omits the back link on the list itself", () => {
   render(
     <SheetsLoadError offline={false} backLink={false} onRetry={vi.fn()} message="Couldn't load." />,

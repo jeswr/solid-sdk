@@ -5,6 +5,7 @@ import { createConcurrentMapper } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
 import { connectSlides } from "../data/connect";
 import { ImportFileError, importProblem, type Skipped, skip } from "./files";
+import { tooLarge } from "./package";
 import { type ImportedPicture, readPptx } from "./pptx-read";
 
 /** How many of a presentation's pictures are saved. */
@@ -19,7 +20,10 @@ export interface ImportedPresentation {
  */
 export async function importPptx(
   file: File,
-  repository: Pick<DeckRepository, "create" | "save" | "remove" | "uploadImage" | "discardImage">,
+  repository: Pick<
+    DeckRepository,
+    "create" | "read" | "save" | "remove" | "uploadImage" | "discardImage"
+  >,
   progress: PictureProgress = () => {},
 ): Promise<ImportedPresentation> {
   const problem = importProblem(file);
@@ -42,11 +46,9 @@ export async function importPptx(
       progress(++done, wanted.length);
     });
     if (saved.size) item = await repository.save(created, withPictures(deck, pictures, saved));
-  } catch {
-    await Promise.allSettled([
-      ...(item ? [repository.remove(item)] : []),
-      ...[...saved.values()].map((url) => repository.discardImage((item as StoredDeck).url, url)),
-    ]);
+  } catch (error) {
+    if (item) await takeBack(repository, item, [...saved.values()]);
+    if (error instanceof RangeError) throw tooLarge();
     throw new ImportFileError(
       "The presentation couldn't be saved to your pod. Check your connection and try again.",
     );
@@ -56,6 +58,22 @@ export async function importPptx(
     if (picture && !saved.has(picture)) skip(skipped, "unsavedPicture", position + 1);
   }
   return { item, skipped };
+}
+/** The pictures go only once the presentation has: one left behind must not lose them. */
+async function takeBack(
+  repository: Pick<DeckRepository, "read" | "remove" | "discardImage">,
+  item: StoredDeck,
+  pictures: readonly string[],
+) {
+  try {
+    // The last save may have arrived without its answer, which gives the file a new version.
+    await repository
+      .remove(item)
+      .catch(async () => repository.remove(await repository.read(item.url)));
+  } catch {
+    return;
+  }
+  await Promise.allSettled(pictures.map((url) => repository.discardImage(item.url, url)));
 }
 const withPictures = (
   deck: Deck,

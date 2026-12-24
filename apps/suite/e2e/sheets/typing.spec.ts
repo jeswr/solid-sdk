@@ -125,6 +125,15 @@ test("Escape still cancels, and a half-typed formula stays as it was typed", asy
     .toBe("=SUM()");
 });
 
+// The press used to put the unfinished formula in the cell, and the rest replaced it.
+test("a suggested function can be clicked while typing a formula", async ({ page }) => {
+  await typed(page, "=SU");
+  await page.getByText("SUM", { exact: true }).first().click();
+  await page.keyboard.type("1,2)");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => csv(page)).toBe("3");
+});
+
 test("keeps text still being composed by an input method", async ({ page }) => {
   await page.goto("/sheets/new");
   await waitForEngine(page);

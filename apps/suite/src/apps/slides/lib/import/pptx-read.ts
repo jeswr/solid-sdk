@@ -105,6 +105,11 @@ const markOf = (shape: Element) =>
   [...shape.children]
     .filter((child) => /^nv/.test(child.localName))
     .map((child) => kid(child, "nvPr", "ph"))[0];
+/** Turned off in PowerPoint's Selection Pane. */
+const isHidden = (shape: Element) =>
+  [...shape.children].some(
+    (child) => /^nv/.test(child.localName) && isOn(kid(child, "cNvPr")?.getAttribute("hidden")),
+  );
 const isTitle = (mark: Element) => TITLES.includes(mark.getAttribute("type") ?? "");
 /** The shapes a placeholder takes its place and look from, nearest first. */
 function inherited(mark: Element, sheet: Sheet | undefined): Element[] {
@@ -189,6 +194,10 @@ class PresentationReader {
       if (relation.type === type && !relation.external) return resolvePart(path, relation.target);
   }
 
+  private count(text: string) {
+    this.letters += text.length;
+    if (this.letters > MAX_TEXT) throw tooLarge();
+  }
   private nodes(
     paragraph: Element,
     relations: Map<string, Relation>,
@@ -201,8 +210,7 @@ class PresentationReader {
         space === "\u00a0" ? space : " ",
       );
       if (!text) return [];
-      this.letters += text.length;
-      if (this.letters > MAX_TEXT) throw tooLarge();
+      this.count(text);
       const look = kid(run, "rPr");
       const marks: TextMark[] = [];
       const id = reference(kid(look, "hlinkClick"), "id");
@@ -272,12 +280,11 @@ class PresentationReader {
         return;
       }
       const name = all(shape, "cNvPr")[0];
+      const alt = name?.getAttribute("descr") || name?.getAttribute("title") || "";
+      this.count(alt);
       shown.push({
         path: resolvePart(path, relation.target),
-        alt: (name?.getAttribute("descr") || name?.getAttribute("title") || "").replace(
-          FILE_NAME,
-          "",
-        ),
+        alt: alt.replace(FILE_NAME, ""),
         area: box ? box.w * box.h : 0,
         cropped: [...(kid(fill, "srcRect")?.attributes ?? [])].some(({ value }) => Number(value)),
       });
@@ -327,7 +334,12 @@ class PresentationReader {
       else if (!fill && !equations.length && !isOn(own?.getAttribute("userDrawn"))) note("shape");
     };
     const walk = (parent: Element | undefined, space: Space) => {
-      for (const child of parent?.children ?? [])
+      for (const child of parent?.children ?? []) {
+        // Hidden by its author, so it must not turn up on the slide.
+        if (isHidden(child)) {
+          note("hidden");
+          continue;
+        }
         switch (child.localName) {
           case "sp":
             addShape(child, space);
@@ -367,6 +379,7 @@ class PresentationReader {
             walk(kid(child, "Choice"), space);
             break;
         }
+      }
     };
     walk(kid(root, "cSld", "spTree"), SLIDE);
     if (all(kid(root, "cSld", "bg"), "blip").length) note("background");

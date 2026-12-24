@@ -8,7 +8,10 @@ export interface AppItems {
   webId: string;
   app: AppSlug;
   items: readonly LocalSearchItem[];
-  /** These are kept outside the account's storage, so they add to what a search finds there. */
+  /**
+   * These add to what a search finds in the storage: items kept elsewhere, and names that the
+   * index may lack because the document is large, out of reach or not saved yet.
+   */
   extra?: boolean;
 }
 
@@ -45,14 +48,10 @@ export function withAppItems(base: SearchSource, opened: readonly AppItems[]): S
         );
       const mine = from(false);
       const known = new Set(mine.map(documentOf));
-      return {
-        ...rest,
-        results: [
-          ...mine,
-          ...rest.results.filter((result) => !known.has(documentOf(result))),
-          ...from(true),
-        ],
-      };
+      const stored = rest.results.filter((result) => !known.has(documentOf(result)));
+      const listed = new Set([...known, ...stored.map(documentOf)]);
+      const others = from(true).filter((result) => !listed.has(documentOf(result)));
+      return { ...rest, results: [...mine, ...stored, ...others] };
     },
   };
 }

@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
+  looksLikeHeader,
   movedFormula,
   type SortFormula,
   totalRows,
@@ -77,6 +78,15 @@ describe("formulas that a new order unsettles", () => {
     ["a cell beside those sorted, in its own row", at("C3", "=E3"), 1],
     ["its own whole row", at("C3", "=SUM(3:3)"), 0],
     ["the total, from below", at("C10", "=SUM(C2:C9)"), 0],
+    ["the total, written out", at("C10", "=C2+C3+C4+C5+C6+C7+C8+C9"), 0],
+    ["the total, written out from another sheet", at("A1", "=Costs!C2+Costs!C3", "Hours"), 1],
+    ["most of the total, written out", at("C10", "=C2+C3+C4"), 1],
+    ["one row twice", at("C10", "=C2+C2+C4+C5+C6+C7+C8+C9"), 1],
+    ["two columns, written out", at("C10", "=C2+B3+C4+C5+C6+C7+C8+C9"), 1],
+    ["ranges, added", at("C10", "=C2:C5+C6"), 1],
+    ["a whole row and a cell", at("C10", "=3:3+C2"), 1],
+    ["another sheet and a cell", at("C10", "=Hours!C2+C3"), 1],
+    ["a difference", at("C10", "=C2-C3"), 1],
     ["one row, from elsewhere", at("F1", "=C3"), 1],
     ["one row, from another sheet", at("A1", "=Costs!C3", "Hours"), 1],
     ["the header, from elsewhere", at("F1", "=C1"), 0],
@@ -87,6 +97,34 @@ describe("formulas that a new order unsettles", () => {
   it("notices cells left behind when only some columns are sorted", () => {
     const area = { ...rows(9), startColumn: 2 };
     expect(unsettledFormulas(area, "Costs", [at("C3", "=A3*2")])).toBe(1);
+  });
+});
+
+describe("a first row that looks like headings", () => {
+  const row = (...cells: (string | [string, string])[]) =>
+    cells.map((cell) => {
+      const [text, pattern] = Array.isArray(cell) ? cell : [cell, undefined];
+      return { text, formula: text.startsWith("="), pattern };
+    });
+  it.each([
+    ["words", row("Item", "Cost"), row("Rent", "900"), true],
+    ["words and a gap", row("Item", ""), row("Rent", "900"), true],
+    ["years over amounts", row("Item", "2024", "2025"), row("Rent", "900", "950"), true],
+    ["dates over amounts", row("Item", ["46000", "d mmm"]), row("Rent", "900"), true],
+    ["an entry with an amount", row("Flights", "408"), row("Flat", "330"), false],
+    ["an entry with a year", row("Alice", "1985"), row("Bob", "1990"), false],
+    [
+      "an entry with a date",
+      row("Rent", ["46000", "d mmm"]),
+      row("Gas", ["46001", "d mmm"]),
+      false,
+    ],
+    ["an entry with a formula", row("Rent", "=A2*2"), row("Gas", "=A3*2"), false],
+    ["an amount in euros", row("Rent", ["900", '0.00" day"']), row("Gas", "20"), false],
+    ["numbers only", row("2024", "2025"), row("1", "2"), false],
+    ["nothing", row("", ""), row("1", "2"), false],
+  ])("%s", (_name, first, second, expected) => {
+    expect(looksLikeHeader(first, second)).toBe(expected);
   });
 });
 

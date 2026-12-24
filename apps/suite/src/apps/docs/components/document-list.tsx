@@ -31,6 +31,7 @@ import { TemplateLauncher } from "@/components/templates/template-picker";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
+import { useAppSearchItems } from "@/shell/search/search-context";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { copyDocument } from "../editor/copy";
 import { type LocalDraft, listLocalDrafts } from "../editor/drafts";
@@ -123,6 +124,22 @@ export function DocumentList({ session }: { session: PodSession }) {
       entries.filter((entry) => !leaving.includes(entry.url)),
       { filter, sort, starred, now: Date.now() },
     );
+  // Search reads the documents themselves, but not large ones, nor any before it has been to the
+  // storage. Every one listed here is found by name at least.
+  useAppSearchItems(
+    session.webId,
+    "docs",
+    entries
+      ?.filter((entry) => !leaving.includes(entry.url))
+      .map(({ url, title }) => ({
+        id: url,
+        title: title || "Untitled document",
+        type: "document",
+        app: "docs",
+        href: `/docs/d/${encodeRef(url)}`,
+      })),
+    true,
+  );
   // A document that has left the view is no longer part of the selection.
   const selected = (rows ?? []).filter((entry) => chosen.includes(entry.url));
   const choose = (url: string, on: boolean) =>

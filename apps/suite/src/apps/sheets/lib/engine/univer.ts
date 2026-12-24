@@ -91,6 +91,8 @@ import { NUMBER_FORMATS, sheetCommand } from "./commands";
 import { SHEET_FUNCTIONS } from "./functions";
 import { viewOnlyMessages } from "./messages";
 import {
+  type HeadingCell,
+  looksLikeHeader,
   movedFormula,
   type SortArea,
   type SortFormula,
@@ -1012,16 +1014,21 @@ export const mountUniver: MountEngine = async (container, options) => {
       const active = workbook.getActiveCell()?.getColumn();
       return [...areas].map(([scope, area]): SortChoice => {
         const columns = [];
-        let words = 0;
-        let others = 0;
+        const heading = (row: number, index: number): HeadingCell => {
+          const cell = raw.getCell(row, index);
+          return {
+            text: `${cell?.v ?? cell?.p?.body?.dataStream ?? ""}`.trim(),
+            formula: !!cell?.f,
+            pattern: raw.getComposedCellStyle(row, index)?.n?.pattern,
+          };
+        };
+        const first: HeadingCell[] = [];
+        const second: HeadingCell[] = [];
         for (let index = area.startColumn; index <= area.endColumn; index++) {
-          const cell = raw.getCell(area.startRow, index);
-          const value = `${cell?.v ?? cell?.p?.body?.dataStream ?? ""}`.trim();
-          if (value !== "") {
-            if (cell?.f || Number.isFinite(Number(value))) others++;
-            else words++;
-          }
-          columns.push({ index, letter: indexToColumn(index + 1), heading: value });
+          const cell = heading(area.startRow, index);
+          first.push(cell);
+          second.push(heading(area.startRow + 1, index));
+          columns.push({ index, letter: indexToColumn(index + 1), heading: cell.text });
         }
         const notes = (header: boolean) => {
           const { rows, totals } = sortedRows(area, header, here);
@@ -1041,8 +1048,7 @@ export const mountUniver: MountEngine = async (container, options) => {
           columns,
           // Rows from the middle of a table have no header of their own.
           header:
-            words > 0 &&
-            others === 0 &&
+            looksLikeHeader(first, second) &&
             (scope !== "range" || table === undefined || area.startRow <= table.startRow),
           withHeader: notes(true),
           withoutHeader: notes(false),

@@ -256,7 +256,7 @@ it("finds a spreadsheet by the words in its cells, and again after they change",
   await putWorkbook("sheets/lisbon", "Lisbon costs", cells("Flights", 408));
   const [found] = (await search("flights")).results;
   expect(found).toMatchObject({ title: "Lisbon costs", app: "sheets" });
-  expect(found?.detail).toBe("Costs · Flights");
+  expect(found?.detail).toBe("Costs · Flights · 408");
   await putWorkbook("sheets/lisbon", "Lisbon costs", cells("Airport train"));
   source.changed(`${root}sheets/lisbon/workbook.json`);
   expect((await search("train")).titles).toEqual(["Lisbon costs"]);

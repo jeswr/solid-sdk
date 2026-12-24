@@ -66,7 +66,8 @@ it("ignores damaged entries, unsafe addresses and blocked device storage", () =>
 });
 
 it("lists them with their owner's address, lets search find them, and forgets one", () => {
-  const list = <OpenedFromOthers account={ME} when={() => "Just now"} />;
+  const own = [{ container: "https://bob.example/sheets/mine/", title: "Mine" }];
+  const list = <OpenedFromOthers account={ME} own={own} when={() => "Just now"} />;
   const { container } = render(list);
   expect(container.innerHTML).toBe("");
   cleanup();
@@ -80,7 +81,11 @@ it("lists them with their owner's address, lets search find them, and forgets on
   expect(searched()).toEqual([
     ME,
     "sheets",
-    [expect.objectContaining({ title: "Rota" }), expect.objectContaining({ id: book("a") })],
+    [
+      expect.objectContaining({ title: "Mine" }),
+      expect.objectContaining({ title: "Rota" }),
+      expect.objectContaining({ id: book("a") }),
+    ],
     true,
   ]);
   fireEvent.click(screen.getByRole("button", { name: "Remove Budget from this list" }));
@@ -89,5 +94,5 @@ it("lists them with their owner's address, lets search find them, and forgets on
     screen.getByRole("heading", { name: "Opened from other people" }),
   );
   expect(names()).toEqual(["Rota"]);
-  expect(searched()[2].map(({ id }) => id)).toEqual([book("b")]);
+  expect(searched()[2].map(({ id }) => id)).toEqual([own[0]?.container, book("b")]);
 });

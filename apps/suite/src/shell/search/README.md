@@ -66,5 +66,6 @@ As someone types, the palette lists up to six matching items from the account's 
 <!-- AUTHORED-BY Claude Opus 5.6 -->
 An app that has loaded all of its items hands them to search with `useAppSearchItems` (Forms and
 Publish do). They are kept in memory for the signed-in account only, come before other results, and
-are the whole answer to a search within that app. Sheets and Slides pass `extra` instead: they hand
-over only what other people shared and this device remembers, and the storage is searched as well.
+are the whole answer to a search within that app. Docs, Sheets and Slides pass `extra` instead:
+the storage is searched as well, and what they hand over is added where the storage has no match.
+That finds items by name which the index can't read, and those of other people.

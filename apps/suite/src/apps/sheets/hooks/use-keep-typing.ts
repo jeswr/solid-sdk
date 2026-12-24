@@ -42,8 +42,13 @@ export function useKeepTyping(
     const commit = () => {
       if (current.current?.commitEdit?.()) void save.current.flush();
     };
-    const moved = (event: Event) => {
+    const pressed = (event: Event) => {
       if (outside(event.target)) commit();
+    };
+    // A press on a suggested function, which can't take the focus, gives it to the page around the
+    // grid. The person is still writing the formula then.
+    const focused = (event: Event) => {
+      if (outside(event.target) && !(event.target as Element).querySelector(ENGINE)) commit();
     };
     const hidden = () => {
       if (document.visibilityState === "hidden") commit();
@@ -55,14 +60,14 @@ export function useKeepTyping(
       event.returnValue = "";
     };
     // Before the page's own handlers, so a menu command finds the value in its cell.
-    document.addEventListener("pointerdown", moved, true);
-    document.addEventListener("focusin", moved, true);
+    document.addEventListener("pointerdown", pressed, true);
+    document.addEventListener("focusin", focused, true);
     document.addEventListener("visibilitychange", hidden, true);
     window.addEventListener("pagehide", commit, true);
     window.addEventListener("beforeunload", unload, true);
     return () => {
-      document.removeEventListener("pointerdown", moved, true);
-      document.removeEventListener("focusin", moved, true);
+      document.removeEventListener("pointerdown", pressed, true);
+      document.removeEventListener("focusin", focused, true);
       document.removeEventListener("visibilitychange", hidden, true);
       window.removeEventListener("pagehide", commit, true);
       window.removeEventListener("beforeunload", unload, true);

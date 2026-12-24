@@ -13,8 +13,11 @@ import {
   Input,
   Label,
   Textarea,
+  toast,
 } from "@jeswr/suite-ui";
-import { useId, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useId, useRef, useState } from "react";
+import { deckHref } from "../lib/deck-link";
 import {
   ImportFileError,
   importProblem,
@@ -32,6 +35,7 @@ export function ImportDialog({
   onClose: () => void;
 }) {
   const { store, repository } = useSlides();
+  const router = useRouter();
   const id = useId();
   const [markdown, setMarkdown] = useState("");
   const [name, setName] = useState<string>();
@@ -40,6 +44,13 @@ export function ImportDialog({
   const [progress, setProgress] = useState<string>();
   const [result, setResult] = useState<{ url: string; left: string[] }>();
   const busy = progress !== undefined;
+  const showing = useRef(false);
+  useEffect(() => {
+    showing.current = true;
+    return () => {
+      showing.current = false;
+    };
+  }, []);
   const choose = (chosen: File | undefined) => {
     setFile(undefined);
     setError(undefined);
@@ -69,14 +80,22 @@ export function ImportDialog({
       );
       store.adopt(item);
       const left = skippedLines(skipped);
-      if (left.length) setResult({ url: item.url, left });
+      if (!showing.current) {
+        // They have gone on to something else, which an import must not take them away from.
+        toast.success(`Imported “${item.deck.name}”`, {
+          ...(left.length ? { description: `Left out: ${left.join("; ")}.` } : {}),
+          action: { label: "Open", onClick: () => router.push(deckHref(item.url)) },
+          duration: 10_000,
+        });
+      } else if (left.length) setResult({ url: item.url, left });
       else onOpen(item.url);
     } catch (cause) {
-      setError(
+      const message =
         cause instanceof ImportFileError
           ? cause.message
-          : "The file couldn't be imported. Check your connection and try again.",
-      );
+          : "The file couldn't be imported. Check your connection and try again.";
+      if (showing.current) setError(message);
+      else toast.error(message);
     } finally {
       setProgress(undefined);
     }

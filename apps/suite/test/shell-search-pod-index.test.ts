@@ -32,6 +32,17 @@ const titles = (index: PodIndex, query: string) => index.search(query).map((row)
 
 describe("describing a document", () => {
   const url = `${root}journal/a.ttl`;
+  it("counts the one-word names of parts, such as slides, but no other single words", () => {
+    const [item] = describeDocument(
+      url,
+      facts(
+        [`${url}#it`, `${NS.DCT}title`, "Travel options"],
+        [`${url}#slide-1`, `${NS.DCT}title`, "Ferries"],
+        [`${url}#slide-1`, `${NS.SCHEMA}text`, "e7f3a"],
+      ),
+    ).values();
+    expect(item?.body).toBe("Ferries");
+  });
   it("takes the main item's best name and all of the document's words", () => {
     const items = describeDocument(
       url,
