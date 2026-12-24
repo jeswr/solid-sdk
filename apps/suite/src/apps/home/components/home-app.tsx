@@ -16,6 +16,7 @@ import { useDateRefresh } from "@/lib/use-date-format";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useDomainItems } from "../state/use-domain-items";
 import { HomeSidebar } from "./home-sidebar";
+import { useDomainShortcuts } from "./use-domain-shortcuts";
 
 export const HomeSessionContext = createContext<PodSession | undefined>(undefined);
 
@@ -59,6 +60,7 @@ function SessionGate({ children }: { children: ReactNode }) {
 function HomeFrame({ session, children }: { session: PodSession; children: ReactNode }) {
   const { counts } = useDomainItems(session);
   const pathname = usePathname();
+  useDomainShortcuts(pathname);
   return (
     <HomeSessionContext value={session}>
       <AppFrame

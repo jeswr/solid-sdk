@@ -24,10 +24,10 @@ vi.mock("../src/apps/home/components/home-app", () => ({
   useHomeSession: () => current.session,
 }));
 
-import { DomainNavigation } from "../src/apps/home/components/domain-navigation";
 import { HomeCard } from "../src/apps/home/components/home-card";
 import { HomePage } from "../src/apps/home/components/home-page";
 import { HomeSidebar } from "../src/apps/home/components/home-sidebar";
+import { useDomainShortcuts } from "../src/apps/home/components/use-domain-shortcuts";
 
 const storage = "https://pod.example/alice/";
 beforeEach(() => {
@@ -58,11 +58,28 @@ async function press(key: string, init: KeyboardEventInit = {}, target: EventTar
   return event;
 }
 
+function Shortcuts({ pathname }: { pathname: string }) {
+  useDomainShortcuts(pathname);
+  return null;
+}
+
 describe("Home character shortcuts", () => {
+  it("work on Home and a domain, and nowhere else in the app", async () => {
+    for (const [pathname, works] of [
+      ["/home", true],
+      ["/home/documents", true],
+      ["/home/documents/i/abc", false],
+      ["/permissions", false],
+      ["/connect", false],
+    ] as const) {
+      const view = await mount(h(Shortcuts, { pathname }));
+      expect((await press("2")).defaultPrevented, pathname).toBe(works);
+      await view.unmount();
+    }
+  });
+
   it("honours the shared off preference immediately and re-enables all nine shortcuts", async () => {
-    const view = await mount(
-      h(DomainNavigation, { domains: DOMAINS, active: "personal", counts: new Map() }),
-    );
+    const view = await mount(h(Shortcuts, { pathname: "/home/personal" }));
     localStorage.setItem("suite.settings.shortcuts", "off");
     for (let key = 1; key <= 9; key++)
       expect((await press(String(key))).defaultPrevented).toBe(false);
@@ -79,9 +96,7 @@ describe("Home character shortcuts", () => {
   });
 
   it("survives unavailable preference storage and preserves modifier and input exclusions", async () => {
-    const view = await mount(
-      h(DomainNavigation, { domains: DOMAINS, active: "personal", counts: new Map() }),
-    );
+    const view = await mount(h(Shortcuts, { pathname: "/home/personal" }));
     vi.spyOn(Object.getPrototypeOf(localStorage), "getItem").mockImplementation(() => {
       throw new Error("Storage blocked");
     });
