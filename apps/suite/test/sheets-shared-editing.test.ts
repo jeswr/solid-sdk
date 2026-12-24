@@ -70,6 +70,7 @@ vi.mock("@univerjs/preset-sheets-core", () => ({
     handler: (accessor: { get(token: string): unknown }) => accessor.get("typed-style"),
   },
   ILayoutService: "layout",
+  IShortcutService: "shortcuts",
   BaseFunction: headless.formula.BaseFunction,
   FormulaDataModel: headless.formula.FormulaDataModel,
   NumberValueObject: headless.formula.NumberValueObject,

@@ -57,7 +57,6 @@ import { downloadAsExcel, saveFile } from "../lib/download";
 import { loadEngine } from "../lib/engine";
 import { easeLists } from "../lib/engine/lists";
 import { nameButtons } from "../lib/engine/names";
-import { showCurrency } from "../lib/engine/toolbar";
 import { rememberWorkbook } from "../lib/opened-shared";
 import { painted } from "../lib/pause";
 import { pendingSaves } from "../lib/pending-saves";
@@ -74,6 +73,7 @@ import type { PrintActions } from "./print-workbook";
 import { ShareWorkbook } from "./share-workbook";
 import { DataMenus, type MenuEntry } from "./sheet-data-menus";
 import { SheetPresence } from "./sheet-presence";
+import { SheetToolbar } from "./sheet-toolbar";
 import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
 import {
   SheetNotFound,
@@ -198,7 +198,7 @@ function Grid({
   useEffect(() => {
     if (!host.current) return;
     const { current } = host;
-    const eased = [nameButtons, easeLists, showCurrency].map((ease) => ease(current));
+    const eased = [nameButtons, easeLists].map((ease) => ease(current));
     return () => {
       for (const each of eased) each.dispose();
     };
@@ -914,7 +914,6 @@ export function SheetEditor({ container }: { container: string }) {
             insert={insert}
             data={dataTools.data}
             compact={narrow}
-            history={phone}
             fileDisabled={!state.workbook || busy}
             fileTrigger={fileTrigger}
           />
@@ -1052,6 +1051,23 @@ export function SheetEditor({ container }: { container: string }) {
             </div>
           )}
         </SheetsAccessNotice>
+        {state.workbook && (
+          <SheetToolbar
+            engine={chartEngine}
+            locked={locked || viewingHistory}
+            viewOnly={state.readOnly}
+            phone={phone}
+            print={openPrint}
+            {...(state.offlineCopy === undefined && {
+              comment: () => comments.current?.start(),
+              commentOff: commentsLoading,
+            })}
+            chart={() => {
+              setPanel("charts");
+              charts.current?.start();
+            }}
+          />
+        )}
         <div className="sht-editor-content">
           {state.workbook && !state.offlineCopy && (
             <WorkbookComments

@@ -3,7 +3,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
-import { CELL_INKS } from "@jeswr/solid-sheets";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type ChartSpec, withCharts } from "../src/apps/sheets/lib/charts/spec";
 import type { Snapshot } from "../src/apps/sheets/lib/contract";
@@ -35,6 +34,7 @@ const mock = vi.hoisted(() => {
     save: () => data,
     getWorkbook: () => ({ getSnapshot: () => data }),
     getActiveSheet: () => ({
+      getSheet: () => ({ getColumnCount: () => 8 }),
       getSheetId: () => active,
       getSheetName: () => (data.sheets as Record<string, { name: string }>)[active]?.name,
       getActiveRange: () =>
@@ -82,6 +82,9 @@ const mock = vi.hoisted(() => {
     intercept: vi.fn(() => ({ dispose: vi.fn() })),
     getDefaultStyle: () => ({}),
     getResources: () => data.resources,
+    getConfig: vi.fn(() => ({})),
+    setConfig: vi.fn(),
+    registerShortcut: vi.fn(() => ({ dispose: vi.fn() })),
     writeCellInterceptor: { intercept: vi.fn(() => vi.fn()) },
   };
   const commandService = {
@@ -114,6 +117,12 @@ const mock = vi.hoisted(() => {
               ? clipboard
               : token === "selections"
                 ? {
+                    getCurrentSelections: () => [
+                      {
+                        range: { startRow: 1, endRow: 1, startColumn: 2, endColumn: 2 },
+                        primary: null,
+                      },
+                    ],
                     // biome-ignore lint/style/useNamingConvention: Univer observable
                     selectionChanged$: {
                       subscribe: (callback: () => void) => {
@@ -164,6 +173,7 @@ vi.mock("@univerjs/preset-sheets-core", () => ({
     handler: (accessor: { get(token: string): unknown }) => accessor.get("typed-style"),
   },
   ILayoutService: "layout",
+  IShortcutService: "shortcuts",
   IEditorBridgeService: "editor-bridge",
   ISheetClipboardService: "clipboard",
   BaseFunction: class {},
@@ -433,7 +443,7 @@ describe("Univer engine adapter", () => {
     const engine = await mount();
     expect(mock.preset.mock.calls[0]?.[0]).toMatchObject({
       header: true,
-      toolbar: true,
+      toolbar: false,
       formulaBar: true,
       footer: { statisticBar: true },
     });
@@ -1172,6 +1182,29 @@ it.each([
   engine.dispose();
 });
 
+it("hides the whole row of the selected cell", async () => {
+  const engine = await (await loadEngine())({} as HTMLElement, {
+    snapshot: initial(),
+    dark: false,
+    compact: true,
+  });
+  const before = mock.commandService.beforeCommandExecuted.mock.calls as unknown as [
+    (command: { id: string }) => void,
+  ][];
+  for (const [listener] of before) listener({ id: "sheet.command.set-rows-hidden" });
+  expect(mock.commandService.syncExecuteCommand).toHaveBeenLastCalledWith(
+    "sheet.operation.set-selections",
+    expect.objectContaining({
+      selections: [
+        expect.objectContaining({
+          range: { startRow: 1, endRow: 1, startColumn: 0, endColumn: 7, rangeType: 1 },
+        }),
+      ],
+    }),
+  );
+  engine.dispose();
+});
+
 describe("text still being typed in a cell", () => {
   const Editor = "sheet.operation.set-cell-edit-visible";
   const show = (visible: boolean) =>
@@ -1324,12 +1357,4 @@ it("goes straight to a new conditional format where a sheet has none to look thr
   await engine.run?.("conditionalFormatting");
   expect(mock.commandService.executeCommand).toHaveBeenLastCalledWith(panel, { value: 2 });
   mock.formats.length = 0;
-  for (const [look, ...command] of [
-    [{ size: 18 }, "sheet.command.set-range-fontsize", { value: 18 }],
-    [{ text: CELL_INKS.Red }, "sheet.command.set-range-text-color", { value: CELL_INKS.Red }],
-    [{ text: null }, "sheet.command.reset-range-text-color"],
-  ] as const) {
-    await engine.setLook?.(look);
-    expect(mock.commandService.executeCommand).toHaveBeenLastCalledWith(...command);
-  }
 });

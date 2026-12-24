@@ -60,6 +60,7 @@ vi.mock("@univerjs/preset-sheets-core", () => ({
     handler: (accessor: { get(token: string): unknown }) => accessor.get("typed-style"),
   },
   ILayoutService: "layout",
+  IShortcutService: "shortcuts",
 }));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
   ...headless.sheetsValidation,

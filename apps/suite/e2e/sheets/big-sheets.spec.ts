@@ -104,7 +104,10 @@ test("uploads 20,000 rows, edits them, takes the edits back and keeps the rest a
   await select(page, "A1");
   await within(
     10_000,
-    () => page.evaluate(() => window.__sheetsEngine?.run?.("rowAbove")),
+    () =>
+      page.evaluate(() =>
+        window.__sheetsEngine?.change?.({ kind: "insertRows", side: "above", count: 1 }),
+      ),
     () => expect.poll(() => cell(page, 1, 0)).toBe("id"),
   );
   await within(
@@ -210,18 +213,9 @@ test("stores a text colour only for text that somebody coloured", async ({ page 
   expect(await stored(2)).toContain("heavy");
   expect(await stored(2)).not.toContain('"cl"');
 
-  // The toolbar is not shown on a phone.
-  const colour = page.locator('[data-u-command="sheet.command.set-range-text-color"]').first();
-  if (!(await colour.isVisible())) return;
-  const box = (await colour.boundingBox()) as {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  };
   await select(page, "A4");
-  await page.mouse.click(box.x + box.width - 6, box.y + box.height / 2);
-  await page.locator('[data-u-comp="color-picker"] button').nth(12).click();
+  await chooseFrom(page, "Format", "Text colour…");
+  await page.getByRole("button", { name: "Blue", exact: true }).click();
   await expect.poll(() => stored(3)).toContain('"cl"');
   const { style } = JSON.parse(await stored(3));
   await press(page);

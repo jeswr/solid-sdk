@@ -1,5 +1,4 @@
 // AUTHORED-BY Claude Opus 5.6
-import { CELL_FILLS } from "@jeswr/solid-sheets";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { accessible, chooseFrom, openMenu, test, waitForEngine } from "./fixtures";
 
@@ -113,20 +112,10 @@ test("shows the sum, count and average of the selected cells at a glance", async
   await expect(page.getByText(/^Count/i).first()).toBeVisible();
 });
 
-test("puts today's date in a cell, and money in the reader's own currency", async ({
-  page,
-}, info) => {
+test("puts today's date in a cell, and money in the reader's own currency", async ({ page }) => {
   await open(page, [[1234.5]]);
-  if (!info.project.name.startsWith("375")) {
-    // Somewhere else first: a second press on a cell opens it for typing.
-    await press(page, "B4");
-    await press(page, "A1");
-    const money = page.getByRole("button", { name: "Currency", exact: true });
-    expect(
-      await money.evaluate((button) => getComputedStyle(button, "::before").content),
-    ).toContain("£");
-    await money.click();
-  } else await chooseFrom(page, "Format", "Currency (£)");
+  // The button used to say $ and write dollars for everybody.
+  await page.getByRole("button", { name: "Show as currency (£)", exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => JSON.stringify(window.__sheetsEngine?.snapshot().styles ?? {})))
     .toContain('\\"£\\"#,##0.00');
@@ -159,15 +148,16 @@ test("reads a day and month without a year, and leaves marks out of 20 alone", a
 test("colours cells and draws lines around them from the menus", async ({ page }, info) => {
   await open(page, SALES);
   await drag(page, await at(page, "A1"), await at(page, "C1"));
-  await chooseFrom(page, "Format", "Colours and size…");
-  const dialog = page.getByRole("dialog", { name: "Colours and size" });
+  await chooseFrom(page, "Format", "Fill colour…");
+  const dialog = page.getByRole("dialog", { name: "Fill colour" });
   await accessible(page, info, "cell-colours");
-  await dialog.getByRole("group", { name: "Fill" }).getByRole("button", { name: "Yellow" }).click();
+  await dialog.getByRole("button", { name: "Yellow", exact: true }).click();
   await expect(dialog).toBeHidden();
   const styles = () =>
     page.evaluate(() => JSON.stringify(window.__sheetsEngine?.snapshot().styles ?? {}));
-  await expect.poll(styles).toContain(CELL_FILLS.Yellow);
-  await chooseFrom(page, "Format", "Borders around cells");
+  await expect.poll(styles).toContain('"bg"');
+  await chooseFrom(page, "Format", "Borders…");
+  await page.getByRole("button", { name: "All borders", exact: true }).click();
   await expect.poll(styles).toContain('"bd"');
   await saved(page);
 });
@@ -182,7 +172,7 @@ test("cuts, copies, pastes and deletes rows from the Edit menu", async ({ page }
   await chooseFrom(page, "Edit", "Undo");
   await drag(page, await at(page, "A2"), await at(page, "A3"));
   await selected(page).toBe("A2:A3");
-  await chooseFrom(page, "Edit", "Delete selected rows");
+  await chooseFrom(page, "Edit", "2 rows");
   await expect.poll(() => csv(page)).toBe("Region,Month,Sales|North,Feb,300|South,Feb,50");
   await chooseFrom(page, "Edit", "Undo");
   await expect.poll(() => csv(page)).toBe(SALES.map((row) => row.join(",")).join("|"));

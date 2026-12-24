@@ -127,9 +127,52 @@ export async function openMenu(page: Page, menu: string) {
   } else await own.click();
 }
 
-export async function chooseFrom(page: Page, menu: string, name: string) {
+/** One entry of an open menu, whether or not it is something that is on or off. */
+export const menuEntry = (page: Page, name: string) =>
+  page
+    .getByRole("menuitem", { name, exact: true })
+    .or(page.getByRole("menuitemcheckbox", { name, exact: true }))
+    .last();
+
+/** The smaller menus that hold some of the commands. */
+const INSIDE: Record<string, Record<string, readonly (string | RegExp)[]>> = {
+  Edit: {
+    "Paste special": [/ only$/],
+    Delete: ["Values", /^(\d+ )?(Row|Column|row|column)s?$/, /^Cells, /],
+  },
+  View: { Freeze: [/reeze/], Zoom: [/%$/] },
+  Insert: {
+    Cells: [/^Move /],
+    Functions: ["Sum", "Average", "Count", /value$/, "More functions…"],
+  },
+  Format: {
+    "Number format": [
+      /^(Automatic|Plain text|Number|Whole number|Percent|Scientific|Currency \(.+\)|Date.*|Time|Duration)$/,
+      /decimal places$/,
+      "More number formats…",
+    ],
+    Text: ["Bold", "Italic", "Underline", "Strikethrough"],
+    "Font size": [/^\d+$/],
+    Align: [/^Align /],
+    Wrapping: [/text$|text overflow$/],
+    Rotation: [/^(No rotation|Tilt|Stack|Turn)/],
+    "Merge cells": [/^(Merge|Unmerge)/],
+    Rows: ["Row height…", /^Hide .*rows?$/, "Show hidden rows"],
+    Columns: ["Column width…", /^Hide .*columns?$/, "Show hidden columns"],
+  },
+};
+
+/** Choose a command by its name, opening the smaller menu that holds it if there is one. */
+export async function chooseFrom(page: Page, menu: string, name: string, inside?: string) {
   await openMenu(page, menu);
-  await page.getByRole("menuitem", { name, exact: true }).click();
+  const holder =
+    inside ??
+    Object.entries(INSIDE[menu] ?? {}).find(([, names]) =>
+      names.some((each) => (typeof each === "string" ? each === name : each.test(name))),
+    )?.[0];
+  // By key: a mouse that jumps from one menu to the next in no time closes the second.
+  if (holder) await page.getByRole("menuitem", { name: holder, exact: true }).press("Enter");
+  await menuEntry(page, name).press("Enter");
 }
 
 export const fileMenu = (page: Page, name: string) => chooseFrom(page, "File", name);

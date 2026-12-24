@@ -10,6 +10,7 @@ import {
   InterceptorEffectEnum,
   IResourceManagerService,
   IUndoRedoService,
+  Quantity,
   Rectangle,
   UniverInstanceType,
 } from "@univerjs/core";
@@ -20,6 +21,7 @@ import {
   IEditorBridgeService,
   ILayoutService,
   ISheetClipboardService,
+  IShortcutService,
   UniverSheetsCorePreset,
 } from "@univerjs/preset-sheets-core";
 import UniverPresetSheetsCoreEnUS from "@univerjs/preset-sheets-core/locales/en-US";
@@ -64,7 +66,6 @@ import {
   SheetInterceptorService,
   SheetsSelectionsService,
 } from "@univerjs/sheets";
-import { dateLocale } from "@/lib/dates";
 import { shiftChartRanges } from "../charts/range";
 import { type ChartSpec, readCharts, withCharts } from "../charts/spec";
 import { CollaborationBridge } from "../collaboration/bridge";
@@ -95,10 +96,18 @@ import { indexToColumn, parseA1 } from "../refs/notation";
 import { workbookToCsv } from "../univer-spike/workbook";
 import { combineExtras } from "../xlsx/combine";
 import { LIMITS } from "../xlsx/common";
-import { lookCommand, NUMBER_FORMATS, type NumberFormat, sheetCommand } from "./commands";
-import { followDateOrder, followPastedDates, monthFirst } from "./date-order";
+import { engineBar, hideFromAnyCell } from "./bar";
+import { READING, sheetCommand } from "./commands";
+import { followDateOrder, followPastedDates } from "./date-order";
+import { freeKeys } from "./free-keys";
 import { sheetFunctions } from "./functions";
-import { plainPanels, viewOnlyMessages } from "./messages";
+import {
+  HIDDEN_MENUS,
+  plainMessages,
+  plainPanels,
+  viewOnlyMessages,
+  withoutProtection,
+} from "./messages";
 import { shownSheet } from "./shown";
 import {
   type HeadingCell,
@@ -109,8 +118,9 @@ import {
   totalRows,
   unsettledFormulas,
 } from "./sort-plan";
+import { commonFirst } from "./suggestions";
+import { keepNumbersAsText, markNumbersAsText } from "./text-numbers";
 import { sheetsTheme } from "./theme";
-import { commonFirst, localCurrency, toolbarMenu } from "./toolbar";
 import { typeWithoutColour } from "./typed-colour";
 import { gridView } from "./view";
 
@@ -163,8 +173,6 @@ const TYPED = "doc.mutation.rich-text-editing";
 /** The engine's own sort commands, in its toolbar and right-click menu. */
 const QUICK_SORT = /^sheet\.command\.sort-range-(asc|desc|custom)(-|$)/;
 
-const SET_CURRENCY = "sheet.command.numfmt.set.currency";
-
 /** The corner of a cell with an open comment. */
 const COMMENT_MARK = { size: 8, color: SHEET_PALETTE.primary[500] };
 
@@ -198,14 +206,14 @@ export const mountUniver: MountEngine = async (container, options) => {
     locale: LocaleType.EN_US,
     locales: {
       [LocaleType.EN_US]: mergeLocales(
-        UniverPresetSheetsCoreEnUS,
-        UniverPresetSheetsDataValidationEnUS,
-        UniverPresetSheetsConditionalFormattingEnUS,
-        UniverPresetSheetsSortEnUS,
-        UniverPresetSheetsFilterEnUS,
-        UniverPresetSheetsFindReplaceEnUS,
-        UniverPresetSheetsHyperLinkEnUS,
-        viewOnlyMessages(UniverPresetSheetsCoreEnUS),
+        plainMessages(UniverPresetSheetsCoreEnUS),
+        plainMessages(UniverPresetSheetsDataValidationEnUS),
+        plainMessages(UniverPresetSheetsConditionalFormattingEnUS),
+        plainMessages(UniverPresetSheetsSortEnUS),
+        plainMessages(UniverPresetSheetsFilterEnUS),
+        plainMessages(UniverPresetSheetsFindReplaceEnUS),
+        plainMessages(UniverPresetSheetsHyperLinkEnUS),
+        viewOnlyMessages(plainMessages(UniverPresetSheetsCoreEnUS)),
         plainPanels(
           UniverPresetSheetsDataValidationEnUS,
           UniverPresetSheetsConditionalFormattingEnUS,
@@ -218,11 +226,10 @@ export const mountUniver: MountEngine = async (container, options) => {
     presets: [
       UniverSheetsCorePreset({
         container,
-        // Univer 1.2 renders the formula bar inside the header; compact hides only the ribbon.
+        // Univer 1.2 renders the formula bar inside the header; the toolbar is the app's own.
         header: true,
-        menu: toolbarMenu,
-        ribbonType: "simple",
-        toolbar: !options.compact,
+        toolbar: false,
+        menu: HIDDEN_MENUS,
         formulaBar: true,
         formula: { function: sheetFunctions(pivots) },
         footer: {
@@ -247,7 +254,9 @@ export const mountUniver: MountEngine = async (container, options) => {
     ],
   });
   let workbook = univerAPI.createWorkbook(
-    forgetSpillResults(sanitizeWorkbookLinks(options.snapshot) as Partial<IWorkbookData>),
+    forgetSpillResults(
+      withoutProtection(sanitizeWorkbookLinks(options.snapshot)) as Partial<IWorkbookData>,
+    ),
   );
   // A workbook that names no language would write its months and weekdays in Chinese. Engines
   // without number formats have no such setting.
@@ -542,26 +551,12 @@ export const mountUniver: MountEngine = async (container, options) => {
     // They sort the selection as it is, or take a header and totals along: ask in the app's dialog.
     const quick = QUICK_SORT.exec(command.id);
     // The engine knows the dollar and the euro by its own language, which is always English.
-    if (command.id === SET_CURRENCY && !readOnly) {
-      void setNumberFormat(localCurrency());
-      throw new CanceledError();
-    }
     if (quick) {
       for (const listener of sortListeners)
         listener(quick[1] === "custom" ? {} : { ascending: quick[1] === "asc" });
       throw new CanceledError();
     }
   });
-  const setNumberFormat = async (format: NumberFormat) => {
-    const range = workbook.getActiveSheet().getActiveRange();
-    if (readOnly || commentsLoading || !range) return false;
-    const { startRow, endRow, startColumn, endColumn } = range.getRange();
-    const values = [];
-    for (let row = startRow; row <= endRow; row++)
-      for (let col = startColumn; col <= endColumn; col++)
-        values.push({ row, col, pattern: NUMBER_FORMATS[format] || undefined });
-    return commands.executeCommand("sheet.command.numfmt.set.numfmt", { values });
-  };
   const interceptors = injector.get(SheetInterceptorService);
   const stopDateOrder = followDateOrder(interceptors);
   const formulasOf = (sheet: ReturnType<typeof workbook.getActiveSheet>) => {
@@ -778,6 +773,17 @@ export const mountUniver: MountEngine = async (container, options) => {
     // After Univer has put the result in the cell, and before it writes numbers out.
     priority: 50,
     handler: (cell, { subUnitId, row, col }, next) => next(tools.drawn(cell, subUnitId, row, col)),
+  });
+  const kept = keepNumbersAsText(injector, commands);
+  const hiding = hideFromAnyCell(injector, commands, () => workbook);
+  const keys = freeKeys(commands, injector.get(IShortcutService, Quantity.OPTIONAL));
+  const textNumbers = markNumbersAsText(injector, interceptors, () => {
+    const sheet = workbook.getActiveSheet();
+    const cell = workbook.getActiveCell();
+    return {
+      book: workbook.getWorkbook(),
+      cell: cell && sheet.getSheet().getCellRaw(cell.getRow(), cell.getColumn()),
+    };
   });
   const redrawMarks = () => {
     if (disposed || loading) return;
@@ -1046,7 +1052,9 @@ export const mountUniver: MountEngine = async (container, options) => {
       univerAPI.disposeUnit(workbook.getId());
       pivots.clear();
       workbook = univerAPI.createWorkbook(
-        forgetSpillResults(sanitizeWorkbookLinks(data) as Partial<IWorkbookData>),
+        forgetSpillResults(
+          withoutProtection(sanitizeWorkbookLinks(data)) as Partial<IWorkbookData>,
+        ),
       );
       setEditable();
       anchors.load(data);
@@ -1083,8 +1091,15 @@ export const mountUniver: MountEngine = async (container, options) => {
       metadata,
     );
   }
+  const bar = engineBar({
+    injector,
+    commands,
+    workbook: () => workbook,
+    open: () => !readOnly && !commentsLoading,
+  });
   return {
     data: tools,
+    ...bar,
     async editLink() {
       if (readOnly || commentsLoading) return;
       const cell = workbook.getActiveCell();
@@ -1161,28 +1176,13 @@ export const mountUniver: MountEngine = async (container, options) => {
       const choice = sortChoices().find(({ scope }) => scope === "table");
       return choice && { range: choice.range };
     },
-    insertToday() {
-      const range = workbook.getActiveCell()?.getRange();
-      if (readOnly || commentsLoading || editing || !range) return false;
-      const now = new Date();
-      const day = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86_400_000;
-      return commands.syncExecuteCommand<object, boolean>("sheet.command.set-range-values", {
-        range,
-        value: {
-          // Days are counted from 30 December 1899.
-          v: day + 25_569,
-          t: 2,
-          s: { n: { pattern: monthFirst(dateLocale()) ? "m/d/yyyy" : "dd/mm/yyyy" } },
-        },
-      });
-    },
     onSortRequest(listener) {
       sortListeners.add(listener);
       return () => sortListeners.delete(listener);
     },
     focus: () => injector.get(ILayoutService).focus(),
     async run(action) {
-      if ((readOnly || commentsLoading) && action !== "copy") return false;
+      if ((readOnly || commentsLoading) && !READING.has(action)) return false;
       const rules = workbook.getActiveSheet().getConditionalFormattingRules?.() ?? [];
       const [id, params] = sheetCommand(
         // With none to look through, the list of rules is an empty panel.
@@ -1190,10 +1190,15 @@ export const mountUniver: MountEngine = async (container, options) => {
       );
       return commands.executeCommand(id, params);
     },
-    setNumberFormat,
-    async setLook(look) {
-      if (readOnly || commentsLoading) return false;
-      return commands.executeCommand(...lookCommand(look));
+    async setNumberFormat(pattern) {
+      const range = workbook.getActiveSheet().getActiveRange();
+      if (readOnly || commentsLoading || !range) return false;
+      const { startRow, endRow, startColumn, endColumn } = range.getRange();
+      const values = [];
+      for (let row = startRow; row <= endRow; row++)
+        for (let col = startColumn; col <= endColumn; col++)
+          values.push({ row, col, pattern: pattern || undefined });
+      return commands.executeCommand("sheet.command.numfmt.set.numfmt", { values });
     },
     async setZoom(ratio) {
       return commands.executeCommand("sheet.command.set-zoom-ratio", {
@@ -1544,6 +1549,10 @@ export const mountUniver: MountEngine = async (container, options) => {
       commentMarks.dispose();
       formulaResults.dispose();
       tools.dispose();
+      textNumbers.dispose();
+      keys.dispose();
+      hiding.dispose();
+      kept.dispose();
       selections.clear();
       structures.clear();
       listeners.clear();

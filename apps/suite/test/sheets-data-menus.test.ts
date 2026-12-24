@@ -4,7 +4,9 @@ import "./drive-ui-dom";
 import { DropdownMenuItem } from "@jeswr/suite-ui";
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vitest";
+import type { MenuEntry } from "../src/apps/sheets/components/menu-bar";
 import { DataMenus } from "../src/apps/sheets/components/sheet-data-menus";
+import { commandMenus } from "../src/apps/sheets/lib/command-menus";
 import type {
   SheetEngine,
   SortChoice,
@@ -33,8 +35,9 @@ function button(text: string) {
   return element;
 }
 function item(text: string) {
-  const element = [...document.querySelectorAll('[role="menuitem"]')].find(
-    (item) => item.textContent === text,
+  const element = [...document.querySelectorAll('[role^="menuitem"]')].find(
+    (item) =>
+      item.textContent === text || [...item.childNodes].some((node) => node.nodeValue === text),
   );
   if (!element) throw new Error(`Missing menu item ${text}`);
   return element;
@@ -171,10 +174,6 @@ it("wires sorting, filter create/clear/remove and find to the engine", async () 
     header: true,
   });
   await key(button("Edit"), "ArrowDown");
-  await click(item("Insert or edit link"));
-  await closed();
-  expect(f.engine.editLink).toHaveBeenCalledOnce();
-  await key(button("Edit"), "ArrowDown");
   await click(item("Find and replace"));
   await closed();
   expect(f.engine.findReplace).toHaveBeenCalledOnce();
@@ -215,7 +214,7 @@ it("says so when there is nothing to sort, and respects a lock that arrives whil
   expect(item("Create a filter").getAttribute("aria-disabled")).toBeNull();
   await key(item("Sort range"), "Escape");
   await key(button("Edit"), "ArrowDown");
-  expect(item("Insert or edit link").getAttribute("aria-disabled")).toBe("true");
+  expect(item("Paste").getAttribute("aria-disabled")).toBe("true");
   expect(item("Find and replace").getAttribute("aria-disabled")).toBeNull();
   await locked.unmount();
 });
@@ -296,8 +295,6 @@ it("handles unavailable engines and optional capabilities during loading and rel
   await open();
   await click(item("Create a filter"));
   await key(button("Edit"), "ArrowDown");
-  await click(item("Insert or edit link"));
-  await key(button("Edit"), "ArrowDown");
   await click(item("Find and replace"));
   await act(() => {
     document.dispatchEvent(
@@ -339,13 +336,6 @@ it("guards menu callbacks when an engine disappears while a menu is open", async
     .at(-1);
   if (!props) throw new Error("Missing find callback");
   await act(() => props.onSelect?.(new Event("select")));
-  const linkProps = vi
-    .mocked(DropdownMenuItem)
-    .mock.calls.map(([props]) => props)
-    .filter((props) => props.children === "Insert or edit link")
-    .at(-1);
-  if (!linkProps) throw new Error("Missing link callback");
-  await act(() => linkProps.onSelect?.(new Event("select")));
   await ui.unmount();
 });
 
@@ -404,15 +394,16 @@ it("gives the keyboard back to the cells before a command runs on them", async (
       data: [{ label: "Column stats", run: stats, after: true }],
     }),
   );
-  const choose = async (menu: string, label: string) => {
+  const choose = async (menu: string, label: string, inside?: string) => {
     await key(button(menu), "ArrowDown");
+    if (inside) await key(item(inside), "ArrowRight");
     await click(item(label));
     await closed();
   };
-  await choose("Format", "Bold");
-  await choose("View", "Zoom 150%");
-  await choose("Format", "Percent");
-  expect(order).toEqual(["focus", "bold", "focus", "zoom 1.5", "focus", "Percent"]);
+  await choose("Format", "Bold", "Text");
+  await choose("View", "150%", "Zoom");
+  await choose("Format", "Percent", "Number format");
+  expect(order).toEqual(["focus", "bold", "focus", "zoom 1.5", "focus", "0.00%"]);
   // A chart or comment moves the keyboard itself, so the cells don't take it first.
   await choose("Insert", "Chart");
   expect(start).toHaveBeenCalledOnce();
@@ -438,12 +429,29 @@ it("keeps every menu behind one button on a phone, a section at a time", async (
   const names = () =>
     [...document.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent);
   // File has nothing in it here, so it isn't offered.
-  expect(names()).toEqual(["Edit", "View", "Insert", "Format", "Data"]);
+  expect(names()).toEqual(["Edit", "View", "Insert", "Format", "Data", "Help"]);
   await click(item("Data"));
   expect(document.activeElement).toBe(item("All menus"));
   expect(item("Sort range").getAttribute("aria-disabled")).toBe("true");
   await click(item("All menus"));
   expect(document.activeElement).toBe(item("Edit"));
+  // A submenu takes the menu's place too: there is no room beside it.
+  await click(item("Edit"));
+  expect(item("Paste special").getAttribute("aria-disabled")).toBe("true");
+  await click(item("All menus"));
+  await ui.render(h(DataMenus, { engine: f.engine, locked: false, compact: true }));
+  await click(item("Edit"));
+  await click(item("Paste special"));
+  expect(names()).toEqual([
+    "Edit",
+    "Values only",
+    "Formatting only",
+    "Formulas only",
+    "Column widths only",
+  ]);
+  await click(item("Edit"));
+  expect(names()[0]).toBe("All menus");
+  await click(item("All menus"));
   await click(item("Edit"));
   await click(item("Find and replace"));
   // Once the menu is gone, so the search box keeps the keyboard.
@@ -455,12 +463,13 @@ it("keeps every menu behind one button on a phone, a section at a time", async (
 it("does nothing when the engine goes away while its menu is open", async () => {
   const f = fixture();
   const ui = await mount(h(DataMenus, { engine: f.engine, locked: false }));
-  for (const [menu, label] of [
+  for (const [menu, label, inside] of [
     ["Edit", "Undo"],
-    ["View", "Zoom 50%"],
-    ["Format", "Number"],
+    ["View", "50%", "Zoom"],
+    ["Format", "Number", "Number format"],
   ] as const) {
     await key(button(menu), "ArrowDown");
+    if (inside) await key(item(inside), "ArrowRight");
     const chosen = item(label);
     await click(chosen);
     await ui.render(h(DataMenus, { engine: null, locked: false }));
@@ -565,4 +574,113 @@ it("opens the same dialog when a sort is chosen in the cells' own menu", async (
   expect(document.querySelector<HTMLSelectElement>("#sht-sort-direction")?.value).toBe("asc");
   await ui.unmount();
   expect(stop).toHaveBeenCalledOnce();
+});
+
+it("runs every command on the cells by name, and names how many rows and columns it acts on", async () => {
+  const f = fixture();
+  const said: unknown[] = [];
+  const note =
+    (name: string) =>
+    async (...args: unknown[]) =>
+      said.push([name, ...args]) > 0;
+  Object.assign(f.engine, {
+    run: note("run"),
+    change: note("change"),
+    insertNow: note("now"),
+    setZoom: note("zoom"),
+    setNumberFormat: note("format"),
+    focus: vi.fn(),
+    look: () => ({
+      rows: 3,
+      columns: 2,
+      hiddenSheets: [{ id: "old", name: "Last year" }],
+      degrees: 0,
+    }),
+    onLook: () => () => {},
+  });
+  Object.defineProperty(document, "fullscreenEnabled", { configurable: true, value: true });
+  const ui = await mount(h(DataMenus, { engine: f.engine, locked: false }));
+  const choose = async (menu: string, inside: string | undefined, label: string) => {
+    said.length = 0;
+    await key(button(menu), "ArrowDown");
+    if (inside) await key(item(inside), "ArrowRight");
+    await click(item(label));
+    await closed();
+    return said[0];
+  };
+  // Each entry on its own, without a menu around it: opening them all is slow.
+  const opened: string[] = [];
+  const menus = commandMenus({
+    engine: f.engine,
+    look: f.engine.look?.(),
+    locked: false,
+    view: [],
+    insert: [],
+    format: (name) => opened.push(name),
+    help: () => opened.push("help"),
+  });
+  const each = async (entries: MenuEntry[], path: string): Promise<void> => {
+    for (const entry of entries) {
+      if (!entry) continue;
+      if (entry.entries) await each(entry.entries, `${path}, ${entry.label}`);
+      else if (!["Find and replace", "Full screen"].includes(entry.label)) {
+        said.length = opened.length = 0;
+        await entry.run?.();
+        expect(said.length + opened.length, `${path}, ${entry.label}`).toBe(1);
+      }
+    }
+  };
+  for (const { name, entries } of menus) await each(entries, name);
+  expect(await choose("Insert", undefined, "3 rows above")).toEqual([
+    "change",
+    { kind: "insertRows", side: "above", count: 3 },
+  ]);
+  expect(await choose("Edit", "Delete", "2 columns")).toEqual(["run", "deleteColumns"]);
+  expect(await choose("Format", "Rows", "Hide 3 rows")).toEqual(["run", "hideRows"]);
+  expect(await choose("View", "Hidden sheets", "Last year")).toEqual([
+    "change",
+    { kind: "showSheet", id: "old" },
+  ]);
+  expect(await choose("Data", undefined, "Data validation…")).toEqual(["run", "dataValidation"]);
+  for (const [inside, label, title] of [
+    [undefined, "Text colour…", "Text colour"],
+    [undefined, "Fill colour…", "Fill colour"],
+    [undefined, "Borders…", "Borders"],
+    ["Rows", "Row height…", "Row height"],
+    ["Columns", "Column width…", "Column width"],
+  ] as const) {
+    await choose("Format", inside, label);
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe(title);
+    await key(document.querySelector('[role="dialog"]') as Element, "Escape");
+    await closed();
+  }
+  await choose("Help", undefined, "Keyboard shortcuts");
+  expect(dialogText()).toContain("Keyboard shortcuts");
+  await key(document.querySelector('[role="dialog"]') as Element, "Escape");
+  await closed();
+  await act(() => {
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "/", ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+  });
+  expect(dialogText()).toContain("Keyboard shortcuts");
+  await ui.unmount();
+});
+
+it("treats whole columns as one row, so nobody inserts or deletes them all again", async () => {
+  const f = fixture();
+  f.engine.look = () =>
+    ({ rows: 1000, columns: 1, whole: "columns", hiddenSheets: [] }) as unknown as ReturnType<
+      NonNullable<SheetEngine["look"]>
+    >;
+  const ui = await mount(h(DataMenus, { engine: f.engine, locked: false }));
+  await key(button("Insert"), "ArrowDown");
+  item("Row above");
+  item("Column left");
+  await key(item("Row above"), "Escape");
+  await key(button("Edit"), "ArrowDown");
+  await key(item("Delete"), "ArrowRight");
+  expect(item("Row").getAttribute("aria-disabled")).toBe("true");
+  expect(item("Column").getAttribute("aria-disabled")).toBeNull();
+  await ui.unmount();
 });

@@ -47,6 +47,7 @@ vi.mock("@univerjs/preset-sheets-core", () => ({
     handler: (accessor: { get(token: string): unknown }) => accessor.get("typed-style"),
   },
   ILayoutService: "layout",
+  IShortcutService: "shortcuts",
   BaseFunction: headless.formula.BaseFunction,
   FormulaDataModel: headless.formula.FormulaDataModel,
   NumberValueObject: headless.formula.NumberValueObject,
@@ -86,7 +87,6 @@ vi.mock("@univerjs/preset-sheets-core/locales/en-US", () => ({ default: {} }));
 vi.mock("@univerjs/preset-sheets-data-validation/locales/en-US", () => ({ default: {} }));
 vi.mock("@univerjs/preset-sheets-conditional-formatting/locales/en-US", () => ({ default: {} }));
 
-import { CELL_FILLS } from "@jeswr/solid-sheets";
 import { strFromU8, unzipSync } from "fflate";
 import { readCharts, withCharts } from "../src/apps/sheets/lib/charts/spec";
 import type { Snapshot } from "../src/apps/sheets/lib/contract";
@@ -94,6 +94,8 @@ import { mountUniver } from "../src/apps/sheets/lib/engine/univer";
 import { writeXlsx } from "../src/apps/sheets/lib/xlsx";
 import { setDateLocale } from "../src/lib/dates";
 
+const YELLOW = "#ffff00";
+const BLACK = "#000000";
 type Cells = Record<number, Record<number, object>>;
 const book = (cells: Cells, more: object = {}): Snapshot =>
   ({
@@ -196,8 +198,10 @@ describe("everyday typing", () => {
   it("colours, sizes and frames the selected cells", async () => {
     engine = await open(book({ 1: { 1: { v: "x" } } }));
     select(engine, "B2");
-    expect(await engine.setLook?.({ fill: CELL_FILLS.Yellow })).toBe(true);
-    expect(await engine.run?.("borders")).toBe(true);
+    expect(await engine.change?.({ kind: "fillColour", colour: YELLOW })).toBe(true);
+    expect(
+      await engine.change?.({ kind: "borders", place: "all", line: "Thin", colour: BLACK }),
+    ).toBe(true);
     const style = () => {
       const saved = engine?.snapshot() as unknown as {
         styles: Record<string, object>;
@@ -206,22 +210,22 @@ describe("everyday typing", () => {
       return saved.styles[saved.sheets.data?.cellData[1]?.[1]?.s ?? ""];
     };
     expect(style()).toMatchObject({
-      bg: { rgb: CELL_FILLS.Yellow },
+      bg: { rgb: YELLOW },
       bd: { t: { s: 1 }, b: { s: 1 }, l: { s: 1 }, r: { s: 1 } },
     });
-    await engine.setLook?.({ fill: null });
-    await engine.run?.("noBorders");
-    expect(style()).not.toMatchObject({ bg: { rgb: CELL_FILLS.Yellow } });
+    await engine.run?.("noFillColour");
+    await engine.change?.({ kind: "borders", place: "none", line: "Thin", colour: BLACK });
+    expect(style()).not.toMatchObject({ bg: { rgb: YELLOW } });
     expect(style()).not.toMatchObject({ bd: { t: { s: 1 } } });
     engine.setReadOnly(true);
-    expect(await engine.setLook?.({ size: 12 })).toBe(false);
+    expect(await engine.change?.({ kind: "fontSize", size: 12 })).toBe(false);
   });
 
   it("puts today in a cell as the reader writes dates, and not while the sheet is locked", async () => {
     setDateLocale("en-GB");
     engine = await open(book({}));
     select(engine, "B2");
-    expect(engine.insertToday?.()).toBe(true);
+    expect(await engine.insertNow?.("date")).toBe(true);
     const now = new Date();
     const day = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86_400_000 + 25_569;
     const saved = engine.snapshot() as unknown as {
@@ -235,25 +239,12 @@ describe("everyday typing", () => {
     expect(cell?.v).toBe(day);
     expect(saved.styles[cell?.s ?? ""]).toMatchObject({ n: { pattern: "dd/mm/yyyy" } });
     engine.setReadOnly(true);
-    expect(engine.insertToday?.()).toBe(false);
+    expect(await engine.insertNow?.("date")).toBe(false);
     engine.setReadOnly(false);
     setDateLocale("en-US");
     select(engine, "B3");
-    engine.insertToday?.();
-    expect(JSON.stringify(engine.snapshot().styles)).toContain("m/d/yyyy");
-  });
-
-  it.each([
-    ["en-GB", "£"],
-    ["fr-FR", "€"],
-    ["en-US", "$"],
-  ])("writes the money of %s when the currency button is pressed", async (locale, sign) => {
-    setDateLocale(locale);
-    engine = await open(book({ 0: { 0: { v: 5, t: 2 } } }));
-    select(engine, "A1");
-    commands().syncExecuteCommand("sheet.command.numfmt.set.currency");
-    await settle();
-    expect(JSON.stringify(engine.snapshot().styles)).toContain(`\\"${sign}\\"#,##0.00`);
+    await engine.insertNow?.("date");
+    expect(JSON.stringify(engine.snapshot().styles)).toContain("mm/dd/yyyy");
   });
 });
 
