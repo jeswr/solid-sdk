@@ -108,6 +108,10 @@ awp:MandateRevokedRecord a owl:Class;
     rdfs:label "Mandate revoked record";
     rdfs:comment "The recording of a mandate revocation.".
 
+awp:MandateStatusAnswerRecord a owl:Class;
+    rdfs:label "Mandate status answer record";
+    rdfs:comment "A verified answer, signed by the principal, that says whether a mandate is withdrawn. The digest names the mandate and the protected object names the signed answer.".
+
 awp:RecordCheckpoint a owl:Class;
     rdfs:label "Record checkpoint";
     rdfs:comment "An attestation of the ledger prefix removed under a retention bound.".
@@ -181,6 +185,18 @@ awp:derivationRule a rdf:Property;
     rdfs:comment "The rule identifier or output name supplied for derivation.";
     rdfs:domain awp:DerivationRecord;
     rdfs:range xsd:string.
+
+awp:mandateStatusPlace a rdf:Property;
+    rdfs:label "Mandate status place";
+    rdfs:comment "The place the mandate names for its status, where the recorded answer was fetched. Absent when the principal handed the answer over directly.";
+    rdfs:domain awp:MandateStatusAnswerRecord;
+    rdfs:range rdfs:Resource.
+
+awp:mandateWithdrawn a rdf:Property;
+    rdfs:label "Mandate withdrawn";
+    rdfs:comment "Whether the recorded answer says that the mandate is withdrawn.";
+    rdfs:domain awp:MandateStatusAnswerRecord;
+    rdfs:range xsd:boolean.
 
 awp:recordInterrupted a rdf:Property;
     rdfs:label "Processing interrupted";

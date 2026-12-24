@@ -282,6 +282,18 @@ const formerlyUntypedPayloads = {
       at: field("time", "at", true),
     },
   },
+  "mandate-status-answer": {
+    className: "MandateStatusAnswerRecord",
+    fields: {
+      place: iri("mandateStatusPlace", true),
+      statement: text("protectedObject"),
+      mandate: text("digest"),
+      withdrawn: field("boolean", "mandateWithdrawn"),
+      madeAt: field("time", PROV + "generatedAtTime"),
+      validUntil: field("time", VC + "validUntil"),
+      at,
+    },
+  },
 } satisfies Readonly<Record<string, PayloadSpec>>;
 
 const payloads: Readonly<Record<string, PayloadSpec>> = {

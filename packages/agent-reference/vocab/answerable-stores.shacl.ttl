@@ -718,6 +718,18 @@ awp:MandateRevokedRecordShape a sh:NodeShape;
     sh:property [ sh:path awp:at; sh:maxCount 1; sh:datatype xsd:dateTime ];
     sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
 
+awp:MandateStatusAnswerRecordShape a sh:NodeShape;
+    sh:targetClass awp:MandateStatusAnswerRecord;
+    sh:name "MandateStatusAnswerRecord";
+    sh:property [ sh:path awp:mandateStatusPlace; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:protectedObject; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:digest; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:mandateWithdrawn; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:boolean ];
+    sh:property [ sh:path prov:generatedAtTime; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path vc:validUntil; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
 awp:SubjectQueryRecordShape a sh:NodeShape;
     sh:targetClass awp:SubjectQueryRecord;
     sh:name "SubjectQueryRecord";

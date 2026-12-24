@@ -468,6 +468,19 @@ it.each([
     "MandateRevokedRecord",
     { type: "mandate-revoked", mandate: "urn:mandate", version: 1, digest, at },
   ],
+  [
+    "MandateStatusAnswerRecord",
+    {
+      type: "mandate-status-answer",
+      place: "https://status.example/mandate",
+      statement: digest,
+      mandate: digest,
+      withdrawn: false,
+      madeAt: at,
+      validUntil: at,
+      at,
+    },
+  ],
 ] as const)("encodes %s as a typed ledger payload", async (className, record) => {
   const entry = new MemoryLedger().append(record, at);
   const graph = recordGraphIri(entry.hash);
