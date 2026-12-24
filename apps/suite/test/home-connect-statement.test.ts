@@ -575,6 +575,25 @@ describe("transactions Money already has", () => {
     ]);
   });
 
+  it.each([
+    [
+      "CSV",
+      ids("2026-03-04,Coffee,-2.50,a", "2026-03-05,Tea,-3.00,"),
+      ids("2026-03-04,Coffee Ltd,-2.50,a", "2026-03-05,Tea,-3.00,"),
+    ],
+    [
+      "OFX",
+      ofxRows(["20260304", "a", "Coffee"], ["20260305", "", "Tea"]),
+      ofxRows(["20260304", "a", "Coffee Ltd"], ["20260305", "", "Tea"]),
+    ],
+  ])("are found again when a stored %s leaves some of them without an id", async (_, first, then) => {
+    const { counts } = await adding(first, then);
+    expect(counts).toEqual([
+      [2, 0],
+      [0, 2],
+    ]);
+  });
+
   // A bank tidies "CARD 1234 COFFEE" into "Coffee" between two downloads: it used to count twice.
   it("include an OFX payment that the bank has renamed since", async () => {
     const { money, counts } = await adding(
