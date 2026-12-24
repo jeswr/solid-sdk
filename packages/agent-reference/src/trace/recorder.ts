@@ -60,6 +60,8 @@ export interface TraceSink {
   /** Opt in to comparisons using the original data before the trace projection. */
   readonly observePayloads?: boolean;
   readonly linked?: boolean;
+  /** A gate starts an evaluation: its verdicts belong to a new gate run (CORE-C-1d). */
+  beginRun?(gate: "inbound-gate" | "outbound-gate"): void;
   emit(event: TraceEventInput, observation?: TraceObservation): void;
 }
 

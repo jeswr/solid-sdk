@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
@@ -20,6 +21,7 @@ import { promisify } from "util";
 import { availableAdapters } from "../dist/derive/adapters/index.js";
 import { SPARQ_AGGREGATE } from "../dist/derive/adapters/sparq-aggregate.js";
 import { ProofCache } from "../dist/derive/cache.js";
+import { assertGateRuns } from "../dist/engine/gate-runs.js";
 import { loadCase } from "../dist/engine/load.js";
 import { assertOutline, readExpectedOutline } from "../dist/engine/outline.js";
 import { assertPublishable } from "../dist/engine/publication.js";
@@ -53,6 +55,12 @@ if (allowBlockedAdapters && !record)
   );
 if (rerecord && (!record || !selected))
   throw new Error("--rerecord-joint requires a targeted --scenario and --record-outlines");
+// The opt-in covers exactly the committed list (PR 885 review M1): a reviewed path blocked
+// for any other reason, or blocked but not listed, fails; so does a listed path that the
+// selection covers and that did not come out blocked, so the list cannot go stale.
+const allowedBlocked = allowBlockedAdapters
+  ? JSON.parse(readFileSync(join(root, "scripts", "blocked-adapter-paths.json"), "utf8")).paths
+  : [];
 const requestedConfiguration = process.argv
   .find((arg) => arg.startsWith("--configuration="))
   ?.slice(16);
@@ -279,6 +287,36 @@ try {
         retained++;
         continue;
       }
+      // Recording without an adapter keeps the committed row, trace and outline of a listed path
+      // as they are. The path is not re-recorded, and the end of the run says so.
+      const label = `${id}/${path.path} (${suffix})`;
+      const kept =
+        record && path.blocked && path.missingAdapter && allowedBlocked.includes(label)
+          ? recordedPaths.find(
+              (row) =>
+                row.scenario === id &&
+                row.path === path.path &&
+                (row.configuration ?? "baseline") === suffix &&
+                row.status === "runs",
+            )
+          : undefined;
+      if (kept) {
+        const trace = JSON.parse(readFileSync(join(root, "traces", kept.trace), "utf8"));
+        status.paths.push(kept);
+        index.push({
+          file: kept.trace,
+          scenario: trace.scenario,
+          configuration: trace.configuration.id,
+          events: trace.events.length,
+        });
+        unverified.push({
+          label,
+          missingAdapter: path.missingAdapter,
+          reviewed: "its earlier recording is kept, not re-recorded",
+          blocked: path.blocked,
+        });
+        continue;
+      }
       if (path.blocked && !record) {
         const outlineFile = `outlines/${stem}--${suffix}.json`;
         const committed = recordedPaths.find(
@@ -293,12 +331,13 @@ try {
         ];
         if (reviewed.length)
           unverified.push({
-            label: `${id}/${path.path} (${suffix})`,
+            label,
             missingAdapter: path.missingAdapter,
             reviewed: reviewed.join(" and "),
             blocked: path.blocked,
           });
       }
+      if (path.trace) assertGateRuns(label, path.trace.events);
       const authoredBy = rerecord ? authorship : "Codex GPT-6";
       const traceBytes = path.trace
         ? writer.write(`${stem}--${suffix}.json`, { "x-authored-by": authoredBy, ...path.trace })
@@ -385,12 +424,6 @@ try {
     child.kill();
   }
 }
-// The opt-in covers exactly the committed list (PR 885 review M1): a reviewed path blocked
-// for any other reason, or blocked but not listed, fails; so does a listed path that the
-// selection covers and that did not come out blocked, so the list cannot go stale.
-const allowedBlocked = allowBlockedAdapters
-  ? JSON.parse(readFileSync(join(root, "scripts", "blocked-adapter-paths.json"), "utf8")).paths
-  : [];
 const tolerated = unverified.filter(
   (entry) => entry.missingAdapter && allowedBlocked.includes(entry.label),
 );

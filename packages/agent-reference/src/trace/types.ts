@@ -281,7 +281,7 @@ export function outlineOf(trace: Pick<TraceFile, "events">): OutlineEntry[] {
   return trace.events
     .filter((e) => OUTLINE_KINDS.includes(e.kind))
     .map((e) => {
-      const reason = e.contextReason ?? contextReasonOf(e.reason);
+      const reason = contextReasonOf(e.reason);
       return {
         agent: e.agent,
         part: e.part,

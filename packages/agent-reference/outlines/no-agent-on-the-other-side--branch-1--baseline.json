@@ -135,22 +135,6 @@
       "agent": "reader-agent",
       "part": "outbound-gate",
       "kind": "check",
-      "check": "disclosure",
-      "verdict": "ask-principal",
-      "reason": "context-not-clear"
-    },
-    {
-      "agent": "reader-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "data-terms",
-      "verdict": "ask-principal",
-      "reason": "context-not-clear"
-    },
-    {
-      "agent": "reader-agent",
-      "part": "outbound-gate",
-      "kind": "check",
       "check": "mandate",
       "verdict": "pass",
       "reason": "within-mandate"
@@ -162,6 +146,22 @@
       "check": "recipient",
       "verdict": "pass",
       "reason": "recipient-established"
+    },
+    {
+      "agent": "reader-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "ask-principal",
+      "reason": "context-not-clear"
+    },
+    {
+      "agent": "reader-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "ask-principal",
+      "reason": "context-not-clear"
     },
     {
       "agent": "reader-agent",

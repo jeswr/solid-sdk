@@ -25,6 +25,7 @@ import { proposalSlug } from "./proposals.js";
 import { firstLiteralOf, subjectsOf } from "./rdf-query.js";
 import { readGraph } from "./read.js";
 import { putResource, throwIfNotWritten } from "./write.js";
+import { onlyOwnerCanWrite } from "./write-access.js";
 
 const { namedNode, literal, quad } = DataFactory;
 
@@ -117,15 +118,20 @@ export async function writeConfirmation(
   return url;
 }
 
-/** Read the confirmation for a proposal id (or `undefined` if none / malformed). */
+/**
+ * Read the confirmation for a proposal id. `undefined` if there is none, it is malformed, or
+ * anyone but the owner can write it: such a record does not show that the owner approved.
+ */
 export async function readConfirmation(
   fetchFn: PodFetch,
   container: string,
+  ownerWebId: string,
   proposalId: string,
 ): Promise<Confirmation | undefined> {
   const url = confirmationUrl(container, proposalId);
   if (!url) return undefined;
   try {
+    if (!(await onlyOwnerCanWrite(fetchFn, container, url, ownerWebId))) return undefined;
     const { store } = await readGraph(fetchFn, url);
     return parseConfirmation(store);
   } catch {
