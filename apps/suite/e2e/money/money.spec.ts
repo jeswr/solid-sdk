@@ -257,9 +257,7 @@ test("import, inline and bulk categorisation, overview, category moves and paire
   await expect(child.getByRole("button", { name: /^(Expand|Collapse)/ })).toHaveCount(0);
   await shot(page, info, "categories");
 });
-test("adding from anywhere, filing with one tap, searching and refusing to edit a transfer", async ({
-  page,
-}, info) => {
+test("adding from anywhere, filing with one tap, searching and editing", async ({ page }, info) => {
   await page.goto("/money");
   await expect(page.getByRole("region", { name: "Recent activity", exact: true })).toBeVisible();
   // The one main action: a round button on a small screen, the sidebar's button on a wide one.
@@ -319,13 +317,65 @@ test("adding from anywhere, filing with one tap, searching and refusing to edit 
   await expect(page.locator(".mon-tx")).toContainText("-£5.25");
   await page.getByRole("button", { name: "Clear filters", exact: true }).click();
   await shot(page, info, "transactions");
+});
+
+test("a transfer is edited and deleted as one, from either of its accounts", async ({
+  page,
+}, info) => {
+  await page.goto("/money/transactions");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Transactions", exact: true }),
+  ).toBeVisible();
+  // Opening a transfer used to say that it can't be edited yet.
+  const moves = page.getByRole("button", {
+    name: /^Current account to Savings.*Holiday money$/,
+  });
   await page
-    .getByRole("button", { name: "Current account to Savings", exact: true })
+    .getByRole("button", { name: "Add transaction", exact: true })
+    .filter({ visible: true })
     .first()
     .click();
-  const pair = page.getByRole("dialog", { name: "Transfer", exact: true });
-  await expect(pair).toContainText("Both sides of a transfer belong together");
-  await pair.getByRole("button", { name: "Done", exact: true }).click();
+  const add = page.getByRole("dialog", { name: "Add transaction", exact: true });
+  await add.getByRole("radio", { name: "Transfer", exact: true }).check();
+  await add.getByLabel("Amount (GBP)", { exact: true }).fill("25");
+  await choose(page, "To account", "Savings");
+  await add.getByLabel("Note (optional)", { exact: true }).fill("Holiday money");
+  await add.getByRole("button", { name: "Move money", exact: true }).click();
+  await expect(add).toBeHidden();
+  await moves.click();
+  const edit = page.getByRole("dialog", { name: "Edit transfer", exact: true });
+  await dialogFits(page);
+  await expect(edit.getByRole("combobox", { name: "From account", exact: true })).toHaveText(
+    "Current account",
+  );
+  const amount = edit.getByLabel("Amount (GBP)", { exact: true });
+  await expect(amount).toHaveValue("25");
+  await shot(page, info, "edit-transfer");
+  await amount.fill("31.75");
+  // Another month, so both sides move to another file.
+  await edit.getByLabel("Date", { exact: true }).fill("2026-10-30");
+  await edit.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(edit).toBeHidden();
+  await page.reload();
+  await expect(moves).toHaveCount(1);
+  await expect(page.locator(".mon-tx", { hasText: "Holiday money" })).toContainText("£31.75");
+  // The other account's side changed with it, and opens the same transfer.
+  await page.goto("/money/accounts");
+  await page.getByRole("main").getByRole("link", { name: "Savings", exact: true }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "Savings", exact: true })).toBeVisible();
+  const arrived = page.getByRole("button", { name: /^From Current account.*Holiday money$/ });
+  await expect(page.locator(".mon-tx", { hasText: "Holiday money" })).toContainText("+£31.75");
+  await arrived.click();
+  await expect(amount).toHaveValue("31.75");
+  await edit.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Deleted “Current account to Savings”")).toBeVisible();
+  await expect(arrived).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(arrived).toHaveCount(1);
+  // The row is back at once; loading another page has to wait until it is saved.
+  await expect(page.locator(".mon-save")).toBeEmpty();
+  await page.goto("/money/transactions?q=Holiday%20money");
+  await expect(moves).toHaveCount(1);
 });
 
 test("the overview answers how the month is going, what is due and what is safe to spend", async ({

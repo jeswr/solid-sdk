@@ -169,14 +169,42 @@ describe("bringing a deleted transaction back", () => {
     expect(await current()).toEqual(row);
     expect(headers.every((value) => value?.startsWith('"'))).toBe(true);
     expect(await allTransactions(client)).toHaveLength(2);
-    // Someone else's delete got there first: there is nothing of ours to bring back.
-    expect(
+    // Someone else's delete got there first. A 412 can't tell that from our own delete whose
+    // answer was lost, so Undo is offered in both cases and brings the record back.
+    const theirs = must(
       await deleteTransaction(
         during(() => deleteTransaction(client, row)),
         row,
       ),
-    ).toBeUndefined();
+    );
+    // Already gone before it began: nothing of ours to bring back.
     expect(await deleteTransaction(client, row)).toBeUndefined();
+    await restoreTransaction(client, theirs);
+    expect(await current()).toEqual(row);
+  });
+
+  it("can still be undone when the answer to the delete was lost and a resend was refused", async () => {
+    const { client, row, url, inject, text, has } = await setup();
+    await inject(extras(row.id));
+    const before = await text();
+    // The transport sends the same request again after losing the first answer, as browsers do.
+    const resending: MoneyClient = {
+      ...client,
+      fetch: async (input, init) => {
+        if (init?.method === "PUT" && String(input) === url) {
+          expect((await client.fetch(input, init)).ok).toBe(true);
+          expect((await client.fetch(input, init)).status).toBe(412);
+          return client.fetch(input, init);
+        }
+        return client.fetch(input, init);
+      },
+    };
+    // This used to report success with nothing to undo.
+    const deleted = must(await deleteTransaction(resending, row));
+    expect(await has("ORD-7")).toBe(false);
+    await restoreTransaction(client, deleted);
+    const lines = (turtle: string) => turtle.split(/[;.,]?\s*\n/).sort();
+    expect(lines(await text())).toEqual(lines(before));
   });
 
   it("keeps a blank amount another record shares, and still restores its own", async () => {

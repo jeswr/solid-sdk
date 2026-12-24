@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { NS } from "@jeswr/suite-vocab";
-import { DataFactory } from "n3";
+import { DataFactory, Parser, Writer } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import {
   adherence,
@@ -21,6 +21,7 @@ import {
 } from "../src/apps/health/lib/data/doses";
 import { exportHealth, exportRange, toFhirRecords } from "../src/apps/health/lib/data/export";
 import {
+  anotherTime,
   type ClinicalRecord,
   canDelete,
   deleteRecord,
@@ -58,7 +59,7 @@ const draft: RecordDraft = {
   dose: "1 tablet",
   note: "",
   date: "2026-10-01",
-  time: "08:00",
+  times: ["08:00"],
   timeZone: "UTC",
   frequency: "daily",
 };
@@ -358,7 +359,7 @@ describe("what became of each dose", () => {
   });
   it("counts a dose logged before its time of day changed, once, for that day", () => {
     const states = scheduledDoses(
-      record({ time: "20:00" }),
+      record({ times: ["20:00"] }),
       [dose("2026-11-07"), dose("2026-11-08", "taken", "20:00")],
       new Date("2026-11-07Z"),
       new Date("2026-11-10Z"),
@@ -383,7 +384,7 @@ describe("what became of each dose", () => {
   it("lists today's doses in the order they are due, then by name", () => {
     const names = dosesToday(
       [
-        record({ name: "Evening", time: "20:00" }),
+        record({ name: "Evening", times: ["20:00"] }),
         record({ name: "Zinc" }),
         record({ name: "Iron" }),
         record({ name: "As needed", frequency: "none" }),
@@ -479,7 +480,7 @@ describe("records that end or are deleted", () => {
 });
 
 describe("doses around a clock change", () => {
-  const night = record({ time: "01:30", timeZone: "Europe/London", date: "2026-01-01" });
+  const night = record({ times: ["01:30"], timeZone: "Europe/London", date: "2026-01-01" });
   // Local days in London, where these tests run.
   const days = (from: string, length: number) =>
     Array.from({ length }, (_, index) => shift(new Date(`${from}T12:00:00Z`), index));
@@ -549,9 +550,9 @@ describe("changing how often a medication is taken", () => {
   it("notes when the days it falls on change, and only then", () => {
     expect(change({}, { frequency: "weekly" })).toBe(NOW);
     expect(change({ frequency: "weekly" }, { frequency: "weekly", date: "2026-10-02" })).toBe(NOW);
-    expect(change({}, { time: "20:00", date: "2026-10-02", name: "Renamed" })).toBeUndefined();
+    expect(change({}, { times: ["20:00"], date: "2026-10-02", name: "Renamed" })).toBeUndefined();
     const before = new Date("2026-10-20T09:00:00Z");
-    expect(change({ scheduleChanged: before }, { time: "20:00" })).toBe(before);
+    expect(change({ scheduleChanged: before }, { times: ["20:00"] })).toBe(before);
   });
   it("keeps a weekly medication's record when it becomes daily", async () => {
     const { store } = setup();
@@ -652,6 +653,242 @@ describe("changing how often a medication is taken", () => {
     );
     await save({ frequency: "daily" }, kept);
     expect(await load()).toMatchObject({ frequency: "daily", scheduleChanged: NOW });
+  });
+});
+
+describe("several reminder times a day", () => {
+  const url = `${ROOT}health/medications/pill.ttl`;
+  const load = async (store: ReturnType<typeof setup>["store"]) =>
+    (await loadRecords(store, "medications"))[0] as ClinicalRecord;
+  const save = (
+    store: ReturnType<typeof setup>["store"],
+    input: RecordDraft,
+    record?: ClinicalRecord,
+    now = NOW,
+  ) =>
+    saveRecord(
+      store,
+      OWNER,
+      "medications",
+      "pill",
+      input,
+      record ? { etag: record.etag as string } : { create: true },
+      now,
+    );
+  const text = async (pod: ReturnType<typeof setup>["pod"]) => (await pod.fetch(url)).text();
+  const times = async (pod: ReturnType<typeof setup>["pod"]) =>
+    new Parser({ baseIRI: url })
+      .parse(await text(pod))
+      .filter(({ predicate }) => predicate.value === `${NS.SCHEMA}startTime`)
+      .map(({ subject, object }) => `${subject.value.split("#")[1]} ${object.value}`)
+      .sort();
+  it("keeps a schedule for every time and the earliest on the record itself", async () => {
+    const { pod, store } = setup();
+    await save(store, { ...draft, times: ["20:00", "08:00", "20:00"] });
+    expect(await times(pod)).toEqual(["it 08:00", "it-schedule 08:00", "it-schedule-2 20:00"]);
+    // Each can be read alone, by a calendar for instance.
+    const second = new Parser({ baseIRI: url })
+      .parse(await text(pod))
+      .filter(({ subject }) => subject.value === `${url}#it-schedule-2`)
+      .map(({ predicate, object }) => `${predicate.value.split(/[#/]/).at(-1)} ${object.value}`);
+    expect(second.sort()).toEqual([
+      "repeatFrequency P1D",
+      `scheduleTimezone ${draft.timeZone}`,
+      "startTime 20:00",
+      `type ${NS.SCHEMA}Schedule`,
+    ]);
+    const twice = await load(store);
+    expect(twice.times).toEqual(["08:00", "20:00"]);
+    expect(twice.scheduleChanged).toBeUndefined();
+    expect(twice.reminders).toHaveLength(180);
+    expect(nextDose(twice, NOW)).toEqual(new Date("2026-11-10T20:00:00Z"));
+    // Moving one of them is no new schedule; one fewer is, and one time needs no list.
+    await save(store, { ...twice, times: ["09:00", "20:00"] }, twice);
+    const shifted = await load(store);
+    expect(shifted.scheduleChanged).toBeUndefined();
+    expect(await times(pod)).toEqual(["it 09:00", "it-schedule 09:00", "it-schedule-2 20:00"]);
+    await save(store, { ...shifted, times: ["20:00"] }, shifted);
+    expect(await times(pod)).toEqual(["it 20:00"]);
+    expect(await text(pod)).not.toContain("it-schedule-2");
+    const once = await load(store);
+    expect(once).toMatchObject({ times: ["20:00"], scheduleChanged: NOW });
+    await save(store, { ...once, times: ["07:00", "20:00"] }, once);
+    expect((await load(store)).times).toEqual(["07:00", "20:00"]);
+  });
+  it("leaves no empty schedule behind when an unchanged count drops to one", async () => {
+    const { pod, store } = setup();
+    await save(store, { ...draft, times: ["08:00", "20:00"] });
+    const stored = await text(pod);
+    // Another app moved the record's own time, so Health reads just that one.
+    await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: new Writer({ format: "N-Triples" }).quadsToString(
+        new Parser({ baseIRI: url })
+          .parse(stored)
+          .map((quad) =>
+            quad.subject.value === `${url}#it` && quad.predicate.value === `${NS.SCHEMA}startTime`
+              ? DataFactory.quad(quad.subject, quad.predicate, DataFactory.literal("10:30"))
+              : quad,
+          ),
+      ),
+    });
+    const own = await load(store);
+    await save(store, own, own);
+    expect(await times(pod)).toEqual(["it 10:30"]);
+    expect(await text(pod)).not.toContain("it-schedule");
+  });
+  it("reads past parts it can't follow, and leaves another app's own schedule alone", async () => {
+    const { pod, store } = setup();
+    await save(store, draft);
+    const body = `${await text(pod)}
+<#it> <${NS.DCT}hasPart> "a leaflet", [ <${NS.SCHEMA}name> "Box" ], <#round>, <#odd> .
+<#round> a <${NS.SCHEMA}Schedule> ; <${NS.SCHEMA}startTime> "11:00" .
+<#odd> a <${NS.SCHEMA}Schedule> ; <${NS.SCHEMA}startTime> <#noon> .`;
+    await pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+    // One such part used to make the whole list of medications fail.
+    const opened = await load(store);
+    expect(opened).toMatchObject({ times: ["08:00"], frequency: "daily" });
+    await save(store, { ...opened, times: ["08:00", "20:00"] }, opened);
+    // The other app's used to be mixed in on the next read, and no dose was due any more.
+    const twice = await load(store);
+    expect(twice).toMatchObject({ times: ["08:00", "20:00"], frequency: "daily" });
+    await save(store, { ...twice, times: ["08:00", "09:00"] }, twice);
+    expect((await load(store)).times).toEqual(["08:00", "09:00"]);
+    expect(await times(pod)).toContain("round 11:00");
+    expect(await text(pod)).toContain("a leaflet");
+  });
+  it("saves a medication another app gave a time for every hour", async () => {
+    const { store } = setup();
+    const hourly = Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, "0")}:00`);
+    // Past eleven times the reminders for 90 days were more than can be worked out at once.
+    await save(store, { ...draft, times: hourly });
+    const opened = await load(store);
+    expect(opened.times).toEqual(hourly);
+    expect(opened.reminders.length).toBeGreaterThan(900);
+  });
+  it("follows no schedule in part when its times repeat differently", async () => {
+    const { pod, store } = setup();
+    await save(store, { ...draft, times: ["08:00", "20:00"] });
+    const body = new Writer({ format: "N-Triples" }).quadsToString(
+      new Parser({ baseIRI: url })
+        .parse(await text(pod))
+        .map((quad) =>
+          quad.subject.value === `${url}#it-schedule-2` && quad.object.value === "P1D"
+            ? DataFactory.quad(quad.subject, quad.predicate, DataFactory.literal("P1W"))
+            : quad,
+        ),
+    );
+    await pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+    const mixed = await load(store);
+    expect(mixed).toMatchObject({ frequency: "other", repeat: "P1D", times: ["08:00"] });
+    await save(store, { ...mixed, note: "With food" }, mixed);
+    const kept = await load(store);
+    expect(kept).toMatchObject({ frequency: "other", note: "With food" });
+    await save(store, { ...kept, frequency: "daily", times: ["09:00"] }, kept);
+    expect(await load(store)).toMatchObject({ frequency: "daily", times: ["09:00"] });
+  });
+  it("stores a single time as before, without a schedule of its own", async () => {
+    const { pod, store } = setup();
+    await save(store, draft);
+    expect(await times(pod)).toEqual(["it 08:00"]);
+    expect(await text(pod)).not.toContain("it-schedule");
+    await save(
+      store,
+      { ...draft, frequency: "none", times: ["10:00", "09:00"] },
+      await load(store),
+    );
+    expect(await times(pod)).toEqual(["it 09:00"]);
+    await expect(save(store, { ...draft, times: [] }, await load(store))).rejects.toThrow(
+      "Enter a time",
+    );
+  });
+  it("believes the record's own time when an app that knows no other changed it", async () => {
+    const { pod, store } = setup();
+    await save(store, { ...draft, times: ["08:00", "20:00"] });
+    const rewrite = async (body: string) =>
+      pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+    const stored = await text(pod);
+    const parsed = new Parser({ baseIRI: url }).parse(stored);
+    const withOwn = (time: string | null) =>
+      new Writer({ format: "N-Triples" }).quadsToString(
+        parsed.flatMap((quad) =>
+          quad.subject.value === `${url}#it` && quad.predicate.value === `${NS.SCHEMA}startTime`
+            ? time
+              ? [DataFactory.quad(quad.subject, quad.predicate, DataFactory.literal(time))]
+              : []
+            : [quad],
+        ),
+      );
+    await rewrite(withOwn("10:30"));
+    expect((await load(store)).times).toEqual(["10:30"]);
+    await rewrite(withOwn(null));
+    expect((await load(store)).times).toEqual(["08:00", "20:00"]);
+    // A repeat Health can't follow keeps its times whatever else is edited.
+    await rewrite(withOwn("20:00").replaceAll('"P1D"', '"P2D"'));
+    const other = await load(store);
+    await save(store, { ...other, note: "With food" }, other);
+    expect(await times(pod)).toEqual(["it 20:00", "it-schedule 08:00", "it-schedule-2 20:00"]);
+  });
+  it("lists each dose, and never judges earlier days by a time added since", () => {
+    const twice = record({ times: ["08:00", "20:00"] });
+    expect(dosesToday([twice], [dose("2026-11-10")], NOW).map(({ state }) => state)).toEqual([
+      "taken",
+      "later",
+    ]);
+    expect(adherence(twice, [dose("2026-11-09")], NOW)).toMatchObject({ taken: 1, expected: 2 });
+    expect(scheduleChange(record(), twice, NOW)).toBe(NOW);
+    expect(scheduleChange(twice, record({ times: ["09:00", "20:00"] }), NOW)).toBeUndefined();
+    const since = record({ times: ["08:00", "20:00"], scheduleChanged: NOW });
+    expect(adherence(since, [dose("2026-11-08"), dose("2026-11-09")], NOW)).toBeNull();
+  });
+  it("never counts the morning's dose for the evening when the morning time is removed", () => {
+    const taken = {
+      ...input({ id: "morning", scheduledAt: new Date("2026-11-10T08:00:00Z") }),
+      at: new Date("2026-11-10T08:05:00Z"),
+      iri: `${ROOT}doses#morning`,
+    };
+    // The evening dose used to show as taken, so it might have been skipped.
+    const evening = record({ times: ["20:00"], scheduleChanged: NOW });
+    expect(dosesToday([evening], [taken], NOW)).toMatchObject([{ state: "later", dose: null }]);
+    const night = new Date("2026-11-10T20:30:00Z");
+    expect(dosesToday([evening], [taken], night)).toMatchObject([{ state: "due", dose: null }]);
+    // Moved an hour as well as joined by another: still the dose that was taken, not one to repeat.
+    const more = record({ times: ["09:00", "21:00"], scheduleChanged: NOW });
+    expect(dosesToday([more], [taken], NOW).map(({ state }) => state)).toEqual(["taken", "later"]);
+  });
+  it("counts a dose for the closest time once its own time was moved", () => {
+    const at = (id: string, hour: string) =>
+      input({ id, scheduledAt: new Date(`2026-11-09T${hour}:00Z`) });
+    const logged = [at("evening", "20:00"), at("extra", "19:00"), at("late", "23:00")].map(
+      (entry) => ({ ...entry, iri: `${ROOT}doses#${entry.id}` }),
+    );
+    const states = (count: number) =>
+      scheduledDoses(
+        record({ times: ["09:00", "21:00"] }),
+        logged.slice(0, count),
+        new Date("2026-11-09Z"),
+        new Date("2026-11-10Z"),
+        NOW,
+      ).map(({ dose: found, state }) => found?.iri.split("#")[1] ?? state);
+    // The first due time used to take it, which showed the evening dose as the missed one.
+    expect(states(1)).toEqual(["missed", "evening"]);
+    // One answer for each due time, and one due time for each answer.
+    expect(states(3)).toEqual(["extra", "evening"]);
+  });
+  it("suggests a time that fits between the others", () => {
+    expect(anotherTime(["08:00"])).toBe("20:00");
+    expect(anotherTime(["20:00", "08:00"])).toBe("14:00");
+    expect(anotherTime(["08:00", "14:00", "20:00"])).toBe("11:00");
+    expect(anotherTime(["08:00", "11:10", "20:05"])).toBe("15:30");
+    expect(anotherTime(["08:00", "08:01"])).toBe("20:00");
+    expect(anotherTime(["23:30"])).toBe("11:30");
+    expect(anotherTime(["", "08:00"])).toBe("20:00");
+    expect(anotherTime([""])).toBe("08:00");
+  });
+  it("exports every time", () => {
+    const { records } = toFhirRecords([], [record({ times: ["08:00", "20:00"] })], []);
+    expect(records.medications[0]?.dosageText).toBe("1 tablet, Daily at 08:00 and 20:00 (UTC)");
   });
 });
 
