@@ -83,6 +83,20 @@ describe.each(["legacy config", "fetch PodPort"])("pod operations via %s", (mode
       expect(members.map((quad) => quad.object.value).sort()).toEqual(expected);
     });
 
+    it("lists a container that the server spells differently", async () => {
+      const asked = `${POD}caf%C3%A9%20(old)/`;
+      const stated = `${POD}caf%c3%a9%20%28old%29/`;
+      const pod = makeFakePod({
+        [asked]: {
+          contentType: "text/turtle",
+          body: `<${stated}> <http://www.w3.org/ns/ldp#contains> <${asked}a.ttl>.`,
+        },
+        [`${asked}a.ttl`]: { contentType: "text/turtle", body: "" },
+      });
+      const children = await listContainer(cfg(pod.fetch), asked);
+      expect(children.map((child) => child.url)).toEqual([`${asked}a.ttl`]);
+    });
+
     it("rejects an out-of-pod container (scope guard)", async () => {
       const pod = makeFakePod({});
       await expect(listContainer(cfg(pod.fetch), "https://evil.example/")).rejects.toThrow(

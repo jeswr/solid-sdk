@@ -11,9 +11,8 @@
 // registration and its verification issues.
 
 import { fetchRdf } from "@jeswr/fetch-rdf";
+import { containedResources } from "@jeswr/ldp-container";
 import type { DatasetCore } from "@rdfjs/types";
-import { Container } from "@solid/object";
-import { DataFactory } from "n3";
 import { federationDocumentLoader } from "./context-loader.js";
 import type { AppRegistration, VerificationIssue } from "./types.js";
 import { verifyApp } from "./verify.js";
@@ -101,6 +100,7 @@ function registrationsFromDataset(dataset: DatasetCore, source: string): ListedR
 
 /** Resolve the `ldp:contains` members of a container document to absolute URLs. */
 function containerMembers(dataset: DatasetCore, source: string): string[] {
-  const container = new Container(source, dataset, DataFactory);
-  return [...container.contains].map((resource) => new URL(resource.id, source).toString());
+  return containedResources(dataset, source).map((resource) =>
+    new URL(resource.id, source).toString(),
+  );
 }

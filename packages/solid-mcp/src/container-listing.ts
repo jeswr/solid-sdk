@@ -15,6 +15,22 @@ export function listedContainer(dataset: Store, address: string): string | undef
   const own = address.split(/[?#]/, 1)[0] as string;
   return (
     containers.find((container) => container === own || container === `${own}/`) ??
+    containers.find((container) => spelling(container) === spelling(own)) ??
     (isContainerUrl(own) ? undefined : containers[0])
   );
+}
+
+/** An address with uniform percent-encoding and no trailing slash: servers spell folders differently. */
+function spelling(address: string): string {
+  return address
+    .replace(/\/$/, "")
+    .split("/")
+    .map((segment) => {
+      try {
+        return encodeURIComponent(decodeURIComponent(segment));
+      } catch {
+        return segment;
+      }
+    })
+    .join("/");
 }

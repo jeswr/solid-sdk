@@ -6,9 +6,8 @@
 // paints progressively. Reads each node's EFFECTIVE ACL, memoising ACL
 // documents by URL so an inherited subtree costs one read, not one per child.
 
+import { containedResources } from "@jeswr/ldp-container";
 import type { DatasetCore } from "@rdfjs/types";
-import { Container } from "@solid/object";
-import { DataFactory } from "n3";
 import { type AclEntry, type EffectiveAcl, NoAclFoundError, readEffectiveAcl } from "./acl.js";
 import { readRdf, type SolidFetch } from "./http.js";
 import { tryRead } from "./rdf.js";
@@ -44,9 +43,8 @@ export function containerMembers(
   dataset: DatasetCore,
   containerUrl: string,
 ): { url: string; isContainer: boolean }[] {
-  const container = new Container(containerUrl, dataset, DataFactory);
   const members: { url: string; isContainer: boolean }[] = [];
-  for (const resource of tryRead(() => [...container.contains]) ?? []) {
+  for (const resource of tryRead(() => containedResources(dataset, containerUrl)) ?? []) {
     const url = resource.id;
     if (typeof url !== "string" || isAclDoc(url)) continue;
     members.push({

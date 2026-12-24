@@ -30,6 +30,12 @@ describe("listContainer", () => {
     expect(children).toEqual([`${FOLDER}a`]);
   });
 
+  it("lists a container that the server spells differently", async () => {
+    const asked = "https://pod.example/caf%C3%A9%20(old)/";
+    const body = `<https://pod.example/caf%c3%a9%20%28old%29/> ${contains} <${asked}a>.`;
+    expect(await listContainer(answering(body), asked)).toEqual([`${asked}a`]);
+  });
+
   it("lists a container that does not exist yet as empty", async () => {
     expect(await listContainer(answering(null), FOLDER)).toEqual([]);
   });

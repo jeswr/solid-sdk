@@ -47,6 +47,9 @@ importers:
       '@jeswr/fetch-rdf':
         specifier: workspace:*
         version: link:../../packages/fetch-rdf
+      '@jeswr/ldp-container':
+        specifier: workspace:*
+        version: link:../../packages/ldp-container
       '@jeswr/pod-access':
         specifier: workspace:*
         version: link:../../packages/pod-access
@@ -3799,6 +3802,9 @@ importers:
       '@jeswr/federation-registry':
         specifier: workspace:*
         version: link:../federation-registry
+      '@jeswr/ldp-container':
+        specifier: workspace:*
+        version: link:../ldp-container
       '@rdfjs/types':
         specifier: ^2.0.1
         version: 2.0.1
@@ -4367,6 +4373,9 @@ importers:
       '@jeswr/guarded-fetch':
         specifier: workspace:*
         version: link:../guarded-fetch
+      '@jeswr/ldp-container':
+        specifier: workspace:*
+        version: link:../ldp-container
       '@jeswr/solid-mcp':
         specifier: workspace:*
         version: link:../solid-mcp

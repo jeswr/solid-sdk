@@ -2,16 +2,15 @@
 /**
  * The pod READ primitives — GET + parse an owner-private RDF resource, and list a
  * container's children. Parsing goes through `@jeswr/fetch-rdf` (`parseRdf` under the
- * hood — never a bespoke parser) and container listing through `@solid/object`'s
- * typed `Container` (never hand-parsed `ldp:contains`). Reads use the caller's
+ * hood — never a bespoke parser) and container listing through `@jeswr/ldp-container`'s
+ * typed `containedResources` (never hand-parsed `ldp:contains`). Reads use the caller's
  * injected authed `fetch` (the pod is the owner's trusted origin). A container that
  * does not exist yet (404) lists as empty rather than throwing.
  */
 import { isWithinBase } from "@jeswr/agentic-legacy-bridge";
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
+import { containedResources } from "@jeswr/ldp-container";
 import type { DatasetCore } from "@rdfjs/types";
-import { Container } from "@solid/object";
-import { DataFactory } from "n3";
 import type { PodFetch } from "../config.js";
 
 /** A fetched-and-parsed RDF resource, with its strong validator for a later CAS write. */
@@ -45,9 +44,8 @@ export async function listContainer(fetchFn: PodFetch, container: string): Promi
     throw err;
   }
   // The listing names the address it was read from; statements about anything else are ignored.
-  const containerNode = new Container(url, store, DataFactory);
   const children: string[] = [];
-  for (const resource of containerNode.contains) {
+  for (const resource of containedResources(store, url)) {
     const id = resource.id;
     if (typeof id !== "string") continue;
     if (id === container) continue;
