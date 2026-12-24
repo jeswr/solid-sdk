@@ -631,6 +631,8 @@ function showTransfer(label: string, wait = 0): TransferProgress {
   };
 }
 const QUIET_MS = 1000;
+/** What the person stopped before its turn came. */
+const countWasnt = (count: number) => (count === 1 ? "1 item wasn't" : `${count} items weren't`);
 const wasCancelled = (error: unknown) => error instanceof Error && error.name === "AbortError";
 
 let checkedMoveExplained = false;
@@ -940,7 +942,7 @@ export function useDriveActions() {
           ...urls,
           ...items.map((item) => childUrl(target, nameOf(item.url), item.kind === "folder")),
         ],
-        (tracked) => moveItems(tracked, items, target, { keepBoth }),
+        (tracked) => moveItems(tracked, items, target, { keepBoth, signal: transfer.watch.signal }),
         (result) => retargetDetails(result.done),
         transfer.watch,
       ).finally(transfer.end);
@@ -985,9 +987,14 @@ export function useDriveActions() {
         result.done.length === 1 && first
           ? `Moved ${nameOf(first.from)} to ${label}`
           : `Moved ${result.done.length} items to ${label}`;
-      offerUndo(message, canUndo ? () => undoMoves(undo, "move") : undefined, {
-        show: toast.success,
-      });
+      const stopped = result.failed.length - failures.length;
+      offerUndo(
+        stopped ? `${message}. ${countWasnt(stopped)} moved` : message,
+        canUndo ? () => undoMoves(undo, "move") : undefined,
+        {
+          show: toast.success,
+        },
+      );
       return result;
     },
     [
@@ -1276,7 +1283,10 @@ export function useDriveActions() {
               : services;
             return server
               ? trashOnServer(tracked, server, items, { webId: session.webId })
-              : trashItems(tracked, driveRoot, items, { webId: session.webId });
+              : trashItems(tracked, driveRoot, items, {
+                  webId: session.webId,
+                  signal: transfer.watch.signal,
+                });
           },
           undefined,
           transfer.watch,
@@ -1285,9 +1295,15 @@ export function useDriveActions() {
         await followHistory(result.done.map((entry) => ({ from: entry.original, to: entry.url })));
         for (const warning of result.warnings ?? [])
           toast.error(errorMessage(warning, warning.message));
+        const stopped = result.failed.filter(({ error }) => wasCancelled(error));
+        const first = result.done[0];
+        if (!first && stopped[0])
+          toast(
+            `${stopped.length === 1 ? `${nameOf(stopped[0].url)} wasn't` : countWasnt(stopped.length)} deleted`,
+          );
         for (const { url, error: failure } of result.failed) {
-          if (wasCancelled(failure)) toast(`${nameOf(url)} wasn't deleted`);
-          else if (failure instanceof DriveAccessError && !deletionPending(failure)) {
+          if (wasCancelled(failure)) continue;
+          if (failure instanceof DriveAccessError && !deletionPending(failure)) {
             toast.error(errorMessage(failure), {
               action: {
                 label: "Delete forever",
@@ -1300,12 +1316,13 @@ export function useDriveActions() {
             });
           } else reportFailure(failure, "Couldn't delete", client, invalidate);
         }
-        const first = result.done[0];
         if (!first) return;
-        offerUndo(
+        const message =
           result.done.length === 1
             ? `Deleted '${first.name}'`
-            : `Deleted ${result.done.length} items`,
+            : `Deleted ${result.done.length} items`;
+        offerUndo(
+          stopped.length ? `${message}. ${countWasnt(stopped.length)} deleted` : message,
           result.warnings?.length
             ? undefined
             : async ({ quiet }) => {

@@ -37,7 +37,7 @@ import { type BrowserItem, FileBrowser } from "../src/apps/drive/components/file
 import { PreviewDialog } from "../src/apps/drive/components/preview";
 import { TrashView } from "../src/apps/drive/components/views";
 import * as operations from "../src/apps/drive/lib/operations/operations";
-import { DriveUiProvider, useDriveUi } from "../src/apps/drive/state/ui";
+import { DriveUiProvider, useDriveActions, useDriveUi } from "../src/apps/drive/state/ui";
 import type { UploadTask } from "../src/apps/drive/state/uploads";
 
 const ROOT = "https://pod.example/drive/";
@@ -72,8 +72,10 @@ const drive = {
   changes: { subscribe: () => () => {}, subscribeSubtree: () => () => {} },
 };
 let ui: ReturnType<typeof useDriveUi>;
+let actions: ReturnType<typeof useDriveActions>;
 function Probe() {
   ui = useDriveUi();
+  actions = useDriveActions();
   return null;
 }
 const A = file("A.bin");
@@ -232,6 +234,91 @@ describe("deleting", () => {
       failed: entries.map((item) => ({ url: item.url, error: new Error("offline") })),
     }));
     await act(async () => expect(entry.undo()).rejects.toThrow("put back"));
+  });
+});
+
+describe("stopping", () => {
+  const stopped = () => new DOMException("Stopped", "AbortError");
+  const said = () => mocks.toast.mock.calls.map(([text]) => text);
+
+  // Each item that was left alone used to have a message of its own.
+  it("says in one message what was and wasn't deleted", async () => {
+    await mount(tree([A, B, C]));
+    trash.mockImplementationOnce(async () => ({
+      done: [],
+      failed: [{ url: A.url, error: stopped() }],
+    }));
+    await act(async () => void (await actions.trash([A])));
+    expect(said()).toEqual(["A.bin wasn't deleted"]);
+    trash.mockImplementationOnce(async () => ({
+      done: [],
+      failed: [A, B].map(({ url }) => ({ url, error: stopped() })),
+    }));
+    await act(async () => void (await actions.trash([A, B])));
+    expect(said().slice(1)).toEqual(["2 items weren't deleted"]);
+    trash.mockImplementationOnce(async () => ({
+      done: [
+        { url: `${ROOT}.trash/1/A.bin`, original: A.url, name: "A.bin", trashedAt: new Date() },
+      ],
+      failed: [B, C].map(({ url }) => ({ url, error: stopped() })),
+    }));
+    await act(async () => void (await actions.trash([A, B, C])));
+    expect(said().slice(2)).toEqual(["Deleted 'A.bin'. 2 items weren't deleted"]);
+    expect(mocks.toast.error).not.toHaveBeenCalled();
+  });
+
+  // The items left behind weren't mentioned at all.
+  it("says how many items a move left behind, and stops it at the next one", async () => {
+    await mount(tree([A, B]));
+    let signal: AbortSignal | undefined;
+    const move = vi.spyOn(operations, "moveItems").mockImplementation(async (...args) => {
+      signal = args[3]?.signal;
+      const cancel = mocks.toast.loading.mock.calls.at(-1)?.[1].action;
+      cancel.onClick({ preventDefault: vi.fn() });
+      const to = `${ROOT}Trip/A.bin`;
+      return {
+        done: [{ from: A.url, to, identity: { url: to, etag: '"v2"' } }],
+        failed: [{ url: B.url, error: stopped() }],
+      };
+    });
+    await act(async () => void (await actions.move([A, B], `${ROOT}Trip/`)));
+    move.mockRestore();
+    expect(signal?.aborted).toBe(true);
+    expect(mocks.toast.success.mock.calls[0]?.[0]).toBe("Moved A.bin to Trip. 1 item wasn't moved");
+  });
+});
+
+describe("opening a folder", () => {
+  const listing = () => document.querySelector("[data-drive-listing]") as HTMLElement;
+  const named = () => [listing().getAttribute("role"), listing().getAttribute("aria-label")];
+
+  // It took focus with neither a role nor a name, so a screen reader had nothing to say.
+  it("names the listing while the listing itself has focus, and leaves the rest to the grid", async () => {
+    await mount(tree([A, B]));
+    expect(named()).toEqual([null, null]);
+    await act(async () => listing().focus());
+    expect(named()).toEqual(["group", "My Drive"]);
+    await act(async () => at(A).focus());
+    expect(named()).toEqual([null, null]);
+  });
+
+  it("gives the listing the name of the folder opened next", async () => {
+    const show = (title: string) =>
+      h(
+        DriveUiProvider,
+        null,
+        h(FileBrowser, {
+          title,
+          items: [],
+          folder: ROOT,
+          columns: [],
+          empty: { title: "Empty", icon: null },
+        }),
+      );
+    const page = await mount(show("Work"));
+    await act(async () => listing().focus());
+    await page.render(show("Trip"));
+    expect(named()).toEqual(["group", "Trip"]);
   });
 });
 

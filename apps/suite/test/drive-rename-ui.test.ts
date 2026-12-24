@@ -224,6 +224,29 @@ describe("renaming in the listing", () => {
     await type("C.txt");
     await act(async () => at(B).focus());
     await vi.waitFor(() => expect(rename.mock.calls[0]?.[2]).toBe("C.txt"));
+    // The rename is over before the next test counts messages.
+    await vi.waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith("Renamed to C.txt"));
+  });
+
+  // The refusal was kept for a field that was no longer there.
+  it("says a name was refused after the person has gone to another folder", async () => {
+    const saving = deferred<string>();
+    rename.mockImplementation(() => saving.promise);
+    const page = await mount(tree([A, B]));
+    await start(A);
+    settle();
+    await type("C.txt");
+    await key(input(), "Enter");
+    await vi.waitFor(() => expect(rename).toHaveBeenCalled());
+    await page.render(tree([], { title: "Work", folder: `${ROOT}Work/` }));
+    await act(async () => saving.reject(new DriveError("conflict", 409, `${ROOT}C.txt`)));
+    await vi.waitFor(() =>
+      expect(mocks.toast.error.mock.calls.map(([text]) => text)).toEqual([
+        "There is already an item named C.txt here",
+      ]),
+    );
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(input()).toBeNull();
   });
 
   it("stays open while a menu closes and while another window is in front", async () => {
