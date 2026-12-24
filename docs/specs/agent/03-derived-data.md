@@ -15,7 +15,8 @@ Answerable Core's is: configurations name Answerable Core, of which this documen
 by its draft number.
 
 Revised 24 December 2026: DER-13a gives the outcome and the reason when a record assured
-`attested` arrives for a request that accepts only `proved`.
+`attested` arrives for a request that accepts only `proved`. DER-14b says how contributors are
+counted when the method cannot prove that each committed an input.
 
 **Question: when an agent conveys an answer instead of the records behind it, why should the
 receiver believe the answer, and what follows from it?**
@@ -166,7 +167,11 @@ rely on besides the sources and the rule.
 - **DER-14b. Who counts toward a minimum.** Where a rule or a domain profile sets a minimum number
   of contributors, only a party whose verified attestation commits at least one input
   counts. A party that only computes, or attests no inputs, does not, whatever role the
-  roster gives it.
+  roster gives it. Some methods cannot prove that a party committed at least one input. For
+  those, this rule applies instead: the receiver and every contributor count the parties that
+  the method does not prove to be empty-handed. If that count is below the minimum, the receiver refuses the result and a
+  contributor refuses before it contributes. The record MUST say that the count is an upper
+  bound. A profile MAY refuse such a method for any rule that sets a minimum.
 - **DER-14c. Quality comes from the attestations.** For a `joint` derivation the record's
   inputs are the attested inputs: one per holder, with the holder as issuer, the item as
   the kind of claim, the attested method and observation time, and the commitment as the
