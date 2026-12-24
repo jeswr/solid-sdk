@@ -23,6 +23,8 @@ export interface Phone {
   settled(pod: string, quiet?: number): Promise<void>;
   /** Connects the phone, or takes its network away. */
   network(connected: boolean): Promise<void>;
+  /** From now on reading a stored sign-in is refused with this code, or allowed again. */
+  refuseUnlock(code?: "cancelled" | "lockout"): void;
   signIn(webId: string): Promise<void>;
   close(): Promise<void>;
 }

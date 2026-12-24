@@ -436,6 +436,10 @@ export class SolidBackend implements SessionBackend {
     return watched;
   }
 
+  locked(account: SuiteAccount): boolean {
+    return this.#locked.has(account.webId);
+  }
+
   /** A copy of the WebID's read-failure counts. */
   #failures(webId: string): { refused: number; failed: number } {
     return { refused: 0, failed: 0, ...this.#readFailures.get(webId) };

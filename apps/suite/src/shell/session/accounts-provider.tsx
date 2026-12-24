@@ -374,6 +374,8 @@ export interface AccountsContextValue {
     sessionVersion?: number,
   ): boolean;
   isSignedInAccount?(id: string): boolean;
+  /** Whether this account only waits to be unlocked on this device; its session has not ended. */
+  isLockedAccount?(id: string): boolean;
   /** Account-bound fetch; optional only for older preview adapters. */
   fetchFor?(account: SuiteAccount, options?: FetchForOptions): typeof fetch;
   /** Live transition counter, including switches that React batches into one render. */
@@ -1508,6 +1510,12 @@ export function AccountsProvider({
         getActiveAccount,
         isActiveAccount,
         isSignedInAccount: (id) => sessions.current.has(id) && !retiring.current.has(id),
+        isLockedAccount: (id) =>
+          state.accounts.some(
+            (account) =>
+              account.id === id &&
+              backends.some((item) => item.kind === account.kind && item.locked?.(account)),
+          ),
         fetchFor: (account, options) => {
           const backend = sessions.current.get(account.id);
           if (!backend && unchecked.current.has(account.id) && !retiring.current.has(account.id))

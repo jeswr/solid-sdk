@@ -46,7 +46,10 @@ html[data-phone] .suite-launcher,
 html[data-phone] [data-slot="sheet-content"].inset-y-0 {
   padding-top: var(--phone-top);
 }
-html[data-phone] [data-slot="sheet-content"].inset-y-0 > .absolute {
+html[data-phone] [data-slot="sheet-content"].top-0 {
+  padding-top: calc(var(--phone-top) + var(--space-3));
+}
+html[data-phone] [data-slot="sheet-content"]:is(.inset-y-0, .top-0) > .absolute {
   margin-top: var(--phone-top);
 }
 html[data-phone] :is(.drv-preview-dialog, .pho-lightbox, .sld-present) {

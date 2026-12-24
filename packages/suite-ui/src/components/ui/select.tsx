@@ -7,6 +7,7 @@ import { Select as SelectPrimitive } from "radix-ui";
 import type * as React from "react";
 import { DensityProvider, useDensity } from "../../lib/density.js";
 import { InertOutside } from "../../lib/inert-outside.js";
+import { screenEdges } from "../../lib/screen-edges.js";
 import { cn } from "../../lib/utils.js";
 
 function Select({ ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
@@ -63,6 +64,7 @@ function SelectContent({
       <SelectPrimitive.Content
         data-slot="select-content"
         data-density={useDensity()}
+        collisionPadding={screenEdges()}
         className={cn(
           "relative z-50 max-h-(--radix-select-content-available-height) min-w-[8rem] origin-(--radix-select-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border bg-popover text-popover-foreground           ",
           position === "popper" &&

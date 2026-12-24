@@ -85,11 +85,34 @@
   padding: 12px;
   font-size: 12px;
 }
+/* A phone's search is a page: the field where the page's title was, and its results below. */
+.sheet[data-slot="sheet-content"] {
+  height: 100dvh;
+  max-height: none;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  border-radius: 0;
+}
+.sheet > button {
+  top: var(--space-3);
+  right: var(--space-2);
+}
+/* Until there is something to list. */
+.hint {
+  text-align: center;
+}
+.mobile:has(.panel) + .hint {
+  display: none;
+}
 .mobile .root {
   display: block;
   min-width: 0;
   width: 100%;
   max-width: 100%;
+}
+.mobile .field {
+  height: 44px;
+  margin-inline-end: 44px;
 }
 .mobile .panel {
   position: static;
@@ -98,7 +121,7 @@
   box-shadow: none;
 }
 .mobile .list {
-  max-height: 58dvh;
+  max-height: none;
 }
 .results {
   display: grid;

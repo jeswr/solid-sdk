@@ -406,7 +406,7 @@ export function GlobalSearch(props: GlobalSearchProps) {
       </SheetTrigger>
       <SheetContent
         side="top"
-        className="h-dvh overflow-auto p-4"
+        className={styles.sheet}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           requestAnimationFrame(() =>
@@ -420,9 +420,11 @@ export function GlobalSearch(props: GlobalSearchProps) {
           trigger.current?.focus();
         }}
       >
-        <SheetTitle>{t("search.placeholder")}</SheetTitle>
-        <SheetDescription>Find files, documents, tasks, people, and data.</SheetDescription>
+        <SheetTitle className="sr-only">{t("search.placeholder")}</SheetTitle>
         <div className={styles.mobile}>{box}</div>
+        <SheetDescription className={styles.hint}>
+          Find files, documents, tasks, people, and data.
+        </SheetDescription>
       </SheetContent>
     </Sheet>
   ) : (

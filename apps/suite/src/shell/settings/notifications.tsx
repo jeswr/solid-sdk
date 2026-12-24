@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, Input } from "@jeswr/suite-ui";
 import { useEffect, useId, useState } from "react";
@@ -14,11 +15,9 @@ const kinds = [
   ["tasks", "Task reminders"],
 ] as const;
 
-export function NotificationSettings() {
-  const fromId = useId();
-  const untilId = useId();
+/** What pops up over other windows, which a phone's own notifications take the place of. */
+function DesktopSettings() {
   const notifications = usePreferences("notifications");
-  const quiet = usePreferences("quietHours");
   const desktop = usePreferences("desktop");
   const [permission, setPermission] = useState("Checking…");
   const [error, setError] = useState("");
@@ -52,7 +51,6 @@ export function NotificationSettings() {
   }, []);
   return (
     <>
-      <NativePushSettings />
       <p>
         Every notification appears in the tray. These settings choose which ones also pop up on your
         desktop.
@@ -107,9 +105,24 @@ export function NotificationSettings() {
         {permission === "unavailable" && <p>This browser doesn't support desktop notifications.</p>}
         {error && <p role="alert">{error}</p>}
       </section>
+    </>
+  );
+}
+
+export function NotificationSettings() {
+  const native = process.env.NEXT_PUBLIC_SUITE_TARGET === "native";
+  const fromId = useId();
+  const untilId = useId();
+  const quiet = usePreferences("quietHours");
+  return (
+    <>
+      <NativePushSettings />
+      {native ? <p>Everything new is listed under the bell.</p> : <DesktopSettings />}
       <NotificationSummarySettings />
       <fieldset>
-        <legend>Quiet hours (no desktop pop-ups)</legend>
+        <legend>
+          {native ? "Quiet hours (no summaries)" : "Quiet hours (no desktop pop-ups)"}
+        </legend>
         <label className="settings-toggle">
           <input
             type="checkbox"

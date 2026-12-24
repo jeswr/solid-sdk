@@ -87,6 +87,18 @@ test("signs in, stays signed in, and opens without a network on what was read be
     await phone.settled(pod.account.pod);
     await phone.open("/notes/");
     await expect(page.getByRole("main").getByText("Buy twine")).toBeVisible();
+
+    // Dismissing the fingerprint prompt locks the account. It used to say the session had ended.
+    phone.refuseUnlock("cancelled");
+    await phone.launch();
+    await expect(page.getByRole("heading", { name: "Your account is locked" })).toBeVisible();
+    const unlock = page.getByRole("button", { name: "Unlock", exact: true });
+    await unlock.click();
+    await expect(page.getByRole("alert").getByText(/^It wasn't unlocked/)).toBeVisible();
+    phone.refuseUnlock();
+    await unlock.click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(greeting).toBeVisible();
     expect(
       phone.calls.filter((call: { method: string }) => call.method === "authenticate"),
     ).toHaveLength(1);

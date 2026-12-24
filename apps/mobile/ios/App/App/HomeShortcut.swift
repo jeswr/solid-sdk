@@ -70,6 +70,17 @@ enum HomeShortcut {
 final class SuiteWebView: WKWebView {
     var startURL: URL?
 
+    /// An iPhone has no back button: a swipe from the screen's edge goes back, as in other apps.
+    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+        super.init(frame: frame, configuration: configuration)
+        allowsBackForwardNavigationGestures = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("SuiteWebView is not loaded from a storyboard")
+    }
+
     override func load(_ request: URLRequest) -> WKNavigation? {
         super.load(redirected(request))
     }
