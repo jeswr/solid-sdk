@@ -59,6 +59,7 @@ import type { PodAuth } from '@jeswr/pod-auth';
 
 declare const auth: PodAuth;
 declare const webId: string;
+declare const storageRoot: string;
 declare const fileUrl: string;
 declare const friendWebId: string;
 
@@ -210,11 +211,13 @@ import type { PodAuth } from '@jeswr/pod-auth';
 
 declare const auth: PodAuth;
 declare const webId: string;
+declare const storageRoot: string;
 declare const fileUrl: string;
 declare const friendWebId: string;
 
 // The notifier is bound to the signed-in WebID: an activity naming another actor is refused.
-const notify = createNotify({ fetch: auth.fetch, webId });
+// An inbox inside your own storage is refused too, whatever the recipient's profile says.
+const notify = createNotify({ fetch: auth.fetch, webId, ownStorageRoots: [storageRoot] });
 const sent = await notify(friendWebId, { ...shareNotification(fileUrl, 'viewer'), actor: webId });
 if (!sent.delivered) {
   // sent.reason: 'no-inbox' | 'forbidden' | 'network' | 'profile-unreadable' | ... (see the
