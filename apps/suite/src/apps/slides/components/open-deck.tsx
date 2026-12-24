@@ -8,6 +8,7 @@ import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
 import { mayOpenAddress } from "@/lib/other-pods/address";
+import { hasAgreed, nameAgreement } from "@/lib/other-pods/agreements";
 import { rememberOpenedItem } from "@/lib/other-pods/opened-items";
 import { AppFrame } from "@/shell/app-frame";
 import { RequestAccess } from "../../../shell/share/request-access";
@@ -74,7 +75,7 @@ export function OpenDeck({
   const allowedAddress = mayOpenAddress(session, url);
   const [attempt, setAttempt] = useState(0);
   /** Whether the reader agreed to open this address with their account. */
-  const [consented, setConsented] = useState(false);
+  const [consented, setConsented] = useState(() => hasAgreed(session, url));
   const [failure, setFailure] = useState<unknown>();
   const [allowed, setAllowed] = useState(0);
   /** Pictures its owner's pod keeps private: asked for together, by exact address. */
@@ -115,7 +116,9 @@ export function OpenDeck({
       ...(owner ? { owner } : {}),
       opened: Date.now(),
     });
-  }, [foreign, name, owner, url, sharedKey, device]);
+    nameAgreement(session, url, name);
+  }, [foreign, name, owner, url, sharedKey, device, session]);
+  const keep = { session, item: { url, kind: "presentation" } };
   const onPrivate = useCallback(
     (address: string) =>
       setHidden((before) => (before.includes(address) ? before : [...before, address])),
@@ -148,7 +151,13 @@ export function OpenDeck({
           body="If it was shared with you, open it with your account."
           onBack={onBack}
         >
-          <OpenSharedLink grant={grant} addresses={[url]} kind="presentation" onGranted={agreed} />
+          <OpenSharedLink
+            grant={grant}
+            addresses={[url]}
+            kind="presentation"
+            keep={keep}
+            onGranted={agreed}
+          />
         </Page>
       );
     const code = status(failure);
@@ -235,13 +244,20 @@ export function OpenDeck({
         </Button>
       )}
       {asking && grant && (
-        <OpenSharedLink grant={grant} addresses={[url]} kind="presentation" onGranted={agreed} />
+        <OpenSharedLink
+          grant={grant}
+          addresses={[url]}
+          kind="presentation"
+          keep={keep}
+          onGranted={agreed}
+        />
       )}
       {hidden.length > 0 && grant && (
         <OpenSharedLink
           grant={grant}
           addresses={hidden}
           kind={hidden.length === 1 ? "picture" : "pictures"}
+          keep={keep}
           onGranted={() => {
             forgetPictures(session);
             setHidden([]);

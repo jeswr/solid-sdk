@@ -19,7 +19,7 @@ import Link from "next/link";
 import { useId, useState } from "react";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
 import { useCalendarState } from "../state/calendar-context";
-import { isPrivate, sharedAddresses, sharedProblem } from "../state/shared";
+import { isPrivate, sharedAddresses, sharedProblem, withdrawConsent } from "../state/shared";
 import type { SharedRow } from "../state/shared-calendars";
 import { sharedCalendarHref } from "../state/shared-link";
 import { remindsOf, setReminding, sharedOwner } from "../state/view";
@@ -27,7 +27,7 @@ import { ColourField } from "./colour-field";
 
 /** Takes a calendar off the person's list; the message can put it back. */
 export function useRemoveShared() {
-  const { shared } = useCalendarState();
+  const { session, shared } = useCalendarState();
   return async (row: SharedRow) => {
     try {
       await shared.remove(row);
@@ -35,6 +35,7 @@ export function useRemoveShared() {
       toast.error(`Couldn't remove ${row.title}. Please try again.`);
       return;
     }
+    withdrawConsent(session, row.url);
     toast(`Removed '${row.title}' from your calendars`, {
       duration: 10_000,
       action: {
@@ -182,13 +183,14 @@ export function SharedCalendarsConsent() {
   return (
     <section className="cal-shared-consent" aria-label="Shared calendars">
       <p>
-        {names} {waiting.length === 1 ? "is" : "are"} private. Since you last signed in, your
-        account hasn't been used there.
+        {names} {waiting.length === 1 ? "is" : "are"} private, and your account hasn't been used
+        there since this page was loaded.
       </p>
       <OpenSharedLink
         grant={grant}
         addresses={waiting.flatMap(({ url }) => sharedAddresses(url))}
         kind={waiting.length === 1 ? "calendar" : "set of calendars"}
+        keep={{ session, item: { url: first.url, kind: "calendar" } }}
         onGranted={() => shared.agreed(waiting.map(({ url }) => url))}
       />
       <Button variant="ghost" onClick={() => setLater(true)}>

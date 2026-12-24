@@ -73,7 +73,13 @@ export function OtherPodFailure({
     return page(
       `This ${kind} is private`,
       "If it was shared with you, open it with your account.",
-      <OpenSharedLink grant={grant} addresses={addresses} kind={kind} onGranted={onGranted} />,
+      <OpenSharedLink
+        grant={grant}
+        addresses={addresses}
+        kind={kind}
+        keep={{ session, item: { url, kind } }}
+        onGranted={onGranted}
+      />,
     );
   const status = statusOf(error);
   if (status === 401 || status === 403)

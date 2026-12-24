@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { mayOpenAddress } from "@/lib/other-pods/address";
+import { withdrawAgreement } from "@/lib/other-pods/agreements";
 import { sharedTransport } from "@/lib/other-pods/transport";
 import { cleanName } from "@/lib/profile/display-name";
 import { decodeRef } from "@/lib/refs";
@@ -55,7 +56,11 @@ export function sharedAccount(
     },
   };
 }
-/** The addresses a person agrees to: the calendar, and the folder with its events. */
+/**
+ * The addresses a person agrees to: the calendar, and the folder with its events. An agreement to
+ * a folder is never kept on the device, as it would cover events that were not there when the
+ * person agreed, so a calendar asks once each time the page is loaded.
+ */
 export const sharedAddresses = (url: string): string[] => [url, eventContainer(url)];
 
 /** Which calendars were opened with which account since the page loaded; never stored. */
@@ -66,6 +71,12 @@ export const consented = (session: PodSession, url: string) =>
   consents.has(consentKey(session, url));
 export const noteConsent = (session: PodSession, url: string) =>
   consents.add(consentKey(session, url));
+
+/** The person took the calendar off their list: what they agreed to for it ends in this page. */
+export function withdrawConsent(session: PodSession, url: string): void {
+  consents.delete(consentKey(session, url));
+  for (const address of sharedAddresses(url)) withdrawAgreement(session, address);
+}
 
 export interface OpenedCalendar {
   calendar: CalendarInfo & { shared: SharedFrom };

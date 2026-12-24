@@ -204,8 +204,8 @@ test.describe("two people", () => {
     await person.getByRole("combobox").click();
     await page.getByRole("option", { name: /Remove/ }).click();
     await expect(person).toHaveCount(0);
+    // Bob agreed to use his account there, so the pod knows him and refuses at once.
     await theirs.reload();
-    await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
     await expect(theirs.getByText("You don't have access to this file")).toBeVisible();
     await expect(theirs.getByText("The gate code is 4412")).toHaveCount(0);
     await theirs.close();

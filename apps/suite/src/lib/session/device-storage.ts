@@ -24,6 +24,7 @@ import {
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
 } from "@/apps/tasks/state/offline-cache-key";
 import { SAVED_TRIPS_PREFIX } from "@/apps/trips/lib/data/saved";
+import { AGREEMENTS_PREFIX, forgetAgreements } from "@/lib/other-pods/agreements";
 import type { SuiteAccount } from "@/shell/session/types";
 
 export type DeviceAccount = Pick<SuiteAccount, "id" | "webId" | "storageUrl" | "kind">;
@@ -210,6 +211,18 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     shared: true,
     signedOut: (rest) => rest.startsWith("anonymous:"),
     atSignOut: "delete",
+  },
+  // What this account agreed to open in other people's pods (`lib/other-pods/agreements.ts`). It
+  // goes with its own account, whoever else is signed in, and with the saved copies of its WebID.
+  {
+    prefix: AGREEMENTS_PREFIX,
+    owns: (rest, account, value) =>
+      byJson(rest, account, value) &&
+      (!account.storageUrl || (parsed(rest) as unknown[])[1] === account.storageUrl),
+    atSignOut: "delete",
+    copy: true,
+    // Also ends what this page was allowed because of the list.
+    remove: forgetAgreements,
   },
   // Other people's recipes opened here (`lib/other-pods/opened-items.ts`).
   { prefix: "recipes:opened:", owns: byWebId, shared: true, atSignOut: "delete" },

@@ -23,7 +23,10 @@ import { createPictures, type RecipePictures } from "../src/apps/recipes/state/p
 import { createRecipeState, type RecipeState } from "../src/apps/recipes/state/recipe-state";
 import { RecipeReaderProvider } from "../src/apps/recipes/state/recipes-context";
 import { DEMO_ROOT } from "../src/lib/demo-pod/seed";
+import { readAgreements, withdrawAgreement } from "../src/lib/other-pods/agreements";
 import { readOpenedItems, rememberOpenedItem } from "../src/lib/other-pods/opened-items";
+import { sharedTransport } from "../src/lib/other-pods/transport";
+import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, h, mount } from "./drive-ui-dom";
 
 const MINE = "https://bob.example/recipes/";
@@ -418,7 +421,13 @@ it("lists recipes opened from other people, and takes one off the list", async (
   await open(RecipesApp);
   expect(text()).toContain("Opened from other people");
   expect(button("Soup").getAttribute("href")).toBe(routeHref({ ...HOME, recipe: url }));
+  localStorage.setItem(
+    `suite.agreed-addresses.v1:${JSON.stringify([session.webId, session.storageUrl])}`,
+    JSON.stringify([{ url, kind: "recipe", addresses: [url], agreed: 1 }]),
+  );
+  expect(readAgreements(session)).toHaveLength(1);
   await click(button("Remove Soup from this list"));
+  expect(readAgreements(session)).toEqual([]);
   expect(find("Soup")).toBeUndefined();
   expect(readOpenedItems(() => localStorage, openedKey(session.webId))).toEqual([]);
 });
@@ -447,6 +456,17 @@ it("uses the reader's account only for the address they agree to, first the reci
   await settle();
   expect([...granted]).toEqual([url, image]);
   expect(document.querySelector(".recipes-detail img")).toBeTruthy();
+
+  // The next page opens both without asking, until the recipe is taken off the reader's list.
+  granted.clear();
+  const again = { ...session } as unknown as PodSession;
+  expect((await sharedTransport(again)(url)).status).toBe(200);
+  expect((await sharedTransport(again)(image)).status).toBe(200);
+  expect(session.grantResource).toHaveBeenLastCalledWith(image, { agreedBefore: true });
+  expect(readAgreements(session)).toMatchObject([{ url, name: "Soup", kind: "recipe" }]);
+  withdrawAgreement(session, url);
+  expect((await sharedTransport(again)(url)).status).toBe(401);
+  expect((await sharedTransport(again)(image)).status).toBe(401);
 });
 
 it("asks nothing of an address that isn't public", async () => {

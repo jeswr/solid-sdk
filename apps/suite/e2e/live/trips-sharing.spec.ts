@@ -36,11 +36,11 @@ async function addFlight(page: Page, number: string, to: string, reference: stri
   await expect(booking(page, `Flight to ${to}`)).toBeVisible();
 }
 
-/** A page that is loaded again asks again: consent lasts as long as the page. */
+/** What was agreed to is remembered, so a page that is loaded again opens without asking. */
 async function openAgain(page: Page) {
   await page.reload();
-  await expect(page.getByText("This trip is private")).toBeVisible();
-  await press(page, "Open with your account");
+  await expect(page.getByRole("heading", { level: 1, name: "Island walk" })).toBeVisible();
+  await expect(page.getByText("This trip is private")).toHaveCount(0);
 }
 
 test("a trip shared to view opens with its bookings for that person until access is removed", async () => {
@@ -105,6 +105,17 @@ test("a trip shared to view opens with its bookings for that person until access
   // Bob finds it again without the link.
   await theirs.goto("/trips");
   await theirs.getByRole("link", { name: "Island walk", exact: true }).click();
+  await expect(booking(theirs, "Flight to Funchal")).toBeVisible();
+  await expect(theirs.getByRole("button", { name: "Open with your account" })).toHaveCount(0);
+
+  // Bob takes back his agreement in another tab, and is asked again; then he agrees again.
+  const settings = await bob.context.newPage();
+  await settings.goto("/settings/account");
+  await settings.getByRole("button", { name: /^Ask again before opening Island walk at / }).click();
+  await expect(settings.getByRole("button", { name: /Island walk/ })).toHaveCount(0);
+  await settings.close();
+  await theirs.reload();
+  await expect(theirs.getByText("This trip is private")).toBeVisible();
   await press(theirs, "Open with your account");
   await expect(booking(theirs, "Flight to Funchal")).toBeVisible();
 
@@ -114,7 +125,7 @@ test("a trip shared to view opens with its bookings for that person until access
   await expect(row).toHaveCount(0);
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await settled(page);
-  await openAgain(theirs);
+  await theirs.reload();
   await expect(theirs.getByText("You don't have access to this trip")).toBeVisible();
   await expect(theirs.getByText("WALK01")).toHaveCount(0);
   await theirs.close();

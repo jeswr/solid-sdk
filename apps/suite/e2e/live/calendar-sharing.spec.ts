@@ -92,7 +92,7 @@ test("a calendar shared to view shows its events beside that person's own, until
   const theirs = await added(await shareWithBob(page, "Allotment", "Viewer"));
   await expect(page.getByText("Shared with 1 person").first()).toBeAttached();
   await expect(theirs.getByText(/You can view it\./)).toBeVisible();
-  // A new page starts without the agreement, and asks for it once.
+  // An agreement that covers a folder of events is never kept, so each new page asks for it once.
   await theirs.goto(WEEK);
   await loaded(theirs);
   const ask = theirs.getByRole("region", { name: "Shared calendars", exact: true });

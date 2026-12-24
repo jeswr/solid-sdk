@@ -5,6 +5,7 @@ import { Button, EmptyState, IconButton } from "@jeswr/suite-ui";
 import { BookOpen, ChefHat, Clock, Heart, Plus, Users, X } from "lucide-react";
 import { useState } from "react";
 import { OpenedFromOthers } from "@/components/opened-from-others";
+import { withdrawAgreement } from "@/lib/other-pods/agreements";
 import { forgetOpenedItem, readOpenedItems } from "@/lib/other-pods/opened-items";
 import { AppHeading } from "@/shell/app-frame";
 import { HOME, type RecipesRoute, routeHref, SORTS, TIMES } from "../lib/address";
@@ -75,7 +76,10 @@ export function RecipeBox({
         href={(recipe) => routeHref({ ...HOME, recipe })}
         untitled="Untitled recipe"
         icon={<BookOpen aria-hidden="true" />}
-        onForget={(url) => setOpened(forgetOpenedItem(device, key, url))}
+        onForget={(url) => {
+          withdrawAgreement(session, url);
+          setOpened(forgetOpenedItem(device, key, url));
+        }}
       />
     </section>
   );

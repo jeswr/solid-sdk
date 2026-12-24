@@ -581,9 +581,14 @@ it("asks before opening a private calendar, then offers to add it", async () => 
   expect((await discoverCalendars(session)).added).toMatchObject([
     { url: team.url, title: "Team" },
   ]);
+  // It covers a folder, so it is never kept on the device.
+  expect(Object.keys(localStorage).filter((key) => key.includes("agreed"))).toEqual([]);
+  expect([...pods.granted].sort()).toEqual([team.folder, team.url].sort());
   await press("Remove from my calendars");
   await until(() => button("Add to my calendars"));
   expect((await discoverCalendars(session)).added).toEqual([]);
+  // What the person agreed to for it ended with it.
+  expect(pods.granted.size).toBe(0);
 });
 it("opens a calendar for anyone without the person's account, and offers to use it", async () => {
   const team = await pods.calendar("fair", "Fair", { dayOut }, "link");

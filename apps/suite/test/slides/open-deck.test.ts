@@ -32,6 +32,7 @@ import { OpenDeck } from "../../src/apps/slides/components/open-deck";
 import { SharedDeckContext } from "../../src/apps/slides/components/slide-picture";
 import { SlidesContext } from "../../src/apps/slides/state/slides-context";
 import { SlidesStore } from "../../src/apps/slides/state/slides-store";
+import { readAgreements } from "../../src/lib/other-pods/agreements";
 import { readOpenedItems } from "../../src/lib/other-pods/opened-items";
 
 const url = "https://alice.example/slides/plan.ttl";
@@ -78,7 +79,7 @@ async function open(mode = "solid", url = "https://alice.example/slides/plan.ttl
     await act(async () => {});
   };
   const canWrite = () => view.host.querySelector("section")?.getAttribute("data-can-write");
-  return { view, button, press, canWrite };
+  return { view, button, press, canWrite, session };
 }
 beforeEach(() => localStorage.clear());
 afterEach(async () => {
@@ -107,6 +108,14 @@ it("asks before a private presentation learns who the reader is", async () => {
     owner: "Alice Wilder",
   });
   await view.unmount();
+  // The next page knows that the reader agreed, so a pod that says nothing lets them try an edit.
+  read.mockResolvedValue({ url, etag: '"1"', deck });
+  const next = await open();
+  expect(next.canWrite()).toBe("true");
+  expect(readAgreements(next.session)).toMatchObject([
+    { url, kind: "presentation", name: "Plan", addresses: [url] },
+  ]);
+  await next.view.unmount();
 });
 it("leads back to Drive from a file that isn't a presentation", async () => {
   read.mockRejectedValue(new InvalidDeckError(null));
