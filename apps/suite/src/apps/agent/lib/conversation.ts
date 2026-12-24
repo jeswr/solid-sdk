@@ -35,6 +35,8 @@ export function nextTurnNumber(urls: readonly string[], conversation: string): n
 export interface TurnAttempt {
   /** The lowest number it was written under. Its first copy can only be there or later. */
   from?: number | undefined;
+  /** There are messages already. If none is left, the conversation was deleted meanwhile. */
+  existing?: boolean | undefined;
 }
 const turnNumber = (url: string, conversation: string) =>
   Number(url.slice(conversation.length).replace(/\.ttl$/, ""));
@@ -65,6 +67,7 @@ export async function appendOwnerTurn(
   const at = now().toISOString();
   for (let attempt = 0; attempt < 5; attempt++) {
     const urls = (await client.list(conversation)).filter((m) => !m.container).map((m) => m.url);
+    if (tried.existing && !urls.length) throw new Error("This conversation was deleted.");
     const n = nextTurnNumber(urls, conversation);
     const from = tried.from;
     if (from !== undefined) {

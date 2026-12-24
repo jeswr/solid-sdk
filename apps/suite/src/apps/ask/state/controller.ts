@@ -115,9 +115,10 @@ export class AskController {
     const waiting = this.#waiting;
     this.#waiting = undefined;
     const { answer, question, scope, status } = this.#state;
-    if (waiting) await this.ask(question, waiting.noAi, waiting.online, scope);
+    if (waiting) await this.ask(question, waiting.noAi, waiting.online, { scope });
     // Read again: the answer on the page is made again from what is there now.
-    else if (status === "answered") await this.ask(answer?.asked ?? question, true, true, scope);
+    else if (status === "answered")
+      await this.ask(answer?.asked ?? question, true, true, { scope });
   }
   progress(progress: ReadProgress): void {
     if (!this.#disposed) this.#set({ progress });
@@ -151,7 +152,13 @@ export class AskController {
       error: null,
     });
   }
-  async ask(question: string, noAi: boolean, online: boolean, scope?: string): Promise<void> {
+  /** `leans`: it was typed after another question, and may be about the same as that one. */
+  async ask(
+    question: string,
+    noAi: boolean,
+    online: boolean,
+    { scope, leans = false }: { scope?: string | undefined; leans?: boolean } = {},
+  ): Promise<void> {
     if (this.#disposed) return;
     const q = question.trim();
     if (!q || q.length > MAX_QUESTION_CHARS) return;
@@ -170,7 +177,7 @@ export class AskController {
     const items = scope ? reading.items.filter(({ app }) => app === scope) : reading.items;
     const answer = answerQuestion(q, items, {
       ...clock,
-      ...(this.#context ? { after: this.#context } : {}),
+      ...(leans && this.#context ? { after: this.#context } : {}),
     });
     const whole = answer.asked ?? q;
     // Something that was not understood is nothing to go on from.

@@ -14,8 +14,10 @@ import {
   chatWork,
   createChatWork,
   dropChatWork,
+  keepSearch,
   openChatWork,
   type PendingTurn,
+  searchedFor,
   turnTime,
   withoutChange,
 } from "../src/apps/agent/lib/chat-work";
@@ -36,8 +38,17 @@ describe("what is being written in a conversation", () => {
   it("goes when the conversation is deleted", () => {
     const session = {};
     chatWork(session, "trip").set({ text: "Half a thou" });
+    const before = chatWork(session, "trip");
     dropChatWork(session, "trip");
+    expect(before.dropped).toBe(true);
+    expect(chatWork(session, "trip")).toMatchObject({ dropped: false });
     expect(chatWork(session, "trip").get().text).toBe("");
+  });
+  it("keeps what was searched for, for each session", () => {
+    const session = {};
+    expect(searchedFor(session)).toBe("");
+    keepSearch(session, "ferry");
+    expect([searchedFor(session), searchedFor({})]).toEqual(["ferry", ""]);
   });
   it("is kept for each session and conversation, and moves to the page of a new one", () => {
     const [alice, bob] = [{}, {}];

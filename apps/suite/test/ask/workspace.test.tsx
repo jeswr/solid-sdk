@@ -246,7 +246,7 @@ it("says plainly when nothing matches, and what to try", async () => {
   expect(
     within(screen.getByRole("region", { name: "Ask next" })).getAllByRole("button").length,
   ).toBeGreaterThan(0);
-  await act(async () => controller.ask("passport", true, true, "notes"));
+  await act(async () => controller.ask("passport", true, true, { scope: "notes" }));
   expect(answer.textContent).toContain("Only Notes was searched.");
 });
 it("renders text from the pod as text", async () => {

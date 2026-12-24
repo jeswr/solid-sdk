@@ -10,8 +10,8 @@ import type { ConversationTurn } from "@jeswr/agent-model";
 import { serialize } from "@jeswr/rdf-serialize";
 import { Store } from "n3";
 import { plainText } from "./chips";
-import { type AgentClient, ConflictError } from "./client";
-import { mapBounded } from "./collections";
+import { type AgentClient, ConflictError, isLoaded } from "./client";
+import { isTruncated, mapBounded } from "./collections";
 import { type ConversationSummary, forgetTurns, NAME, readThread } from "./conversation";
 import { metadataNode, resourceSlug } from "./paths";
 import { loadedRecords } from "./readers";
@@ -48,8 +48,8 @@ export async function renameConversation(
 }
 
 /**
- * Delete every message and then the folder. The oldest go first: the last message says whether
- * the agent owes an answer, so what is left of an interrupted deletion never asks for a new one.
+ * Delete every message and then the folder. The newest goes last: it says whether the agent
+ * owes an answer, so what is left of an interrupted deletion never asks for a new one.
  * A message that arrives meanwhile keeps the folder from going, and is deleted next.
  */
 export async function deleteConversation(client: AgentClient, conversation: string): Promise<void> {
@@ -57,7 +57,9 @@ export async function deleteConversation(client: AgentClient, conversation: stri
     const members = (await client.list(conversation))
       .map(({ url }) => url)
       .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
-    for (const url of members) await client.discard(url);
+    const last = members.pop();
+    await mapBounded(members, client.discard);
+    if (last) await client.discard(last);
     try {
       await client.discard(conversation);
       break;
@@ -93,21 +95,29 @@ export function snippet(text: string, query: string): string {
   const part = words.slice(start, start + 160).join("");
   return start ? `…${part}` : part;
 }
-/** Every message of these conversations, oldest first, to look for words in. */
+export interface AllTurns {
+  /** The messages of each conversation, oldest first. */
+  turns: Map<string, ConversationTurn[]>;
+  /** False when some could not be read, or were too many to. */
+  complete: boolean;
+}
+/** Every message of these conversations, to look for words in. */
 export async function readAllTurns(
   client: AgentClient,
   conversations: readonly string[],
-): Promise<Map<string, ConversationTurn[]>> {
-  return new Map(
-    await mapBounded(
-      [...conversations],
-      async (conversation) =>
-        [
-          conversation,
-          loadedRecords(await readThread(client, resourceSlug(conversation) ?? "")),
-        ] as const,
-    ),
-  );
+): Promise<AllTurns> {
+  let complete = true;
+  const turns = new Map<string, ConversationTurn[]>();
+  await mapBounded([...conversations], async (conversation) => {
+    try {
+      const rows = await readThread(client, resourceSlug(conversation) as string);
+      if (isTruncated(rows) || !rows.every(isLoaded)) complete = false;
+      turns.set(conversation, loadedRecords(rows));
+    } catch {
+      complete = false;
+    }
+  });
+  return { turns, complete };
 }
 export interface Hit {
   /** What to show of the conversation. */

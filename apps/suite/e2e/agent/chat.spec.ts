@@ -321,9 +321,7 @@ for (const [device, viewport] of [
     await expect(renamed).toHaveCount(0);
     await expect(conversationRow(page, "Plan my week")).toBeVisible();
     await page.goto(address);
-    await expect(
-      page.getByRole("heading", { name: "This conversation was deleted" }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "There is nothing here" })).toBeVisible();
   });
 test("a link can write a message but never send it", async ({ page }) => {
   await openAgent(page, "chat#q=What%20did%20I%20spend%3F");

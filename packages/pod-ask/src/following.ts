@@ -15,11 +15,13 @@ import {
   startOfWeek,
   WEEKDAYS,
 } from "./calendar.js";
+import type { Period } from "./period.js";
 import { capital } from "./phrases.js";
 import type { Reading } from "./reading.js";
 import { stemmed } from "./words.js";
 
-const LEAD = /^(?:(?:and|but|ok|okay|so|then|now)\b[, ]*)+/iu;
+const LEAD =
+  /^(?:(?:and|but|ok|okay|so|then|now|no|sorry|actually|well|rather|instead|or|i mean|i meant)\b[, ]*)+/iu;
 const ABOUT =
   /^(?:(?:and )?(?:what|how) about|same (?:question )?(?:for|but)|what if it(?:['’]s| is))\b[, ]*/iu;
 const ASKING =
@@ -35,13 +37,35 @@ export const DOES = stemmed(
 );
 const MOST =
   /\b(biggest|smallest|largest|highest|lowest|longest|shortest|cheapest|dearest|busiest|quietest|first|last|next|latest|earliest|newest|oldest|most|least)\b/iu;
-const PRONOUN = /\b(?:it|that|they|them|he|she|him|her|his|their|there)\b/iu;
+/** "That" and "there" only where they stand for something: not in "the tasks that are overdue". */
+const PRONOUN =
+  /\b(?:it|they|them|he|she|him|her|his|their)\b|\b(?:is|was|did|does|about|after|before|for|to|of|with|on|like) that\b|\b(?:that|there)$/iu;
+/** "When is the review and where is it?" has what its "it" stands for. */
+const WHOLE = /\S+ \S+ .*\band\b.*\b(?:it|that|they|them|he|she|him|her|his|their|there)\b/iu;
+/** A time of day alone keeps the day that was asked about. */
+const CLOCK =
+  /^(?:(?:at|from|after|before|by|until|around|about) \d{1,2}(?:[:.]\d\d)?(?: ?[ap]m)?|\d{1,2}(?:[:.]\d\d(?: ?[ap]m)?| ?[ap]m)|(?:at |around )?(?:noon|midday|midnight))$/iu;
+const AT =
+  /\b(?:at|from|after|before|by|until|around|about) (?:\d{1,2}(?:[:.]\d\d)?(?: ?[ap]m)?|noon|midday|midnight)(?![\p{L}\p{N}:])/iu;
+/** A part of the day, too. */
+const PART = /^(?:(?:in|during) )?(?:the |that )?(morning|afternoon|evening)$/iu;
+const PARTS = /\b(?:morning|afternoon|evening)\b/iu;
+/** Neither a time, a person nor a thing that the question before could be asked of instead. */
+const NOTHING =
+  /^(?:(?:to|for|with|from) )?(?:me|mine|us|ours|you|yours|i|back|again|more|less|else|why|how|yes|no|not)$|\b(?:per|each|every|ever|average|usual|usually|altogether|total|half|ones?)\b|\bback$/iu;
+/** "Phone?", after somebody's email address. */
+const DETAIL =
+  /^(?:(?:e-?mail|phone|mobile|home|postal)(?: (?:address|number))?|address|number|birthday|job)$/iu;
+/** The word after "did I" is what was done, and no thing. */
+const DONE = /\b(?:did|do|does|have|has|can|could|should|will|would) (?:\p{L}+) (\p{L}+)/gu;
 
 export interface FollowingShape {
   /** What is left of "And what about ...?". */
   readonly rest: string;
   /** Only a time, a person or a thing: the question before is asked again of it. */
   readonly swaps: boolean;
+  /** It began with "and" or "what about", so it means nothing by itself. */
+  readonly leans: boolean;
   /** It may mean something in the last answer: "Where is it?" */
   readonly points: boolean;
 }
@@ -51,29 +75,41 @@ export function followingShape(question: string, own: Reading): FollowingShape |
   const bare = text.replace(LEAD, "");
   const about = ABOUT.test(bare);
   const rest = bare.replace(ABOUT, "").trim();
-  if (!rest) return undefined;
+  if (!rest || WHOLE.test(rest)) return undefined;
   const asks = ASKING.test(rest);
   const empty = !own.terms.length && !own.mentions.length;
   const short = rest.split(/\s+/u).length <= 6;
-  if (!asks && (about || bare !== text || (short && (STEP.test(rest) || (empty && own.period)))))
-    return { rest, swaps: true, points: false };
+  if (
+    !asks &&
+    (about || bare !== text || (short && (STEP.test(rest) || (empty && !own.kind && own.period))))
+  )
+    return { rest, swaps: true, leans: about || bare !== text, points: false };
+  if (DETAIL.test(rest)) return { rest, swaps: true, leans: false, points: false };
   const points =
     (!own.mentions.length && PRONOUN.test(rest.replace(/\b(?:is|are|was|were) there\b/giu, " "))) ||
-    (empty && !own.period);
-  return points ? { rest, swaps: false, points } : undefined;
+    (empty && !own.kind && !own.period);
+  return points ? { rest, swaps: false, leans: false, points } : undefined;
 }
 
 /** A question that was put together, as somebody would write it. */
 export const written = (question: string): string =>
   capital(question.replace(/\s+/gu, " ").replace(NAMED, capital));
 
-/** The time that "the month before" steps to, in words that a question can have. */
-function stepped(rest: string, { period }: Reading, { today }: Calendar): string | undefined {
+interface Step {
+  /** The first day of the time that was meant. */
+  readonly from: string;
+  /** It in words that a question can have: as people say it, and with its year. */
+  readonly said: readonly [string, string];
+}
+/** Far from every date, so that a date is written with its year. */
+const LONG_AGO = "1000-01-01";
+/** The time that "the month before" steps to. */
+function stepped(rest: string, { period }: Reading, { today }: Calendar): Step | undefined {
   const [, unitA, wayA, wayB, unitB, wayC] = STEP.exec(rest) ?? [];
   const way = (wayA ?? wayB ?? wayC)?.toLowerCase();
-  if (!way) return undefined;
-  const from = period?.from ?? today;
-  const length = daysBetween(from, period?.to ?? from) + 1;
+  const from = period?.from;
+  if (!way || !from) return undefined;
+  const length = daysBetween(from, period.to ?? from) + 1;
   const said = (unitA ?? unitB)?.toLowerCase();
   const unit =
     said && said !== "one"
@@ -88,18 +124,31 @@ function stepped(rest: string, { period }: Reading, { today }: Calendar): string
               ? "year"
               : "";
   const step = way === "after" || way === "next" || way === "following" ? 1 : -1;
-  const year = (day: string) =>
-    day.slice(0, 4) === today.slice(0, 4) ? "" : ` ${day.slice(0, 4)}`;
-  if (unit === "day") return `on ${dateText(addDays(from, step), today)}`;
+  const both = (start: string, write: (from: string) => string): Step => ({
+    from: start,
+    said: [write(today), write(LONG_AGO)],
+  });
+  if (unit === "day") {
+    const day = addDays(from, step);
+    return both(day, (near) => `on ${dateText(day, near)}`);
+  }
   if (unit === "week") {
     const start = addDays(startOfWeek(from), 7 * step);
-    return `from ${dateText(start, today)} to ${dateText(addDays(start, 6), today)}`;
+    return both(
+      start,
+      (near) => `from ${dateText(start, near)} to ${dateText(addDays(start, 6), near)}`,
+    );
   }
   if (unit === "month") {
     const month = startOfMonth(from, step);
-    return `in ${monthName(month)}${year(month)}`;
+    const year = month.slice(0, 4);
+    return both(
+      month,
+      (near) => `in ${monthName(month)}${near.startsWith(year) ? "" : ` ${year}`}`,
+    );
   }
-  return unit === "year" ? `in ${Number(from.slice(0, 4)) + step}` : undefined;
+  const year = Number(from.slice(0, 4)) + step;
+  return unit === "year" ? both(`${year}-01-01`, () => `in ${year}`) : undefined;
 }
 
 const escaped = (text: string) => text.replace(/[^\p{L}\p{N}\s]/gu, ".").replace(/\s+/gu, "\\s+");
@@ -128,6 +177,9 @@ function swap(question: string, words: string, by: string, isTime = false): stri
   return `${before}${put}${question.slice(found.index + found[0].length)}`;
 }
 
+const withoutTimes = ({ taken, full }: Reading) =>
+  taken.reduceRight((text, [start, end]) => text.slice(0, start) + text.slice(end), full);
+
 /**
  * The question before, asked of another time, person or thing. `ignored` are words of it that say
  * what is asked, such as "spend", and not what about.
@@ -139,12 +191,26 @@ export function swapped(
   before: Reading,
   calendar: Calendar,
   ignored: ReadonlySet<string>,
+  periodOf: (question: string) => Period | undefined,
 ): string[] {
   const asked = question.replace(/[?.!\s]+$/u, "");
+  if (NOTHING.test(rest) && !STEP.test(rest)) return [];
+  if (CLOCK.test(rest)) {
+    const at = /^\d/u.test(rest) ? `at ${rest}` : rest;
+    if (AT.test(asked)) return [asked.replace(AT, at)];
+    return before.period ? [`${asked} ${at}`] : [];
+  }
   // "Next week" is counted from today, and "the next week" from the one that was asked about.
   const counted = own.period && /^(?:(?:in|for|on) )?(?:next|previous|last|this)\b/iu.test(rest);
   const year = /^(?:(?:in|for) )?((?:19|20)\d{2})$/u.exec(rest)?.[1];
-  const step = year ? `in ${year}` : counted ? undefined : stepped(rest, before, calendar);
+  const part = PART.exec(rest)?.[1];
+  if (part) {
+    if (PARTS.test(asked)) return [asked.replace(PARTS, part)];
+    return before.period && before.period.from === before.period.to ? [`${asked} ${part}`] : [];
+  }
+  const move = counted ? undefined : stepped(rest, before, calendar);
+  // "The next one" of something that has no time to step from.
+  if (!move && !counted && STEP.test(rest)) return [];
   const times = own.taken
     .map(([start, end]) => own.full.slice(start, end).trim())
     .join(" ")
@@ -155,33 +221,57 @@ export function swapped(
     !/^(?:today|tomorrow|yesterday|tonight)/u.test(times);
   const single = own.period?.from === own.period?.to;
   const time =
-    step ?? (times && (month || /^\d/u.test(times)) ? `${single ? "on" : "in"} ${times}` : times);
+    (year ? `in ${year}` : move?.said[0]) ??
+    (times && (month || /^\d/u.test(times)) ? `${single ? "on" : "in"} ${times}` : times);
   const [mention] = own.mentions;
   // What is left when the time is taken out of it: "transport" of "transport in October".
-  const thing = step
-    ? ""
-    : own.taken
-        .reduce((text, [start, end]) => swap(text, own.full.slice(start, end), "") ?? text, rest)
-        .replace(/\s+/gu, " ")
-        .trim();
-  let result = asked;
-  if (time) {
+  const thing =
+    year || move
+      ? ""
+      : own.taken
+          .reduce((text, [start, end]) => swap(text, own.full.slice(start, end), "") ?? text, rest)
+          .replace(/\s+/gu, " ")
+          .trim();
+  const timed = (time: string): string | undefined => {
     const spans = before.taken.map(([start, end]) => before.full.slice(start, end).trim());
     // The "on" of "the most on last month" is not part of the time.
     const [first, ...others] = spans.map((span) =>
       span.replace(/^on (?=(?:this|last|next|today|yesterday)\b)/u, ""),
     );
-    result = (first && swap(result, first, time, true)) ?? `${result} ${time}`;
+    // "How did I sleep last night?" has a time that is no period of the calendar.
+    const there = first ?? (/\blast night\b/iu.test(asked) ? "last night" : undefined);
+    const changed = there && swap(asked, there, time, true);
+    // Never ask of two times at once.
+    if (!changed && before.period) return undefined;
+    let result = changed || `${asked} ${time}`;
     for (const other of others) result = swap(result, other, "") ?? result;
+    return result.replace(/\s+/gu, " ").trim();
+  };
+  let result = time ? timed(time) : asked;
+  if (!result) return [];
+  if (move) {
+    // "In October" is the last one after "did I spend", and may be the next one elsewhere.
+    const sure = move.said.map(timed).find((whole) => whole && periodOf(whole)?.from === move.from);
+    return sure ? [sure] : [];
   }
+  // It has to be read as the time that was said, and no longer as the one before.
+  const is = time ? periodOf(result) : undefined;
+  if (time && (!is || (is.from === before.period?.from && is.from !== own.period?.from))) return [];
   // "And the smallest?", after "What was my biggest payment?".
-  const most = MOST.exec(rest)?.[1];
-  const than = MOST.exec(before.full)?.[1];
+  const most = MOST.exec(thing)?.[1];
+  const than = MOST.exec(withoutTimes(before))?.[1];
   if (most && than && own.terms.length < 2) {
     const other = swap(result, than, most);
     if (other) return [other];
   }
-  if (!thing) return time ? [result.replace(/\s+/gu, " ")] : [];
+  if (!thing) return time ? [result] : [];
+  // "And spent?" is another thing to ask, and not another thing to ask it of.
+  if (
+    !mention &&
+    own.terms.length &&
+    own.terms.every((term) => ignored.has(term) || DOES.has(term))
+  )
+    return [];
   const tries: (string | undefined)[] = [];
   // "And tasks?", after a question about notes.
   const [kind] = before.kind ? before.said : [];
@@ -201,10 +291,27 @@ export function swapped(
     );
     if (!own.terms.length) return tries.flatMap((one) => one ?? []);
   }
+  // A name takes the place of a name, also of somebody who is in no address book.
+  if (/^(?:\p{L}+ )?\p{Lu}/u.test(thing.replace(PREPOSITION, "")) && !mention) {
+    const named = [...result.matchAll(/(?<=\s)\p{Lu}[\p{L}\p{N}-]+(?: \p{Lu}[\p{L}\p{N}-]+)*/gu)]
+      .map(([name]) => name)
+      .filter((name) => name.toLowerCase().search(NAMED) < 0 && name !== "I");
+    if (named.length > 1) return [];
+    const whole =
+      named[0] && swap(result, named[0], thing.replace(PREPOSITION, "").replace(/['’]s$/u, ""));
+    if (whole) return [whole];
+  }
+  const done = new Set([...before.full.matchAll(DONE)].map(([, word]) => word));
   const names = new Set(before.mentions.flatMap(({ stems }) => stems));
+  // Two words, and the second says nothing by itself.
+  result = result.replace(/\beating out\b/iu, "eating");
   const things = before.said.filter(
-    ({ term }) =>
-      before.subject.includes(term) && !ignored.has(term) && !DOES.has(term) && !names.has(term),
+    ({ term, word }) =>
+      !done.has(word.toLowerCase()) &&
+      before.subject.includes(term) &&
+      !ignored.has(term) &&
+      !DOES.has(term) &&
+      !names.has(term),
   );
   // The words together where they stand together, and then only the last of them.
   if (things.length) {

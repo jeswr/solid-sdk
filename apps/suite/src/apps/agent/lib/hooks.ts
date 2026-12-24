@@ -77,7 +77,9 @@ export function writtenUrl(
 ): string | undefined {
   const method = init?.method ?? (input instanceof Request ? input.method : "GET");
   if (!response.ok || READ_METHODS.has(method.toUpperCase())) return undefined;
-  return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  // Messages are only deleted with their conversation, and its folder, the last to go, says so.
+  return method === "DELETE" && /\/conversations\/[^/]+\/\d+\.ttl$/.test(url) ? undefined : url;
 }
 const ClockContext = createContext(0);
 /** Shared by status, queue expiry, countdowns, and the sidebar waiting count. */

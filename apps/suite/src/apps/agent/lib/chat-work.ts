@@ -32,6 +32,8 @@ export interface ChatWork {
   queue(job: () => Promise<void>): Promise<void>;
   /** The conversation in the pod, once a first message has made one. */
   slug: string | undefined;
+  /** The conversation was deleted: nothing more is saved in it. */
+  dropped: boolean;
   /** The link that started it, which fills the box once. */
   link: string | undefined;
 }
@@ -57,6 +59,7 @@ export function createChatWork(slug?: string): ChatWork {
       return tail;
     },
     slug,
+    dropped: false,
     link: undefined,
   };
 }
@@ -86,7 +89,15 @@ export function openChatWork(session: object, work: ChatWork, slug: string) {
 
 /** The conversation was deleted, and what was being written in it goes too. */
 export const dropChatWork = (session: object, slug: string) => {
+  chatWork(session, slug).dropped = true;
   works(session).delete(slug);
+};
+
+/** What is searched for in the list of conversations, kept while a result is being read. */
+const searches = new WeakMap<object, string>();
+export const searchedFor = (session: object) => searches.get(session) ?? "";
+export const keepSearch = (session: object, words: string) => {
+  searches.set(session, words);
 };
 
 /** The time to save a message under: later than any other from here, so each can be told apart. */

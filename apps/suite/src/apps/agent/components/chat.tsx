@@ -239,6 +239,9 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
         pending: current.pending.filter((turn) => !landed.includes(turn)),
       }));
   }, [unsent, pending, work]);
+  /** Whether the pod has any message of this conversation. */
+  const known = useRef(false);
+  if (turns.length) known.current = true;
   const latest = turns.at(-1);
   const refs = useMemo(
     () => [
@@ -300,7 +303,8 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   const save = (turn: PendingTurn) =>
     work.queue(async () => {
       // One record of the attempts, so a retry knows what the earlier ones wrote.
-      const tried = { from: turn.from };
+      const tried = { from: turn.from, existing: known.current };
+      if (work.dropped) return;
       try {
         const slug = work.slug ?? (await newConversation(client));
         work.slug = slug;
@@ -314,6 +318,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
           tried,
         );
         if (!id) openChatWork(session, work, slug);
+        known.current = true;
         work.set((current) => ({
           saved: [...current.saved, record],
           pending: current.pending.filter(({ key }) => key !== turn.key),
@@ -321,7 +326,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
       } catch {
         work.set((current) => ({
           pending: current.pending.map((row) =>
-            row.key === turn.key ? { ...row, ...tried, failed: true } : row,
+            row.key === turn.key ? { ...row, from: tried.from, failed: true } : row,
           ),
         }));
         // It may have been saved although no answer came back.
@@ -474,7 +479,8 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
         now={now}
         deleted={(slug) => {
           dropChatWork(session, slug);
-          if (slug === id) router.replace("/agent/chat");
+          // Another conversation may have been opened while this one was being deleted.
+          if (slug === id && mounted.current) router.replace("/agent/chat");
         }}
       />
       <div className="agent-chat-main">
@@ -536,6 +542,14 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
           <div className="agent-chat-scroller">
             <LoadingSkeleton label="Opening the conversation" />
           </div>
+        ) : gone && !started ? (
+          <div className="agent-chat-scroller agent-chat-welcome">
+            <h3>There is nothing here</h3>
+            <p>This conversation has no messages. It may have been deleted.</p>
+            <Button asChild variant="outline">
+              <Link href="/agent/chat?new=1">Start a new conversation</Link>
+            </Button>
+          </div>
         ) : started ? (
           <Thread
             key={threadKey}
@@ -566,7 +580,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
           />
         ) : (
           <div className="agent-chat-scroller agent-chat-welcome">
-            <h3>{gone ? "This conversation was deleted" : "What can I help with?"}</h3>
+            <h3>What can I help with?</h3>
             <p>
               Your agent can look things up in your pod, plan your days and draft messages. It asks
               you before it sends anything.
@@ -583,18 +597,20 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
             {notice}
           </div>
         )}
-        <Composer
-          text={text}
-          setText={setText}
-          input={composer}
-          about={about && proposalSentence(about, requests.accounts).title}
-          clearAbout={() => {
-            work.set((current) => ({ about: undefined, text: withoutChange(current.text) }));
-            composer.current?.focus();
-          }}
-          send={() => send()}
-          stop={() => setStopRequest((count) => count + 1)}
-        />
+        {!(gone && !started) && (
+          <Composer
+            text={text}
+            setText={setText}
+            input={composer}
+            about={about && proposalSentence(about, requests.accounts).title}
+            clearAbout={() => {
+              work.set((current) => ({ about: undefined, text: withoutChange(current.text) }));
+              composer.current?.focus();
+            }}
+            send={() => send()}
+            stop={() => setStopRequest((count) => count + 1)}
+          />
+        )}
       </div>
     </section>
   );

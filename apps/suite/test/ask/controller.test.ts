@@ -100,7 +100,7 @@ describe("answers made in the browser", () => {
     await controller.ask("passport", true, true);
     const { apps } = controller.getSnapshot();
     expect([...apps].sort()).toEqual(["notes", "wallet"]);
-    await controller.ask("passport", true, true, "notes");
+    await controller.ask("passport", true, true, { scope: "notes" });
     expect(controller.getSnapshot()).toMatchObject({ scope: "notes", apps });
     expect(controller.getSnapshot().answer?.sources).toEqual([renew]);
   });
@@ -108,7 +108,7 @@ describe("answers made in the browser", () => {
     const controller = await ready({}, read([spent("a", "11-05", 40), spent("b", "10-05", 25)]));
     await controller.ask("How much did I spend on groceries last month?", true, true);
     expect(controller.getSnapshot().answer?.text).toContain("£40.00");
-    await controller.ask("And the month before?", true, true);
+    await controller.ask("And the month before?", true, true, { leans: true });
     const whole = "How much did I spend on groceries in October?";
     expect(controller.getSnapshot()).toMatchObject({
       question: "And the month before?",
@@ -120,9 +120,13 @@ describe("answers made in the browser", () => {
     await controller.ready(read([spent("b", "10-05", 30), spent("c", "09-05", 5)]));
     expect(controller.getSnapshot()).toMatchObject({ question: whole });
     expect(controller.getSnapshot().answer?.text).toContain("£30.00");
+    // Chosen again, or opened from its address, a question never leans on another.
+    await controller.ask("And the month before?", true, true);
+    expect(controller.getSnapshot().answer?.asked).toBeUndefined();
+    await controller.ask(whole, true, true);
     // What was not understood is nothing to go on from: the last answer still is.
     await controller.ask("unicorn astrophysics", true, true);
-    await controller.ask("And the month before?", true, true);
+    await controller.ask("And the month before?", true, true, { leans: true });
     expect(controller.getSnapshot().answer?.text).toContain("£5.00");
   });
   it("starts again, with nothing for the next question to lean on", async () => {
@@ -135,7 +139,7 @@ describe("answers made in the browser", () => {
       answer: null,
       recent: ["How much did I spend on groceries last month?"],
     });
-    await controller.ask("And the month before?", true, true);
+    await controller.ask("And the month before?", true, true, { leans: true });
     expect(controller.getSnapshot().answer?.asked).toBeUndefined();
     controller.dispose();
     controller.clear();
@@ -151,7 +155,7 @@ describe("answers made in the browser", () => {
     const controller = create();
     controller.progress({ read: 25, found: 80 });
     expect(controller.getSnapshot().progress).toEqual({ read: 25, found: 80 });
-    await controller.ask(question, true, true, "wallet");
+    await controller.ask(question, true, true, { scope: "wallet" });
     expect(controller.getSnapshot()).toMatchObject({
       status: "preparing",
       question,

@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { answerQuestion, canFollow, type PodItem } from "../src/index.js";
 import { options, pod } from "./pod.js";
-import { movingPod, oddPod, trendPod } from "./sheet-pod.js";
+import { movingPod, oddPod, rotaPod, trendPod } from "./sheet-pod.js";
 
 type Turn = [question: string, asked: string | undefined, answer: string];
 /** Conversations: each question, the whole question that it stands for, and the answer. */
@@ -254,7 +254,7 @@ const conversations: [items: readonly PodItem[], turns: Turn[]][] = [
       [
         "And Maya?",
         undefined,
-        "Maya Quill is in your contacts. Email maya.quill@example.org. Birthday: 2 March 1991.",
+        "I can't tell what “And Maya?” asks after your last question. Ask it as a whole question.",
       ],
     ],
   ],
@@ -307,6 +307,270 @@ const conversations: [items: readonly PodItem[], turns: Turn[]][] = [
         "I don't know who “her” is here. Ask again with the name.",
       ],
       ["What is his email?", undefined, "I don't know who “his” is here. Ask again with the name."],
+    ],
+  ],
+  [
+    pod,
+    [
+      [
+        "What is on in January?",
+        undefined,
+        "You have seven things in January 2027: “Little Lantern open day” (Saturday 2 January, 10:00), “Piano lesson” (Tuesday 5 January, 17:30), “Flight to Lisbon” (Friday 8 January, 09:30), “Flight to Lisbon” (Friday 8 January, 09:40), “A long weekend in Lisbon” (Friday 8 to Monday 11 January) and 2 more.",
+      ],
+      [
+        "the month before?",
+        "What is on in December?",
+        "You have eight things in December: “Piano lesson” (Tuesday 22 December, 17:30), “Dinner with Maya” (Wednesday 23 December, 19:00), “Design review” (Thursday 24 December, 14:00), “Late film” (Saturday 26 December, 21:30), “Office closed” (Monday 28 to Tuesday 29 December) and 3 more. Five tasks are due too: “Give Maya her umbrella back” (Tuesday 22 December), “Fix the map labels” (Wednesday 23 December), “Call Carol about Sunday lunch” (Wednesday 23 December), “Check the ferry page” (Thursday 24 December) and “Order the launch cake” (Tuesday 29 December).",
+      ],
+      [
+        "the month before that?",
+        "What is on in November 2026?",
+        "You had two things in November: “Train to Ghent” (Friday 27 November, 10:00) and “Canal House Rooms (fictional)” (Friday 27 to Sunday 29 November).",
+      ],
+    ],
+  ],
+  [
+    pod,
+    [
+      [
+        "How much did I spend on groceries last month?",
+        undefined,
+        "You spent £10.00 on groceries in November: “Corner Bakery”.",
+      ],
+      [
+        "actually this month",
+        "How much did I spend on groceries this month?",
+        "You spent £99.45 on groceries in December, in two payments.",
+      ],
+    ],
+  ],
+  [
+    movingPod,
+    [
+      [
+        "How much did I spend on groceries last month?",
+        undefined,
+        "You spent £150.00 on groceries in November: “Corner Shop”.",
+      ],
+      [
+        "and per week?",
+        undefined,
+        "I can't tell what “and per week?” asks after your last question. Ask it as a whole question.",
+      ],
+      [
+        "is that more than October?",
+        "Did I spend more on groceries last month than October?",
+        "No. Last month it was £50.00 less than in October. You spent £150.00 on groceries in November: “Corner Shop”. You spent £200.00 on groceries in October: “Corner Shop”.",
+      ],
+    ],
+  ],
+  [
+    movingPod,
+    [
+      [
+        "What was my biggest payment in December?",
+        undefined,
+        "Your biggest payment in December was £150.00 for “Corner Shop” on Saturday 5 December.",
+      ],
+      [
+        "and ever?",
+        undefined,
+        "I can't tell what “and ever?” asks after your last question. Ask it as a whole question.",
+      ],
+    ],
+  ],
+  [
+    trendPod,
+    [
+      [
+        "How did I sleep last night?",
+        undefined,
+        "You slept 7 h in the night to Wednesday 23 December.",
+      ],
+      [
+        "and last week?",
+        "How did I sleep last week?",
+        "You slept 7 h in the night to Sunday 20 December.",
+      ],
+    ],
+  ],
+  [
+    pod,
+    [
+      [
+        "How much did I spend on groceries last month?",
+        undefined,
+        "You spent £10.00 on groceries in November: “Corner Bakery”.",
+      ],
+      [
+        "tasks for tomorrow",
+        undefined,
+        "One task is due tomorrow, Thursday 24 December: “Check the ferry page” (due tomorrow).",
+      ],
+    ],
+  ],
+  [
+    pod,
+    [
+      [
+        "How much did I spend on groceries last month?",
+        undefined,
+        "You spent £10.00 on groceries in November: “Corner Bakery”.",
+      ],
+      [
+        "events next week",
+        undefined,
+        "You have five events next week (Monday 28 December to Sunday 3 January): “Office closed” (Monday 28 to Tuesday 29 December), “Piano lesson” (Tuesday, 17:30), “Launch rehearsal” (Wednesday, 15:00), “Harbour Map goes live” (Thursday, 10:00) and “Little Lantern open day” (Saturday, 10:00).",
+      ],
+    ],
+  ],
+  [
+    oddPod,
+    [
+      ["Has Tom paid for the trip?", undefined, "“Trip payments” says for Tom: Paid Yes."],
+      ["and Priya?", "Has Priya paid for the trip?", "“Trip payments” says for Priya: Paid No."],
+    ],
+  ],
+  [
+    rotaPod,
+    [
+      [
+        "Is Dana at the garden party?",
+        undefined,
+        "“Garden party” says for Dana: RSVP Maybe, Adults 3.",
+      ],
+      [
+        "and Omar?",
+        "Is Omar at the garden party?",
+        "“Garden party” says for Omar: RSVP No, Adults 4.",
+      ],
+    ],
+  ],
+  [
+    pod,
+    [
+      [
+        "When is Bob's birthday?",
+        undefined,
+        "Bob Meadow is in your contacts, but no birthday is saved there.",
+      ],
+      [
+        "and mine?",
+        undefined,
+        "I can't tell what “and mine?” asks after your last question. Ask it as a whole question.",
+      ],
+    ],
+  ],
+  [
+    pod,
+    [
+      [
+        "When is my next piano lesson?",
+        undefined,
+        "“Piano lesson” is on Tuesday 29 December, from 17:30 to 18:15.",
+      ],
+      [
+        "and the one after?",
+        undefined,
+        "I can't tell what “and the one after?” asks after your last question. Ask it as a whole question.",
+      ],
+      [
+        "and the next one?",
+        undefined,
+        "I can't tell what “and the next one?” asks after your last question. Ask it as a whole question.",
+      ],
+    ],
+  ],
+  [
+    pod,
+    [
+      [
+        "What is on tomorrow?",
+        undefined,
+        "You have one thing tomorrow, Thursday 24 December: “Design review” at 14:00. One task is due too: “Check the ferry page”.",
+      ],
+      [
+        "when is her birthday?",
+        undefined,
+        "I don't know who “her” is here. Ask again with the name.",
+      ],
+    ],
+  ],
+  [
+    pod,
+    [
+      [
+        "What did Dana say last?",
+        undefined,
+        "Dana Finch wrote in “Open day: we have a date” on Wednesday 16 December: “It is settled: Saturday 2 January. Are you still happy to do the poster?”",
+      ],
+      ["when was that?", undefined, "I couldn't find an answer to that in your pod."],
+    ],
+  ],
+  [
+    pod,
+    [
+      [
+        "How much did I spend on groceries last month?",
+        undefined,
+        "You spent £10.00 on groceries in November: “Corner Bakery”.",
+      ],
+      ["when?", undefined, "I couldn't find an answer to that in your pod."],
+    ],
+  ],
+  [
+    movingPod,
+    [
+      [
+        "What was my biggest payment last month?",
+        undefined,
+        "Your biggest payment in November was £150.00 for “Corner Shop” on Thursday 5 November.",
+      ],
+      [
+        "and next month?",
+        undefined,
+        "I can't tell what “and next month?” asks after your last question. Ask it as a whole question.",
+      ],
+    ],
+  ],
+  [
+    pod,
+    [
+      [
+        "How much did I spend this month?",
+        undefined,
+        "You spent £1,259.45 in December, in four payments.",
+      ],
+      [
+        "how much of that was rent?",
+        undefined,
+        "You paid £1,100.00 on Tuesday 1 December: “Willow Court · Rent”.",
+      ],
+    ],
+  ],
+  [
+    pod,
+    [
+      [
+        "When do I fly to Lisbon?",
+        undefined,
+        "You fly from London Heathrow to Lisbon on Friday 8 January at 09:30, arriving at 12:15, on flight EX204, booking EX4Q8R. Calendar says 09:40 for “Flight to Lisbon”, so check which is right.",
+      ],
+      [
+        "and back?",
+        undefined,
+        "I can't tell what “and back?” asks after your last question. Ask it as a whole question.",
+      ],
+      [
+        "and London?",
+        "When do I fly to London?",
+        "You fly from Lisbon to London Heathrow on Monday 11 January at 17:20, arriving at 20:00, on flight EX205, booking EX9BACK.",
+      ],
+      [
+        "where do I stay?",
+        undefined,
+        "You are staying at Casa da Aurora, 12 Example Square, Lisbon, from Friday 8 to Monday 11 January, booking STAY42.",
+      ],
     ],
   ],
 ];

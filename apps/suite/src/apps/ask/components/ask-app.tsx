@@ -105,10 +105,10 @@ export function AskWorkspace({
   const online = connection === "online";
   const { status, reading, progress, answer } = state;
   const hasModel = controller.model !== undefined;
-  const ask = (value: string, scope?: string) => {
+  const ask = (value: string, how?: { scope?: string | undefined; leans?: boolean }) => {
     if (!value.trim()) return;
     setQuestion(value);
-    void controller.ask(value, noAi, online, scope);
+    void controller.ask(value, noAi, online, how);
   };
   // Each question has its own address, so that Back goes to the one before. It holds the whole
   // question, which can be opened by itself.
@@ -165,7 +165,7 @@ export function AskWorkspace({
           className="ask-question"
           onSubmit={(event) => {
             event.preventDefault();
-            ask(question);
+            ask(question, { leans: true });
           }}
         >
           <Label htmlFor="ask-question" className="ask-sr">
@@ -188,7 +188,7 @@ export function AskWorkspace({
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
-                ask(question);
+                ask(question, { leans: true });
                 // Typing the next question replaces this one. On a phone the keyboard would cover
                 // the answer, so it goes, and the question is selected when the box is next used.
                 if (isTouch()) event.currentTarget.blur();
@@ -305,7 +305,7 @@ export function AskWorkspace({
               clock={controller.clock()}
               repeated={question.trim() === state.question}
               onAsk={choose}
-              onScope={(app) => ask(whole, app)}
+              onScope={(scope) => ask(whole, { scope })}
             />
           )}
         </div>

@@ -156,19 +156,48 @@ function following(
   if (shape.swaps) {
     const about = read(shape.rest, corpus);
     const before = read(last, corpus);
-    for (const whole of swapped(shape, about, last, before, corpus.calendar, MONEY_WORDS)) {
+    for (const whole of swapped(
+      shape,
+      about,
+      last,
+      before,
+      corpus.calendar,
+      MONEY_WORDS,
+      (one) => read(one, corpus).period,
+    )) {
       const answer = solve(`${whole}?`, corpus);
       // "Nothing in October" answers "And in October?".
       const isTime = !about.mentions.length && about.terms.every((term) => /^\d{4}$/u.test(term));
       if (isClear(answer) && (isTime || !UNKNOWN.test(answer.text)) && !LOST.test(answer.text))
         return { ...answer, asked: written(`${whole}?`) };
     }
-    return undefined;
+    // "And next month?" says nothing by itself, so nothing is made of it.
+    return shape.leans
+      ? {
+          kind: "not-found",
+          text: `I can't tell what ${quote(asked)} asks after your last question. Ask it as a whole question.`,
+          sources: [],
+          unchecked: [shape.rest],
+        }
+      : undefined;
   }
   const first = solveOne(last, corpus);
-  if (!isClear(first) || first.kind === "not-found") return undefined;
+  // "What is her address?" can be asked after "No birthday is saved there."
+  const person =
+    /\b(?:her|his|him|he|she)\b/iu.test(shape.rest) && read(last, corpus).mentions.length;
+  if (!isClear(first) || (first.kind === "not-found" && !person)) return undefined;
+  // A share of the last answer, or a count of one row of a table, is not worked out.
+  if (/\bof (?:it|that|them)\b/iu.test(shape.rest)) return undefined;
+  if (first.sources[0]?.kind === "sheet" && /\bhow (?:much|many)\b/iu.test(shape.rest))
+    return undefined;
   const answer = secondHalf(last.replace(/[?.! ]+$/u, ""), shape.rest, first, corpus);
-  return answer && !LOST.test(answer.text) && answer.asked ? answer : undefined;
+  if (!answer?.asked || LOST.test(answer.text)) return undefined;
+  // It is about what the last answer was about, or about that person.
+  const same =
+    /\b(?:her|his|him|he|she|their|they|them)\b|\bthan\b/iu.test(shape.rest) ||
+    answer.kind === "total" ||
+    answer.sources.some((source) => first.sources.includes(source));
+  return same ? answer : undefined;
 }
 
 /**
@@ -179,7 +208,7 @@ function unnamed(question: string, corpus: Corpus): PodAnswer | undefined {
   const asked = tidied(question);
   const [, it] =
     /^(?:and )?how (?:much|many|long|far|often)\b.*\b(it|that|they|them|those)\b/iu.exec(asked) ??
-    /^(?:and )?(?:what|when|where)\b.*\b(his|her|he|she|him)\b/iu.exec(asked) ??
+    /\b(his|her|he|she|him)\b/iu.exec(asked) ??
     [];
   if (!it) return undefined;
   const isWho = /^h|^she/iu.test(it);
@@ -364,9 +393,8 @@ function secondHalf(
   const [source] = first.sources;
   const it = /\b(?:it|that|they|them|there|this)\b/iu;
   const title = source && `"${clean(source.title, 80).replace(/"/gu, "")}"`;
-  const day = own.period
-    ? ""
-    : before.taken.map(([start, end]) => before.full.slice(start, end).trim()).join(" ");
+  const then = before.taken.map(([start, end]) => before.full.slice(start, end).trim()).join(" ");
+  const day = own.period ? "" : then;
   const things = before.said
     .filter(({ term }) => before.subject.includes(term) && !own.subject.includes(term))
     .map(({ word }) => word)
@@ -424,7 +452,7 @@ function secondHalf(
     // "And is that more than usual?"
     ...(than && spent && bought
       ? [
-          `did I spend ${than[1]} on ${bought} ${(before.period?.to ?? "") >= corpus.calendar.today ? "" : day} than ${than[2]}`,
+          `did I spend ${than[1]} on ${bought} ${(before.period?.to ?? "") >= corpus.calendar.today ? "" : then} than ${than[2]}`,
         ]
       : []),
     ...(it.test(two) && title ? [two.replace(it, title)] : []),
@@ -435,7 +463,7 @@ function secondHalf(
     ...(/^by when$/iu.test(two) && title ? [`when is ${title} due`] : []),
     ...(day ? [`${two} ${day}`] : []),
     // "What did Bram say about it?" is not answered by all that Bram ever said.
-    ...(asksIt.test(two) || (person && /\b(?:her|his|him|he|she)\b/iu.test(two)) ? [] : [two]),
+    ...(asksIt.test(two) || /\b(?:her|his|him|he|she)\b/iu.test(two) ? [] : [two]),
   ];
   for (const question of than ? tries.slice(0, spent && bought ? 1 : 0) : tries) {
     const answer = solve(`${question.replace(/\s+/gu, " ")}?`, corpus);

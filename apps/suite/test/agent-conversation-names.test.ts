@@ -1,5 +1,4 @@
 // AUTHORED-BY Claude Opus 5.6
-import type { ConversationTurn } from "@jeswr/agent-model";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAgentClient } from "../src/apps/agent/lib/client";
 import {
@@ -46,7 +45,7 @@ async function agentPod(
     Object.fromEntries(
       loadedRecords(await readConversationList(client)).map(({ id, title }) => [id, title]),
     );
-  return { client, titles };
+  return { client, titles, fetch };
 }
 afterEach(() => vi.restoreAllMocks());
 
@@ -119,7 +118,7 @@ describe("naming a conversation", () => {
 });
 
 describe("deleting a conversation", () => {
-  it("deletes its messages, oldest first, then the folder and its name", async () => {
+  it("deletes its messages, the newest last, then the folder and its name", async () => {
     const deleted: string[] = [];
     const { client, titles } = await agentPod((method, url) => {
       if (method === "DELETE") deleted.push(url);
@@ -150,6 +149,14 @@ describe("deleting a conversation", () => {
     };
     late = () => appendOwnerTurn(client, "garden", DEMO_WEBID, "Wait");
     await deleteConversation(client, at("garden"));
+    expect(Object.keys(await titles())).toEqual([at("trip")]);
+  });
+  it("is not brought back by a message that was still on its way", async () => {
+    const { client, titles } = await agentPod();
+    await deleteConversation(client, at("garden"));
+    await expect(
+      appendOwnerTurn(client, "garden", DEMO_WEBID, "Late", undefined, [], { existing: true }),
+    ).rejects.toThrow("deleted");
     expect(Object.keys(await titles())).toEqual([at("trip")]);
   });
   it("says so when the pod refuses, and what is left is still a conversation", async () => {
@@ -191,14 +198,11 @@ describe("finding a conversation", () => {
   it("finds a title, and else the newest message that has the words", async () => {
     const { client } = await agentPod();
     const rows = loadedRecords(await readConversationList(client));
-    const turns = await readAllTurns(client, [...rows.map(({ id }) => id), "nothing"]).catch(
-      () => new Map<string, ConversationTurn[]>(),
-    );
-    expect(turns.size).toBe(0);
-    const all = await readAllTurns(
+    const { turns: all, complete } = await readAllTurns(
       client,
       rows.map(({ id }) => id),
     );
+    expect(complete).toBe(true);
     const hits = (query: string) =>
       rows.flatMap((row) => {
         const hit = hitIn(row, all.get(row.id) ?? [], query);
@@ -207,5 +211,25 @@ describe("finding a conversation", () => {
     expect(hits("lisbon")).toEqual([[at("trip"), undefined]]);
     expect(hits("greenhouse")).toEqual([[at("garden"), `${at("garden")}1.ttl`]]);
     expect(hits("submarine")).toEqual([]);
+  });
+  it("says when it could not look everywhere", async () => {
+    let broken = "/garden/0.ttl";
+    const { fetch } = await agentPod();
+    // Another client, which has read no message yet.
+    const reader = createAgentClient({
+      fetch: async (input, init) =>
+        String(input).endsWith(broken) ? new Response(null, { status: 500 }) : fetch(input, init),
+      storage: DEMO_ROOT,
+      workspace: BASE,
+    });
+    const search = async () => {
+      const { turns, complete } = await readAllTurns(reader, [at("garden"), at("trip")]);
+      return [turns.get(at("garden"))?.length, turns.get(at("trip"))?.length, complete];
+    };
+    expect(await search()).toEqual([1, 1, false]);
+    broken = "/garden/";
+    expect(await search()).toEqual([undefined, 1, false]);
+    broken = "nothing";
+    expect(await search()).toEqual([2, 1, true]);
   });
 });

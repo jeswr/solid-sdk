@@ -25,7 +25,8 @@ import {
 } from "@jeswr/suite-ui";
 import { MoreHorizontal, SquarePen, X } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { keepSearch, searchedFor } from "../lib/chat-work";
 import type { Row } from "../lib/client";
 import { type ConversationSummary, isConversationUnread } from "../lib/conversation";
 import {
@@ -37,7 +38,13 @@ import {
   renameConversation,
 } from "../lib/conversation-names";
 import { formatStamp } from "../lib/format";
-import { type Query, useAgentQuery, useAgentWorkspace } from "../lib/hooks";
+import {
+  type Query,
+  useAgentInvalidate,
+  useAgentQuery,
+  useAgentWorkspace,
+  useSteady,
+} from "../lib/hooks";
 import { resourceSlug } from "../lib/paths";
 import { loadedRecords } from "../lib/readers";
 import { QueryRows } from "./states";
@@ -60,25 +67,41 @@ export function ConversationList({
   /** A conversation is gone, and may be the one on the screen. */
   deleted(slug: string): void;
 }) {
-  const { client } = useAgentWorkspace();
-  const [typed, setTyped] = useState("");
+  const { client, session } = useAgentWorkspace();
+  const invalidate = useAgentInvalidate();
+  const [typed, setWords] = useState(() => searchedFor(session));
+  const setTyped = (words: string) => {
+    keepSearch(session, words);
+    setWords(words);
+  };
+  const newButton = useRef<HTMLAnchorElement>(null);
   const [asked, setAsked] = useState<{ row: ConversationSummary; to: "rename" | "delete" }>();
   const search = useRef<HTMLInputElement>(null);
   const words = typed.trim();
   const searching = words.length >= SEARCH_FROM;
   const known = query.status === "ready" ? loadedRecords(query.data) : [];
-  // Read once for a whole search. Messages never change, so typing on costs nothing.
-  const messages = useAgentQuery(
-    searching ? `${client.paths.conversations}#messages` : `${client.paths.conversations}#none`,
-    (c) =>
-      searching
-        ? readAllTurns(
+  // Messages are read for the first search, and again only when there is a newer one. Each is read
+  // once, so typing on costs nothing. What was found stays while a newer one is looked for.
+  const newest = known[0] && `${known.length} ${known[0].updatedAt}`;
+  const [asOf, setAsOf] = useState<string>();
+  useEffect(() => {
+    if (!searching || !newest) return;
+    const timer = setTimeout(() => setAsOf(newest), 250);
+    return () => clearTimeout(timer);
+  }, [searching, newest]);
+  const messages = useSteady(
+    useAgentQuery(`${client.paths.conversations}#${asOf ?? "none"}`, async (c) =>
+      asOf === undefined
+        ? undefined
+        : readAllTurns(
             c,
             known.map(({ id }) => id),
-          )
-        : Promise.resolve(new Map()),
+          ),
+    ),
+    asOf === undefined ? "none" : "messages",
   );
-  const turns = messages.data;
+  const looking = messages.status !== "ready" || !messages.data;
+  const turns = messages.data?.turns;
   const hits = useMemo(() => {
     const found = new Map<string, Hit>();
     if (searching && query.status === "ready")
@@ -96,7 +119,7 @@ export function ConversationList({
       <header>
         <h2>Conversations</h2>
         <Button asChild size="sm" variant="outline">
-          <Link href="/agent/chat?new=1">
+          <Link ref={newButton} href="/agent/chat?new=1">
             <SquarePen size={16} aria-hidden="true" />
             New
             <span className="sr-only"> conversation</span>
@@ -135,19 +158,18 @@ export function ConversationList({
       </header>
       {searching && (
         <div className="agent-chat-found" role="status">
-          {messages.status === "loading" ? (
-            "Looking in your messages"
-          ) : messages.status === "error" ? (
+          {looking
+            ? "Looking in your messages"
+            : hits.size
+              ? `${hits.size} ${hits.size === 1 ? "conversation" : "conversations"} found`
+              : `No conversation has “${words}”`}
+          {!looking && messages.data?.complete === false && (
             <>
-              Your messages couldn't be searched, only the titles.{" "}
+              . Some messages couldn't be read, so there may be more.{" "}
               <Button size="sm" variant="link" onClick={messages.reload}>
                 Try again
               </Button>
             </>
-          ) : hits.size ? (
-            `${hits.size} ${hits.size === 1 ? "conversation" : "conversations"} found`
-          ) : (
-            `No conversation has “${words}”`
           )}
         </div>
       )}
@@ -183,14 +205,14 @@ export function ConversationList({
                   </Link>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button
+                      <IconButton
                         variant="ghost"
                         size="icon-sm"
                         className="agent-chat-more"
-                        aria-label={`Options for ${row.title}`}
+                        label={`Options for ${row.title}`}
                       >
                         <MoreHorizontal size={18} aria-hidden="true" />
-                      </Button>
+                      </IconButton>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem onSelect={() => ask(row, "rename")}>
@@ -219,8 +241,17 @@ export function ConversationList({
           title={asked.row.title}
           close={() => setAsked(undefined)}
           remove={async () => {
-            await deleteConversation(client, asked.row.id);
-            deleted(resourceSlug(asked.row.id) as string);
+            const { id } = asked.row;
+            try {
+              await deleteConversation(client, id);
+            } catch (error) {
+              // Some of its messages may be gone.
+              invalidate(id, true);
+              throw error;
+            }
+            deleted(resourceSlug(id) as string);
+            // The row that had the focus is gone.
+            newButton.current?.focus();
           }}
         />
       )}
