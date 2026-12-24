@@ -150,6 +150,12 @@ function quotedBody(text: string): { quoted: QuotedText; truncated: boolean } {
     };
   }
 }
+/** What the message itself says at its start, or the history when it says nothing else. */
+function snippet(body: string): string {
+  const start = body.slice(0, 2000);
+  const line = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 140);
+  return line(quotedBody(start).quoted.visibleText) || line(start);
+}
 /** The people of a conversation: who wrote, or who it went to when only the reader wrote. */
 function people(newest: readonly Message[], owner: Own) {
   const names = (iris: (message: Message) => Iterable<string>) => [
@@ -192,7 +198,7 @@ function row(iri: string, messages: Message[], owner: Own): ThreadRow {
     iri,
     subject: latest?.subjectLine ?? "(No subject)",
     ...people(newest, owner),
-    snippet: (latest?.body ?? "").replace(/\s+/g, " ").trim().slice(0, 140),
+    snippet: snippet(latest?.body ?? ""),
     latest: latest?.dateSent ?? new Date(0),
     ...(latest?.dateSent ? {} : { undated: true as const }),
     count: messages.length,

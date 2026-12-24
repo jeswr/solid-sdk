@@ -121,7 +121,7 @@ const query = () => new URLSearchParams(address.now().split("?")[1]).get("q");
 it("finds a word deep in a message and shows the words around it", async () => {
   const page = await open("CAFE");
   expect(page.subjects()).toHaveLength(1);
-  expect(page.text()).toContain("The invoice for the café is attached.");
+  expect(page.text()).toContain("…invoice for the café is attached.");
   expect(page.text()).toContain("Results for “CAFE”.");
   await page.view.unmount();
 });

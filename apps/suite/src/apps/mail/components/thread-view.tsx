@@ -141,7 +141,7 @@ function MessageCard({
           <span className="mail-message-line mail-message-to mail-muted">
             {visible
               ? `to ${recipients([...message.to, ...message.cc]) || "undisclosed recipients"}`
-              : message.text.replace(/\s+/g, " ").trim().slice(0, 140)}
+              : (said.trim() || message.text).replace(/\s+/g, " ").trim().slice(0, 140)}
           </span>
         </span>
         {message.undated ? (
@@ -266,6 +266,14 @@ function placeOf(messages: readonly MessageView[], folder?: string): Place | "" 
   const allAway = each.every((kept) => kept.some((place) => place === "spam" || place === "trash"));
   return (allAway && (["spam", "trash"] as const).find((place) => places.has(place))) || "";
 }
+/** Its button goes with the label: the focus moves to another label's, or on to "Add label". */
+function focusBeside(button: HTMLElement): void {
+  const chips = button.closest(".mail-chips");
+  const others = [...(chips?.querySelectorAll<HTMLElement>("button") ?? [])];
+  const at = others.indexOf(button);
+  const heading = button.closest(".mail-thread")?.querySelector<HTMLElement>("h1, h2");
+  (others[at + 1] ?? others[at - 1] ?? heading)?.focus();
+}
 /** Shown on a label that only an unsent draft carries: it cannot be changed from the thread. */
 const DRAFT_LABEL_NOTE = "Applies when the draft is sent";
 export function ThreadView({
@@ -351,6 +359,11 @@ export function ThreadView({
       {!state.data?.messages.some((m) => !m.draft) && (
         <ThreadShortcuts next={() => step(1)} previous={() => step(-1)} close={close} />
       )}
+      {beside && (
+        <p className="sr-only" role="status">
+          {state.data && !editing && `Opened: ${state.data.subject}`}
+        </p>
+      )}
       <MailAsync state={state}>
         {(thread) => {
           if (editing) return <p className="mail-muted">Opening your draft…</p>;
@@ -371,8 +384,10 @@ export function ThreadView({
           };
           const latest = sent.at(-1);
           const label = async (folderIri: string, on: boolean) => {
+            const name = folders.data?.find((f) => f.iri === folderIri)?.title;
             try {
               for (const id of iris) await client.label(id, folderIri, on);
+              toast(on ? `Labelled “${name}”` : `Took off the label “${name}”`);
               invalidate();
             } catch (error) {
               toast.error(mailErrorMessage(error));
@@ -438,7 +453,9 @@ export function ThreadView({
                   }}
                 />
               )}
-              <AppHeading level={headingLevel}>{thread.subject}</AppHeading>
+              <AppHeading level={headingLevel} tabIndex={-1}>
+                {thread.subject}
+              </AppHeading>
               <div className="mail-chips">
                 {labels.map((iri) => {
                   const folder = folders.data?.find((f) => f.iri === iri);
@@ -460,7 +477,10 @@ export function ThreadView({
                             size="icon-sm"
                             label={`Remove ${folder.title} label`}
                             variant="ghost"
-                            onClick={() => void label(iri, false)}
+                            onClick={(event) => {
+                              focusBeside(event.currentTarget);
+                              void label(iri, false);
+                            }}
                           >
                             <X size={14} aria-hidden="true" />
                           </IconButton>

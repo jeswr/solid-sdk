@@ -68,6 +68,7 @@
   margin-top: var(--space-4);
 }
 .mail-label-heading h2 {
+  margin: 0;
   font-size: var(--text-sm);
   font-weight: 600;
 }
@@ -232,7 +233,12 @@
 .mail-row:hover {
   background: var(--surface-2);
 }
-.mail-page :where(a, button, input, summary, [role="row"]):focus-visible,
+/* Inside the row: the next one would cover an outline around it. */
+.mail-page .mail-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.mail-page :where(a, button, input, summary):focus-visible,
 .mail-sidebar :where(a, button):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
@@ -330,8 +336,13 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
+.mail-message-line strong,
 .mail-sender-address {
-  margin-inline-start: var(--space-2);
+  display: inline-block;
+  max-width: 100%;
+}
+.mail-message-line strong {
+  margin-inline-end: var(--space-2);
 }
 .mail-details {
   display: grid;
@@ -451,7 +462,7 @@
   font-size: var(--text-sm);
   font-weight: 600;
 }
-.mail-form > button {
+.mail-form > :is(button, .mail-action-link) {
   justify-self: start;
 }
 .mail-form ul {
@@ -546,10 +557,13 @@
   .mail-message-header {
     gap: var(--space-2);
   }
+  /* The day over the time, so that names and addresses keep the width. */
   .mail-message-header time {
-    font-size: var(--text-xs);
+    align-self: start;
+    max-width: 6rem;
+    white-space: normal;
   }
-  .mail-toolbar .mail-muted {
+  .mail-toolbar .mail-count {
     display: none;
   }
 }
@@ -617,6 +631,9 @@
 .mail-empty .suite-async-tile {
   color: var(--app-mail);
   background: var(--app-mail-soft);
+}
+.mail-settings > h2:not(:first-of-type) {
+  margin-top: var(--space-6);
 }
 .mail-compose {
   max-width: 800px;
@@ -738,4 +755,16 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+/* A narrow list gives the subject and the first words of the message a line each. */
+@media (max-width: 639px), (min-width: 1024px) {
+  .mail-row :is(.mail-row-subject, .mail-row-snippet) {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mail-row-dash {
+    display: none;
+  }
 }

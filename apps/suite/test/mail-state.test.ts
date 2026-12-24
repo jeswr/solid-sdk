@@ -306,7 +306,7 @@ it.each([
   expect((await writer.thread(row.iri)).messages[0]?.labels).toEqual([
     failing === "inbox" ? archive : inbox,
   ]);
-  expect((await writer.threads("imported", archive)).total).toBe(failing === "archive" ? 0 : 1);
+  expect((await writer.threads("imported", archive)).total).toBe(failing === "inbox" ? 1 : 0);
   expect(await writer.search("imported", "Garden")).toHaveLength(1);
   const [text, options] = notices.toast.mock.calls.at(-1)! as [
     string,
@@ -471,5 +471,60 @@ it("puts back and deletes only what is in the folder the person is in", async ()
   });
   expect(notices.toast).toHaveBeenLastCalledWith("Deleted for good");
   expect(await conversationIn(writer, row.iri)).toEqual(["archive", "trash", "inbox"]);
+  await view.unmount();
+});
+
+it("labels conversations with one message and an Undo that leaves the rest as it was", async () => {
+  const { view, writer } = await setup(4);
+  const row = threads.data!.items[0]!;
+  const label = await writer.createLabel("imported", "Trip plans");
+  const iris = (await writer.thread(row.iri)).messages.map((message) => message.iri);
+  // One message has the label already, and keeps it when the others lose it again.
+  await writer.label(iris[0]!, label, true);
+  const having = async () =>
+    (await writer.thread(row.iri)).messages.map((message) => message.labels.includes(label));
+  await act(async () => {
+    expect(await actions.label([row], label, true, "Trip plans")).toBe(true);
+  });
+  expect(await having()).toEqual(iris.map(() => true));
+  const [text, options] = notices.toast.mock.calls.at(-1)! as [
+    string,
+    { action: { onClick: () => void } },
+  ];
+  expect(text).toBe("Labelled “Trip plans”");
+  await act(async () => {
+    expect(await actions.label([row], label, true, "Trip plans")).toBe(true);
+  });
+  expect(notices.toast).toHaveBeenLastCalledWith("Already labelled “Trip plans”");
+  await act(() => options.action.onClick());
+  await settle(() => !context.patches.some((patch) => patch.confirmedAt === undefined));
+  expect(await having()).toEqual(iris.map((_, index) => index === 0));
+  await view.unmount();
+});
+
+it("never shows the empty mailbox of a guessed account before the real one is known", async () => {
+  // A full Inbox first said "No mail yet", aloud as well, until the accounts were read.
+  localStorage.clear();
+  const pod = createDemoPod({ root: "https://mail.example/" });
+  await new MailClient(pod.fetch, pod.root).importMailbox("work", mailboxChunks(1));
+  const session: PodSession = {
+    mode: "demo",
+    webId: `${pod.root}profile/card#me`,
+    displayName: "Reader",
+    storageUrl: pod.root,
+    fetch: pod.fetch,
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  };
+  const counts: number[] = [];
+  const Watch = () => {
+    const { data } = useThreads("inbox");
+    if (data) counts.push(data.items.length);
+    return h(Probe);
+  };
+  const view = await mount(h(MailProvider, { session, children: h(Watch) }));
+  await settle(() => threads.status === "ready");
+  expect(context.account).toBe("work");
+  expect(new Set(counts)).toEqual(new Set([1]));
   await view.unmount();
 });

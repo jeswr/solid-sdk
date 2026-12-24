@@ -439,9 +439,22 @@ export function useAccounts() {
   const { client, session } = useMail();
   return useResource(() => client.accounts(), `accounts:${session.webId}`);
 }
+/**
+ * Reads for the shown account once it is the chosen one. Until the pod's accounts are known it is
+ * a guess, whose folders would be empty; the guess's reads end when the choice replaces it.
+ */
+function useSettled(): <T>(read: () => Promise<T>) => Promise<T> {
+  const { account, settledAccount } = useMail();
+  return async (read) => {
+    // When the accounts can't be read, the mail itself says why.
+    const chosen = await settledAccount().catch(() => account);
+    return chosen === account ? read() : new Promise(() => undefined);
+  };
+}
 export function useFolders() {
   const { client, account, patches } = useMail();
-  const result = useResource(() => client.folders(account), `folders:${account}`);
+  const settled = useSettled();
+  const result = useResource(() => settled(() => client.folders(account)), `folders:${account}`);
   const missing = missingFrom(patches, result.loadedVersion);
   return {
     ...result,
@@ -465,11 +478,13 @@ function usePatchedRows(
 
 export function useThreads(key: string, pageSize = 50) {
   const { client, account, patches, show } = useMail();
+  const settled = useSettled();
   const identity = `${account}:${key}:${pageSize}`;
   const [paging, setPaging] = useState({ key: identity, limit: pageSize });
   const limit = paging.key === identity ? paging.limit : pageSize;
   const result = useResource<ThreadPage>(
-    () => client.threads(account, folderIriFromKey(client.root(account), key), 0, limit),
+    () =>
+      settled(() => client.threads(account, folderIriFromKey(client.root(account), key), 0, limit)),
     `threads:${identity}`,
     String(limit),
   );
@@ -523,7 +538,11 @@ export function useThread(iri: string) {
 }
 export function useMailSearch(query: string) {
   const { client, account } = useMail();
-  const result = useResource(() => client.search(account, query), `search:${account}:${query}`);
+  const settled = useSettled();
+  const result = useResource(
+    () => settled(() => client.search(account, query)),
+    `search:${account}:${query}`,
+  );
   return { ...result, data: usePatchedRows(result.data, result.loadedVersion) };
 }
 type Conversation = Pick<ThreadRow, "iri" | "subject">;
@@ -793,9 +812,18 @@ export function useMailActions() {
     if (done) toast(place === "trash" ? "Trash emptied" : "Spam emptied");
     return done;
   };
-  const label = async (conversations: readonly Conversation[], folder: string, on: boolean) => {
+  /** With the label's name it says what was done, and offers Undo. */
+  const label = async (
+    conversations: readonly Conversation[],
+    folder: string,
+    on: boolean,
+    name?: string,
+  ) => {
     const key = folderKey(folder);
     const threads = conversations.map(({ iri }) => iri);
+    const shown = new Map(threads.map((iri) => [iri, rows.get(iri)]));
+    /** The messages that changed, with their conversation: Undo leaves the others as they were. */
+    const changed = new Map<string, string>();
     const changes = threads.map((iri) => {
       const folders = rows.get(iri)?.folders;
       if (!folders) return change(iri, {});
@@ -803,10 +831,28 @@ export function useMailActions() {
       return change(iri, { folders: on ? [...others, key] : others });
     });
     const failed = await run(changes, () =>
-      save(threads, (_thread, messages) =>
-        messages.map(({ iri }) => [iri, { folders: { [folder]: on } }]),
+      save(threads, (thread, messages) =>
+        messages.map(({ iri, labels }) => {
+          if (labels.includes(folder) !== on) changed.set(iri, thread);
+          return [iri, { folders: { [folder]: on } }];
+        }),
       ),
     );
+    const undo = async () => {
+      const undoing = changes.map((change) => undone(change, shown.get(change.thread)));
+      const back = await run(undoing, async () => {
+        const messages = [...changed].filter(([, thread]) => !failed.has(thread));
+        const result = await client.change(
+          new Map(messages.map(([iri]) => [iri, { folders: { [folder]: !on } }])),
+        );
+        return new Map(result.failed.map(({ iri, error }) => [changed.get(iri) as string, error]));
+      });
+      if (back.size) throw new Error("Some labels couldn't be put back");
+    };
+    const done = new Set([...changed.values()].filter((thread) => !failed.has(thread))).size;
+    if (name !== undefined && done)
+      offerUndo(said(`labelled “${name}”`, done), undo, `mail-label-${crypto.randomUUID()}`);
+    else if (name !== undefined && !failed.size) toast(`Already labelled “${name}”`);
     return !failed.size;
   };
   const forRows = async (shown: readonly ThreadRow[], kind: "read" | "star", on = true) => {

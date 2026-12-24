@@ -101,6 +101,8 @@ export function MessageHtml({
       if (!doc?.body) return;
       foldQuotes(doc);
       fill();
+      // "Show images" goes when it is pressed, so the reading goes on in the message.
+      if (showImages && document.activeElement === document.body) element.focus();
       const measure = () => {
         const page = doc.documentElement;
         // Room for the bar under mail that is wider than its frame.
@@ -137,7 +139,7 @@ export function MessageHtml({
         doc.removeEventListener("keydown", keydown);
       };
     },
-    [router, fill],
+    [router, fill, showImages],
   );
   const sources = [
     ...(html.includes("data-inline-cid=") ? ["blob:"] : []),

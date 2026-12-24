@@ -57,7 +57,7 @@ test("marks, moves and deletes a whole folder, also what isn't on screen", async
   await expect(every).toBeFocused();
   await button(page, "Delete").click();
   await expect(page.getByText("60 conversations moved to Trash", { exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "No mail yet" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your Inbox is empty" })).toBeVisible();
   await expect(page.getByText("Choose a conversation")).toHaveCount(0);
   await expect(page.getByRole("status", { name: "Mail save status", exact: true })).toHaveText("");
 
@@ -68,6 +68,8 @@ test("marks, moves and deletes a whole folder, also what isn't on screen", async
   await expect(question).toContainText("All 60 conversations in Trash");
   await question.getByRole("button", { name: "Empty Trash", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Nothing in Trash" })).toBeVisible();
+  // Said once every message is gone from the pod; leaving earlier would stop half way.
+  await expect(page.getByText("Trash emptied", { exact: true })).toBeVisible({ timeout: 20_000 });
   await page.reload();
   await expect(page.getByRole("heading", { name: "Nothing in Trash" })).toBeVisible();
 });
