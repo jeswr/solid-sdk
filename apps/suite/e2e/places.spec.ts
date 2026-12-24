@@ -933,6 +933,33 @@ test("imports a list from Google Takeout, and helps to find what has no position
   await page.getByLabel("Filter by list").click();
   await page.getByRole("option", { name: "Want to go" }).click();
   await expect(placeRows(page).getByRole("heading")).toHaveText(["Heron bridge", "Seal rock"]);
+  // The same places in another list join that one too, and aren't added again.
+  await show(page, "Import");
+  await page.getByLabel("File to import").setInputFiles({
+    name: "Favourites.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      [
+        "Title,Note,URL,Tags,Comment",
+        "Heron bridge,,https://www.google.com/maps/place/x/data=!4m2!3m1!1s0x1:0x2,,",
+        'Seal rock,,"https://www.google.com/maps/search/52.26,1.59",,',
+      ].join("\n"),
+    ),
+  });
+  await expect(page.getByText("and joins the lists in this file")).toBeVisible();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Imported" })).toBeVisible();
+  await page.getByRole("button", { name: "Add your saved Heron bridge to Favourites" }).click();
+  await expect(page.getByRole("list", { name: "Places without a position" })).toContainText(
+    "Heron bridgeSaved",
+  );
+  await check(page);
+  await show(page, "Places");
+  for (const list of ["Favourites", "Want to go"]) {
+    await page.getByLabel("Filter by list").click();
+    await page.getByRole("option", { name: list }).click();
+    await expect(placeRows(page).getByRole("heading")).toHaveText(["Heron bridge", "Seal rock"]);
+  }
 });
 
 test("offers a first step when there is nothing yet", async ({ page }) => {
@@ -964,4 +991,21 @@ test("closes the details to return to the list", async ({ page }) => {
   await expect(page.getByRole("region", REGION)).toBeVisible();
   await closeDetails(page);
   await expect(page).not.toHaveURL(/place=/);
+});
+
+// "24 7 Fitness" was read as a position half-way through its name, and kept it.
+test("takes no position from a name that begins with numbers", async ({ page }) => {
+  await page.goto("/places");
+  await page.getByRole("button", { name: "New place" }).first().click();
+  const add = page.getByRole("dialog", { name: "New place" });
+  const words = add.getByLabel("Search for a place or address");
+  await words.pressSequentially("24 7 Fitness");
+  await expect(add.getByRole("button", { name: "Save place" })).toHaveCount(0);
+  await words.fill("52.2, 1.5");
+  await expect(add.getByRole("button", { name: "Save place" })).toBeVisible();
+  await words.pressSequentially(" Pier");
+  await expect(add.getByRole("button", { name: "Save place" })).toHaveCount(0);
+  await words.fill("24 7");
+  await words.press("Enter");
+  await expect(add.getByRole("button", { name: "Save place" })).toBeVisible();
 });

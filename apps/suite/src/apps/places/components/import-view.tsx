@@ -6,6 +6,7 @@ import { localDay, type PlacesSnapshot, type UnplacedPlace } from "@jeswr/solid-
 import { Button, EmptyState, Input, Label, toast } from "@jeswr/suite-ui";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { plural } from "../lib/format";
+import { inList } from "../lib/lists";
 import type { PlacesController } from "../state/controller";
 
 /** A list this long is found one by one, so more would only slow the page. */
@@ -17,6 +18,7 @@ export function ImportView({
   showMap,
   places,
   find,
+  addToLists,
 }: {
   controller: PlacesController;
   offline: boolean;
@@ -25,6 +27,8 @@ export function ImportView({
   places: PlacesSnapshot["places"];
   /** Open the new place form for one that the file gives no position for. */
   find: (place: UnplacedPlace) => void;
+  /** Put a place that is saved already in the lists the file has it in. */
+  addToLists: (url: string, lists: readonly string[]) => void;
 }) {
   const state = useSyncExternalStore(
     controller.subscribe,
@@ -56,7 +60,7 @@ export function ImportView({
     }
   };
   const busy = stage === "reading" || stage === "saving";
-  const known = useMemo(() => new Set(places.map(({ data }) => data.name.toLowerCase())), [places]);
+  const known = useMemo(() => Map.groupBy(places, ({ data }) => data.name.toLowerCase()), [places]);
   const unplaced = preview?.unplaced ?? [];
   const records = preview
     ? preview.places.length + preview.visits.length + preview.journeys.length
@@ -150,7 +154,10 @@ export function ImportView({
           <p className="pl-muted">
             {preview.skipped > 0 && `${plural(preview.skipped, "record")} could not be used. `}
             {preview.traces > 0 && `${plural(preview.traces, "raw location trace")} left out. `}
-            Anything you imported before is kept as it is, with your names and notes.
+            Anything you imported before keeps your names and notes
+            {preview.places.some(({ data }) => data.lists?.length) &&
+              ", and joins the lists in this file"}
+            .
           </p>
           {records === 0 && unplaced.length ? null : records === 0 ? (
             <EmptyState
@@ -173,24 +180,45 @@ export function ImportView({
                 paste its link, and save it with its notes.
               </p>
               <ul className="pl-unplaced" aria-label="Places without a position">
-                {unplaced.slice(0, SHOWN).map((place) => (
-                  <li key={place.name}>
-                    <span>{place.name}</span>
-                    {known.has(place.name.toLowerCase()) ? (
-                      <span className="pl-muted">Saved</span>
-                    ) : (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={offline}
-                        aria-label={`Find ${place.name}`}
-                        onClick={() => find(place)}
-                      >
-                        Find
-                      </Button>
-                    )}
-                  </li>
-                ))}
+                {unplaced.slice(0, SHOWN).map((place) => {
+                  const same = known.get(place.name.toLowerCase()) ?? [];
+                  const missing = same.map(({ data }) =>
+                    (place.lists ?? []).filter((list) => !inList(data, list)),
+                  );
+                  // With several of one name, only the person knows which one is meant.
+                  const only = same.length === 1 ? same[0] : undefined;
+                  return (
+                    <li key={place.name}>
+                      <span>{place.name}</span>
+                      {missing.some((lists) => !lists.length) ? (
+                        <span className="pl-muted">Saved</span>
+                      ) : (
+                        <span className="pl-actions">
+                          {only && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={offline}
+                              aria-label={`Add your saved ${place.name} to ${missing[0]?.join(" and ")}`}
+                              onClick={() => addToLists(only.url, missing[0] as string[])}
+                            >
+                              Add to list
+                            </Button>
+                          )}
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={offline}
+                            aria-label={`Find ${place.name}`}
+                            onClick={() => find(place)}
+                          >
+                            Find
+                          </Button>
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
               {unplaced.length > SHOWN && (
                 <p className="pl-muted">

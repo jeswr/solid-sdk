@@ -5,6 +5,8 @@
 import {
   airports,
   bookingName,
+  includes,
+  NOBODY,
   type Reservation,
   type ReservationInput,
   reservationKinds,
@@ -22,7 +24,15 @@ import {
   Label,
   Textarea,
 } from "@jeswr/suite-ui";
-import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { zoneChoices, zoneLabel } from "@/apps/calendar/state/time-zone";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { formatDays } from "@/lib/dates";
@@ -46,6 +56,13 @@ import { readWords, writeWords } from "../lib/packing";
 import { useTrips } from "../state/trips-context";
 import { bookingInput } from "../state/trips-state";
 
+/** Takes the keyboard to a field, also when the part of the form it is in was closed. */
+function goTo(form: HTMLFormElement | null, name: string) {
+  const field = form?.querySelector<HTMLElement>(`[name="${name}"]`);
+  const part = field?.closest("details");
+  if (part) part.open = true;
+  field?.focus();
+}
 /** Why the form stays open, with what was typed still in it. */
 const refusals = (what: "trip" | "booking") => ({
   changed: `This ${what} was changed somewhere else while you had it open, so nothing was saved. Copy what you want to keep, then close this and edit the latest version.`,
@@ -118,13 +135,13 @@ export function TripEditor({
   const [draft, setDraft] = useState(unkept?.typed ?? saved);
   const { name, destination, start, end, notes, cover } = draft;
   const change = (patch: Partial<TripDraft>) => setDraft((old) => ({ ...old, ...patch }));
-  const [problem, setProblem] = useState<{ field: keyof TripDraft; message: string }>();
+  const [problem, setProblem] = useState<{ field?: keyof TripDraft; message: string }>();
   const problemId = useId();
   const form = useRef<HTMLFormElement>(null);
   /** Says what is wrong, on the field that is, and takes the keyboard there. */
   const refuse = (field: keyof TripDraft, message: string) => {
     setProblem({ field, message });
-    form.current?.querySelector<HTMLElement>(`[name="${field}"]`)?.focus();
+    goTo(form.current, field);
   };
   const field = (name: keyof TripDraft, hint?: string) => ({
     name,
@@ -184,7 +201,7 @@ export function TripEditor({
               onRefused && ((message: string) => onRefused({ typed: draft, message }));
             if (trip) {
               const refusal = state.refusal(trip.id, opened);
-              if (refusal) return refuse("destination", refusals("trip")[refusal]);
+              if (refusal) return setProblem({ message: refusals("trip")[refusal] });
               state.edit(trip.id, patch, opened, refused);
             } else {
               const id = `pending:${crypto.randomUUID()}`;
@@ -352,6 +369,7 @@ export function BookingForm({
   fixedKind = false,
   action,
   more = false,
+  seen = false,
   save,
   cancel,
   onDirty,
@@ -364,6 +382,8 @@ export function BookingForm({
   /** A stored booking keeps its type. */
   fixedKind?: boolean | undefined;
   action: string;
+  /** Other people can open this booking. */
+  seen?: boolean | undefined;
   /** Returns why it can't be saved, when it can't. */
   save: (booking: ReservationInput, draft: BookingDraft, another: boolean) => string | undefined;
   /** Offer to save this one and go on to the next. */
@@ -385,6 +405,7 @@ export function BookingForm({
   const invalid = (field: string) =>
     error?.field === field && { "aria-invalid": true, "aria-describedby": problemId };
   const layout = layouts[draft.kind];
+  const choices = useMemo(() => currencies(draft.currency), [draft.currency]);
   const change = (patch: Partial<BookingDraft>) => setDraft((old) => ({ ...old, ...patch }));
   const text = ([field, label]: [TextField, string]) => (
     <Field key={field} label={label}>
@@ -474,7 +495,7 @@ export function BookingForm({
         const result = bookingOf(draft, trip, original);
         if ("error" in result) {
           setError({ message: result.error, field: result.field });
-          form.current?.querySelector<HTMLElement>(`[name="${result.field}"]`)?.focus();
+          goTo(form.current, result.field);
           return;
         }
         const refusal = save(result.booking, draft, another);
@@ -549,8 +570,14 @@ export function BookingForm({
                 value={draft.currency}
                 onChange={(event) => change({ currency: event.target.value })}
               >
-                {currencies(draft.currency).map((code) => (
-                  <option key={code}>{code}</option>
+                {[choices.likely, choices.others].map((group, index) => (
+                  <optgroup key={index ? "other" : "likely"} label={index ? "Others" : "Common"}>
+                    {group.map(({ code, label }) => (
+                      <option key={code} value={code}>
+                        {label}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             )}
@@ -567,6 +594,11 @@ export function BookingForm({
             />
           )}
         </Field>
+        {seen && (
+          <p className="tr-hint">
+            This booking is shared, so the people who can open it see its cost and notes too.
+          </p>
+        )}
         {layout.more.map(text)}
       </details>
       {error && (
@@ -610,7 +642,8 @@ export function BookingEditor({
   idea?: boolean | undefined;
   close: () => void;
 }) {
-  const { state, reservations } = useTrips();
+  const { state, reservations, store } = useTrips();
+  const readers = booking && store.readers(booking.id);
   const [currency] = useState(() => likelyCurrency(tripBookings(trip, reservations)));
   const original = booking && bookingInput(booking);
   const [initial, setInitial] = useState(() =>
@@ -655,6 +688,7 @@ export function BookingEditor({
           initial={initial}
           typed={added.length ? undefined : unkept?.typed}
           more={!booking}
+          seen={!!readers && !includes(NOBODY, readers)}
           original={original}
           fixedKind={!!booking}
           action={booking ? "Save changes" : "Add booking"}

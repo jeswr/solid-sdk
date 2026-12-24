@@ -1300,6 +1300,29 @@ describe("documents name the server-assigned location (C18)", () => {
     expect(places.map(({ url }) => url)).toEqual([before!.url]);
     expect(places[0]!.data).toMatchObject({ name: "Our hut", latitude: 51, longitude: 2 });
   });
+  // A place in two of Google's lists only ever joined the list that was imported first.
+  it("puts a place that is there already in the lists of the next file, and changes nothing else", async () => {
+    const listed = (...lists: string[]) => ({
+      ...waypoint,
+      places: waypoint.places.map(({ id, data }) => ({ id, data: { ...data, lists } })),
+    });
+    const named = await fixture();
+    await named.repo.initialize();
+    for (const f of [await renamed(), named]) {
+      await f.repo.importTimeline(waypoint);
+      await f.repo.importTimeline(listed("Favourites"));
+      const [before] = (await f.repo.load()).places;
+      await f.repo.savePlace(before!, { name: "Our hut" });
+      await f.repo.importTimeline(listed("Want to go", "favourites"));
+      const [after, ...others] = (await f.repo.load()).places;
+      expect(others).toEqual([]);
+      expect(after!.data.name).toBe("Our hut");
+      expect([...after!.data.lists!].sort()).toEqual(["Favourites", "Want to go"]);
+      // Nothing is written when there is nothing to add.
+      await f.repo.importTimeline(listed("want to go"));
+      expect((await f.repo.load()).places[0]!.etag).toBe(after!.etag);
+    }
+  });
   it("still finds a place that was imported before keys were kept", async () => {
     const f = await renamed();
     const [{ data }] = waypoint.places as [(typeof waypoint.places)[0]];

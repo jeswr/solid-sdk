@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { mergeLists } from "./model.js";
 import {
   haversine,
   IMPORT_LIMITS,
@@ -43,7 +44,11 @@ function collector() {
         point[1].toFixed(5),
         label.toLowerCase(),
       ]);
-      if (places.has(id)) return;
+      const twin = places.get(id);
+      if (twin) {
+        if (lists.length) twin.data.lists = mergeLists(twin.data.lists ?? [], lists);
+        return;
+      }
       places.set(id, {
         id,
         data: {
@@ -143,15 +148,12 @@ function* csvRows(source: string): Generator<string[]> {
 /** The position in a map link: Google writes that of a place as !3d…!4d…. */
 const LINKED =
   /(?:!3d|\/@|\/search\/|[?&](?:q|query|ll)=)([+-]?\d{1,3}\.\d+)(?:!4d|,|%2C)([+-]?\d{1,3}\.\d+)/i;
-/** The names of lists, each once whatever its capitals. */
-function listsOf(names: readonly string[]): string[] {
-  const lists = new Map<string, string>();
-  for (const item of names) {
-    const name = text(item.replace(/\s+/g, " "), 60);
-    if (name && !lists.has(name.toLowerCase())) lists.set(name.toLowerCase(), name);
-  }
-  return [...lists.values()].slice(0, 20);
-}
+/** The names of lists, each once whatever its capitals. "Saved" is the star, which is no list. */
+const listsOf = (names: readonly string[]) =>
+  mergeLists(
+    [],
+    names.flatMap((item) => text(item.replace(/\s+/g, " "), 60) ?? []),
+  ).filter((name) => name.toLowerCase() !== "saved");
 
 /**
  * One list of saved places as Google Takeout writes it: Title, Note, URL, Tags and Comment. The
@@ -161,7 +163,11 @@ function listsOf(names: readonly string[]): string[] {
 export function parseCsvPlaces(source: string, filename: string): TimelineImport {
   const found = collector();
   const unplaced = new Map<string, UnplacedPlace>();
-  const list = filename.replace(/^.*[\\/]/, "").replace(/\.csv$/i, "");
+  // A browser calls a second download of the same file "Want to go (1).csv".
+  const list = filename
+    .replace(/^.*[\\/]/, "")
+    .replace(/\.csv$/i, "")
+    .replace(/ ?\(\d{1,3}\)$/, "");
   let columns: Map<string, number> | undefined;
   let before = 0;
   for (const cells of csvRows(source)) {
@@ -184,8 +190,14 @@ export function parseCsvPlaces(source: string, filename: string): TimelineImport
     const words = [read("note"), read("comment")].map((value) => text(value, NOTES / 2));
     const notes = text(words.filter(Boolean).join("\n"), NOTES);
     if (at) found.place(at, name, text(read("address"), ADDRESS), notes, lists);
-    else if (name) unplaced.set(name.toLowerCase(), { name, ...(notes ? { notes } : {}), lists });
-    else found.skip();
+    else if (name) {
+      const twin = unplaced.get(name.toLowerCase());
+      unplaced.set(name.toLowerCase(), {
+        name,
+        ...(notes || twin?.notes ? { notes: notes ?? twin?.notes } : {}),
+        lists: mergeLists(twin?.lists ?? [], lists),
+      });
+    } else found.skip();
   }
   if (!columns) throw new TypeError("This file has no list of places: it needs a URL column");
   return { ...found.result(), unplaced: [...unplaced.values()] };

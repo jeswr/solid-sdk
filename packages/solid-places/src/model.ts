@@ -42,3 +42,14 @@ export async function serializeRecord(
     throw new TypeError("Invalid journey");
   return entities.Journey.serialize(url, data as JourneyData);
 }
+
+/** How many lists one place can be in. */
+export const MAX_LISTS_EACH = 20;
+/** The names in `lists` with those of `more` after them, each once whatever its capitals. */
+export function mergeLists(lists: readonly string[], more: readonly string[]): string[] {
+  const names = new Map(lists.map((name) => [name.toLowerCase(), name]));
+  for (const name of more)
+    if (names.size < MAX_LISTS_EACH && !names.has(name.toLowerCase()))
+      names.set(name.toLowerCase(), name);
+  return [...names.values()];
+}

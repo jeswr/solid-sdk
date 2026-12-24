@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
+import type { Readers } from "@jeswr/solid-trips";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -14,10 +15,12 @@ const add = vi.fn();
 const addBooking = vi.fn();
 const editBooking = vi.fn();
 const edit = vi.fn();
+const readers = vi.fn((): Readers | undefined => undefined);
 const refusal = vi.fn((): "changed" | "deleted" | undefined => undefined);
 vi.mock("../src/apps/trips/state/trips-context", () => ({
   useTrips: () => ({
     reservations: [],
+    store: { readers },
     state: { add, addBooking, editBooking, edit, refusal, version: () => 3 },
   }),
 }));
@@ -199,6 +202,32 @@ it("puts the keyboard on the field that is wrong, which says why", async () => {
   expect(document.activeElement).toBe(field("Cost"));
   expect(field("Cost").getAttribute("aria-invalid")).toBe("true");
 });
+it("opens the part of the form that holds what is wrong", async () => {
+  await mount();
+  await type("Cost", "cheap");
+  const part = host.querySelector("details") as HTMLDetailsElement;
+  part.open = false;
+  await submit();
+  expect(part.open).toBe(true);
+  expect(document.activeElement).toBe(field("Cost"));
+});
+it("says who sees the cost and the notes of a booking that is shared", async () => {
+  const booking = { id: "one", kind: "EventReservation", title: "Opera" } as const;
+  const said = () => host.textContent?.includes("the people who can open it see its cost");
+  for (const [who, expected] of [
+    [undefined, false],
+    [{ people: [], link: false }, false],
+    [{ people: ["https://anna.example/#me"], link: false }, true],
+    [{ people: [], link: true }, true],
+  ] as const) {
+    readers.mockReturnValue(who);
+    await mount(booking);
+    expect(said()).toBe(expected);
+    await act(() => root?.unmount());
+  }
+  root = undefined;
+  readers.mockReset();
+});
 it("starts another trip from one, for other days, with nothing ticked off and no bookings", async () => {
   root = createRoot(host);
   const from = {
@@ -328,6 +357,8 @@ it("keeps the form open, with what was typed, when the record changed or went", 
   refusal.mockReturnValueOnce("changed");
   await submit();
   expect(alert()).toContain("This trip was changed somewhere else");
+  // No field is wrong, so none is called that.
+  expect(host.querySelector("[aria-invalid]")).toBeNull();
   expect(field("Trip name").value).toBe("Something else");
   expect(edit).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();

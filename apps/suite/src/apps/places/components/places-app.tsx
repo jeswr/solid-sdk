@@ -574,6 +574,9 @@ function Connected({ controller, session }: { controller: PlacesController; sess
                 find={(known) =>
                   setTask({ kind: "add-place", query: known.name, ...known, stay: true })
                 }
+                addToLists={(url, names) => {
+                  for (const add of names) void controller.relist([url], { add });
+                }}
               />
             )}
           </>

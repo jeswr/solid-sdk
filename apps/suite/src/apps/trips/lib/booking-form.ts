@@ -286,8 +286,14 @@ export type DraftResult =
   | { booking: ReservationInput }
   | { error: string; field: "start" | "end" | "price" };
 /** The price that was typed. An empty one is none. */
-function priceOf({ price, currency }: BookingDraft): { price?: number } | { error: string } {
+function priceOf(
+  { price, currency }: BookingDraft,
+  original?: ReservationInput,
+): { price?: number } | { error: string } {
   if (!price.trim()) return {};
+  // What was not touched needs no second reading, however another app wrote it.
+  if (original?.price !== undefined && price === String(original.price))
+    if (currency === original.currency) return { price: original.price };
   const digits = decimals(currency);
   const read = readNumber(price, { currency, digits });
   if (read.kind === "unclear") return { error: whichNumber(read) };
@@ -343,7 +349,7 @@ export function bookingOf(
     };
   if (start && end && backwards(start, end, twoClocks(kind)))
     return { error: `“${layout.end}” must be after “${layout.start}”.`, field: "end" };
-  const cost = priceOf(draft);
+  const cost = priceOf(draft, original);
   if ("error" in cost) return { ...cost, field: "price" };
   const from = readEndpoint(draft.text.from ?? "", kind === "FlightReservation");
   const to = readEndpoint(draft.text.to ?? "", kind === "FlightReservation");

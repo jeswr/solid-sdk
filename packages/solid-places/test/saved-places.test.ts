@@ -195,6 +195,28 @@ describe("a list from Google Takeout as CSV", () => {
     expect(unplaced).toEqual([{ name: "Heron bridge", notes: "At dusk", lists: ["Want to go"] }]);
     expect(skipped).toBe(1);
   });
+  it("keeps every list of a place that is in the file twice", () => {
+    const { places, unplaced } = list(
+      [
+        "Title,Note,URL,Tags",
+        "Pier,,https://www.google.com/maps/search/52.1%2C1.5,x",
+        'Pier,,https://www.google.com/maps/search/52.1%2C1.5,"y,X"',
+        "Heron bridge,At dusk,,x",
+        "Heron bridge,,,y",
+      ].join("\n"),
+    );
+    expect(places.map(({ data }) => data.lists)).toEqual([["Want to go", "x", "y"]]);
+    expect(unplaced).toEqual([
+      { name: "Heron bridge", notes: "At dusk", lists: ["Want to go", "x", "y"] },
+    ]);
+  });
+  it("names no list after a second download of the file, or after the star", () => {
+    const lists = (name: string) => list("Title,URL\nPier,\n", name).unplaced?.[0]?.lists;
+    expect(lists("Want to go (1).csv")).toEqual(["Want to go"]);
+    expect(lists("Want to go(12).csv")).toEqual(["Want to go"]);
+    expect(lists("Porto (2027).csv")).toEqual(["Porto (2027)"]);
+    expect(lists("Saved.csv")).toEqual([]);
+  });
   it("reads a described list in another language, and columns of coordinates", () => {
     expect(list("Zomer 2026\n\nTitel,Notitie,URL\nDuinpad,,x\n", "2026.csv").unplaced).toEqual([
       { name: "Duinpad", lists: ["2026"] },

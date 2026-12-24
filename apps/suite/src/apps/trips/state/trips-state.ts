@@ -121,10 +121,21 @@ function explain(cause: unknown, restores: boolean, latest: boolean): string {
 const documentOf = (id: string) => id.split("#")[0] as string;
 const bookingName = ({ title, provider }: ReservationInput) =>
   ["booking", title ?? provider].filter(Boolean).join(" ");
+/** All that the form writes, so that it never saves over a newer version of any of it. */
+const written = {
+  name: true,
+  destination: true,
+  startDate: true,
+  endDate: true,
+  notes: true,
+  checklist: true,
+  cover: true,
+} satisfies Record<
+  keyof Omit<Trip, "id" | "reservations" | "created" | "modified" | "archived" | "etag">,
+  true
+>;
 const sameTrip = (a: Trip, b: Trip) =>
-  (["name", "destination", "startDate", "endDate", "notes", "cover"] as const).every(
-    (field) => a[field] === b[field],
-  );
+  (Object.keys(written) as (keyof typeof written)[]).every((field) => a[field] === b[field]);
 const sameBooking = (a: Reservation, b: Reservation) => a.trust === b.trust && sameDetails(a, b);
 /** What a person may change about a booking: everything but where it is kept. */
 export function bookingInput(item: Reservation): ReservationInput {

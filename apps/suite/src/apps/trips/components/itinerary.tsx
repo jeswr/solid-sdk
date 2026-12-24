@@ -64,7 +64,7 @@ export function Itinerary({
   );
   const { text, packing } = readWords(trip);
   const all = tripBookings(trip, bookings);
-  const { totals, priced } = tripCost(all);
+  const { totals, priced, counted } = tripCost(all);
   const extras = (
     <>
       {text && <p className="tr-notes">{plainTextLinks(text)}</p>}
@@ -72,9 +72,9 @@ export function Itinerary({
         <p className="tr-cost">
           <span>Cost so far</span>{" "}
           <strong>{totals.map(({ price, currency }) => money(price, currency)).join(" + ")}</strong>{" "}
-          {priced < all.length && (
+          {priced < counted && (
             <span className="tr-muted">
-              for {priced} of {all.length} bookings
+              for {priced} of {counted} bookings
             </span>
           )}
         </p>

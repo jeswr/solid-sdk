@@ -246,12 +246,21 @@ export function PlaceForm({
       }
     });
   /** Links and coordinates are read here and never sent. Returns whether the text was one. */
+  /** The position came from the words in the search field, so it goes when they are others. */
+  const fromWords = useRef<Position>(undefined);
   const readPosition = (text: string, complain: boolean) => {
-    if (!isPositionText(text)) return false;
+    // "24 7" may yet become the name of a gym, so two bare numbers wait for Enter or Search.
+    if (!isPositionText(text) || (!complain && /^\s*[+-]?\d+\s+[+-]?\d+\s*$/.test(text))) {
+      const read = fromWords.current;
+      if (read) setFields((now) => (now.position === read ? { ...now, position: undefined } : now));
+      fromWords.current = undefined;
+      return false;
+    }
     const parsed = parsePosition(text);
-    if ("position" in parsed)
+    if ("position" in parsed) {
+      fromWords.current = parsed.position;
       fill({ position: parsed.position, ...(parsed.name ? { name: parsed.name } : {}) });
-    else if (complain) setProblem(parsed.problem);
+    } else if (complain) setProblem(parsed.problem);
     return true;
   };
   const search = () => {

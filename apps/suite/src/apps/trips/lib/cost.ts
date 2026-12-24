@@ -20,13 +20,18 @@ export interface TripCost {
   totals: { currency: string; price: number }[];
   /** How many bookings say what they cost. */
   priced: number;
+  /** How many could: a cancelled one needs no price. */
+  counted: number;
 }
 const cancelled = ({ status }: Reservation) => /cancel/i.test(status ?? "");
 export function tripCost(bookings: readonly Reservation[]): TripCost {
   const sums = new Map<string, { price: number; count: number }>();
   let priced = 0;
+  let counted = 0;
   for (const item of bookings) {
-    if (item.price === undefined || !item.currency || cancelled(item)) continue;
+    if (cancelled(item)) continue;
+    counted++;
+    if (item.price === undefined || !item.currency) continue;
     priced++;
     const sum = sums.get(item.currency) ?? { price: 0, count: 0 };
     sums.set(item.currency, { price: sum.price + item.price, count: sum.count + 1 });
@@ -38,7 +43,7 @@ export function tripCost(bookings: readonly Reservation[]): TripCost {
       currency,
       price: Number(price.toFixed(decimals(currency))),
     }));
-  return { totals, priced };
+  return { totals, priced, counted };
 }
 
 const LOCAL: Record<string, string> = {
@@ -73,6 +78,25 @@ export function likelyCurrency(
   const used = tripCost(bookings).totals[0]?.currency;
   return used ?? LOCAL[/-([A-Z]{2})\b/.exec(locale)?.[1] ?? ""] ?? "EUR";
 }
-export const currencies = (chosen: string): string[] => [
-  ...new Set([chosen, ...Intl.supportedValuesOf("currency")].sort()),
-];
+export interface CurrencyChoice {
+  code: string;
+  label: string;
+}
+/** The currencies to choose from, by name: the likely ones, and then all the others. */
+export function currencies(
+  chosen: string,
+  locale = dateLocale(),
+): { likely: CurrencyChoice[]; others: CurrencyChoice[] } {
+  const names = new Intl.DisplayNames(locale, { type: "currency" });
+  const choice = (code: string) => {
+    const name = names.of(code);
+    return { code, label: name && name !== code ? `${code} (${name})` : code };
+  };
+  const likely = new Set([chosen, ...["EUR", ...Object.values(LOCAL)].sort()]);
+  return {
+    likely: [...likely].map(choice),
+    others: Intl.supportedValuesOf("currency")
+      .filter((code) => !likely.has(code))
+      .map(choice),
+  };
+}

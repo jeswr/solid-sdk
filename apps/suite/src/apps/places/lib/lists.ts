@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import type { PlaceData } from "@jeswr/solid-places";
+import { MAX_LISTS_EACH, type PlaceData } from "@jeswr/solid-places";
 
 /**
  * A person's own lists. A list is the name that its places hold, so it is there for as long as a
@@ -13,7 +13,7 @@ export interface PlaceList {
 export const WANT_TO_GO = "Want to go";
 export const MAX_NAME = 60;
 /** How many lists one place can be in, and how many a person can make. */
-export const MAX_EACH = 20;
+export const MAX_EACH = MAX_LISTS_EACH;
 export const MAX_LISTS = 100;
 
 const key = (name: string) => name.toLowerCase();

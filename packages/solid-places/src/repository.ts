@@ -26,6 +26,7 @@ import placesModel from "./generated/model.js";
 import {
   entities,
   type JourneyData,
+  mergeLists,
   PLACE_CLASS,
   type PlaceData,
   type PlacesSnapshot,
@@ -721,6 +722,8 @@ export function createPlacesRepository(
     signal?: AbortSignal,
     /** Put a deleted document back under its own name, word for word where it can have it. */
     original?: { url: string; body?: string | undefined },
+    /** Told the address of a record that was there already. It is left as it is. */
+    found: (url: string) => void = () => {},
   ) {
     signal?.throwIfAborted();
     await verifyPrivacy(parent);
@@ -729,13 +732,17 @@ export function createPlacesRepository(
       const value = await resource(url);
       if (!entities[kind].parse(url, value.dataset))
         throw new Error("Import identifier conflicts with existing data");
+      found(url);
       return url;
     }
     // A server that chose its own name for an earlier import leaves nothing at the derived name.
     const renamed = await renamedRecords(parent, kind);
     const earlier =
       !original && renamed.find((record) => sameImportedRecord(kind, record.data, data));
-    if (earlier) return earlier.url;
+    if (earlier) {
+      found(earlier.url);
+      return earlier.url;
+    }
     const serialize = (target: string) =>
       target === original?.url && original.body !== undefined
         ? Promise.resolve(original.body)
@@ -807,8 +814,18 @@ export function createPlacesRepository(
       const existing = await resource(url);
       if (!entities[kind].parse(url, existing.dataset))
         throw new Error("Import identifier conflicts with existing data");
+      found(url);
       return url;
     }
+  }
+  /** Put a place in the lists that a file names too. Everything else about it stays. */
+  async function addToLists(url: string, names: readonly string[]) {
+    const { dataset, etag } = await resource(url);
+    // The import has just read it as a place.
+    const data = entities.Place.parse(url, dataset) as PlaceData;
+    const before = data.lists ?? [];
+    const lists = mergeLists(before, names);
+    if (lists.length > before.length) await savePlace({ url, data, etag }, { lists });
   }
   async function importTimeline(
     input: TimelineImport,
@@ -829,16 +846,20 @@ export function createPlacesRepository(
       signal?.throwIfAborted();
     };
     for (const place of input.places) {
-      placeUrls.set(
+      let known = false;
+      const url = await createRecord(
+        collection,
         place.id,
-        await createRecord(
-          collection,
-          place.id,
-          "Place",
-          { ...place.data, importKey: place.id },
-          signal,
-        ),
+        "Place",
+        { ...place.data, importKey: place.id },
+        signal,
+        undefined,
+        () => {
+          known = true;
+        },
       );
+      placeUrls.set(place.id, url);
+      if (known && place.data.lists?.length) await addToLists(url, place.data.lists);
       await checkpoint();
     }
     for (const visit of input.visits) {

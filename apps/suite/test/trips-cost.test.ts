@@ -32,6 +32,7 @@ it("adds up each currency by itself, without cancelled bookings", () => {
       { currency: "USD", price: 9 },
     ],
     priced: 4,
+    counted: 6,
   });
 });
 it("starts a new booking in the trip's currency, or else in the person's own", () => {
@@ -44,7 +45,15 @@ it("starts a new booking in the trip's currency, or else in the person's own", (
   vi.stubGlobal("navigator", undefined);
   expect(likelyCurrency([])).toBe("EUR");
   vi.unstubAllGlobals();
-  expect(currencies("XYZ")).toEqual(expect.arrayContaining(["EUR", "XYZ"]));
+});
+it("offers the likely currencies first, each by name, and every other one once", () => {
+  const { likely, others } = currencies("XTS", "en-GB");
+  expect(likely[0]?.code).toBe("XTS");
+  expect(likely).toContainEqual({ code: "EUR", label: "EUR (Euro)" });
+  expect(others).toContainEqual({ code: "ISK", label: "ISK (Icelandic Króna)" });
+  const codes = [...likely, ...others].map(({ code }) => code);
+  expect(new Set(codes).size).toBe(codes.length);
+  expect(currencies("QQQ", "en-GB").likely[0]).toEqual({ code: "QQQ", label: "QQQ" });
 });
 it("asks the way to the venue, or to where a journey begins, with nothing else", () => {
   expect(meetingPoint(item({ location: "Hall", address: "1 Rua" }))).toBe("Hall, 1 Rua");

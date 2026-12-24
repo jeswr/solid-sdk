@@ -63,6 +63,7 @@ const importView = {
   showMap: vi.fn(),
   places: snapshot.places,
   find: vi.fn(),
+  addToLists: vi.fn(),
 };
 const text = () => document.body.textContent ?? "";
 // jsdom lays nothing out, so there is nowhere to scroll.
@@ -353,21 +354,30 @@ it("lists the places a file has no position for, and which of them are there by 
     false,
     vi.fn(),
   );
-  const heron = { name: "Heron bridge", notes: "#want-to-go" };
+  const heron = { name: "Heron bridge", notes: "At dusk", lists: ["Want to go"] };
   mocks.read.mockResolvedValue({
     places: [],
     visits: [],
     journeys: [],
     skipped: 0,
     traces: 0,
-    unplaced: [heron, { name: place.data.name.toUpperCase() }],
+    unplaced: [
+      heron,
+      { name: place.data.name.toUpperCase(), lists: [] },
+      { name: place.data.name, lists: ["Want to go", "Tea"] },
+    ],
   });
   await controller.readFile(new File(["x"], "Want to go.csv"));
   const find = vi.fn();
-  await mount(h(ImportView, { controller, ...importView, find }));
-  expect(text()).toContain("2 places without a position");
+  const addToLists = vi.fn();
+  await mount(h(ImportView, { controller, ...importView, find, addToLists }));
+  expect(text()).toContain("3 places without a position");
   expect(text()).not.toContain("Nothing to import");
-  expect(document.querySelectorAll(".pl-unplaced button")).toHaveLength(1);
+  expect(document.querySelectorAll(".pl-unplaced button")).toHaveLength(3);
+  // One that is saved already can join the list it is in here, or be another place of that name.
+  await click(named(`Add your saved ${place.data.name} to Want to go and Tea`));
+  expect(addToLists).toHaveBeenCalledExactlyOnceWith(place.url, ["Want to go", "Tea"]);
+  expect(named(`Find ${place.data.name}`)).toBeDefined();
   await click(named("Find Heron bridge"));
   expect(find).toHaveBeenCalledExactlyOnceWith(heron);
   controller.dispose();

@@ -484,6 +484,10 @@
     flex: 1 1 0;
     max-width: none;
   }
+  /* The lists have the longest names. */
+  .pl-filters > [data-slot="select-trigger"][aria-label="Filter by list"] {
+    flex-basis: 100%;
+  }
   .pl-filter-query {
     max-width: none;
   }

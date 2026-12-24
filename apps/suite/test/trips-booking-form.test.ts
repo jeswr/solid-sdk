@@ -199,6 +199,25 @@ describe("a filled-in form", () => {
 });
 
 describe("editing a booking", () => {
+  // "1.234" was read back as a question, "Is this 1234 or 1.234?", at every other change.
+  it("leaves a stored price alone until someone changes it", () => {
+    for (const [price, currency] of [
+      [1.234, "KWD"],
+      [48.505, "EUR"],
+    ] as const) {
+      const stored: ReservationInput = {
+        kind: "EventReservation",
+        title: "Opera",
+        price,
+        currency,
+      };
+      const form = { ...draftOf(stored, trip), notes: "Row 3" };
+      expect(bookingOf(form, trip, stored)).toMatchObject({
+        booking: { price, currency, notes: "Row 3" },
+      });
+      expect(bookingOf({ ...form, currency: "USD" }, trip, stored)).toHaveProperty("error");
+    }
+  });
   const flight: ReservationInput = {
     kind: "FlightReservation",
     number: "EX 1",
