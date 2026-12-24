@@ -19,6 +19,7 @@ import {
   CellCommentStore,
   type CellThread,
   MAX_COMMENT_LENGTH,
+  MAX_COMMENTS,
 } from "../src/apps/sheets/lib/comments/store";
 import { SheetResource } from "../src/apps/sheets/lib/model/rdf";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -432,4 +433,43 @@ it("round-trips selector revision provenance and preserves it through text and r
   expect(
     (await store.list()).find(({ root }) => root.url === legacy.url)?.root.workbookRevision,
   ).toBeUndefined();
+});
+
+it("reads a limited number of comments, a few at a time, and no oversized one", async () => {
+  await store.create("One", author, anchor, now);
+  const listing = await pod.fetch(`${container}comments/`).then((response) => response.text());
+  let open = 0;
+  let busiest = 0;
+  const read: string[] = [];
+  const crowded = new CellCommentStore(container, async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/")) {
+      const more = Array.from({ length: MAX_COMMENTS + 5 }, (_, i) => `<${url}more-${i}.ttl>`);
+      return new Response(
+        `${listing}\n<${url}> <http://www.w3.org/ns/ldp#contains> ${more.join(", ")} .`,
+        { headers: { "content-type": "text/turtle" } },
+      );
+    }
+    read.push(url);
+    busiest = Math.max(busiest, ++open);
+    await Promise.resolve();
+    --open;
+    return url.includes("more-")
+      ? new Response(null, { status: 404 })
+      : pod.fetch(input as string, init);
+  });
+  await crowded.list();
+  expect(read).toHaveLength(MAX_COMMENTS);
+  expect(crowded.partial).toBe(true);
+  expect(busiest).toBeLessThanOrEqual(8);
+
+  const huge = new CellCommentStore(container, async (input, init) => {
+    const response = await pod.fetch(input as string, init);
+    return String(input).endsWith("/")
+      ? response
+      : new Response(`${await response.text()}\n# ${"x".repeat(200_000)}`, response);
+  });
+  expect(await huge.list()).toEqual([]);
+  expect(huge.partial).toBe(false);
+  expect(await store.list()).toHaveLength(1);
 });

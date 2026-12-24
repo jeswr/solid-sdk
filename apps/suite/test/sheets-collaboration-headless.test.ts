@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
-import type { ICellData, IWorkbookData } from "@univerjs/core";
+import type { ICellData, ICellDataForSheetInterceptor, IWorkbookData } from "@univerjs/core";
 import { expect, it, vi } from "vitest";
 import type { Snapshot } from "../src/apps/sheets/lib/contract";
 
@@ -1115,4 +1115,35 @@ it("keeps a number format for the other person, through undo, and after opening 
   } finally {
     q.dispose();
   }
+});
+
+it("marks the cells with open comments, follows them as rows move, and saves no mark", async () => {
+  const { left, right, sync, dispose } = await pair();
+  const marked = () => {
+    const sheet = headless.current?.univerAPI.getActiveWorkbook()?.getActiveSheet().getSheet();
+    const cells: string[] = [];
+    for (let row = 0; row < 6; row++)
+      for (let col = 0; col < 4; col++)
+        if ((sheet?.getCell(row, col) as ICellDataForSheetInterceptor | null)?.markers?.tr)
+          cells.push(`${row},${col}`);
+    return cells;
+  };
+  // `right` was mounted last, so it is the engine these marks are read from.
+  right.engine.registerCommentAnchors?.({
+    empty: { sheetId: "data", cell: "D5", deleted: false },
+    elsewhere: { sheetId: "other", cell: "A1", deleted: false },
+  });
+  expect(marked()).toEqual([]);
+  right.engine.markComments?.(["root", "empty", "elsewhere", "unknown"]);
+  expect(marked()).toEqual(["2,1", "4,3"]);
+  await right.structural("row", "insert", 0);
+  expect(marked()).toEqual(["3,1", "5,3"]);
+  sync();
+  await left.structural("row", "remove", 3);
+  sync();
+  expect(marked()).toEqual(["4,3"]);
+  expect(JSON.stringify(right.engine.snapshot())).not.toContain("markers");
+  right.engine.markComments?.([]);
+  expect(marked()).toEqual([]);
+  dispose();
 });

@@ -778,3 +778,23 @@ it("puts its buttons in the editor's header and starts a comment from the Insert
   expect(onOpenChange).toHaveBeenLastCalledWith(false);
   header.remove();
 });
+it("marks the cells of open comments, dates them, and says when some are left out", async () => {
+  await seed();
+  const done = await store.create("Settled", webId, anchor);
+  await store.resolve(
+    (await store.list()).find(({ root: r }) => r.url === done.url)?.root ?? done,
+    true,
+  );
+  engine.markComments = vi.fn();
+  const list = store.list.bind(store);
+  vi.spyOn(store, "list").mockImplementation(async () => {
+    const rows = await list();
+    store.partial = true;
+    return rows;
+  });
+  await mount();
+  expect(engine.markComments).toHaveBeenLastCalledWith([root.url]);
+  fireEvent.click(button("Comments (2 on this sheet)"));
+  expect(screen.getAllByText("Just now")).toHaveLength(2);
+  expect(screen.getByText(/more comments than can be shown/)).toBeTruthy();
+});

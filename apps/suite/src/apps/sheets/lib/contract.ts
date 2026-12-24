@@ -289,6 +289,8 @@ export interface SheetEngine {
     position?: "snapshot" | "current",
     revisions?: Record<string, string | undefined>,
   ): void;
+  /** Mark the corner of each cell these comments are on, wherever rows and columns move it. */
+  markComments?(ids: readonly string[]): void;
   /** Last saved workbook ETag, recorded on new comment annotations. */
   commentRevision?(): string | undefined;
   /** Acknowledge the exact saved snapshot, even if editing continued during its write. */

@@ -2,7 +2,14 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 
-import { CanceledError, ICommandService, IUndoRedoService, Rectangle } from "@univerjs/core";
+import { SHEET_PALETTE } from "@jeswr/solid-sheets";
+import {
+  CanceledError,
+  ICommandService,
+  InterceptorEffectEnum,
+  IUndoRedoService,
+  Rectangle,
+} from "@univerjs/core";
 import { UniverSheetsConditionalFormattingPreset } from "@univerjs/preset-sheets-conditional-formatting";
 import UniverPresetSheetsConditionalFormattingEnUS from "@univerjs/preset-sheets-conditional-formatting/locales/en-US";
 import { ILayoutService, UniverSheetsCorePreset } from "@univerjs/preset-sheets-core";
@@ -42,7 +49,11 @@ import {
   LocaleType,
   mergeLocales,
 } from "@univerjs/presets";
-import { SheetInterceptorService, SheetsSelectionsService } from "@univerjs/sheets";
+import {
+  INTERCEPTOR_POINT,
+  SheetInterceptorService,
+  SheetsSelectionsService,
+} from "@univerjs/sheets";
 import { shiftChartRanges } from "../charts/range";
 import { type ChartSpec, readCharts, withCharts } from "../charts/spec";
 import { CollaborationBridge } from "../collaboration/bridge";
@@ -115,6 +126,9 @@ const NAVIGATION_COMMANDS = new Set([
   "sheet.command.scroll-view",
   "sheet.command.scroll-view-reset",
 ]);
+
+/** The corner of a cell with an open comment. */
+const COMMENT_MARK = { size: 8, color: SHEET_PALETTE.primary[500] };
 
 interface StructuralOperation {
   chartSources?: {
@@ -431,6 +445,23 @@ export const mountUniver: MountEngine = async (container, options) => {
       throw new CanceledError();
   });
   const interceptors = injector.get(SheetInterceptorService);
+  const commentMarks = interceptors.intercept(INTERCEPTOR_POINT.CELL_CONTENT, {
+    effect: InterceptorEffectEnum.Style,
+    handler: (cell, { subUnitId, row, col }, next) =>
+      next(
+        anchors.hasMarks() && anchors.isMarked(subUnitId, `${indexToColumn(col + 1)}${row + 1}`)
+          ? { ...cell, markers: { ...cell?.markers, tr: COMMENT_MARK } }
+          : cell,
+      ),
+  });
+  const redrawMarks = () => {
+    if (disposed || loading) return;
+    try {
+      workbook.getActiveSheet().refreshCanvas();
+    } catch {
+      // Not on screen yet: its first drawing asks for the marks.
+    }
+  };
   const structuralMutation = "sheets.mutation.structural-metadata";
   let activeOperation: StructuralMutation | undefined;
   const structuralCommand = commands.registerCommand({
@@ -600,6 +631,7 @@ export const mountUniver: MountEngine = async (container, options) => {
         inverse = operation[direction === "undo" ? "redo" : "undo"].pop();
         if (inverse) anchors.revive(restoreAnchors(inverse));
       }
+      if (anchors.hasMarks()) queueMicrotask(redrawMarks);
       structuralLog.push({ revision: savedRevision, edit, deleted, inverse, beforeAxes });
       for (const listener of structures) listener(edit);
     }
@@ -881,6 +913,10 @@ export const mountUniver: MountEngine = async (container, options) => {
       }
       if (anchors.register(rebased) && !readOnly) notify();
     },
+    markComments(ids) {
+      anchors.mark(ids);
+      redrawMarks();
+    },
     trackCommentDraft(anchor) {
       const draft = anchors.track(anchor);
       return {
@@ -1085,6 +1121,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       beforeStructure.dispose();
       afterStructure.dispose();
       structuralCommand.dispose();
+      commentMarks.dispose();
       selections.clear();
       structures.clear();
       listeners.clear();

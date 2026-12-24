@@ -70,6 +70,7 @@ const mock = vi.hoisted(() => {
   const interceptor = {
     interceptCommand: vi.fn(() => ({ dispose: vi.fn() })),
     interceptAfterCommand: vi.fn(() => ({ dispose: vi.fn() })),
+    intercept: vi.fn(() => ({ dispose: vi.fn() })),
   };
   const commandService = {
     registerCommand: vi.fn(() => ({ dispose: vi.fn() })),
@@ -170,6 +171,7 @@ vi.mock("@univerjs/core", async (original) => ({
   ICommandService: "command-service",
 }));
 vi.mock("@univerjs/sheets", () => ({
+  INTERCEPTOR_POINT: { CELL_CONTENT: "cell-content" },
   SheetInterceptorService: "sheet-interceptors",
   SheetsSelectionsService: "selections",
 }));

@@ -25,6 +25,7 @@ import {
 import { createPortal } from "react-dom";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import { formatAge } from "../lib/age";
 import { currentCommentAnchor, type DraftAnchor } from "../lib/comments/anchors";
 import type { CellAnchor } from "../lib/comments/selector";
 import {
@@ -33,6 +34,7 @@ import {
   type CellThread,
   type CommentPermissions,
   MAX_COMMENT_LENGTH,
+  MAX_COMMENTS,
 } from "../lib/comments/store";
 import type { SheetEngine } from "../lib/contract";
 
@@ -197,6 +199,9 @@ export function CellComments({
             Object.fromEntries(rows.map(({ root }) => [root.url, root.anchor as CellAnchor])),
             "snapshot",
             Object.fromEntries(rows.map(({ root }) => [root.url, root.workbookRevision])),
+          );
+          engine?.markComments?.(
+            rows.filter(({ root }) => !root.resolved).map(({ root }) => root.url),
           );
           setThreads(rows);
         }
@@ -478,6 +483,12 @@ export function CellComments({
               </Button>
             </form>
           )}
+          {store.partial && (
+            <p role="status">
+              This spreadsheet has more comments than can be shown. Here are{" "}
+              {MAX_COMMENTS.toLocaleString()} of them.
+            </p>
+          )}
           <ul aria-label="Comment threads">
             {anchoredThreads.map(({ root, replies }) => {
               const anchor = root.anchor as CellAnchor;
@@ -489,8 +500,14 @@ export function CellComments({
               const entry = (comment: CellComment) => (
                 <div key={comment.url} className="sht-comment-body">
                   <strong title={comment.creator}>{nameOf(comment.creator)}</strong>
-                  <time dateTime={comment.created}>
-                    {new Date(comment.created).toLocaleString()}
+                  <time
+                    dateTime={comment.created}
+                    title={new Date(comment.created).toLocaleString(undefined, {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    })}
+                  >
+                    {formatAge(new Date(comment.created))}
                   </time>
                   <p>{comment.text}</p>
                   {local && comment.creator === webId && comment.writable && (
