@@ -527,15 +527,11 @@ describe("what a form says beside its shape", () => {
     addExtras(store, model);
     return store;
   };
-  const read = (store: Store) =>
-    readExtras(
-      store,
-      SHAPE,
-      branching().groups.map(({ iri }) => iri),
-    );
+  const read = (store: Store) => readExtras(store, SHAPE, branching());
   it("reads back as it was written", () => {
     const model = { ...branching(), thanks: "See you\nthere", closes: "2027-05-01" };
-    const { when, ...rest } = read(said(model));
+    const { when, grids, files, marks, right, ...rest } = read(said(model));
+    expect([grids, files, marks, right].map(({ size }) => size)).toEqual([0, 0, 0, 0]);
     expect(rest).toEqual({ thanks: "See you\nthere", closes: "2027-05-01" });
     expect([...when.values()]).toEqual(model.groups.map((group) => group.when));
     expect(said(form())).toHaveProperty("size", 0);
@@ -552,8 +548,8 @@ describe("what a form says beside its shape", () => {
       if (/expires/.test(quad.predicate.value))
         store.addQuad(quad.subject, quad.predicate, quad.subject);
     }
-    const { when, ...rest } = read(store);
-    expect(rest).toEqual({ thanks: "Hi" });
+    const { when, thanks, closes } = read(store);
+    expect([thanks, closes]).toEqual(["Hi", undefined]);
     expect(when.size).toBe(0);
     const odd = said(branching());
     for (const quad of odd.getQuads(null, null, null, null)) {

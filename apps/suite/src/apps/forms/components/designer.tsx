@@ -35,9 +35,11 @@ import {
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   Circle,
   Copy,
   GripVertical,
+  Minus,
   Plus,
   Square,
   Trash2,
@@ -45,10 +47,12 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { MAX_WORDS } from "../lib/data/extras";
+import { type FileKind, fileCounts, fileKinds } from "../lib/files";
 import {
   addQuestion,
   addSection,
   asked,
+  type Choice,
   changeType,
   conditionFor,
   duplicateQuestion,
@@ -57,7 +61,10 @@ import {
   type GroupDescriptor,
   hasClosed,
   inSection,
+  literal,
+  MAX_FIELDS,
   MAX_SCALE,
+  markable,
   moveQuestion,
   newQuestion,
   OTHER,
@@ -67,20 +74,40 @@ import {
   questionsBefore,
   questionType,
   questionTypes,
+  type Row,
   removeQuestion,
   removeSection,
   replaceQuestion,
   scaleSteps,
   sections,
+  shapeOf,
+  takesSeveral,
+  worthOf,
 } from "../lib/questions";
+import { marksText } from "../lib/quiz";
+import { QuizSettings, RightAnswer } from "./quiz-editor";
+import { WordList } from "./word-list";
 
 type Change = (form: FormModel) => void;
 
 /** A question as it will look, without anything to fill in. */
-function Sketch({ field }: { field: FieldDescriptor }) {
+function Sketch({ field, quiz }: { field: FieldDescriptor; quiz: boolean }) {
   const type = questionType(field);
   const steps = scaleSteps(field);
-  const Mark = type === "choices" ? Square : Circle;
+  const Mark = takesSeveral(field) ? Square : Circle;
+  if (field.rows)
+    return (
+      <span className="fm-sketch">
+        {field.rows.map(({ id, label }) => (
+          <span key={id} className="fm-sketch-choice">
+            {label || "Empty row"}
+          </span>
+        ))}
+        <span className="fm-muted">
+          Choices: {field.options?.map(({ value }) => value || "Empty choice").join(", ")}
+        </span>
+      </span>
+    );
   if (steps)
     return (
       <span className="fm-sketch fm-scale">
@@ -91,15 +118,20 @@ function Sketch({ field }: { field: FieldDescriptor }) {
         ))}
       </span>
     );
-  const choices: { value: string; label?: string }[] | undefined =
+  const choices: { value: string; label?: string; right?: true }[] | undefined =
     type === "boolean" ? [{ value: "Yes" }, { value: "No" }] : field.options;
   if (choices)
     return (
       <span className="fm-sketch">
-        {[...choices, ...(field.other ? [{ value: OTHER }] : [])].map((option, index) => (
+        {[...choices, ...(field.other ? [literal(OTHER) as Choice] : [])].map((option, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: two choices can read the same while written
           <span key={index} className="fm-sketch-choice">
             <Mark aria-hidden="true" size={16} /> {option.label || option.value || "Empty choice"}
+            {quiz && option.right && (
+              <span className="fm-mark" data-right="">
+                <Check aria-hidden="true" size={16} /> Right
+              </span>
+            )}
           </span>
         ))}
       </span>
@@ -113,89 +145,68 @@ function Sketch({ field }: { field: FieldDescriptor }) {
 
 function Choices({
   field,
+  quiz,
   update,
 }: {
   field: FieldDescriptor;
+  /** Each choice can be ticked as a right answer. */
+  quiz: boolean;
   update: (field: FieldDescriptor) => void;
 }) {
-  const list = useRef<HTMLUListElement>(null);
-  const [focus, setFocus] = useState<number>();
   const options = field.options ?? [];
-  useEffect(() => {
-    if (focus === undefined) return;
-    list.current?.querySelectorAll("input")[focus]?.focus();
-    setFocus(undefined);
-  }, [focus]);
-  const set = (next: typeof options) => update({ ...field, options: next });
-  const add = (index: number, values = [""]) => {
-    set(
-      options.toSpliced(
-        index,
-        0,
-        ...values.map((value) => ({ value, termType: "Literal" as const })),
-      ),
-    );
-    setFocus(index + values.length - 1);
-  };
-  const remove = (index: number) => {
-    set(options.toSpliced(index, 1));
-    setFocus(Math.max(0, index - 1));
-  };
-  const Mark = questionType(field) === "choices" ? Square : Circle;
+  const Sign = takesSeveral(field) ? Square : Circle;
+  const sign = <Sign aria-hidden="true" size={16} />;
   return (
-    <div className="fm-field">
-      <p className="fm-label">Choices</p>
-      <ul ref={list} className="fm-options">
-        {options.map((option, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: a choice is known only by its place
-          <li key={index}>
-            <Mark aria-hidden="true" size={16} />
-            <Input
-              aria-label={`Choice ${index + 1}`}
-              // A choice another app defined by address keeps it; only its place can change here.
-              readOnly={option.termType !== "Literal"}
-              value={option.termType === "Literal" ? option.value : (option.label ?? option.value)}
-              onChange={(event) =>
-                set(options.with(index, { value: event.target.value, termType: "Literal" }))
-              }
-              onPaste={(event) => {
-                const lines = event.clipboardData.getData("text").split(/\r?\n/).filter(Boolean);
-                if (lines.length < 2 || option.value || option.termType !== "Literal") return;
-                event.preventDefault();
-                set(
-                  options.toSpliced(
-                    index,
-                    1,
-                    ...lines.map((line) => ({ value: line.trim(), termType: "Literal" as const })),
-                  ),
-                );
-                setFocus(index + lines.length - 1);
-              }}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing) return;
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  add(index + 1);
-                } else if (event.key === "Backspace" && !option.value && options.length > 1) {
-                  event.preventDefault();
-                  remove(index);
-                }
-              }}
-            />
+    <WordList
+      title={field.rows ? "Choices for every row" : "Choices"}
+      one="choice"
+      // A choice another app defined by address keeps it; only its place can change here.
+      items={options.map((option) =>
+        option.termType === "Literal"
+          ? { text: option.value }
+          : { text: option.label ?? option.value, fixed: true },
+      )}
+      splice={(at, count, words) => {
+        const old = options[at];
+        const kept =
+          count === 1 && words.length === 1 && old?.right ? { right: true as const } : {};
+        update({
+          ...field,
+          options: options.toSpliced(
+            at,
+            count,
+            ...words.map((value) => ({ ...literal(value), ...kept })),
+          ),
+        });
+      }}
+      sign={sign}
+      {...(quiz && {
+        beside: (at) => {
+          const option = options[at] as Choice;
+          return (
             <IconButton
               variant="ghost"
               size="icon-sm"
-              label={`Remove choice ${index + 1}`}
-              disabled={options.length === 1}
-              onClick={() => remove(index)}
+              className="fm-right"
+              label={`Choice ${at + 1} is right`}
+              aria-pressed={!!option.right}
+              onClick={() => {
+                const { right, ...plain } = option;
+                update({
+                  ...field,
+                  options: options.with(at, right ? plain : { ...plain, right: true }),
+                });
+              }}
             >
-              <X />
+              <Check />
             </IconButton>
-          </li>
-        ))}
-        {field.other && (
+          );
+        },
+      })}
+      last={(focus) =>
+        field.other && (
           <li>
-            <Mark aria-hidden="true" size={16} />
+            {sign}
             <span className="fm-other">
               Other <span className="fm-muted">(people write their own answer)</span>
             </span>
@@ -206,25 +217,107 @@ function Choices({
               onClick={() => {
                 const { other: _other, ...rest } = field;
                 update(rest);
-                setFocus(options.length - 1);
+                focus();
               }}
             >
               <X />
             </IconButton>
           </li>
-        )}
-      </ul>
-      <div className="fm-actions">
-        <Button size="sm" variant="ghost" onClick={() => add(options.length)}>
-          <Plus aria-hidden="true" /> Add choice
-        </Button>
-        {!field.other && (
+        )
+      }
+      more={
+        !field.other &&
+        !field.rows && (
           <Button size="sm" variant="ghost" onClick={() => update({ ...field, other: true })}>
             <Plus aria-hidden="true" /> Add “Other”
           </Button>
-        )}
+        )
+      }
+    />
+  );
+}
+
+function Rows({ rows, change }: { rows: readonly Row[]; change: (rows: Row[]) => void }) {
+  return (
+    <WordList
+      title="Rows"
+      one="row"
+      items={rows.map(({ label }) => ({ text: label }))}
+      splice={(at, count, words) =>
+        change(
+          rows.toSpliced(
+            at,
+            count,
+            ...words.map((label, index) => ({
+              // A row keeps its answers when it is reworded. A new one never gets those of an old one.
+              id: (index < count && rows[at + index]?.id) || crypto.randomUUID().slice(0, 8),
+              label,
+            })),
+          ),
+        )
+      }
+      sign={<Minus aria-hidden="true" size={16} />}
+    />
+  );
+}
+
+/** Which files a question asks for, and how many. */
+function Files({
+  field,
+  update,
+}: {
+  field: FieldDescriptor;
+  update: (field: FieldDescriptor) => void;
+}) {
+  const id = useId();
+  const most = field.maxCount ?? 1;
+  return (
+    <>
+      <div className="fm-pair">
+        <div className="fm-field">
+          <Label htmlFor={`${id}-kind`}>What people can send</Label>
+          <Select
+            value={field.files ?? "any"}
+            onValueChange={(files) => update({ ...field, files: files as FileKind })}
+          >
+            <SelectTrigger id={`${id}-kind`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {Object.entries(fileKinds).map(([kind, { name }]) => (
+                <SelectItem key={kind} value={kind}>
+                  {name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="fm-field">
+          <Label htmlFor={`${id}-most`}>How many files at most</Label>
+          <Select
+            value={String(most)}
+            onValueChange={(next) => update({ ...field, maxCount: Number(next) })}
+          >
+            <SelectTrigger id={`${id}-most`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {[...new Set([...fileCounts, most])]
+                .sort((a, b) => a - b)
+                .map((count) => (
+                  <SelectItem key={count} value={String(count)}>
+                    {count}
+                  </SelectItem>
+                ))}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
-    </div>
+      <p className="fm-muted">
+        Files go into your storage and take up its space, up to 10 MB each. Only you can open them.
+        Be careful with files from people you don't know.
+      </p>
+    </>
   );
 }
 
@@ -351,6 +444,7 @@ function Question({
     const place = asked(next).findIndex((item) => item.key === field.key) + 1;
     announce(`${name} is now question ${place} of ${total}.`);
   };
+  const worth = worthOf(field);
   const all = asked(form);
   const first = all[0]?.key === field.key && !field.group;
   const lastSection = sections(form).at(-1);
@@ -419,7 +513,11 @@ function Question({
               </Select>
             </div>
           </div>
-          {field.options && <Choices field={field} update={update} />}
+          {field.rows && <Rows rows={field.rows} change={(rows) => update({ ...field, rows })} />}
+          {field.options && (
+            <Choices field={field} quiz={!!form.quiz && markable(field)} update={update} />
+          )}
+          {field.files && <Files field={field} update={update} />}
           {type === "scale" && <ScaleEnds field={field} update={update} />}
           <div className="fm-field">
             <Label htmlFor={`${id}-help`}>Help text (optional)</Label>
@@ -443,6 +541,7 @@ function Question({
               update={update}
             />
           )}
+          {form.quiz && <RightAnswer field={field} update={update} />}
           {form.groups.length > 0 && (
             <div className="fm-field">
               <Label htmlFor={`${id}-section`}>Section</Label>
@@ -473,7 +572,7 @@ function Question({
                 checked={field.minCount > 0}
                 onCheckedChange={(checked) => update({ ...field, minCount: checked ? 1 : 0 })}
               />
-              Needs an answer
+              {field.rows ? "Needs an answer in every row" : "Needs an answer"}
             </Label>
             <div className="fm-actions">
               <IconButton
@@ -540,7 +639,12 @@ function Question({
             )}
           </p>
           {field.description && <span className="fm-muted">{field.description}</span>}
-          <Sketch field={field} />
+          <Sketch field={field} quiz={!!form.quiz} />
+          {form.quiz && markable(field) && (
+            <span className={worth ? "fm-muted" : "fm-problem"}>
+              {worth ? marksText(worth) : "No right answer chosen, so it isn't marked"}
+            </span>
+          )}
         </div>
       )}
     </li>
@@ -699,7 +803,7 @@ function closing(form: FormModel, day: string): FormModel {
 export function Designer({
   form,
   latest,
-  change,
+  change: save,
   closed,
   share,
 }: {
@@ -730,6 +834,14 @@ export function Designer({
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
+  const change: Change = (next) => {
+    const size = shapeOf(next).fields.length;
+    if (size > MAX_FIELDS && size > shapeOf(form).fields.length)
+      toast.error("That's more than one form can hold", {
+        description: `The most is ${MAX_FIELDS} questions. Each row of a grid and each “Other” counts as one.`,
+      });
+    else save(next);
+  };
   const order = asked(form);
   const shown = sections(form).map((section) => ({
     ...section,
@@ -905,6 +1017,7 @@ export function Designer({
         </Button>
         <p className="fm-muted">Each section is a page of its own.</p>
       </div>
+      <QuizSettings form={form} change={change} />
       <Afterwards form={form} change={change} closed={closed} share={share} />
     </div>
   );

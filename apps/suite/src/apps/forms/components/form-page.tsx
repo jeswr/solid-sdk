@@ -18,6 +18,8 @@ import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { reportUnsaved } from "@/shell/lib/unsaved";
 import { shortcutKeys } from "../../slides/components/shortcut-keys";
 import type { Inputs } from "../lib/answers";
+import type { ChosenFiles } from "../lib/files";
+import { marksText, score } from "../lib/quiz";
 import { openDraft } from "../state/autosave";
 import { AnswerForm } from "./answer-form";
 import { AnswersView, type AnswerView } from "./answers-view";
@@ -58,6 +60,7 @@ export function FormPage({
   const [sharing, setSharing] = useState(false);
   const shareButton = useRef<HTMLButtonElement>(null);
   const [trying, setTrying] = useState<Inputs>({});
+  const [tryingFiles] = useState<ChosenFiles>(() => new Map());
   useEffect(() => {
     const leave = (event: BeforeUnloadEvent) => {
       if (draft.unsaved) event.preventDefault();
@@ -215,15 +218,22 @@ export function FormPage({
               heading="h2"
               form={model}
               inputs={trying}
+              chosen={tryingFiles}
               change={setTrying}
               submitLabel="Check answers"
-              submit={() =>
-                toast.success("These answers could be sent", {
-                  description: model.thanks?.trim()
-                    ? `People then read: ${model.thanks.trim()}`
-                    : "People then read that their answers were sent.",
-                })
-              }
+              submit={(values) => {
+                const marks = score(model, values);
+                toast.success(
+                  marks
+                    ? `These answers would get ${marks.got} of ${marksText(marks.of)}`
+                    : "These answers could be sent",
+                  {
+                    description: model.thanks?.trim()
+                      ? `People then read: ${model.thanks.trim()}`
+                      : "People then read that their answers were sent.",
+                  },
+                );
+              }}
             />
           </div>
         </TabsContent>

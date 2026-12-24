@@ -3,12 +3,14 @@ import type { ValidationResult } from "@jeswr/shacl-forms";
 import { formatDay } from "@/lib/dates";
 import {
   asked,
+  cellsOf,
   conditionFor,
   type FieldDescriptor,
   type FormModel,
   type FormValue,
   type FormValues,
   OTHER,
+  offered,
   otherKey,
   questionType,
   scaleSteps,
@@ -71,7 +73,7 @@ function typed(field: FieldDescriptor, text: string): FormValue {
 /** The answers to store. Questions left blank are left out. */
 export function toValues(form: FormModel, inputs: Inputs): FormValues {
   const values: FormValues = {};
-  for (const field of form.fields) {
+  for (const field of form.fields.flatMap(cellsOf)) {
     const texts = listed(inputOf(inputs, field.key))
       .map((text) => text.trim())
       .filter(Boolean);
@@ -124,12 +126,20 @@ export function problems(
   const found: Record<string, string> = {};
   for (const issue of validate(form, values).issues) {
     const field = form.fields.find(
-      (item) => item.key === issue.key || (item.other && otherKey(item) === issue.key),
+      (item) =>
+        cellsOf(item).some(({ key }) => key === issue.key) ||
+        (item.other && otherKey(item) === issue.key),
     );
     if (issue.severity !== "violation" || !field || found[field.key]) continue;
     found[field.key] =
       field.message ??
-      (values[field.key] === undefined ? "Please answer this question." : advice(field));
+      (issue.key !== undefined && values[issue.key] !== undefined
+        ? advice(field)
+        : field.rows
+          ? "Please answer every row."
+          : field.files
+            ? "Please choose a file."
+            : "Please answer this question.");
   }
   for (const field of form.fields)
     if (choseOther(field, inputs) && !values[otherKey(field)])
@@ -146,6 +156,8 @@ export interface Answer {
   /** Who they say they are. The storage does not record who sent an answer, so nobody checked. */
   sender: string | undefined;
   values: FormValues;
+  /** The files that came with it, by address, with the name the sender gave each. */
+  files?: ReadonlyMap<string, string>;
 }
 
 const MAX_TEXT = 5_000;
@@ -165,7 +177,20 @@ function oneText(field: FieldDescriptor, value: FormValue): string {
   return label.length > MAX_TEXT ? `${label.slice(0, MAX_TEXT)}…` : label;
 }
 /** The texts of one question's answer; empty when it was skipped. */
-export function answerTexts(field: FieldDescriptor, values: FormValues): string[] {
+export function answerTexts(
+  field: FieldDescriptor,
+  values: FormValues,
+  files?: Answer["files"],
+): string[] {
+  if (field.rows)
+    return cellsOf(field).flatMap((cell, at) => {
+      const texts = answerTexts(cell, values);
+      return texts.length ? [`${field.rows?.[at]?.label}: ${texts.join(", ")}`] : [];
+    });
+  if (field.files)
+    return given(field, values).map(
+      (value) => files?.get(String(value)) ?? "A file that isn't here any more",
+    );
   const own = ownWords(field, values);
   return given(field, values).map((item) => (own && item === OTHER ? own : oneText(field, item)));
 }
@@ -195,6 +220,8 @@ export type Summary = { field: FieldDescriptor; answered: number } & (
       /** What people wrote beside "Other", newest first. */
       own?: { text: string; sent: Date | undefined }[];
     }
+  /** A grid: how many people chose each of `choices`, row by row. */
+  | { kind: "grid"; choices: string[]; rows: { label: string; counts: number[] }[] }
   | { kind: "numbers"; average: number; low: number; high: number }
   | { kind: "texts"; texts: { text: string; sent: Date | undefined }[] }
 );
@@ -206,9 +233,28 @@ export const MAX_OWN = 20;
 export function summarise(form: FormModel, answers: readonly Answer[]): Summary[] {
   return asked(form).map((field): Summary => {
     const answered = answers
-      .map((answer) => ({ sent: answer.sent, texts: answerTexts(field, answer.values), answer }))
+      .map((answer) => ({
+        sent: answer.sent,
+        texts: answerTexts(field, answer.values, answer.files),
+        answer,
+      }))
       .filter(({ texts }) => texts.length);
     const base = { field, answered: answered.length };
+    if (field.rows) {
+      const choices = offered(field);
+      return {
+        ...base,
+        kind: "grid",
+        choices: choices.map(({ label }) => label),
+        rows: cellsOf(field).map((cell, at) => {
+          const chosen = answered.map(({ answer }) => given(cell, answer.values));
+          return {
+            label: field.rows?.[at]?.label as string,
+            counts: choices.map(({ value }) => chosen.filter((all) => all.includes(value)).length),
+          };
+        }),
+      };
+    }
     const numbers = answered
       .flatMap(({ answer }) => answer.values[field.key])
       .filter((value): value is number => typeof value === "number");

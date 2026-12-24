@@ -13,7 +13,15 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
-import type { Condition, FormModel } from "../questions";
+import { type FileKind, fileKinds } from "../files";
+import {
+  type Condition,
+  type FieldDescriptor,
+  type FormModel,
+  MAX_MARKS,
+  rightAnswers,
+  rowPath,
+} from "../questions";
 
 const SCHEMA = "https://schema.org/";
 const UI = "http://www.w3.org/ns/ui#";
@@ -85,9 +93,130 @@ class Options extends Said {
     return SetFrom.subjectPredicate(this, `${UI}case`, TermAs.instance(Case), TermFrom.instance);
   }
 }
+/** A grid (`ui:Group`) has a heading and its rows as parts, each with words of its own. */
+class Named extends Said {
+  get words(): string | undefined {
+    return this.text(`${UI}label`);
+  }
+  set words(value: string | undefined) {
+    this.setText(`${UI}label`, value);
+  }
+}
+class Grid extends Named {
+  asGroup() {
+    this.setNode(RDF_TYPE, `${UI}Group`);
+  }
+  get parts(): Set<Named> {
+    return SetFrom.subjectPredicate(this, `${UI}part`, TermAs.instance(Named), TermFrom.instance);
+  }
+}
+/** What files a question asks for: something like this one. */
+class Sample extends Said {
+  get format(): string | undefined {
+    return this.text(`${SCHEMA}encodingFormat`);
+  }
+  set format(value: string | undefined) {
+    this.setNode(RDF_TYPE, `${SCHEMA}MediaObject`);
+    this.setText(`${SCHEMA}encodingFormat`, value);
+  }
+}
+/** What a question is worth: the best rating an answer to it can get. */
+class Worth extends Said {
+  get marks(): number | undefined {
+    return OptionalFrom.subjectPredicate(this, `${SCHEMA}bestRating`, LiteralAs.number);
+  }
+  set marks(value: number | undefined) {
+    this.setNode(RDF_TYPE, `${SCHEMA}Rating`);
+    OptionalAs.object(this, `${SCHEMA}bestRating`, value, LiteralFrom.integer);
+  }
+  set question(value: string) {
+    this.setNode(`${SCHEMA}itemReviewed`, value);
+  }
+}
+/** A form that is marked is a `schema:Quiz`. Marking at once is an action of its own. */
+class Typed extends Said {
+  get type(): string | undefined {
+    return this.node(RDF_TYPE);
+  }
+  set type(value: string | undefined) {
+    this.setNode(RDF_TYPE, value);
+  }
+}
+class RightAnswer extends Typed {
+  get words(): string | undefined {
+    return this.text(`${SCHEMA}text`);
+  }
+  set words(value: string | undefined) {
+    this.type = `${SCHEMA}Answer`;
+    this.setText(`${SCHEMA}text`, value);
+  }
+}
+class Question extends Typed {
+  get about(): string | undefined {
+    return this.node(`${SCHEMA}about`);
+  }
+  set about(value: string | undefined) {
+    this.type = `${SCHEMA}Question`;
+    this.setNode(`${SCHEMA}about`, value);
+  }
+  get accepted(): Set<RightAnswer> {
+    return SetFrom.subjectPredicate(
+      this,
+      `${SCHEMA}acceptedAnswer`,
+      TermAs.instance(RightAnswer),
+      TermFrom.instance,
+    );
+  }
+}
 const documentOf = (shape: string) => shape.split("#")[0] as string;
 const replyOf = (shape: string) => `${documentOf(shape)}#sent`;
 const optionsOf = (section: string) => `${section}-when`;
+
+const pathId = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+/** Something said in `document` about the question at `path`. */
+const besides = (document: string, path: string, what: "grid" | "files" | "marks" | "right") =>
+  `${document}#${pathId(path)}-${what}`;
+const quizOf = (shape: string) => `${documentOf(shape)}#quiz`;
+const markingOf = (shape: string) => `${documentOf(shape)}#marking`;
+/** Parts and answers are named by number, which is the order they were written in. */
+const inOrder = <T extends { value: string }>(all: Iterable<T>) =>
+  [...all].sort((a, b) => a.value.localeCompare(b.value, "en", { numeric: true }));
+
+/** The right answers to a quiz, in whichever document may hold them. */
+export function addRightAnswers(dataset: DatasetCore, document: string, form: FormModel): void {
+  for (const field of form.fields) {
+    const right = rightAnswers(field);
+    if (!right.length) continue;
+    const name = besides(document, field.path, "right");
+    const question = new Question(name, dataset, DataFactory);
+    question.about = field.path;
+    for (const [index, words] of right.entries()) {
+      const answer = new RightAnswer(`${name}-${index + 1}`, dataset, DataFactory);
+      answer.words = words;
+      question.accepted.add(answer);
+    }
+  }
+}
+/** The right answers a document gives to these questions, by question. */
+export function readRightAnswers(
+  dataset: DatasetCore,
+  document: string,
+  paths: Iterable<string>,
+): Map<string, string[]> {
+  const right = new Map<string, string[]>();
+  for (const path of paths) {
+    const question = new Question(besides(document, path, "right"), dataset, DataFactory);
+    const answers = attempt(() =>
+      question.about === path
+        ? inOrder(question.accepted)
+            .slice(0, MAX_ANSWERS)
+            .flatMap((one) => attempt(() => one.words) ?? [])
+        : [],
+    );
+    if (answers?.length) right.set(path, answers);
+  }
+  return right;
+}
 
 export function addExtras(dataset: DatasetCore, form: FormModel): void {
   if (form.closes !== undefined)
@@ -96,6 +225,32 @@ export function addExtras(dataset: DatasetCore, form: FormModel): void {
     );
   if (form.thanks !== undefined)
     new Reply(replyOf(form.shape), dataset, DataFactory).words = form.thanks;
+  if (form.quiz) {
+    new Typed(quizOf(form.shape), dataset, DataFactory).type = `${SCHEMA}Quiz`;
+    if (form.quiz.shown) {
+      new Typed(markingOf(form.shape), dataset, DataFactory).type = `${SCHEMA}AssessAction`;
+      addRightAnswers(dataset, documentOf(form.shape), form);
+    }
+  }
+  for (const { path, label, rows, files, marks } of form.fields) {
+    const name = (what: "grid" | "files" | "marks") => besides(documentOf(form.shape), path, what);
+    if (rows) {
+      const grid = new Grid(name("grid"), dataset, DataFactory);
+      grid.asGroup();
+      grid.words = label;
+      for (const { id, label: words } of rows) {
+        const row = new Named(rowPath({ path }, id), dataset, DataFactory);
+        row.words = words;
+        grid.parts.add(row);
+      }
+    }
+    if (files) new Sample(name("files"), dataset, DataFactory).format = fileKinds[files].accept;
+    if (form.quiz && marks !== undefined) {
+      const worth = new Worth(name("marks"), dataset, DataFactory);
+      worth.marks = marks;
+      worth.question = path;
+    }
+  }
   for (const { iri, when } of form.groups) {
     if (!when) continue;
     const options = new Options(optionsOf(iri), dataset, DataFactory);
@@ -120,32 +275,77 @@ export interface Extras {
   thanks?: string;
   closes?: string;
   when: Map<string, Condition>;
+  quiz?: { shown: boolean };
+  /** Each of these by the question's own address. */
+  grids: Map<string, { label?: string; rows: Map<string, string> }>;
+  files: Map<string, FileKind>;
+  marks: Map<string, number>;
+  right: Map<string, string[]>;
 }
 export function readExtras(
   dataset: DatasetCore,
   shape: string,
-  sections: readonly string[],
+  {
+    fields,
+    groups,
+  }: { fields: readonly Pick<FieldDescriptor, "path">[]; groups: readonly { iri: string }[] },
 ): Extras {
+  const document = documentOf(shape);
   const thanks = attempt(() => new Reply(replyOf(shape), dataset, DataFactory).words);
   const closes = attempt(() =>
-    new FormDocument(documentOf(shape), dataset, DataFactory).expires?.toISOString().slice(0, 10),
+    new FormDocument(document, dataset, DataFactory).expires?.toISOString().slice(0, 10),
   );
   const when = new Map<string, Condition>();
-  for (const iri of sections) {
+  for (const { iri } of groups) {
     const options = new Options(optionsOf(iri), dataset, DataFactory);
     const found = attempt(() => ({
       question: options.question,
-      answers: [...options.cases]
-        .slice(0, MAX_ANSWERS)
-        .sort((a, b) => a.value.localeCompare(b.value, "en", { numeric: true }))
-        .flatMap((one) => attempt(() => one.answer) ?? []),
+      answers: inOrder([...options.cases].slice(0, MAX_ANSWERS)).flatMap(
+        (one) => attempt(() => one.answer) ?? [],
+      ),
     }));
     if (found?.question && found.answers.length)
       when.set(iri, { question: found.question, answers: found.answers });
   }
+  const typed = (name: string, type: string) =>
+    attempt(() => new Typed(name, dataset, DataFactory).type) === `${SCHEMA}${type}`;
+  const paths = fields.map(({ path }) => path);
+  const grids: Extras["grids"] = new Map();
+  const files: Extras["files"] = new Map();
+  const marks: Extras["marks"] = new Map();
+  for (const path of paths) {
+    const base = path.replace(/-row-[\w-]+$/, "");
+    if (base !== path && !grids.has(base)) {
+      const grid = new Grid(besides(document, base, "grid"), dataset, DataFactory);
+      const parts = [...grid.parts];
+      const rows = parts.flatMap((part) => {
+        const words = attempt(() => part.words)?.trim();
+        return words ? [[part.value, words] as const] : [];
+      });
+      const label = attempt(() => grid.words);
+      grids.set(base, { ...(label?.trim() ? { label } : {}), rows: new Map(rows) });
+    }
+    const format = attempt(
+      () => new Sample(besides(document, path, "files"), dataset, DataFactory).format,
+    );
+    for (const kind of Object.keys(fileKinds) as FileKind[])
+      if (fileKinds[kind].accept === format) files.set(path, kind);
+    const worth = attempt(
+      () => new Worth(besides(document, path, "marks"), dataset, DataFactory).marks,
+    );
+    if (worth && Number.isInteger(worth) && worth > 0 && worth <= MAX_MARKS) marks.set(path, worth);
+  }
+  const quiz = typed(quizOf(shape), "Quiz")
+    ? { shown: typed(markingOf(shape), "AssessAction") }
+    : undefined;
   return {
     ...(thanks?.trim() ? { thanks: thanks.slice(0, MAX_WORDS) } : {}),
     ...(closes && /^\d{4}-\d{2}-\d{2}$/.test(closes) ? { closes } : {}),
+    ...(quiz ? { quiz } : {}),
     when,
+    grids,
+    files,
+    marks,
+    right: quiz?.shown ? readRightAnswers(dataset, document, paths) : new Map(),
   };
 }

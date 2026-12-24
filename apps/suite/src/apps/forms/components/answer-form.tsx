@@ -19,6 +19,7 @@ import {
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { answerable, choseOther, formFor, type Inputs, problems, toValues } from "../lib/answers";
 import { validate } from "../lib/data/store";
+import type { ChosenFiles } from "../lib/files";
 import {
   asked,
   type FieldDescriptor,
@@ -28,7 +29,11 @@ import {
   otherKey,
   questionType,
   sections,
+  worthOf,
 } from "../lib/questions";
+import { marksText } from "../lib/quiz";
+import { FileAnswer } from "./file-answer";
+import { GridAnswer } from "./grid-answer";
 
 /** Past this many choices, a menu is easier to use than a list of buttons. */
 const MAX_RADIOS = 8;
@@ -169,6 +174,7 @@ function Control({
 export function AnswerForm({
   form,
   inputs,
+  chosen,
   change,
   submit,
   submitLabel,
@@ -178,6 +184,8 @@ export function AnswerForm({
 }: {
   form: FormModel;
   inputs: Inputs;
+  /** The files that answers name, which can't be kept with what is typed. */
+  chosen: ChosenFiles;
   change: (inputs: Inputs) => void;
   /** `asked` is the form without the sections that these answers left out. */
   submit: (values: FormValues, asked: FormModel) => void;
@@ -209,7 +217,12 @@ export function AnswerForm({
     const control = document.getElementById(idOf(field));
     (control?.matches("input,textarea,button")
       ? control
-      : control?.querySelector<HTMLElement>("button")
+      : control?.querySelector<HTMLElement>(
+          // In a grid, the first row that still needs an answer.
+          control.querySelector("[aria-invalid=true] button")
+            ? "[aria-invalid=true] button"
+            : "button",
+        )
     )?.focus();
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: only after the page has changed
@@ -230,18 +243,34 @@ export function AnswerForm({
     const id = idOf(field);
     const type = questionType(field);
     const grouped =
-      type === "choices" || type === "choice" || type === "boolean" || type === "scale";
+      type === "choices" ||
+      type === "choice" ||
+      type === "boolean" ||
+      type === "scale" ||
+      type === "file" ||
+      !!field.rows;
     const problem = found[field.key];
     const described = [field.description && `${id}-help`, problem && `${id}-problem`]
       .filter(Boolean)
       .join(" ");
-    const answer = (key: string, value: string | string[]) => {
-      change({ ...inputs, [key]: value });
+    // Without the right answers, which people aren't given, a question still says what it is worth.
+    const worth = form.quiz && (worthOf(field) || field.marks);
+    const answers = (some: Inputs) => {
+      change({ ...inputs, ...some });
       if (problem) {
         const { [field.key]: _fixed, ...rest } = found;
         setFound(rest);
       }
     };
+    const answer = (key: string, value: string | string[]) => answers({ [key]: value });
+    const about = {
+      id,
+      labelId: `${id}-label`,
+      describedBy: described || undefined,
+      invalid: !!problem,
+      disabled,
+    };
+    const given = Object.hasOwn(inputs, field.key) ? inputs[field.key] : undefined;
     const words = Object.hasOwn(inputs, otherKey(field)) ? inputs[otherKey(field)] : "";
     const title = (
       <>
@@ -253,6 +282,7 @@ export function AnswerForm({
             <span className="sr-only">(required)</span>
           </span>
         )}
+        {!!worth && <span className="fm-muted fm-worth"> {marksText(worth)}</span>}
       </>
     );
     return (
@@ -271,31 +301,39 @@ export function AnswerForm({
             {field.description}
           </p>
         )}
-        <Control
-          field={field}
-          id={id}
-          labelId={`${id}-label`}
-          describedBy={described || undefined}
-          invalid={!!problem}
-          disabled={disabled}
-          value={Object.hasOwn(inputs, field.key) ? inputs[field.key] : undefined}
-          change={(value) => answer(field.key, value)}
-          own={
-            choseOther(field, inputs) && (
-              <Input
-                id={`${id}-own`}
-                className="fm-own"
-                aria-label={`Your own answer to ${field.label ?? "this question"}`}
-                placeholder="Your own answer"
-                disabled={disabled}
-                aria-invalid={!!problem && !words}
-                aria-describedby={problem ? `${id}-problem` : undefined}
-                value={typeof words === "string" ? words : ""}
-                onChange={(event) => answer(otherKey(field), event.target.value)}
-              />
-            )
-          }
-        />
+        {field.rows ? (
+          <GridAnswer {...about} field={field} inputs={inputs} change={answers} />
+        ) : field.files ? (
+          <FileAnswer
+            {...about}
+            field={field}
+            value={given}
+            chosen={chosen}
+            change={(tokens) => answer(field.key, tokens)}
+          />
+        ) : (
+          <Control
+            {...about}
+            field={field}
+            value={given}
+            change={(value) => answer(field.key, value)}
+            own={
+              choseOther(field, inputs) && (
+                <Input
+                  id={`${id}-own`}
+                  className="fm-own"
+                  aria-label={`Your own answer to ${field.label ?? "this question"}`}
+                  placeholder="Your own answer"
+                  disabled={disabled}
+                  aria-invalid={!!problem && !words}
+                  aria-describedby={problem ? `${id}-problem` : undefined}
+                  value={typeof words === "string" ? words : ""}
+                  onChange={(event) => answer(otherKey(field), event.target.value)}
+                />
+              )
+            }
+          />
+        )}
         {problem && (
           <p id={`${id}-problem`} className="fm-problem">
             {problem}

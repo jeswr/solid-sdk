@@ -1288,6 +1288,7 @@ describe("storages of other kinds", () => {
       storage: storage as never,
       formsFolder: `${ROOT}forms/`,
       copiesFolder: async () => "",
+      keysFolder: async () => "",
     });
     return { storage, store, files };
   }

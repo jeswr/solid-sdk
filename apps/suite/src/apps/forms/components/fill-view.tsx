@@ -17,12 +17,16 @@ import {
   type OpenedForm,
   openForm,
   sendAnswer,
+  sendFiles,
 } from "../lib/data/fill";
 import { openForms } from "../lib/data/open-store";
 import { dropDraft, keepDraft, loadDraft } from "../lib/device-draft";
+import type { ChosenFiles } from "../lib/files";
 import { answersFolder, formDocument, formParam } from "../lib/form-url";
 import { type FormModel, type FormValues, hasClosed } from "../lib/questions";
+import { type Score, score } from "../lib/quiz";
 import { AnswerForm } from "./answer-form";
+import { Marks } from "./marks";
 
 export function FillView() {
   const shape = useSearchParams().get("form");
@@ -203,6 +207,10 @@ function Refused({
 const sendProblems: Partial<Record<FillProblem, string>> = {
   "not-allowed":
     "This form isn't taking answers any more. Your answers were not sent. They are still on this device.",
+  "too-large":
+    "There's no room for one of your files where this form is kept. Your answers were not sent.",
+  unreachable:
+    "A file didn't arrive, so your answers were not sent. Check your connection and try again.",
   "too-long": "Your answers are too long to send. Shorten the longest one and try again.",
   uncertain:
     "We couldn't tell whether your answers arrived. Send them again: they will only be counted once.",
@@ -227,6 +235,17 @@ function Answering({
   const [copying, setCopying] = useState(false);
   const [status, setStatus] = useState<"writing" | "sending" | "sent">("writing");
   const [problem, setProblem] = useState<string>();
+  const [progress, setProgress] = useState<string>();
+  const [marks, setMarks] = useState<Score>();
+  /** Files wait here until they are sent. `arrived` says where each one went. */
+  const [chosen] = useState<ChosenFiles>(() => new Map());
+  const [arrived] = useState(() => new Map<string, string>());
+  const asksFiles = model.fields.filter(({ files }) => files);
+  /** A file can't be kept on the device, so neither is the answer that names it. */
+  const words = (inputs: Inputs): Inputs =>
+    Object.fromEntries(
+      Object.entries(inputs).filter(([key]) => !asksFiles.some((field) => field.key === key)),
+    );
   const [copyFailed, setCopyFailed] = useState<{ values: FormValues; form: FormModel }>();
   /** State arrives a render later than a second press; this does not. */
   const sending = useRef(false);
@@ -265,19 +284,34 @@ function Answering({
     setStatus("sending");
     setProblem(undefined);
     try {
-      await sendAnswer(form, values, {
+      const { files, values: stored } = await sendFiles(form, values, {
         id: draft.id,
         route,
         session,
+        chosen,
+        sent: arrived,
+        progress: (number, count) =>
+          setProgress(count === 1 ? "Sending the file…" : `Sending file ${number} of ${count}…`),
+      });
+      setProgress(undefined);
+      await sendAnswer(form, stored, {
+        id: draft.id,
+        route,
+        session,
+        files,
         ...(named && person ? { sender: person } : {}),
       });
       fresh();
+      chosen.clear();
+      arrived.clear();
+      if (model.quiz?.shown) setMarks(score(model, stored));
       setStatus("sent");
-      if (copying) await keepCopy(values, form);
+      if (copying) await keepCopy(stored, form);
     } catch (error) {
       setStatus("writing");
       setProblem((error instanceof FillError && sendProblems[error.problem]) || notSent);
     } finally {
+      setProgress(undefined);
       sending.current = false;
     }
   };
@@ -293,6 +327,10 @@ function Answering({
             ? "You'll find them with the other answers to this form."
             : `Whoever made “${model.label ?? "this form"}” can read them now.`}
         </p>
+        {marks && <Marks score={marks} />}
+        {model.quiz && !marks && !own && (
+          <p className="fm-muted">Whoever made it sees your marks. They aren't shown here.</p>
+        )}
         {copyFailed && (
           <div role="alert" className="fm-notice">
             <p>We couldn't keep a copy in your own storage.</p>
@@ -335,7 +373,10 @@ function Answering({
       )}
       {restored && (
         <div role="status" className="fm-notice">
-          <p>We kept the answers you had started on this device.</p>
+          <p>
+            We kept the answers you had started on this device.
+            {asksFiles.length > 0 && " Files aren't kept, so choose them again."}
+          </p>
           <Button size="sm" variant="outline" onClick={fresh}>
             Start again
           </Button>
@@ -347,13 +388,14 @@ function Answering({
           key={draft.id}
           form={model}
           inputs={draft.inputs}
+          chosen={chosen}
           change={(inputs) => {
             const next = { ...draft, inputs };
             setDraft(next);
-            keepDraft(person, shape, next);
+            keepDraft(person, shape, { ...next, inputs: words(inputs) });
           }}
           disabled={status === "sending" || closed || over}
-          submitLabel={status === "sending" ? "Sending…" : "Send answers"}
+          submitLabel={status === "sending" ? (progress ?? "Sending…") : "Send answers"}
           submit={(values, form) => void send(values, form)}
         >
           {!own && (
@@ -390,7 +432,10 @@ function Answering({
                       disabled={status === "sending"}
                       onCheckedChange={(value) => setCopying(value === true)}
                     />
-                    <span>Keep a private copy in my own storage</span>
+                    <span>
+                      Keep a private copy in my own storage
+                      {asksFiles.length > 0 && ", without the files"}
+                    </span>
                   </Label>
                 </>
               )}

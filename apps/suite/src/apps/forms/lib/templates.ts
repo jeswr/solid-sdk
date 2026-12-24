@@ -3,6 +3,7 @@ import {
   addQuestion,
   type FieldDescriptor,
   type FormModel,
+  literal,
   newForm,
   newQuestion,
   type QuestionType,
@@ -13,6 +14,9 @@ const choices = (...values: string[]) => ({
   options: values.map((value) => ({ value, termType: "Literal" as const })),
 });
 const required = { minCount: 1 };
+const planets = {
+  options: [{ ...literal("Mercury"), right: true as const }, literal("Venus"), literal("Mars")],
+};
 
 /** Build a form from its questions. Ids are made here so that every copy asks its own questions. */
 export function buildForm(
@@ -84,6 +88,20 @@ export const templates: readonly FormTemplate[] = [
         ["multiline", "What should we change?"],
         ["boolean", "Would you come again?"],
       ]),
+  },
+  {
+    id: "quiz",
+    name: "Quiz",
+    about: "Questions with right answers, marked for you",
+    build(shape) {
+      const form = buildForm(shape, { label: "Quiz", description: "How much do you know?" }, [
+        ["text", "Your name", required],
+        ["choice", "Which planet is closest to the sun?", planets],
+        ["boolean", "Sound travels faster than light.", { right: ["false"] }],
+        ["integer", "How many minutes are there in two hours?", { right: ["120"], marks: 2 }],
+      ]);
+      return { ...form, quiz: { shown: true } };
+    },
   },
   {
     id: "signup",

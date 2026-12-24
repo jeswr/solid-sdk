@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import { type Answer, answerTexts } from "./answers";
-import { asked, type FormModel } from "./questions";
+import { asked, cellsOf, type FormModel } from "./questions";
+import { score } from "./quiz";
 
 /** What starts a formula, unless it is a plain negative number, which is data. */
 const FORMULA = String.raw`(?!-\d+(?:\.\d+)?\s*(?:$|[;\t\r\n]))[=+\-@|＝＋－＠]`;
@@ -26,7 +27,8 @@ export function answersCsv(
   /** For Sheets, which keeps every cell as text and never runs one that it is given. */
   { forSheets = false } = {},
 ): string {
-  const fields = asked(form);
+  const fields = asked(form).flatMap(cellsOf);
+  const marked = answers.some(({ values }) => score(form, values));
   const cell = (value: string) => {
     const safe = forSheets ? value : value.replace(AT_START, "'").replace(INSIDE, "'");
     return `"${safe.replaceAll('"', '""')}"`;
@@ -35,12 +37,16 @@ export function answersCsv(
     [
       "Sent",
       "Says they are (not checked)",
+      ...(marked ? ["Marks", "Out of"] : []),
       ...fields.map((field) => field.label ?? "Question"),
     ].map(cell),
-    ...answers.map(({ sent, sender, values }) => [
+    ...answers.map(({ sent, sender, values, files }) => [
       cell(sent ? (forSheets ? localTime(sent) : sent.toISOString()) : ""),
       cell(sender ?? ""),
-      ...fields.map((field) => cell(answerTexts(field, values).join("; "))),
+      ...(marked
+        ? [score(form, values)].flatMap((all) => [cell(`${all?.got}`), cell(`${all?.of}`)])
+        : []),
+      ...fields.map((field) => cell(answerTexts(field, values, files).join("; "))),
     ]),
   ];
   return `${rows.map((row) => row.join(",")).join("\r\n")}\r\n`;
