@@ -3356,6 +3356,7 @@ export function createSolidDriveClient(options: {
           return copy(from, to, policy, held, scopeFor(this), opts);
         },
         scopes.get(this),
+        [to],
       );
     },
     move(from, to, ...args) {
@@ -3367,6 +3368,7 @@ export function createSolidDriveClient(options: {
           return move(from, to, args[0], args[1], held, scopeFor(this));
         },
         scopes.get(this),
+        [to],
       );
     },
     remove(url, opts) {
