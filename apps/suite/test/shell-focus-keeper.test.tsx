@@ -445,3 +445,35 @@ it("gives focus back to what opened a dialog when the page's address settled in 
   await settle();
   expect(focused()).toBe("create");
 });
+it("goes to the next row when the item that was open beside the list is deleted", async () => {
+  history.replaceState(null, "", "/tasks");
+  get("open-b").focus();
+  const table = get("row-b").parentElement as HTMLElement;
+  history.pushState(null, "", "/tasks?task=b");
+  table
+    .closest("main")
+    ?.insertAdjacentHTML(
+      "beforeend",
+      `<section id="detail"><button id="delete">Delete</button></section>`,
+    );
+  get("delete").focus();
+  history.pushState(null, "", "/tasks");
+  get("detail").remove();
+  get("row-b").remove();
+  await settle();
+  expect(get("row-c").contains(document.activeElement)).toBe(true);
+});
+it("does not land on a tick in the next row, which Space would change", async () => {
+  draw(
+    `<h1 id="title">Notes</h1><ul>${["a", "b"]
+      .map(
+        (name) =>
+          `<li id="card-${name}"><input type="checkbox" id="tick-${name}"><button id="body-${name}">Note ${name}</button></li>`,
+      )
+      .join("")}</ul>`,
+  );
+  get("body-a").focus();
+  get("card-a").remove();
+  await settle();
+  expect(focused()).toBe("card-b");
+});

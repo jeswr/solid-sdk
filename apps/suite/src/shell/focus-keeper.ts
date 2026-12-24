@@ -21,6 +21,7 @@ const FOCUSABLE =
 const TYPED = 'input, textarea, select, [contenteditable="true"]';
 /** Buttons that act at once. A menu's button only opens it. */
 const ACTS = "button:not([aria-haspopup]), [role='button']:not([aria-haspopup])";
+const TICKS = 'input[type="checkbox"], [role="checkbox"], [role="switch"]';
 const REMOVES =
   /^((remove|delete|discard|clear|take|leave|revoke|unpin|unlike|archive|undo)\b|[×✕])/i;
 const REMEMBERED = 20;
@@ -150,7 +151,9 @@ export function keepFocus(): () => void {
 
   /** Whether a second Enter, meant for the control that was lost, would do something here. */
   const unsafe = (control: Element, { el, hole }: Place) => {
-    if (!control.matches(ACTS)) return false;
+    // Nor would Space, unless it was a tick that was lost.
+    const ticks = control.matches(TICKS) && !el.matches(TICKS);
+    if (!ticks && !control.matches(ACTS)) return false;
     const row = control.closest(ROW);
     if (row && !row.contains(hole?.parent ?? null)) return true;
     return (
@@ -237,8 +240,17 @@ export function keepFocus(): () => void {
     clearTimeout(timer);
     timer = undefined;
     if (!nothingFocused()) return;
-    const back = returning ? twin(left.get(address())) : undefined;
-    if (back && focus(back)) return;
+    if (returning) {
+      const here = address();
+      // The list may have been there all along, beside the item, and the row may have gone since.
+      const row = places.findLast(
+        ({ url, area, overlay, el }) =>
+          url === here && !overlay && area?.matches("main") && !el.matches("h1"),
+      );
+      if (row && (focus(row.el) || beside(row))) return;
+      const back = twin(left.get(here));
+      if (back && focus(back)) return;
+    }
     const waiting = Date.now() < until;
     // The list that is being returned to may still be loading; its heading is there already.
     if (!(returning && waiting && left.has(address())) && toHeading()) return;
@@ -345,7 +357,9 @@ export function keepFocus(): () => void {
     // opens this dialog already has focus.
     if (overlay && last && !last.overlay && last.el.isConnected) last.url = url;
     places = [
-      ...places.filter((place) => place.el !== target && place.url === url).slice(1 - REMEMBERED),
+      ...places
+        .filter(({ el, url: at }) => el !== target && (at === url || el.isConnected))
+        .slice(1 - REMEMBERED),
       { el: target, url, overlay, area, signature },
     ];
     if (!overlay && area?.matches("main") && target.matches(FOCUSABLE) && !target.matches("h1"))

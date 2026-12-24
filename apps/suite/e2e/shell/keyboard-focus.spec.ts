@@ -57,13 +57,15 @@ for (const [path, name] of [
   });
 
 for (const path of ["/slides", "/whiteboard", "/docs"])
-  test(`deleting in ${path} moves to the next one's menu`, async ({ page }) => {
+  test(`deleting in ${path} moves to the next one`, async ({ page }) => {
     await page.goto(path);
     const menus = main(page).getByRole("button", { name: /^(Options|Actions|More|Menu)\b.* for / });
     await menus.nth(1).waitFor();
     const second = (await menus.nth(1).getAttribute("aria-label")) ?? "";
     await choose(page, menus.first(), /^(Delete|Move to trash)/i);
-    await expect(page.getByRole("button", { name: second, exact: true })).toBeFocused();
+    // Slides goes to the presentation itself, the others to its menu.
+    const next = path === "/slides" ? second.replace(/^.*? for /, "") : second;
+    await expect(page.getByRole("button", { name: next, exact: true })).toBeFocused();
   });
 
 test("and to the menu's button when it was opened from a menu", async ({ page }) => {
