@@ -118,6 +118,7 @@ const config: NextConfig = {
         minChunks: 12,
         enforce: true,
         priority: 4,
+        type: /^javascript/,
         test: (module: { size(): number }) => module.size() <= 8000,
       };
       config.plugins.push(

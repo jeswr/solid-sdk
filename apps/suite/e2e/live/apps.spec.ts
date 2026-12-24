@@ -194,7 +194,7 @@ const dropped = async (page: Page, name: string, text: string) => {
 
 test("Connect adds a bank statement to Money, once", async ({ page }) => {
   // Money opens an account on this month.
-  const today = new Date().toISOString().slice(0, 10).split("-").reverse().join("/");
+  const today = new Date().toLocaleDateString("en-GB");
   const statement = `Transaction ID,Date,Time,Type,Name,Emoji,Category,Amount,Currency,Local amount,Local currency
 tx-1,${today},12:00:00,Card payment,Seed merchant,,Shopping,-5.25,GBP,-5.25,GBP
 `;

@@ -348,7 +348,7 @@ describe("pending statement recovery", () => {
   // Community Solid Server gives no version in its answer to a save. Every import stopped there,
   // with the plan saved and no transactions.
   it("imports from a server whose saves name no version", async () => {
-    const quiet = (client: MoneyClient) =>
+    const quiet = <C extends MoneyClient>(client: C) =>
       intercept(client, async (url, init) => {
         if (init?.method !== "PUT") return undefined;
         const response = await client.fetch(url, init);
@@ -361,14 +361,14 @@ describe("pending statement recovery", () => {
     expect(await allTransactions(client)).toHaveLength(3);
     expect(await importStatus(client, text)).toBe("completed");
 
-    // Another window that changes the plan between the save and the read back is never replaced.
+    // Another window that resumes the same import between the save and the read back wins.
     const f = await importFixture();
     const journal = `statements/${statementId(text)}.import.json`;
     const raced = intercept(f.client, async (url, init) => {
       if (init?.method !== "PUT" || !url.endsWith(".json")) return undefined;
       const response = await f.client.fetch(url, init);
       const etag = response.headers.get("etag") as string;
-      const other = { ...JSON.parse(String(init.body)), currency: "EUR" };
+      const other = { ...JSON.parse(String(init.body)), attempt: "another window" };
       await f.store.put(journal, JSON.stringify(other), "application/json", { etag });
       response.headers.delete("etag");
       return response;
