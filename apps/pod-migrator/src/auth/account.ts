@@ -106,8 +106,7 @@ export async function readOldAccount(
     () => !signal?.aborted,
   );
   /** Only documents in the old pod: a profile must not send this sign-in anywhere else. */
-  const read = async (address: string): Promise<Store | undefined> => {
-    const url = withoutHash(address);
+  const read = async (url: string): Promise<Store | undefined> => {
     if (url === card.url) return card.dataset;
     if (!isWithinPodScope(source.root, url)) return undefined;
     try {
@@ -118,27 +117,56 @@ export async function readOldAccount(
       return undefined;
     }
   };
-  const readAll = async (urls: string[]) =>
-    (await Promise.all([...new Set(urls)].map(read))).filter((found) => found !== undefined);
+  const readAll = async (addresses: string[]) => {
+    const urls = [...new Set(addresses.map(withoutHash))];
+    const found = await Promise.all(urls.map(async (url) => ({ url, dataset: await read(url) })));
+    return found.flatMap(({ url, dataset }) => (dataset ? [{ url, dataset }] : []));
+  };
+  /** Whether somebody without an account can read it. */
+  const open = async (url: string): Promise<boolean> => {
+    try {
+      const init = { credentials: "omit", redirect: "manual", signal } as const;
+      const response = await reader.publicFetch(url, init);
+      await response.body?.cancel();
+      return response.status === 200;
+    } catch {
+      signal?.throwIfAborted();
+      return false;
+    }
+  };
   const person = (dataset: Store) => new Node(webId, dataset, DataFactory);
   const me = person(card.dataset);
   const profiles = [
-    card.dataset,
+    card,
     ...(await readAll([
       ...me.links(`${RDFS}seeAlso`),
       ...me.links(`${FOAF}isPrimaryTopicOf`),
       ...new Document(card.dataset, DataFactory).describing(webId),
     ])),
   ];
-  const named = (documents: Store[], predicate: string) =>
-    documents.flatMap((dataset) => person(dataset).links(SOLID + predicate));
+  const named = (documents: { dataset: Store }[], predicate: string) =>
+    documents.flatMap(({ dataset }) =>
+      person(dataset)
+        .links(SOLID + predicate)
+        .map(withoutHash),
+    );
   const preferences = await readAll(
-    profiles.flatMap((dataset) => person(dataset).links(`${PIM}preferencesFile`)),
+    profiles.flatMap(({ dataset }) => person(dataset).links(`${PIM}preferencesFile`)),
   );
-  const listed = named(profiles, "publicTypeIndex").map(withoutHash);
-  const unlisted = named([...profiles, ...preferences], "privateTypeIndex").map(withoutHash);
+  // A link says what a list is meant to be, and its rules who reads it. Only a list that everyone
+  // can read and find, by documents that everyone can read, was public.
+  const listed: string[] = [];
+  if (await open(card.url))
+    for (const profile of profiles)
+      if (profile === card || (await open(profile.url)))
+        for (const url of named([profile], "publicTypeIndex"))
+          if (await open(url)) listed.push(url);
+  const others = [
+    ...named(profiles, "publicTypeIndex"),
+    ...named([...profiles, ...preferences], "privateTypeIndex"),
+  ].filter((url) => !listed.includes(url));
   const registrations = async (urls: string[], index: Registration["index"]) =>
-    (await readAll(urls)).flatMap((dataset) =>
+    (await readAll(urls)).flatMap(({ dataset }) =>
       [...new Document(dataset, DataFactory).registrations].flatMap((entry) =>
         entry
           .links(`${SOLID}forClass`)
@@ -155,15 +183,11 @@ export async function readOldAccount(
   const account: OldAccount = {
     registrations: [
       ...(await registrations(listed, "public")),
-      // An index that the profile also lists publicly is public already.
-      ...(await registrations(
-        unlisted.filter((url) => !listed.includes(url)),
-        "private",
-      )),
+      ...(await registrations(others, "private")),
     ],
   };
-  const name = profiles.map((dataset) => person(dataset).name).find(Boolean);
-  const photo = profiles.map((dataset) => person(dataset).photo).find(Boolean);
+  const name = profiles.map(({ dataset }) => person(dataset).name).find(Boolean);
+  const photo = profiles.map(({ dataset }) => person(dataset).photo).find(Boolean);
   if (name) account.name = name;
   if (photo) account.photo = photo;
   return account;
@@ -210,18 +234,21 @@ export function movedRegistrations(
 /** Whether what an address names really arrived in the new pod in this run or an earlier one. */
 export function arrived(plan: MigrationPlan, result: MigrationResult, address: string): boolean {
   const url = withoutHash(address);
-  if (!url.endsWith("/")) return result.copied.includes(url);
-  if (result.copied.some((copied) => copied.startsWith(url))) return true;
+  const folder = url.endsWith("/");
+  if (result.copied.some((copied) => copied === url || (folder && copied.startsWith(url))))
+    return true;
   const old = plan.resources.find((resource) => resource.targetUrl === url)?.sourceUrl;
   const skipped = result.skipped.find((entry) => entry.url === old);
-  // A folder that was there already and is kept: what the entry names is in it.
-  return Boolean(old) && (!skipped || skipped.reason === reasons.already);
+  // The same file, or a folder that is kept, was there already.
+  return Boolean(old) && (skipped ? skipped.reason === reasons.already : folder);
 }
 
 export interface NewAccount {
   root: string;
   webId: string;
   fetch: typeof fetch;
+  /** Never signs in: shows whether a new private list is really private. */
+  publicFetch: typeof fetch;
 }
 
 /** Adds entries to the new account's own lists, keeping what is there, and reads them back. */
@@ -238,7 +265,12 @@ export async function addRegistrations(
       storage: account.root,
       signal,
     });
-    const lists = createTypeIndex({ storage, features, profile: account.webId });
+    const lists = createTypeIndex({
+      storage,
+      features,
+      profile: account.webId,
+      publicFetch: account.publicFetch,
+    });
     for (const [done, entry] of entries.entries()) {
       signal?.throwIfAborted();
       const { forClass, location, folder, index } = entry;

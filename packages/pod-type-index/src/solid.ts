@@ -33,6 +33,9 @@ import type { FoundRegistration, TypeIndexOptions, TypeSource } from "./types.js
 
 // Hoisted (not inline) for bundler-lexer safety; no `g`/`y` flag, so no shared `lastIndex` state.
 const STRONG_ETAG_PATTERN = /^"[\x21\x23-\x7E\x80-\xFF]*"$/;
+const EVERYONE_READS_PATTERN = /public="[^"]*\bread\b/i;
+/** Answers to a request without a sign-in that say the document is not for everyone. */
+const REFUSED = [401, 403, 404];
 const MAX_DOCUMENTS = 64;
 const MAX_RESULTS = 10_000;
 
@@ -106,7 +109,11 @@ function rawCount(subject: Resource, predicate: string): number {
 export function solidIndex(
   storage: StorageClient,
   profile: string,
-  ownerOnlyInside?: TypeIndexOptions["ownerOnlyInside"],
+  {
+    ownerOnlyInside,
+    fetch: signedIn,
+    publicFetch,
+  }: Pick<TypeIndexOptions, "ownerOnlyInside" | "fetch" | "publicFetch"> = {},
 ) {
   const normalized = requireScoped(storage, profile);
   const profileUrl = documentUrl(normalized);
@@ -251,6 +258,43 @@ export function solidIndex(
     throw error("forbidden", storage.root, "PUT");
   }
 
+  /** Whether a private document is open to everyone. Throws when `publicFetch` can't settle it. */
+  async function openToEveryone(url: string, signal: AbortSignal): Promise<boolean> {
+    const init = { method: "HEAD", redirect: "manual", signal } as const;
+    if (publicFetch) {
+      const { ok, status } = await publicFetch(url, { ...init, credentials: "omit" });
+      if (!ok && !REFUSED.includes(status)) throw error("forbidden", url, "PUT");
+      return ok;
+    }
+    // No answer here is no evidence, as from a server that sends no such header.
+    const head = await signedIn?.(url, init).catch(() => undefined);
+    return EVERYONE_READS_PATTERN.test(head?.headers.get("wac-allow") ?? "");
+  }
+
+  /**
+   * Makes a private document without its contents. A session that signs every request sees its own
+   * access in a folder everyone can read as well, so only the document itself shows who reads it.
+   */
+  async function saveBlank(document: RdfReadResult, signal: AbortSignal): Promise<void> {
+    await save(document, true, signal, true);
+    let refusal: unknown = error("forbidden", document.url, "PUT");
+    try {
+      if (!(await openToEveryone(document.url, signal))) return;
+    } catch (cause) {
+      refusal = cause;
+    }
+    try {
+      // Also after the caller stopped, which may be why the check failed.
+      const signal = deadline();
+      // Not something else that came in its place.
+      const { etag } = await storage.head(document.url, { signal, revalidate: true });
+      if (etag) await storage.delete(document.url, { ifMatch: etag, signal });
+    } catch {
+      // An empty document may stay. The next registration checks it again before filling it.
+    }
+    throw refusal;
+  }
+
   async function save(
     document: RdfReadResult,
     fresh: boolean,
@@ -316,6 +360,11 @@ export function solidIndex(
     callerSignal?: AbortSignal,
   ) {
     const signal = deadline(callerSignal);
+    /** Private documents that were seen not to be open to everyone. */
+    const checked = new Set<string>();
+    /** Whether to make this private document empty first, to see who can read it. */
+    const unchecked = (url: string) =>
+      visibility === "private" && Boolean(publicFetch ?? signedIn) && !checked.has(url);
     for (let attempt = 0; ; attempt++) {
       throwIfAborted(callerSignal, profileUrl, remove ? "DELETE" : "PUT");
       try {
@@ -328,6 +377,8 @@ export function solidIndex(
         let hostOwner = owner;
         let hostFresh = false;
         let preferencesUrl: string | undefined;
+        /** Private documents that are there, and are to hold or lead to what is added. */
+        const present: string[] = [];
         // Read old private links on profiles for compatibility; new links live in preferences.
         let url = single(links(owner, predicate, true));
         if (remove && visibility === "private" && url) {
@@ -344,6 +395,7 @@ export function solidIndex(
           const preferences = await read(preferencesUrl);
           if (!preferences && remove) return;
           hostFresh = preferences === undefined;
+          if (preferences) present.push(preferences.url);
           host = preferences ?? emptyDocument(preferencesUrl);
           hostOwner = profileResource(host, owner.value);
           url = single(links(hostOwner, PRIVATE, true));
@@ -352,6 +404,16 @@ export function solidIndex(
         url ??= new URL(`settings/${visibility}TypeIndex.ttl`, storage.root).href;
         const existing = await read(url);
         if (!existing && remove) return;
+        if (existing) present.unshift(url);
+        if (!existing && unchecked(url)) {
+          const blank = emptyDocument(url);
+          markIndex(blank, visibility);
+          await saveBlank(blank, signal);
+          checked.add(url);
+          // It is there now, so the next pass fills it like any other.
+          attempt--;
+          continue;
+        }
         const document = existing ?? emptyDocument(url);
         const docSubject = resource(document, url);
         if (existing && !docSubject.iris(TYPE).includes(INDEX)) {
@@ -369,6 +431,12 @@ export function solidIndex(
             )
           );
         });
+        const linked = links(hostOwner, predicate, true).includes(url);
+        if (publicFetch && !remove && (matching.length === 0 || !linked))
+          for (const document of present.filter(unchecked)) {
+            if (await openToEveryone(document, signal)) throw error("forbidden", document, "PUT");
+            checked.add(document);
+          }
         let changed = false;
         if (remove) {
           for (const reg of matching) {
@@ -395,7 +463,13 @@ export function solidIndex(
         }
         if (changed) await save(document, !existing, signal, visibility === "private");
         if (remove) return;
-        if (!links(hostOwner, predicate, true).includes(url)) {
+        if (!linked) {
+          if (hostFresh && unchecked(host.url)) {
+            await saveBlank(host, signal);
+            checked.add(host.url);
+            attempt--;
+            continue;
+          }
           pointer(hostOwner, predicate).add(url);
           await save(host, hostFresh, signal, visibility === "private");
         }

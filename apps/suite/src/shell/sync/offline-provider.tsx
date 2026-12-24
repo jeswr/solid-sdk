@@ -39,13 +39,8 @@ import {
   type OutboxSnapshot,
   outboxKey,
 } from "../lib/outbox";
-import {
-  clearRecentItems,
-  isRecordablePath,
-  parseRecentItems,
-  recentItemsKey,
-  recordRecentItem,
-} from "../lib/recent-items";
+import { isRecordablePath, parseRecentItems, recordRecentItem } from "../lib/recent-items";
+import { clearRecentItems, recentItemsKey } from "../lib/recent-items-storage";
 import { useAccounts } from "../session/accounts-provider";
 import type { SuiteAccount } from "../session/types";
 import { useAllPreferences } from "../settings/preferences";

@@ -25,6 +25,9 @@ export const widerTop =
   "More people can look into the top folder of your new pod than into the old one. They can see the names of what you copy there, and may be able to add things. They can open a file only if they could before.";
 export const emptyFile =
   "The file in the new pod is empty. An earlier move may have stopped before copying it.";
+/** What replacing such a file does, unlike replacing one that has something in it. */
+export const fillEmpty =
+  "If its permissions are still as the earlier move left them, it also gets the sharing it had. Otherwise they stay as they are.";
 
 const copyIntoFolder: Words = {
   label: "Copy into the folder that is there",
@@ -104,6 +107,22 @@ export const kindWords: Record<ReportKind, KindWords> = {
       "per-resource": keepBoth,
     },
   },
+  "not-shared": {
+    title: "Files that only you can open now",
+    about:
+      "These files are in your new pod already, and only you can open them there. In the old pod other people, or your old account, could open them too. This app can’t tell why: an earlier move may have stopped too soon, for example on another device, or you made them private yourself.",
+    options: {
+      "owner-only": {
+        label: "Keep them private",
+        effect: "Choose this if you made them private. You can still share them later.",
+      },
+      "per-resource": {
+        label: "Share them again as in the old pod",
+        effect:
+          "Choose this to finish a move that stopped. The people who could open them in the old pod can then open them in the new one.",
+      },
+    },
+  },
   "group-unsupported": {
     title: "Access through groups",
     about: "The new pod can’t follow a group as its members change.",
@@ -154,7 +173,7 @@ export const kindWords: Record<ReportKind, KindWords> = {
   "name-conflict": {
     title: "Names the new pod can’t hold",
     about:
-      "The new pod can’t have a file and a folder with the same name side by side, or a slash inside a name. Rename them in the old pod and plan again, or leave them out.",
+      "The new pod can’t have a file and a folder with the same name side by side. It also can’t hold a name with a slash in it, one that ends like “note$.txt”, or one with a percent sign and a code such as “%2E”. Rename these in the old pod and plan again, or leave them out.",
     options: { skip: { label: "Leave it out", effect: "It stays in the old pod only." } },
   },
   "access-grants-dropped": {
@@ -176,6 +195,11 @@ export const kindWords: Record<ReportKind, KindWords> = {
     about:
       "It can do there what it can do in the old pod, which may include editing. Remove its access after the move if you no longer use it.",
   },
+  "source-owner-dropped": {
+    title: "Your old account gets no access to the copies",
+    about:
+      "Your new account owns everything. Like anyone, your old account can still open what is open to everyone.",
+  },
   "metadata-skipped": {
     title: "Server settings and descriptions are not copied",
     about:
@@ -191,10 +215,17 @@ export function noteWords({ kind, id }: Pick<ReportItem, "kind" | "id">): KindWo
       about:
         "Your new pod has folders with these names, but there other people could change what is in them. So that your files stay safe, they go to a new folder next to it.",
     };
+  if (kind === "name-conflict")
+    return {
+      title: "Copied under a new name",
+      about:
+        "Many services keep names that end in .acl, .acr or .meta for themselves. These are your own files, so they are copied with a longer name.",
+    };
   if (kind === "target-exists")
     return {
       title: "Already in your new pod",
-      about: "The new pod has the same files, so they are not copied again.",
+      about:
+        "The new pod has the same files, so they are not copied again. If your last move in this tab stopped before it shared some of them, they are shared now as in the old pod.",
     };
   return kindWords[kind];
 }

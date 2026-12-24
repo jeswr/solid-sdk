@@ -9,6 +9,7 @@ export const reasons = {
   leftOut: "You left it out",
   notChosen: "You chose not to copy it",
   name: "The new pod can't hold this name",
+  tooBig: "It is too big for the room that is left, or for the new service",
   full: "The new pod is full",
   cancelled: "You stopped the move before this file arrived",
   unfinished: "The move stopped before this file arrived",
@@ -33,6 +34,38 @@ export function nameBeside(url: string, attempt: number): string {
   const mark = `-from-old-pod${attempt > 1 ? `-${attempt}` : ""}`;
   // Folders have no extension: "v1.2/" stays together.
   return slash ? `${holder}${name}${extension}${mark}/` : `${holder}${name}${mark}${extension}`;
+}
+
+/** The same name with an ending that a server does not keep for itself: `backup.meta.txt`. */
+export const withoutReservedEnding = (url: string): string =>
+  url.endsWith("/") ? nameBeside(url, 1) : `${url}.txt`;
+
+/** The name that `nameBeside` made this one from, if it could be such a name. */
+export const nameBefore = (url: string): string | undefined => {
+  const parts = /^(.*\/[^/]+?)-from-old-pod(?:-\d+)?(\.[^./]+)?$/.exec(url);
+  return parts ? `${parts[1]}${parts[2] ?? ""}` : undefined;
+};
+
+/** Whether something is one of these, or in a folder that is. */
+export const isUnder = (url: string, places: readonly string[]): boolean =>
+  places.some((place) => url === place || (place.endsWith("/") && url.startsWith(place)));
+/** Whether the person left out everything that an item of the report is about. */
+export const isLeftOut = (item: ReportItem, leaveOut: readonly string[]): boolean =>
+  (item.affected ?? [item.resourceUrl]).every((url) => isUnder(url, leaveOut));
+
+/** The question about copies that only their new owner can open. */
+export const shareAgainId = (root: string): string => `not-shared:${root}:`;
+
+/** Where a run keeps its own record in this browser. */
+export const RUN_RECORD = "pod-migrator:last-run";
+/** Copies that the last run recorded in this browser made, and could not share before it ended. */
+export function leftUnshared(): string[] {
+  try {
+    const record = JSON.parse(globalThis.sessionStorage.getItem(RUN_RECORD) as string);
+    return record.unshared.filter((url: unknown) => typeof url === "string");
+  } catch {
+    return []; // No record, or none that can be read: then the person is asked.
+  }
 }
 
 /** Whether this question's "per-resource" copies a file next to the one that is there. */

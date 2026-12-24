@@ -5,7 +5,7 @@ import { countQueuedContactChanges } from "@/apps/contacts/state/offline-cache";
 import { countQueuedNotesFor } from "@/apps/notes/lib/offline/keys";
 import { KEPT_DATABASES, settleCopies, type UnsavedCopies } from "@/lib/session/device-databases";
 import { clearCopiedKeys, countUnsavedKeys } from "@/lib/session/device-storage";
-import { clearRecentItems } from "./recent-items";
+import { clearRecentItems } from "./recent-items-storage";
 
 export interface KeptChanges {
   /** Notes made offline. */

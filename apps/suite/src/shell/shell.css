@@ -303,7 +303,18 @@
 @media print {
   /* Nothing can be made on paper. */
   .suite-shell.suite-shell
-  :is(.suite-in-sidebar, .con-new-contact, .media-add, .pho-upload-mobile, .hm-get-started) {
+  :is(
+    .suite-in-sidebar,
+    .con-new-contact,
+    .media-add,
+    .pho-upload-mobile,
+    .hm-get-started,
+    .sld-new,
+    .notes-capture-collapsed,
+    .tsk-add-row > .tsk-ghost,
+    .tsk-add-section,
+    .tsk-empty-add
+  ) {
     display: none;
   }
 }
@@ -466,6 +477,10 @@
     position: absolute;
     bottom: var(--space-2);
   }
+  /* Photos' is drawn in the header, which it would be placed by: count down from the top. */
+  .suite-shell.suite-shell .suite-topbar .pho-upload-mobile {
+    inset-block: calc(100dvh - 40px - var(--space-2)) auto;
+  }
   .suite-shell.suite-shell
     :is(
       [class*="-fab"]:not([class*="-fab-slot"]),
@@ -482,7 +497,7 @@
     min-height: 40px;
   }
   html:has(.suite-shell .suite-main) [data-sonner-toaster][data-y-position="bottom"] {
-    bottom: var(--space-2);
+    bottom: calc(40px + 2 * var(--space-2));
   }
 }
 /* An iPhone zooms the page into any field with smaller text, whatever an app's own rule says of it.

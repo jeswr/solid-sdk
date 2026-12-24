@@ -4,8 +4,8 @@ import { Group } from "@solid/object";
 import { DataFactory } from "n3";
 import { readAccess, writeAccess } from "./access.js";
 import { movedContent } from "./content.js";
-import { reasons } from "./places.js";
-import { executions, proveExecutionPhases } from "./planner.js";
+import { RUN_RECORD, reasons } from "./places.js";
+import { executions, getsSharing, proveExecutionPhases } from "./planner.js";
 import {
   assertNotWider,
   effectivePolicy,
@@ -33,6 +33,12 @@ import type {
   PodSide,
   Progress,
 } from "./types.js";
+
+/**
+ * Services such as Cloudflare, in front of a pod server, refuse a larger request themselves. A page
+ * can't read that answer, so it looks like a lost connection.
+ */
+const LARGEST_REQUEST = 100_000_000;
 
 export async function executeMigration(
   executable: ExecutablePlan,
@@ -66,9 +72,15 @@ export async function executeMigration(
     log: [],
   };
   let current = state.target.root;
+  const active = resources.filter((entry) => !entry.skipped);
+  /** Copies that wait for their sharing, kept in the record so that another run can finish it. */
+  const waiting = new Set(
+    active.filter((entry) => entry.shareOnly).map((entry) => entry.state.resource.targetUrl),
+  );
   function persist(): void {
+    result.unshared = waiting.size ? [...waiting] : undefined;
     try {
-      globalThis.sessionStorage?.setItem("pod-migrator:last-run", JSON.stringify(result));
+      globalThis.sessionStorage?.setItem(RUN_RECORD, JSON.stringify(result));
     } catch {
       /* Storage quota/privacy settings must not interrupt safe locking. */
     }
@@ -80,8 +92,11 @@ export async function executeMigration(
   function progress(phase: Progress["phase"], done: number, total: number, url: string): void {
     opts.onProgress?.({ phase, done, total, current: url });
   }
-  const active = resources.filter((entry) => !entry.skipped);
-  for (const entry of resources.filter((entry) => entry.skipped))
+  persist();
+  const stillPrivate = resources.filter((entry) => entry.staysPrivate);
+  if (stillPrivate.length)
+    result.stillPrivate = stillPrivate.map((entry) => entry.state.resource.targetUrl);
+  for (const entry of resources.filter((entry) => entry.skipped || entry.shareOnly))
     result.skipped.push({
       url: entry.state.resource.sourceUrl,
       reason:
@@ -103,15 +118,14 @@ export async function executeMigration(
   const bytesCopied = new Map<string, { bytes: Uint8Array; contentType: string }>();
   const written = new Map<string, EffectivePolicy>();
   const oldLinks: string[] = [];
+  const tooBig = new Set<string>();
   const checkCancel = () => opts.signal?.throwIfAborted();
   /** Created in the step that is running, so still empty. */
   let created: string | undefined;
-  /** Nothing more fits: say so once, and take back the empty item that was being filled. */
-  async function podFull(error: unknown): Promise<void> {
-    if (!(error instanceof PodFullError)) throw error;
-    if (!result.stopped) result.failed.push({ url: current, error: error.message });
-    result.stopped = "quota";
-    log("warn", `${error.message}; stopped at ${current}`);
+  /** Whether the bytes of a file are on their way, and not the small things around it. */
+  let filling = false;
+  /** Takes back the empty item that was being filled. */
+  async function takeBack(): Promise<void> {
     const item = created;
     created = undefined;
     if (item === undefined) return;
@@ -124,6 +138,19 @@ export async function executeMigration(
     } catch {
       log("warn", `An empty item stays at ${item}`);
     }
+  }
+  /** Nothing more fits: say so once. */
+  async function podFull(error: unknown, sharing = false): Promise<void> {
+    if (!(error instanceof PodFullError)) throw error;
+    if (!result.stopped)
+      result.failed.push({
+        url: current,
+        error: error.message,
+        ...(sharing ? { sharing: true as const } : {}),
+      });
+    result.stopped = "quota";
+    log("warn", `${error.message}; stopped at ${current}`);
+    await takeBack();
   }
   async function currentDocuments(
     side: PodSide,
@@ -330,7 +357,7 @@ export async function executeMigration(
         );
     }
     proveExecutionPhases(state, resources, targetDocs);
-    const files = active.filter((e) => e.state.resource.kind === "resource");
+    const files = active.filter((e) => e.state.resource.kind === "resource" && !e.shareOnly);
     const places = new Map(
       resources.map(({ state: { resource } }) => [resource.sourceUrl, resource.targetUrl]),
     );
@@ -414,29 +441,59 @@ export async function executeMigration(
       }
       if (!etag) throw new TypeError("Safe content writes require an ETag");
       checkCancel();
-      requireStored(await state.target.http.put(current, bytes, { contentType, ifMatch: etag }));
+      filling = true;
+      requireStored(
+        await state.target.http
+          .put(current, bytes, { contentType, ifMatch: etag })
+          .catch((error: unknown) => {
+            throw bytes.length > LARGEST_REQUEST ? new PodFullError() : error;
+          }),
+      );
+      filling = false;
       created = undefined;
       bytesCopied.set(current, { bytes, contentType });
       result.copied.push(current);
+      if (entry.opens && getsSharing(entry)) waiting.add(current);
       log("info", `Copied ${current}`);
       progress("copy", index + 1, files.length, current);
     };
+    /**
+     * The size of the first file that was refused. One that is no smaller can't fit either, and one
+     * over the largest request says nothing about the room that is left.
+     */
+    let refused = Number.POSITIVE_INFINITY;
     try {
       for (const [index, entry] of containers.entries()) await lockFolder(index, entry);
-      for (const [index, entry] of files.entries()) await copyFile(index, entry);
+      for (const [index, entry] of files.entries()) {
+        const { sourceUrl, targetUrl } = entry.state.resource;
+        const size = validated.get(targetUrl)?.bytes.length as number;
+        if (size < refused)
+          try {
+            await copyFile(index, entry);
+            continue;
+          } catch (error) {
+            // Others may still fit, unless a smaller one was refused as well.
+            const first = refused === Number.POSITIVE_INFINITY;
+            if (!(error instanceof PodFullError && filling && first)) throw error;
+            filling = false;
+            refused = Math.min(size, LARGEST_REQUEST + 1);
+            await takeBack();
+          }
+        log("warn", `${targetUrl} is too big for the new pod`);
+        tooBig.add(sourceUrl);
+        result.skipped.push({ url: sourceUrl, reason: reasons.tooBig });
+      }
     } catch (error) {
       await podFull(error);
     }
-    // After a full pod, only what arrived gets its sharing and is checked.
-    const arrived = result.stopped
-      ? active.filter(({ state: { resource, exists } }) =>
-          resource.kind === "container"
-            ? exists || written.has(resource.targetUrl)
-            : bytesCopied.has(resource.targetUrl),
-        )
-      : active;
+    // Only what arrived gets its sharing and is checked.
+    const arrived = active.filter(({ shareOnly, state: { resource, exists } }) =>
+      resource.kind === "container"
+        ? exists || written.has(resource.targetUrl)
+        : shareOnly || bytesCopied.has(resource.targetUrl),
+    );
     const grants = arrived
-      .filter((e) => e.decision !== "overwrite")
+      .filter(getsSharing)
       .sort((a, b) => b.state.resource.targetUrl.length - a.state.resource.targetUrl.length);
     const finalPolicy = (entry: (typeof active)[number]) =>
       entry.decision === "merge"
@@ -477,15 +534,17 @@ export async function executeMigration(
         policy,
         entry.decision === "merge" ? entry.state.targetDocument : undefined,
       );
+      waiting.delete(current);
       progress("grant", index + 1, grants.length, current);
     };
     for (const [index, entry] of grants.entries())
       try {
         await share(index, entry);
       } catch (error) {
-        await podFull(error);
+        await podFull(error, true);
         result.sharingLeft = grants
           .slice(index)
+          .filter((entry) => entry.shared)
           .map(({ state: { resource } }) => resource.targetUrl);
         break;
       }
@@ -560,6 +619,8 @@ export async function executeMigration(
   for (const entry of active)
     if (
       entry.state.resource.kind === "resource" &&
+      !entry.shareOnly &&
+      !tooBig.has(entry.state.resource.sourceUrl) &&
       !result.copied.includes(entry.state.resource.targetUrl) &&
       !(result.stopped && result.failed[0]?.url === entry.state.resource.targetUrl)
     )

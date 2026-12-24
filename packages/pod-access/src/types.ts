@@ -15,6 +15,7 @@ export type ReportKind =
   | "deny-unsupported"
   | "owner-mapped"
   | "source-owner-kept"
+  | "source-owner-dropped"
   | "inheritance-narrowed"
   | "resource-unreadable"
   | "acl-unreadable"

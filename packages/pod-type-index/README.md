@@ -105,6 +105,10 @@ be created, `checkPresetAccess({ …, url: document, acpDialect: "detect" })`, b
 name. Without it registration on such a pod fails with `forbidden` unless the index exists. It is not asked where the
 root or its access document came with the session's own access. Rules the server's operator set above the pod can escape
 those checks.
+A session that signs every request sees its own access everywhere, also in a folder everyone can read. So with
+`publicFetch` (a transport that never signs in) or, without it, `fetch` (whose `WAC-Allow` header is read), a new private
+document is first made without its contents. If everyone can read it there, it is deleted and registration fails with
+`forbidden`. With neither, this is not checked.
 Only a confirmed 404 permits creation. `storage.create` uses a decoded `name` when it reproduces
 the target URL and `exactUrl` when encoding the name would change a link. Both use a Solid PUT
 with `If-None-Match: *`. Edits require a strong observed ETag and `writeRdf` with `ifMatch`;

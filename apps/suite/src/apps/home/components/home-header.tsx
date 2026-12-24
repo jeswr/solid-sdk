@@ -7,6 +7,7 @@ import Link from "next/link";
 import { AppHeading } from "@/shell/app-frame";
 import type { DomainItem } from "../lib/model/discovery";
 import { isSettingsFile, sortItems } from "../lib/model/discovery";
+import { PROFILE_PUBLIC } from "../lib/permissions/view";
 import {
   asOfTime,
   firstName,
@@ -136,7 +137,11 @@ export function HomePod({
                 {sharedPublicly(access)} {sharedPublicly(access) === 1 ? "item" : "items"}
               </p>
             ) : access && access !== "failed" && access.publicItems > 0 ? (
-              <p className="hm-muted">Your profile is public so people can find you.</p>
+              <p className="hm-muted">
+                {access.publicProfile
+                  ? PROFILE_PUBLIC
+                  : "The only public parts of your pod are ones it was set up with."}
+              </p>
             ) : null}
             {!access ? (
               <p className="hm-muted">Checking who has access…</p>

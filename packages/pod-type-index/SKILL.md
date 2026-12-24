@@ -9,10 +9,11 @@ description: Use when discovering or registering Solid classes with @jeswr/pod-t
 # @jeswr/pod-type-index
 
 Read README.md and `skills/solid-type-index/SKILL.md` before changing this package.
-`createTypeIndex({ storage, features, profile, fetch?, ownerOnlyInside? })` exposes `find`, `findAll`, `register`,
+`createTypeIndex({ storage, features, profile, fetch?, publicFetch?, ownerOnlyInside? })` exposes `find`, `findAll`, `register`,
 `unregister`, and LWS `listClasses`. The factory is synchronous and performs no requests.
 Use only the public storage-client surface for storage I/O. The optional guarded authenticated
-fetch is exclusively for LWS QUERY; absence fails closed. Never reach into storage backends.
+fetch is for LWS QUERY (absence fails closed) and for one `HEAD` of a new private document on Solid; `publicFetch`
+never signs in and settles there whether everyone can read it. Never reach into storage backends.
 
 Solid public pointers live on the WebID subject in the profile. Private pointers live on the same
 subject in preferences reached through `pim:preferencesFile`. Read/maintain direct private profile

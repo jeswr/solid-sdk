@@ -15,7 +15,7 @@ import { text } from "node:stream/consumers";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { DatasetWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
-import { FixtureNode } from "../../test/css/fixtures.js";
+import { FixtureNode } from "../support/fixture-node.js";
 
 export const ID_ORIGIN = "https://id.inrupt.com";
 export const LOGIN_ORIGIN = "https://login.inrupt.com";
@@ -34,9 +34,10 @@ const rdfTypes = ["text/turtle", "application/ld+json", "application/n-triples"]
 const cors = {
   "access-control-allow-credentials": "true",
   "access-control-allow-methods": "GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE",
-  // Nothing here tells a page which server this is.
+  // What the real service lists. Nothing here tells a page which server this is, and it can't read
+  // Allow.
   "access-control-expose-headers":
-    "Accept-Patch, Accept-Post, Accept-Put, Allow, Content-Type, ETag, Last-Modified, Link, Location, Vary, WWW-Authenticate",
+    "Content-Type, Link, Location, Accept-Patch, Accept-Post, Accept-Ranges, Vary, WWW-Authenticate, WAC-Allow, ETag",
 };
 
 class Node extends FixtureNode {

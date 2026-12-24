@@ -6,6 +6,7 @@ import { fetchRdf, parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { LiteralFrom, NamedNodeAs, NamedNodeFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store, Writer } from "n3";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { type CssAccount, createAccount } from "../../e2e/support/account.js";
 import { readAccess } from "../../src/engine/access.js";
 import {
   createPodHttp,
@@ -18,7 +19,6 @@ import { reasons } from "../../src/engine/places.js";
 import { ownerPolicy } from "../../src/engine/policy.js";
 import { serialize } from "../../src/engine/rdf.js";
 import { writeWac } from "../../src/engine/systems/wac.js";
-import { type CssAccount, createAccount } from "./account.js";
 import { ownerRule, putFixture, setAccess } from "./fixtures.js";
 import { accessLink, appendProbeBody } from "./probe.js";
 import { type CssServer, startServer } from "./server.js";

@@ -41,10 +41,7 @@ export function createTypeIndex(options: TypeIndexOptions): TypeIndex {
   const { storage, features, profile } = options;
   if (storage.protocol !== features.protocol)
     throw new TypeError("Storage and features protocols differ");
-  const solid =
-    storage.protocol === "solid"
-      ? solidIndex(storage, profile, options.ownerOnlyInside)
-      : undefined;
+  const solid = storage.protocol === "solid" ? solidIndex(storage, profile, options) : undefined;
   const lws = lwsIndex(options);
 
   const findAllRegistrations: TypeIndex["findAllRegistrations"] = async (classes, opts) => {

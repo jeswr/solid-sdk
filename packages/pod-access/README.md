@@ -775,9 +775,13 @@ Patching shared JavaScript built-ins or dependencies directly is outside this tr
 Server dialects are trusted caller assertions, never inferred from editable RDF. An ESS source is read
 as Inrupt's client writes it: `acl:*` modes, `acp:anyOf` matchers, management through `acp:access` on the
 ACR or on one of its access controls, and an ACR without a type or `acp:resource`. Policies nothing links
-to, and matchers that name nobody, have no effect; rules kept in another document refuse. Clauses that only
+to, and matchers that name nobody, have no effect; rules kept in another document, or on a node the ACR's
+own address does not lead to, refuse. `acp:accessMembers` counts for denials only and its grants are
+reported. Clauses that only
 an access grant can satisfy are reported with `accessGrant`, and conditions on the source or target owner's
-own access are dropped without a report item, because the owner has full access anyway. Source readers
+own access are dropped without a report item, because the owner has full access anyway. With
+`dropSourceOwner`, for a person who stops using the source WebID, that WebID gets nothing in the target.
+Source readers
 retain conservative permissions; target readers use the widest established interpretation and refuse
 unsupported restrictions. Non-CSS ACP targets must fit the closed target allowlist. Unsupported
 conditions and denials retain the migrator's narrowing decisions; group expansion needs an explicitly

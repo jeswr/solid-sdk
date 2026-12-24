@@ -166,14 +166,73 @@ describe("rules written by Inrupt's client", () => {
     expect((await read("")).policy).toEqual({ grants: [], denials: [] });
   });
 
-  it("the older name for a folder's member management counts as such", async () => {
-    const older = `${typed(ROOT)}<> acp:accessMembers <#m>.
-      <#m> acp:allow acl:Read, acl:Write; acp:allOf [ acp:agent <${FRIEND}> ].`;
-    const prefixed = `@prefix acp: <http://www.w3.org/ns/solid/acp#>. @prefix acl: <${ACL}>. ${older}`;
-    const { policy } = await read(prefixed, ROOT);
-    expect(toWac(policy).holders).toEqual({});
-    expect(toWac(policy, "members").holders).toEqual({ [FRIEND]: ["control"] });
-    expect(shownDialect(await parse(prefixed, ROOT))).toBe("ess");
+  it("the older name for a folder's member management only takes away", async () => {
+    const rule = (field: string) => `@prefix acp: <http://www.w3.org/ns/solid/acp#>.
+      @prefix acl: <${ACL}>. ${typed(ROOT)}<> acp:accessMembers <#m>.
+      <#m> acp:${field} acl:Read, acl:Write; acp:allOf [ acp:agent <${FRIEND}> ].`;
+    const granted = await read(rule("allow"), ROOT);
+    expect(granted.policy.grants).toEqual([]);
+    expect(granted.inactive.mock.calls).toEqual([
+      [`${acrUrl(ROOT)}#m`, expect.stringContaining("accessMembers")],
+    ]);
+    const denied = await read(rule("deny"), ROOT);
+    expect(denied.inactive).not.toHaveBeenCalled();
+    expect(denied.policy.denials).toMatchObject([
+      { modes: new Set(["control"]), appliesTo: "members" },
+    ]);
+    expect(shownDialect(await parse(rule("allow"), ROOT))).toBe("ess");
+  });
+});
+
+describe("a denial on PodSpaces is never lost", () => {
+  const acp = `@prefix acp: <http://www.w3.org/ns/solid/acp#>. @prefix acl: <${ACL}>.\n`;
+  const everyone = "[ acp:agent acp:PublicAgent ]";
+  const nobody = `<> acp:accessControl [ acp:apply [ acp:deny acl:Read; acp:anyOf ${everyone} ] ].`;
+  const open = `acp:accessControl [ acp:apply [ acp:allow acl:Read; acp:anyOf ${everyone} ] ].`;
+
+  it("on the ACR itself, whatever other node looks like one", async () => {
+    // Without the grant, the denial alone is read.
+    const other = `${nobody} <#other> a acp:AccessControlResource.`;
+    expect((await read(acp + other)).policy.denials).toHaveLength(1);
+    for (const root of ["a acp:AccessControlResource", `acp:resource <${FILE}>`])
+      await expect(read(`${acp}${nobody} <#other> ${root}; ${open}`)).rejects.toThrow();
+    // Nor may such a node open anything beside an ACR that is only typed.
+    await expect(
+      read(`${acp}<> a acp:AccessControlResource. <#other> a acp:AccessControlResource; ${open}`),
+    ).rejects.toThrow("another ACP resource");
+  });
+
+  it("on a node that attaches rules but is not known as an ACR", async () => {
+    await expect(
+      read(`${essDocuments.publicReads} ${nobody.replace("<>", `<${FILE}>`)}`),
+    ).rejects.toThrow("Unplaced");
+  });
+
+  it("in another document, of which this one repeats a part", async () => {
+    const far = `${ROOT}policies/pol.ttl`;
+    for (const text of [
+      `<> acp:accessControl [ acp:apply <${far}#deny> ]. <${far}#deny> a acp:Policy.`,
+      `<> acp:accessControl [ acp:apply [ acp:allow acl:Read; acp:anyOf ${everyone}; acp:noneOf <${far}#one> ] ].
+       <${far}#one> a acp:Matcher.`,
+      `<> acp:accessControl <${far}#control>. <${far}#control> acp:apply <#p>.`,
+    ]) {
+      await expect(read(acp + text)).rejects.toThrow("another document");
+      // Nothing establishes how a server that is not known reads them either.
+      const data = await parse(acp + typed(FILE) + text, FILE);
+      expect(() => readAcp(data, FILE, acrUrl(FILE))).toThrow();
+      // Community Solid Server reads this document only.
+      expect(() => readAcp(data, FILE, acrUrl(FILE), "css")).not.toThrow();
+    }
+  });
+
+  it("with a mode or a value that is not known", async () => {
+    const deny = (statements: string) =>
+      read(`${acp}<> acp:accessControl [ acp:apply [ ${statements} ] ].`);
+    await expect(deny(`acp:deny <urn:all>; acp:anyOf ${everyone}`)).rejects.toThrow("Unknown");
+    await expect(deny(`acp:deny "Read"; acp:anyOf ${everyone}`)).rejects.toThrow();
+    await expect(deny(`acp:deny acl:Read; acp:anyOf "everyone"`)).rejects.toThrow();
+    await expect(deny(`acp:deny acl:Read; acp:anyOf [ acp:agent "x" ]`)).rejects.toThrow();
+    await expect(deny(`acp:deny acl:Read; acp:anyOf [ acp:group <urn:g> ]`)).rejects.toThrow();
   });
 });
 

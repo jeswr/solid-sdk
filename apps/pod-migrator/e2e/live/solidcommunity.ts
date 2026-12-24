@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 // A stand-in for solidcommunity.net under its own hostnames: Community Solid Server set up as
 // @solid/pivot 1.9.2, the software that service runs, sets it up. Each pod has its own hostname,
-// rules are Web Access Control, a pod has a size limit, and a page can't read which server it is.
+// rules are Web Access Control, a pod has a size limit, and a page can't read which server it is:
+// X-Powered-By is sent but not exposed. As behind Cloudflare, one request carries at most 100 MB.
 // solidcommunity-pod/ is what a new pod starts with: pivot's templates (MIT, Copyright 2019-2025
 // Solid, CSS, and SolidOS Contributors, Inrupt Inc. and imec), and the inbox, public and private
 // folders that SolidOS uses.
@@ -30,6 +31,7 @@ export function solidCommunity(bytesPerPod: number): Site {
   return {
     origin: COMMUNITY_ORIGIN,
     subdomains: true,
+    maxBody: 100_000_000,
     css: {
       ...config,
       import: config.import.map((name: string) => swaps[name] ?? name),
