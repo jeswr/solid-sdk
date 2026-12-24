@@ -175,7 +175,7 @@ it("renders the first project's token in rows, board cards, detail tags, sidebar
     for (const selector of [
       ".tsk-row .tsk-label-dot",
       ".tsk-card .tsk-label-dot",
-      ".tsk-detail .suite-tag .tsk-label-dot",
+      ".tsk-detail .tsk-label-tag .tsk-label-dot",
       ".tsk-sidebar a .tsk-label-dot",
       ".tsk-label-filter a .tsk-label-dot",
     ]) {

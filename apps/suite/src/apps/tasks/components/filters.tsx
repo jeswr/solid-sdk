@@ -28,6 +28,7 @@ import {
   savedFilters,
 } from "../lib/views/filter-query";
 import type { PriorityLevel } from "../lib/views/types";
+import { deleteFilter } from "../state/delete-with-undo";
 import { useTasks } from "../state/tasks-context";
 import "./filters.css";
 
@@ -281,12 +282,12 @@ function FilterRow({ filter }: { filter: SavedFilter }) {
           <DropdownMenuItem
             disabled={!writable}
             onSelect={() => {
-              void tasks.cache.removeFilter(filter.iri).then((result) => {
-                if (result && path === href) router.push("/tasks/inbox");
+              void deleteFilter(filter, tasks).then((deleted) => {
+                if (deleted && path === href) router.push("/tasks/inbox");
               });
             }}
           >
-            Delete filter
+            Delete
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

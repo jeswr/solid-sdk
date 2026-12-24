@@ -27,7 +27,7 @@ export function AddTaskRow({
     const focus = () => {
       setOpen(true);
       requestAnimationFrame(() =>
-        container.current?.querySelector<HTMLInputElement>("input")?.focus(),
+        container.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus(),
       );
     };
     target?.addEventListener("tasks:add", focus);

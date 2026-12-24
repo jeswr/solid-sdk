@@ -1,15 +1,16 @@
 // AUTHORED-BY Claude Opus 5.5
+import "./en-gb-reader";
 import { describe, expect, it } from "vitest";
 import {
   cancelMessage,
   dropMessage,
   failedMessage,
+  moveToast,
   movingMessage,
   overMessage,
   pickupMessage,
   projectNames,
   sectionLabel,
-  sectionToast,
 } from "../../src/apps/tasks/lib/dnd/announce";
 import { dropPriority, placementFor, sameContainer } from "../../src/apps/tasks/lib/dnd/placement";
 import {
@@ -701,8 +702,15 @@ describe("announcements", () => {
     expect(dropMessage(task, { kind: "project", url: task.url, projectUrl: P }, views, names)).toBe(
       "Moved 'Pay rent' to Home.",
     );
-    expect(sectionToast(moved, names)).toBe("Moved to Doing");
-    expect(sectionToast({ ...moved, sectionChanged: false }, names)).toBeUndefined();
-    expect(sectionToast({ kind: "none" }, names)).toBeUndefined();
+    expect(moveToast(moved, names)).toBe("Moved to Doing");
+    expect(moveToast({ ...moved, sectionChanged: false }, names)).toBeUndefined();
+    expect(moveToast({ kind: "none" }, names)).toBeUndefined();
+    const url = moved.url;
+    expect(moveToast({ kind: "project", url, projectUrl: moved.projectUrl }, names)).toMatch(
+      /^Moved to \S/,
+    );
+    expect(moveToast({ kind: "reschedule", url, dayKey: "2026-11-06" }, names)).toBe(
+      "Moved to Fri 6 Nov",
+    );
   });
 });

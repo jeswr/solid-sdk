@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
-import { OnlineGate } from "@jeswr/suite-ui/sync";
+import { Plus } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   type ReactNode,
@@ -15,17 +16,17 @@ import {
   useRef,
   useState,
 } from "react";
-import { TemplateLauncher } from "@/components/templates/template-picker";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { useRouteParams, useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { useCreateIntent } from "../../../shell/create-intent";
-import { useNeedsConnection } from "../../../shell/sync/requires-online";
+import { characterShortcutsEnabled } from "../../../shell/lib/shortcut-settings";
 import { parseQuickAdd } from "../lib/compose/quick-add";
 import { isIssuesProject } from "../lib/issues/model";
 import { IssuesTaskStore } from "../lib/issues/store";
 import { classifyError } from "../lib/model/errors";
+import { unionLabels } from "../lib/model/tracker";
 import { replaceQuery } from "../lib/route/replace-query";
 import { isEditing, openAddTask } from "../state/add-focus";
 import { useLiveUpdates } from "../state/live-updates";
@@ -37,22 +38,14 @@ import { Composer } from "./composer/composer";
 import { TaskDetail } from "./detail/task-detail";
 import { TasksDnd } from "./dnd/tasks-dnd";
 import "./detail/detail.css";
-import { ShareProject } from "./share-project";
+import { TasksShortcutHelp } from "./shortcut-help";
 import { TasksSidebar } from "./sidebar";
-import { SortMenu } from "./sort-menu";
-import { ViewSearchField } from "./view-search";
-import { ViewToggle } from "./view-toggle";
+import { ViewTools, ViewToolsContext } from "./view-tools";
 
 function TasksChrome({ children }: { children: ReactNode }) {
   const tasks = useTasks();
-  const connection = useNeedsConnection();
-  const { preferences, dispatch } = useTasksPreferences();
-  const [sharing, setSharing] = useState(false);
+  const { dispatch } = useTasksPreferences();
   const pathname = useRoutePathname();
-  const projectList = pathname === "/tasks/inbox" || /^\/tasks\/p\/[^/]+$/.test(pathname);
-  const supportsSort =
-    projectList ||
-    /^\/tasks\/(today|upcoming|completed|l\/[^/]+|filters(?:\/[^/]+)?)$/.test(pathname);
   const params = useSearchParams();
   const listRef = useRouteParams<{ ref: string }>("/tasks/p/[ref]")?.ref;
   const boardRef = useRouteParams<{ ref: string }>("/tasks/p/[ref]/board")?.ref;
@@ -254,7 +247,8 @@ function TasksChrome({ children }: { children: ReactNode }) {
         event.ctrlKey ||
         event.metaKey ||
         event.altKey ||
-        (event.key !== "q" && event.key !== "c")
+        (event.key !== "q" && event.key !== "c") ||
+        !characterShortcutsEnabled()
       )
         return;
       event.preventDefault();
@@ -264,39 +258,23 @@ function TasksChrome({ children }: { children: ReactNode }) {
     return () => removeEventListener("keydown", keydown);
   }, []);
   const inbox = tasks.projects.find((project) => project.url === tasks.inboxUrl);
+  // A task added from a label's view carries that label, or it would not appear there.
+  const labelKey = useRouteParams<{ label: string }>("/tasks/l/[label]")?.label;
+  const viewLabel = labelKey
+    ? (unionLabels(tasks.projects.map((project) => project.tracker)).get(
+        labelKey.toLowerCase(),
+      )?.[0]?.name ?? labelKey)
+    : undefined;
   return (
     <TasksDnd>
       <AppFrame
         app="tasks"
         flush
         sidebar={<TasksSidebar />}
-        actions={
-          <>
-            <TemplateLauncher app="tasks" />
-            {activeProject && tasks.sharingAvailable && (
-              <OnlineGate online={!connection.disabled} reason="Sharing needs a connection">
-                <Button variant="outline" onClick={() => setSharing(true)}>
-                  Share
-                </Button>
-              </OnlineGate>
-            )}
-            {(supportsSort || boardRef) && <ViewSearchField />}
-            {supportsSort && <SortMenu viewId={pathname} crossProject={!projectList} />}
-            {projectUrl && (
-              <ViewToggle
-                projectUrl={projectUrl}
-                mode={pathname.endsWith("/board") ? "board" : "list"}
-              />
-            )}
-          </>
-        }
         details={details}
         detailsReturnFocus={detailsReturnFocus}
         onDetailsClose={closeDetails}
       >
-        {sharing && activeProject && (
-          <ShareProject project={activeProject} onClose={() => setSharing(false)} />
-        )}
         {quickAdd && inbox && (
           <Composer
             modal
@@ -313,7 +291,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
                 : inbox
             }
             due={
-              pathname === "/tasks/today"
+              pathname === "/tasks/today" || pathname === "/tasks/upcoming"
                 ? parseQuickAdd("today", {
                     now: new Date(),
                     tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -322,11 +300,33 @@ function TasksChrome({ children }: { children: ReactNode }) {
                   }).due
                 : undefined
             }
+            labels={viewLabel ? [viewLabel] : undefined}
             onClose={() => {
               setQuickAdd(false);
-              requestAnimationFrame(() => restoreFocus.current?.focus());
+              requestAnimationFrame(() => {
+                // What opened it may have gone, as the phone's drawer has.
+                for (const target of [
+                  restoreFocus.current,
+                  document.querySelector<HTMLElement>(".tsk-fab"),
+                  document.getElementById("main-content"),
+                ]) {
+                  target?.focus();
+                  if (target && document.activeElement === target) break;
+                }
+              });
             }}
           />
+        )}
+        <TasksShortcutHelp />
+        {inbox && !quickAdd && tasks.status === "ready" && (
+          <button
+            type="button"
+            className="tsk-fab"
+            aria-label="Add task"
+            onClick={() => dispatchEvent(new Event("tasks:quick-add"))}
+          >
+            <Plus size={26} aria-hidden="true" />
+          </button>
         )}
         <div data-tsk-task-ref={taskRef ?? undefined}>
           {tasks.status === "error" ? (
@@ -335,7 +335,9 @@ function TasksChrome({ children }: { children: ReactNode }) {
               <ErrorState error={classifyError(tasks.error)} actions={{ retry: tasks.retry }} />
             </div>
           ) : (
-            children
+            <ViewToolsContext value={<ViewTools project={activeProject} projectUrl={projectUrl} />}>
+              {children}
+            </ViewToolsContext>
           )}
         </div>
       </AppFrame>

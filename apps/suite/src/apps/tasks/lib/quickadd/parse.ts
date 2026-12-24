@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { en } from "chrono-node";
 import { durationPattern, elapsedInstant } from "./elapsed";
 import { parseRecurrence, recurrencePattern, recurrenceStart } from "./recurrence";
@@ -68,7 +69,9 @@ export function parseQuickAdd(text: string, ctx: QuickAddContext): QuickAddResul
     }
   }
   let hasPriority = false;
-  for (const match of working.matchAll(/(?<!\S)p([1-4])(?=$|[\s,.;!?])/giu)) {
+  for (const match of working.matchAll(/(?<!\S)[p!]([1-4])(?=$|[\s,.;!?])/giu)) {
+    // `!2 days before` and `!3 Dec 9am` are reminders; a lone `!2` is a priority.
+    if (match[0].startsWith("!") && reminderPhrase(working.slice(match.index + 1), ctx)) continue;
     mask(match.index, match[0].length);
     if (hasPriority) continue;
     hasPriority = true;
@@ -205,12 +208,12 @@ export function parseQuickAdd(text: string, ctx: QuickAddContext): QuickAddResul
         if (period === "year") calendar.setUTCMonth(0);
       }
       // A lone time qualifies the recurrence's initial day, rather than changing its weekday.
-      if (
-        recurrence &&
+      const loneRepeatTime =
+        recurrence !== undefined &&
         !period &&
         start.isCertain("hour") &&
-        !(["day", "weekday", "month", "year"] as const).some((part) => start.isCertain(part))
-      ) {
+        !(["day", "weekday", "month", "year"] as const).some((part) => start.isCertain(part));
+      if (recurrence && loneRepeatTime) {
         calendar.setTime(recurrenceStart(recurrence, today).getTime());
       }
       if (start.isCertain("hour")) {
@@ -221,10 +224,18 @@ export function parseQuickAdd(text: string, ctx: QuickAddContext): QuickAddResul
           0,
         );
         const offset = start.isCertain("timezoneOffset") ? start.get("timezoneOffset") : null;
-        const instant =
+        const resolve = () =>
           offset === null
             ? toInstant(calendar, ctx.tz)
             : new Date(calendar.getTime() - offset * 60_000);
+        let instant = resolve();
+        // "every day 8am" typed at noon starts tomorrow, not four hours overdue.
+        if (loneRepeatTime && recurrence && instant && instant < ctx.now) {
+          const time = calendar.getTime() - new Date(calendar).setUTCHours(0, 0, 0, 0);
+          calendar.setUTCDate(calendar.getUTCDate() + 1);
+          calendar.setTime(recurrenceStart(recurrence, calendar).getTime() + time);
+          instant = resolve();
+        }
         if (instant) due = { kind: "dateTime", dateTime: instant.toISOString(), timeZone: ctx.tz };
       } else {
         due = { kind: "date", date: calendar.toISOString().slice(0, 10) };

@@ -130,10 +130,19 @@ it("disables the sidebar entry with a keyboard-reachable explanation, then enabl
   expect(success).not.toHaveBeenCalled();
 });
 
+/** The project select follows the date range in Completed's filters. */
+async function chooseHome(host: HTMLElement) {
+  const select = [...host.querySelectorAll("select")].at(-1) as HTMLSelectElement;
+  await act(() => {
+    select.value = project.url;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
 it("offers deletion in Completed only when filtered to a project, and explains an empty project", async () => {
   const { host } = await mount(h("main", null, h(CompletedView)));
   expect(host.textContent).not.toContain("Delete completed tasks");
-  await click(button("Home", host));
+  await chooseHome(host);
   expect((button("Delete completed tasks", host) as HTMLButtonElement).disabled).toBe(true);
   await act(() => (button("Delete completed tasks", host).parentElement as HTMLElement).focus());
   await vi.waitFor(() =>
@@ -157,7 +166,7 @@ it("deletes completed resources beyond pagination with one Undo while retaining 
   await cache.createTask(inbox, { title: "Other project", state: "closed", endedAt: now });
   const before = cache.getSnapshot().views;
   const { host } = await mount(h("main", null, h(CompletedView)));
-  await click(button("Home", host));
+  await chooseHome(host);
   await confirm();
   expect(success).toHaveBeenCalledOnce();
   expect(success.mock.calls[0]?.[0]).toBe("Deleted 51 tasks");

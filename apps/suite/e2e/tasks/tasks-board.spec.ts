@@ -135,7 +135,16 @@ const cardFor = (scope: Page | Locator, title: string) =>
 const toastFor = (page: Page, message: string) =>
   page.locator("[data-sonner-toast]").filter({ hasText: message });
 const dndLive = (page: Page) => page.locator('[id^="DndLiveRegion"]');
-const layout = (page: Page) => page.getByRole("radiogroup", { name: "Project layout" });
+/** Desktop shows a List/Board switch beside the heading; phones keep it in the ⋯ menu. */
+async function chooseLayout(page: Page, name: "List" | "Board") {
+  if ((page.viewportSize()?.width ?? 0) >= 768) {
+    const layout = page.getByRole("radiogroup", { name: "Project layout" });
+    await layout.getByRole("radio", { name, exact: true }).click();
+    return;
+  }
+  await page.getByRole("button", { name: "More options", exact: true }).click();
+  await page.getByRole("menuitem", { name: `View as ${name.toLowerCase()}`, exact: true }).click();
+}
 
 /**
  * Drag a row by its gutter handle with the mouse. On a narrow page the gutter sits off-screen,
@@ -223,7 +232,7 @@ test("scenario 5: sections, drag into a section, the board, Move to section and 
   await accessible(page);
 
   // The board shows a column per section; the toggle is remembered for the project.
-  await layout(page).getByRole("radio", { name: "Board", exact: true }).click();
+  await chooseLayout(page, "Board");
   await expect(page).toHaveURL(`/tasks/p/${encodeRef(home)}/board`);
   const doingColumn = page.getByRole("region", { name: "Doing", exact: true });
   await expect(cardFor(doingColumn, "Pay rent")).toBeVisible();
@@ -256,6 +265,11 @@ test("scenario 5: sections, drag into a section, the board, Move to section and 
       );
     }),
   ).toBe(true);
+  // On a narrow page the submenu opens to the left and lower down. The pointer has to travel
+  // there as a hand moves it: a jump reads as leaving the menu, which closes the submenu.
+  const place = await doneItem.boundingBox();
+  if (!place) throw new Error("The section choices are not laid out");
+  await page.mouse.move(place.x + place.width / 2, place.y + place.height / 2, { steps: 15 });
   await doneItem.click();
   await expect(
     cardFor(page.getByRole("region", { name: "Done", exact: true }), "Pay rent"),
@@ -268,7 +282,7 @@ test("scenario 5: sections, drag into a section, the board, Move to section and 
     .toEqual([true, false]);
 
   // Back to the list; Alt+↓ swaps the two unsectioned rows and rewrites schema:position.
-  await layout(page).getByRole("radio", { name: "List", exact: true }).click();
+  await chooseLayout(page, "List");
   await expect(page).toHaveURL(`/tasks/p/${encodeRef(home)}`);
   const water = rowFor(page, "Water plants");
   await water.focus();
@@ -319,9 +333,6 @@ test("scenario 9: Shift+↓ selects three, bulk P1, bulk Delete with one Undo", 
 
   await selectThree();
   await bulkAction(page, "Delete");
-  const confirm = page.getByRole("alertdialog");
-  await expect(confirm).toContainText("Delete 3 tasks? This can't be undone.");
-  await confirm.getByRole("button", { name: "Delete", exact: true }).click();
   for (const title of ["Alpha", "Bravo", "Charlie"]) await expect(rowFor(page, title)).toBeHidden();
   await expect(rowFor(page, "Delta")).toBeVisible();
   // Nothing is removed from the Pod until the single Undo window closes.

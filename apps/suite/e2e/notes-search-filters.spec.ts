@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import AxeBuilder from "@axe-core/playwright";
-import { expect, navigate, test } from "./fixtures/notes";
+import { expect, navigate, searchBox, test } from "./fixtures/notes";
 
 test("Notes filters compose with text, include archives and survive reload and history", async ({
   page,
@@ -49,7 +49,7 @@ test("Notes filters compose with text, include archives and survive reload and h
     .getByRole("region", { name: "Labels", exact: true })
     .getByRole("link", { name: label, exact: true })
     .click();
-  const search = page.getByRole("searchbox", { name: "Search notes", exact: true });
+  const search = await searchBox(page);
   await search.fill("milk");
   await search.press("Enter");
   await expect(page.getByText("1 note found", { exact: true })).toHaveAttribute(
@@ -62,7 +62,9 @@ test("Notes filters compose with text, include archives and survive reload and h
   expect(Object.fromEntries(query)).toEqual({ q: "milk", type: "lists", colour: "blue", label });
   await page.reload();
   await expect(card).toBeVisible();
-  await expect(search).toHaveValue("milk");
+  await expect(page.getByText("Results for “milk”", { exact: true })).toBeVisible();
+  // A phone keeps the box folded away, and its open box covers the results.
+  if ((page.viewportSize()?.width ?? 0) >= 1024) await expect(search).toHaveValue("milk");
   await page.getByRole("link", { name: "Remove Colour: Blue", exact: true }).press("Enter");
   await expect(page.getByRole("link", { name: "Remove Colour: Blue", exact: true })).toHaveCount(0);
   await page.goBack();

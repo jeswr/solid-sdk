@@ -102,6 +102,8 @@ const fill = (label: string, value: string) =>
   });
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
+// jsdom has no scrollIntoView; the form calls it a frame after a failed save.
+Element.prototype.scrollIntoView ??= () => {};
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   // jsdom has none; a failed save scrolls to its message on the next frame.
