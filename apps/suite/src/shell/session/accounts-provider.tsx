@@ -90,7 +90,7 @@ function CatalogNotice({ message }: { message: NonNullable<SignOutNotice["messag
   return useT()(message);
 }
 
-/** Sign-out notices that stay until the person closes them, whoever is signed in by then. */
+/** Notices that stay until the person closes them, whoever is signed in by then. */
 const lasting = new Set<string | number>();
 /** Take away what the apps raised for an account that has left: it can name what it keeps. */
 function dismissWorkToasts(): void {
@@ -319,7 +319,7 @@ export const BEFORE_SWITCH_BOUND_MS = 3000;
 type SwitchHandler = (from: SuiteAccount) => unknown;
 interface SwitchRegistration {
   run: SwitchHandler;
-  unfinished?: (() => void) | undefined;
+  unfinished?: (() => unknown) | undefined;
 }
 const switchHandlers = new Set<SwitchRegistration>();
 
@@ -328,9 +328,10 @@ const switchHandlers = new Set<SwitchRegistration>();
  * confirmed inside its Undo window. `switchTo` waits for every handler, at most
  * `BEFORE_SWITCH_BOUND_MS`, then switches. `unfinished` runs after the switch for a handler
  * that was still running at the bound or resolved to `false`, so the person is told that the
- * work may not have finished instead of losing it silently.
+ * work may not have finished instead of losing it silently. When it returns a toast's ID, that
+ * toast stays until the person closes it.
  */
-export function onBeforeSwitch(handler: SwitchHandler, unfinished?: () => void): () => void {
+export function onBeforeSwitch(handler: SwitchHandler, unfinished?: () => unknown): () => void {
   const registration = { run: handler, unfinished };
   switchHandlers.add(registration);
   return () => {
@@ -339,7 +340,7 @@ export function onBeforeSwitch(handler: SwitchHandler, unfinished?: () => void):
 }
 
 /** Resolves with the notices of the handlers that did not finish. */
-function beforeSwitch(from: SuiteAccount | undefined): Promise<(() => void)[]> | undefined {
+function beforeSwitch(from: SuiteAccount | undefined): Promise<(() => unknown)[]> | undefined {
   if (!from || !switchHandlers.size) return undefined;
   const open = new Set<SwitchRegistration>();
   const handlers = [...switchHandlers].map(async (registration) => {
@@ -1529,7 +1530,7 @@ export function AccountsProvider({
         // Not a generation change: a sign-in still in progress completes and is recorded.
         switchTo: (id) => {
           const request = ++switching.current;
-          const switchNow = (unfinished: (() => void)[] = []) => {
+          const switchNow = (unfinished: (() => unknown)[] = []) => {
             // A later switch request supersedes this one.
             if (request !== switching.current) return;
             // An Undo, View or error toast raised for one account must not stay on screen, or
@@ -1538,7 +1539,11 @@ export function AccountsProvider({
             if (id !== current.current.activeId) toast.dismiss();
             dispatch({ type: "switch", id });
             // Raised after the dismissal above, so the person sees it under the new account.
-            for (const notify of unfinished) notify();
+            for (const notify of unfinished) {
+              // What could not finish stays on screen, also when that account signs out.
+              const id = notify();
+              if (typeof id === "string" || typeof id === "number") lasting.add(id);
+            }
           };
           // Pending work of the account being left (Tasks' confirmed deletes) commits first.
           const waiting =

@@ -492,13 +492,45 @@ export function replaceWac(
           [memberModes, ["default"]],
         ];
   for (const [ruleModes, scopes] of rules) {
-    if (!ruleModes.length) continue;
-    const rule = properties(dataset.createBlankNode(), dataset);
-    rule.add(`${RDF}type`, `${ACL}Authorization`);
-    for (const scope of scopes) rule.add(ACL + scope, resource);
-    rule.add(ACL + selector, principal);
-    for (const mode of ruleModes) rule.add(`${ACL}mode`, modeIri(mode));
+    if (ruleModes.length) addWacRule(dataset, resource, agent, ruleModes, scopes);
   }
+}
+/** Add a rule of its own that gives `agent` these modes on `resource`, for these WAC scopes. */
+export function addWacRule(
+  dataset: Store,
+  resource: string,
+  agent: AgentRef,
+  modes: Iterable<Mode>,
+  scopes: readonly string[],
+): void {
+  const [selector, principal] = wacPrincipal(agent);
+  const rule = properties(dataset.createBlankNode(), dataset);
+  rule.add(`${RDF}type`, `${ACL}Authorization`);
+  for (const scope of scopes) rule.add(ACL + scope, resource);
+  rule.add(ACL + selector, principal);
+  for (const mode of modes) rule.add(`${ACL}mode`, modeIri(mode));
+}
+/**
+ * Whether `agent` holds some of `modes` on `resource` only through rules copied from a folder
+ * (`materializedFrom`), which go when that folder stops giving the access.
+ */
+export function heldByCopyOnly(
+  dataset: Store,
+  resource: string,
+  agent: AgentRef,
+  modes: ReadonlySet<Mode>,
+): boolean {
+  const [selector, principal] = wacPrincipal(agent);
+  const direct = new Set<Mode>();
+  const copied = new Set<Mode>();
+  for (const auth of new AclResource(dataset, DataFactory).authorizations) {
+    const rule = properties(auth as Term, dataset);
+    if (!rule.values(`${ACL}accessTo`).has(resource) || !rule.values(ACL + selector).has(principal))
+      continue;
+    const held = rule.iris(MATERIALIZED_FROM).length ? copied : direct;
+    for (const mode of readModes(rule.iris(`${ACL}mode`))) held.add(mode);
+  }
+  return [...modes].some((mode) => copied.has(mode) && !direct.has(mode));
 }
 /**
  * Keep only the listed principals in a WAC access document: remove every other agent, group

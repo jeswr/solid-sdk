@@ -57,7 +57,7 @@ export const balances: Answerer = ({ corpus, reading, claims }) => {
       full,
     );
   const drop = stemmed(
-    "budget balance bank money account left amount total current remain spend still net worth altogether overall over exceed overspent",
+    "owe owed budget balance bank money account left amount total current remain spend still net worth altogether overall over exceed overspent",
   );
   const kept = reading.subject.filter((term) => !drop.has(term));
   const { period } = reading;
@@ -70,7 +70,7 @@ export const balances: Answerer = ({ corpus, reading, claims }) => {
         ({ item, title }) => fact(item, "budget") && kept.every((term) => title.has(term)),
       ));
   const balance =
-    /\bbalances?\b|\bnet worth\b|\bhow much (?:money )?(?:do i have|have i got|is there|is) (?:in|left in|saved)\b|\bhow much (?:money )?(?:do i have|have i got)\b(?! (?:to|spent|paid))|\b(?:what|how much) (?:is|are) (?:in )?my .*\b(?:savings|account)\b/u.test(
+    /\bbalances?\b|\bnet worth\b|\bhow much (?:money )?(?:do i have|have i got|is there|is) (?:in|left in|saved)\b|\bhow much (?:money )?(?:do i have|have i got)\b(?! (?:to|spent|paid))|\b(?:what|how much) (?:is|are) (?:in )?my .*\b(?:savings|account)\b|\bhow much (?:do i|have i got to|is) (?:still )?owed? on (?:my|the)\b/u.test(
       full,
     );
   if (period?.to && period.to < today) return undefined;
@@ -79,7 +79,7 @@ export const balances: Answerer = ({ corpus, reading, claims }) => {
   if (budget && period?.from === startOfMonth(today) && period.to === endOfMonth(period.from))
     claims.period();
   claims.says(
-    /\b(?:remaining|spend|budgets?|balances?|bank|money|accounts?|left|amounts?|total|over|now|currently|current|saved|still)\b/gu,
+    /\b(?:owed?|right now|remaining|spend|budgets?|balances?|bank|money|accounts?|left|amounts?|total|over|now|currently|current|saved|still)\b/gu,
   );
   const label = budget ? "budget" : "balance";
   const all = corpus.entries.filter(({ item }) => fact(item, label));
@@ -311,6 +311,8 @@ export const spending: Answerer = (context) => {
   // "How much do I pay for broadband?" is about one bill, and not all of them together.
   const bill = !period && /\bhow much do (?:i|we) pay (?:for|in) (?!total\b)/u.test(full);
   if ((!cost && !income && !spend && !price) || /\bshould\b/u.test(full)) return undefined;
+  // "What do I need to buy?" is about what is still to come.
+  if (/\bwhat\b.*\b(?:need|have|got|left) to (?:buy|pay)\b/u.test(full)) return undefined;
   // "What does Bob still need to pay?" is about his money, not the owner's.
   if (
     !/\bpa(?:y|ys|id) me\b/u.test(full) &&
@@ -322,7 +324,9 @@ export const spending: Answerer = (context) => {
     )
   )
     return undefined;
-  const most = /\b(?:most|biggest|largest|highest|top)\b/u.test(full);
+  const least =
+    /\b(?:smallest|lowest|cheapest) (?:payments?|purchases?|bills?|transactions?)\b/u.test(full);
+  const most = least || /\b(?:most|biggest|largest|highest|top)\b/u.test(full);
   const amounts =
     /\bhow much\b|\bhow many\b|\bwhat (?:did|have|do|is|was|were|are)\b|\btotal\b|\bmy (?:spending|income|expenses)\b|\bshow\b|\blist\b|\bwhich\b/u.test(
       full,
@@ -433,7 +437,13 @@ export const spending: Answerer = (context) => {
     !reading.kind?.kinds.includes("trip") &&
     !/\bhow many\b/u.test(full);
   const regular = income && /\bmy (?:\w+ )?(?:salary|wages?|pay|income)\b/u.test(full) && !period;
-  if (!outside && (latest || regular || bill || (price && !cost && !spend && !income))) {
+  // "Groceries and power" have no one last payment.
+  const several = terms.length > 1 && /\band\b/u.test(full) && !latest;
+  if (
+    !outside &&
+    !several &&
+    (latest || regular || bill || (price && !cost && !spend && !income))
+  ) {
     claims.terms(terms);
     claims.says(/\b(?:last|latest|most recent|time)\b/gu);
     // Among all that came in, the salary is what "my pay" means.
@@ -467,7 +477,9 @@ export const spending: Answerer = (context) => {
     );
   }
   if (most && !income) {
-    claims.says(/\b(?:most|biggest|largest|highest|top|expensive|each|category)\b/gu);
+    claims.says(
+      /\b(?:most|biggest|largest|highest|top|expensive|each|category|smallest|lowest|cheapest)\b/gu,
+    );
     if (/\bon\b/u.test(full) && /\bmost\b/u.test(full) && !/\bmost expensive\b/u.test(full)) {
       const groups = new Map<string, Entry[]>();
       for (const entry of chosen) {
@@ -503,13 +515,13 @@ export const spending: Answerer = (context) => {
       (currency) =>
         chosen
           .filter(({ item }) => item.amount?.currency === currency)
-          .sort((a, b) => value(a) - value(b))[0] as Entry,
+          .sort((a, b) => (least ? value(b) - value(a) : value(a) - value(b)))[0] as Entry,
     );
     return result(
       "fact",
-      `Your biggest payment${on}${say(period)} was ${join(largest.map((entry) => `${money(Math.abs(value(entry)), entry.item.amount?.currency ?? "")} for ${quote(titleOf(entry.item))}${entry.date ? ` on ${longDay(entry.date.day, today)}` : ""}`))}.`,
+      `Your ${least ? "smallest" : "biggest"} payment${on}${say(period)} was ${join(largest.map((entry) => `${money(Math.abs(value(entry)), entry.item.amount?.currency ?? "")} for ${quote(titleOf(entry.item))}${entry.date ? ` on ${longDay(entry.date.day, today)}` : ""}`))}.`,
       largest,
-      `Biggest payment${on}${during(period)}`,
+      `${least ? "Smallest" : "Biggest"} payment${on}${during(period)}`,
     );
   }
   const first = byDate.at(-1)?.date?.day;

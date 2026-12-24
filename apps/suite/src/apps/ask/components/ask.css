@@ -143,8 +143,19 @@
   color: var(--foreground-muted);
 }
 .ask-answer .ask-muted,
-.ask-understood {
+.ask-about {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
   margin-top: var(--space-3);
+}
+/* Lined up with the text, though its target is larger. */
+.ask-about button {
+  flex: none;
+  margin-block: -10px;
+  margin-left: auto;
+  color: var(--foreground-muted);
 }
 .ask-understood span {
   color: var(--foreground);

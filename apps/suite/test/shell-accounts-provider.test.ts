@@ -1505,6 +1505,33 @@ it("waits, bounded, for before-switch work of the account being left", async () 
   expect(accounts.active).toEqual(two);
 });
 
+// The notice went with the other account's toasts when that account signed out.
+it("keeps a notice about unfinished work when that account then signs out", async () => {
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(async () => {});
+  await act(() => accounts.switchTo(one.id));
+  const stop = onBeforeSwitch(
+    async () => false,
+    () => "unfinished",
+  );
+  try {
+    await act(async () => {
+      accounts.switchTo(two.id);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(accounts.active).toEqual(two);
+    notices.dismiss.mockClear();
+    notices.shown.mockReturnValue([{ id: "unfinished" }, { id: "undo" }]);
+    await act(() => accounts.signOut(two.id));
+    expect(notices.dismiss).toHaveBeenCalledWith("undo");
+    expect(notices.dismiss).not.toHaveBeenCalledWith("unfinished");
+  } finally {
+    stop();
+    notices.shown.mockReturnValue([]);
+    notices.dismiss.mockReset();
+  }
+});
+
 it("tells the person, after switching, about before-switch work that did not finish", async () => {
   await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
   await act(() => accounts.switchTo(one.id));
