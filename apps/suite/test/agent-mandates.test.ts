@@ -1656,6 +1656,113 @@ describe("fresh signed account mutations", () => {
     if (race === "send") expect(queue.value.restrictions.send).toBe(false);
     if (race === "same-field") expect(queue.value.restrictions.read).toBe(false);
   });
+  it("orders a disconnect after a change from a device whose clock is ahead, and asks to check the clock before allowing more", async () => {
+    const { client, session, initial } = await setup();
+    const ahead = NOW.getTime() + 60_000;
+    const save = (patch: Parameters<typeof persistAccountPatch>[3], at: number) =>
+      persistAccountPatch(client, session, initial.id, patch, () => new Date(at));
+    await save({ bindingState: "connected" }, ahead);
+    expect(await save({ bindingState: "disabled" }, NOW.getTime())).toMatchObject({
+      bindingState: "disabled",
+    });
+    // Once the other clock's time has passed, the disconnect still comes last.
+    expect(
+      loadedRecords(await readAccountSettings(client, session, ahead + 1000))[0]?.bindingState,
+    ).toBe("disabled");
+    await expect(save({ bindingState: "connected" }, NOW.getTime())).rejects.toThrow(
+      /clock is ahead/,
+    );
+    expect(await save({ bindingState: "connected" }, ahead + 1000)).toMatchObject({
+      bindingState: "connected",
+    });
+  });
+  it("replaces a change dated in the future when the owner asks, and turns on only what they asked for", async () => {
+    const { client, session, initial, pod } = await setup();
+    let at = NOW.getTime();
+    const clock = () => new Date(at++);
+    const future = () => new Date(NOW.getTime() + 5 * 365 * 86_400_000);
+    await persistAccountPatch(
+      client,
+      session,
+      initial.id,
+      { restrictions: { read: true, draft: true } },
+      clock,
+    );
+    await persistAccountPatch(
+      client,
+      session,
+      initial.id,
+      { bindingState: "disabled", restrictions: { send: false, draft: false } },
+      future,
+    );
+    const reconnect = { bindingState: "connected" as const };
+    const refused = persistAccountPatch(client, session, initial.id, reconnect, clock);
+    await expect(refused).rejects.toMatchObject({
+      name: "ClockAheadError",
+      until: future().getTime(),
+    });
+    // A failure after the current settings are stored turns nothing on.
+    const failing: typeof globalThis.fetch = async (input, init) =>
+      init?.method === "DELETE" ? new Response(null, { status: 503 }) : pod.fetch(input, init);
+    const replace = (fetch = session.fetch) =>
+      persistAccountPatch(client, { ...session, fetch }, initial.id, reconnect, clock, {
+        replaceAhead: true,
+      });
+    await expect(replace(failing)).rejects.toThrow("503");
+    const shown = async () =>
+      loadedRecords(await readAccountSettings(client, session, clock().getTime()))[0];
+    expect(await shown()).toMatchObject({ bindingState: "disabled" });
+
+    const settings = {
+      bindingState: "connected",
+      restrictions: { read: true, triage: false, draft: false, send: false },
+    };
+    expect(await replace()).toMatchObject(settings);
+    expect(await shown()).toMatchObject(settings);
+    const left = loadedRecords(await readControl(client, createAgentVerifier(session, clock)));
+    expect(left.some((c) => Date.parse(c.createdAt) > at)).toBe(false);
+    // Ordinary changes work again.
+    expect(
+      await persistAccountPatch(
+        client,
+        session,
+        initial.id,
+        { restrictions: { send: true } },
+        clock,
+      ),
+    ).toMatchObject({ restrictions: { ...settings.restrictions, send: true } });
+  });
+  it("shows when a reconnect runs out, and renewing it moves the date", async () => {
+    const { client, session, initial } = await setup();
+    let at = NOW.getTime();
+    const clock = () => new Date(at++);
+    const save = (patch: Parameters<typeof persistAccountPatch>[3]) =>
+      persistAccountPatch(client, session, initial.id, patch, clock);
+    const lapse = async () =>
+      loadedRecords(await readAccountSettings(client, session, clock().getTime()))[0]?.lapse;
+    expect(await lapse()).toBeUndefined();
+    await save({ bindingState: "disabled" });
+    expect(await lapse()).toBeUndefined();
+    await save({ bindingState: "connected" });
+    const first = await lapse();
+    expect(first?.patch).toEqual({ bindingState: "connected" });
+    expect(((first?.at ?? 0) - NOW.getTime()) / 86_400_000).toBeCloseTo(365, 1);
+    at = (first?.at ?? 0) - 86_400_000;
+    await save({ restrictions: { read: true } });
+    expect((await lapse())?.at).toBe(first?.at);
+    const queue = new AccountSettingsQueue(
+      { bindingState: "connected", restrictions: { ...initial.restrictions, read: true } },
+      (patch) => save(patch),
+      () => {},
+    );
+    await queue.change(first?.patch ?? {});
+    expect((await lapse())?.at).toBe(first?.at);
+    await queue.change(first?.patch ?? {}, { renew: true });
+    // The next thing to run out is the Read permission, a year after it was given.
+    const next = await lapse();
+    expect(next?.patch).toEqual({ restrictions: { read: true } });
+    expect(next?.at).toBeGreaterThan((first?.at ?? 0) + 300 * 86_400_000);
+  });
   it("uses a fresh wall clock when saving without an injected clock", async () => {
     const { client, session, initial } = await setup();
     const saved = await persistAccountPatch(client, session, initial.id, {

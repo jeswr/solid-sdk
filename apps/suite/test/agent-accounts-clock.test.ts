@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { AccountsScreen } from "../src/apps/agent/components/accounts";
 import * as device from "../src/apps/agent/components/approval-key-setup-sheet";
 import { createAgentClient } from "../src/apps/agent/lib/client";
+import { collection } from "../src/apps/agent/lib/collections";
 import * as hooks from "../src/apps/agent/lib/hooks";
 import { act, h, mount } from "./drive-ui-dom";
 
@@ -78,11 +79,11 @@ it.each([
     requireKey: vi.fn(),
   });
   const accountRows = [{ record: account, url: account.id, etag: null, verified: "unchecked" }];
-  const data = [accountRows, [], mandate];
+  const data = [accountRows, [], mandate, { heartbeat: collection([]), controls: collection([]) }];
   let calls = 0;
   vi.spyOn(hooks, "useAgentQuery").mockImplementation(() => ({
     status: "ready",
-    data: data[calls++ % 3],
+    data: data[calls++ % 4],
     reload: vi.fn(),
   }));
   vi.stubGlobal("matchMedia", window.matchMedia);

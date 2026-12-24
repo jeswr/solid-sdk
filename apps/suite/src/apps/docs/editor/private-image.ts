@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex
+import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import Image from "@tiptap/extension-image";
 import type { DOMOutputSpec } from "@tiptap/pm/model";
 import { normaliseImageDestination } from "../lib/editor/destination";
@@ -11,9 +12,37 @@ import {
   imageCaption,
 } from "../lib/editor/image-figure";
 import { readPodImage } from "../lib/editor/image-upload";
+import type { ImageConsent } from "./document-fetch";
 import { imageLinkFromHtml, normaliseImageLink } from "./image-link";
+
+/** Names the host before anything is requested from it. */
+function imagePrompt(src: string, alt: string, images: ImageConsent): HTMLElement {
+  const { host } = new URL(src);
+  const prompt = document.createElement("span");
+  prompt.className = "docs-image-prompt";
+  prompt.contentEditable = "false";
+  const note = document.createElement("span");
+  note.textContent = `${alt ? `“${alt}”` : "This image"} is stored on ${host}. Loading it tells that site you opened this document.`;
+  const button = (label: string, act: () => void) => {
+    const element = document.createElement("button");
+    element.type = "button";
+    element.textContent = label;
+    element.addEventListener("click", act);
+    return element;
+  };
+  prompt.append(
+    note,
+    button(`Load image from ${host}`, () => images.allow(src)),
+    button("Load all images in this document", () => images.allowAll()),
+  );
+  return prompt;
+}
 /** The stored src stays a pod URL; authenticated bytes are displayed only in the node view. */
-export function privateImage(fetchImpl: typeof fetch, acceptSource = normaliseImageDestination) {
+export function privateImage(
+  fetchImpl: typeof fetch,
+  acceptSource = normaliseImageDestination,
+  images?: ImageConsent,
+) {
   return Image.extend({
     addAttributes() {
       return {
@@ -66,6 +95,7 @@ export function privateImage(fetchImpl: typeof fetch, acceptSource = normaliseIm
         const caption = document.createElement("span");
         caption.className = "docs-image-caption";
         let anchor: HTMLAnchorElement | undefined;
+        let prompt: HTMLElement | undefined;
         let current = node;
         const present = () => {
           const alt = String(current.attrs.alt ?? "");
@@ -100,7 +130,11 @@ export function privateImage(fetchImpl: typeof fetch, acceptSource = normaliseIm
           } else anchor = undefined;
           const text = imageCaption(current.attrs.caption);
           caption.textContent = text ?? "";
-          const parts = text ? [anchor ?? dom, caption] : [anchor ?? dom];
+          const waiting = dom.dataset.docsImageState === "waiting";
+          dom.hidden = waiting;
+          const parts: Node[] = [anchor ?? dom];
+          if (waiting && prompt) parts.push(prompt);
+          if (text) parts.push(caption);
           if (
             wrapper.childNodes.length !== parts.length ||
             parts.some((part, index) => wrapper.childNodes[index] !== part)
@@ -124,7 +158,7 @@ export function privateImage(fetchImpl: typeof fetch, acceptSource = normaliseIm
           void readPodImage(src, fetchImpl, abort.signal)
             .then((blob) => {
               if (alive) {
-                objectUrl = URL.createObjectURL(blob);
+                objectUrl = rasterBlobUrl(blob);
                 dom.src = objectUrl;
                 dom.dataset.docsImageState = "loaded";
                 present();
@@ -142,13 +176,25 @@ export function privateImage(fetchImpl: typeof fetch, acceptSource = normaliseIm
           if (dom.dataset.docsImageState === "error") load();
         };
         window.addEventListener("online", reconnect);
-        if (src) load();
+        let unsubscribe: (() => void) | undefined;
+        if (src && images && !images.allowed(src)) {
+          prompt = imagePrompt(src, String(node.attrs.alt ?? ""), images);
+          dom.dataset.docsImageState = "waiting";
+          present();
+          unsubscribe = images.subscribe(() => {
+            if (!images.allowed(src)) return;
+            unsubscribe?.();
+            load();
+          });
+        } else if (src) load();
         else {
           dom.dataset.docsImageState = "error";
           present();
         }
         return {
           dom: wrapper,
+          // The prompt's buttons are controls, not document text: the editor ignores their events.
+          stopEvent: (event) => !!prompt?.contains(event.target as Node),
           update(next) {
             if (next.type !== current.type || next.attrs.src !== current.attrs.src) return false;
             current = next;
@@ -158,6 +204,7 @@ export function privateImage(fetchImpl: typeof fetch, acceptSource = normaliseIm
           destroy() {
             alive = false;
             window.removeEventListener("online", reconnect);
+            unsubscribe?.();
             abort.abort();
             if (objectUrl) URL.revokeObjectURL(objectUrl);
           },

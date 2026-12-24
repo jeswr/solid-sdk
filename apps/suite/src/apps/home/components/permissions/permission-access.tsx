@@ -26,6 +26,8 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type AgentRow, modeLabel, type PermissionLine, roleLabel } from "../../lib/permissions";
 import {
+  accessLeft,
+  accountLine,
   agentHref,
   agentName,
   consequenceText,
@@ -33,9 +35,13 @@ import {
   durationLabel,
   featureLabel,
   folderScopeLabel,
+  leftText,
+  lineLabels,
   type PermissionsView,
   parentNames,
   permissionDate,
+  placesText,
+  purposeText,
   relativePath,
   resourceScopeLabel,
   revokeCopy,
@@ -159,13 +165,17 @@ export function PermissionLines({
 }) {
   const name = agentName(row);
   const switches = useRef(new Map<string, HTMLButtonElement>());
+  const labels = lineLabels(row.lines, storage);
   return (
     <div className="hm-permission-lines">
-      {row.lines.map((line) => {
+      {row.lines.map((line, index) => {
         const removed = binding.removed[line.key];
         const label = dataTypeLabel(line, storage);
-        const scopeLabel = folderScopeLabel(line);
-        const accessLabel = `${label}${scopeLabel ? ` · ${scopeLabel}` : ""} for ${name}`;
+        const scopeLabel = folderScopeLabel(line, storage);
+        const places = scopeLabel ? "" : placesText([line], storage);
+        const lineLabel = labels[index] as string;
+        const purpose = purposeText(line, binding.caps);
+        const accessLabel = `${lineLabel} for ${name}`;
         // Offline and unsupported lines are truly disabled. A save in flight only marks
         // controls aria-disabled, so the focused switch or Undo keeps keyboard focus.
         const offline = !binding.online ? "Reconnect to change access" : "";
@@ -181,15 +191,17 @@ export function PermissionLines({
             <div className="hm-permission-line-main">
               <div>
                 <p>
-                  <strong>{label}</strong> → {featureLabel(line, name, binding.caps)} ·{" "}
-                  {durationLabel(line, binding.caps)}
+                  <strong>{label}</strong>
+                  {purpose && ` → ${purpose}`} · {durationLabel(line, binding.caps)}
                 </p>
                 <p className="hm-permission-muted">{roleLabel(line.role)}</p>
-                {scopeLabel && <p className="hm-permission-muted">{scopeLabel}</p>}
+                {(scopeLabel || places) && (
+                  <p className="hm-permission-places">{scopeLabel || places}</p>
+                )}
                 {!removed && (
                   <ChangeDuration
                     line={line}
-                    label={label}
+                    label={lineLabel}
                     name={name}
                     caps={binding.caps}
                     reason={durationReason}
@@ -289,7 +301,8 @@ export function PermissionAccessRow({
     : (row.lines.map(removalBlocked).find(Boolean) ?? "");
   const reason = blocked || (binding.busy ? "Saving access changes" : "");
   const active = row.lines.filter((line) => !binding.removed[line.key]);
-  const allCopy = revokeCopy({ ...row, lines: active }, storage);
+  const allCopy = revokeCopy({ ...row, lines: active }, storage, accessLeft(row, binding));
+  const account = alwaysExpanded ? undefined : accountLine(row);
   const revokeAll = () => binding.revoke(pseudo ? "makePrivate" : { ...row, lines: active });
   const expand = (next: boolean) => {
     if (alwaysExpanded) return;
@@ -314,7 +327,10 @@ export function PermissionAccessRow({
       ) : row.kind === "authenticated" ? (
         <Users aria-hidden="true" size={20} />
       ) : null}
-      <Link href={agentHref(row)}>{name}</Link>
+      <div>
+        <Link href={agentHref(row)}>{name}</Link>
+        {account && <p className="su-account-id">{account}</p>}
+      </div>
     </div>
   );
   return (
@@ -424,7 +440,13 @@ export function PermissionAccessRow({
               </AlertDialogTitle>
               <AlertDialogDescription>
                 {confirm && confirm !== "all"
-                  ? consequenceText(confirm, name, storage, binding.caps)
+                  ? [
+                      `${consequenceText(confirm, name, storage, binding.caps)}.`,
+                      leftText(name, accessLeft(row, binding, confirm)),
+                      accountLine(row),
+                    ]
+                      .filter(Boolean)
+                      .join(" ")
                   : allCopy.description}
               </AlertDialogDescription>
             </AlertDialogHeader>

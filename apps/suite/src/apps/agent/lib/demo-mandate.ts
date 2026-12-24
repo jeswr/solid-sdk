@@ -109,6 +109,7 @@ export async function demoApprovalDocument(record: Approval): Promise<string> {
       id: record.id,
       approves: record.approves,
       termsDigest: record.termsDigest,
+      shownDigest: record.shownDigest,
       expires: record.expires,
       decision: record.decision,
     },

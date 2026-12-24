@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { Approval } from "@jeswr/agent-mandate/approval";
-import type { ActionProposal, Transmission } from "@jeswr/agent-model";
+import { type ActionProposal, decisionCovers, type Transmission } from "@jeswr/agent-model";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Collection, isComplete } from "./collections";
 import {
@@ -33,7 +33,9 @@ export interface RequestRecords {
   progress(proposal: ActionProposal): ProposalProgress;
   lookup(id: string): Lookup;
   /** Remember a decision this screen has just saved, until the pod's own copy has been read. */
-  hold(claims: Pick<Approval, "id" | "approves" | "termsDigest" | "decision">): void;
+  hold(
+    claims: Pick<Approval, "id" | "approves" | "termsDigest" | "shownDigest" | "decision">,
+  ): void;
   reload(): void;
 }
 
@@ -113,7 +115,7 @@ export function useRequestRecords({
       const read = proposalProgress(proposal, decisions, attempts, now);
       const mine = held.get(proposal.id);
       const undecided = read.state === "pending" || read.state === "renew";
-      if (!undecided || mine?.termsDigest !== proposal.intent.termsDigest) return read;
+      if (!undecided || !mine || !decisionCovers(mine, proposal)) return read;
       // Read back, the pod's copy decides, whatever checking it says.
       if (decisions.some(({ id, createdAt }) => id === mine.id && Date.parse(createdAt) <= now))
         return read;

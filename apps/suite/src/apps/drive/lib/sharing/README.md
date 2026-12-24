@@ -112,9 +112,11 @@ unclassified failure or a refused (redirected) response after the PUT began is
 
 Owners can edit folder roles for people and general access. The SDK writes both folder
 and member scope and removes both on revocation. Every folder dialog shows `CONTENTS_DIFFER`
-before saving: items inside with their own sharing keep it, and users must open an item's
-sharing to change it. The existing `contentsDiffer` signal also keeps this notice visible.
-No descendant access document is rewritten. A Drive folder whose own and contents access
+before saving: items inside with their own sharing are not shared with people added here. The
+existing `contentsDiffer` signal also keeps this notice visible. After access is removed or
+lowered, `shell/share/inside-access.ts` takes the copies of it (`removeCopiedGrants`) off items
+inside, up to `INSIDE_LIMIT` at a time, and says what was changed, what is left and what could
+not be checked; access given directly on an item stays. A Drive folder whose own and contents access
 differ (`partial-scope`) opens the scope-aware editor (`share-scoped.tsx`): people and general
 access per scope, each scope's group access read-only, and "Make … match" buttons that first
 preview every change. A match never gives Owner (Control) to anyone but the signed-in owner,

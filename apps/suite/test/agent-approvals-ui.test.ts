@@ -2,7 +2,12 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { issueApproval } from "@jeswr/agent-mandate/approval";
-import { type ActionProposal, digestOf, recordToTurtle } from "@jeswr/agent-model";
+import {
+  type ActionProposal,
+  digestOf,
+  recordToTurtle,
+  shownProposalDigest,
+} from "@jeswr/agent-model";
 import { afterEach, expect, it, vi } from "vitest";
 import { AgentWorkspaceProvider } from "../src/apps/agent/lib/hooks";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -21,6 +26,7 @@ const claims = (proposal: ActionProposal, decision: "approve" | "deny") => ({
   id: `${DEMO_ROOT}agent/approvals/${proposal.id.split("/").at(-1)}-${decision}.trig`,
   approves: proposal.id,
   termsDigest: proposal.intent.termsDigest,
+  shownDigest: shownProposalDigest(proposal),
   decision,
 });
 const signed = async (proposal: ActionProposal, decision: "approve" | "deny") =>
@@ -117,7 +123,9 @@ it("renders the agent-prepared plain email preview, styles only the footer and c
   expect(shown.querySelector(".agent-plaintext")?.textContent).toBe(
     "  <script>literal</script>\nFull body\n\n",
   );
-  expect(view.host.textContent).toContain("Your approval only counts for these exact terms.");
+  expect(view.host.textContent).toContain(
+    "Your approval only counts for these exact terms and the text shown above.",
+  );
   const rule = view.host.querySelector('[aria-label="Permission rule"] pre');
   expect(rule?.querySelector("code")?.textContent).toContain('\n  "policy":');
   expect(view.host.textContent).toContain("Asks you first: send messages");

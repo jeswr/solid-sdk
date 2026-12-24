@@ -174,6 +174,20 @@ snapshots immediately on hints, resync and loss of notification availability.
 Heartbeat RDF is written at startup and every 60 seconds to
 `agent/control/heartbeat.ttl`, including while ingest is suspended.
 
+The owner's account settings are asked for through `executor.accountAccess` before an account is
+listed, again before its messages are imported, and before each message is triaged or drafted for.
+A disconnected account or one with Read off is not listed; if that happens during a batch the batch
+stops and keeps its cursor. With Triage or Draft off, messages are still imported and no model call
+is made for that step; they are not picked up again when it is turned back on. Settings that can't
+be read allow nothing. The executor checks Send itself, for every proposal including those from
+owner conversations. A proposal from an owner conversation is refused (`account-draft-off`) before it
+is signed when Draft is off for any configured account on its channel, and the reply says so; a
+channel with no configured account has no Draft switch to ask. The executor's required
+`accountRecord` lookup maps each account ID to its record, for example with `workspace.account(url)`.
+An account without a fitting record is not used, and the log says why. The heartbeat's
+`agent:appliedControl` names the newest account control the agent has read for each mapped account,
+so the owner's app can say it arrived.
+
 The host must construct the executor with fresh, cryptographically verified owner
 controls, approvals and mandates: parsing RDF is insufficient. Its local HALT check
 must read `createLocalState(...).halted` on every gate pass, and use its
@@ -784,7 +798,8 @@ different terms is refused.
 approval's signed `document`. It must verify owner WebID assertionMethod proofs with
 `verifyApproval`; parsing alone grants nothing. `settle` asks it for approvals of
 each pending proposal's exact terms digest and also checks the returned proposal,
-digest and expiry itself. Then it calls `approveRemember`, which verifies the signed
+digest and expiry itself. It does not compare the text the owner was shown (`shownDigest`), so a
+host that offers these requests for approval must show the staged document itself. Then it calls `approveRemember`, which verifies the signed
 document again against the staged bytes and destination before it writes. Outcomes:
 
 - `approved`: the fact was written to its target.

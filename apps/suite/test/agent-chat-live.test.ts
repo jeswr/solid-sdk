@@ -9,6 +9,7 @@ import {
   type ConversationTurn,
   digestOf,
   recordToTurtle,
+  shownProposalDigest,
   type Transmission,
 } from "@jeswr/agent-model";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -46,6 +47,7 @@ vi.mock("../src/apps/agent/lib/sign", async (original) => ({
         id: `${client.paths.approvals}${crypto.randomUUID()}.trig`,
         approves: proposal.id,
         termsDigest: proposal.intent.termsDigest,
+        shownDigest: shownProposalDigest(proposal),
         decision,
         expires: new Date(now.getTime() + 3_600_000).toISOString(),
       };

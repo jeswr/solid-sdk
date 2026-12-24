@@ -20,8 +20,12 @@ export function isOwnStorage(url: string, storageUrl: string): boolean {
 }
 
 export interface ItemOwner {
-  readonly webId: string;
+  /** Set only for an owner whose own profile lists the storage. */
+  readonly webId?: string;
+  /** The confirmed owner's name or WebID, otherwise the item's host. */
   readonly label: string;
+  /** The WebID the item's host names as its owner, when that could not be confirmed. */
+  readonly claimed?: string;
 }
 class StorageProfile extends Agent {
   get storages(): string[] {
@@ -59,23 +63,16 @@ class StorageDescription extends DatasetWrapper {
     return this.subjectsOf(STORAGE, StorageProfile);
   }
 }
-function describedOwner(data: DatasetCore, url: string): ItemOwner | undefined {
+/** The WebID a storage's own server says owns it: a claim until the owner's profile agrees. */
+function describedOwner(data: DatasetCore, url: string): string | undefined {
   const doc = new StorageDescription(data, DataFactory);
   for (const root of doc.roots) {
     if (!root.value.endsWith("/") || !isOwnStorage(url, root.value)) continue;
-    for (const owner of root.owners) {
-      if (!/^https?:\/\//.test(owner.value)) continue;
-      return {
-        webId: owner.value,
-        label: profileName(new StorageProfile(owner, data, DataFactory)) ?? owner.value,
-      };
-    }
+    for (const owner of root.owners) if (/^https?:\/\//.test(owner.value)) return owner.value;
   }
-  for (const agent of doc.profiles) {
-    // Read each named storage independently: a malformed sibling cannot hide a valid root.
-    if (agent.storages.some((root) => isOwnStorage(url, root)))
-      return { webId: agent.value, label: profileName(agent) ?? agent.value };
-  }
+  // Read each named storage independently: a malformed sibling cannot hide a valid root.
+  for (const agent of doc.profiles)
+    if (agent.storages.some((root) => isOwnStorage(url, root))) return agent.value;
   return undefined;
 }
 function descriptionLink(headers: Headers, url: string): string | undefined {
@@ -92,14 +89,18 @@ function descriptionLink(headers: Headers, url: string): string | undefined {
   return undefined;
 }
 
-/** Discover ownership from Solid storage descriptions or a storage root, never from login alone. */
+/**
+ * Discover ownership from Solid storage descriptions or a storage root, never from login alone.
+ * The item's host writes those, so an owner counts only when the profile at that WebID lists the
+ * storage, and the name always comes from that profile.
+ */
 export async function resolveItemOwner(
   url: string,
   session: { storageUrl: string; webId: string; fetch: typeof fetch },
 ): Promise<ItemOwner | undefined> {
   if (isOwnStorage(url, session.storageUrl)) return { webId: session.webId, label: "You" };
   const visited = new Set<string>();
-  const read = async (target: string): Promise<ItemOwner | undefined> => {
+  const read = async (target: string): Promise<string | undefined> => {
     if (visited.has(target)) return undefined;
     visited.add(target);
     try {
@@ -112,7 +113,7 @@ export async function resolveItemOwner(
       return undefined;
     }
   };
-  let owner: ItemOwner | undefined;
+  let owner: string | undefined;
   try {
     const response = await session.fetch(url, { method: "HEAD" });
     const linked = response.ok ? descriptionLink(response.headers, url) : undefined;
@@ -123,14 +124,14 @@ export async function resolveItemOwner(
   // Servers without storageDescription may put solid:owner on the storage root.
   for (let root = url.endsWith("/") ? url : parentOf(url); root && !owner; root = parentOf(root))
     owner = await read(root);
-  if (!owner || owner.label !== owner.webId) return owner;
+  if (!owner) return undefined;
   try {
-    const { dataset } = await fetchRdf(owner.webId, { fetch: session.fetch });
-    return {
-      webId: owner.webId,
-      label: profileName(new StorageProfile(owner.webId, dataset, DataFactory)) ?? owner.webId,
-    };
+    const { dataset } = await fetchRdf(owner, { fetch: session.fetch });
+    const profile = new StorageProfile(owner, dataset, DataFactory);
+    if (profile.storages.some((root) => isOwnStorage(url, root)))
+      return { webId: owner, label: profileName(profile) ?? owner };
   } catch {
-    return owner;
+    /* an unreadable profile confirms nothing */
   }
+  return { label: new URL(url).host, claimed: owner };
 }

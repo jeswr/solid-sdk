@@ -1,67 +1,37 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { toast } from "@jeswr/suite-ui";
-import { useEffect, useRef } from "react";
-import { useOptionalAccounts } from "@/shell/session/accounts-context";
+import { useEffect } from "react";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
 import type { SuiteAccount } from "@/shell/session/types";
+import { entryFor } from "./device-storage";
 
 /** Starts the id of a message that offers back a bookmark edit which was not saved. */
 export const UNSAVED_BOOKMARK = "bookmarks.unsaved:";
 const TASK_DRAFT = "suite.tasks.draft.v1:";
-const BOARD_WRITER = "whiteboard.drafts.owner";
 
-/** Whether a device-storage key holds an unsaved draft or reply receipt of this account. Keys:
- * Publish `publish:editor:1:[webId, "<mode>:<storage>", page]` and
- * `publish:outdated:1:[webId, "<mode>:<storage>"]`, Slides
- * `solid-slides:drafts:<mode>:<webId>:<storage>[:…]`, Events `events:reply:<webId>:<event>`,
- * Journal `journal:draft:1:[webId, storage, id]`, Tasks (this tab's session storage)
- * `suite.tasks.draft.v1:<webId>:<place>`, Whiteboard
- * `whiteboard.drafts.v1:<encoded webId>:<encoded storage>[:…]`. */
-export function isAccountDraftKey(
-  key: string,
-  account: Pick<SuiteAccount, "webId" | "storageUrl" | "kind">,
-): boolean {
-  const { webId, storageUrl, kind } = account;
-  const publish = ["publish:editor:1:", "publish:outdated:1:"].find((p) => key.startsWith(p));
-  if (publish) {
-    try {
-      const parts: unknown = JSON.parse(key.slice(publish.length));
-      return Array.isArray(parts) && parts[0] === webId && parts[1] === `${kind}:${storageUrl}`;
-    } catch {
-      return false;
-    }
-  }
-  const journal = "journal:draft:1:";
-  if (key.startsWith(journal)) {
-    try {
-      const parts: unknown = JSON.parse(key.slice(journal.length));
-      return Array.isArray(parts) && parts[0] === webId && parts[1] === storageUrl;
-    } catch {
-      return false;
-    }
-  }
-  if (key.startsWith(`${TASK_DRAFT}${webId}:`)) return true;
-  const boards = `whiteboard.drafts.v1:${encodeURIComponent(webId)}:${encodeURIComponent(storageUrl)}`;
-  if (key === boards || key.startsWith(`${boards}:`)) return true;
-  const slides = `solid-slides:drafts:${kind}:${webId}:${storageUrl}`;
-  if (key === slides || key.startsWith(`${slides}:`)) return true;
-  return key.startsWith(`events:reply:${webId}:`);
+type Owner = Pick<SuiteAccount, "webId" | "storageUrl" | "kind">;
+
+/** The records of these apps that never outlive a session, of `DEVICE_KEYS`. Drafts do: they
+ * are the only copy of unsaved work, so sign-out keeps and counts them and offers Discard. */
+const RECORDS = ["publish:outdated:1:", "events:reply:"];
+
+/** Whether a device-storage key holds one of these records of this account. */
+export function isAccountRecordKey(key: string, account: Owner): boolean {
+  const entry = entryFor(key);
+  return (
+    !!entry &&
+    RECORDS.includes(entry.prefix) &&
+    entry.owns(key.slice(entry.prefix.length), { ...account, id: "" }, () => null)
+  );
 }
 
-/** Remove this account's Publish, Slides, Journal, Tasks and Whiteboard drafts, Publish's
- * outdated-site notes and Events reply receipts (sst-j25j). */
-export function purgeAccountDrafts(
-  storage: Storage | undefined,
-  account: Pick<SuiteAccount, "webId" | "storageUrl" | "kind">,
-): void {
+/** Remove this account's outdated-site notes of Publish and reply receipts of Events (sst-j25j). */
+export function purgeAccountRecords(storage: Storage | undefined, account: Owner): void {
   if (!storage) return;
-  const keys: string[] = [];
-  for (let index = 0; index < storage.length; index++) {
-    const key = storage.key(index);
-    if (key !== null && isAccountDraftKey(key, account)) keys.push(key);
-  }
-  for (const key of keys) storage.removeItem(key);
+  for (const key of Object.keys(storage))
+    if (isAccountRecordKey(key, account)) storage.removeItem(key);
 }
 
 /** Close the messages that offer this account's unsaved text back, or name what it was for. */
@@ -71,31 +41,20 @@ function closeOffers({ webId }: Pick<SuiteAccount, "webId">): void {
     if (offers.some((start) => String(id).startsWith(start))) toast.dismiss(id);
 }
 
-/** Mounted once in the shell: unsaved app drafts and reply receipts must not outlive the
- * account's session on a shared device. */
+/** Mounted once in the shell: these records and messages must not outlive the account's session on a shared
+ * device. */
 export function AppDraftCleanup() {
-  const accounts = useRef<ReturnType<typeof useOptionalAccounts>>(null);
-  accounts.current = useOptionalAccounts();
   useEffect(
     () =>
       onBeforeSignOut(async (account) => {
         closeOffers(account);
-        const { id, webId } = account;
-        const signedInAgain = accounts.current?.accounts.some(
-          (other) => other.id !== id && other.webId === webId,
-        );
-        for (const open of [() => localStorage, () => sessionStorage]) {
-          let storage: Storage | undefined;
-          try {
-            storage = open();
-          } catch {
-            /* Private browsing may block storage. */
-          }
-          purgeAccountDrafts(storage, account);
-          // Whiteboard writes drafts only for this owner, so a save that fails later adds none.
-          if (!signedInAgain && storage?.getItem(BOARD_WRITER) === webId)
-            storage.setItem(BOARD_WRITER, "");
+        let storage: Storage | undefined;
+        try {
+          storage = localStorage;
+        } catch {
+          /* Private browsing may block storage. */
         }
+        purgeAccountRecords(storage, account);
       }),
     [],
   );

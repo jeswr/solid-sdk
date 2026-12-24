@@ -39,7 +39,10 @@ export interface RemoveCopiedGrantsOptions extends GrantMutationOptions {
  */
 export interface RemoveCopiedGrantsCursor {
   readonly folder: string;
+  /** The person's WebID or the group's IRI; empty for the public. */
   readonly agent: string;
+  /** Set when the walk is for a group or the public; absent for a person. */
+  readonly agentType?: "group" | "public";
   readonly pending: readonly {
     readonly url: string;
     readonly depth: number;
@@ -89,6 +92,11 @@ export interface RemoveCopiedGrantsResult {
 
 const MODES: readonly Mode[] = ["read", "append", "write", "control"];
 
+/** The agent an earlier call's cursor belongs to. */
+function cursorAgent({ agent: id, agentType }: RemoveCopiedGrantsCursor): AgentRef {
+  return agentType === "public" ? { type: "public" } : { type: agentType ?? "webid", id };
+}
+
 /** Check a cursor's shape and binding before any request; it is caller-held state. */
 function validCursor(
   cursor: RemoveCopiedGrantsCursor,
@@ -102,7 +110,7 @@ function validCursor(
   try {
     if (
       cursor.folder !== folder ||
-      agentKey({ type: "webid", id: cursor.agent }) !== key ||
+      agentKey(cursorAgent(cursor)) !== key ||
       !Array.isArray(cursor.pending) ||
       !cursor.pending.length ||
       !urls(
@@ -151,7 +159,7 @@ function holds(snapshot: Snapshot, documents: Document[], key: string, members: 
         });
         if (!named) continue;
         if (grant.except.length || clause.length !== 1)
-          throw roleError("unsupported", document.url, "This person's access here is conditional");
+          throw roleError("unsupported", document.url, "This access is conditional");
         for (const mode of grant.modes) held.add(mode);
       }
     }
@@ -213,8 +221,9 @@ function parent(url: string): string {
  * places where any access remains are listed in `remaining`. Each change is planned from the
  * document read, re-read before writing, and saved with `If-Match`; a lost race or an unreadable
  * place is listed in `failed` and the walk goes on. A folder with no ACL of its own passes its
- * parent's answer down. Only WebID agents are accepted, and never the caller's own, so the
- * caller's rules are never touched.
+ * parent's answer down. The agent is a person (never the caller), a group or the public. A change
+ * for a group or the public is saved only where the caller holds Control in their own name, so
+ * they keep managing the place; elsewhere it is listed in `failed`.
  */
 export async function removeCopiedGrants(
   folder: string,
@@ -225,10 +234,12 @@ export async function removeCopiedGrants(
   scoped(folder, root);
   if (!folder.endsWith("/"))
     throw roleError("unsupported", folder, "Copied rules are removed below a folder");
-  // Only a person's own rules are taken off: removing a group or class could take the caller's
-  // own Control with it where that is how they hold it.
-  if (agent.type !== "webid")
-    throw roleError("unsupported", folder, "Copied rules are removed for one person at a time");
+  if (agent.type !== "webid" && agent.type !== "group" && agent.type !== "public")
+    throw roleError(
+      "unsupported",
+      folder,
+      "Copied rules are removed for a person, a group or the public",
+    );
   const key = agentKey(agent);
   const me = agentKey({ type: "webid", id: options.webId });
   if (key === me) throw roleError("owner-lockout", folder, "Cannot remove your own access");
@@ -297,7 +308,8 @@ export async function removeCopiedGrants(
   const deferred: Entry[] = [];
   const cursor = (pending: Entry[]): RemoveCopiedGrantsCursor => ({
     folder,
-    agent: agent.id,
+    agent: agent.type === "public" ? "" : agent.id,
+    ...(agent.type === "webid" ? {} : { agentType: agent.type }),
     pending: pending.map((entry) => {
       const known = reaches.get(entry.url);
       return {
@@ -368,7 +380,14 @@ export async function removeCopiedGrants(
           const inherited = reaches.get(container.url);
           if (inherited && pruneCopiedPrincipal(dataset, member.url, agent, sources, inherited)) {
             // The edited document must still read under the same strict role policy.
-            readPolicy(dataset, member.url, own.url, "wac", implementation);
+            const policy = readPolicy(dataset, member.url, own.url, "wac", implementation);
+            // The caller may hold Control only through the group being taken off.
+            if (agent.type !== "webid") {
+              const kept: Document = { ...own, dataset, policy };
+              const scopes = member.container ? [false, true] : [false];
+              if (!scopes.every((inside) => holds(snapshot, [kept], me, inside).has("control")))
+                throw roleError("owner-lockout", member.url, "You must keep Control in your name");
+            }
             if (own.etag === null || !/^(?:W\/)?"[\x21\x23-\x7e\x80-\xff]*"$/.test(own.etag))
               throw roleError(
                 "precondition-required",

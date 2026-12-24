@@ -19,6 +19,7 @@ import {
 import {
   type ActionProposal,
   type ConversationTurn,
+  decisionCovers,
   digestOf,
   recordToTurtle,
   type Transmission,
@@ -551,9 +552,8 @@ export function createDemoRuntime({
     if (Date.parse(proposal.validUntil) <= at) return;
     const current = state.approvals.filter(
       (approval) =>
-        approval.approves === proposal.id &&
         approval.verification === "verified" &&
-        approval.termsDigest === proposal.intent.termsDigest &&
+        decisionCovers(approval, proposal) &&
         Date.parse(approval.createdAt) <= at &&
         Date.parse(approval.expires) > at,
     );

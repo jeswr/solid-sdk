@@ -103,6 +103,26 @@ export function serializeAccounts(state: AccountsState): string {
 }
 
 /**
+ * What a tab stores: its own list, and the accounts another tab added that it does not show.
+ * `removed` are the accounts this tab is taking off the device's list. A tab that lists no one
+ * leaves the stored choice of account to the tabs that do.
+ */
+export function mergeAccounts(
+  own: AccountsState,
+  stored: AccountsState,
+  removed: readonly string[] = [],
+): AccountsState {
+  const others = stored.accounts.filter(
+    ({ id }) => !removed.includes(id) && !own.accounts.some((account) => account.id === id),
+  );
+  return {
+    accounts: [...own.accounts, ...others],
+    activeId:
+      own.activeId ?? (others.some(({ id }) => id === stored.activeId) ? stored.activeId : null),
+  };
+}
+
+/**
  * Accounts whose sign-out began and is not known to have ended. Signing out revokes and deletes
  * the stored grant after the account has left the screen, so closing the page in between would
  * otherwise leave a grant that signs the person back in on the next visit.

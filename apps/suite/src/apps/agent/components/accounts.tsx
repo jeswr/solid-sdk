@@ -24,13 +24,17 @@ import { accountView } from "../lib/account-view";
 import {
   type AccountPatch,
   AccountSettingsQueue,
+  type AccountView,
   accountBinding,
   accountDescriptor,
   accountDescriptorConflict,
   accountLoginCommand,
+  ClockAheadError,
+  type PersistOptions,
   persistAccountPatch,
   providerName,
   readAccountSettings,
+  settingsReceived,
 } from "../lib/accounts";
 import { isLoaded } from "../lib/client";
 import { collection, metadataOf } from "../lib/collections";
@@ -43,8 +47,26 @@ import { WHERE_TO_TYPE } from "../lib/setup-steps";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
 import { Command } from "./command";
 import { DetailScreen, QueryRows, Screen, useNarrow } from "./states";
+import { useDaemonStatus } from "./status-pill";
 import { useAgentClock } from "./use-agent-clock";
 
+const RECEIVED = {
+  received: "Your agent's computer has received your latest change.",
+  waiting:
+    "Your agent's computer hasn't confirmed your latest change yet. Until it does, your agent may still use this account as before.",
+  demo: "This is a demo agent, so there is no computer to confirm your changes.",
+};
+/** How long before a permission runs out its Renew button appears. */
+const RENEW_WINDOW_MS = 60 * 86_400_000;
+const day = (at: number) => new Date(at).toLocaleDateString("en-GB", { dateStyle: "long" });
+/** What stops when the owner's permission runs out, as a sentence without its date. */
+function lapsing({ bindingState, restrictions }: AccountPatch) {
+  if (bindingState) return "Your agent stops using this account";
+  const names = SWITCHES.filter(({ name }) => restrictions?.[name] !== undefined).map(({ title }) =>
+    title.toLowerCase(),
+  );
+  return `Permission to ${new Intl.ListFormat("en-GB").format(names)} ends`;
+}
 const SWITCHES = [
   {
     name: "read",
@@ -231,15 +253,26 @@ function AvailableAccount({ account }: { account: Account }) {
             .join(" · ")}
         </span>
       </div>
-      <Button
-        ref={button}
-        variant="outline"
-        size="sm"
-        aria-label={`Connect ${label}`}
-        onClick={() => setConnect(true)}
-      >
-        Connect
-      </Button>
+      {account.bindingState === "disabled" ? (
+        <Button asChild variant="outline" size="sm">
+          <Link
+            aria-label={`Connect ${label} again`}
+            href={`/agent/accounts/${encodeURIComponent(resourceSlug(account.id) ?? "")}`}
+          >
+            Connect again
+          </Link>
+        </Button>
+      ) : (
+        <Button
+          ref={button}
+          variant="outline"
+          size="sm"
+          aria-label={`Connect ${label}`}
+          onClick={() => setConnect(true)}
+        >
+          Connect
+        </Button>
+      )}
       <ConnectSheet account={account} open={connect} onOpenChange={setConnect} returnTo={button} />
     </li>
   );
@@ -253,8 +286,9 @@ function AccountCard({
   now,
   sendAllowed,
   sendExplained,
+  received,
 }: {
-  account: Account;
+  account: AccountView;
   descriptor?: ChannelCapability | undefined;
   descriptorConflict?: boolean;
   detail: boolean;
@@ -263,12 +297,16 @@ function AccountCard({
   sendAllowed: boolean;
   /** The last answer for these permissions, so its explanation doesn't flicker on each check. */
   sendExplained: boolean;
+  /** What the agent's computer has confirmed about the newest change, or undefined if unknown. */
+  received?: "received" | "waiting" | "demo" | undefined;
 }) {
   const { client, session } = useAgentWorkspace();
   const device = useApprovalDevice();
   const [, render] = useState(0);
   const [connect, setConnect] = useState(false);
   const [disconnect, setDisconnect] = useState(false);
+  /** A change that waits for the owner's word on an earlier one dated in the future. */
+  const [blocked, setBlocked] = useState<{ patch: AccountPatch; until: number }>();
   const [save, setSave] = useState("");
   const connectButton = useRef<HTMLButtonElement>(null);
   const disconnectButton = useRef<HTMLButtonElement>(null);
@@ -280,7 +318,8 @@ function AccountCard({
     () =>
       new AccountSettingsQueue(
         { bindingState: account.bindingState, restrictions: account.restrictions },
-        (patch) => persistAccountPatch(client, session, account.id, patch),
+        (patch, options) =>
+          persistAccountPatch(client, session, account.id, patch, undefined, options),
         () => render((n) => n + 1),
       ),
     [account.id, binding, client, session],
@@ -301,15 +340,19 @@ function AccountCard({
     disconnectConfirmed.current = false;
     connectButton.current?.focus();
   }, [bindingState]);
-  const change = (patch: AccountPatch) =>
+  const change = (patch: AccountPatch, options?: PersistOptions & { renew?: boolean }) =>
     void device.requireKey(() => {
       setSave("Saving…");
-      void queue.change(patch).then(
+      void queue.change(patch, options).then(
         () => setSave("Saved"),
-        () => {
-          const message = "Couldn't save this change. Your previous settings have been restored.";
+        (error) => {
+          const message =
+            error instanceof ClockAheadError
+              ? error.message
+              : "Couldn't save this change. Your previous settings have been restored.";
           setSave(message);
-          toast.error(message);
+          if (error instanceof ClockAheadError) setBlocked({ patch, until: error.until });
+          else toast.error(message);
         },
       );
     });
@@ -318,13 +361,23 @@ function AccountCard({
   const view = accountView({ bindingState: current.bindingState }, descriptor, now);
   const conflicts = account.inventory?.identityConflicts.length ?? 0;
   const connected = view.group === "connected";
-  const connectAgain = (
+  const off = current.bindingState === "disabled";
+  const connectAgain = off ? (
+    // The owner turned this account off, so only their own signed change turns it back on.
+    <Button
+      ref={connectButton}
+      disabled={queue.busy}
+      onClick={() => change({ bindingState: "connected" })}
+    >
+      Connect again
+    </Button>
+  ) : (
     <Button
       ref={connectButton}
       variant={view.tone === "good" ? "outline" : "default"}
       onClick={() => setConnect(true)}
     >
-      {connected || current.bindingState === "disabled" ? "Connect again" : "Connect"}
+      {connected ? "Connect again" : "Connect"}
     </Button>
   );
   return (
@@ -370,14 +423,17 @@ function AccountCard({
       {(detail || view.tone !== "bad") && (
         <fieldset className="agent-switches">
           <legend>What your agent may do here</legend>
+          {off && (
+            <p className="agent-muted">Nothing while it is disconnected. Connect it again first.</p>
+          )}
           {SWITCHES.map(({ name, title, help }) => {
-            const blocked = name === "send" && !sendAllowed;
+            const unavailable = off || (name === "send" && !sendAllowed);
             return (
               <div key={name}>
                 <div>
                   <label htmlFor={`${labels}-${name}`}>{title}</label>
                   <p className="agent-muted" id={`${labels}-${name}-help`}>
-                    {name === "send" && !sendExplained ? (
+                    {!off && name === "send" && !sendExplained ? (
                       <>
                         Your permissions don't let your agent send from here yet.{" "}
                         <Link href="/agent/permissions">Change permissions</Link>
@@ -391,8 +447,8 @@ function AccountCard({
                   id={`${labels}-${name}`}
                   aria-label={`${title} for ${label}`}
                   aria-describedby={`${labels}-${name}-help`}
-                  checked={current.restrictions[name]}
-                  disabled={blocked}
+                  checked={!off && current.restrictions[name]}
+                  disabled={unavailable}
                   onCheckedChange={(value) => change({ restrictions: { [name]: value } })}
                 />
               </div>
@@ -403,6 +459,21 @@ function AccountCard({
       <div role="status" aria-live="polite" className="agent-muted agent-save-state">
         {queue.busy ? "Saving…" : save}
       </div>
+      {received && !queue.busy && <p className="agent-muted">{RECEIVED[received]}</p>}
+      {account.lapse && !off && !queue.busy && (
+        <p className="agent-muted">
+          {lapsing(account.lapse.patch)} on {day(account.lapse.at)} unless you renew it.
+        </p>
+      )}
+      {account.lapse && !off && account.lapse.at - now <= RENEW_WINDOW_MS && (
+        <Button
+          variant="outline"
+          disabled={queue.busy}
+          onClick={() => account.lapse && change(account.lapse.patch, { renew: true })}
+        >
+          Renew for a year
+        </Button>
+      )}
       {detail ? (
         <>
           <section className="agent-section">
@@ -491,8 +562,8 @@ function AccountCard({
         >
           <AlertDialogTitle>Disconnect {label}?</AlertDialogTitle>
           <AlertDialogDescription>
-            Your agent stops using this account. You can see it happen in Activity, and connect the
-            account again whenever you like.
+            Your agent stops using this account once its computer receives this change. This page
+            shows when it has. The account stays disconnected until you connect it again.
           </AlertDialogDescription>
           <div className="agent-row">
             <AlertDialogCancel>Cancel</AlertDialogCancel>
@@ -508,6 +579,28 @@ function AccountCard({
           </div>
         </AlertDialogContent>
       </AlertDialog>
+      <AlertDialog open={!!blocked} onOpenChange={(open) => !open && setBlocked(undefined)}>
+        <AlertDialogContent className="agent-app">
+          <AlertDialogTitle>Replace the later change?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {label} was last changed on a device whose clock is ahead: that change is dated{" "}
+            {blocked && new Date(blocked.until).toLocaleString("en-GB")}. Nothing can be turned on
+            here before then. If that date is wrong, you can replace the change. Everything else
+            that is off for this account stays off.
+          </AlertDialogDescription>
+          <div className="agent-row">
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <Button
+              onClick={() => {
+                setBlocked(undefined);
+                if (blocked) change(blocked.patch, { replaceAhead: true });
+              }}
+            >
+              Replace it
+            </Button>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
     </article>
   );
 }
@@ -517,6 +610,19 @@ export function AccountsScreen({ id }: { id?: string }) {
   const query = useAgentQuery(client.workspace, (c) => readAccountSettings(c, session));
   const descriptors = useAgentQuery(client.paths.descriptors, readDescriptors);
   const mandate = useAgentQuery(client.workspace, (c) => loadVerifiedMandate(c, session));
+  const status = useDaemonStatus();
+  const receipts = status.query.status === "ready" ? status.query.data : undefined;
+  const receivedFor = (account: Account) => {
+    if (!receipts?.controls.complete) return undefined;
+    const received = settingsReceived(
+      account,
+      loadedRecords(receipts.controls),
+      loadedRecords(receipts.heartbeat)[0],
+      session.webId,
+    );
+    if (received === undefined) return undefined;
+    return received ? "received" : status.demo ? "demo" : "waiting";
+  };
   const policy = mandate.status === "ready" ? mandate.data : undefined;
   const boundaries = useMemo(() => mandateBoundaries(policy), [policy]);
   const now = useAgentClock(boundaries);
@@ -572,6 +678,7 @@ export function AccountsScreen({ id }: { id?: string }) {
           evaluated?.now === now &&
           evaluated.allowed[row.id] === true
         }
+        received={receivedFor(row)}
         sendExplained={!samePermissions || evaluated?.allowed[row.id] !== false}
       />
     );

@@ -2,7 +2,13 @@
 // AUTHORED-BY Claude Opus 5.5
 
 import { evaluateIntent } from "@jeswr/agent-mandate";
-import { type ActionProposal, digestOf, type PodRecord, recordToTurtle } from "@jeswr/agent-model";
+import {
+  type ActionProposal,
+  decisionCovers,
+  digestOf,
+  type PodRecord,
+  recordToTurtle,
+} from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import type { Page } from "@playwright/test";
 import { auditHeadToTurtle, auditToTurtle, sealAudit } from "../../src/apps/agent/lib/audit";
@@ -164,6 +170,12 @@ export function daemonDouble(page: Page) {
       await write(changed);
       return changed;
     },
+    /** Change only the text shown: the terms digest in the record stays the same. */
+    async reword(proposal: ActionProposal) {
+      const changed = { ...proposal, renderedPreview: `${proposal.renderedPreview}\nReworded` };
+      await write(changed);
+      return changed;
+    },
     /**
      * Answer the newest owner turn. With `proposal`, first publish a proposal the way the real
      * daemon does (`Workspace.proposal`: immutable create of `recordToTurtle` under proposals/)
@@ -228,7 +240,7 @@ export function daemonDouble(page: Page) {
       const approvals = loadedRecords(await readApprovals(client, verifier)).filter(
         (a) => a.approves === proposal.id && a.verification === "verified",
       );
-      const current = approvals.find((a) => a.termsDigest === proposal.intent.termsDigest);
+      const current = approvals.find((a) => decisionCovers(a, proposal));
       const refusal =
         proposal.intent.parameters.prohibited === true
           ? "prohibited"

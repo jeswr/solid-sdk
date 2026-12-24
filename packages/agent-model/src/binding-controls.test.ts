@@ -1,6 +1,14 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
-import { foldBindingControls } from "./index.js";
+import {
+  accountAccess,
+  accountBinding,
+  bindingLimits,
+  foldBindingControls,
+  latestBindingControls,
+  STANDING_EXPIRY,
+} from "./index.js";
 import type { ControlStatement } from "./records.js";
 import { exampleRecords } from "./testing.js";
 
@@ -74,5 +82,117 @@ describe("verified per-field binding log", () => {
     });
     expect(foldBindingControls(account, [])).toEqual(account);
     expect(foldBindingControls(account, [first, first])).toEqual(account);
+  });
+});
+
+describe("account settings at a point in time", () => {
+  const now = Date.parse("2026-11-02T12:00:00Z");
+  const open = {
+    ...account,
+    bindingState: "connected" as const,
+    restrictions: { read: true, triage: true, draft: true, send: true },
+  };
+  const iso = (offset: number) => new Date(now + offset).toISOString();
+  const signed = (
+    id: string,
+    offset: number,
+    fields: Partial<ControlStatement>,
+    life = 86_400_000,
+  ): ControlStatement => ({
+    ...base,
+    id: `urn:statement:${id}`,
+    target: open.id,
+    binding: accountBinding(open),
+    createdAt: iso(offset),
+    expires: iso(offset + life),
+    restrictions: undefined,
+    ...fields,
+  });
+  const off = (offset: number, life?: number) =>
+    signed(`off${offset}`, offset, { bindingState: "disabled" }, life);
+  const on = (offset: number, life?: number) =>
+    signed(`on${offset}`, offset, { bindingState: "connected" }, life);
+  const state = (...statements: ControlStatement[]) =>
+    foldBindingControls(open, statements, now).bindingState;
+
+  it("keeps a disconnect and a switched-off action after they expire", () => {
+    expect(state(off(-10 * 86_400_000))).toBe("disabled");
+    const noSend = signed("send", -10 * 86_400_000, { restrictions: { send: false } });
+    expect(foldBindingControls(open, [noSend], now).restrictions).toEqual({
+      ...open.restrictions,
+      send: false,
+    });
+  });
+  it("lets only a later, current reconnect end a disconnect", () => {
+    expect(state(off(-2000), on(-1000))).toBe("connected");
+    expect(state(on(-1000), off(-2000))).toBe("connected");
+    // Signed earlier, expired, not yet valid, or for another binding.
+    expect(state(off(-2000), on(-3000))).toBe("disabled");
+    expect(state(off(-2000), on(-1000, 500))).toBe("disabled");
+    expect(state(off(-2000), on(1000))).toBe("disabled");
+    expect(state(off(-2000), { ...on(-1000), binding: "other" })).toBe("disabled");
+    // The same instant.
+    expect(state(off(-1000), { ...on(-1000), id: "urn:statement:zz" })).toBe("disabled");
+  });
+  it("applies a limit from a device whose clock is ahead at once, and until that time passes", () => {
+    expect(state(off(5000))).toBe("disabled");
+    expect(state(off(5000), on(-1000))).toBe("disabled");
+    expect(foldBindingControls(open, [off(5000), on(6000)], now + 7000).bindingState).toBe(
+      "connected",
+    );
+  });
+  it("splits a statement that both permits and limits", () => {
+    const mixed = signed(
+      "mixed",
+      -1000,
+      { bindingState: "connected", restrictions: { send: false, read: true } },
+      500,
+    );
+    expect(bindingLimits(mixed)).toEqual({
+      ...mixed,
+      bindingState: undefined,
+      restrictions: { send: false },
+    });
+    expect(bindingLimits(on(-1000))).toBeUndefined();
+    expect(bindingLimits({ ...off(-1000), kind: "Halt" })).toBeUndefined();
+    const result = foldBindingControls(open, [off(-2000), mixed], now);
+    expect(result).toMatchObject({ bindingState: "disabled", restrictions: { send: false } });
+    expect(Date.parse(STANDING_EXPIRY)).toBeGreaterThan(now);
+  });
+  it("gives a disconnected account no access, whatever its switches say", () => {
+    expect(accountAccess(open, [], now)).toEqual(open.restrictions);
+    expect(accountAccess(open, [off(-1000)], now)).toEqual({
+      read: false,
+      triage: false,
+      draft: false,
+      send: false,
+    });
+    // "Not set up" is the inventory's observation; the owner's own statement is a decision.
+    const unset = { ...open, bindingState: "none" as const };
+    expect(accountAccess(unset, [], now)).toEqual(open.restrictions);
+    expect(accountAccess(unset, [signed("none", -1000, { bindingState: "none" })], now).send).toBe(
+      false,
+    );
+    // Another account's statement doesn't touch this one.
+    expect(accountAccess(open, [{ ...off(-1000), target: "urn:other" }], now)).toEqual(
+      open.restrictions,
+    );
+  });
+  it("names the channel binding of accounts the registry stores under a provider name", () => {
+    for (const [channel, provider, binding] of [
+      ["telegram", "telegram_bot", "telegram"],
+      ["social", "atproto", "bluesky"],
+      ["chat", "matrix_bridge", "matrix"],
+      ["discord", "discord", "discord"],
+    ] as const)
+      expect(accountBinding({ channel, provider })).toBe(binding);
+  });
+  it("names the newest statement for each account", () => {
+    const other = { ...on(-9000), target: "urn:other" };
+    const halt = { ...off(9000), kind: "Halt" as const };
+    expect(latestBindingControls([off(-2000), on(-1000), other, halt])).toEqual([on(-1000), other]);
+    const tie = { ...off(-1000), id: "urn:statement:zz" };
+    expect(latestBindingControls([tie, on(-1000)])).toEqual([tie]);
+    expect(latestBindingControls([on(-1000), tie])).toEqual([tie]);
   });
 });

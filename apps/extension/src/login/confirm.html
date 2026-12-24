@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Solid — Sign-in request</title>
+  <link rel="stylesheet" href="../shared/fonts/onest.css" />
+  <link rel="stylesheet" href="../shared/suite-tokens.css" />
+  <link rel="stylesheet" href="confirm.css" />
+</head>
+<body>
+  <main id="content" class="permission-surface card" aria-labelledby="login-title">
+    <p class="eyebrow">Sign-in request</p>
+    <h1 id="login-title" class="title"><span id="origin">A site</span> asks you to sign in</h1>
+    <p>Account: <strong id="account"></strong></p>
+    <p>Continue only if this is your account. You sign in next, with the account's own provider.</p>
+    <p id="effect" class="hint"></p>
+    <p class="hint">Signing in doesn't share your data. The site has to ask you for that separately.</p>
+    <div class="actions">
+      <button id="cancel" type="button" class="btn">Cancel</button>
+      <button id="continue" type="button" class="btn" disabled>Continue</button>
+    </div>
+    <p id="error" class="error" role="alert" hidden></p>
+  </main>
+  <script type="module" src="confirm.js"></script>
+</body>
+</html>

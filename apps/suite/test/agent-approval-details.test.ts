@@ -76,6 +76,11 @@ it.each([
   expect(approvedLabel("send", state)).toBe(send);
   expect(approvedLabel("book", state)).toBe(send.replace(/send|sent/, other));
 });
+
+it("says when a running agent hasn't acted on an approval it should have by now", () => {
+  expect(approvedLabel("send", "running", true)).toContain("hasn't acted on it");
+  expect(approvedLabel("send", "stopped", true)).toBe(approvedLabel("send", "stopped"));
+});
 it("says why something didn't go through, as far as the record tells", () => {
   expect(failureLabel("send", "not-sent")).toBe(
     "Not sent. Your agent tried, but it didn't go through.",

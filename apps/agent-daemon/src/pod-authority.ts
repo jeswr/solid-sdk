@@ -142,6 +142,7 @@ export function createPodAuthority(o: PodAuthorityOptions): PodAuthority {
             ownerWebId,
             webIdKeyResolver: resolver,
             now,
+            lapsedLimits: true,
           });
           if (result.valid) {
             verified.push({ ...result.statement, type: "control-statement" });

@@ -28,6 +28,7 @@ import {
   TooltipTrigger,
   toast,
 } from "@jeswr/suite-ui";
+import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { ArrowLeft, ChevronDown, Table2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -490,7 +491,7 @@ export function SheetEditor({ container }: { container: string }) {
   const restoredElsewhere =
     storedId !== undefined && mountedId.current !== undefined && storedId !== mountedId.current;
   const saveFile = (name: string, parts: BlobPart[], type: string) => {
-    const url = URL.createObjectURL(new Blob(parts, { type }));
+    const url = downloadBlobUrl(new Blob(parts, { type }));
     const link = document.createElement("a");
     link.href = url;
     link.download = name.replace(/[\\/]/g, "-");

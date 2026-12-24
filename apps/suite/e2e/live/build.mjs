@@ -4,13 +4,14 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { PUBLIC_ENV } from "./origins.ts";
 
-const { status } = spawnSync(
-  process.execPath,
-  ["node_modules/next/dist/bin/next", "build", "--webpack"],
-  {
+const run = (...args) => {
+  const { status } = spawnSync(process.execPath, args, {
     cwd: fileURLToPath(new URL("../..", import.meta.url)),
     env: { ...process.env, ...PUBLIC_ENV, SUITE_LIVE_BUILD: "1" },
     stdio: "inherit",
-  },
-);
-process.exit(status ?? 1);
+  });
+  if (status !== 0) process.exit(status ?? 1);
+};
+run("node_modules/next/dist/bin/next", "build", "--webpack");
+// The script policy that production pages carry.
+run("scripts/web-csp.mjs");

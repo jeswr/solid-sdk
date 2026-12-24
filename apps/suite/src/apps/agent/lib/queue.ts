@@ -1,10 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
-import type { ActionProposal, Transmission } from "@jeswr/agent-model";
+import { type ActionProposal, decisionCovers, type Transmission } from "@jeswr/agent-model";
 import type { ApprovalExplanation } from "./approval-details";
 import { type Problem, proposalProgress } from "./proposal-state";
 import type { DisplayApproval } from "./readers";
+
+export { shownProposalDigest } from "@jeswr/agent-model";
+
 export interface PendingApproval {
   explanation?: ApprovalExplanation;
   similarAllowed?: boolean;
@@ -12,6 +15,8 @@ export interface PendingApproval {
   reason: string;
   expiresIn: number;
   approvedAwaitingSend: boolean;
+  /** Approved a while ago and still not acted on, for example because the agent's copy differs. */
+  overdue: boolean;
   needsNewApproval: boolean;
   /** `failed` is an approved request whose latest attempt didn't clearly succeed. */
   state: "pending" | "approved" | "denied" | "sent" | "failed";
@@ -45,17 +50,26 @@ export function pendingApprovals(
           (a, b) =>
             Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.decision === "deny" ? -1 : 1),
         );
-      const current = decisions.find((a) => a.termsDigest === proposal.intent.termsDigest);
-      const needsNewApproval =
-        !current && decisions.some((a) => a.termsDigest !== proposal.intent.termsDigest);
+      const current = decisions.find((a) => decisionCovers(a, proposal));
+      // What was sent stays sent, even if the text in the pod changed since or the approval was
+      // made before approvals carried it.
       const sent = transmissions.some(
         (t) =>
           t.proposal === proposal.id &&
           t.status === "sent" &&
-          !!current &&
-          t.underApproval === current.id,
+          decisions.some(
+            (a) =>
+              a.id === t.underApproval &&
+              a.decision === "approve" &&
+              a.termsDigest === proposal.intent.termsDigest,
+          ),
       );
-      const { state: reached, problem } = proposalProgress(proposal, approvals, transmissions, now);
+      const needsNewApproval = !sent && !current && decisions.length > 0;
+      const {
+        state: reached,
+        problem,
+        overdue,
+      } = proposalProgress(proposal, approvals, transmissions, now);
       const failed = reached === "failed" && current?.decision === "approve" && problem;
       const state = sent
         ? "sent"
@@ -80,6 +94,7 @@ export function pendingApprovals(
                 : "Ask first",
           expiresIn: Date.parse(proposal.validUntil) - now,
           approvedAwaitingSend: state === "approved",
+          overdue: state === "approved" && overdue === true,
           needsNewApproval,
           verification:
             current?.verification ??

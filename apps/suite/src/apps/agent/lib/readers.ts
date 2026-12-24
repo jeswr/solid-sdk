@@ -248,6 +248,8 @@ export interface Heartbeat {
   id: string;
   at: string;
   state?: "running" | "paused" | "stopped";
+  /** The newest account change the agent had read, one for each changed account. */
+  applied: readonly string[];
 }
 export async function readHeartbeat(client: AgentClient): Promise<Row<Heartbeat>[]> {
   const doc = await optional(() => client.graph(client.paths.heartbeat));
@@ -264,6 +266,7 @@ export async function readHeartbeat(client: AgentClient): Promise<Row<Heartbeat>
       record: {
         id: client.paths.heartbeat,
         at,
+        applied: [...node.iris(`${AGENT}appliedControl`)],
         ...(state === "running" || state === "paused" || state === "stopped" ? { state } : {}),
       },
       verified: "unchecked",

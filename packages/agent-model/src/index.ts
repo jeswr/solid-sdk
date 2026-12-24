@@ -11,4 +11,5 @@ export * from "./core/schema.js";
 export * from "./core/types.js";
 export * from "./rdf/records.js";
 export * from "./records.js";
+export * from "./shown-proposal.js";
 export { AGENT, agent, TERM_DEFINITIONS, VOCAB_MAPPING } from "./vocab.js";

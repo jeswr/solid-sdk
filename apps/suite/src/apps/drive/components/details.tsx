@@ -253,6 +253,11 @@ export function DetailsPane({
                   <code>{owner.webId}</code>
                 </span>
               ) : null}
+              {owner?.claimed ? (
+                <span className="drv-account-id">
+                  Says it belongs to <code>{owner.claimed}</code>, which couldn't be confirmed
+                </span>
+              ) : null}
             </dd>
           </div>
         </dl>

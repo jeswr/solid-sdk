@@ -102,6 +102,28 @@ it("lists the owner's signed stop and resume, and leaves out what has expired", 
   expect(await h.kinds()).toEqual(["Halt", "Resume"]);
 });
 
+it("keeps an account the owner switched off, after the statement that did it expires", async () => {
+  const h = harness();
+  const settings = { target: h.workspace.url("accounts/mail.ttl"), binding: "gmail" };
+  for (const [index, bindingState] of (["disabled", "connected"] as const).entries()) {
+    const id = h.workspace.url(`control/${index}-SetBindingState.trig`);
+    const claims = {
+      ...settings,
+      id,
+      kind: "SetBindingState" as const,
+      bindingState,
+      attributedTo: OWNER,
+      createdAt: later(index).toISOString(),
+      expires: later(30).toISOString(),
+    };
+    await h.put(id, await issueControlStatement(claims, ownerKey, later(index)));
+  }
+  // Only the limit outlives its date. The permission does not.
+  expect(await h.authority.controls.listVerified(OWNER)).toMatchObject([
+    { ...settings, bindingState: "disabled" },
+  ]);
+});
+
 it("never accepts a resume signed by a key that isn't in the owner's profile", async () => {
   const h = harness();
   await h.control("Halt", later(0));

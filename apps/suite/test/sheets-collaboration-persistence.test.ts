@@ -16,6 +16,8 @@ import {
 } from "../src/apps/sheets/lib/collaboration/persistence";
 import type { Snapshot } from "../src/apps/sheets/lib/contract";
 import { createWorkbookService } from "../src/apps/sheets/lib/workbook";
+import { settleCopies } from "../src/lib/session/device-databases";
+import { closeOpenCopies } from "../src/lib/session/open-copies";
 import { harness, POD, WEBID } from "./sheets-workbook-helpers";
 
 const container = `${POD}sheets/shared/collab/`;
@@ -853,4 +855,81 @@ it("classifies skips and refusals on y-solid's typed errors, never on message te
   );
   await expect(view(typed("readUpdate", "status"))).rejects.toThrow("typed readUpdate");
   await expect(view(typed("list", "redirected", 0))).rejects.toThrow("typed list redirected");
+});
+
+it("closes an open workbook at sign-out, deletes its saved copy and keeps an unsaved one", async () => {
+  const { IDBFactory, IDBKeyRange } = createRequire(
+    `${process.cwd()}/../../packages/solid-offline/package.json`,
+  )("fake-indexeddb") as {
+    IDBFactory: new () => IDBFactory;
+    IDBKeyRange: typeof globalThis.IDBKeyRange;
+  };
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  try {
+    const h = await harness();
+    const book = await h.service.create({ title: "Budget", snapshot });
+    const open = async () =>
+      (await h.service.collaborate?.(
+        book.container,
+        book.snapshot,
+        false,
+      )) as WorkbookCollaboration;
+    const signOut = async () => {
+      await closeOpenCopies(WEBID);
+      return settleCopies([{ webId: WEBID, storageUrl: POD }], { remove: true });
+    };
+    edit(await open(), "Saved");
+    expect(await indexedDB.databases()).not.toEqual([]);
+    expect(await signOut()).toEqual({ documents: 0, spreadsheets: 0, queued: 0 });
+    expect(await indexedDB.databases()).toEqual([]);
+
+    const second = await open();
+    h.setHook((call) =>
+      call.method === "PUT" && call.url.includes("/collab/")
+        ? new Response(null, { status: 503 })
+        : undefined,
+    );
+    edit(second, "Not saved");
+    // The editor closing it and sign-out closing it are the same teardown.
+    const closing = second.destroy().catch(() => {});
+    expect(await signOut()).toMatchObject({ spreadsheets: 1 });
+    await closing;
+    expect(await indexedDB.databases()).not.toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps saving to the pod after another tab clears the copy on this device", async () => {
+  const { IDBFactory, IDBKeyRange } = createRequire(
+    `${process.cwd()}/../../packages/solid-offline/package.json`,
+  )("fake-indexeddb") as {
+    IDBFactory: new () => IDBFactory;
+    IDBKeyRange: typeof globalThis.IDBKeyRange;
+  };
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  try {
+    const h = await harness();
+    const book = await h.service.create({ title: "Budget", snapshot });
+    const open = async () =>
+      (await h.service.collaborate?.(
+        book.container,
+        book.snapshot,
+        false,
+      )) as WorkbookCollaboration;
+    const runtime = await open();
+    expect(await settleCopies(undefined, { remove: true })).not.toHaveProperty("failed");
+    expect(await indexedDB.databases()).toEqual([]);
+    expect(() => edit(runtime, "After clearing")).not.toThrow();
+    await runtime.flush();
+    expect(runtime.localMirrorUnavailable).toBe(true);
+    await runtime.destroy();
+    const again = await open();
+    expect(JSON.stringify(sheetStates(again.doc).toJSON())).toContain("After clearing");
+    await again.destroy();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

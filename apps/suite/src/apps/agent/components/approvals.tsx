@@ -54,7 +54,12 @@ import {
 } from "../lib/mandates";
 import type { MemoryRequest } from "../lib/memory";
 import { resourceSlug } from "../lib/paths";
-import { canBulkApprove, conservativeReason, type PendingApproval } from "../lib/queue";
+import {
+  canBulkApprove,
+  conservativeReason,
+  type PendingApproval,
+  shownProposalDigest,
+} from "../lib/queue";
 import { loadedRecords, readAccounts } from "../lib/readers";
 import { createAgentSigner } from "../lib/sign";
 import type { AgentStatus } from "../lib/status";
@@ -138,14 +143,14 @@ function useQueue(base: ApprovalWork["queue"]): ApprovalWork["queue"] {
   const previous = new Map(
     evaluated.data.flatMap((row) =>
       "record" in row
-        ? [[`${row.record.proposal.id} ${row.record.proposal.intent.termsDigest}`, row.record]]
+        ? [[`${row.record.proposal.id} ${shownProposalDigest(row.record.proposal)}`, row.record]]
         : [],
     ),
   );
   const data = (rows ?? []).map((row) => {
     if (!("record" in row)) return row;
     const earlier = previous.get(
-      `${row.record.proposal.id} ${row.record.proposal.intent.termsDigest}`,
+      `${row.record.proposal.id} ${shownProposalDigest(row.record.proposal)}`,
     );
     const reason = conservativeReason(row.record.reason, earlier?.reason ?? row.record.reason);
     return {
@@ -174,7 +179,7 @@ const ICONS: Record<string, typeof Mail> = {
   connect: Plug,
   sign: Signature,
 };
-const rowKey = (row: PendingApproval) => `${row.proposal.id} ${row.proposal.intent.termsDigest}`;
+const rowKey = (row: PendingApproval) => `${row.proposal.id} ${shownProposalDigest(row.proposal)}`;
 const lapse = (row: PendingApproval) =>
   formatRelativeTime(row.expiresIn, 0, true)
     .replace("Expires", "Lapses")
@@ -227,7 +232,7 @@ function DecisionState({ row, agent }: { row: PendingApproval; agent: AgentStatu
     <div className="agent-decided" data-state={row.state}>
       {row.state === "approved" ? (
         <>
-          <p>{approvedLabel(row.proposal.intent.action, agent)}</p>
+          <p>{approvedLabel(row.proposal.intent.action, agent, row.overdue)}</p>
           {agent !== "stopped" && <AgentControl stopped={false} link />}
         </>
       ) : row.state === "sent" ? (
@@ -311,6 +316,13 @@ function ApprovalDetail({
       <div role="status">
         <DecisionState row={row} agent={agent} />
       </div>
+      {row.state === "approved" && (
+        <div className="agent-request-actions">
+          <Button variant="outline" disabled={busy} onClick={() => decide(row, "deny")}>
+            Decline after all
+          </Button>
+        </div>
+      )}
       {row.state === "pending" && (
         <>
           {never && <NeverNote />}
@@ -394,7 +406,8 @@ function ApprovalDetail({
           </dd>
         </dl>
         <p className="agent-muted">
-          Your approval only counts for these exact terms. If anything changes, you are asked again.
+          Your approval only counts for these exact terms and the text shown above. If anything
+          changes, you are asked again.
         </p>
         <Button
           variant="outline"
@@ -557,9 +570,10 @@ export function ApprovalsScreen({ id }: { id?: string }) {
     const proposals = new Map(
       loadedRecords(query.data).map((row) => [row.proposal.id, row.proposal]),
     );
-    const stale = [...selected].filter(
-      ([id, digest]) => proposals.get(id)?.intent.termsDigest !== digest,
-    );
+    const stale = [...selected].filter(([id, digest]) => {
+      const proposal = proposals.get(id);
+      return !proposal || shownProposalDigest(proposal) !== digest;
+    });
     if (!stale.length) return;
     if (stale.some(([id]) => proposals.has(id)))
       setSelectionNotice("A selected request changed. Please review it and select it again.");
@@ -612,7 +626,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
                 : undefined;
             if (
               !latest ||
-              latest.proposal.intent.termsDigest !== proposal.intent.termsDigest ||
+              shownProposalDigest(latest.proposal) !== shownProposalDigest(proposal) ||
               !canBulkApprove([latest])
             )
               continue;
@@ -620,7 +634,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
           setOptimistic((current) => ({
             ...current,
             [proposal.id]: {
-              digest: proposal.intent.termsDigest,
+              digest: shownProposalDigest(proposal),
               state: decision === "approve" ? "approved" : "denied",
             },
           }));
@@ -646,7 +660,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
             }
             if (bulk) {
               const current = await client.read(proposal.id, "action-proposal");
-              if (current.record.intent.termsDigest !== proposal.intent.termsDigest) {
+              if (shownProposalDigest(current.record) !== shownProposalDigest(proposal)) {
                 setSelectionNotice(
                   "A selected request changed. Please review it and select it again.",
                 );
@@ -688,7 +702,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
           return busy &&
             isComplete(query.data) &&
             local &&
-            local.digest === row.proposal.intent.termsDigest &&
+            local.digest === shownProposalDigest(row.proposal) &&
             row.state === "pending" &&
             !row.needsNewApproval
             ? { ...row, state: local.state, approvedAwaitingSend: local.state === "approved" }
@@ -767,7 +781,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
     open.some((other) => other !== row && canBulkApprove([row, other])),
   );
   const chosen = rows.filter(
-    (row) => selected.get(row.proposal.id) === row.proposal.intent.termsDigest,
+    (row) => selected.get(row.proposal.id) === shownProposalDigest(row.proposal),
   );
   const stopSelecting = () => {
     setSelecting(false);
@@ -784,12 +798,12 @@ export function ApprovalsScreen({ id }: { id?: string }) {
       selection={
         selecting && row.state === "pending" && row.reason !== "Never"
           ? {
-              checked: selected.get(row.proposal.id) === row.proposal.intent.termsDigest,
+              checked: selected.get(row.proposal.id) === shownProposalDigest(row.proposal),
               change(checked) {
                 setSelectionNotice("");
                 setSelected((current) => {
                   const next = new Map(current);
-                  if (checked) next.set(row.proposal.id, row.proposal.intent.termsDigest);
+                  if (checked) next.set(row.proposal.id, shownProposalDigest(row.proposal));
                   else next.delete(row.proposal.id);
                   return next;
                 });
@@ -891,7 +905,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
               );
             return row ? (
               <ApprovalDetail
-                key={`${row.proposal.id}:${row.proposal.intent.termsDigest}`}
+                key={`${row.proposal.id}:${shownProposalDigest(row.proposal)}`}
                 row={row}
                 agent={status.state}
                 accounts={own}

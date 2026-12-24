@@ -13,7 +13,6 @@ import {
 } from "../src/apps/notes/lib/offline/capture-queue";
 import {
   CAPTURE_QUEUE_PREFIX,
-  clearNotesCachesFor,
   countQueuedNotesFor,
   discardQueuedCapturesFor,
 } from "../src/apps/notes/lib/offline/keys";
@@ -28,6 +27,7 @@ import {
   selectSnapshotNotes,
   writeNotesSnapshot,
 } from "../src/apps/notes/lib/offline/snapshot";
+import { clearCopiedKeys } from "../src/lib/session/device-storage";
 
 const POD = "https://notes.example/";
 const WEBID = `${POD}profile/card#me`;
@@ -461,7 +461,7 @@ describe("sign-out clean-up", () => {
     localStorage.setItem(queueKey(other, "c"), "{}");
     // The shell passes no storage: the browser's own is used.
     vi.stubGlobal("localStorage", localStorage);
-    clearNotesCachesFor(WEBID);
+    clearCopiedKeys([WEBID]);
     expect(localStorage.getItem(notesSnapshotKey(WEBID, POD))).toBeNull();
     expect(localStorage.getItem(notesSnapshotKey(WEBID, "https://second.example/"))).toBeNull();
     expect(localStorage.getItem(notesSnapshotKey(other, POD))).toBe("{}");
@@ -482,7 +482,7 @@ describe("sign-out clean-up", () => {
       },
       removeItem: vi.fn(),
     };
-    expect(() => clearNotesCachesFor(WEBID, blocked)).not.toThrow();
+    expect(() => clearCopiedKeys([WEBID], blocked as unknown as Storage)).not.toThrow();
     expect(countQueuedNotesFor(WEBID, blocked)).toEqual({ notes: 0, changes: 0 });
     Object.defineProperty(globalThis, "localStorage", {
       configurable: true,

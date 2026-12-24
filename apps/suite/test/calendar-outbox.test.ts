@@ -384,3 +384,44 @@ it("rejects dependent intents without dropping unrelated queued resources", asyn
   await Promise.all([rejected, other]);
   expect(send).toHaveBeenCalledTimes(2);
 });
+
+it("holds writes for another storage of the same WebID until Calendar opens there", async () => {
+  const storage = store();
+  const offline = async () => {
+    throw new TypeError("Calendar network unavailable");
+  };
+  const at = (storageUrl: string, send: (w: EventWrite) => Promise<unknown>) => {
+    const changed = vi.fn();
+    const box = createEventOutbox(
+      web,
+      storage,
+      send,
+      changed,
+      (item) => {
+        if (!item.url.startsWith(storageUrl))
+          throw new TypeError("Event is outside your calendars");
+      },
+      { storageUrl, fetch: vi.fn(), warn: vi.fn(), notice: vi.fn() },
+    );
+    return { box, changed };
+  };
+  const queued = () =>
+    JSON.parse(storage.getItem(outboxKey(web)) ?? "{}").writes.map((item: EventWrite) => item.url);
+  await at("https://pod.example/", offline).box.save(write);
+
+  // The other storage neither lists nor sends it, and its own writes go out beside it.
+  const other = { ...write, url: "https://other.example/calendar/work/f.ttl" };
+  const sent = vi.fn(async (_write: EventWrite) => {});
+  const second = at("https://other.example/", sent);
+  second.box.restore();
+  expect(second.changed).toHaveBeenLastCalledWith([], false);
+  await second.box.flush();
+  await second.box.save(other);
+  expect(sent.mock.calls.map(([item]) => item.url)).toEqual([other.url]);
+  expect(queued()).toEqual([write.url]);
+
+  const back = vi.fn(async (_write: EventWrite) => {});
+  await at("https://pod.example/", back).box.flush();
+  expect(back.mock.calls.map(([item]) => item.url)).toEqual([write.url]);
+  expect(queued()).toEqual([]);
+});

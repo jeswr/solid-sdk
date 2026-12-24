@@ -17,7 +17,11 @@ import Link from "next/link";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
 import { copyDocument } from "../editor/copy";
-import { documentScopedFetch } from "../editor/document-fetch";
+import {
+  documentImageConsent,
+  documentScopedFetch,
+  type ImageConsent,
+} from "../editor/document-fetch";
 import { baseExtensions } from "../editor/extensions";
 import type { DocumentPersistence } from "../editor/persistence";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
@@ -75,21 +79,23 @@ const PREVIEW_ATTRIBUTES = {
 export function VersionPreview({
   json,
   http,
+  images,
   compare,
 }: {
   json: JSONContent;
   http: typeof fetch;
+  images: ImageConsent;
   compare?: JSONContent | undefined;
 }) {
   const preview = useEditor(
     {
       immediatelyRender: false,
-      extensions: baseExtensions(http),
+      extensions: baseExtensions(http, images),
       content: json,
       editable: false,
       editorProps: { attributes: PREVIEW_ATTRIBUTES },
     },
-    [json, http],
+    [json, http, images],
   );
   const [summary, setSummary] = useState<string>();
   useEffect(() => {
@@ -368,7 +374,12 @@ export function VersionHistory({
         {open &&
           selected &&
           (preview ? (
-            <VersionPreview json={preview} http={http} compare={compare} />
+            <VersionPreview
+              json={preview}
+              http={http}
+              images={documentImageConsent(runtime)}
+              compare={compare}
+            />
           ) : (
             <p role="status">
               {loading ? "Loading version…" : "This version couldn't be previewed."}

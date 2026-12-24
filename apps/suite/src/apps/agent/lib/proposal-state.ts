@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
-import type { ActionProposal, Transmission } from "@jeswr/agent-model";
+import { type ActionProposal, decisionCovers, type Transmission } from "@jeswr/agent-model";
 import type { DisplayApproval } from "./readers";
 
 export type ProposalCardState =
@@ -32,9 +32,13 @@ const isProblem = (status: string | undefined): status is Problem =>
 export interface ProposalProgress {
   state: ProposalCardState;
   problem?: Problem;
+  /** Approved a while ago and still not acted on, for example because the agent's copy differs. */
+  overdue?: boolean;
   /** The agent may still act on it, so what it does next is worth asking about. */
   unsettled: boolean;
 }
+/** The agent acts within a minute of an approval it accepts; past this, say that it hasn't. */
+const OVERDUE_MS = 5 * 60_000;
 /** Display state only. Approval verification and send authorization remain in P2/the daemon. */
 export function proposalProgress(
   proposal: ActionProposal,
@@ -63,7 +67,7 @@ export function proposalProgress(
       (a, b) =>
         Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.decision === "deny" ? -1 : 1),
     );
-  const approval = verified.find((a) => a.termsDigest === proposal.intent.termsDigest);
+  const approval = verified.find((a) => decisionCovers(a, proposal));
   // Approvals exist only for earlier terms: the owner changed the proposal after deciding.
   const renew = !approval && verified.length > 0;
   // A failed send stops counting once a newer decision or changed terms supersede it. The
@@ -79,7 +83,11 @@ export function proposalProgress(
     return { state: "failed", ...problem, unsettled: open && problem.problem !== "refused" };
   if (approval)
     return approval.decision === "approve"
-      ? { state: "approved", unsettled: true }
+      ? {
+          state: "approved",
+          unsettled: true,
+          ...(now - Date.parse(approval.createdAt) > OVERDUE_MS ? { overdue: true } : {}),
+        }
       : { state: "denied", unsettled: false };
   if (proposal.state === "approved") return { state: "approved", unsettled: open };
   if (proposal.state === "expired" || !open) return { state: "expired", unsettled: false };

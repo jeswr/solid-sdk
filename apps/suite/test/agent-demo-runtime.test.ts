@@ -1,7 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 import { issueApproval } from "@jeswr/agent-mandate/approval";
 import { issueControlStatement } from "@jeswr/agent-mandate/control";
-import { type ActionProposal, digestOf, recordToTurtle } from "@jeswr/agent-model";
+import {
+  type ActionProposal,
+  digestOf,
+  recordToTurtle,
+  shownProposalDigest,
+} from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { afterEach, expect, it, vi } from "vitest";
 import { GENESIS, readAuditHead } from "../src/apps/agent/lib/audit";
@@ -113,6 +118,7 @@ async function fixture(sources: DemoSources = NOTHING) {
           id: url,
           approves: proposal.id,
           termsDigest: terms,
+          shownDigest: shownProposalDigest(proposal),
           decision,
           expires: new Date(at.getTime() + 3_600_000).toISOString(),
         },
@@ -368,6 +374,7 @@ it("sends nothing on an approval of other terms, an unknown key or an expired re
         id: url,
         approves: proposal.id,
         termsDigest: proposal.intent.termsDigest,
+        shownDigest: shownProposalDigest(proposal),
         decision: "approve",
         expires: new Date(NOW + 3_600_000).toISOString(),
       },
@@ -394,11 +401,13 @@ it("refuses words that were swapped after the owner approved them", async () => 
   const proposal = await f.newest();
   await f.decide(proposal, "approve");
   const { etag } = await f.client.read(proposal.id, "action-proposal");
-  await f.client.replace(
-    proposal.id,
-    await recordToTurtle({ ...proposal, renderedPreview: "To: Mallory\n\nEverything" }),
-    etag as string,
-  );
+  const swapped = { ...proposal, renderedPreview: "To: Mallory\n\nEverything" };
+  await f.client.replace(proposal.id, await recordToTurtle(swapped), etag as string);
+  await f.runtime.pass();
+  // The approval was of other words, so it counts for nothing here.
+  expect(await f.outbox()).toEqual([]);
+  // Even approved as they now read, these are not the words the agent wrote.
+  await f.decide(swapped, "approve");
   await f.runtime.pass();
   expect(await f.outbox()).toMatchObject([{ status: "refused" }]);
   expect((await f.talk()).at(-1)).toContain("no longer matches what you approved");

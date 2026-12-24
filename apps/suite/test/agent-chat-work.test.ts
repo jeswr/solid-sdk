@@ -1,7 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 import { defaultMandate } from "@jeswr/agent-mandate/issue";
 import { AGENT } from "@jeswr/agent-mandate/verify";
-import type { ActionProposal, ConversationTurn } from "@jeswr/agent-model";
+import {
+  type ActionProposal,
+  type ConversationTurn,
+  shownProposalDigest,
+} from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -173,6 +177,7 @@ describe("an approved request that failed", () => {
     ...exampleRecords.approval,
     approves: proposal.id,
     termsDigest: proposal.intent.termsDigest,
+    shownDigest: shownProposalDigest(proposal),
     decision: "approve" as const,
     verification: "verified" as const,
     createdAt: at(-10).toISOString(),

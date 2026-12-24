@@ -419,6 +419,10 @@ test("bulk approval removes a changed selection and signs only the other reviewe
   await page.getByRole("button", { name: "Select several", exact: true }).click();
   const changing = page.getByRole("checkbox", { name: /^Select .*Changing request/ });
   const stable = page.getByRole("checkbox", { name: /^Select .*Stable request/ });
+  // A selection covers the text it was made on: this used to stay ticked while the terms matched.
+  await changing.check();
+  await daemon.reword(first);
+  await expect(changing).not.toBeChecked();
   await changing.check();
   await stable.check();
   await daemon.edit(first);
@@ -518,7 +522,9 @@ test("agent-prepared email preview preserves headers, the stored plain body and 
   await expect(page.getByText(proposal.intent.termsDigest, { exact: true })).toBeHidden();
   await page.getByText("Technical details", { exact: true }).click();
   await expect(
-    page.getByText("Your approval only counts for these exact terms.", { exact: false }),
+    page.getByText("Your approval only counts for these exact terms and the text shown above.", {
+      exact: false,
+    }),
   ).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Permission rule" }).locator("pre code"),

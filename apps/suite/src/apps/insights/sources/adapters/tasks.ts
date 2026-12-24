@@ -4,6 +4,7 @@
 import { createPodScopedFetch, podScopedUrl, refuseRedirects } from "@jeswr/guarded-fetch";
 import { parseTask } from "@jeswr/solid-task-model";
 import type { Sample } from "@jeswr/suite-insights";
+import { ProjectFolderError } from "@/apps/tasks/lib/model/errors";
 import { documentUrl, NS, node, Store, serialize } from "@/apps/tasks/lib/model/rdf";
 import { TaskStore } from "@/apps/tasks/lib/model/store";
 import { mapConcurrent } from "@/lib/parallel";
@@ -41,7 +42,14 @@ export async function readCompletedTasks(session: PodSession): Promise<Sample[]>
   });
   const options = { storage: session.storageUrl, webId: session.webId };
   const discovery = new TaskStore({ ...options, fetch: discoveryFetch(session, podFetch) });
-  const projects = await discovery.listProjects(undefined, { strict: true });
+  // A project whose task folder was changed isn't read until it is repaired in Tasks; the others
+  // still count. Any other failure stops the source.
+  const projects = await discovery.listProjects(
+    (_url, error) => {
+      if (!(error instanceof ProjectFolderError)) throw error;
+    },
+    { strict: true },
+  );
   const store = new TaskStore({ ...options, fetch: podFetch });
   const points: Sample[] = [];
   const seen = new Set<string>();

@@ -13,6 +13,7 @@ import {
   auditShareTargets,
   auditSharingAdapter,
 } from "../src/apps/agent/lib/share-audit";
+import { DriveSharingAdapter } from "../src/apps/drive/lib/sharing/share-adapter";
 import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/constants";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed } from "../src/lib/demo-pod/seed";
@@ -76,6 +77,24 @@ describe("share with an auditor on the demo pod", () => {
     ]);
     for (const url of urls) expect(await rulesFor(pod.fetch, url, AUDITOR)).toEqual([]);
   });
+  it("also takes the access off a record inside that kept a copy of it", async () => {
+    const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) });
+    const session = { fetch: pod.fetch, storageUrl: DEMO_ROOT, webId: DEMO_WEBID, mode: "demo" };
+    const adapter = auditSharingAdapter(session, paths);
+    await adapter.load(adapter.url, signal);
+    await adapter.setPerson(adapter.url, AUDITOR, "viewer");
+    const record = `${paths.proposals}copied.txt`;
+    const body = { method: "PUT", headers: { "content-type": "text/plain" }, body: "text" };
+    expect((await pod.fetch(record, body)).ok).toBe(true);
+    const own = new DriveSharingAdapter(session);
+    await own.load(record, signal);
+    await own.setPerson(record, OWNER, "viewer");
+    expect(await rulesFor(pod.fetch, record, AUDITOR)).toHaveLength(1);
+    await adapter.setPerson(adapter.url, AUDITOR, null);
+    const agent = { type: "webid" as const, id: AUDITOR };
+    expect((await adapter.clearInside(adapter.url, agent)).changed).toEqual([record]);
+    expect(await rulesFor(pod.fetch, record, AUDITOR)).toEqual([]);
+  });
 });
 
 /** A scripted per-container adapter: each URL has its own state and optional failures. */
@@ -119,7 +138,7 @@ function fake(states: Record<string, Partial<SharingState>> = {}) {
 const [audit, mandates, proposals, approvals] = urls as [string, string, string, string];
 
 describe("AuditSharingAdapter", () => {
-  it("offers only view access, without public links", () => {
+  it("offers only view access, without public links", async () => {
     expect(AUDIT_SHARE_ROLES).toEqual(["viewer"]);
     expect(auditShareCapabilities.publicLinks).toBe(false);
     expect(targets.map((target) => target.label)).toEqual([
@@ -130,6 +149,10 @@ describe("AuditSharingAdapter", () => {
     ]);
     expect(() => new AuditSharingAdapter([], fake().inner)).toThrow(ShareError);
     const adapter = new AuditSharingAdapter(targets, fake().inner);
+    // Without a session the records inside can't be checked, so it never says they were.
+    await expect(
+      adapter.clearInside(adapter.url, { type: "webid", id: AUDITOR }),
+    ).rejects.toMatchObject({ code: "unsupported" });
     expect(adapter.supportsCommenter).toBe(false);
     expect(adapter.supportsGeneralCommenter).toBe(false);
   });

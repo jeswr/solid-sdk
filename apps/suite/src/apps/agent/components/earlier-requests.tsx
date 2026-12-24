@@ -13,6 +13,7 @@ import {
 } from "../lib/approval-details";
 import { formatWhen } from "../lib/format";
 import { useAgentQuery, useAgentWorkspace, useSteady } from "../lib/hooks";
+import { shownProposalDigest } from "../lib/queue";
 import { loadedRecords, readOutbox, readProposals } from "../lib/readers";
 import { CollectionNotice } from "./states";
 import { useAgentClock } from "./use-agent-clock";
@@ -74,7 +75,7 @@ export function EarlierRequests({
     loadedRecords(approvals.data),
     now,
     outbox.data.complete && approvals.data.complete && !unreadable,
-  ).filter(({ proposal }) => !hidden?.has(`${proposal.id} ${proposal.intent.termsDigest}`));
+  ).filter(({ proposal }) => !hidden?.has(`${proposal.id} ${shownProposalDigest(proposal)}`));
   if (!rows.length && !unreadable) return null;
   return (
     <section className="agent-section" aria-labelledby="agent-earlier-requests">

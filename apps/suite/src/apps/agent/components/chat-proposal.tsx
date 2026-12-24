@@ -34,7 +34,7 @@ const STATE_ICONS = {
 export function ProposalCard({
   proposal,
   accounts,
-  progress: { state, problem },
+  progress: { state, problem, overdue },
   agent,
   replaced,
   busy,
@@ -62,7 +62,7 @@ export function ProposalCard({
   const label = replaced
     ? "Replaced by a newer version"
     : state === "approved"
-      ? approvedLabel(proposal.intent.action, agent)
+      ? approvedLabel(proposal.intent.action, agent, overdue)
       : state === "failed"
         ? failureLabel(proposal.intent.action, problem)
         : state === "sent" && kind === "remember"

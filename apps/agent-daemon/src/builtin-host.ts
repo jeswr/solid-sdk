@@ -181,6 +181,7 @@ export function createBuiltinHost(o: BuiltinHostOptions): CliHost {
         },
         approvals: authority.approvals,
         mandates: authority.mandates,
+        accountRecord: (account) => workspace.account(account.id),
         controls: {
           listVerified: authority.controls.listVerified,
           haltFileExists: local.halted,

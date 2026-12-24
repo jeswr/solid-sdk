@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { act, click, h, mount } from "../drive-ui-dom";
-import { webId } from "./pod";
+import { storage, webId } from "./pod";
 import { frameCache } from "./tasks-frame-fixtures";
 
 const bob = "https://bob.example/profile#me";
@@ -58,7 +58,14 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
     ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
     cache,
     webId,
-    groupSession: { webId, displayName: "Alice", mode: "solid", publicFetch, fetch: vi.fn() },
+    groupSession: {
+      webId,
+      storageUrl: storage,
+      displayName: "Alice",
+      mode: "solid",
+      publicFetch,
+      fetch: vi.fn(),
+    },
     inboxUrl: cache.inboxUrl,
     sharingAvailable: sharing.available,
     shareAdapter: () => ({ granted: sharing.granted }),
@@ -102,7 +109,11 @@ it("announces a new assignee once, over the credential-free fetch", async () => 
   if (!task) throw new Error("Missing task");
   const { host } = await mount(h(Detail, { url: task.url }));
   await pick();
-  expect(createNotify).toHaveBeenCalledWith({ webId, fetch: publicFetch });
+  expect(createNotify).toHaveBeenCalledWith({
+    webId,
+    fetch: publicFetch,
+    ownStorageRoots: [storage],
+  });
   expect(notify).toHaveBeenCalledTimes(1);
   expect(notify).toHaveBeenCalledWith(
     bob,

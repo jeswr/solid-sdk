@@ -42,9 +42,15 @@ const WHEN: Record<AgentStatus["state"], string | undefined> = {
   unknown: undefined,
 };
 /** What an approved request shows until the agent acts on it, which it can't do while stopped. */
-export function approvedLabel(action: string, agent: AgentStatus["state"]): string {
+export function approvedLabel(
+  action: string,
+  agent: AgentStatus["state"],
+  overdue = false,
+): string {
   const send = approvalKind(action) === "send";
   const when = WHEN[agent];
+  if (overdue && agent === "running")
+    return "Approved, but your agent hasn't acted on it. Its copy may differ from the one shown here. You can still decline it.";
   if (!when) return `Approved. Your agent hasn't ${send ? "sent" : "done"} it yet.`;
   return `Approved. Your agent will ${send ? "send" : "do"} it ${when}.`;
 }
