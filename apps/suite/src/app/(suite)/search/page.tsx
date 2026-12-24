@@ -8,6 +8,7 @@
 import { type AppSlug, EmptyState } from "@jeswr/suite-ui";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
+import { BootFrame } from "@/shell/boot-frame";
 import { appRegistry } from "@/shell/registry";
 import { SearchResultsView } from "@/shell/search/results-view";
 import { useSearch } from "@/shell/search/use-search";
@@ -57,7 +58,7 @@ function SearchPage() {
 
 export default function Page() {
   return (
-    <Suspense>
+    <Suspense fallback={<BootFrame sidebar={false} />}>
       <SearchPage />
     </Suspense>
   );

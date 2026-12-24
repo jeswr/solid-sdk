@@ -371,7 +371,9 @@ it("opens, and warns once, when the Type Index registration failed", async () =>
   });
   expect(container.textContent).toBe("ready:0");
   expect(seams.warning).toHaveBeenCalledOnce();
-  expect(String(seams.warning.mock.calls[0]?.[0])).toMatch(/Wallet documents.*Type Index/);
+  expect(String(seams.warning.mock.calls[0]?.[0])).toMatch(
+    /Wallet documents.*other apps may not find them yet/,
+  );
 });
 it("shows documents before registration settles and ignores one that settles after unmount", async () => {
   seams.warning.mockClear();

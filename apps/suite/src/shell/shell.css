@@ -73,6 +73,66 @@
   min-height: 100dvh;
   padding: var(--space-6);
 }
+/* The shell's outline before the shell itself; the measures are those of `.suite-shell`. */
+.shell-boot {
+  display: grid;
+  height: 100dvh;
+  overflow: hidden;
+  grid-template-columns: var(--rail-w) var(--sidebar-w) minmax(0, 1fr);
+  grid-template-rows: var(--topbar-h) minmax(0, 1fr);
+  grid-template-areas: "rail sidebar topbar" "rail sidebar main";
+  background: var(--background);
+}
+.shell-boot[data-sidebar="none"] {
+  --sidebar-w: 0px;
+}
+.shell-boot-rail {
+  grid-area: rail;
+  background: var(--rail);
+}
+.shell-boot-sidebar {
+  grid-area: sidebar;
+  background: var(--surface);
+  border-inline-end: 1px solid var(--border);
+}
+.shell-boot-topbar {
+  grid-area: topbar;
+  border-bottom: 1px solid var(--border);
+}
+.shell-boot-main {
+  grid-area: main;
+  min-width: 0;
+  padding: var(--space-5) var(--space-6) var(--space-6);
+}
+.shell-boot-tabs {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .shell-boot {
+    grid-template-columns: var(--rail-w) minmax(0, 1fr);
+    grid-template-areas: "rail topbar" "rail main";
+  }
+  .shell-boot-sidebar {
+    display: none;
+  }
+}
+@media (max-width: 767px) {
+  .shell-boot {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--topbar-h-mobile) minmax(0, 1fr) auto;
+    grid-template-areas: "topbar" "main" "tabs";
+  }
+  .shell-boot-rail {
+    display: none;
+  }
+  .shell-boot-tabs {
+    display: block;
+    grid-area: tabs;
+    height: 56px;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+  }
+}
 .shell-error-page {
   display: flex;
   flex-direction: column;

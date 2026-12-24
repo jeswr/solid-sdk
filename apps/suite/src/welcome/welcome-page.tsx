@@ -5,8 +5,10 @@ import { AppIcon, type AppSlug, Button } from "@jeswr/suite-ui";
 import { HardDrive, LayoutGrid, Lock } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense } from "react";
+
+import { type ReactNode, Suspense } from "react";
 import { useSuiteEnvironment } from "@/shell/environment";
+
 import { safeNext } from "@/shell/lib/next";
 import { DemoButton } from "@/shell/public/demo-button";
 import { useRegistration } from "@/shell/registration/use-registration";
@@ -48,12 +50,27 @@ const HOW = [
   },
 ] as const;
 
-function Welcome() {
+/** What depends on where the visitor was going, which only the browser knows. */
+type Part = (suffix: string, next?: string | null) => ReactNode;
+
+/** Without `next` in the page the server sends; the rest of the page never waits for it. */
+function WithNext({ children }: { children: Part }) {
+  return (
+    <Suspense fallback={children("")}>
+      <NextKnown>{children}</NextKnown>
+    </Suspense>
+  );
+}
+
+function NextKnown({ children }: { children: Part }) {
+  const next = useSearchParams().get("next");
+  return children(next ? `?next=${encodeURIComponent(safeNext(next))}` : "", next);
+}
+
+export function WelcomePage() {
   const registration = useRegistration();
   const env = useSuiteEnvironment();
   const { active } = useAccounts();
-  const next = useSearchParams().get("next");
-  const suffix = next ? `?next=${encodeURIComponent(safeNext(next))}` : "";
   const demo = env.NEXT_PUBLIC_SUITE_DEMO;
   return (
     <>
@@ -65,23 +82,27 @@ function Welcome() {
           space online that you control.
         </p>
         <div className="welcome-actions">
-          {active ? (
-            <Button asChild>
-              <Link href={safeNext(next)}>Open the suite</Link>
-            </Button>
-          ) : (
-            <>
-              <DemoButton next={next} variant="default" />
-              {registration.available && (
-                <Button variant={demo ? "outline" : "default"} asChild>
-                  <Link href={`/signup${suffix}`}>Create account</Link>
+          <WithNext>
+            {(suffix, next) =>
+              active ? (
+                <Button asChild>
+                  <Link href={safeNext(next ?? null)}>Open the suite</Link>
                 </Button>
-              )}
-              <Button variant="outline" asChild>
-                <Link href={`/signin${suffix}`}>Sign in</Link>
-              </Button>
-            </>
-          )}
+              ) : (
+                <>
+                  <DemoButton next={next ?? null} variant="default" waiting={next === undefined} />
+                  {registration.available && (
+                    <Button variant={demo ? "outline" : "default"} asChild>
+                      <Link href={`/signup${suffix}`}>Create account</Link>
+                    </Button>
+                  )}
+                  <Button variant="outline" asChild>
+                    <Link href={`/signin${suffix}`}>Sign in</Link>
+                  </Button>
+                </>
+              )
+            }
+          </WithNext>
         </div>
         {demo && !active && (
           <p className="welcome-note">
@@ -186,13 +207,5 @@ function AppCards({ apps }: { apps: typeof welcomeApps }) {
       </div>
       {error && <p role="alert">{error}</p>}
     </>
-  );
-}
-
-export function WelcomePage() {
-  return (
-    <Suspense>
-      <Welcome />
-    </Suspense>
   );
 }
