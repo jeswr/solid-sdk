@@ -472,6 +472,43 @@
   font: inherit;
   font-size: var(--text-sm);
 }
+.mus-list-tools {
+  min-height: 44px;
+}
+.mus-find {
+  display: flex;
+  align-items: center;
+  flex: 0 1 280px;
+  min-width: 0;
+  padding-inline-start: var(--space-2);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground-muted);
+}
+.mus-find:focus-within {
+  border-color: var(--ring);
+  outline: 1px solid var(--ring);
+}
+.mus-find > svg {
+  flex: none;
+}
+.mus-find input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+}
+.mus-found:empty {
+  display: none;
+}
+.mus-found {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
 .mus-rows {
   list-style: none;
   margin: 0;
@@ -570,7 +607,7 @@
   font-weight: 600;
   white-space: nowrap;
 }
-.mus-arrange {
+.mus-list-tools > .mus-arrange {
   display: none;
 }
 .mus-row-lead {
@@ -1550,9 +1587,11 @@ form.mus-new-list > div {
     display: none;
   }
   /* Putting a playlist in order: a handle for the thumb in place of the heart and the menu. */
-  .mus-arrange {
-    display: block;
-    margin-bottom: var(--space-2);
+  .mus-list-tools > .mus-arrange {
+    display: inline-flex;
+  }
+  .mus-find {
+    flex: 1 1 100%;
   }
   .mus-rows[data-arranging] .mus-row.mus-row {
     grid-template-columns: 48px minmax(0, 1fr) 48px;

@@ -28,6 +28,7 @@ import { smartId } from "../lib/smart/saved";
 import { counted, facts, playingTime, songs } from "../lib/words";
 import { type MusicSnapshot, useMusic } from "../state/music-context";
 import { usePlayer } from "../state/player-context";
+import { usePlaylistSort } from "../state/playlist-view";
 import { type ShareTarget, useShared, useSharing } from "../state/sharing-context";
 import { AddMusicFiles } from "./add-files";
 import { Artwork, PlaylistArtwork } from "./artwork";
@@ -45,6 +46,7 @@ import { HistoryView } from "./history-view";
 import { MusicSurface } from "./music-states";
 import { PlayCollection } from "./player";
 import { AddSongs, AddToPlaylist, CreatePlaylist, EditPlaylistDetails } from "./playlist-dialogs";
+import { inOrder } from "./playlist-tools";
 import { Segmented } from "./segmented";
 import { DeleteShared, SharingStatus } from "./sharing-status";
 import { SmartPlaylistDialog } from "./smart-playlist-dialog";
@@ -654,6 +656,18 @@ function PlaylistMenu({
     />
   );
 }
+/** Play follows the order in which the songs are shown. */
+function PlaylistActions(props: { playlist: MusicPlaylist; tracks: readonly MusicTrack[] }) {
+  const { playlist, tracks } = props;
+  const [sort] = usePlaylistSort(playlist.id);
+  const played = useMemo(() => inOrder(tracks, sort, (track) => track), [tracks, sort]);
+  return (
+    <PlayCollection tracks={played} total={playlist.tracks.length}>
+      <DownloadButton id={playlist.id} name={playlist.name} tracks={tracks} />
+      <PlaylistMenu playlist={playlist} tracks={played} />
+    </PlayCollection>
+  );
+}
 function PlaylistContent({ playlist }: { playlist: MusicPlaylist }) {
   const { snapshot } = useMusic();
   const add = useRef<HTMLButtonElement>(null);
@@ -688,12 +702,7 @@ function playlistDetail(snapshot: MusicSnapshot, playlist: MusicPlaylist): Detai
     picture: <PlaylistArtwork id={playlist.id} covers={coversOf(tracks)} />,
     about: playlist.description || undefined,
     line: facts("Playlist", songs(playlist.tracks.length), total(tracks)),
-    actions: (
-      <PlayCollection tracks={tracks} total={playlist.tracks.length}>
-        <DownloadButton id={playlist.id} name={playlist.name} tracks={tracks} />
-        <PlaylistMenu playlist={playlist} tracks={tracks} />
-      </PlayCollection>
-    ),
+    actions: <PlaylistActions playlist={playlist} tracks={tracks} />,
     content: <PlaylistContent key={playlist.id} playlist={playlist} />,
   };
 }

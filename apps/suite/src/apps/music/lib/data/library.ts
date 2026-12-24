@@ -281,21 +281,21 @@ export function search(library: Library, query: string): MusicTrack[] {
     .sort((a, b) => a.rank - b.rank)
     .map(({ track }) => track);
 }
-export function sortTracks(
-  tracks: readonly MusicTrack[],
-  by: "title" | "artist" | "albumTitle" | "added",
-): MusicTrack[] {
+export type TrackSort = "title" | "artist" | "albumTitle" | "added";
+export function trackOrder(by: TrackSort): (a: MusicTrack, b: MusicTrack) => number {
   const compare = createNameComparator();
   // Within an album, songs follow its order; the title only decides between equals.
   const onAlbum = trackComparator(compare);
   const inAlbums = (a: MusicTrack, b: MusicTrack) =>
     compare(a.albumTitle, b.albumTitle) || a.albumId.localeCompare(b.albumId) || onAlbum(a, b);
-  return [...tracks].sort((a, b) => {
+  return (a, b) => {
     if (by === "title") return compare(a.title, b.title) || compare(a.artist, b.artist);
     if (by === "added") return b.added.localeCompare(a.added) || inAlbums(a, b);
     return (by === "artist" ? compare(a.artist, b.artist) : 0) || inAlbums(a, b);
-  });
+  };
 }
+export const sortTracks = (tracks: readonly MusicTrack[], by: TrackSort): MusicTrack[] =>
+  [...tracks].sort(trackOrder(by));
 
 export function requireEtag(etag: string | null): string {
   if (!etag)

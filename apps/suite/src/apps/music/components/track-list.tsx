@@ -57,6 +57,7 @@ import { useDrawn } from "./drawn";
 import { Like } from "./like";
 import { PlayTrack } from "./player";
 import { AddToPlaylist } from "./playlist-dialogs";
+import { PlaylistTools, usePlaylistView } from "./playlist-tools";
 import { EditTrack, RemoveTracks } from "./track-dialogs";
 
 function safeSource(source: string | undefined): URL | undefined {
@@ -180,6 +181,10 @@ function TrackMenu({
             >
               Move down
             </DropdownMenuItem>
+          </>
+        )}
+        {actions.removeAt && (
+          <>
             <DropdownMenuItem onSelect={choose(() => actions.removeAt?.(index))}>
               Remove from playlist
             </DropdownMenuItem>
@@ -527,6 +532,7 @@ function Rows({
   remove,
   arranging = false,
   currentIndex,
+  positions,
   listRef,
 }: {
   tracks: readonly MusicTrack[];
@@ -539,6 +545,8 @@ function Rows({
   remove?: (positions: readonly number[]) => void;
   arranging?: boolean;
   currentIndex?: number;
+  /** The songs' places in their playlist, where a song can be more than once. */
+  positions?: readonly number[];
   listRef?: RefObject<HTMLOListElement | null>;
 }) {
   const player = usePlayer();
@@ -549,7 +557,8 @@ function Rows({
   const reorder = Boolean(move);
   const { landing, start } = useReorder(list, (from, to) => move?.(from, to));
   // A song can appear twice in a playlist, where its place is its identity.
-  const keyOf = (track: MusicTrack, index: number) => (reorder ? `${index}-${track.id}` : track.id);
+  const keyOf = (track: MusicTrack, index: number) =>
+    positions ? `${positions[index]}-${track.id}` : track.id;
   const selection = useSelection(tracks.map(keyOf));
   const { selected } = selection;
   const [drawn, end] = useDrawn(tracks.length);
@@ -782,24 +791,33 @@ export function PlaylistTracks({
     const frame = requestAnimationFrame(() => {
       const row = list.current?.querySelector(`[data-row="${focusPosition}"]`);
       const handle = row?.querySelector<HTMLButtonElement>("[data-mus-handle]");
-      // Phones have no handle; the menu that moved the song is there instead.
+      // Phones and a sorted list have no handle; the menu that moved the song is there instead.
       const target =
-        handle && getComputedStyle(handle).display === "none"
-          ? row?.querySelector<HTMLButtonElement>(".mus-more")
-          : (handle ?? emptyFocus?.current);
-      target?.focus();
+        handle && getComputedStyle(handle).display !== "none"
+          ? handle
+          : row?.querySelector<HTMLButtonElement>(".mus-more");
+      (target ?? emptyFocus?.current)?.focus();
       setFocusPosition(undefined);
     });
     return () => cancelAnimationFrame(frame);
   }, [focusPosition, emptyFocus]);
   const tracks = new Map(music.snapshot?.library.tracks.map((track) => [track.id, track]));
+  const view = usePlaylistView(
+    playlist.id,
+    playlist.tracks.map((id) => tracks.get(id) ?? missing(id)),
+  );
+  const { shown, own } = view;
+  const positions = shown.map(({ position }) => position);
   function move(from: number, to: number) {
     if (from === to || to < 0 || to >= playlist.tracks.length) return;
     music.edit(playlist, { kind: "move", from, to });
     setAnnouncement(`Moved song from position ${from + 1} to ${to + 1}`);
     setFocusPosition(to);
   }
-  function remove(positions: readonly number[]) {
+  /** `chosen` are rows of the list as it is shown. */
+  function remove(chosen: readonly number[]) {
+    const [row = 0] = chosen;
+    const positions = chosen.map((index) => shown[index]?.position as number).sort((a, b) => a - b);
     const [first = 0] = positions;
     const one = positions.length === 1;
     const what = one
@@ -811,8 +829,8 @@ export function PlaylistTracks({
     setAnnouncement(
       one ? `Removed song at position ${first + 1}` : `Removed ${songs(positions.length)}`,
     );
-    const left = playlist.tracks.length - positions.length;
-    setFocusPosition(Math.max(0, Math.min(first, left - 1)));
+    const left = shown.length - positions.length;
+    setFocusPosition(Math.max(0, Math.min(row, left - 1)));
   }
   // Of two places with the same song, the queue tells which one is playing.
   const place = player.queue.entries.findIndex((entry) => entry.id === player.queue.currentId);
@@ -824,27 +842,45 @@ export function PlaylistTracks({
         {announcement}
       </p>
       {playlist.tracks.length > 1 && (
-        <div className="mus-arrange">
-          <Button variant="ghost" onClick={() => setArranging(!arranging)}>
-            {arranging ? (
-              <Check size={18} aria-hidden="true" />
-            ) : (
-              <ArrowDownUp size={18} aria-hidden="true" />
-            )}
-            {arranging ? "Done" : "Change order"}
-          </Button>
+        <div className="mus-list-head mus-list-tools">
+          {own && (
+            <Button
+              className="mus-arrange"
+              variant="ghost"
+              onClick={() => setArranging(!arranging)}
+            >
+              {arranging ? (
+                <Check size={18} aria-hidden="true" />
+              ) : (
+                <ArrowDownUp size={18} aria-hidden="true" />
+              )}
+              {arranging ? "Done" : "Change order"}
+            </Button>
+          )}
+          {!(own && arranging) && <PlaylistTools view={view} />}
         </div>
       )}
-      {playlist.tracks.length > 0 && (
+      {shown.length > 0 ? (
         <Rows
+          // Only the playlist's own order can be changed, so these are two kinds of list.
+          key={own ? "own" : "view"}
           listRef={list}
-          tracks={playlist.tracks.map((id) => tracks.get(id) ?? missing(id))}
+          tracks={shown.map(({ track }) => track)}
+          positions={positions}
           label="Playlist songs"
-          move={move}
+          {...(own ? { move } : {})}
           remove={remove}
-          arranging={arranging}
-          {...(here ? { currentIndex: place } : {})}
+          arranging={own && arranging}
+          {...(here ? { currentIndex: positions.indexOf(place) } : {})}
         />
+      ) : (
+        playlist.tracks.length > 0 && (
+          <EmptyState
+            variant="no-results"
+            query={view.query ?? ""}
+            primaryAction={<Button onClick={view.clear}>Show all songs</Button>}
+          />
+        )
       )}
     </>
   );

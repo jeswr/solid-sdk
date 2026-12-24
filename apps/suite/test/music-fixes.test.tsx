@@ -487,6 +487,69 @@ it("says whose songs any list that can be downloaded has now", async () => {
   await settled();
 });
 
+it("finds a song in a playlist, shows it in another order, and edits the right place", async () => {
+  await open(
+    h(function Page() {
+      const [list] = useMusic().snapshot?.playlists ?? [];
+      return list ? h(MusicScreen, { view: "playlist", reference: encodeRef(list.id) }) : null;
+    }),
+  );
+  const mix = () => music.snapshot?.playlists[0] as MusicPlaylist;
+  const ids = tracks().map(({ id }) => id);
+  const [a, b, c] = ids as [string, string, string];
+  await act(async () => void (await music.edit(mix(), { kind: "add", tracks: [c, a, b, a] })));
+  await settled();
+  const titles = () =>
+    [...document.querySelectorAll(".mus-row strong")].map((title) => title.textContent);
+  const select = document.querySelector('[aria-label="Sort playlist"]') as HTMLSelectElement;
+  const sort = (value: string) =>
+    act(async () => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  expect(titles()).toEqual(["Song 0002", "Song 0000", "Song 0001", "Song 0000"]);
+  await sort("title");
+  expect(titles()).toEqual(["Song 0000", "Song 0000", "Song 0001", "Song 0002"]);
+  // Nothing about the playlist has changed, and its songs can't be moved while it looks different.
+  expect(mix().tracks).toEqual([c, a, b, a]);
+  expect(document.querySelector("[data-mus-handle]")).toBeNull();
+  await click(named("Play"));
+  expect(player.queue.entries.map(({ track }) => track.id)).toEqual([a, a, b, c]);
+
+  await click(named("Find in this playlist"));
+  const field = document.querySelector('input[aria-label="Find in this playlist"]');
+  expect(document.activeElement).toBe(field);
+  const type = (value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, value);
+      field?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  await type("0000");
+  expect(titles()).toEqual(["Song 0000", "Song 0000"]);
+  expect(document.querySelector(".mus-found")?.textContent).toBe("2 of 4");
+  // The second of the two found is the last one of the playlist.
+  const trigger = document.querySelectorAll('[aria-label="More actions for Song 0000"]')[1];
+  await act(async () => (trigger as HTMLElement).focus());
+  await key(trigger as Element, "ArrowDown");
+  expect(named("Move up")).toBeUndefined();
+  await key(named("Remove from playlist"), "Enter");
+  await settled();
+  expect(mix().tracks).toEqual([c, a, b]);
+  await until(() =>
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("More actions for Song 0000"),
+  );
+  await type("nothing like it");
+  expect(document.body.textContent).toContain("nothing like it");
+  await click(named("Show all songs"));
+  expect(titles()).toHaveLength(3);
+  expect(document.activeElement).toBe(field);
+  await key(field as Element, "Escape");
+  await until(() => expect(document.activeElement).toBe(named("Find in this playlist")));
+  await sort("own");
+  expect(titles()).toEqual(["Song 0002", "Song 0000", "Song 0001"]);
+  expect(document.querySelectorAll("[data-mus-handle]")).toHaveLength(3);
+});
+
 it("deletes a playlist at once and brings it back with Undo", async () => {
   const id = `${musicRoot(root)}playlists/one.ttl#it`;
   const { pod, view } = await open(h(MusicScreen, { view: "playlist", reference: encodeRef(id) }));
