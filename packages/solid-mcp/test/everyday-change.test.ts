@@ -246,7 +246,7 @@ describe("item_remove", () => {
       id: "contacts/people/carol.ttl",
       title: "Carol Smith",
     });
-    expect(pod.paths()).toContain("contacts/.trash/carol.ttl");
+    expect(pod.paths().filter((path) => path.startsWith("contacts/.trash/"))).toHaveLength(1);
     expect(pod.paths()).not.toContain("contacts/people/carol.ttl");
     expect(await pod.text("contacts/people.ttl")).not.toContain("carol");
     expect((await call("contacts_find", { query: "dan" })).contacts).toHaveLength(1);

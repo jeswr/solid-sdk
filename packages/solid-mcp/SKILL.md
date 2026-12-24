@@ -48,7 +48,10 @@ distinct; prefer an option on an existing tool to a new one. Rules for a tool th
 - Remove or move only through `replaceDocument` (If-Match, and it takes the new copy back when the
   original did not go). `item_remove` is the one tool that removes: check the title given against
   the stored one before anything is written, use the app's own Trash where it has one, and return
-  the details where it has none. Copies that only repeat words the same readers already see pass
+  the details where it has none. Find the item where the app looks for it (`findEvent`,
+  `findTask`), and call `requireNothingElse` before removing a file for good. Before anything that
+  gives an item a new address (a move, a split, a finished copy), call `requireNoOwnAccess`. A new
+  copy made for a removal passes `removing`. Copies that only repeat words the same readers already see pass
   `repeats`; anything else asks for consent.
 - Write only what differs, through the model package, so unknown data stays (`writeEvent`,
   `Contact.updatePhones`). Where the app's planner is not in a package (`series.ts` for repeating

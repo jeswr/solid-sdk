@@ -161,6 +161,15 @@ describe("completing a repeating task", () => {
     expect((await complete()).updated.due).toBe("2027-01-12");
   });
 
+  it("leaves a task with sharing of its own to the app, as the finished one would not have it", async () => {
+    await bins('s:frequency "WEEKLY"');
+    await pod.share(ID, "https://pod.example/bob/profile/card#me");
+    const before = await pod.text(ID);
+    expect(await refused(pod.port)).toMatch(/sharing settings of its own/);
+    expect(tasks().filter((path) => !path.endsWith(".acl"))).toEqual([ID]);
+    expect(await pod.text(ID)).toBe(before);
+  });
+
   it("refuses where nobody can say who sees the copy", async () => {
     await bins('s:frequency "WEEKLY"');
     const port: PodPort = {

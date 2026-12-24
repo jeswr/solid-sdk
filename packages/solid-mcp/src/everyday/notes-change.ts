@@ -297,6 +297,7 @@ export async function removeNote(pod: PodPort, id: string, confirm: (title: stri
     app: "Notes",
     listTool: "notes_search",
     repeats: document.url,
+    removing: true,
   });
   await replaceDocument(pod, document, null, { listTool: "notes_search", undone });
   return {

@@ -54,6 +54,7 @@ import {
   maybeUnreadable,
   relocated,
   replaceDocument,
+  requireNoOwnAccess,
   updateDocument,
 } from "./writer.js";
 
@@ -115,18 +116,25 @@ export function occurrenceOf(
   input: { occurrence?: string | undefined; which?: Which | undefined },
   zone: string,
 ): CalendarEvent {
-  if (!event.recurrence) return event;
-  if (!input.which || !input.occurrence)
+  if (!event.recurrence && !input.occurrence) return event;
+  if (event.recurrence && (!input.which || !input.occurrence))
     throw new EverydayToolError(
       `This event repeats (${repeatText(event.recurrence, event.start, zone)}). Pass occurrence, the start of the one meant as calendar_list gives it, and which: "this" one only, this and the "following" ones, or "all". Ask the person which, if they have not said.`,
     );
-  const text = input.occurrence.trim();
+  const text = (input.occurrence as string).trim();
   const at = isDay(text) ? undefined : new Date(text);
   if (at && !(/T.*(?:Z|[+-]\d\d:\d\d)$/.test(text) && Number.isFinite(+at)))
     throw new EverydayToolError(
       "occurrence is not a start that calendar_list gives. Copy it exactly, with its date and offset.",
     );
   const day = at ? dayOf(at, zone) : text;
+  if (!event.recurrence) {
+    const { start } = event;
+    if (at ? typeof start !== "string" && +start === +at : dayIn(start, zone) === day) return event;
+    throw new EverydayToolError(
+      `Nothing was changed: this event does not repeat, and it is on ${startText(start, zone)}, not at the occurrence given. Look it up again with calendar_list, and check with the person which event they mean.`,
+    );
+  }
   const starting = (from: string, to: string) =>
     occurrences(event, from, to, zone).filter((one) => {
       const start = dayIn(one.start, zone);
@@ -399,6 +407,7 @@ export function calendarChangeTools(
               hintOf(event.recurrence && "Every one of this repeating event was changed."),
             );
           }
+          await requireNoOwnAccess(pod, url, "Calendar");
           // The new document comes first, so that whatever goes wrong the event is still somewhere.
           const file = `${crypto.randomUUID()}.ttl`;
           const added = !split && /\/from-[0-9a-f]{40}\.ttl$/.exec(url)?.[0].slice(1);
