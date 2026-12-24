@@ -26,7 +26,7 @@ import { MoreHorizontal, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { formatDay } from "@/lib/dates";
+import { formatAge, formatDateTime } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
 import { formParam } from "../lib/form-url";
 import { atAddress } from "../lib/questions";
@@ -37,10 +37,6 @@ import { type FormEntry, useForms } from "./forms-context";
 import { accessText, copyFillLink, ShareDialog } from "./share-dialog";
 import { useDeleteForm } from "./use-delete-form";
 import { useMakeForm } from "./use-make-form";
-
-/** The day it was here, as `formatDay` takes it. */
-const localDay = (date: Date) =>
-  new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 
 /** The address bar names the open form and what is showing, so Back and reload both work. */
 function address(name: string, view?: FormView, answers?: AnswerView) {
@@ -189,7 +185,7 @@ function Card({
   duplicate: () => void;
   remove: () => void;
 }) {
-  const { model, access, answers, modified } = form;
+  const { model, access, answers, fresh, modified } = form;
   const label = model.label ?? "Untitled form";
   const open = typeof access === "object" && access.status === "open";
   return (
@@ -226,7 +222,12 @@ function Card({
           {answers === undefined ? "Answers" : `${answers} ${answers === 1 ? "answer" : "answers"}`}
           <span className="sr-only"> to {label}</span>
         </Link>
-        {modified && <span className="fm-muted">Edited {formatDay(localDay(modified))}</span>}
+        {!!fresh && <Badge className="fm-new">{fresh} new</Badge>}
+        {modified && (
+          <span className="fm-muted" title={formatDateTime(modified)}>
+            Edited {formatAge(modified)}
+          </span>
+        )}
       </div>
     </li>
   );

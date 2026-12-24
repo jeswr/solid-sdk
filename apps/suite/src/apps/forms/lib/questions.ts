@@ -1,9 +1,23 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import type { DatasetCore } from "@jeswr/fetch-rdf";
-import { compileForm, type FieldDescriptor, type FormModel } from "@jeswr/shacl-forms";
+import {
+  compileForm,
+  type FormModel as StoredForm,
+  type FieldDescriptor as StoredQuestion,
+} from "@jeswr/shacl-forms";
 
-export type { FieldDescriptor, FormModel, FormValue, FormValues } from "@jeswr/shacl-forms";
+export type { FormValue, FormValues } from "@jeswr/shacl-forms";
+
+/** A question. `other`: people can also write an answer of their own (see `withOthers`). */
+export interface FieldDescriptor extends StoredQuestion {
+  other?: true;
+}
+export interface FormModel extends Omit<StoredForm, "fields"> {
+  fields: FieldDescriptor[];
+}
+
+type Options = NonNullable<FieldDescriptor["options"]>;
 
 /** What the person building a form chooses from. Each is an existing kind of stored question. */
 export const questionTypes = {
@@ -21,6 +35,8 @@ export const questionTypes = {
 } as const;
 export type QuestionType = keyof typeof questionTypes;
 
+/** Where the questions made here have their addresses. */
+const OWN = "https://jeswr.org/ns/forms/answer/";
 const XSD = "http://www.w3.org/2001/XMLSchema#";
 const DATATYPE: Record<Exclude<QuestionType, "iri">, string> = {
   text: "string",
@@ -69,7 +85,7 @@ export function newForm(shape: string): FormModel {
 
 export function newQuestion(id: string, type: QuestionType = "text"): FieldDescriptor {
   return {
-    path: `https://jeswr.org/ns/forms/answer/${id}`,
+    path: `${OWN}${id}`,
     key: `q_${id}`,
     kind: type === "choices" ? "choice" : type === "scale" ? "integer" : type,
     minCount: 0,
@@ -83,12 +99,132 @@ export function newQuestion(id: string, type: QuestionType = "text"): FieldDescr
   };
 }
 
+/** The choice that lets people write their own answer, as stored and as they see it. */
+export const OTHER = "Other";
+const OTHER_PART = "-other";
+/** Where the words written beside "Other" are kept. */
+export const otherKey = (field: FieldDescriptor) => `${field.key}${OTHER_PART}`;
+export const otherPath = (path: string) => `${path}${OTHER_PART}`;
+
+/**
+ * The form as SHACL has it. A choice is a closed list there, so "Other" is one of its choices, and
+ * what people write beside it answers a text question of its own, next to it. Any other tool can
+ * then ask, check and read both.
+ */
+export function withOthers(form: FormModel): StoredForm {
+  return {
+    ...form,
+    fields: form.fields.flatMap(({ other, ...field }) => {
+      if (!other || !field.options) return [field];
+      const { path, order, group, severity, datatype } = field;
+      return [
+        {
+          ...field,
+          options: [
+            ...field.options.filter(({ value }) => value !== OTHER),
+            { value: OTHER, termType: "Literal" as const },
+          ],
+        },
+        {
+          path: otherPath(path),
+          key: otherKey(field),
+          kind: "text" as const,
+          label: `${field.label ?? "Question"} (other)`,
+          minCount: 0,
+          maxCount: 1,
+          severity,
+          ...(datatype === undefined ? {} : { datatype }),
+          ...(order === undefined ? {} : { order: order + 0.5 }),
+          ...(group === undefined ? {} : { group }),
+        },
+      ];
+    }),
+  };
+}
+/** The other way: a choice with an "Other" and a text beside it is one question here. */
+function foldOthers(form: StoredForm): FormModel {
+  const others = new Map(
+    form.fields.flatMap((field) => {
+      const text = form.fields.find(({ path }) => path === otherPath(field.path));
+      const fits =
+        text?.kind === "text" &&
+        text.key === otherKey(field) &&
+        text.maxCount === 1 &&
+        !text.minCount &&
+        text.group === field.group &&
+        field.options &&
+        field.options.length > 1 &&
+        field.options.at(-1)?.value === OTHER &&
+        field.options.every(({ termType }) => termType === "Literal");
+      return fits ? [[field.path, text.path] as const] : [];
+    }),
+  );
+  const texts = new Set(others.values());
+  return {
+    ...form,
+    fields: form.fields
+      .filter(({ path }) => !texts.has(path))
+      .map((field) =>
+        others.has(field.path)
+          ? { ...field, options: (field.options as Options).slice(0, -1), other: true as const }
+          : field,
+      ),
+  };
+}
+
+/** Whether a question can decide who is asked a section: its answers are known beforehand. */
+export const decides = (field: FieldDescriptor) =>
+  field.kind === "boolean" ||
+  (field.options?.every(({ termType }) => termType === "Literal") ?? false);
+/** The answers a deciding question can have, as stored and as shown. */
+export function decisions(field: FieldDescriptor): { value: string; label: string }[] {
+  if (field.kind === "boolean")
+    return [
+      { value: "true", label: "Yes" },
+      { value: "false", label: "No" },
+    ];
+  const values = (field.options ?? []).map(({ value }) => value).filter((value) => value.trim());
+  return [...values, ...(field.other ? [OTHER] : [])].map((value) => ({ value, label: value }));
+}
+/** The questions that can decide whether a section is asked: the choices before it. */
+export function decidingQuestions(form: FormModel, iri: string): FieldDescriptor[] {
+  const all = sections(form);
+  return all
+    .slice(
+      0,
+      Math.max(
+        0,
+        all.findIndex((section) => section.iri === iri),
+      ),
+    )
+    .flatMap((section) => section.fields)
+    .filter(decides);
+}
+/**
+ * The sections that somebody with these answers is asked. `given` has the answers to a question as
+ * they are stored. A question that wasn't asked has none, so what follows from it isn't asked either.
+ */
+export function askedSections(
+  form: FormModel,
+  given: (field: FieldDescriptor) => readonly string[],
+): Section[] {
+  const heard = new Map<string, readonly string[]>();
+  return sections(form).filter(({ iri, askedIf, fields }) => {
+    // One that follows a later question, or a question or choice that has gone, is asked rather
+    // than lost, as it is once stored (`storable`).
+    const answers = askedIf && iri && follows(form, iri) && heard.get(askedIf.path);
+    const is = !answers || answers.some((answer) => askedIf.answers.includes(answer));
+    for (const field of fields) heard.set(field.path, is ? given(field) : []);
+    return is;
+  });
+}
+
 /**
  * A form as stored. A question still without words is stored under its own id, and that id comes
  * back as its label: nobody should be shown it, and the question must still count as unfinished.
  */
 export function formFrom(dataset: DatasetCore, shape: string): FormModel {
-  const form = compileForm(dataset, shape);
+  const form = foldOthers(compileForm(dataset, shape));
   return {
     ...form,
     fields: form.fields.map((field) => {
@@ -102,7 +238,7 @@ export function formFrom(dataset: DatasetCore, shape: string): FormModel {
 
 /** Another answer type for the same question: its words, place and address stay. */
 export function changeType(field: FieldDescriptor, type: QuestionType): FieldDescriptor {
-  const { path, key, name, label, description, order, group, options } = field;
+  const { path, key, name, label, description, order, group, options, other } = field;
   const next = newQuestion("", type);
   return {
     ...next,
@@ -116,6 +252,7 @@ export function changeType(field: FieldDescriptor, type: QuestionType): FieldDes
     ...(group === undefined ? {} : { group }),
     // Moving between one and several choices keeps the choices.
     ...(next.options && options ? { options } : {}),
+    ...(next.options && other ? { other } : {}),
   };
 }
 
@@ -124,8 +261,44 @@ const numbered = (form: FormModel, fields: FieldDescriptor[]): FormModel => ({
   fields: fields.map((field, order) => ({ ...field, order })),
 });
 
+/**
+ * The answer a section follows, after one choice was reworded. Choices pass through each other's
+ * words while they are typed ("No" by way of "Yes" to "Yes, late"). An answer never moves to words
+ * that another choice has: it waits, matching nothing, and goes on once the two differ again.
+ */
+function followed(answer: string, old: Options, now: Options): string {
+  const count = (options: Options, words: string) =>
+    options.filter(({ value }) => value === words).length;
+  const at = old.findIndex(({ value }, index) => {
+    if (value === answer) return count(old, value) === 1;
+    const waiting = !count(old, answer) && count(old, value) > 1 && value !== "";
+    // Only for the choice being typed: one letter more or less than what the answer waited at.
+    const typed = value.startsWith(answer) || answer.startsWith(value);
+    return waiting && typed && now[index]?.value !== value;
+  });
+  const next = now[at]?.value;
+  return next === undefined || count(now, next) > 1 ? answer : next;
+}
+/** Put a question's new version in. A choice that is reworded stays the one a section follows. */
 export function replaceQuestion(form: FormModel, field: FieldDescriptor): FormModel {
-  return { ...form, fields: form.fields.map((item) => (item.key === field.key ? field : item)) };
+  const old = form.fields.find((item) => item.key === field.key)?.options ?? [];
+  const now = field.options ?? [];
+  const follow = (answer: string) =>
+    old.length === now.length && !(field.other && answer === OTHER)
+      ? followed(answer, old, now)
+      : answer;
+  return {
+    ...form,
+    fields: form.fields.map((item) => (item.key === field.key ? field : item)),
+    groups: form.groups.map((group) =>
+      group.askedIf?.path === field.path
+        ? {
+            ...group,
+            askedIf: { ...group.askedIf, answers: group.askedIf.answers.map(follow) },
+          }
+        : group,
+    ),
+  };
 }
 export function removeQuestion(form: FormModel, key: string): FormModel {
   return numbered(
@@ -149,6 +322,8 @@ export function addQuestion(form: FormModel, field: FieldDescriptor, after?: str
 export interface Section {
   iri: string | undefined;
   label: string | undefined;
+  /** Asked only of people who gave one of these answers to an earlier question. */
+  askedIf?: { path: string; answers: string[] } | undefined;
   fields: FieldDescriptor[];
 }
 export function sections(form: FormModel): Section[] {
@@ -161,7 +336,7 @@ export function sections(form: FormModel): Section[] {
     { iri: undefined, label: undefined, fields: inside(undefined) },
     ...[...form.groups]
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-      .map(({ iri, label }) => ({ iri, label, fields: inside(iri) })),
+      .map(({ iri, label, askedIf }) => ({ iri, label, askedIf, fields: inside(iri) })),
   ];
 }
 /** Every question in the order it is asked. */
@@ -234,12 +409,68 @@ export function atAddress(form: FormModel, shape: string): FormModel {
   };
 }
 
+/** Who is asked a section: everyone, or people who gave one of `answers` to the question at `path`. */
+export function askIf(
+  form: FormModel,
+  iri: string,
+  condition: { path: string; answers: string[] } | undefined,
+): FormModel {
+  return {
+    ...form,
+    groups: form.groups.map((group) => {
+      if (group.iri !== iri) return group;
+      const { askedIf: _old, ...open } = group;
+      return condition ? { ...open, askedIf: condition } : open;
+    }),
+  };
+}
+/** Put back a section that was deleted a moment ago, with the questions it had. */
+export function restoreSection(form: FormModel, from: FormModel, iri: string): FormModel {
+  const gone = from.groups.find((group) => group.iri === iri);
+  if (!gone || form.groups.some((group) => group.iri === iri)) return form;
+  const inIt = new Set(from.fields.filter(({ group }) => group === iri).map(({ key }) => key));
+  return {
+    ...form,
+    groups: [...form.groups, gone],
+    fields: form.fields.map((field) => (inIt.has(field.key) ? inSection(field, iri) : field)),
+  };
+}
+
 const words = (value: string | undefined) => (value?.trim() ? value : undefined);
 /**
  * A form as it can be stored while it is still being written: unfinished parts (an empty title, a
  * blank choice, a lowest number above the highest) are left out rather than stopping the save.
  */
-export function storable(form: FormModel): FormModel {
+export function storable(form: FormModel): StoredForm {
+  const kept = withOthers(finished(form));
+  const groups = kept.groups.map(({ askedIf, ...group }) => {
+    const question = askedIf && form.fields.find(({ path }) => path === askedIf.path);
+    if (!question || question.group === group.iri || !decides(question)) return group;
+    const possible = decisions(question).map(({ value }) => value.trim());
+    const answers = [...new Set(askedIf.answers.map((answer) => answer.trim()))].filter((answer) =>
+      possible.includes(answer),
+    );
+    return answers.length ? { ...group, askedIf: { path: askedIf.path, answers } } : group;
+  });
+  const skippable = new Set(groups.flatMap((group) => ("askedIf" in group ? [group.iri] : [])));
+  return {
+    ...kept,
+    groups,
+    // Leaving out a section nobody asked you must not break the shape. So a question that needs an
+    // answer there is a warning in SHACL, and `problems` insists on it when it is asked.
+    fields: kept.fields.map((field) =>
+      field.group !== undefined && skippable.has(field.group)
+        ? field.minCount > 0
+          ? { ...field, severity: "warning" as const }
+          : field
+        : field.severity === "warning" && field.path.startsWith(OWN)
+          ? { ...field, severity: "violation" as const }
+          : field,
+    ),
+  };
+}
+/** A form without its unfinished parts. */
+function finished(form: FormModel): FormModel {
   const { label, description, ...rest } = form;
   return {
     ...rest,
@@ -285,15 +516,27 @@ export function storable(form: FormModel): FormModel {
   };
 }
 
+/** The question a section follows, while it can: asked before the section, with an answer chosen. */
+export function follows(form: FormModel, iri: string): FieldDescriptor | undefined {
+  const askedIf = form.groups.find((group) => group.iri === iri)?.askedIf;
+  const question = decidingQuestions(form, iri).find(({ path }) => path === askedIf?.path);
+  const possible = question ? decisions(question).map(({ value }) => value) : [];
+  return askedIf?.answers.some((answer) => possible.includes(answer)) ? question : undefined;
+}
+
 /** What still needs doing before other people should see the form, by question where it applies. */
 export function unfinished(form: FormModel): { key?: string; message: string }[] {
   const issues: { key?: string; message: string }[] = [];
   if (!words(form.label)) issues.push({ message: "Give the form a title." });
   if (!form.fields.length) issues.push({ message: "Add a question." });
+  for (const { iri, label, askedIf } of form.groups)
+    if (askedIf && !follows(form, iri))
+      issues.push({ message: `Choose who is asked “${words(label) ?? "Untitled section"}”.` });
   for (const field of form.fields) {
     const say = (message: string) => issues.push({ key: field.key, message });
     if (!words(field.label)) say("Write the question.");
     const options = field.options?.map((option) => option.value.trim());
+    if (options && field.other) options.push(OTHER);
     if (options?.some((option) => !option)) say("Fill in or remove the empty choice.");
     else if (options && new Set(options).size !== options.length) say("Two choices are the same.");
     if (

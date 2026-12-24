@@ -5,7 +5,7 @@
  */
 import type { JSONContent } from "@tiptap/react";
 import { type OpenedBody, openBody, type SourcePiece } from "./parse";
-import { isList, plain, tidy } from "./tidy";
+import { isBeside, isList, plain, tidy } from "./tidy";
 
 type Marks = NonNullable<JSONContent["marks"]>;
 const DELIMITERS: Record<string, readonly [plain: string, tag: string]> = {
@@ -156,8 +156,11 @@ function blocks(nodes: readonly JSONContent[], tags: boolean, gap = "\n\n"): str
       alternate = isList(node) && nodes[index - 1]?.type === node.type && !alternate;
       return write(node, tags, alternate);
     })
-    .filter((text, index) => text || index === 0)
-    .join(gap);
+    .map((text, index) => {
+      if (!index) return text;
+      return text && (isBeside(nodes[index]) ? "\n" : gap) + text;
+    })
+    .join("");
 }
 /** A block without the formatting of its spaces, which moves when Markdown is written. */
 function visible(node: JSONContent): JSONContent[] {
@@ -219,7 +222,8 @@ export function closeBody(content: readonly JSONContent[], opened: OpenedBody): 
           ".-".includes(marker) &&
           (isList(node) || markerOf(plain(node)) === marker),
       );
-    output += previous ? (inPlace ? previous.piece?.gap : "\n\n") + source : source;
+    const apart = isBeside(node) ? "\n" : "\n\n";
+    output += previous ? (inPlace ? previous.piece?.gap : apart) + source : source;
     previous = { piece, source };
     if (piece) used.add(piece);
     at += piece?.blocks.length ?? 1;

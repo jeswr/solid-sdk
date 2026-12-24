@@ -7,9 +7,13 @@ export const plain = (node: JSONContent) =>
 export const isList = (node: JSONContent | undefined) =>
   node?.type === "bulletList" || node?.type === "orderedList";
 
+/** Whether a block is a picture that stands next to the one before it. */
+export const isBeside = (node: JSONContent | undefined) =>
+  node?.type === "picture" && node.attrs?.beside === true;
+
 /** Blocks without anything in them have no Markdown, and spaces at a block's edge are not kept. */
 export function tidy(nodes: readonly JSONContent[]): JSONContent[] {
-  return nodes.flatMap((node): JSONContent[] => {
+  const kept = nodes.flatMap((node): JSONContent[] => {
     if (node.type === "paragraph" || node.type === "heading") {
       const content = (node.content ?? []).slice();
       while (content.length && blank(content.at(-1) as JSONContent)) content.pop();
@@ -41,6 +45,12 @@ export function tidy(nodes: readonly JSONContent[]): JSONContent[] {
       ];
     return [node];
   });
+  // A picture whose neighbour has gone starts a line of its own.
+  return kept.map((node, index) =>
+    isBeside(node) && kept[index - 1]?.type !== "picture"
+      ? { ...node, attrs: { ...node.attrs, beside: false } }
+      : node,
+  );
 }
 const isCode = (node: JSONContent) => node.marks?.some((mark) => mark.type === "code");
 const blank = (node: JSONContent) =>

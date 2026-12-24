@@ -202,6 +202,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "recipes:device:", owns: byWebId, shared: true, atSignOut: "delete" },
   // Other people's presentations opened here (`slides/state/shared-decks.ts`).
   { prefix: "solid-slides:shared:", owns: byKindAndWebId, shared: true, atSignOut: "delete" },
+  // Which answers to the person's forms they have looked at (`forms/lib/new-answers.ts`).
+  { prefix: "forms:seen:", owns: byWebId, shared: true, atSignOut: "delete" },
   // Text being typed in this tab, in its session storage.
   { prefix: "suite.tasks.draft.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
   {

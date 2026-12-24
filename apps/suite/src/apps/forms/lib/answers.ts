@@ -3,12 +3,17 @@ import type { validate as Validate } from "@jeswr/shacl-forms";
 import { formatDay } from "@/lib/dates";
 import {
   asked,
+  askedSections,
   type FieldDescriptor,
   type FormModel,
   type FormValue,
   type FormValues,
+  OTHER,
+  otherKey,
   questionType,
+  type Section,
   scaleSteps,
+  storable,
 } from "./questions";
 
 /** What is typed or ticked in a form, before it is checked: one text, or the choices ticked. */
@@ -27,18 +32,25 @@ function typed(field: FieldDescriptor, text: string): FormValue {
   return text;
 }
 
-/** The answers to store. Questions left blank are left out. */
+const given = (inputs: Inputs, key: string): string[] => {
+  const value = Object.hasOwn(inputs, key) ? inputs[key] : undefined;
+  return (Array.isArray(value) ? value : [value ?? ""]).map((text) => text.trim()).filter(Boolean);
+};
+/** The sections to show somebody who has answered this much. */
+export const sectionsFor = (form: FormModel, inputs: Inputs): Section[] =>
+  askedSections(form, ({ key }) => given(inputs, key));
+
+/** The answers to store. Questions left blank, and questions that weren't asked, are left out. */
 export function toValues(form: FormModel, inputs: Inputs): FormValues {
   const values: FormValues = {};
-  for (const field of form.fields) {
-    const given = Object.hasOwn(inputs, field.key) ? inputs[field.key] : undefined;
-    const texts = (Array.isArray(given) ? given : [given ?? ""])
-      .map((text) => text.trim())
-      .filter(Boolean);
+  for (const field of sectionsFor(form, inputs).flatMap((section) => section.fields)) {
+    const texts = given(inputs, field.key);
     const entries = texts.map((text) => typed(field, text));
     if (entries.length)
       values[field.key] =
         field.maxCount === 1 && entries.length === 1 ? (entries[0] as FormValue) : entries;
+    const [own] = given(inputs, otherKey(field));
+    if (field.other && own && texts.includes(OTHER)) values[otherKey(field)] = own;
   }
   return values;
 }
@@ -78,8 +90,19 @@ export function problems(
 ): Record<string, string> {
   const values = toValues(form, inputs);
   const found: Record<string, string> = {};
-  for (const issue of validate(form, values).issues) {
-    const field = form.fields.find((item) => item.key === issue.key);
+  const shown = sectionsFor(form, inputs);
+  const { issues } = validate(storable(form), values);
+  for (const { askedIf, fields } of shown)
+    for (const field of fields)
+      if (field.other && given(inputs, field.key).includes(OTHER) && !values[otherKey(field)])
+        found[field.key] = `Write your answer beside “${OTHER}”.`;
+      else if (askedIf)
+        // Needing an answer in a section that can be skipped is a warning in SHACL (`storable`).
+        for (const issue of issues) if (issue.key === field.key) issue.severity = "violation";
+  for (const issue of issues) {
+    const field = shown
+      .flatMap((section) => section.fields)
+      .find((item) => item.key === issue.key || (item.other && otherKey(item) === issue.key));
     if (issue.severity !== "violation" || !field || found[field.key]) continue;
     found[field.key] =
       field.message ??
@@ -112,8 +135,22 @@ function oneText(field: FieldDescriptor, value: FormValue): string {
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value === "object") return "";
   const text = String(value);
-  const label = field.options?.find((option) => option.value === text)?.label ?? text;
-  return label.length > MAX_TEXT ? `${label.slice(0, MAX_TEXT)}…` : label;
+  return short(field.options?.find((option) => option.value === text)?.label ?? text);
+}
+const short = (text: string) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text);
+/** What somebody wrote beside "Other", also once the question no longer offers it. */
+function ownWords(field: FieldDescriptor, values: FormValues): string | undefined {
+  const own = Object.hasOwn(values, otherKey(field)) && values[otherKey(field)];
+  const [first] = Array.isArray(own) ? own : [own];
+  return typeof first === "string" && first.trim() ? short(first) : undefined;
+}
+/** The questions that somebody who sent these answers was asked. */
+export function askedOf(form: FormModel, values: FormValues): Set<string> {
+  const was = askedSections(form, ({ key }) => {
+    const value = Object.hasOwn(values, key) ? values[key] : undefined;
+    return value === undefined ? [] : (Array.isArray(value) ? value : [value]).map(String);
+  });
+  return new Set(was.flatMap(({ fields }) => fields.map(({ key }) => key)));
 }
 /** The texts of one question's answer; empty when it was skipped. */
 export function answerTexts(field: FieldDescriptor, values: FormValues): string[] {
@@ -121,7 +158,7 @@ export function answerTexts(field: FieldDescriptor, values: FormValues): string[
   if (value === undefined) return [];
   return (Array.isArray(value) ? value : [value])
     .slice(0, MAX_VALUES)
-    .map((item) => oneText(field, item));
+    .map((item) => (item === OTHER ? (ownWords(field, values) ?? OTHER) : oneText(field, item)));
 }
 
 export interface Bar {
@@ -129,7 +166,7 @@ export interface Bar {
   count: number;
 }
 export type Summary = { field: FieldDescriptor; answered: number } & (
-  | { kind: "bars"; bars: Bar[]; average?: number }
+  | { kind: "bars"; bars: Bar[]; average?: number; others: string[] }
   | { kind: "numbers"; average: number; low: number; high: number }
   | { kind: "texts"; texts: { text: string; sent: Date | undefined }[] }
 );
@@ -138,11 +175,11 @@ const LATEST = 5;
 /** What people said, question by question. `answers` are newest first. */
 export function summarise(form: FormModel, answers: readonly Answer[]): Summary[] {
   return asked(form).map((field): Summary => {
-    const given = answers
+    const received = answers
       .map((answer) => ({ sent: answer.sent, texts: answerTexts(field, answer.values), answer }))
       .filter(({ texts }) => texts.length);
-    const base = { field, answered: given.length };
-    const numbers = given
+    const base = { field, answered: received.length };
+    const numbers = received
       .flatMap(({ answer }) => answer.values[field.key])
       .filter((value): value is number => typeof value === "number");
     const average = numbers.reduce((sum, value) => sum + value, 0) / numbers.length;
@@ -150,21 +187,28 @@ export function summarise(form: FormModel, answers: readonly Answer[]): Summary[
       field.kind === "boolean"
         ? ["Yes", "No"]
         : field.kind === "choice"
-          ? (field.options ?? []).map((option) => option.label ?? option.value)
+          ? [
+              ...(field.options ?? []).map((option) => option.label ?? option.value),
+              ...(field.other ? [OTHER] : []),
+            ]
           : scaleSteps(field)?.map(String);
     if (labels) {
       const counts = new Map(labels.map((label) => [label, 0]));
       let other = 0;
-      for (const { texts } of given)
-        for (const text of new Set(texts)) {
+      const others: string[] = [];
+      for (const { texts, answer } of received) {
+        const own = ownWords(field, answer.values);
+        if (own) others.push(own);
+        for (const text of new Set(texts.map((said) => (said === own ? OTHER : said)))) {
           const count = counts.get(text);
           if (count === undefined) other++;
           else counts.set(text, count + 1);
         }
+      }
       const bars = [...counts].map(([label, count]) => ({ label, count }));
       // Answers to a choice since removed or reworded still count.
       if (other) bars.push({ label: "Something else", count: other });
-      return { ...base, kind: "bars", bars, ...(numbers.length ? { average } : {}) };
+      return { ...base, kind: "bars", bars, others, ...(numbers.length ? { average } : {}) };
     }
     if (numbers.length)
       return {
@@ -177,7 +221,7 @@ export function summarise(form: FormModel, answers: readonly Answer[]): Summary[
     return {
       ...base,
       kind: "texts",
-      texts: given.slice(0, LATEST).map(({ sent, texts }) => ({ sent, text: texts.join(", ") })),
+      texts: received.slice(0, LATEST).map(({ sent, texts }) => ({ sent, text: texts.join(", ") })),
     };
   });
 }

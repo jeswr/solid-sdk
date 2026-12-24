@@ -186,7 +186,7 @@ function Refused({
 
 const sendProblems: Partial<Record<FillProblem, string>> = {
   "not-allowed":
-    "This form isn't taking answers any more. Your answers were not sent. They are still on this device.",
+    "This form isn't taking answers any more. Your answers were not sent. They are still on this page.",
   "too-long": "Your answers are too long to send. Shorten the longest one and try again.",
   uncertain:
     "We couldn't tell whether your answers arrived. Send them again: they will only be counted once.",
@@ -239,7 +239,9 @@ function Answering({
     if (sending.current) return;
     if (!navigator.onLine) {
       setProblem(
-        "You're offline. Your answers are kept on this device. Send them when you're back.",
+        person
+          ? "You're offline. Your answers are kept on this device. Send them when you're back."
+          : "You're offline. Keep this tab open, and send your answers when you're back.",
       );
       return;
     }
@@ -310,7 +312,11 @@ function Answering({
       )}
       {restored && (
         <div role="status" className="fm-notice">
-          <p>We kept the answers you had started on this device.</p>
+          <p>
+            {person
+              ? "We kept the answers you had started on this device."
+              : "We kept the answers you had started. They go when you close this tab."}
+          </p>
           <Button size="sm" variant="outline" onClick={fresh}>
             Start again
           </Button>

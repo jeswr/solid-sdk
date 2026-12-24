@@ -17,16 +17,17 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { type ReactNode, useId, useRef, useState } from "react";
-import { answerable, type Inputs, problems, toValues } from "../lib/answers";
+import { answerable, type Inputs, problems, sectionsFor, toValues } from "../lib/answers";
 import { validate } from "../lib/data/store";
 import {
   asked,
   type FieldDescriptor,
   type FormModel,
   type FormValues,
+  OTHER,
+  otherKey,
   questionType,
   scaleSteps,
-  sections,
 } from "../lib/questions";
 
 /** Past this many choices, a menu is easier to use than a list of buttons. */
@@ -41,12 +42,14 @@ const optionsOf = (field: FieldDescriptor): { value: string; label: string }[] =
     : (scaleSteps(field)?.map((step) => ({ value: String(step), label: String(step) })) ??
       (field.options ?? [])
         .filter((option) => option.value.trim())
-        .map((option) => ({ value: option.value, label: option.label ?? option.value })));
+        .map((option) => ({ value: option.value, label: option.label ?? option.value }))
+        .concat(field.other ? [{ value: OTHER, label: OTHER }] : []));
 
 function Control({
   field,
   value,
   change,
+  own,
   id,
   labelId,
   describedBy,
@@ -56,6 +59,8 @@ function Control({
   field: FieldDescriptor;
   value: string | string[] | undefined;
   change: (value: string | string[]) => void;
+  /** What is written beside "Other". Writing there also chooses it. */
+  own: { value: string; change: (text: string, chosen: string | string[]) => void };
   id: string;
   labelId: string;
   describedBy: string | undefined;
@@ -66,28 +71,58 @@ function Control({
   const text = typeof value === "string" ? value : "";
   const required = field.minCount > 0;
   if (!type) return <p role="alert">This question can't be answered here.</p>;
+  const ticked = Array.isArray(value) ? value : [];
+  const ownWords = (
+    <Input
+      id={`${id}-other`}
+      className="fm-own"
+      aria-label={`${OTHER}: your answer`}
+      aria-invalid={invalid && (text === OTHER || ticked.includes(OTHER))}
+      placeholder="Your answer"
+      disabled={disabled}
+      value={own.value}
+      onChange={(event) =>
+        own.change(
+          event.target.value,
+          type === "choices" ? [...ticked.filter((item) => item !== OTHER), OTHER] : OTHER,
+        )
+      }
+    />
+  );
+  /** "Other" has its text beside it, outside the label so that both keep their own names. */
+  const beside = (option: string, choice: ReactNode) =>
+    field.other && option === OTHER ? (
+      <div key={OTHER} className="fm-other">
+        {choice}
+        {ownWords}
+      </div>
+    ) : (
+      choice
+    );
   if (type === "choices") {
-    const ticked = Array.isArray(value) ? value : [];
     return (
       // biome-ignore lint/a11y/useSemanticElements: the question's own text names this group
       <div role="group" id={id} aria-labelledby={labelId} aria-describedby={describedBy}>
-        {optionsOf(field).map((option, index) => (
-          <Label key={option.value} className="fm-choice" htmlFor={`${id}-${index}`}>
-            <Checkbox
-              id={`${id}-${index}`}
-              disabled={disabled}
-              checked={ticked.includes(option.value)}
-              onCheckedChange={(checked) =>
-                change(
-                  checked === true
-                    ? [...ticked, option.value]
-                    : ticked.filter((item) => item !== option.value),
-                )
-              }
-            />
-            <span>{option.label}</span>
-          </Label>
-        ))}
+        {optionsOf(field).map((option, index) =>
+          beside(
+            option.value,
+            <Label key={option.value} className="fm-choice" htmlFor={`${id}-${index}`}>
+              <Checkbox
+                id={`${id}-${index}`}
+                disabled={disabled}
+                checked={ticked.includes(option.value)}
+                onCheckedChange={(checked) =>
+                  change(
+                    checked === true
+                      ? [...ticked, option.value]
+                      : ticked.filter((item) => item !== option.value),
+                  )
+                }
+              />
+              <span>{option.label}</span>
+            </Label>,
+          ),
+        )}
       </div>
     );
   }
@@ -119,6 +154,7 @@ function Control({
               ))}
             </SelectContent>
           </Select>
+          {field.other && text === OTHER && ownWords}
           {clear}
         </div>
       );
@@ -135,12 +171,15 @@ function Control({
           value={text}
           onValueChange={change}
         >
-          {options.map((option, index) => (
-            <Label key={option.value} className="fm-choice" htmlFor={`${id}-${index}`}>
-              <RadioGroupItem id={`${id}-${index}`} value={option.value} />
-              <span>{option.label}</span>
-            </Label>
-          ))}
+          {options.map((option, index) =>
+            beside(
+              option.value,
+              <Label key={option.value} className="fm-choice" htmlFor={`${id}-${index}`}>
+                <RadioGroupItem id={`${id}-${index}`} value={option.value} />
+                <span>{option.label}</span>
+              </Label>,
+            ),
+          )}
         </RadioGroup>
         {clear && <div>{clear}</div>}
       </>
@@ -194,8 +233,17 @@ export function AnswerForm({
   const element = useRef<HTMLFormElement>(null);
   const [found, setFound] = useState<Record<string, string>>({});
   const idOf = (field: FieldDescriptor) => `${prefix}${field.key}`;
-  const count = Object.keys(found).length;
-  const required = form.fields.some((field) => field.minCount > 0);
+  const shown = sectionsFor(form, inputs);
+  // One in a section that is no longer asked needs nothing.
+  const count = shown.flatMap(({ fields }) => fields).filter(({ key }) => found[key]).length;
+  const required = shown.some(({ fields }) => fields.some((field) => field.minCount > 0));
+  // Sections that follow from an answer come and go below it, which a screen reader can't see.
+  const following = shown.filter(({ askedIf, fields }) => askedIf && fields.length);
+  const settle = (key: string) => {
+    if (!found[key]) return;
+    const { [key]: _fixed, ...rest } = found;
+    setFound(rest);
+  };
   const question = (field: FieldDescriptor) => {
     const id = idOf(field);
     const type = questionType(field);
@@ -243,10 +291,16 @@ export function AnswerForm({
           value={Object.hasOwn(inputs, field.key) ? inputs[field.key] : undefined}
           change={(value) => {
             change({ ...inputs, [field.key]: value });
-            if (problem) {
-              const { [field.key]: _fixed, ...rest } = found;
-              setFound(rest);
-            }
+            settle(field.key);
+          }}
+          own={{
+            value: String(
+              (Object.hasOwn(inputs, otherKey(field)) && inputs[otherKey(field)]) || "",
+            ),
+            change: (words, chosen) => {
+              change({ ...inputs, [field.key]: chosen, [otherKey(field)]: words });
+              settle(field.key);
+            },
           }}
         />
         {problem && (
@@ -269,7 +323,11 @@ export function AnswerForm({
         setFound(next);
         const first = asked(form).find((field) => next[field.key]);
         if (!first) return submit(toValues(form, inputs));
-        const control = document.getElementById(idOf(first));
+        const values = toValues(form, inputs);
+        const control =
+          first.other && values[first.key] !== undefined && !values[otherKey(first)]
+            ? document.getElementById(`${idOf(first)}-other`)
+            : document.getElementById(idOf(first));
         (control?.matches("input,textarea,button")
           ? control
           : control?.querySelector<HTMLElement>("button")
@@ -288,7 +346,10 @@ export function AnswerForm({
           </p>
         )}
       </header>
-      {sections(form).map(({ iri, label, fields }) =>
+      <p role="status" className="sr-only">
+        {following.map(({ label }) => `More questions below: ${label ?? "Section"}.`).join(" ")}
+      </p>
+      {shown.map(({ iri, label, fields }) =>
         iri === undefined ? (
           fields.map(question)
         ) : fields.length ? (

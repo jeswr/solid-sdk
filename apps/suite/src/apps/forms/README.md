@@ -56,6 +56,8 @@ rules but does not enforce them, so the answer page also checks that the form is
 - An answer has an id from its first keystroke. It is kept on the device with that id until it is
   sent (`lib/device-draft.ts`, removed at sign-out), so sending it again after a lost reply sends the
   same answer.
+- What somebody without an account has started is kept for the visit only (`sessionStorage`), as
+  nobody would clear it from a computer that others use.
 - `dcterms:conformsTo` names the form. `dcterms:creator` is added only when the person ticks the box.
 
 ## Reading answers
@@ -69,6 +71,26 @@ A sender's address is shown as something the sender said, with the name it has i
 contacts, if any. Nothing that an answer mentions is ever fetched: reading the profile at that
 address would tell its owner when the answer is read. The time is the storage's own. Copies of one answer count once, when both their name and their content
 match. Answers stay readable after a question's choices or limits change (`readingModel`).
+
+**New answers.** `lib/new-answers.ts` notes on the device when the newest answer the author has seen
+arrived. The list and the answers mark later ones as new, and `lib/data/answer-notices.ts` tells the
+suite's notifications, listing only the folders of open forms and never reading an answer there. The
+notes go at sign-out, so another device starts without them.
+
+**Sheets.** `lib/data/to-sheets.ts` makes a private spreadsheet of the answers shown. It is a copy
+and doesn't follow later answers.
+
+## “Other”, and sections that follow an answer (`lib/questions.ts`)
+
+A choice in SHACL is a closed list. “Other” is therefore stored as one more choice, with a text
+question beside it at `<path>-other` for the words (`withOthers`); any SHACL tool can read both.
+
+A section can be asked only after some answers to an earlier choice (`askedIf` on its group in
+`@jeswr/shacl-forms`). A question that needs an answer there is stored as a warning, because leaving
+out a section nobody asked is right, and `problems` insists on it when the section is asked.
+
+A question can't take a file. Anyone may answer an open form, and nothing could bound what they
+would put in its author's storage.
 
 ## Editing
 

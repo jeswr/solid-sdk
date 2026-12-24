@@ -33,7 +33,9 @@ function privateFolders(session: PodSession) {
     return { url, created: response.ok };
   };
 }
-async function openStorage(session: PodSession): Promise<StorageClient> {
+export async function openStorage(
+  session: Pick<PodSession, "mode" | "webId" | "storageUrl" | "fetch">,
+): Promise<StorageClient> {
   const { storage } = await createPodClient({
     fetch: session.fetch,
     storage: session.storageUrl,

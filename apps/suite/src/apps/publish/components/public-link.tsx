@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, IconButton, toast } from "@jeswr/suite-ui";
-import { Copy, ExternalLink } from "lucide-react";
+import { Copy, ExternalLink, Send } from "lucide-react";
 
 export function copyLink(url: string) {
   void Promise.resolve()
@@ -36,6 +36,18 @@ export function PublicLink({
       <IconButton variant="ghost" size="icon-sm" label="Copy link" onClick={() => copyLink(url)}>
         <Copy size={15} aria-hidden="true" />
       </IconButton>
+      {/* A demo's address is not on the web, so there is nothing to send anyone. */}
+      {!onPreview && typeof navigator.share === "function" && (
+        <IconButton
+          variant="ghost"
+          size="icon-sm"
+          label="Send to…"
+          // Closing the device's own share sheet is not a failure.
+          onClick={() => void navigator.share({ url }).catch(() => undefined)}
+        >
+          <Send size={15} aria-hidden="true" />
+        </IconButton>
+      )}
     </div>
   );
 }

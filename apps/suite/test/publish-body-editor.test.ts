@@ -55,8 +55,8 @@ describe("several pictures at once", () => {
   ];
   // Each used to replace the one before it, which was still selected.
   it.each([
-    ["an empty text", "<p></p>", `![](${a})\n\n![](${b})`],
-    ["the end of a text", "<p>Words</p>", `Words\n\n![](${a})\n\n![](${b})`],
+    ["an empty text", "<p></p>", `![](${a})\n![](${b})`],
+    ["the end of a text", "<p>Words</p>", `Words\n\n![](${a})\n![](${b})`],
   ])("are all kept, in order, in %s", (_name, before, after) => {
     edit(before);
     editor.commands.focus("end");
@@ -66,10 +66,30 @@ describe("several pictures at once", () => {
     insertPictures(editor, [c]);
     expect(markdown()).toContain(`${after}\n\n![](${c})`);
   });
+  it("stand side by side, until one is put on its own or loses its neighbour", () => {
+    edit("<p></p>");
+    insertPictures(editor, [a, b, c]);
+    const beside = () =>
+      (editor.getJSON().content ?? [])
+        .filter(({ type }) => type === "picture")
+        .map(({ attrs }) => attrs?.beside);
+    expect(beside()).toEqual([false, true, true]);
+    // Copied and pasted, they still do.
+    const html = editor.getHTML();
+    edit(html);
+    expect(beside()).toEqual([false, true, true]);
+    editor.commands.setNodeSelection(1);
+    editor.commands.updateAttributes("picture", { beside: false });
+    expect(markdown()).toBe(`![](${a})\n\n![](${b})\n![](${c})`);
+    // Without the one before it, a picture starts a line of its own.
+    editor.commands.deleteRange({ from: 1, to: 2 });
+    editor.commands.insertContentAt(1, "<p>Between</p>");
+    expect(markdown()).toBe(`![](${a})\n\nBetween\n\n![](${c})`);
+  });
   it("go where they were dropped", () => {
     edit("<p>One</p><p>Two</p>");
     insertPictures(editor, [a, b], 5);
-    expect(markdown()).toBe(`One\n\n![](${a})\n\n![](${b})\n\nTwo`);
+    expect(markdown()).toBe(`One\n\n![](${a})\n![](${b})\n\nTwo`);
     insertPictures(editor, [c], 999);
     expect(markdown()).toMatch(/Two\n\n!\[\]\(https:\/\/pod\.example\/c\.png\)$/);
   });

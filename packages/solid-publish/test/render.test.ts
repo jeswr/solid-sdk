@@ -7,6 +7,7 @@ import {
   escapeHtml,
   escapeXml,
   excerpt,
+  homePage,
   isSlug,
   pageUrl,
   publicationFingerprint,
@@ -259,9 +260,87 @@ describe("a site worth reading", () => {
   });
   it("marks the page being read in the menu", () => {
     const about = { ...post, kind: "page" as const, slug: "about", title: "About" };
-    const html = renderPage(site, about, [about]);
+    const html = renderPage(site, about, [about, post]);
     expect(html).toMatch(/about\/index.html" aria-current="page">About/);
     expect(renderIndex(site, [], [about])).toMatch(/index.html" aria-current="page">Home/);
+  });
+  it("opens with its first page while it has no posts, and lists that page once", () => {
+    const about = {
+      ...post,
+      kind: "page" as const,
+      slug: "about",
+      title: "About us",
+      summary: "",
+      body: "Who we are.\n\n![Us](us.png) [Next](../contact/index.html) [Up](#top)",
+      position: 1,
+    };
+    const contact = { ...about, slug: "contact", title: "Contact", position: 2 };
+    const pages = [contact, about, { ...about, slug: "draft", status: "draft" as const }];
+    expect(homePage(pages)).toBe(about);
+    const front = renderIndex({ ...site, description: "" }, pages, pages, "ab12");
+    expect(front).toContain("<h1>About us</h1>");
+    expect(front.match(/<h1>/g)).toHaveLength(1);
+    expect(front).toContain("Who we are.");
+    expect(front).not.toContain("no posts to read");
+    expect(front).toContain('name="description" content="Who we are.');
+    expect(front).toContain("<title>Field notes</title>");
+    // Shown at another address, its pictures and links still lead to the same places.
+    expect(front).toContain(`src="${site.publicUrl}about/us.png"`);
+    expect(front).toContain(`href="${site.publicUrl}contact/index.html"`);
+    expect(front).toContain('href="#top"');
+    expect(front).toContain(`property="og:image" content="${site.publicUrl}about/us.png"`);
+    expect(front).not.toContain("RSS feed</a>");
+    expect(readFingerprint(front)).toBe("ab12");
+    const menu = /<nav aria-label="Site navigation">.*?<\/nav>/.exec(front)?.[0];
+    expect(menu).toContain('aria-current="page">Home</a>');
+    expect(menu).toContain(">Contact</a>");
+    expect(menu).not.toContain("About us");
+    // At its own address it is the same page: Home is current, and the front page is its address.
+    const own = renderPage(site, about, pages);
+    expect(own).toContain(`<link rel="canonical" href="${site.publicUrl}index.html">`);
+    expect(own).toContain('aria-current="page">Home</a>');
+    expect(renderPage(site, contact, pages)).toContain('aria-current="page">Contact</a>');
+    // The first post takes the front page back, and the page its place in the menu.
+    expect(homePage([...pages, post])).toBeUndefined();
+    expect(renderIndex(site, [...pages, post], [...pages, post])).toContain(">About us</a>");
+  });
+  it("does not say “Home” or the site's name twice", () => {
+    for (const title of ["home", " Field notes"]) {
+      const front = renderIndex(site, [{ ...post, kind: "page", title }]);
+      expect(front.match(/<h1>/g)).toHaveLength(1);
+      expect(front).toMatch(/<h1><a [^>]*>Field notes<\/a><\/h1>/);
+    }
+  });
+  it("gives a shared link a picture and some words, whatever the author left out", () => {
+    const bare = { ...post, summary: "", body: "![Hill](hill.png?a=1&b=2)\n\nUp we went." };
+    const image = `property="og:image" content="${site.publicUrl}${post.slug}/hill.png?a=1&amp;b=2"`;
+    expect(renderPage(site, bare, [bare])).toContain(image);
+    expect(renderIndex(site, [{ ...post, body: "None" }, bare])).toContain(image);
+    expect(renderIndex(site, [{ ...post, body: "None" }])).not.toContain("og:image");
+    // A chosen cover comes first, whichever post it is on.
+    const covered = { ...post, slug: "old", published: new Date(0), image: "https://x.example/c" };
+    expect(renderIndex(site, [bare, covered])).toContain('content="https://x.example/c"');
+    expect(renderIndex({ ...site, description: "" }, [bare])).toContain(
+      'property="og:description" content="By Robin Fiction"',
+    );
+  });
+  it("puts pictures of one paragraph side by side, each a way to the whole picture", () => {
+    const four = [1, 2, 3, 4].map((n) => `![${n}](${n}.png)`);
+    const html = (count: number) =>
+      renderMarkdown(four.slice(0, count).join("\n"), site.publicUrl).trim();
+    expect(html(1)).toMatch(/^<figure><img src="1.png"/);
+    expect(html(3)).toMatch(
+      /^<div class="row"><figure><a href="1.png" title="Open the whole picture"><img/,
+    );
+    expect(html(4)).toContain('<div class="row pairs">');
+    expect(html(4).match(/<figure>/g)).toHaveLength(4);
+    // Nobody can use the class to reach anything else.
+    expect(renderMarkdown('<div class="row x" id="content">a</div>', site.publicUrl)).toBe(
+      '<div class="row">a</div>',
+    );
+    expect(renderMarkdown("![a](javascript:x)\n![b](b.png)", site.publicUrl)).not.toContain(
+      "javascript",
+    );
   });
   it("shows a cover on the post and the front page, and offers it to link previews", () => {
     const covered = { ...post, image: "https://images.example/c.jpg" };

@@ -254,8 +254,12 @@ describe("purging and counting", () => {
     );
     localStorage.setItem(`${answers(alice.webId)}3`, "{}");
     expect(countUnsavedKeys([alice.webId], localStorage).formAnswers).toBe(1);
+    const looked = `forms:seen:${alice.webId}`;
+    localStorage.setItem(looked, "{}");
     purgeDeviceKeys(alice, [], [localStorage]);
     expect(localStorage.getItem(answers(alice.webId))).not.toBeNull();
+    // Which answers were looked at is no work of theirs, and names their forms.
+    expect(localStorage.getItem(looked)).toBeNull();
     // The names of other people's spreadsheets go with the unsent edits they were kept for.
     localStorage.setItem(`suite.sheets.opened.v1:${alice.webId}`, "[]");
     discardUnsavedKeys(alice.webId, localStorage);

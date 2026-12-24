@@ -16,11 +16,14 @@ import type { FormAccess } from "../lib/data/access";
 import { type FormsLibrary, openForms } from "../lib/data/open-store";
 import type { StoredForm } from "../lib/data/store";
 import { formHref } from "../lib/form-url";
+import { followForm, forgetForm, noteForm } from "../lib/new-answers";
 
 /** A form in the list. Who can answer and how many have arrive after the form itself. */
 export interface FormEntry extends StoredForm {
   access?: FormAccess | "unknown";
   answers?: number;
+  /** How many of them the author hasn't looked at. */
+  fresh?: number;
 }
 interface FormsState {
   status: "loading" | "ready" | "error";
@@ -45,16 +48,20 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
   const [state, setState] = useState<FormsState>({ status: "loading", entries: [], skipped: 0 });
   const [attempt, setAttempt] = useState(0);
   const dropped = useRef(new Set<string>());
-  const put = useCallback((form: StoredForm | FormEntry) => {
-    setState((current) => {
-      if (dropped.current.has(form.url)) return current;
-      const known = current.entries.find((entry) => entry.url === form.url);
-      const entries = known
-        ? current.entries.map((entry) => (entry === known ? { ...entry, ...form } : entry))
-        : [form, ...current.entries];
-      return { ...current, entries };
-    });
-  }, []);
+  const put = useCallback(
+    (form: StoredForm | FormEntry) => {
+      followForm(session.webId, form);
+      setState((current) => {
+        if (dropped.current.has(form.url)) return current;
+        const known = current.entries.find((entry) => entry.url === form.url);
+        const entries = known
+          ? current.entries.map((entry) => (entry === known ? { ...entry, ...form } : entry))
+          : [form, ...current.entries];
+        return { ...current, entries };
+      });
+    },
+    [session.webId],
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries the read
   useEffect(() => {
     let live = true;
@@ -80,16 +87,19 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
       }));
       for (const { url, model } of newest) {
         if (!live) return;
-        const [access, answers] = await Promise.all([
+        const [access, arrived] = await Promise.all([
           opened.access.read(model.shape).catch(() => "unknown" as const),
-          opened.store.count(model).catch(() => undefined),
+          opened.store.arrivals(model.shape).catch(() => undefined),
         ]);
         if (!live) return;
+        const open = typeof access === "object" && access.status === "open";
+        const title = model.label ?? "Untitled form";
+        const fresh = arrived && noteForm(session.webId, model.shape, { title, open }, arrived);
         setState((current) => ({
           ...current,
           entries: current.entries.map((entry) =>
             entry.url === url
-              ? { ...entry, access, ...(answers === undefined ? {} : { answers }) }
+              ? { ...entry, access, ...(arrived && { answers: arrived.length, fresh: fresh ?? 0 }) }
               : entry,
           ),
         }));
@@ -136,6 +146,7 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
       },
       drop(url) {
         dropped.current.add(url);
+        forgetForm(session.webId, `${url}#form`);
         setState((current) => ({
           ...current,
           entries: current.entries.filter((entry) => entry.url !== url),

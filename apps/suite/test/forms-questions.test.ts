@@ -577,6 +577,20 @@ describe("drafts on this device", () => {
     expect(localStorage).toHaveLength(1);
     dropDraft(webId, SHAPE);
   });
+  it("keeps a visitor's draft for the visit only", () => {
+    const old = `forms:answers:visitor:${SHAPE}`;
+    // Earlier versions left these on a computer that others may use, for two weeks.
+    localStorage.setItem(old, '{"id":"a","at":1,"inputs":{"q":"x"}}');
+    localStorage.setItem("theme", "dark");
+    expect(loadDraft(undefined, SHAPE, 2)).toBeUndefined();
+    expect(Object.keys(localStorage)).toEqual(["theme"]);
+    keepDraft(undefined, SHAPE, draft);
+    expect(Object.keys(localStorage)).toEqual(["theme"]);
+    expect(loadDraft(undefined, SHAPE)).toEqual(draft);
+    dropDraft(undefined, SHAPE);
+    expect(sessionStorage).toHaveLength(0);
+    localStorage.clear();
+  });
   it("ignores anything it did not write, and a device that keeps nothing", () => {
     const at = `forms:answers:visitor:${SHAPE}`;
     for (const bad of [
@@ -586,14 +600,14 @@ describe("drafts on this device", () => {
       '{"id":"../x","at":1,"inputs":{}}',
       '{"id":"a","at":1}',
     ]) {
-      localStorage.setItem(at, bad);
+      sessionStorage.setItem(at, bad);
       expect(loadDraft(undefined, SHAPE, 2), bad).toBeUndefined();
     }
-    localStorage.setItem(at, '{"id":"a","at":1,"inputs":{"q":"x","r":1,"s":["a",2]}}');
+    sessionStorage.setItem(at, '{"id":"a","at":1,"inputs":{"q":"x","r":1,"s":["a",2]}}');
     expect(loadDraft(undefined, SHAPE, 2)).toEqual({ id: "a", inputs: { q: "x" } });
-    localStorage.clear();
+    sessionStorage.clear();
     keepDraft(undefined, SHAPE, { id: "a", inputs: { a: "x".repeat(200_001) } });
-    expect(localStorage).toHaveLength(0);
+    expect(sessionStorage).toHaveLength(0);
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("full");
     });

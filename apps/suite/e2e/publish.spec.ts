@@ -56,6 +56,18 @@ async function picture(page: Page) {
   });
   return { name: "hill.png", mimeType: "image/png", buffer: Buffer.from(data, "base64") };
 }
+/** What a reader's browser is told about a page: the head that chats and search engines read. */
+const shared = (page: Page) =>
+  preview(page)
+    .locator("head")
+    .evaluate((head) =>
+      Object.fromEntries(
+        [...head.querySelectorAll("meta[property], meta[name]")].map((meta) => [
+          meta.getAttribute("property") ?? meta.getAttribute("name"),
+          (meta.getAttribute("content") ?? "").slice(0, 200),
+        ]),
+      ),
+    );
 const addPicture = async (page: Page) =>
   page.getByLabel("Choose pictures", { exact: true }).setInputFiles(await picture(page));
 
@@ -377,4 +389,116 @@ test("keeps writing on this device while offline and saves it after reconnecting
   await page.getByRole("link", { name: "A winter window box", exact: true }).click();
   await expect(text(page)).toContainText("Written while offline.");
   await audit(page);
+});
+
+// Such a site used to open with "There are no posts to read yet."
+test("a site of pages opens with its first page, and takes changes after it is published", async ({
+  page,
+}) => {
+  test.slow();
+  await createSite(page, "Rowan and Son", "Paper");
+  await button(page, "New page").click();
+  await title(page).fill("Hand-built boats");
+  await title(page).press("Enter");
+  await page.keyboard.type("We build small wooden boats.");
+  // Chosen together, pictures stand side by side.
+  await page
+    .getByLabel("Choose pictures", { exact: true })
+    .setInputFiles([await picture(page), { ...(await picture(page)), name: "two.png" }]);
+  await expect(text(page).locator("img")).toHaveCount(2);
+  const [one, two] = await Promise.all(
+    [0, 1].map(async (n) => await text(page).locator("img").nth(n).boundingBox()),
+  );
+  expect(Math.abs((one?.y ?? 0) - (two?.y ?? 99))).toBeLessThan(2);
+  await audit(page);
+  await saved(page);
+
+  await button(page, "Publish").click();
+  const ask = page.getByRole("dialog", { name: "Publish “Hand-built boats”?" });
+  await expect(ask).toContainText(
+    "The front page of Rowan and Son, which will be this page until you publish a post",
+  );
+  await button(ask, "Publish now").click();
+  await button(page, "Go to the site").click();
+  await expect(page.getByRole("region", { name: "Pages" })).toContainText("Your front page");
+  const view = page.locator(".pub-actions").getByRole("button", { name: "View site" });
+  await view.click();
+  await expect(preview(page).getByRole("heading", { level: 1 })).toHaveText("Hand-built boats");
+  await expect(preview(page).locator(".row figure")).toHaveCount(2);
+  const about = await shared(page);
+  expect(about["og:title"]).toBe("Rowan and Son");
+  expect(about["og:description"]).toBe("We build small wooden boats.");
+  expect(about["og:image"]).toBeTruthy();
+  expect(about["twitter:card"]).toBe("summary_large_image");
+  // On a phone it fits, and pictures keep to the page.
+  const phone = button(page, "Phone");
+  if (await phone.isVisible()) await phone.click();
+  expect(
+    await preview(page)
+      .locator("html")
+      .evaluate((html) => html.scrollWidth <= html.clientWidth),
+  ).toBe(true);
+  await button(page, "Close preview").click();
+
+  // A change is private until Update, and Preview shows it before then.
+  await page.getByRole("link", { name: "Hand-built boats", exact: true }).click();
+  await title(page).fill("Boats made by hand");
+  await saved(page);
+  await openPreview(page);
+  await expect(preview(page).getByRole("heading", { level: 1 })).toHaveText("Boats made by hand");
+  await button(page, "Close preview").click();
+  await button(page, "Back to Rowan and Son").click();
+  await expect(page.getByText("Unpublished changes", { exact: true })).toBeVisible();
+  await view.click();
+  await expect(preview(page).getByRole("heading", { level: 1 })).toHaveText("Hand-built boats");
+  await button(page, "Close preview").click();
+  await page.getByRole("link", { name: "Boats made by hand", exact: true }).click();
+  await button(page, "Update").click();
+  await expect(page.getByText("Your page is up to date.", { exact: true })).toBeVisible();
+
+  // The first post takes over the front page, and the page moves into the menu.
+  await button(page, "Back to Rowan and Son").click();
+  await page.locator(".pub-fab, .pub-sidebar button").filter({ visible: true }).first().click();
+  await title(page).fill("Launch day");
+  await button(page, "Publish").click();
+  await button(page, "Publish now").click();
+  await button(page, "Go to the site").click();
+  await view.click();
+  await expect(preview(page).getByRole("heading", { level: 2, name: "Launch day" })).toBeVisible();
+  await preview(page).getByRole("link", { name: "Boats made by hand" }).click();
+  await expect(preview(page).getByRole("heading", { level: 1 })).toHaveText("Boats made by hand");
+});
+
+test("a picture can leave the ones beside it, by keyboard, and keeps its place", async ({
+  page,
+}) => {
+  await createSite(page, "Side by side");
+  await button(page, "New post").click();
+  await title(page).fill("Pictures");
+  await page
+    .getByLabel("Choose pictures", { exact: true })
+    .setInputFiles([await picture(page), { ...(await picture(page)), name: "two.png" }]);
+  await expect(text(page).locator("img")).toHaveCount(2);
+  const beside = button(page, "Next to the picture before");
+  await expect(beside).toHaveCount(1);
+  // Even as the first thing on the page they line up, and their buttons fit on the picture.
+  const box = (n: number) => text(page).locator("img").nth(n).boundingBox();
+  expect(Math.abs(((await box(0))?.y ?? 0) - ((await box(1))?.y ?? 99))).toBeLessThan(2);
+  const second = await box(1);
+  for (const tool of await button(page, "Use as cover").all()) {
+    const at = await tool.boundingBox();
+    const holder = (at?.x ?? 0) >= (second?.x ?? 0) - 1 ? second : await box(0);
+    expect(at?.x).toBeGreaterThanOrEqual(holder?.x ?? 0);
+  }
+  await expect(beside).toHaveAttribute("aria-pressed", "true");
+  await beside.press("Enter");
+  await expect(beside).toHaveAttribute("aria-pressed", "false");
+  expect((await box(1))?.y).toBeGreaterThan((await box(0))?.y ?? 0);
+  await saved(page);
+  await open(page);
+  await expect(beside).toHaveAttribute("aria-pressed", "false");
+  await beside.click();
+  await saved(page);
+  await openPreview(page);
+  await expect(preview(page).locator(".row figure")).toHaveCount(2);
 });

@@ -4,7 +4,18 @@
 import { literalMapper, XSD } from "@jeswr/model-runtime";
 import { DataFactory, Store } from "n3";
 import { compiledForms, compileForm, keyOrder, localName } from "./compile.js";
-import { checkedPrefixes, DASH, LIMIT, put, RDF, RDFS, SH, withPrefixes } from "./rdf.js";
+import {
+  ASKED_IF,
+  ASKED_IF_ANSWER,
+  checkedPrefixes,
+  DASH,
+  LIMIT,
+  put,
+  RDF,
+  RDFS,
+  SH,
+  withPrefixes,
+} from "./rdf.js";
 import { type FieldDescriptor, FormAdmissionError, type FormModel } from "./types.js";
 
 const FORM_KEYS = new Set([
@@ -99,7 +110,8 @@ function emitShapes(form: FormModel): Store {
       );
     }
     for (const group of model.groups) {
-      for (const key of Object.keys(group)) if (!["iri", "label", "order"].includes(key)) fail(key);
+      for (const key of Object.keys(group))
+        if (!["iri", "label", "order", "askedIf"].includes(key)) fail(key);
       const node = DataFactory.namedNode(group.iri);
       put(store, node, `${RDF}type`, DataFactory.namedNode(`${SH}PropertyGroup`));
       if (group.label !== undefined)
@@ -111,6 +123,16 @@ function emitShapes(form: FormModel): Store {
           `${SH}order`,
           literalMapper(`${XSD}decimal`).from(group.order as never, DataFactory),
         );
+      if (group.askedIf !== undefined) {
+        const { path, answers, ...unknown } = group.askedIf;
+        if (Object.keys(unknown).length || typeof path !== "string" || !Array.isArray(answers))
+          fail(ASKED_IF);
+        put(store, node, ASKED_IF, DataFactory.namedNode(path));
+        for (const answer of answers) {
+          if (typeof answer !== "string") fail(ASKED_IF_ANSWER);
+          put(store, node, ASKED_IF_ANSWER, DataFactory.literal(answer));
+        }
+      }
     }
     const displayFields = [...model.fields].sort(
       (a, b) => (a.order ?? Number.POSITIVE_INFINITY) - (b.order ?? Number.POSITIVE_INFINITY),
