@@ -153,6 +153,7 @@
     flex-direction: column;
   }
   .sht-version-side {
+    flex: none;
     order: 0;
   }
   .sht-version-list {
