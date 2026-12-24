@@ -94,6 +94,17 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
       throw error;
     }
   }
+  /** Tries again to take back what could not be, and keeps the warning about any that is left. */
+  private async settle(who: string, narrow: (url: string) => Promise<void>) {
+    const left = this.loose.get(who);
+    if (!left) return;
+    for (const url of left)
+      await narrow(url).then(
+        () => left.delete(url),
+        () => {},
+      );
+    if (!left.size) this.loose.delete(who);
+  }
   override async setPerson(...args: Parameters<DependentSharingAdapter["setPerson"]>) {
     const [url, webId, role, options] = args;
     if (role === "editor" && !options?.narrowOnly) {
@@ -113,7 +124,11 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
         options?.signal,
       );
     } else await super.setPerson(...args);
-    this.loose.delete(webId);
+    if (role === "viewer")
+      await this.settle(webId, (canvas) =>
+        this.files.setPerson(canvas, webId, "viewer", { narrowOnly: true }),
+      );
+    else this.loose.delete(webId);
   }
   override async setGeneral(...args: Parameters<DependentSharingAdapter["setGeneral"]>) {
     const [url, general, options] = args;
@@ -128,6 +143,10 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
         options?.signal,
       );
     } else await super.setGeneral(...args);
-    this.loose.delete(LINK);
+    if (general.mode === "link" && general.role !== "editor")
+      await this.settle(LINK, (canvas) =>
+        this.files.setGeneral(canvas, general, { narrowOnly: true }),
+      );
+    else this.loose.delete(LINK);
   }
 }

@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { type Scene, serializeScene } from "@jeswr/excalidraw-scene";
+import { StorageError } from "@jeswr/storage-client";
 import { Button, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { OpenWithAccount } from "@/components/open-with-account";
@@ -152,8 +153,12 @@ export function SharedBoardView({
     />
   );
   // Changes from before the reader lost the right to make them.
-  const stranded =
-    !withAccount && ("error" in opened || !opened.access.canEdit) ? draft.read() : undefined;
+  const failure = "error" in opened ? opened.error : undefined;
+  const gone = failure instanceof StorageError && failure.code === "not-found";
+  const refused =
+    !withAccount &&
+    ("error" in opened ? failure instanceof PrivateBoardError : !opened.access.canEdit);
+  const stranded = gone || refused ? draft.read() : undefined;
   const rescue = stranded && (
     <p className="wb-shared-note" role="status">
       You can no longer change this board, and your last changes to it were not saved.{" "}
@@ -173,12 +178,14 @@ export function SharedBoardView({
     const { error } = opened;
     return (
       <div className="wb-page">
-        {error instanceof PrivateBoardError && rescue}
+        {rescue}
         {error instanceof PrivateBoardError ? (
           <>
             <p role="alert">{error.message}</p>
             {error.reason === "private" && withAccount}
           </>
+        ) : gone ? (
+          <p role="alert">This board isn’t there any more. Its owner may have deleted it.</p>
         ) : (
           <ErrorState error="unreachable" actions={{ retry: () => location.reload() }}>
             <p>This board couldn’t be opened. Check the link, or ask who sent it.</p>

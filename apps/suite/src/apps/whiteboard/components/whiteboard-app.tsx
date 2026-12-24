@@ -419,9 +419,10 @@ function Boards({ session }: { session: PodSession }) {
     live.current = true;
     let active = true;
     arrived.current.clear();
-    // Hidden until the pod says whether they are still what was deleted.
+    // Hidden until the pod says whether they are still what was deleted. One that is open here is
+    // left to this tab: it may hold work that the tab that deleted it knew nothing of.
     for (const { id } of deletions?.list() ?? [])
-      if (!deleting.current.has(id)) {
+      if (!deleting.current.has(id) && !writers.current.has(id)) {
         deleting.current.add(id);
         unfinished.current.add(id);
       }
@@ -452,7 +453,7 @@ function Boards({ session }: { session: PodSession }) {
         if (address && !latest.current.some((b) => b.id === address || b.id === asked)) {
           const wanted = await repo.read(address).catch(() => null);
           if (!active) return;
-          if (wanted && !unfinished.current.has(address)) {
+          if (wanted && !deleting.current.has(address)) {
             noteInPod(wanted);
             setRepository(opened);
             setBoards((current) => [...current.filter((b) => b.id !== wanted.id), wanted]);

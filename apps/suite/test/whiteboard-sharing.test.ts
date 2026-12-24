@@ -189,6 +189,41 @@ it("names a canvas it could not put back, until sharing works again", async () =
   expect((await adapter.load(BOARD, signal())).updateWarning).toBeUndefined();
 });
 
+it("takes the leftover access back when that person, or the link, is next made a viewer", async () => {
+  const access = new FakeAccess();
+  const adapter = new BoardSharingAdapter({ descriptor: BOARD, blob: CANVAS }, session, access);
+  const { setPerson, setGeneral } = access;
+  /** The board can't be shared, and the canvas can be widened but not put back. */
+  const failing = (on: boolean) => {
+    access.setPerson = async (url, webId, role, opts) => {
+      if (on && (url === BOARD || opts?.narrowOnly)) throw new ShareError("network");
+      await setPerson.call(access, url, webId, role, opts);
+    };
+    access.setGeneral = async (url, general) => {
+      if (on && (url === BOARD || general.role !== "editor")) throw new ShareError("network");
+      await setGeneral.call(access, url, general);
+    };
+  };
+  const warning = async () => (await adapter.load(BOARD, signal())).updateWarning;
+  failing(true);
+  await expect(adapter.setPerson(BOARD, BOB, "editor")).rejects.toThrow();
+  await expect(adapter.setGeneral(BOARD, { mode: "link", role: "editor" })).rejects.toThrow();
+  expect(await warning()).toContain(CANVAS);
+  // The board can be shared again, but the canvas still can't be narrowed.
+  access.setPerson = async (url, webId, role, opts) => {
+    if (opts?.narrowOnly) throw new ShareError("network");
+    await setPerson.call(access, url, webId, role, opts);
+  };
+  await adapter.setPerson(BOARD, BOB, "viewer");
+  expect(await warning()).toContain(CANVAS);
+  failing(false);
+  await adapter.setPerson(BOARD, BOB, "viewer");
+  await adapter.setGeneral(BOARD, { mode: "link", role: "viewer" });
+  expect(await warning()).toBeUndefined();
+  expect(access.state(CANVAS).people.at(-1)).toEqual({ webId: BOB, role: "viewer" });
+  expect(access.state(CANVAS).general.role).toBe("viewer");
+});
+
 it("leaves the canvas alone when the board was shared after all, though the answer was lost", async () => {
   const access = new FakeAccess();
   const adapter = new BoardSharingAdapter({ descriptor: BOARD, blob: CANVAS }, session, access);
