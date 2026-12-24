@@ -154,7 +154,15 @@ for (const keyboardOnly of [false, true]) {
           page.getByRole("button", { name: "New", exact: true }).filter({ visible: true }),
           keyboardOnly,
         );
-        await activate(page, page.getByRole("menuitem", { name: /^New folder/ }), keyboardOnly);
+        const newFolder = page.getByRole("menuitem", { name: /^New folder/ });
+        if (keyboardOnly) {
+          // Keys, not Tab, move through a menu. It may open while the folder is still loading, on
+          // an item below this one, which is off until then.
+          await expect(newFolder).toBeEnabled();
+          await page.keyboard.press("Home");
+          await expect(newFolder).toBeFocused();
+          await page.keyboard.press("Enter");
+        } else await newFolder.click();
       } else {
         await activate(
           page,
