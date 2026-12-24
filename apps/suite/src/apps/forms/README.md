@@ -18,6 +18,8 @@ shape that other tools can use. Each question has a stable predicate
 |---|---|---|
 | A form | `forms/<name>.ttl#form` | its owner, and its audience (Read) while it is open |
 | Its answers | `forms/<name>-answers/` | its owner. The audience can add (Append) while it is open, and nothing else |
+| Files that came with an answer | `forms/<name>-answers/<answer>-file-<id>` | its owner, like the answers |
+| A quiz's right answers | `forms/marks/<name>.ttl` | its owner. They are also in the form itself while people are shown their marks |
 | Copies a person keeps of answers they sent | `forms/responses/` in their own storage | that person |
 
 **How a sender finds the answers folder.** `answersFolder` in `lib/form-url.ts` works it out from
@@ -38,6 +40,9 @@ stays plain SHACL that any tool can use:
   hidden by accident. Answers in a hidden section are neither asked for nor sent (`formFor`).
 - **The thank-you message**: a `schema:ReplyAction` at `#sent`.
 - **The last day for answers**: `schema:expires` of the document.
+- **Grids**: a `ui:Group` at `<question>-grid` with the heading and the name of each row. In the
+  shape every row is a question of its own (`cellsOf`), so any tool can read the answers. All the
+  rows count towards the 256 questions a shape may have.
 
 A choice that takes people's own words has "Other" as its last option and a second, optional
 property beside it (`<question>-other`) for the words. Everything here may come from a stranger's
@@ -48,6 +53,25 @@ on, though someone who already had it open can finish. Once the day has ended ev
 time its author opens Forms the form is closed on the storage too (`readAccess`). Until then a
 program that ignores the day could still add an answer. A form that was closed this way has to be
 opened again in Share after a later day is chosen, and the page says so.
+
+## Quizzes (`lib/quiz.ts`)
+
+The right answers and their marks are kept in `forms/marks/`, which nobody else can open. A copy goes
+into the form's own document only while "Show people their marks" is on, because the page that shows
+somebody their marks works them out itself: anyone who looks into such a form can find the answers,
+and the switch says so. Marks are never stored. They are worked out from the answers whenever they
+are shown, so correcting a right answer corrects everyone's marks. Long answers, grids, dates with a
+time, links and files are not marked.
+
+## Files that people send (`lib/files.ts`)
+
+Each file goes into the answers folder first and the answer that names it last, so an answer never
+points at a file that isn't there. A file whose answer never came is counted as unreadable after a
+day. People can send up to 10 files of 10 MB for a question. What a stranger sent is stored and
+handed over as bytes: only PNG, JPEG, GIF, WebP and PDF keep their type (going by the name), and
+only pictures are shown on the page. A file is asked for only when its author looks at the answer,
+and only from the form's own answers folder. Files chosen but not sent are not kept when the page
+closes.
 
 ## Opening and closing (`lib/data/access.ts`)
 

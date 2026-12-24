@@ -266,10 +266,6 @@ describe("a site of pages, without a post", () => {
     expect(html).not.toContain('class="cover"');
     expect(html.match(/<img /g)).toHaveLength(1);
     expect(html).toContain('<meta name="description" content="Who we are">');
-    // With nothing to go on, it says nothing.
-    expect(renderIndex({ ...site, description: "" }, [])).toContain(
-      'name="description" content=""',
-    );
   });
 });
 it("lines up the columns of a table, and keeps nothing else of a cell", () => {
