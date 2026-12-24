@@ -134,9 +134,7 @@ function NewConversation({
   // also start with nobody or one person, for others to join later.
   const [asRoom, setAsRoom] = useState(false);
   const [name, setName] = useState("");
-  const [people, setPeople] = useState<SharingPerson[]>(() =>
-    linked.map((webId) => ({ webId })),
-  );
+  const [people, setPeople] = useState<SharingPerson[]>(() => linked.map((webId) => ({ webId })));
   const [query, setQuery] = useState("");
   const group = people.length > 1;
   const isRoom = group || asRoom;

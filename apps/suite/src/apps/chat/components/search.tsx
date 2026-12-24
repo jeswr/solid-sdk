@@ -7,11 +7,12 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { formatDateTime } from "@/lib/dates";
-import { decodeRef, encodeIdentifierRef, encodeRef } from "@/lib/refs";
+import { decodeRef, encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import type { ChatSearchRoom } from "../lib/client";
 import { SearchError, type SearchSnippet } from "../lib/search";
 import { useAsync, useChat, useRooms } from "../state/chat-context";
+import { messageHref } from "../state/search-items";
 import { ChatFailure, PersonName } from "./chat-app";
 
 function Snippet({ snippet }: { snippet: SearchSnippet }) {
@@ -96,17 +97,6 @@ function RoomSearch({ room, term }: { room: string; term: string }) {
       </p>
     </>
   );
-}
-function resultHref(room: string, message: string, reply: boolean) {
-  let href = "/chat";
-  try {
-    href = `/chat/r/${encodeRef(room)}`;
-    // A reply lives in its thread, which the thread route opens from the reply itself.
-    if (reply) return `${href}/t/${encodeIdentifierRef(message)}`;
-    return `${href}?message=${encodeIdentifierRef(message)}`;
-  } catch {
-    return href;
-  }
 }
 export function ChatSearchPage({
   query,
@@ -225,10 +215,7 @@ export function ChatSearchPage({
               <ul className="chat-search-results" aria-label="Search results">
                 {data.results.map(({ room, message, snippet }) => (
                   <li key={message.id}>
-                    <Link
-                      className="chat-search-result"
-                      href={resultHref(room.url, message.id, message.inReplyTo !== undefined)}
-                    >
+                    <Link className="chat-search-result" href={messageHref(room.url, message)}>
                       <span className="chat-search-meta">
                         <strong>
                           <PersonName webId={message.author ?? ""} />

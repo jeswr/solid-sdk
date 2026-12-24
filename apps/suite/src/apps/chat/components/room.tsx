@@ -4,7 +4,6 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { AccessCheck } from "./who-else";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -81,6 +80,7 @@ import { roomSearchHref } from "./search";
 import { copyRoomLink } from "./share-link";
 import { ThreadPane } from "./thread";
 import { Timeline } from "./timeline";
+import { AccessCheck } from "./who-else";
 
 function TaskDialog({
   message,

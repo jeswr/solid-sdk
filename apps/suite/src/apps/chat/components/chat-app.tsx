@@ -16,11 +16,15 @@ import { MessageSquare, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useSearchFocus } from "@/apps/mail/state/search-focus";
 import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { AppFrame, AppHeading, useAppShell } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
+import type { LocalSearchItem } from "@/shell/search/local-source";
+import { useAppSearchItems } from "@/shell/search/search-context";
 import {
+  type ChatClient,
   classifyChatError,
   formerAttachment,
   ownAttachment,
@@ -38,6 +42,7 @@ import {
   useRooms,
 } from "../state/chat-context";
 import { unreachable } from "../state/remembered";
+import { searchItems } from "../state/search-items";
 import { useChatPreferences } from "../state/settings";
 import { FileRow } from "./attachments";
 import { ChatAvatar } from "./avatar";
@@ -217,6 +222,19 @@ export function useAccountToasts(webId: string, storageUrl: string) {
     toastAccount = identity;
   }, [webId, storageUrl]);
 }
+/** Lets the header's box list matching conversations, people and messages while someone types. */
+function HeaderSearch() {
+  const { client, session, remote, blocked } = useChat();
+  const hidden = useHiddenRoom();
+  const [found, setFound] = useState<{ client: ChatClient; items: LocalSearchItem[] }>();
+  useSearchFocus(() => {
+    const items = searchItems(client, remote, hidden, blocked.ids);
+    if (items) setFound({ client, items });
+    return !!items;
+  });
+  useAppSearchItems(session.webId, "chat", found?.client === client ? found.items : undefined);
+  return null;
+}
 function Chrome({ children }: { children: ReactNode }) {
   const { client, details, setDetails, currentRoom, session } = useChat();
   // A room in another pod shows nothing beside it until it is open.
@@ -237,6 +255,7 @@ function Chrome({ children }: { children: ReactNode }) {
         action: "/chat/search",
         scopeLabel: "in Chat",
         query: useSearchParams().get("q") ?? "",
+        suggest: true,
       }}
       context={!inShell && <span className="chat-app-title">Chat</span>}
       sidebar={<ConversationsNav />}
@@ -246,6 +265,7 @@ function Chrome({ children }: { children: ReactNode }) {
       onDetailsOpenChange={setDetails}
       onDetailsClose={() => setDetails(false)}
     >
+      <HeaderSearch />
       <ChatShortcuts />
       <SafetyDialogs />
       {narrow && pathname !== "/chat" && <BackgroundWatch />}

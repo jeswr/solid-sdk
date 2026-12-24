@@ -15,6 +15,10 @@ const answersOf = (client: ChatClient) => {
   return found;
 };
 
+/** Everything the pod last answered for one client, by what was asked. Makes no request. */
+export const rememberedAnswers = (client: ChatClient): ReadonlyMap<string, unknown> =>
+  answers.get(client) ?? new Map();
+
 /** Whether a read failed only because the pod could not be reached, so what is known still holds. */
 export const unreachable = ({ status, error }: Pick<AsyncResult<unknown>, "status" | "error">) =>
   status === "error" && classifyChatError(error) === "unreachable";
