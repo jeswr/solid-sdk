@@ -14,13 +14,17 @@ import { ItemForm } from "@/apps/wallet/components/item-form";
 import { ShowMode } from "@/apps/wallet/components/show-mode";
 import { WalletHome } from "@/apps/wallet/components/wallet-home";
 import { CARD_TYPES } from "@/apps/wallet/lib/card-types";
-import { drawCode, type Found } from "@/apps/wallet/lib/code-engine";
+import { drawCode, type Found, readCode } from "@/apps/wallet/lib/code-engine";
 import { createWalletState, type WalletState } from "@/apps/wallet/state/wallet-state";
 import { leavingNeedsWarning } from "@/shell/lib/leave-warning";
 import { serveZxing } from "./wallet-zxing";
 
 /** Drawing is real, except that ZXing is served from its package; what a picture holds is set here. */
-const picture = vi.hoisted(() => ({ holds: undefined as unknown, pixels: undefined as unknown }));
+const picture = vi.hoisted(() => ({
+  holds: undefined as unknown,
+  pixels: undefined as unknown,
+  canvases: new Set<unknown>(),
+}));
 vi.mock("@/apps/wallet/lib/code-engine", async (original) => {
   const engine = await original<typeof import("@/apps/wallet/lib/code-engine")>();
   return {
@@ -32,8 +36,13 @@ vi.mock("@/apps/wallet/lib/code-engine", async (original) => {
     }),
   };
 });
-vi.mock("@/apps/wallet/lib/code-picture", () => ({
-  pixelsOf: () => ({}),
+vi.mock("@/apps/wallet/lib/code-picture", async (original) => ({
+  ...(await original<typeof import("@/apps/wallet/lib/code-picture")>()),
+  pixelsOf: (...frame: unknown[]) => {
+    if (picture.pixels instanceof Error) throw picture.pixels;
+    picture.canvases.add(frame[4]);
+    return {};
+  },
   pixelsOfPhoto: async () => {
     if (picture.pixels instanceof Error) throw picture.pixels;
     return {};
@@ -651,6 +660,102 @@ it("scans with the camera, then turns it off", async () => {
     Reflect.deleteProperty(navigator, "mediaDevices");
   }
 });
+/** A camera that is allowed; the test ends its tracks as a phone would. */
+function camera() {
+  const tracks: { stop: ReturnType<typeof vi.fn>; onended?: () => void }[] = [];
+  const getUserMedia = vi.fn(async () => {
+    const track = { stop: vi.fn() };
+    tracks.push(track);
+    return { getTracks: () => [track] };
+  });
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(640);
+  picture.holds = { state: "none" };
+  picture.canvases.clear();
+  return {
+    tracks,
+    [Symbol.dispose]: () => void Reflect.deleteProperty(navigator, "mediaDevices"),
+  };
+}
+// It used to run on out of sight, and could add a code to the card.
+it("turns the camera off when another kind of card is being chosen", async () => {
+  using phone = camera();
+  await act(async () => root.render(<ItemForm type={ofType("ticket")} close={vi.fn()} />));
+  await press("Scan code");
+  await says("Point the camera at the whole code.");
+  await press("Change");
+  expect(phone.tracks[0]?.stop).toHaveBeenCalled();
+  expect(document.querySelector("video")).toBeNull();
+  await act(async () =>
+    document.querySelector<HTMLElement>(".wallet-picker [aria-current]")?.click(),
+  );
+  expect(button("Scan code")).toBeTruthy();
+});
+it("says so when the phone takes the camera away or the page goes out of sight", async () => {
+  using phone = camera();
+  await act(async () => root.render(<ItemForm type={ofType("ticket")} close={vi.fn()} />));
+  await press("Scan code");
+  await says("Point the camera at the whole code.");
+  await act(async () => phone.tracks[0]?.onended?.());
+  expect(alertText()).toContain("something else needed it");
+  await press("Scan code");
+  await says("Point the camera at the whole code.");
+  const seen = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  seen.mockRestore();
+  expect(phone.tracks[1]?.stop).toHaveBeenCalled();
+  expect(alertText()).toContain("something else needed it");
+  expect(button("Scan code")).toBeTruthy();
+});
+it("draws every frame on one canvas, and tells a picture it can't read from a reader it can't load", async () => {
+  using _phone = camera();
+  await act(async () => root.render(<ItemForm type={ofType("ticket")} close={vi.fn()} />));
+  vi.mocked(readCode).mockClear();
+  await press("Scan code");
+  await vi.waitFor(() => expect(vi.mocked(readCode).mock.calls.length).toBeGreaterThan(2));
+  expect(picture.canvases.size).toBe(1);
+  const [canvas] = picture.canvases as Set<HTMLCanvasElement>;
+  expect(canvas).toBeInstanceOf(HTMLCanvasElement);
+  picture.pixels = new Error("no canvas");
+  await says("The camera's picture couldn't be read");
+  picture.pixels = undefined;
+  expect(canvas?.width).toBe(0);
+  picture.holds = new Error("fetch failed");
+  await press("Scan code");
+  await says("The code reader didn't load");
+});
+// Nothing in these barcodes shows a misread, and a slanted look can drop some digits.
+it("reads a barcode without a check digit twice before it counts", async () => {
+  serveZxing();
+  using _phone = camera();
+  await act(async () => root.render(<ItemForm type={ofType("loyalty")} close={vi.fn()} />));
+  const looks: Found[] = [
+    { state: "found", code: "barcodeITF:1234" },
+    { state: "found", code: "barcodeITF:12345678" },
+    { state: "none" },
+    { state: "found", code: "barcodeITF:12345678" },
+    { state: "found", code: "barcodeITF:12345678" },
+  ];
+  for (const look of looks) vi.mocked(readCode).mockResolvedValueOnce(look);
+  vi.mocked(readCode).mockClear();
+  await press("Scan code");
+  await drawn("ITF barcode");
+  expect(field("What it holds").value).toBe("12345678");
+  expect(readCode).toHaveBeenCalledTimes(looks.length);
+});
+it("can't save a card while a photo is still being looked through", async () => {
+  serveZxing();
+  await act(async () => root.render(<ItemForm type={ofType("loyalty")} close={vi.fn()} />));
+  let read = (_: Found) => {};
+  vi.mocked(readCode).mockReturnValueOnce(new Promise((resolve) => (read = resolve)));
+  await choosePhoto("From a photo", { state: "none" });
+  expect(document.body.textContent).toContain("Looking for a code…");
+  expect(button("Add to wallet").disabled).toBe(true);
+  await act(async () => read({ state: "found", code: "qrCode:42" }));
+  expect(button("Add to wallet").disabled).toBe(false);
+  expect(field("What it holds").value).toBe("42");
+});
 // The browser can answer the permission question long after the form has gone.
 it("turns the camera off when the form closes before the camera has opened", async () => {
   const stop = vi.fn();
@@ -689,6 +794,42 @@ it("holds up a ticket's own code, never one made from its booking reference", as
   // A square code has nothing written under it; its text is for the reader only.
   expect(document.querySelector("figcaption")).toBeNull();
   expect(document.body.textContent).toContain("EX4Q8R");
+});
+// UPC-A numbers are stored with a 0 before them, which is not on the card.
+it("gives a UPC-A number as the card prints it", async () => {
+  serveZxing();
+  await act(async () => root.render(<ItemForm type={ofType("loyalty")} close={vi.fn()} />));
+  await choosePhoto("From a photo", { state: "found", code: "barcodeEAN:0036000291452" });
+  expect(field("Card number").value).toBe("036000291452");
+  const card = { ...passport, kind: "loyalty-card" as const, code: "barcodeEAN:0036000291452" };
+  const props = { close: vi.fn(), focusCard: vi.fn() };
+  const show = (identifier: string) =>
+    act(async () => root.render(<ShowMode item={{ ...card, identifier }} {...props} />));
+  await show("42");
+  expect(document.querySelector("figcaption")?.textContent).toBe("036000291452");
+  // Nothing to add when the number is there, also as it used to be filled in.
+  for (const number of ["0360 0029 1452", "0036000291452"]) {
+    await show(number);
+    expect(document.querySelector("figcaption")).toBeNull();
+  }
+});
+it("names the list's button after what it shows", async () => {
+  state.dispose();
+  const card = (name: string, extra: object) => ({
+    ...passport,
+    url: `${passport.url}/${name}`,
+    name,
+    ...extra,
+  });
+  vi.mocked(state.repository.list).mockResolvedValue([
+    card("Flight", { kind: "ticket", code: "aztecCode:M1" }),
+    card("Market", { kind: "loyalty-card", identifier: "42" }),
+  ] as WalletRecord[]);
+  state = createWalletState(state.repository, vi.fn());
+  await state.refresh();
+  await act(async () => root.render(<Page />));
+  expect(button("Show the code for Flight")).toBeTruthy();
+  expect(button("Show the barcode for Market")).toBeTruthy();
 });
 it("writes what a barcode holds beneath it, once", async () => {
   serveZxing();

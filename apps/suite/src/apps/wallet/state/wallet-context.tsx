@@ -22,11 +22,15 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { reopenDelay } from "@/shell/sync/opening";
 import { WalletUnsupported } from "../components/wallet-unsupported";
 import { ensureWalletSample } from "../demo/sample";
 import { openWallet } from "../lib/data/client";
-import { WalletCopy, walletCopyStorage } from "./offline-cache";
-import { createWalletState, savedWalletState, type WalletState } from "./wallet-state";
+import { type LoadFailure, WalletCopy, walletCopyStorage } from "./offline-cache";
+import { createWalletState, loadBegins, savedWalletState, type WalletState } from "./wallet-state";
+
+/** On a weak signal requests hang. With no answer by now, what is saved here is shown meanwhile. */
+export const SILENCE_MS = 6_000;
 
 /**
  * Whether the pod is known to be out of reach: the device is offline, or the shell could not
@@ -66,6 +70,7 @@ interface Opened {
   state?: WalletState;
   saved?: boolean;
   error?: unknown;
+  failure?: LoadFailure;
 }
 const WalletContext = createContext<{ session: PodSession; state: WalletState } | null>(null);
 export function WalletProvider({
@@ -93,23 +98,44 @@ export function WalletProvider({
     if (was.current === outOfReach) return;
     was.current = outOfReach;
     const { state, saved } = opened.current;
-    if (!state || saved) setAttempt((value) => value + 1);
+    if (!state || saved || state.getSnapshot().phase === "error") setAttempt((value) => value + 1);
     else if (!outOfReach) void state.refresh();
   }, [outOfReach]);
+  /** Attempts in a row that found the pod out of reach, for the pause before the next. */
+  const failures = useRef(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt restarts private storage initialisation
   useEffect(() => {
     let live = true;
     let controller: WalletState | undefined;
     let unsubscribe: (() => void) | undefined;
-    // The saved copy stays on the screen while the wallet itself opens behind it.
-    const shown = opened.current.saved ? opened.current.state?.getSnapshot() : undefined;
-    if (!shown) setResult({});
-    const watch = copy.watch();
-    const openSaved = () => {
-      const cards = copy.standIn();
-      if (cards) setResult({ saved: true, state: savedWalletState(cards, () => reopen.current()) });
-      return !!cards;
+    let next: ReturnType<typeof setTimeout> | undefined;
+    // A known loss of connection ends with an event; anything else has to be asked about again.
+    const tryLater = (again: () => void) => {
+      if (next !== undefined || latest.current) return;
+      next = setTimeout(
+        () => {
+          next = undefined;
+          again();
+        },
+        reopenDelay(++failures.current),
+      );
     };
+    // The saved copy stays on the screen while the wallet itself opens behind it.
+    let shown = opened.current.saved ? opened.current.state?.getSnapshot() : undefined;
+    if (!shown) setResult({});
+    const began = loadBegins();
+    const watch = copy.watch();
+    const openSaved = (unreached = false) => {
+      const cards = copy.standIn(unreached);
+      if (!cards) return false;
+      const state = savedWalletState(cards, () => reopen.current());
+      shown = state.getSnapshot();
+      setResult({ saved: true, state });
+      return true;
+    };
+    const silence = setTimeout(() => {
+      if (!shown && watch.silent()) openSaved(true);
+    }, SILENCE_MS);
     void (async () => {
       if (openSaved()) return;
       await ensureWalletSample(session);
@@ -130,12 +156,18 @@ export function WalletProvider({
               ? "Delete not completed. Open Wallet with the account where you started the delete to check whether you need to try again."
               : "Couldn't save to your pod. Your change was rolled back. Check your connection and permissions, then try again.",
           ),
-        { copy, ...(shown && { shown }) },
+        { copy, began, ...(shown && { shown }) },
       );
-      setResult({ state: controller });
+      clearTimeout(silence);
+      const state = controller;
+      state.subscribe(() => {
+        const { phase, stale } = state.getSnapshot();
+        if (stale) tryLater(() => void state.refresh());
+        else if (phase === "ready") failures.current = 0;
+      });
+      setResult({ state });
       await controller.refresh();
       if (!live) return;
-      const state = controller;
       const folder = new URL("wallet/", session.storageUrl).href;
       const reloads = groupReloads(() => state.refresh());
       const stop = session.subscribe((url) => {
@@ -147,18 +179,32 @@ export function WalletProvider({
         reloads.stop();
       };
     })().catch((error) => {
-      const lost = watch(error);
-      if (!live || (lost && (shown || openSaved()))) return;
-      setResult({ error });
+      clearTimeout(silence);
+      const failure = watch.failure(error);
+      if (!live) return;
+      // Cards already on the screen stay there. The copy is opened only where nothing answered.
+      const kept = failure !== "answered" && shown;
+      if (!kept && !(failure === "unreached" && openSaved(true)))
+        return setResult({ error, failure });
+      tryLater(() => setAttempt((value) => value + 1));
     });
     return () => {
       live = false;
+      clearTimeout(silence);
+      clearTimeout(next);
       unsubscribe?.();
       controller?.dispose();
     };
   }, [session, copy, attempt]);
   if (!result.state)
-    return <WalletBoot error={result.error} offline={outOfReach} retry={restart} />;
+    return (
+      <WalletBoot
+        error={result.error}
+        failure={result.failure}
+        offline={outOfReach}
+        retry={restart}
+      />
+    );
   return <WalletContext value={{ session, state: result.state }}>{children}</WalletContext>;
 }
 
@@ -174,10 +220,12 @@ function staleSession(error: unknown): boolean {
 
 function WalletBoot({
   error,
+  failure,
   offline,
   retry,
 }: {
   error?: unknown;
+  failure?: LoadFailure | undefined;
   offline: boolean;
   retry: () => void;
 }) {
@@ -187,8 +235,15 @@ function WalletBoot({
       <ErrorState error="offline" actions={{ retry }}>
         <p>
           Your cards aren't saved on this device yet. Open Wallet once with a connection and they
-          will open without one after that, as long as Settings, Offline is on.
+          will open without one after that, as long as Settings, Offline is on and this device has
+          room for them.
         </p>
+      </ErrorState>
+    );
+  if (error && failure !== "answered")
+    return (
+      <ErrorState error="unreachable" actions={{ retry }}>
+        <p>Couldn't reach your pod. Check your connection, then try again.</p>
       </ErrorState>
     );
   return error ? (

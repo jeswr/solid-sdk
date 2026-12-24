@@ -4,17 +4,28 @@
 /** The longest side looked at: enough for a small code in a phone's photo. */
 export const LONGEST_SIDE = 2600;
 
-/** A picture or a camera frame, scaled down when it is larger than a reader needs. */
+/** Lets go of a canvas's memory, of which some phones allow a page little. */
+export function freeCanvas(canvas: HTMLCanvasElement): void {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+/**
+ * A picture or a camera frame, scaled down when it is larger than a reader needs. A scan passes
+ * one `canvas` for all its frames, and frees it at the end.
+ */
 export function pixelsOf(
   source: CanvasImageSource,
   width: number,
   height: number,
   longest = LONGEST_SIDE,
+  canvas = document.createElement("canvas"),
 ): ImageData {
   const scale = Math.min(1, longest / Math.max(width, height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(width * scale));
-  canvas.height = Math.max(1, Math.round(height * scale));
+  const across = Math.max(1, Math.round(width * scale));
+  const down = Math.max(1, Math.round(height * scale));
+  if (canvas.width !== across) canvas.width = across;
+  if (canvas.height !== down) canvas.height = down;
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("No canvas to draw on");
   // A see-through picture is read as if it lay on paper.
@@ -26,9 +37,11 @@ export function pixelsOf(
 /** Rejects when the browser can't open the file as a picture. */
 export async function pixelsOfPhoto(photo: Blob): Promise<ImageData> {
   const picture = await createImageBitmap(photo);
+  const canvas = document.createElement("canvas");
   try {
-    return pixelsOf(picture, picture.width, picture.height);
+    return pixelsOf(picture, picture.width, picture.height, LONGEST_SIDE, canvas);
   } finally {
+    freeCanvas(canvas);
     picture.close();
   }
 }

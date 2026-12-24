@@ -3,7 +3,13 @@
 import type { WalletRecord } from "@jeswr/solid-wallet";
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from "@jeswr/suite-ui";
 import { useEffect, useMemo } from "react";
-import { CODE_RULES, type CodedItem, drawsNumber, parseCode } from "../lib/card-code";
+import {
+  CODE_RULES,
+  type CodedItem,
+  drawsNumber,
+  parseCode,
+  printedContent,
+} from "../lib/card-code";
 import { cardType, issuerText } from "../lib/card-types";
 import { code128 } from "../lib/code128";
 import { expiryAlert, expiryText } from "../lib/dates";
@@ -60,8 +66,9 @@ export function ShowMode({
   const now = new Date();
   const expiry = expiryText(item, now);
   const spaces = /\s/.test(item.identifier ?? "");
-  const written =
-    own && CODE_RULES[own.kind].linear && own.content !== item.identifier?.replace(/\s+/g, "");
+  const typed = item.identifier?.replace(/\s+/g, "");
+  const printed = own && CODE_RULES[own.kind].linear ? printedContent(own) : undefined;
+  const written = printed !== typed && own?.content !== typed ? printed : undefined;
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent
@@ -85,7 +92,7 @@ export function ShowMode({
           {own && (
             <figure className="wallet-code">
               <CodeSymbol code={own} name={item.name} />
-              {written && <figcaption>{own.content}</figcaption>}
+              {written && <figcaption>{written}</figcaption>}
             </figure>
           )}
           {code?.ok && <Barcode code={code} />}

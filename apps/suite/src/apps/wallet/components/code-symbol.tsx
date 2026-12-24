@@ -2,7 +2,7 @@
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type CardCode, CODE_RULES } from "../lib/card-code";
+import { type CardCode, CODE_RULES, printedContent } from "../lib/card-code";
 import { type Drawing, drawCode, keepDrawingOffline } from "../lib/code-engine";
 import { Barcode } from "./barcode";
 
@@ -79,7 +79,7 @@ export function CodeSymbol({ code, name }: { code: CardCode; name: string }) {
             ? `Couldn't draw the ${label} on this device.`
             : `Couldn't draw the ${label}. Connect to the internet once, and it opens offline after.`}
         </p>
-        {CODE_RULES[kind].linear && <p className="wallet-show-number">{content}</p>}
+        {CODE_RULES[kind].linear && <p className="wallet-show-number">{printedContent(code)}</p>}
         <Button variant="outline" onClick={() => setAttempt((value) => value + 1)}>
           Try again
         </Button>

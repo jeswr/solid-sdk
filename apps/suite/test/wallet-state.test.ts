@@ -1,10 +1,11 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import type { WalletRecord, WalletRepository } from "@jeswr/solid-wallet";
 import { afterEach, expect, it, vi } from "vitest";
-import { createWalletState } from "@/apps/wallet/state/wallet-state";
+import { createWalletState, loadBegins } from "@/apps/wallet/state/wallet-state";
 
 const item: WalletRecord = {
   url: "https://pod.example/wallet/one.ttl",
@@ -149,6 +150,31 @@ it("restores a failed deletion and flushes pending deletions on session disposal
   // A delete flushed by disposal (e.g. an account switch) reports that its view has ended.
   expect(failed).toHaveBeenLastCalledWith("stale", { action: "delete", item, sessionEnded: true });
   await expect(state.save(item, item)).rejects.toThrow(/session has ended/);
+});
+it("leaves out a card that was deleted while the list was being read", async () => {
+  const other = { ...item, url: "https://pod.example/wallet/other.ttl" };
+  const old = fixture();
+  await old.state.refresh();
+  // Wallet is left and opened again: its first list is read before the delete has landed.
+  let land = () => {};
+  vi.mocked(old.repository.remove).mockReturnValueOnce(
+    new Promise((resolve) => {
+      land = () => resolve(undefined);
+    }),
+  );
+  old.state.remove(item);
+  const began = loadBegins();
+  old.state.dispose();
+  land();
+  await vi.waitFor(() => expect(loadBegins()).toBeGreaterThan(began));
+  const { repository } = fixture();
+  vi.mocked(repository.list).mockResolvedValue([item, other]);
+  const state = createWalletState(repository, vi.fn(), { began });
+  await state.refresh();
+  expect(state.getSnapshot().items).toEqual([other]);
+  // A list read since then says what the pod holds, such as a card put back from the trash.
+  await state.refresh();
+  expect(state.getSnapshot().items).toEqual([item, other]);
 });
 it("ignores a refresh that finishes after account disposal", async () => {
   const { state, repository } = fixture();

@@ -184,7 +184,8 @@ it.each([
   expect((await fetch(url, { method })).status).toBe(status);
   expect(copy.standIn() === undefined).toBe(dropped);
   // Refused outranks offline: these cards may no longer be shown.
-  if (dropped) expect(lost(new StorageError("forbidden", { method, url }))).toBe(false);
+  if (dropped)
+    expect(lost.failure(new StorageError("forbidden", { method, url }))).toBe("answered");
 });
 
 it("tells a pod it couldn't reach from one that answered", async () => {
@@ -202,29 +203,47 @@ it("tells a pod it couldn't reach from one that answered", async () => {
   let lost = copy.watch();
   answer.error = new TypeError("Failed to fetch");
   await expect(fetch(FOLDER)).rejects.toBe(answer.error);
-  expect(lost(new WalletPrivacyError())).toBe(true);
+  expect(lost.failure(new WalletPrivacyError())).toBe("unreached");
   expect(kept()).toBe(true);
+  // Nor did a request that ran into a time limit.
+  lost = copy.watch();
+  answer.error = new DOMException("Too slow", "TimeoutError");
+  await expect(fetch(FOLDER, { signal: AbortSignal.abort() })).rejects.toBe(answer.error);
+  expect(lost.silent()).toBe(true);
+  expect(lost.failure(new WalletPrivacyError())).toBe("unreached");
+  // With an answer to something else, that answer may have been that the folder is shared.
+  lost = copy.watch();
+  await expect(fetch(FOLDER)).rejects.toBe(answer.error);
+  delete answer.error;
+  await fetch(`${FOLDER}.acl`);
+  expect(lost.silent()).toBe(false);
+  expect(lost.failure(new WalletPrivacyError())).toBe("failing");
+  expect(kept()).toBe(true);
+  answer.error = new TypeError("Failed to fetch");
   // A session that ended, and a read Wallet gave up itself, are not a lost connection.
   lost = copy.watch();
   await expect(fetch(FOLDER, { signal: AbortSignal.abort() })).rejects.toBe(answer.error);
   answer.error = new Error("Sign in to continue");
   await expect(fetch(FOLDER)).rejects.toBe(answer.error);
-  expect(lost(answer.error)).toBe(false);
+  expect(lost.failure(answer.error)).toBe("answered");
+  expect(kept()).toBe(true);
+  // The privacy check hides why it couldn't ask. The cards wait for the next sign-in.
+  expect(lost.failure(new WalletPrivacyError())).toBe("answered");
   expect(kept()).toBe(true);
   // Nor is a server that is failing, which says nothing about who can see the folder.
   lost = copy.watch();
   delete answer.error;
   answer.status = 503;
   await fetch(`${FOLDER}.acl`);
-  expect(lost(new WalletPrivacyError())).toBe(false);
+  expect(lost.failure(new WalletPrivacyError())).toBe("failing");
   expect(kept()).toBe(true);
   for (const refusal of [new WalletPrivacyError(), new WalletUnsupportedError()]) {
     copy.save(cards);
-    expect(copy.watch()(refusal)).toBe(false);
+    expect(copy.watch().failure(refusal)).toBe("answered");
     expect(kept()).toBe(false);
   }
   device.offline = true;
-  expect(copy.watch()(new Error("any"))).toBe(true);
+  expect(copy.watch().failure(new Error("any"))).toBe("unreached");
 });
 
 /* ---------------------------------------------------------------- the state that uses it */

@@ -164,6 +164,12 @@ export function WalletHome() {
           )}
         </div>
       )}
+      {snapshot.unsaved && (
+        <p role="status" className="wallet-notice">
+          Your cards couldn't be saved on this device, so they won't open without a connection. The
+          browser's storage may be full.
+        </p>
+      )}
       {!!snapshot.skippedRecords && (
         <p role="status" className="wallet-notice">
           {snapshot.skippedRecords === 1
@@ -356,7 +362,7 @@ export function WalletHome() {
                         type="button"
                         className="wallet-scan"
                         data-slot="wallet"
-                        aria-label={`Show the barcode for ${item.name}`}
+                        aria-label={`Show the ${(item as CodedItem).code ? "code" : "barcode"} for ${item.name}`}
                         onClick={() => selection.open({ view: "show", card: item })}
                       >
                         <ScanBarcode size={18} aria-hidden="true" /> Show

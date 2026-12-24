@@ -31,6 +31,21 @@ it("scales a large photo down and leaves a small one alone", () => {
     context.drawImage.mock.invocationCallOrder[0] as number,
   );
 });
+// Safari gives a page little canvas memory, and a scan looks at several frames a second.
+it("draws on the canvas it is given, and leaves none of its memory behind for a photo", async () => {
+  const canvas = document.createElement("canvas");
+  const created = vi.spyOn(document, "createElement");
+  const source = {} as CanvasImageSource;
+  pixelsOf(source, 300, 200, 100, canvas);
+  pixelsOf(source, 300, 200, 100, canvas);
+  expect(created).not.toHaveBeenCalled();
+  expect([canvas.width, canvas.height]).toEqual([100, 67]);
+  vi.stubGlobal("createImageBitmap", async () => ({ width: 30, height: 20, close() {} }));
+  await pixelsOfPhoto(new Blob());
+  const own = created.mock.results[0]?.value as HTMLCanvasElement;
+  expect([own.width, own.height]).toEqual([0, 0]);
+  created.mockRestore();
+});
 it("frees the photo once its pixels are read", async () => {
   const picture = { width: 30, height: 20, close: vi.fn() };
   vi.stubGlobal(

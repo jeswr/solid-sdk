@@ -15,6 +15,8 @@ export interface WalletSnapshot {
   loadedAt?: Date;
   /** The pod could not be reached to check them again: they can be looked at, not changed. */
   stale?: boolean;
+  /** This device couldn't keep a copy, so they won't open without a connection. */
+  unsaved?: boolean;
   undo?: { item: WalletRecord; token: number } | undefined;
 }
 /** Deletes say whether they settled after this account's view ended (e.g. an account switch). */
@@ -57,16 +59,42 @@ export function savedWalletState(cards: SavedCards, reopen: () => void): WalletS
     refresh: async () => reopen(),
   };
 }
+/**
+ * Deletes on their way to the pod, by address, whichever view of Wallet started them: a load that
+ * runs meanwhile may still list the card. `landed` holds those that arrived, numbered in order,
+ * for the loads that began before.
+ */
+const leaving = new Map<string, Promise<boolean>>();
+const landed = new Map<string, number>();
+let arrivals = 0;
+/** Marks when a load starts to read. */
+export const loadBegins = () => arrivals;
+function sendDelete(url: string, deleted: Promise<void>): Promise<void> {
+  const settled = deleted.then(
+    () => {
+      landed.set(url, ++arrivals);
+      return true;
+    },
+    () => false,
+  );
+  leaving.set(url, settled);
+  void settled.then(() => leaving.delete(url));
+  return deleted;
+}
+
 /** One state object per mounted account. An item has at most one outstanding mutation. */
 export function createWalletState(
   repository: WalletStore,
   onFailure: (error: unknown, failure?: WalletDeleteFailure) => void,
   {
     copy,
+    began: opening,
     shown = { phase: "loading", items: [], busy: [] },
   }: {
     /** Kept up to date with every load and change, and shown when the first load can't finish. */
     copy?: WalletCopy;
+    /** `loadBegins()` from before the repository was opened: that already reads the first list. */
+    began?: number;
     /** What is already on the screen. */
     shown?: WalletSnapshot;
   } = {},
@@ -91,11 +119,17 @@ export function createWalletState(
     if (!active || snapshot.busy.length) return;
     const version = ++readVersion;
     const watch = copy?.watch();
+    const began = opening ?? loadBegins();
+    opening = undefined;
     try {
       let skippedRecords = 0;
-      const items = await repository.list(() => {
+      const listed = await repository.list(() => {
         ++skippedRecords;
       });
+      const going = listed.flatMap(({ url }) => leaving.get(url) ?? []);
+      const items = listed.filter(
+        ({ url }) => !leaving.has(url) && (landed.get(url) ?? 0) <= began,
+      );
       if (active && version === readVersion && snapshot.busy.length === 0) {
         const loadedAt = new Date();
         copy?.save({ items, skippedRecords, savedAt: loadedAt });
@@ -106,17 +140,23 @@ export function createWalletState(
           skippedRecords,
           loadedAt,
           stale: false,
+          unsaved: copy?.unsaved ?? false,
           error: undefined,
         });
+        // A card whose delete fails belongs in the list again.
+        if (going.length)
+          void Promise.all(going).then((deleted) => {
+            if (deleted.includes(false)) void refresh();
+          });
       }
     } catch (error) {
-      const lost = watch?.(error);
+      const failure = watch?.failure(error) ?? "answered";
       if (!active || version !== readVersion) return;
       const ready = snapshot.phase === "ready";
-      const saved = lost && !ready ? copy?.standIn() : undefined;
+      const saved = failure === "unreached" && !ready ? copy?.standIn(true) : undefined;
       if (saved) publish({ ...snapshot, ...savedSnapshot(saved), error: undefined });
       // Cards already on the screen stay there: a till is no place to lose them.
-      else if (lost && ready) publish({ ...snapshot, stale: true });
+      else if (failure !== "answered" && ready) publish({ ...snapshot, stale: true });
       else publish({ phase: "error", items: [], busy: [], error });
     }
   }
@@ -149,6 +189,7 @@ export function createWalletState(
       publish({
         ...snapshot,
         items: snapshot.items.map((item) => (item.url === url ? saved : item)),
+        unsaved: copy?.unsaved ?? false,
         busy: snapshot.busy.filter((id) => id !== url),
       });
       settled();
@@ -181,7 +222,7 @@ export function createWalletState(
       if (!deletionTimers.delete(timer)) return;
       clearTimeout(timer);
       if (snapshot.undo?.token === token) publish({ ...snapshot, undo: undefined });
-      void repository.remove(item).then(
+      void sendDelete(item.url, repository.remove(item)).then(
         () => {
           copy?.change(item.url);
           publish({ ...snapshot, busy: snapshot.busy.filter((id) => id !== item.url) });

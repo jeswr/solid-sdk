@@ -171,6 +171,7 @@ export function ItemForm({
               item={item}
               type={type}
               busy={busy}
+              hidden={step !== "fields"}
               save={save}
               changeType={() => setPicking(true)}
               onUnsaved={setUnsaved}
@@ -215,6 +216,7 @@ function CardForm({
   item,
   type,
   busy,
+  hidden,
   save,
   changeType,
   onUnsaved,
@@ -223,6 +225,8 @@ function CardForm({
   item?: (WalletRecord & CodedItem) | undefined;
   type: CardType;
   busy: boolean;
+  /** Behind the picker of another kind. */
+  hidden: boolean;
   save: Save;
   changeType: () => void;
   onUnsaved: (unsaved: boolean) => void;
@@ -254,6 +258,7 @@ function CardForm({
   ]);
   const [asOpened] = useState(typed);
   useUnsaved(typed !== asOpened || !!file, onUnsaved);
+  const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
   const alert = useRef<HTMLParagraphElement>(null);
   const picture = useBlobUrl(file?.type.startsWith("image/") ? file : undefined);
@@ -351,6 +356,8 @@ function CardForm({
           number={identifier}
           setNumber={setIdentifier}
           fromNumber={drawsNumber(type)}
+          hidden={hidden}
+          onReading={setReading}
         />
       )}
       {!signed && text("issuer", type.issuerLabel, issuer, setIssuer, type.issuerExample)}
@@ -467,7 +474,7 @@ function CardForm({
         <Button variant="outline" onClick={close} disabled={busy}>
           Cancel
         </Button>
-        <Button type="submit" disabled={!online || busy}>
+        <Button type="submit" disabled={!online || busy || reading}>
           {busy ? "Saving…" : item ? "Save changes" : "Add to wallet"}
         </Button>
       </div>

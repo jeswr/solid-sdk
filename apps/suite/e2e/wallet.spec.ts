@@ -161,6 +161,22 @@ test("opens again without a connection, with its cards and their codes", async (
   await expect(show.getByRole("img", { name: "Barcode for DEMO-GYM-108" })).toBeVisible();
   await context.setOffline(false);
 });
+test("takes the saved cards off the device when Offline is turned off in Settings", async ({
+  page,
+}) => {
+  const copies = () =>
+    page.evaluate(
+      () => Object.keys(localStorage).filter((key) => key.startsWith("suite.wallet.cache.")).length,
+    );
+  await expect.poll(copies).toBe(1);
+  await page.goto("/settings/offline");
+  const keep = page.getByRole("checkbox", { name: "Keep my recent items available offline" });
+  await expect(keep).toBeChecked();
+  expect(await copies()).toBe(1);
+  // Wallet isn't open, and isn't opened again.
+  await keep.uncheck();
+  await expect.poll(copies).toBe(0);
+});
 /** A picture of a code, as a person's screenshot of a ticket would be. */
 async function codePicture(content: string, format: "QRCode" | "AztecCode") {
   const { prepareZXingModule, writeBarcode } = await import("zxing-wasm/writer");
@@ -174,7 +190,7 @@ async function codePicture(content: string, format: "QRCode" | "AztecCode") {
 test("shows the sample ticket's own code large and square, in black on white", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.emulateMedia({ colorScheme: "dark" });
-  await page.goto("/wallet?card=demo-flight.ttl&view=show");
+  await page.getByRole("button", { name: "Show the code for Flight to Lisbon" }).click();
   const show = page.getByRole("dialog", { name: "Flight to Lisbon", exact: true });
   const code = show.getByRole("img", { name: "Aztec code for Flight to Lisbon" });
   await expect(code).toBeVisible();

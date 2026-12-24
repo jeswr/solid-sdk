@@ -33,6 +33,8 @@ export function CodeField({
   number,
   setNumber,
   fromNumber,
+  hidden,
+  onReading,
 }: {
   /** As stored; empty for none. */
   code: string;
@@ -42,6 +44,10 @@ export function CodeField({
   setNumber: (number: string) => void;
   /** Without a code, the number is shown as a Code 128 barcode. */
   fromNumber: boolean;
+  /** Something else is shown in the form's place. The camera must not run out of sight. */
+  hidden: boolean;
+  /** Told while a photo is being looked through, so the card isn't saved without its code. */
+  onReading: (reading: boolean) => void;
 }) {
   const prefix = useId();
   const parsed = parseCode(code);
@@ -57,6 +63,13 @@ export function CodeField({
       live.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (hidden) setCamera(false);
+  }, [hidden]);
+  useEffect(() => {
+    onReading(busy);
+    return () => onReading(false);
+  }, [busy, onReading]);
   /** The button just used is gone, so the keyboard carries on from here. */
   const refocus = () => requestAnimationFrame(() => result.current?.focus());
   function take(found: Found) {

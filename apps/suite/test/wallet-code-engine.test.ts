@@ -2,6 +2,7 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import { type CodeKind, formatCode } from "@/apps/wallet/lib/card-code";
+import type { Drawing } from "@/apps/wallet/lib/code-engine";
 import { photograph, serveZxing } from "./wallet-zxing";
 
 let engine: typeof import("@/apps/wallet/lib/code-engine");
@@ -119,6 +120,21 @@ it("refuses a code that holds data instead of text", async () => {
   expect(await engine.readCode(picture, true)).toEqual({ state: "inexact" });
 });
 
+// Its bars are a shorter form of the number, which drawing the number would not give back.
+it("sees a UPC-E barcode, and says it can't be copied", async () => {
+  const { writeBarcode } = await import("zxing-wasm/writer");
+  await engine.drawCode({ kind: "qr", content: "loads the module" });
+  const { symbol, error } = await writeBarcode("04252614", { format: "UPCE", scale: 1 });
+  expect(error).toBe("");
+  const bars = [...symbol.data.subarray(0, symbol.width)].flatMap((dot, x) =>
+    dot ? [] : [{ x: x + 11, width: 1 }],
+  );
+  const drawing = { shape: "bars" as const, bars: { bars, width: symbol.width + 22 } };
+  expect(await engine.readCode(photograph(drawing as unknown as Drawing), true)).toEqual({
+    state: "inexact",
+  });
+});
+
 // The pod's documents lose these separators without a word, and the code with them.
 it("refuses a code with separators that would be lost on the way to the pod", async () => {
   const { writeBarcode } = await import("zxing-wasm/writer");
@@ -160,6 +176,23 @@ it("keeps the drawing module for offline use, through the service worker", async
   expect(served).toHaveBeenCalledTimes(2);
   await engine.keepDrawingOffline();
   expect(served).toHaveBeenCalledTimes(2);
+});
+// The script that fetches the module was loaded before the worker was in charge as well.
+it("also keeps the scripts that were loaded before the worker was in charge", async () => {
+  const workers = Object.assign(new EventTarget(), { controller: null as object | null });
+  vi.stubGlobal("navigator", { serviceWorker: workers });
+  const script = "https://suite.example/_next/static/chunks/writer.js";
+  const loaded = vi
+    .spyOn(performance, "getEntriesByType")
+    .mockReturnValue([{ name: script }, { name: "https://pod.example/" }] as PerformanceEntry[]);
+  const zxing = served.getMockImplementation() as typeof fetch;
+  served.mockImplementation(async (url) => (url === script ? new Response("") : zxing(url)));
+  const kept = engine.keepDrawingOffline();
+  workers.dispatchEvent(new Event("controllerchange"));
+  await kept;
+  loaded.mockRestore();
+  expect(served).toHaveBeenCalledWith(script);
+  expect(served).not.toHaveBeenCalledWith("https://pod.example/");
 });
 it("does not mind being offline when it tries to keep the module", async () => {
   vi.stubGlobal("navigator", {

@@ -65,6 +65,7 @@ const LOOK_FOR: ReadInputBarcodeFormat[] = [
   "EAN13",
   "EAN8",
   "UPCA",
+  "UPCE",
   "Code39Std",
   "ITF",
   "Codabar",
@@ -165,6 +166,8 @@ const area = ({ position: { topLeft, topRight, bottomRight, bottomLeft } }: Read
 function keepable(result: ReadResult, code: CardCode): boolean {
   const bytes = new TextEncoder().encode(result.text);
   return (
+    // A UPC-E barcode is a shortened UPC-A one. Drawn from its number it would get other bars.
+    result.format !== "UPCE" &&
     result.contentType === "Text" &&
     bytes.length === result.bytes.length &&
     bytes.every((byte, index) => byte === result.bytes[index]) &&
@@ -189,6 +192,13 @@ export async function readCode(image: ImageData, thorough: boolean): Promise<Fou
     : { state: "inexact" };
 }
 
+/** The scripts this page has loaded: what fetches the module is one of them. */
+const loadedScripts = () =>
+  performance
+    .getEntriesByType("resource")
+    .map(({ name }) => name)
+    .filter((name) => name.includes("/_next/static/chunks/"));
+
 /**
  * Fetches the drawing module through the service worker, which keeps it, so a stored code can be
  * drawn with no connection. Without a service worker there is nothing to keep it in.
@@ -204,7 +214,7 @@ export async function keepDrawingOffline(): Promise<void> {
   try {
     await writer();
     // Loaded before the worker was in charge, it went past the cache.
-    if (early) await fetch(WRITER());
+    if (early) await Promise.all([WRITER(), ...loadedScripts()].map((url) => fetch(url)));
   } catch {
     // Offline already, or the fetch failed: the next opening tries again.
   }

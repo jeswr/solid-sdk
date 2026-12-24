@@ -43,6 +43,8 @@ interface CodeRule {
   linear?: boolean;
   /** Only digits and the like fit, so the spaces a card prints are left out. */
   tight?: boolean;
+  /** Nothing in it shows a misread, so the camera has to read the same twice. */
+  unchecked?: boolean;
   /** Why this content can't be in such a code. */
   problem?: (content: string) => string | undefined;
 }
@@ -76,6 +78,7 @@ export const CODE_RULES: Record<CodeKind, CodeRule> = {
     label: "Code 39 barcode",
     prefix: "barcode39",
     linear: true,
+    unchecked: true,
     problem: (content) =>
       /^[A-Z0-9 $%+./-]+$/.test(content)
         ? undefined
@@ -85,6 +88,7 @@ export const CODE_RULES: Record<CodeKind, CodeRule> = {
     label: "ITF barcode",
     prefix: "barcodeITF",
     linear: true,
+    unchecked: true,
     tight: true,
     problem: (content) =>
       digits(content) && content.length % 2 === 0
@@ -95,6 +99,7 @@ export const CODE_RULES: Record<CodeKind, CodeRule> = {
     label: "Codabar barcode",
     prefix: "codabar",
     linear: true,
+    unchecked: true,
     tight: true,
     problem: (content) =>
       /^[A-D][0-9$+./:-]+[A-D]$/.test(content)
@@ -134,9 +139,12 @@ export function codeProblem({ kind, content }: CardCode): string | undefined {
 export function codeOfNumber(kind: CodeKind, number: string): string {
   return formatCode({ kind, content: number.replace(/\s+/g, "") });
 }
+/** What a barcode holds as the card prints it: a UPC-A number without the 0 kept before it. */
+export const printedContent = ({ kind, content }: CardCode): string =>
+  kind === "ean" && /^0\d{12}$/.test(content) ? content.slice(1) : content;
 /** The card number inside a code, when that is all it holds. */
-export const plainNumber = ({ content }: CardCode): string | undefined =>
-  digits(content) ? content : undefined;
+export const plainNumber = (code: CardCode): string | undefined =>
+  digits(code.content) ? printedContent(code) : undefined;
 
 /** Whether the card's number, as Code 128, stands in for a code it doesn't have. */
 export const drawsNumber = (type: CardType): boolean => !!type.scannable && !type.ownCode;

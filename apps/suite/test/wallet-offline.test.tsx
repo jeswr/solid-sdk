@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WalletHome } from "@/apps/wallet/components/wallet-home";
 import { ensureWalletSample } from "@/apps/wallet/demo/sample";
 import { walletCacheKey } from "@/apps/wallet/state/offline-cache-key";
-import { WalletProvider } from "@/apps/wallet/state/wallet-context";
+import { SILENCE_MS, WalletProvider } from "@/apps/wallet/state/wallet-context";
 import { createDemoPod } from "@/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "@/lib/demo-pod/seed";
 import type { PodSession } from "@/lib/session/pod-session";
@@ -17,6 +17,11 @@ import type { AccountsContextValue } from "@/shell/session/accounts-provider";
 
 const settings = vi.hoisted(() => ({
   value: null as { ready: boolean; preferences: { offline: boolean } } | null,
+  pause: 60_000,
+}));
+vi.mock("@/shell/sync/opening", async (original) => ({
+  ...(await original<typeof import("@/shell/sync/opening")>()),
+  reopenDelay: () => settings.pause,
 }));
 vi.mock("@/shell/settings/preferences", async (original) => ({
   ...(await original<typeof import("@/shell/settings/preferences")>()),
@@ -56,7 +61,7 @@ for (const change of ["pushState", "replaceState"] as const) {
 }
 const KEY = walletCacheKey(DEMO_WEBID, DEMO_ROOT);
 let pod: ReturnType<typeof createDemoPod>;
-let cut: { error?: Error; status?: number };
+let cut: { error?: Error; status?: number; only?: RegExp; hang?: boolean };
 let sent: string[];
 let session: PodSession;
 let onLine = true;
@@ -102,6 +107,7 @@ beforeEach(async () => {
   cut = {};
   sent = [];
   settings.value = null;
+  settings.pause = 60_000;
   localStorage.clear();
   const now = Date.now();
   pod = createDemoPod({
@@ -125,6 +131,8 @@ beforeEach(async () => {
     fetch: async (input, init) => {
       const request = new Request(input, init);
       sent.push(`${request.method} ${request.url}`);
+      if (cut.only && !cut.only.test(request.url)) return pod.fetch(input, init);
+      if (cut.hang) return new Promise(() => {});
       if (cut.error) throw cut.error;
       if (cut.status) return new Response(null, { status: cut.status });
       return pod.fetch(input, init);
@@ -133,6 +141,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   window.history.replaceState(null, "", "/wallet");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -206,18 +215,161 @@ it("forgets the cards when the pod says they may not be read", async () => {
   await card();
 });
 
-it("doesn't take a failing request for a lost connection while the device is online", async () => {
+/** Opens Wallet once, so that this device has a copy, and leaves it. */
+async function keepCopy() {
   const first = open();
   await card();
   await waitFor(() => expect(localStorage.getItem(KEY)).not.toBeNull());
   first.unmount();
-  cut = { error: new TypeError("Failed to fetch") };
+}
+const unreachable = () => ({ error: new TypeError("Failed to fetch") });
+
+// On a weak signal the device still says it is online. This used to blame the pod's permissions.
+it("shows the copy, to look at, when nothing gets an answer, and keeps trying", async () => {
+  await keepCopy();
+  cut = unreachable();
+  settings.pause = 20;
   open();
+  await card();
+  expect(notice()?.textContent).toMatch(/^Couldn't reach your pod\./);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add" }).disabled).toBe(true);
+  expect(screen.queryByRole("alert")).toBeNull();
+  const tried = sent.length;
+  await waitFor(() => expect(sent.length).toBeGreaterThan(tried));
+  await card();
+  // It opens by itself once the pod answers.
+  cut = {};
+  await waitFor(() => expect(notice()).toBeNull());
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add" }).disabled).toBe(false);
+});
+
+it("shows the copy after a few seconds of silence, until the pod answers", async () => {
+  await keepCopy();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  cut = { hang: true };
+  open();
+  await act(async () => vi.advanceTimersByTimeAsync(SILENCE_MS - 1000));
+  expect(screen.queryByRole("button", { name: "Alice's passport" })).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  await card();
+  expect(notice()?.textContent).toMatch(/^Couldn't reach your pod\./);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await act(async () => vi.advanceTimersByTimeAsync(SILENCE_MS));
+  await card();
+  // Asked again, the pod refuses: that ends it, whatever is on the screen.
+  cut = { status: 403 };
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect((await screen.findByRole("alert")).textContent).toContain("private storage");
+  expect(localStorage.getItem(KEY)).toBeNull();
+});
+
+it("doesn't offer the copy when part of the pod answered, and doesn't blame permissions", async () => {
+  await keepCopy();
+  // What did answer may have been that the folder is shared.
+  cut = { ...unreachable(), only: /files\// };
+  open();
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Couldn't reach your pod");
+  expect(alert.textContent).not.toContain("private storage");
+  expect(screen.queryByRole("button", { name: "Alice's passport" })).toBeNull();
   expect(localStorage.getItem(KEY)).not.toBeNull();
   // The device notices a little later that it has no connection.
   await connection(false);
   await card();
+});
+
+// A server in trouble used to take the cards off the screen and blame the pod's permissions.
+it("keeps the cards on the screen while the pod only has errors", async () => {
+  await keepCopy();
+  await connection(false);
+  open();
+  await card();
+  await act(async () => {
+    onLine = true;
+    cut = { status: 503 };
+    window.dispatchEvent(new Event("online"));
+  });
+  await waitFor(() => expect(notice()?.textContent).toMatch(/^Couldn't reach your pod\./));
+  await card();
+  expect(screen.queryByRole("alert")).toBeNull();
+  cut = {};
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(notice()).toBeNull());
+  // The same for a reload of cards that came from the pod, which is then tried again.
+  settings.pause = 20;
+  cut = { status: 503 };
+  await act(async () => pod.fetch(`${DEMO_ROOT}wallet/other.txt`, { method: "PUT", body: "x" }));
+  await waitFor(() => expect(notice()).not.toBeNull());
+  await card();
+  cut = {};
+  await waitFor(() => expect(notice()).toBeNull());
+  // An answer that they may not be read still ends it.
+  cut = { status: 403 };
+  await act(async () => pod.fetch(`${DEMO_ROOT}wallet/other.txt`, { method: "PUT", body: "y" }));
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("button", { name: "Alice's passport" })).toBeNull();
+  expect(localStorage.getItem(KEY)).toBeNull();
+});
+
+it("opens the copy when the connection goes after a load that failed", async () => {
+  await keepCopy();
+  const { items } = JSON.parse(localStorage.getItem(KEY) as string);
+  // Every folder checks out, and one card can't be read.
+  cut = { status: 503, only: new RegExp(items[0].url) };
+  open();
+  await screen.findByRole("alert");
+  await connection(false);
+  await card();
+  expect(notice()?.textContent).toMatch(/^You're offline\./);
+});
+
+// The shell throws this for a sign-in that has ended, also one a 401 told it about.
+it("keeps the copy when the sign-in has ended", async () => {
+  await keepCopy();
+  // The privacy check says no more than "not proven" about it.
+  cut = { error: new Error("Sign in to continue"), only: /\/wallet\// };
+  open();
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("button", { name: "Alice's passport" })).toBeNull();
+  expect(localStorage.getItem(KEY)).not.toBeNull();
+});
+
+// It used to come back, in the list and in the copy, when Wallet was reopened before the delete landed.
+it("leaves out a card whose delete is still on its way, and shows it again if that fails", async () => {
+  const send = session.fetch;
+  let finish = (_: Response) => {};
+  session = {
+    ...session,
+    fetch: (input, init) =>
+      new Request(input, init).method === "DELETE"
+        ? new Promise((resolve) => (finish = resolve))
+        : send(input, init),
+  };
+  const first = open();
+  fireEvent.click(await card());
+  fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  first.unmount();
+  localStorage.clear();
+  open();
+  await card("Travel insurance");
+  expect(screen.queryByRole("button", { name: "Alice's passport" })).toBeNull();
+  await waitFor(() => expect(localStorage.getItem(KEY)).not.toBeNull());
+  expect(localStorage.getItem(KEY)).not.toContain("Alice's passport");
+  await act(async () => finish(new Response(null, { status: 500 })));
+  await card();
+  await waitFor(() => expect(localStorage.getItem(KEY)).toContain("Alice's passport"));
+});
+
+it("says so when the cards can't be saved on this device", async () => {
+  const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation((key) => {
+    if (key === KEY) throw new DOMException("Full", "QuotaExceededError");
+  });
+  open();
+  await card();
+  await screen.findByText(/couldn't be saved on this device/);
+  setItem.mockRestore();
+  await act(async () => pod.fetch(`${DEMO_ROOT}wallet/other.txt`, { method: "PUT", body: "x" }));
+  await waitFor(() => expect(screen.queryByText(/couldn't be saved on this device/)).toBeNull());
 });
 
 it("opens the copy while the sign-in can't be checked, and tries both again when asked", async () => {

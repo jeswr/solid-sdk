@@ -20,7 +20,8 @@ import { walletCacheKey } from "./offline-cache-key";
  *
  * The rules are otherwise the same:
  * - Cards are saved only after a load whose privacy checks passed, or a change to a saved list.
- * - The copy stands in only while the device is known to be offline.
+ * - The copy stands in only while the device is known to be offline, or when a load got no answer
+ *   to anything it asked. Once the pod has answered, only the pod says what may be shown.
  * - A 401 or 403 for the folder or a card removes it at once, as does a 404 for the folder and a
  *   privacy check that answered no.
  * - Settings > Offline turns it off, and signing out removes it (`@/lib/session/device-storage`).
@@ -38,8 +39,19 @@ export interface WalletCopyOptions {
   /** Settings > Offline; `null` while the settings are still loading. */
   enabled: boolean | null;
 }
-/** Says, once a load has failed, whether that is only because the pod could not be reached. */
-export type LoadWatch = (error: unknown) => boolean;
+/**
+ * Why a load failed:
+ * - "unreached": the device is offline, or nothing the load asked got an answer.
+ * - "failing": some of it got no answer, or a server error, which says nothing about who can see
+ *   the cards. Those already on the screen may stay.
+ * - "answered": the pod refused, the folder is shared, or something else is wrong.
+ */
+export type LoadFailure = "unreached" | "failing" | "answered";
+export interface LoadWatch {
+  /** Whether nothing the load asked has been answered yet. */
+  silent(): boolean;
+  failure(error: unknown): LoadFailure;
+}
 
 const REQUIRED_DATES = ["created", "modified"] as const;
 const OPTIONAL_DATES = ["validFrom", "expires"] as const;
@@ -76,10 +88,21 @@ export class WalletCopy {
   private enabled: boolean | null;
   /** Saved while the setting was unknown: written once it is known to be on. */
   private waiting: SavedCards | undefined;
-  /** Requests so far that never reached the pod, that it refused, and that it failed to answer. */
-  private lost = 0;
-  private refused = 0;
-  private faults = 0;
+  /** What became of the requests so far. */
+  private seen = {
+    /** Got an answer of any kind. */
+    answered: 0,
+    /** Never reached the pod. */
+    lost: 0,
+    /** Were not sent, as when the sign-in has ended. */
+    unsent: 0,
+    /** Refused by the pod. */
+    refused: 0,
+    /** Answered with a server error. */
+    faults: 0,
+  };
+  /** The browser has no room for the cards, or won't store them. */
+  unsaved = false;
 
   constructor(
     session: Pick<PodSession, "webId" | "storageUrl">,
@@ -121,22 +144,29 @@ export class WalletCopy {
     }
   }
 
-  /** The cards to show in place of the pod's, while it is known to be out of reach. */
-  standIn(): SavedCards | undefined {
-    return this.enabled !== false && this.options.offline() ? this.read() : undefined;
+  /**
+   * The cards to show in place of the pod's, while it is known to be out of reach or a load has
+   * just found it `unreached`.
+   */
+  standIn(unreached = false): SavedCards | undefined {
+    return this.enabled !== false && (unreached || this.options.offline())
+      ? this.read()
+      : undefined;
   }
 
   /** Keep what a complete load returned. Call only when its privacy checks passed. */
   save(cards: SavedCards) {
     this.waiting = this.enabled === null ? cards : undefined;
+    this.unsaved = false;
     if (!this.enabled) return;
     try {
       const text = JSON.stringify(cards);
       if (text.length > MAX_CACHE_CHARS) throw new RangeError("Saved copy is too large.");
       this.storage?.setItem(this.key, text);
     } catch {
-      // Some of the cards would look like all of them: keep none.
+      // Some of the cards would look like all of them: keep none, and say so (`unsaved`).
       this.clear();
+      this.unsaved = true;
     }
   }
 
@@ -167,18 +197,20 @@ export class WalletCopy {
       try {
         response = await fetch(input, init);
       } catch (error) {
-        // fetch's own network failure, and not a read that Wallet itself gave up.
-        if (error instanceof TypeError && !signal?.aborted) this.lost++;
+        // fetch's own network failure or a time limit, and not a read that Wallet itself gave up.
+        if ((error as Error | undefined)?.name === "TimeoutError") this.seen.lost++;
+        else if (!signal?.aborted) this.seen[error instanceof TypeError ? "lost" : "unsent"]++;
         throw error;
       }
+      this.seen.answered++;
       const { status } = response;
-      if (status >= 500) this.faults++;
+      if (status >= 500) this.seen.faults++;
       const gone = (status === 404 || status === 410) && url === this.folder;
       if (
         (method === "GET" || method === "HEAD") &&
         (gone || ((status === 401 || status === 403) && this.holds(url)))
       ) {
-        this.refused++;
+        this.seen.refused++;
         this.clear();
       }
       return response;
@@ -187,17 +219,22 @@ export class WalletCopy {
 
   /** Call when a load starts; the answer explains its failure. */
   watch(): LoadWatch {
-    const { lost, refused, faults } = this;
-    return (error) => {
-      if (this.refused > refused) return false;
-      // The privacy check reports a request that failed as "not proven private" and no more.
-      if (this.lost > lost || this.options.offline()) return true;
-      if (
-        this.faults === faults &&
-        (error instanceof WalletPrivacyError || error instanceof WalletUnsupportedError)
-      )
-        this.clear();
-      return false;
+    const before = { ...this.seen };
+    const since = (what: keyof typeof before) => this.seen[what] - before[what];
+    return {
+      silent: () => since("answered") === 0,
+      failure: (error) => {
+        if (since("refused")) return "answered";
+        if (this.options.offline() || (since("lost") && !since("answered"))) return "unreached";
+        // The privacy check reports a request that failed as "not proven private" and no more.
+        if (since("lost") || since("faults")) return "failing";
+        if (
+          !since("unsent") &&
+          (error instanceof WalletPrivacyError || error instanceof WalletUnsupportedError)
+        )
+          this.clear();
+        return "answered";
+      },
     };
   }
 }
