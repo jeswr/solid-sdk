@@ -71,13 +71,20 @@ not import further packages outside the phased package plan or explicit maintain
    and address findings.
 
 The CI gate also requires the live jobs selected by `scripts/gate-plan.mjs`. Suite changes
-run browser smoke tests against the production fixture build, the live journeys
+run browser tests against the production fixture build: always the smoke files, plus every spec of
+the apps the change reaches (`scripts/browser-specs.mjs`) on a desktop and a phone, or every spec on a
+desktop when shared code changes. A new app spec under `apps/suite/e2e` is picked up by its folder or
+by the addresses it opens, with no list to edit; a push to `main` runs the smoke files. They also run the live journeys
 (`apps/suite/e2e/live`: sign-up, every app that keeps data, and sharing, on a production build beside a real
 Community Solid Server over HTTPS), and the Tasks integration on a separate writable CSS root. Changes limited to
-the Tasks CSS harness select only `tasks-css` for delivery. Scheduled and manual runs
+the Tasks CSS harness select only `tasks-css` for delivery. Changes to the shared components or their
+pages compare pictures too; `.github/workflows/visual-baselines.yml` draws them again in the image
+that checks them, and `apps/suite/e2e/visual/__screenshots__/README.md` says how. Scheduled and manual runs
 cover all six width/theme combinations, the `next dev` CSS scenarios, visual checks in the pinned Playwright image
-and Home request capabilities. Relay changes run `test:redis-live` and `test:e2e` on
+and Home request capabilities. A manual run's `only` input, a pattern of job names, runs one part of
+that set. Relay changes run `test:redis-live` and `test:e2e` on
 separate CI runners. Local `pnpm run gate` and `pnpm run gate:full` omit both jobs.
+The `rest` shard also runs the Issues tests against a local CSS when Issues is affected.
 Run the [relay checks](apps/notification-relay/README.md#testing) separately.
 Each delivery job records counts and skipped scenarios in its summary and saves a
 `delivery-*` artifact. The extension workflow checks Home's writers on Suite changes

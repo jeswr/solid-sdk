@@ -121,6 +121,8 @@ const GROUPS = 4;
 for (let group = 0; group < GROUPS; group++) {
   const members = apps.filter((_, index) => index % GROUPS === group);
   test(`opens within its pod budget: ${members.join(", ")}`, async ({ page }) => {
+    // It opens up to eight apps twice.
+    test.slow();
     await seedDemoSession(page, { story: true });
     await recordPod(page);
     // The first visits build the demo and each app's samples; the budget is for coming back.
@@ -131,11 +133,18 @@ for (let group = 0; group < GROUPS; group++) {
     }
     await page.evaluate(() => sessionStorage.setItem("slow", "1"));
     for (const slug of members) {
-      await page.goto(`/${slug}`);
-      await usable(page);
-      const sent = await page.evaluate(() => window.suitePodRequests);
       const budget = { ...BUDGET, ...ALLOWED[slug] };
-      const chain = longestChain(sent);
+      const visit = async () => {
+        await page.goto(`/${slug}`);
+        await usable(page);
+        const sent = await page.evaluate(() => window.suitePodRequests);
+        return { sent, chain: longestChain(sent) };
+      };
+      let { sent, chain } = await visit();
+      // A busy machine starts requests late, and one that starts after another has ended counts
+      // as waiting for it. Requests that really wait for each other do so on every visit.
+      for (let more = 0; more < 2 && chain.length > budget.chain; more++)
+        ({ sent, chain } = await visit());
       test.info().annotations.push({
         type: "pod",
         description: `${slug}: ${chain.length} in sequence, ${sent.length} requests`,

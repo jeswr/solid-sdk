@@ -166,7 +166,7 @@ describe("places that control access or identity", () => {
           : undefined;
       return previewDecision({ id: REQUEST }, { approve: true }, opts(pod, { webId }));
     };
-    expect((await at(`${POD}#me`, "docs/report.ttl")).targets).toHaveLength(1);
+    expect((await at(`${POD}#me`, "docs/plan.ttl")).targets).toHaveLength(1);
     expect((await at(`${POD}me/#it`, "me/report.ttl")).targets).toHaveLength(1);
     for (const path of ["me/", "groups/a.ttl"])
       await expect(at(`${POD}me/#it`, path)).rejects.toThrow("can't be shared through");

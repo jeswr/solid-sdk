@@ -55,7 +55,7 @@ import { HomeToday } from "./home-today";
 import { AddManuallySheet } from "./item/add-manually-sheet";
 import { itemShortcut } from "./item/shortcuts";
 import { useItemActions } from "./item/use-item-actions";
-import { HomeAgentPermissions } from "./permissions/home-agent-permissions";
+import { LazyAgentPermissions } from "./permissions/lazy-agent-permissions";
 import { useHomeLabels } from "./use-home-labels";
 
 /** One domain's records. The /home landing page also shows today, above the Personal records. */
@@ -192,7 +192,7 @@ export function HomePage({
             now={now}
             onRetry={retry}
           />
-          <HomeAgentPermissions />
+          <LazyAgentPermissions />
         </>
       ) : null}
       <DomainNavigation

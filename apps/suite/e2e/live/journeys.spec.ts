@@ -86,6 +86,8 @@ test("sign up, first run, make something, sign out and come back to it", async (
     await page.goto("/signin");
     await expect(page.getByRole("button", { name: /Test pods/ }).first()).toBeEnabled();
     await page.goto("/notes");
+    // It asks to sign in, which must be done moving before the next step opens a page.
+    await page.waitForURL(/\/signin/);
     await expect(page.getByText("Ring the nursery")).toHaveCount(0);
   });
   await test.step("sign back in", async () => {
