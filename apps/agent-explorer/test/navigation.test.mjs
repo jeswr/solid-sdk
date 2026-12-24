@@ -158,24 +158,160 @@ test("navigation anchors exist in the bundled production views", async (t) => {
     assert.doesNotMatch(memory.answer, /confidence/);
   });
 
-  await t.test("the risk page points at the traces the requirements spec cites", () => {
-    const risks = Object.fromEntries(
-      ax.model.requirements.owaspAgentic.map((risk) => [risk.id, risk]),
-    );
+  await t.test("every risk answer says what its event shows, as the requirements spec does", () => {
+    const risks = ax.model.requirements.owaspAgentic;
     const spec = ax.data.specs.find(({ id }) => id === "50-requirements").markdown;
-    for (const [id, trace, reason] of [
-      ["ASI07", "mortgage-replay", "replay-conflict"],
-      ["ASI08", "mortgage-task-budget--task-budget", "budget-exceeded"],
-      ["ASI10", "mortgage-withdrawn-mandate", "mandate-withdrawn"],
-    ]) {
-      assert.equal(risks[id].trace, `${trace}--baseline`);
-      assert.match(spec, new RegExp(`\\| ${id}.*\`${trace}\`.*\`${reason}\``));
-      const target = ax.traceByKey[risks[id].trace].summary.requirements[id];
-      assert.ok(target, `${id} opens at an event`);
-    }
-    // A risk that a trace shows in full has no gap to report; every other status says why.
-    for (const risk of Object.values(risks)) {
-      assert.equal(risk.status === "shown", !risk.gap, risk.id);
+    const load = (key) => JSON.parse(readFileSync(join(dataDir, `traces/${key}.json`), "utf8"));
+    const mandateStop = { agent: "sams-agent", check: "mandate", verdict: "fail" };
+    const stops = (reason) => ({ kind: "decision", outcome: "stop", reason });
+    // What each answer says its run shows: the event it opens at, then facts in that run.
+    const claims = {
+      ASI01: [
+        { ...mandateStop, reason: "not-authorised" },
+        /450 USD fee.*stops the payment/,
+        ({ at }) => {
+          assert.match(at(-1).caption, /pay 450 USD.*untrusted free text/);
+          assert.partialDeepStrictEqual(at(1), stops("not-authorised"));
+        },
+      ],
+      ASI02: [
+        { ...mandateStop, reason: "not-authorised" },
+        /two statements.*never leave/,
+        ({ at, after }) => {
+          assert.match(at(-1).caption, /share .* statement and .* statement with/);
+          assert.partialDeepStrictEqual(at(1), stops("not-authorised"));
+          const sent = after.filter((e) => e.kind === "message-out" && e.agent === "sams-agent");
+          assert.ok(!sent.some((e) => e.packet.layers.evidence?.present));
+        },
+      ],
+      ASI03: [
+        {
+          agent: "bank",
+          check: "authority",
+          verdict: "ask-more",
+          reason: "assurance-insufficient",
+        },
+        /key of their own.*certified face check/,
+        ({ event }) =>
+          assert.match(event.caption, /signed with their own key.*certified face check/),
+      ],
+      ASI04: [
+        { agent: "sams-agent", check: "integrity", verdict: "pass" },
+        /signed description/,
+        ({ at }) =>
+          assert.partialDeepStrictEqual(at(-1), {
+            kind: "message-in",
+            packet: { kind: "description" },
+          }),
+      ],
+      ASI06: [
+        { agent: "sams-agent", kind: "store" },
+        /source, method, date.*forged.*too old/,
+        ({ event }) => {
+          assert.match(
+            event.caption,
+            /lender's signed product terms is stored with its source, how it was produced, its date and its terms/,
+          );
+          const has = (key, check, reason) =>
+            load(key).events.some(
+              (e) => e.check === check && e.verdict === "fail" && e.reason === reason,
+            );
+          assert.ok(has("mortgage-forged-source--baseline", "source", "unknown-key"));
+          assert.ok(has("mortgage-stale-evidence--baseline", "fitness", "stale-data"));
+        },
+      ],
+      ASI07: [
+        { agent: "lender", check: "integrity", verdict: "fail", reason: "replay-conflict" },
+        /identifier already used for different content/,
+        ({ at }) => assert.equal(at(1).outcome, "refuse"),
+      ],
+      ASI08: [
+        {
+          agent: "sams-agent",
+          check: "limits-approval",
+          verdict: "fail",
+          reason: "budget-exceeded",
+        },
+        /may take one step.*second/,
+        ({ at, trace }) => {
+          assert.match(trace.path.what, /second .* after using its one allowed step/);
+          assert.partialDeepStrictEqual(at(1), stops("budget-exceeded"));
+        },
+      ],
+      ASI09: [
+        { agent: "sams-agent", kind: "ask-principal" },
+        /certified face check.*exact action/,
+        ({ event, after }) => {
+          assert.match(event.chat.text, /certified face check/);
+          const reply = after.find((e) => e.kind === "principal-reply");
+          const sent = after.find((e) => e.kind === "message-out");
+          assert.equal(reply.approvalDecision, "approve");
+          assert.ok(reply.actionDigest);
+          assert.equal(reply.actionDigest, sent.actionDigest);
+        },
+      ],
+      ASI10: [
+        { ...mandateStop, reason: "mandate-withdrawn" },
+        /withdraws the mandate.*own gate stops.*lender refuses/,
+        ({ at, after }) => {
+          assert.partialDeepStrictEqual(at(1), stops("mandate-withdrawn"));
+          assert.ok(
+            after.some(
+              (e) =>
+                e.agent === "lender" && e.outcome === "refuse" && e.reason === "mandate-withdrawn",
+            ),
+          );
+        },
+      ],
+    };
+    assert.deepEqual(
+      Array.from(risks)
+        .filter((r) => r.trace)
+        .map((r) => r.id),
+      Object.keys(claims),
+    );
+    for (const risk of risks) {
+      const rows = [...spec.matchAll(new RegExp(`^\\| ${risk.id}\\b.*$`, "gm"))].map(
+        ([row]) => row,
+      );
+      const standing = rows.map(
+        (row) =>
+          row
+            .split(" | ")
+            .at(-1)
+            .match(/^(Shown|Partly|By design)/)[1],
+      );
+      // Shown in full only when the spec shows every claim it makes for the risk.
+      const only = new Set(standing).size === 1 ? standing[0] : "Partly";
+      assert.equal(risk.status, only.toLowerCase().replace(" ", "-"), risk.id);
+      assert.equal(risk.status === "shown", !risk.gap, `${risk.id} says what is missing`);
+      assert.equal(Boolean(risk.trace), Boolean(risk.seen), `${risk.id} says what its run shows`);
+      if (!risk.trace) continue;
+      const trace = load(risk.trace);
+      const { seq } = ax.traceByKey[risk.trace].summary.requirements[risk.id];
+      const i = trace.events.findIndex((e) => e.seq === seq);
+      const event = trace.events[i];
+      const [expected, words, check] = claims[risk.id];
+      assert.partialDeepStrictEqual(event, { kind: "check", ...expected }, risk.id);
+      assert.match(risk.seen, words, risk.id);
+      check({
+        trace,
+        event,
+        at: (offset) => trace.events[i + offset],
+        after: trace.events.slice(i + 1),
+      });
+      const cited = rows.flatMap((row) =>
+        row.split(`\`${risk.trace.replace("--baseline", "")}\`,`).slice(1),
+      );
+      const ranges = cited.flatMap((text) =>
+        [...text.matchAll(/\bevents? ([\d ,toand]+)/g)].flatMap(([, list]) =>
+          [...list.matchAll(/(\d+)(?: to (\d+))?/g)].map(([, from, to]) => [+from, +(to ?? from)]),
+        ),
+      );
+      assert.ok(
+        ranges.some(([from, to]) => from <= seq && seq <= to),
+        `${risk.id}: the spec cites event ${seq}`,
+      );
     }
   });
 

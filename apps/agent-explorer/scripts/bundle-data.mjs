@@ -275,13 +275,9 @@ for (const file of readdirSync(join(root, "traces"))
   });
   for (const risk of model.requirements?.owaspAgentic || []) {
     if (risk.trace !== key) continue;
-    const where = risk.where || [];
-    const named = (e) => e.kind === "check" && where.includes(e.check);
-    const e =
-      t.events.find((e) => named(e) && e.verdict !== "pass" && e.verdict !== "not-applicable") ||
-      t.events.find((e) => named(e) && e.verdict === "pass") ||
-      t.events.find((e) => where.includes(e.part)) ||
-      t.events[0];
+    // model.json names the event that shows the answer: the first one with these values.
+    const e = t.events.find((e) => Object.entries(risk.event).every(([k, v]) => e[k] === v));
+    if (!e) throw new Error(`${risk.id}: ${key} has no event ${JSON.stringify(risk.event)}`);
     summary.requirements[risk.id] = target(e);
   }
   outlines.set(
