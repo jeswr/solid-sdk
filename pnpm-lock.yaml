@@ -4922,6 +4922,9 @@ importers:
       '@jeswr/model-runtime':
         specifier: workspace:*
         version: link:../model-runtime
+      '@jeswr/pod-access':
+        specifier: workspace:*
+        version: link:../pod-access
       '@jeswr/storage-capabilities':
         specifier: workspace:*
         version: link:../storage-capabilities

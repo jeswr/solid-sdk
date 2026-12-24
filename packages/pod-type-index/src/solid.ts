@@ -106,7 +106,7 @@ function rawCount(subject: Resource, predicate: string): number {
 export function solidIndex(
   storage: StorageClient,
   profile: string,
-  ownerOnlyInside?: TypeIndexOptions["ownerOnlyInside"],
+  ownerOnlyInside: NonNullable<TypeIndexOptions["ownerOnlyInside"]>,
 ) {
   const normalized = requireScoped(storage, profile);
   const profileUrl = documentUrl(normalized);
@@ -221,9 +221,9 @@ export function solidIndex(
   const owns = (allow: Awaited<ReturnType<StorageClient["head"]>>["allow"]) =>
     Boolean(allow?.write && allow.control);
 
-  /** Only a plain `true` from the caller's check counts; without a check nothing is known. */
+  /** Only a plain `true` from the check counts. */
   const judgedOwnerOnly = async (container: string, signal: AbortSignal, document?: string) =>
-    ownerOnlyInside !== undefined && (await ownerOnlyInside(container, signal, document)) === true;
+    (await ownerOnlyInside(container, signal, document)) === true;
 
   /**
    * Refuse to bootstrap unless the session shows Write and Control on the storage root. On a root
