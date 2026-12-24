@@ -20,6 +20,9 @@ export type FileContents =
   | { readonly state: "nothing"; readonly reason: string };
 
 const UNKNOWN: FileContents = { state: "unknown" };
+const NOTHING = "We found nothing in this file that can be added.";
+const UNREADABLE =
+  "This file is damaged, or it didn't finish downloading. Get it again, then add the new one.";
 /** Longer than this and a person would rather press Add. */
 const MAX_WAIT_MS = 15_000;
 
@@ -50,7 +53,7 @@ export function useContents(file: File, match: ExportMatch | undefined): FileCon
                     .map(({ forClass }) => forClass)
                     .filter((name) => !UNCOUNTED.has(name)),
                 }
-              : { state: "nothing", reason: "We found nothing in this file that can be added." },
+              : { state: "nothing", reason: preview.unread ? UNREADABLE : NOTHING },
       });
     });
     return () => stop.abort();

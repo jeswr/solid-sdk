@@ -301,10 +301,11 @@ export async function requireNoOwnAccess(pod: PodPort, url: string, app: string)
   } catch {
     // Unknown, as below.
   }
-  if (own === "acp") {
-    // Nothing is lost while the rules in force name only the owner.
+  if (typeof own !== "boolean") {
     const seenBy = await audience(pod, url);
-    if (seenBy === "private") return;
+    // Nothing is lost while the ACP rules in force name only the owner. A WAC lookup that failed
+    // may have hidden rules of the item's own, so that is not enough there.
+    if (own === "acp" && seenBy === "private") return;
     if (seenBy === "shared")
       throw new EverydayToolError(
         `Other people can see this, and the way it is shared could be lost. Ask the person to do this in the ${app} app.`,

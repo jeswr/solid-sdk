@@ -18,8 +18,12 @@ const rules = (path: string, who: readonly string[]) => `
 <${url(path)}.acr#a> a acp:AccessControl; acp:apply [ a acp:Policy; acp:allow acl:Read, acl:Write, acl:Control;
   acp:anyOf [ a acp:Matcher; acp:agent ${who.map((agent) => `<${agent}>`).join(", ")} ] ].`;
 
+/** The same as Inrupt's server writes them: its own names for the modes, and `allOf`. */
 const essRules = (who: readonly string[]) =>
-  rules("", who).replaceAll(".acr#", "?ext=acr#").replaceAll("a acp:AccessControlResource; ", "");
+  rules("", who)
+    .replaceAll(".acr#", "?ext=acr#")
+    .replaceAll("acl:Read, acl:Write, acl:Control", "acp:Read, acp:Write")
+    .replaceAll("acp:anyOf", "acp:allOf");
 
 /** A server that keeps documents in memory and advertises their rules the way CSS does. */
 class Server {
@@ -132,7 +136,7 @@ describe("who can see a new item", () => {
     server.documents.delete(url(".acr"));
     server.documents.set(url("?ext=acr"), essRules([OWNER]));
     expect(await ownerAudience(port(), NOTE, OWNER)).toBe("private");
-    server.documents.set(url("?ext=acr"), essRules([OWNER, FRIEND]));
+    server.documents.set(url("?ext=acr"), essRules([FRIEND]));
     expect(await ownerAudience(port(), NOTE, OWNER)).toBe("shared");
   });
 
@@ -144,6 +148,16 @@ describe("who can see a new item", () => {
     expect(await ownerAudience(port(), NOTE, OWNER)).toBe("unverifiable");
     server.wacAllow = 'user="read write", public=""';
     expect(await ownerAudience(port(), NOTE, OWNER)).toBe("private");
+  });
+
+  it("does not take the public's word for a pod that shows no rules", async () => {
+    server.documents.set(NOTE, "");
+    const head = async (target: string) => ({
+      ...(await port().head(target)),
+      acl: undefined as never,
+      wacAllow: 'public="read"',
+    });
+    expect(await ownerAudience({ ...port(), head }, NOTE, OWNER)).toBe("unverifiable");
   });
 
   it("asks nothing outside the pod with the owner's sign-in", async () => {

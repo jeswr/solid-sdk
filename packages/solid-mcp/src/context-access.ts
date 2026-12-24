@@ -149,6 +149,15 @@ async function effectiveAcl(
   for (;;) {
     const metadata = (await near.head?.(target)) as PodHeadResult;
     if (metadata.aclError) return "unverifiable";
+    const acp = !!metadata.acr?.length || (!!metadata.acl && namesAcp(metadata.acl));
+    if (!acp && !metadata.acl && metadata.exists === false && target !== pod.root) {
+      // Some servers say nothing about access to what isn't there. That may still turn out to be
+      // ACP, which has a check for it; for WAC it stays unknown.
+      silent = true;
+      target = above();
+      continue;
+    }
+    if (!acp && (silent || !metadata.acl)) return "unverifiable";
     // WAC-Allow describes the resource itself. On an ancestor it reports that folder's own
     // access, not what `url` inherits from its default rules, so only `url`'s counts (r4 L7).
     if (target === url && metadata.wacAllow !== undefined) {
@@ -156,15 +165,7 @@ async function effectiveAcl(
       if (!permissions) return "unverifiable";
       if (permissions.public.length) return "public";
     }
-    if (metadata.acr?.length || (metadata.acl && namesAcp(metadata.acl))) return "acp";
-    if (!metadata.acl && metadata.exists === false && target !== pod.root) {
-      // Some servers say nothing about access to what isn't there. That may still turn out to be
-      // ACP, which has a check for it; for WAC it stays unknown.
-      silent = true;
-      target = above();
-      continue;
-    }
-    if (silent || !metadata.acl) return "unverifiable";
+    if (acp) return "acp";
     let acl: string;
     try {
       acl = await discoverWacAcl({ root: pod.root, head: async () => metadata }, target);

@@ -248,7 +248,8 @@ assistant adds appears in the Tasks app.
   ports have (the check is `@jeswr/pod-access`'s, the one the Suite's apps use). On a Community Solid
   Server it also needs `SolidMcpConfig.publicFetch`, or the storage port's discovery fetch, to ask
   whether the folders above the pod are open to everybody. `podRoot` must be the storage itself: for
-  a folder inside an ACP pod the answer is always no. An existing Inbox or calendar that can't
+  a folder inside an ACP pod the answer is always no. ACP rules that name people in a
+  form the check does not know (on Inrupt's server, anything but `acp:allOf` with one agent) are refused. An existing Inbox or calendar that can't
   be read is reported as such, never as a reason to write over it.
 - **Changing** uses `If-Match`, and rewrites only the statements that differ, so data an app or
   another program added stays. New words in an item that others can read need `allowShared: true`, as
