@@ -2331,8 +2331,11 @@ export function createSolidDriveClient(options: {
           };
         }
         await verifyAccess?.(access.looks.recent());
-        await archiveContainers?.(JSON.stringify(containers));
-        await verifyAccess?.(access.looks.recent());
+        // A file on its own has no folder whose rules would have to be found again.
+        if (Object.keys(containers).length > 0) {
+          await archiveContainers?.(JSON.stringify(containers));
+          await verifyAccess?.(access.looks.recent());
+        }
         await write(
           policyArchiveOf(to) as string,
           JSON.stringify(archive),
