@@ -317,4 +317,36 @@ describe("loading every project", () => {
     await cache.loadEveryProject();
     expect(listed).toEqual([]);
   });
+  it("reports them together, except one that somebody opens meanwhile", async () => {
+    const { pod, first } = await seeded();
+    for (let index = 0; index < 12; index++) await first.store.createProject(`Project ${index}`);
+    const { store, cache } = await visit(pod);
+    let reports = 0;
+    const stop = cache.subscribe(() => reports++);
+    await cache.loadEveryProject();
+    stop();
+    const { projects, tasks } = cache.getSnapshot();
+    expect(projects).toHaveLength(13);
+    for (const project of projects) expect(tasks[project.url]?.status).toBe("ready");
+    // Two for each of 13 projects before; now one for each fifth of a second.
+    expect(reports).toBeLessThan(13);
+
+    const other = await visit(pod);
+    const [wanted] = other.cache.getSnapshot().projects;
+    if (!wanted) throw new Error("No project");
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const list = other.store.listTasks.bind(other.store);
+    vi.spyOn(other.store, "listTasks").mockImplementation(async (folder, options) => {
+      if (folder !== wanted.tracker.stateStore) await held;
+      return list(folder, options);
+    });
+    const every = other.cache.loadEveryProject();
+    await other.cache.loadTasks(wanted);
+    expect(other.cache.getSnapshot().tasks[wanted.url]?.status).toBe("ready");
+    release();
+    await every;
+  });
 });

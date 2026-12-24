@@ -539,11 +539,12 @@ export class TasksOffline {
     const members = node(folder, listing).iris(`${NS.LDP}contains`);
     for (const [url, saved] of [...this.documents])
       if (
+        // Other folders first: this runs over every saved document for each folder read.
+        url.startsWith(folder) &&
         url !== folder &&
         !saved.local &&
-        !members.has(url) &&
-        url.startsWith(folder) &&
-        !url.slice(folder.length, -1).includes("/")
+        !url.slice(folder.length, -1).includes("/") &&
+        !members.has(url)
       )
         this.drop(url);
   }

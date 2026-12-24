@@ -49,6 +49,7 @@ import type { StoredProject } from "../lib/model/store";
 import { unionLabels } from "../lib/model/tracker";
 import { type ProjectNode, storedProjectDescendants } from "../lib/projects/tree";
 import { archivedProjects } from "../lib/views/archived";
+import { projectCounts } from "../lib/views/counts";
 import { labelColour } from "../lib/views/label-colours";
 import { openAddTask } from "../state/add-focus";
 import { useNow } from "../state/clock";
@@ -142,9 +143,7 @@ function ProjectRow({
   const renameRoot = useRef<HTMLDivElement>(null);
   const name = project.tracker.title ?? "Untitled";
   const href = `/tasks/p/${encodeRef(project.url)}`;
-  const count = tasks.views.filter(
-    (task) => task.projectUrl === project.url && task.state === "open",
-  ).length;
+  const count = projectCounts(tasks.views, project.url).open;
   const tree = tasks.cache.projectTree;
   const parent = tree.find((node) => node.project.url === project.url)?.parentUrl;
   const siblings = tree.filter((node) => node.parentUrl === parent);
