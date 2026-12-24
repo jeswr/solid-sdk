@@ -22,6 +22,8 @@ export function decisionsOf(trace) {
 export function inDecisionOracle(scenario, path) {
   // The named approver tests cover the two paths introduced after the pre-RDF snapshot.
   if (scenario === "named-approver") return false;
+  // The mandate status scenario test covers the paths with a signed status answer.
+  if (scenario === "mortgage-status-answer") return false;
   // The mortgage suite scenario test covers the subject-scoped payroll branch.
   return scenario !== "mortgage-income-answer" || path !== "query-about-second-person";
 }
