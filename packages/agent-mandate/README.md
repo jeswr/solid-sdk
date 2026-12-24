@@ -85,9 +85,11 @@ constraint does not list (`isAllOf` alone accepts any superset). Targets and act
 executor must canonicalise target IRIs before evaluation.
 Typed float values also require confirmation whenever binary32 rounding changes their value.
 
-`issueApproval({ id, approves, termsDigest, expires, decision }, p256Key, now)` produces
+`issueApproval({ id, approves, termsDigest, shownDigest, expires, decision }, p256Key, now)` produces
 TriG (`application/trig`) with a Data Integrity `ecdsa-rdfc-2019` proof. It accepts a
-non-extractable WebCrypto P-256 private key without exporting it.
+non-extractable WebCrypto P-256 private key without exporting it. `shownDigest` is
+`shownProposalDigest(proposal)` from `@jeswr/agent-model`, taken from the proposal that the
+owner saw; agent-executor sends nothing on an approval without it.
 `verifyApproval(trig, { id, ownerWebId, proposal, termsDigest, webIdKeyResolver, now })`
 checks suite/purpose, the owner's authoritative
 WebID assertionMethod, the canonical graph signature, proposal, digest, expiry and decision,

@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6
-import type { ActionProposal, Transmission } from "@jeswr/agent-model";
+import { type ActionProposal, decisionCovers, type Transmission } from "@jeswr/agent-model";
 import type { DisplayApproval } from "./readers";
 
 export type ProposalCardState =
@@ -47,7 +47,7 @@ export function proposalCardState(
       (a, b) =>
         Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.decision === "deny" ? -1 : 1),
     );
-  const approval = verified.find((a) => a.termsDigest === proposal.intent.termsDigest);
+  const approval = verified.find((a) => decisionCovers(a, proposal));
   // Approvals exist only for earlier terms: the owner changed the proposal after deciding.
   const renew = !approval && verified.length > 0;
   const latest = transmissions[0];

@@ -54,6 +54,7 @@ import {
   newUrn,
   recordFromTurtle,
   recordToTurtle,
+  shownProposalDigest,
 } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { createGateway, GatewayError, type ModelCall } from "@jeswr/agent-model-gateway";
@@ -1128,6 +1129,7 @@ it("executes and audits daemon proposal evidence using the same signed approval"
         id: approvalId,
         approves: record.id,
         termsDigest: persisted.intent.termsDigest,
+        shownDigest: shownProposalDigest(persisted),
         expires: until,
         decision: "approve",
       },

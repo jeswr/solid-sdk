@@ -85,7 +85,11 @@ lookup and before handing over send credentials, closing asynchronous revocation
   denial precedence over autonomous permission as well as positive approvals. A positive
   approval is required when policy demands it, and always when the signed payload carries
   model-written free text (an `authorship` or `content` member) or cannot be decoded: an
-  autonomous permission never covers prose the owner has not approved. An unavailable approval store queues
+  autonomous permission never covers prose the owner has not approved. An approval must
+  also carry `shownDigest`, the `shownProposalDigest` (`@jeswr/agent-model`) of the proposal
+  the owner was shown. The executor compares it with its own outbox entry; one that is
+  absent or of another text leaves the action as `awaiting-approval(approval-of-other-text)`.
+  An unavailable approval store queues
   the action as `awaiting-approval(approval-unavailable)` until denials can be checked.
 - `ControlStore.listVerified(ownerWebId)` must return only owner-proof-verified controls.
   Future, expired and wrong-owner records are ignored. An active Halt wins timestamp

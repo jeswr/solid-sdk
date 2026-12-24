@@ -281,6 +281,25 @@ describe("UI-signed decisions through the real executor", () => {
     expect(h.binding.send.transmit).toHaveBeenCalledTimes(1);
   });
 
+  it("does not let an approval of another text send, although the terms digest is the same", async () => {
+    const { h, entry, shown, signer, executor } = await parity("parity-text");
+    const proposal = await shown();
+    const other = { ...proposal, renderedPreview: "To: a friend\n\nSee you at eight." };
+    const approval = await signer.signApproval(other, "approve");
+    expect(approval.termsDigest).toBe(proposal.intent.termsDigest);
+    expect(await executor.transmit(entry.proposal.id)).toEqual({
+      status: "awaiting-approval",
+      reason: "approval-of-other-text",
+    });
+    expect(h.binding.send.transmit).not.toHaveBeenCalled();
+    // A denial counts whatever the text said.
+    await signer.signApproval(other, "deny");
+    expect(await executor.transmit(entry.proposal.id)).toEqual({
+      status: "refused",
+      reason: "approval-denied",
+    });
+  });
+
   it("refuses a denied proposal without transmitting", async () => {
     const { h, entry, shown, signer, executor } = await parity("parity-deny");
     await signer.signApproval(await shown(), "deny");

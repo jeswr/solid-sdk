@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import type { ActionProposal } from "@jeswr/agent-model";
+import { type ActionProposal, shownProposalDigest } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { describe, expect, it } from "vitest";
 import { canBulkApprove, conservativeReason, pendingApprovals } from "../src/apps/agent/lib/queue";
@@ -140,6 +140,7 @@ const approval = (decision: DisplayApproval["decision"] = "approve"): DisplayApp
   verification: "verified",
   approves: proposal.id,
   termsDigest: proposal.intent.termsDigest,
+  shownDigest: shownProposalDigest(proposal),
   createdAt: at(-500),
   expires: at(30000),
 });
@@ -184,6 +185,15 @@ describe("approval queue", () => {
     expect(
       pendingApprovals([proposal], [{ ...approval(), termsDigest: "sha-256:old" }], [], now)[0],
     ).toMatchObject({ needsNewApproval: true, reason: "Needs a new approval", state: "pending" });
+    // The preview was changed after the owner approved it, under the same terms digest.
+    expect(
+      pendingApprovals(
+        [{ ...proposal, renderedPreview: "Another text" }],
+        [approval()],
+        [],
+        now,
+      )[0],
+    ).toMatchObject({ needsNewApproval: true, state: "pending" });
     for (const invalid of [
       { ...approval(), expires: at(0) },
       { ...approval(), createdAt: at(1) },

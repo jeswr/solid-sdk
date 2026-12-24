@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import type { ActionProposal, Transmission } from "@jeswr/agent-model";
+import { type ActionProposal, decisionCovers, type Transmission } from "@jeswr/agent-model";
 import type { ApprovalExplanation } from "./approval-details";
 import type { DisplayApproval } from "./readers";
 export interface PendingApproval {
@@ -41,9 +41,8 @@ export function pendingApprovals(
           (a, b) =>
             Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.decision === "deny" ? -1 : 1),
         );
-      const current = decisions.find((a) => a.termsDigest === proposal.intent.termsDigest);
-      const needsNewApproval =
-        !current && decisions.some((a) => a.termsDigest !== proposal.intent.termsDigest);
+      const current = decisions.find((a) => decisionCovers(a, proposal));
+      const needsNewApproval = !current && decisions.length > 0;
       const sent = transmissions.some(
         (t) =>
           t.proposal === proposal.id &&

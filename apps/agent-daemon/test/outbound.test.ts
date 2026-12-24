@@ -17,6 +17,7 @@ import {
   digestBytes,
   digestOf,
   recordFromTurtle,
+  shownProposalDigest,
 } from "@jeswr/agent-model";
 import { AgentRuntime, CONFIG_ED25519, saveAgent } from "@jeswr/agent-reference";
 import {
@@ -299,6 +300,7 @@ async function fixture(mode: "permit" | "ask" | "deny" = "permit", mapped = true
           id: `${entry.proposal.id}#approval`,
           approves: entry.proposal.id,
           termsDigest: entry.proposal.intent.termsDigest,
+          shownDigest: shownProposalDigest(entry.proposal),
           expires: UNTIL,
           decision: "approve",
         },

@@ -3,7 +3,12 @@
 // AUTHORED-BY Claude Opus 5.6
 import { issueApproval } from "@jeswr/agent-mandate/approval";
 import { type ControlStatementClaims, issueControlStatement } from "@jeswr/agent-mandate/control";
-import { type ActionProposal, bindingLimits, STANDING_EXPIRY } from "@jeswr/agent-model";
+import {
+  type ActionProposal,
+  bindingLimits,
+  STANDING_EXPIRY,
+  shownProposalDigest,
+} from "@jeswr/agent-model";
 import { archivePartition } from "./archive";
 import type { AgentClient } from "./client";
 import { withApprovalKey } from "./keys";
@@ -42,6 +47,7 @@ export function createAgentSigner(
         id,
         approves: proposal.id,
         termsDigest: proposal.intent.termsDigest,
+        shownDigest: shownProposalDigest(proposal),
         expires: proposal.validUntil,
         decision,
       };

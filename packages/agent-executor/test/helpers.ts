@@ -4,7 +4,12 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import { signedPayloadJson } from "@jeswr/agent-channels/provider/send";
 import { AGENT, solidOdrlEngine } from "@jeswr/agent-mandate";
-import { type ControlStatement, canonicalJson, digestBytes } from "@jeswr/agent-model";
+import {
+  type ControlStatement,
+  canonicalJson,
+  digestBytes,
+  shownProposalDigest,
+} from "@jeswr/agent-model";
 import { vi } from "vitest";
 import { signed } from "../../agent-channels/test/fixtures/signed.js";
 import { composeApprovalPreview, createExecutor, proposalTermsDigest } from "../src/index.js";
@@ -162,6 +167,7 @@ export function harness(bindingId = "gmail") {
       id: `urn:approval:${stores.approvals.length}`,
       approves: entry.proposal.id,
       termsDigest: entry.proposal.intent.termsDigest,
+      shownDigest: shownProposalDigest(entry.proposal),
       expires: UNTIL,
       decision,
     });
