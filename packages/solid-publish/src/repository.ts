@@ -815,17 +815,26 @@ export function publishRepository(
       if (await hasRetainedFiles(directory)) throw new RetainedFilesError(directory);
     }
   }
+  /** The page whose unpublish stopped part of the way, unless it is the one given. */
+  async function leavingPage(
+    site: StoredSite,
+    listing: PublishListing<StoredPage>,
+    given?: StoredPage,
+  ): Promise<StoredPage | undefined> {
+    const front = await publicText(new URL("index.html", publicUrl(site)).href);
+    const leaving = readLeaving(front ?? "");
+    return listing.items.find(
+      (page) =>
+        page.data.status === "published" && idOf(page) === leaving && page.url !== given?.url,
+    );
+  }
   async function rebuild(site: StoredSite, publishing?: StoredPage): Promise<StoredSite> {
     const listing = await listPages(site);
     const pages = listing.items.map((p) => p.data).filter((p) => p.status === "published");
     const incomplete = listing.invalid.length > 0;
     const root = publicUrl(site);
     // Finish an unpublish that stopped part of the way, unless that page is being published again.
-    const leaving = readLeaving((await publicText(new URL("index.html", root).href)) ?? "");
-    const left = listing.items.find(
-      (page) =>
-        page.data.status === "published" && idOf(page) === leaving && page.url !== publishing?.url,
-    );
+    const left = await leavingPage(site, listing, publishing);
     if (left) return (await unpublish(site, left)).site;
     const renderSite: RenderSite = { ...site.data, publicUrl: root };
     const copies = pages.map((page) => publicCopy(site, page));
@@ -985,7 +994,10 @@ export function publishRepository(
       );
     }
   }
-  async function unpublish(site: StoredSite, page: StoredPage) {
+  async function unpublish(
+    site: StoredSite,
+    page: StoredPage,
+  ): Promise<{ page: StoredPage; site: StoredSite }> {
     pageScope(site, page);
     await requireCurrent(site);
     await requireCurrent(page);
@@ -995,6 +1007,11 @@ export function publishRepository(
         "Some page sources couldn't be read, so Publish couldn't verify all public URLs for this page. Fix or remove the unreadable sources before unpublishing.",
       );
     const edits = await seenChanges(site, page);
+    if (site.data.publicUrl) {
+      // The front page can only say that one page is leaving, so an earlier one goes first.
+      const left = await leavingPage(site, listing, page);
+      if (left) return unpublish((await unpublish(site, left)).site, page);
+    }
     const others = listing.items.filter((p) => p.url !== page.url).map((p) => p.data);
     // The newest writing carries on as the draft, under its new address if that is still free.
     const latest = page.changes?.data ?? page.data;

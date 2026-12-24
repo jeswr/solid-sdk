@@ -246,6 +246,21 @@ describe("an unpublish that stops part of the way", () => {
     }
     expect(stop).toBeGreaterThan(6);
   });
+  it("is finished before another page is unpublished or deleted", async () => {
+    for (const operation of ["unpublish", "deletePage"] as const)
+      for (let stop = 1; stop <= 6; stop++) {
+        const pod = await published();
+        await expect(stoppingAfter(pod.pod, stop).unpublish(pod.site, pod.page)).rejects.toThrow();
+        const site = await siteOf(pod.repo);
+        await pod.repo[operation](site, await pageOf(pod.repo, site, "second"));
+        const files = await publicFiles(pod.pod);
+        expect([...files.values()].join()).not.toContain("Secret words");
+        expect((await pageOf(pod.repo, site, "first")).data).toMatchObject({
+          status: "draft",
+          body: "Edited since",
+        });
+      }
+  });
   it("is finished by publishing another page, unless this one is published again", async () => {
     const stopped = async () => {
       const pod = await published();

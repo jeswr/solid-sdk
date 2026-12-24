@@ -125,8 +125,9 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
   const body = useRef<BodyEditorHandle>(null);
 
   const page = stored?.data ?? blank;
+  const published = page.status === "published";
   // In a site that isn't public, publishing asks first, whatever an unfinished delete left behind.
-  const published = page.status === "published" && !!site.data.publicUrl;
+  const live = published && !!site.data.publicUrl;
   const others = pages.filter((entry) => entry.url !== url);
   const taken = others.flatMap((entry) => [
     entry.data.slug,
@@ -268,7 +269,7 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
 
   const today = new Date().toISOString().slice(0, 10);
   const problem = publishProblem(draft, taken, today);
-  const upToDate = published && !stored?.changes && state === "saved" && !conflict;
+  const upToDate = live && !stored?.changes && state === "saved" && !conflict;
   function askToPublish() {
     if (!draft.title.trim()) {
       setUntitled(true);
@@ -280,11 +281,12 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
       setDetails(true);
       return;
     }
-    if (published) void publish();
+    if (live) void publish();
     else setPublishing("ask");
   }
   async function publish() {
-    if (!published) setPublishing("working");
+    const first = !live;
+    if (first) setPublishing("working");
     const saved = await autosave.current?.flush();
     const latest = current();
     const failed = () => setPublishing(undefined);
@@ -296,13 +298,13 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
       position: latest.data.position,
     };
     if (!(await act("publish", data))) return failed();
-    const live = current() as StoredPage;
+    const stored = current() as StoredPage;
     // The day it was published is filled in now, unless the author has typed since.
     if (!now.current.draft.published) {
-      now.current.draft = { ...now.current.draft, published: editorDraft(live.data).published };
+      now.current.draft = { ...now.current.draft, published: editorDraft(stored.data).published };
       setDraft(now.current.draft);
     }
-    if (published)
+    if (!first)
       toast.success("Your page is up to date.", {
         ...(session.mode === "demo"
           ? {}
@@ -452,7 +454,7 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
             </DropdownMenuContent>
           </DropdownMenu>
           <Button disabled={!online || conflict || upToDate} onClick={askToPublish}>
-            {published ? "Update" : "Publish"}
+            {live ? "Update" : "Publish"}
           </Button>
         </div>
       }
