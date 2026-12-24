@@ -3,11 +3,13 @@
 import {
   createInboxReader,
   type InboxNotification,
+  type InboxReader,
   notificationKind,
   projectInbox,
   withAbortSignal,
 } from "@jeswr/pod-access/notify";
 import { invitationRoomTarget as invitationRoom } from "../../lib/chat-invitation-room";
+import { chatPage } from "../../lib/chat-link";
 import { eventInvitationHref } from "../../lib/event-invitation";
 import { encodeRef } from "../../lib/refs";
 import { ANNOUNCED_QUERY } from "../../lib/shared/announced";
@@ -16,6 +18,7 @@ import {
   type SuiteNotification,
   UNDATED,
 } from "../lib/notifications-model";
+import type { BlockedSenders } from "./blocked-senders";
 
 const presentation = {
   share: { kind: "shared", title: "A resource was shared with you" },
@@ -61,6 +64,8 @@ function notificationHref(
   if (!object) return undefined;
   try {
     if (kind === "assignment") return `/tasks/inbox?task=${encodeRef(object)}`;
+    const chat = chatPage(object, storageUrl);
+    if (chat) return chat;
     const document = new URL(object);
     document.hash = "";
     // The same references used by Drive and shell search; encodeRef permits only http(s).
@@ -112,22 +117,39 @@ function suiteNotification(
   };
 }
 
+/** The inbox without what blocked people sent. Nothing is removed from the inbox itself. */
+function withoutBlocked(reader: InboxReader, blocked: BlockedSenders): InboxReader {
+  return {
+    ...reader,
+    async list(...request) {
+      const items = await reader.list(...request);
+      if (!items.some(({ actor }) => actor)) return items;
+      const isBlocked = await blocked();
+      return items.filter(({ actor }) => !actor || !isBlocked(actor));
+    },
+  };
+}
+
 /** One reader/discovery cache per authenticated session; disposal fences late responses. */
 export function createPodNotificationSource({
   webId,
   storageUrl,
   fetch: authenticatedFetch,
+  blocked,
   clock,
 }: {
   webId: string;
   storageUrl?: string;
   fetch: typeof globalThis.fetch;
+  /** People whose notifications are left out, by the sender the tray would name. */
+  blocked?: BlockedSenders;
   clock?: () => number;
 }): NotificationSource & { dispose(): void } {
   const lifetime = new AbortController();
   const fetch = withAbortSignal(authenticatedFetch, lifetime.signal);
   // Each refresh reads only inbox children this reader has not read (#600 F11).
-  const reader = createInboxReader({ fetch, remember: true, ...(clock ? { clock } : {}) });
+  const inbox = createInboxReader({ fetch, remember: true, ...(clock ? { clock } : {}) });
+  const reader = blocked ? withoutBlocked(inbox, blocked) : inbox;
   return {
     id: "pod-inbox",
     async list(requestSignal) {

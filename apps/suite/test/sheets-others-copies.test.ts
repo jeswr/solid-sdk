@@ -402,6 +402,8 @@ it("turns view only, with nothing to keep, when the first write is refused", asy
   here.access.writes = false;
   const editor = await openEditor(here);
   await act(() => vi.waitFor(() => expect(document.body.textContent).toContain("View only.")));
+  // And whose it is, by its pod's host: that pod names no owner here.
+  expect(document.body.textContent).toContain("From pod.example.");
   expect(labelled("Keep my changes as a copy")).toBeUndefined();
   expect(labelled("Make a copy")).toBeTruthy();
   await editor.unmount();

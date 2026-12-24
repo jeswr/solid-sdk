@@ -593,7 +593,8 @@ export function useDriveActions() {
   const open = useCallback(
     (item: DriveItem, siblings?: readonly DriveItem[], setPreview?: DriveUiValue["setPreview"]) => {
       // An inbox announcement (DRV-12) opens only as Drive's own page, marked so that page keeps
-      // it preview-only and records where it came from; never in another app.
+      // it preview-only and records where it came from. That page hands on only a spreadsheet, to
+      // Sheets, which reads it as cautiously: no account, no other address, nothing written.
       if (item.kind === "folder" || (item as { announced?: boolean }).announced) {
         if (!mayLeavePreview()) return;
         router.push(openHrefFor(item));

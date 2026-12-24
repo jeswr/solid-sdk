@@ -22,6 +22,7 @@
  */
 
 import type { WorkbookMetadata } from "@jeswr/solid-sheets";
+import type { Unsaved } from "@/shell/lib/unsaved";
 import type { SessionResourceGrant } from "@/shell/session/types";
 import type { WorkbookCollaboration } from "./collaboration/persistence";
 import type { DraftAnchor } from "./comments/anchors";
@@ -155,6 +156,11 @@ export interface TrashedWorkbook {
   restore(): Promise<string | undefined>;
 }
 export interface WorkbookService {
+  /**
+   * Told of edits that can't be saved while no screen shows their workbook. May return what takes
+   * the message back, called once they are saved some other way.
+   */
+  onUnsaved?(unsaved: Unsaved): (() => void) | undefined;
   /** Pod-backed JSON snapshots, independent of the workbook RDF model. */
   versions?(container: string): import("./versions").VersionHistory;
   /**

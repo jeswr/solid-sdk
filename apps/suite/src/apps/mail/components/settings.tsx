@@ -3,6 +3,8 @@
 import { Button, Input, Label, toast } from "@jeswr/suite-ui";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
+import type { Unsaved } from "@/shell/lib/unsaved";
+import { useLeftUnsaved } from "@/shell/unsaved/use-left-unsaved";
 import { mailErrorMessage } from "../lib/client";
 import { MAX_OWNER_ADDRESSES } from "../lib/model";
 import { useMail } from "../state/mail-context";
@@ -12,7 +14,8 @@ import { useMail } from "../state/mail-context";
  * all. Import learns them; here the owner adds the ones it missed and removes wrong ones.
  */
 export function MailSettings() {
-  const { client, account, invalidate } = useMail();
+  const { client, session, account, invalidate } = useMail();
+  const leftUnsaved = useLeftUnsaved(session);
   const [addresses, setAddresses] = useState<string[]>();
   const [loadError, setLoadError] = useState("");
   const [draft, setDraft] = useState("");
@@ -49,6 +52,18 @@ export function MailSettings() {
       return true;
     } catch (failure) {
       setError(mailErrorMessage(failure));
+      // It adds or removes one address in the list as it is then, so it can be done again.
+      const lost = (cause: unknown): Unsaved => ({
+        app: "Mail",
+        what: "list of addresses",
+        detail: mailErrorMessage(cause),
+        retry: () =>
+          client.editOwnerAddresses(account, change).then(() => {
+            invalidate();
+            return undefined;
+          }, lost),
+      });
+      leftUnsaved(lost(failure));
       return false;
     } finally {
       setBusy(false);

@@ -3,12 +3,14 @@ import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, type TestInfo, test } from "@playwright/test";
+import { fadedIn } from "./axe-results";
 
 test.beforeEach(async ({ page }) => {
   await page.clock.install();
 });
 
 async function accessible(page: Page) {
+  await fadedIn(page);
   const result = await new AxeBuilder({ page }).analyze();
   expect(
     result.violations.filter((item) => item.impact === "serious" || item.impact === "critical"),
@@ -91,6 +93,13 @@ test("launcher trigger, close, drag and boundary move tooltips", async ({ page }
     ["Move Permissions down", "move-down-disabled"],
   ] as const) {
     const control = page.getByRole("button", { name: label, exact: true });
+    // Reaching a hidden row scrolls the panel, which closes the tooltip: step off and back on.
+    await tabTo(page, control);
+    await expect(async () => {
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await expect(page.getByRole("tooltip")).toHaveText(label, { timeout: 1000 });
+    }).toPass();
     await tooltip(page, info, control, label, name);
     if (name?.endsWith("disabled")) {
       await expect(control).toHaveAttribute("aria-disabled", "true");

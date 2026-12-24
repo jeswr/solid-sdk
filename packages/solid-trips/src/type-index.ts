@@ -11,7 +11,11 @@ import { DataFactory } from "n3";
 
 /** A user-explainable reason the private Type Index cannot take a registration. */
 export class TypeIndexSetupError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** The account has no private Type Index yet, as when it is new: nothing is wrong. */
+    readonly missing = false,
+  ) {
     super(message);
     this.name = "TypeIndexSetupError";
   }
@@ -100,7 +104,7 @@ export function tripsTypeIndex(
     // Registration only edits an existing private index. Bootstrap belongs to the
     // account setup flow; this must never create shared settings or rewrite the profile.
     create: async () => {
-      throw new TypeIndexSetupError("Set up a private Type Index before registering Trips");
+      throw new TypeIndexSetupError("Set up a private Type Index before registering Trips", true);
     },
   };
   const index = createTypeIndex({
@@ -131,7 +135,7 @@ export function tripsTypeIndex(
       if (linked) indexes.add(assertWithinPodScope(storage.root, linked));
     }
     if (!indexes.size)
-      throw new TypeIndexSetupError("Set up a private Type Index before registering Trips");
+      throw new TypeIndexSetupError("Set up a private Type Index before registering Trips", true);
     for (const url of indexes) await verify(url);
     checked = reading;
   }

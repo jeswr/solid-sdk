@@ -132,6 +132,7 @@ it("refuses unlinked and off-storage preferences without creating settings", asy
   expect(unlinked.registration).toMatchObject({
     status: "failed",
     message: expect.stringContaining("Set up a private Type Index"),
+    cause: { missing: true },
   });
   await expect(storage.head(`${root}settings/`)).rejects.toMatchObject({ code: "not-found" });
   fetch.mockClear();

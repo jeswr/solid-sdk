@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import type { Unsaved } from "@/shell/lib/unsaved";
 import { FormChangedError, type FormsStore, type StoredForm } from "../lib/data/store";
 import type { FormModel } from "../lib/questions";
 
@@ -18,6 +19,8 @@ export class FormDraft {
   private dirty = false;
   private closing = false;
   private latest: StoredForm | undefined;
+  /** Takes back what was said of words that couldn't be saved, once they are. */
+  private withdraw: (() => void) | undefined;
 
   constructor(
     private readonly store: Pick<FormsStore, "save">,
@@ -35,6 +38,10 @@ export class FormDraft {
   };
   private set(patch: Partial<DraftState>) {
     this.state = { ...this.state, ...patch };
+    if (patch.status === "saved") {
+      this.withdraw?.();
+      this.withdraw = undefined;
+    }
     for (const listener of this.listeners) listener();
   }
   /** Whether this draft is at least as new as `stored`, so opening the form again shows it. */
@@ -64,6 +71,33 @@ export class FormDraft {
       this.closing = false;
     });
     return this.running;
+  }
+  /**
+   * The page that shows this draft has closed: save the last words, and `tell` of them if they
+   * can't be saved and the form isn't on screen again by then. What `tell` returns is called when
+   * they are saved after all.
+   */
+  async leave(tell: (unsaved: Unsaved) => (() => void) | undefined): Promise<void> {
+    await this.flush(true);
+    const lost = this.lost();
+    if (!lost || this.listeners.size) return;
+    const old = this.withdraw;
+    this.withdraw = tell(lost);
+    // After the new one, so that a message they share stays.
+    old?.();
+  }
+  private lost(): Unsaved | undefined {
+    const { model, status } = this.state;
+    const unsaved = { app: "Forms", what: `form ${model.label?.trim() || "without a name"}` };
+    if (status === "changed") return { ...unsaved, changed: true };
+    if (status !== "failed") return undefined;
+    return {
+      ...unsaved,
+      retry: async () => {
+        await this.flush();
+        return this.lost();
+      },
+    };
   }
   private async saveAll() {
     while (this.dirty && this.state.status !== "changed") {

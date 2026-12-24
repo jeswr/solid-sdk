@@ -124,7 +124,13 @@ test("DatePickerPopover: keyboard calendar, time and return focus", async ({ pag
   // Native time segment keyboard interactions vary by OS; verify reachable and editable.
   await dialog.getByLabel("Time").fill("17:30");
   await capture(page, info, "date-picker-keyboard-timed");
-  await page.keyboard.press("Tab");
+  // The browser's time box has a stop for each of its parts, and their number follows the language.
+  const clear = dialog.getByRole("button", { name: "Clear" });
+  for (let stop = 0; stop < 5; stop++) {
+    await page.keyboard.press("Tab");
+    if (await clear.evaluate((element) => element === document.activeElement)) break;
+  }
+  await expect(clear).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(dialog.getByRole("button", { name: "Done" })).toBeFocused();
   await page.keyboard.press("Enter");
@@ -154,14 +160,14 @@ test("RecurrenceEditor: keyboard mode changes and invalid states", async ({ page
   await first.getByLabel("Frequency").selectOption("MONTHLY");
   await first.getByLabel("Monthly pattern").selectOption("weekday");
   await first.getByLabel("Which week").selectOption("-1");
-  await first.getByLabel("Weekday", { exact: true }).selectOption("Friday");
+  await first.getByRole("combobox", { name: "Weekday", exact: true }).selectOption("Friday");
   await capture(page, info, "recurrence-editor-monthly-last");
-  await first.getByLabel("Ends", { exact: true }).selectOption("after");
-  await first.getByLabel("Occurrences").fill("0");
+  await first.getByRole("combobox", { name: "Ends", exact: true }).selectOption("after");
+  await first.getByRole("spinbutton", { name: "Occurrences" }).fill("0");
   await expect(first.getByRole("alert")).toContainText("whole number");
   await capture(page, info, "recurrence-editor-invalid-count");
-  await first.getByLabel("Occurrences").fill("3");
-  await first.getByLabel("Ends", { exact: true }).selectOption("on");
+  await first.getByRole("spinbutton", { name: "Occurrences" }).fill("3");
+  await first.getByRole("combobox", { name: "Ends", exact: true }).selectOption("on");
   await first.getByLabel("End date").fill("");
   await capture(page, info, "recurrence-editor-invalid-until");
   await first.getByLabel("Frequency").selectOption("WEEKLY");

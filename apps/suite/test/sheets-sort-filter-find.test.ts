@@ -790,10 +790,11 @@ describe("real Univer data tools", () => {
 it.each([
   "view-only",
   "comments-loading",
+  "view-only and comments-loading",
 ] as const)("allows finding and local filtering but blocks sorting and replacement while %s", async (lock) => {
   const f = await mount(snapshot("Word\nCat\ncat\ncatfish", true), {
-    readOnly: lock === "view-only",
-    commentsLoading: lock === "comments-loading",
+    readOnly: lock.startsWith("view-only"),
+    commentsLoading: lock.endsWith("comments-loading"),
   });
   const changed = vi.fn();
   const values = vi.fn();
@@ -811,10 +812,9 @@ it.each([
       f.engine.sortRange?.({ scope: "sheet", column: 0, ascending: true, header: true }),
     ).toEqual({
       status: "blocked",
-      reason:
-        lock === "view-only"
-          ? "This spreadsheet is view only."
-          : "Wait for comments to finish loading before sorting.",
+      reason: lock.startsWith("view-only")
+        ? "This spreadsheet is view only."
+        : "Wait for comments to finish loading before sorting.",
     });
     expect(
       await f.commands.executeCommand(headless.sort.SortRangeCommand.id, {
@@ -831,7 +831,7 @@ it.each([
       ?.setColumnFilterCriteria(0, { colId: 0, filters: { filters: ["cat"] } });
     expect(f.sheet().getFilter()?.getFilteredOutRows()).toEqual([1, 3]);
     expect(f.engine.exportCsv()).toBe(before);
-    if (lock === "view-only") {
+    if (lock.startsWith("view-only")) {
       await Promise.resolve();
       expect(changed).not.toHaveBeenCalled();
       expect(values).toHaveBeenCalled();

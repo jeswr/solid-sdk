@@ -13,6 +13,8 @@ async function accessible(page: Page) {
 }
 async function capture(page: Page, info: TestInfo, name: string) {
   await page.evaluate(() => document.fonts.ready);
+  // A divider between panes has its position once the page has measured the panes.
+  await expect(page.locator('[role="separator"][tabindex]:not([aria-valuenow])')).toHaveCount(0);
   await accessible(page);
   const directory = fileURLToPath(new URL("../../../artifacts/screens/DS-02/", import.meta.url));
   await mkdir(directory, { recursive: true });

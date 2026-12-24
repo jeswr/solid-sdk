@@ -420,6 +420,51 @@ test("Trips keeps a trip and its booking, and Undo brings a deleted one back", a
   await expect(main(page).getByText("Garden show").first()).toBeVisible();
 });
 
+test("Trips' changes that fail after moving to another app can be saved from there", async ({
+  page,
+}) => {
+  await page.goto("/trips");
+  await button(page, "New trip").click();
+  await page.getByLabel("Trip name", { exact: true }).fill("Seed fair");
+  await page.getByLabel("First day", { exact: true }).fill("2027-03-06");
+  await page.getByLabel("Last day", { exact: true }).fill("2027-03-07");
+  await page.getByRole("button", { name: "Create trip", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Seed fair" })).toBeVisible();
+  await settled(page);
+  // Nothing about the insides of a pod is asked of a new account.
+  await expect(page.getByText(/Type Index/)).toHaveCount(0);
+  // The connection drops just as the change is sent, once the person is in another app.
+  const left = Promise.withResolvers<void>();
+  let refused = 0;
+  await page.route("**/trips/**", async (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    await left.promise;
+    refused++;
+    return route.abort("internetdisconnected");
+  });
+  await button(page, "More actions for this trip").click();
+  await page.getByRole("menuitem", { name: "Edit trip", exact: true }).click();
+  await page.getByLabel("Trip name", { exact: true }).fill("Seed and plant fair");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await page.getByRole("link", { name: "Home", exact: true }).first().click();
+  await page.waitForURL(/\/home/);
+  left.resolve();
+  const notice = page.getByText("We couldn't save your trip Seed fair.");
+  await expect(notice).toBeVisible();
+  // Still no connection: the message comes back, and stays.
+  const before = refused;
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect.poll(() => refused).toBeGreaterThan(before);
+  await expect(page.getByText("Trying again to save your trip Seed fair")).toHaveCount(0);
+  await expect(notice).toBeVisible();
+  await page.unroute("**/trips/**");
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(page.getByText("Saved your trip Seed fair")).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await reload(page, "/trips");
+  await expect(main(page).getByText("Seed and plant fair").first()).toBeVisible();
+});
+
 test("Events publishes an event that a visitor with the link can answer", async ({
   page,
   browser,

@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { appFolderFetch } from "@/lib/app-folder";
 import type { PodSession } from "@/lib/session/pod-session";
+import { reportUnsaved } from "@/shell/lib/unsaved";
 import type { WorkbookService } from "../lib/contract";
 import { createWorkbookService } from "../lib/workbook";
 
@@ -16,8 +18,8 @@ export function WorkbookServiceProvider({
   children: ReactNode;
 }) {
   const service = useMemo(
-    () =>
-      createWorkbookService({
+    (): WorkbookService => ({
+      ...createWorkbookService({
         fetch: appFolderFetch(session, "sheets"),
         publicFetch: session.mode === "demo" ? session.fetch : session.publicFetch,
         podRoot: session.storageUrl,
@@ -26,6 +28,8 @@ export function WorkbookServiceProvider({
           session.grantResource && { grantResource: session.grantResource }),
         subscribe: session.subscribe,
       }),
+      onUnsaved: (unsaved) => reportUnsaved(session, unsaved),
+    }),
     [session],
   );
   const accountId = (session.mode === "solid" && session.accountId) || session.webId;

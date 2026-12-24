@@ -9,6 +9,8 @@ import type { Editor } from "@tiptap/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChipSearch } from "@/components/chips";
 import { useSuiteEnvironment } from "@/shell/environment";
+import type { Unsaved } from "@/shell/lib/unsaved";
+import { useLeftUnsaved } from "@/shell/unsaved/use-left-unsaved";
 import {
   CommentsSidebar,
   CommentsToggle,
@@ -33,17 +35,23 @@ import {
 import {
   type CommentAnchor,
   type CommentThread,
+  commentChanged,
   commentDisabledReason,
   commentError,
+  commentGone,
   type DocumentComment,
   DocumentCommentStore,
 } from "../lib/model/comments";
 import { afterCommentPosted, controlsDocument } from "../lib/sharing/comment-access";
 import { useCommentAuthors } from "./use-comment-authors";
 
+/** The words are kept nowhere else, so the message has them to copy. */
+const wrote = (what: string, text: string) => ({ what, detail: `You wrote: ${text.trim()}` });
+
 export function useDocumentComments(runtime: DocumentPersistence, editor: Editor | null) {
   const resource = runtime.stored?.url;
   const { SUITE_TEST_CAPS } = useSuiteEnvironment();
+  const leftUnsaved = useLeftUnsaved(runtime.session);
   const searchPeople = useChipSearch(runtime.session, true);
   const canManage = useCallback(
     async (actor: string) =>
@@ -329,7 +337,16 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
       setOpen(true);
     }
   };
-  const act = async (task: (store: DocumentCommentStore) => Promise<unknown>) => {
+  /**
+   * `left` is what to say if this fails once the document has closed. Changes to a stored comment
+   * are conditional on the version shown, so those can be done `again`. A new one can't: it may
+   * have arrived although its answer didn't, and would then be there twice.
+   */
+  const act = async (
+    task: (store: DocumentCommentStore) => Promise<unknown>,
+    left: Pick<Unsaved, "what" | "act" | "detail">,
+    again = false,
+  ) => {
     if (reason || !store || pending.current) return false;
     pending.current = true;
     setError(undefined);
@@ -339,6 +356,22 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
       return true;
     } catch (cause) {
       setError(commentError(cause));
+      const lost = (failure: unknown): Unsaved => ({
+        app: "Docs",
+        ...left,
+        ...(commentChanged(failure)
+          ? { changed: true }
+          : again && {
+              retry: () =>
+                task(store).then(
+                  () => undefined,
+                  // The first try may have deleted it although its answer was lost.
+                  (cause) =>
+                    left.act === "delete" && commentGone(cause) ? undefined : lost(cause),
+                ),
+            }),
+      });
+      leftUnsaved(lost(cause));
       // Pick up fresh ETags, so "try again" after a concurrent change can succeed.
       await refresh();
       return false;
@@ -411,49 +444,65 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
         cancel={cancel}
         search={search}
         create={(text, mentions) =>
-          act(async (current) => {
-            if (!composer || !editor) return;
-            // Retain the captured Yjs positions while typing in the sidebar.
-            const root = await current.create(
-              text,
-              runtime.session.webId,
-              composer,
-              undefined,
-              mentions,
-            );
-            // Only this client's successful selection-based post may add a
-            // shared mark. Opening the sidebar must never edit the document.
-            if (writable && !runtime.readOnly && !editor.isDestroyed && editor.isEditable)
-              restoreCommentMarks(editor, [root]);
-            await posted(current.document, root);
-            setActive(root.url);
-          })
+          act(
+            async (current) => {
+              if (!composer || !editor) return;
+              // Retain the captured Yjs positions while typing in the sidebar.
+              const root = await current.create(
+                text,
+                runtime.session.webId,
+                composer,
+                undefined,
+                mentions,
+              );
+              // Only this client's successful selection-based post may add a
+              // shared mark. Opening the sidebar must never edit the document.
+              if (writable && !runtime.readOnly && !editor.isDestroyed && editor.isEditable)
+                restoreCommentMarks(editor, [root]);
+              await posted(current.document, root);
+              setActive(root.url);
+            },
+            wrote("comment", text),
+          )
         }
         actions={{
           owner,
           reply: (root, text, mentions) =>
-            act(async (current) =>
-              posted(
-                current.document,
-                await current.reply(root, text, runtime.session.webId, undefined, mentions),
-              ),
+            act(
+              async (current) =>
+                posted(
+                  current.document,
+                  await current.reply(root, text, runtime.session.webId, undefined, mentions),
+                ),
+              wrote("reply", text),
             ),
           edit: (comment, text) =>
-            act((current) => current.edit(comment, text, runtime.session.webId)),
+            act(
+              (current) => current.edit(comment, text, runtime.session.webId),
+              wrote("edited comment", text),
+              true,
+            ),
           delete: (comment) =>
-            act(async (current) => {
-              const result = await current.delete(comment, runtime.session.webId);
-              if (
-                result === "removed" &&
-                comment.kind === "root" &&
-                writable &&
-                editor &&
-                !editor.isDestroyed
-              )
-                removeCommentMark(editor, comment.url);
-            }),
+            act(
+              async (current) => {
+                const result = await current.delete(comment, runtime.session.webId);
+                if (
+                  result === "removed" &&
+                  comment.kind === "root" &&
+                  writable &&
+                  editor &&
+                  !editor.isDestroyed
+                )
+                  removeCommentMark(editor, comment.url);
+              },
+              { act: "delete", what: "comment" },
+              true,
+            ),
           resolve: (root, resolved) =>
-            act((current) => current.setResolved(root, resolved, runtime.session.webId)),
+            // Not done again later: someone may have answered or resolved it since.
+            act((current) => current.setResolved(root, resolved, runtime.session.webId), {
+              what: resolved ? "resolved comment" : "reopened comment",
+            }),
           copyLink: (root) => void copyLink(root),
         }}
         orphan={(comment) => !anchors.has(comment)}
