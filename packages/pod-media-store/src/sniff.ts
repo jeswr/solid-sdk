@@ -1,4 +1,7 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
+import { isAdts, isAiff } from "./sniff-audio.js";
+import { isAsciiFbx, isBinaryFbx, isObj, isPmd, isPmx } from "./sniff-model.js";
 
 /** What a sniffer decides about a byte string: the stored type and the file extension. */
 export interface Sniffed {
@@ -9,7 +12,8 @@ export interface Sniffed {
 
 /**
  * What the caller declared about the bytes. Untrusted. The default sniffer uses the extension to
- * select one additional candidate (SPZ); it never changes a type that has its own signature.
+ * select one additional candidate whose bytes must check out too (SPZ, OBJ or ASCII FBX, which have
+ * no signature of their own); it never changes a type that has its own signature.
  */
 export interface SniffHints {
   /** The declared extension as given (any case, with or without the dot). */
@@ -173,14 +177,33 @@ function isPly(bytes: Uint8Array): boolean {
   return false;
 }
 
+const opaque = (extension: string): Sniffed => ({ contentType: OCTET_STREAM, extension });
+
+/**
+ * The formats without a signature of their own. The declared extension picks at most one of them to
+ * check, and the bytes decide: a wrong or missing declaration gives no type at all.
+ */
+function declaredFormat(bytes: Uint8Array, hints: SniffHints | undefined): Sniffed | undefined {
+  const head = bytes.subarray(0, SNIFF_BYTES);
+  const whole = bytes.length < SNIFF_BYTES;
+  switch (hints?.extension?.trim().toLowerCase().replace(/^\./, "")) {
+    case "spz":
+      return isSpz(bytes) ? opaque(".spz") : undefined;
+    case "obj":
+      return isObj(head, whole) ? { contentType: "model/obj", extension: ".obj" } : undefined;
+    case "fbx":
+      return isAsciiFbx(head, whole) ? opaque(".fbx") : undefined;
+    default:
+      return undefined;
+  }
+}
+
 /**
  * SPZ (compressed 3D Gaussian splats) has no signature beyond its container, so it is accepted
  * only when the caller declares `.spz`: a version 4 header (`NGSP`, version 4, as the format's
  * public documentation specifies) or a gzip member (versions 1 to 3: deflate, no reserved flag).
  */
-function isSpz(bytes: Uint8Array, hints: SniffHints | undefined): boolean {
-  const declared = hints?.extension?.trim().toLowerCase().replace(/^\./, "");
-  if (declared !== "spz") return false;
+function isSpz(bytes: Uint8Array): boolean {
   if (startsWith(bytes, 0, "NGSP")) {
     return (
       bytes.length >= 32 &&
@@ -230,18 +253,24 @@ function magic(bytes: Uint8Array, hints: SniffHints | undefined): Sniffed | unde
     return isOggAudio(bytes) ? { contentType: "audio/ogg", extension: ".ogg" } : undefined;
   }
   if (startsWith(bytes, 0, "fLaC")) return { contentType: "audio/flac", extension: ".flac" };
-  // No registered media type exists for either (see README), and neither may ever be rendered.
-  if (isPly(bytes)) return { contentType: OCTET_STREAM, extension: ".ply" };
-  if (isSpz(bytes, hints)) return { contentType: OCTET_STREAM, extension: ".spz" };
-  return isMp3(bytes) ? { contentType: "audio/mpeg", extension: ".mp3" } : undefined;
+  if (isMp3(bytes)) return { contentType: "audio/mpeg", extension: ".mp3" };
+  if (isAdts(bytes)) return { contentType: "audio/aac", extension: ".aac" };
+  if (isAiff(bytes)) return { contentType: "audio/aiff", extension: ".aiff" };
+  // No registered media type exists for these (see README), and none may ever be rendered.
+  if (isPly(bytes)) return opaque(".ply");
+  if (isBinaryFbx(bytes)) return opaque(".fbx");
+  if (isPmx(bytes)) return opaque(".pmx");
+  if (isPmd(bytes)) return opaque(".pmd");
+  return declaredFormat(bytes, hints);
 }
 
 /**
  * Default sniffer: magic bytes against a short allowlist (PNG, JPEG, GIF, WebP, AVIF, HEIC, MP4,
- * M4A, QuickTime, WebM, GLB, MP3, WAV, Ogg Vorbis/Opus, FLAC, PLY, and SPZ only when the declared
- * extension is `.spz`; PLY and SPZ are `application/octet-stream`, never a renderable type). It
- * never returns SVG, HTML, XML
- * or any script-capable type, and it refuses bytes that carry markup in their first 512 bytes (an
+ * M4A, QuickTime, WebM, GLB, MP3, WAV, Ogg Vorbis/Opus, FLAC, raw AAC, AIFF/AIFC, PLY, binary FBX,
+ * PMX, PMD, and only when the declared extension names them SPZ, OBJ and ASCII FBX). The 3D formats
+ * other than GLB and OBJ are `application/octet-stream`, never a renderable type. `bytes` shorter
+ * than {@link SNIFF_BYTES} are taken for the whole file. It never returns SVG, HTML, XML or any
+ * script-capable type, and it refuses bytes that carry markup in their first 512 bytes (an
  * XML prolog in the first 64), ignoring NULs so UTF-16 markup is seen too (a polyglot).
  */
 export const defaultSniff: Sniffer = (bytes, hints) => {

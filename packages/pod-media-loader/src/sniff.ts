@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY GPT 6.2 Astra (Codex)
+// AUTHORED-BY Claude Opus 5.6
 //
 // CONVERGENCE NOTE: this is a deliberate PORT of the magic-byte sniffer in
 // `packages/pod-media-store/src/sniff.ts` (branch `feat/pod-media-store`, not yet on main), with
@@ -10,6 +11,8 @@
 // polyglot guard is gone (safety rests on the passive output type, not on the bytes); an MP3 needs
 // a plausible frame after its ID3 tag; GLB validates its header; the sniffer may be told the full
 // resource size because it is handed only a prefix.
+
+import { isAdts, isAiff } from "./sniff-audio.js";
 
 /** What a sniffer decides about a byte string: the stored type and the file extension. */
 export interface Sniffed {
@@ -203,13 +206,15 @@ function magic(bytes: Uint8Array, size: number): Sniffed | undefined {
     return isOggAudio(bytes) ? { contentType: "audio/ogg", extension: ".ogg" } : undefined;
   }
   if (startsWith(bytes, 0, "fLaC")) return { contentType: "audio/flac", extension: ".flac" };
-  return isMp3(bytes, size) ? { contentType: "audio/mpeg", extension: ".mp3" } : undefined;
+  if (isMp3(bytes, size)) return { contentType: "audio/mpeg", extension: ".mp3" };
+  if (isAdts(bytes)) return { contentType: "audio/aac", extension: ".aac" };
+  return isAiff(bytes) ? { contentType: "audio/aiff", extension: ".aiff" } : undefined;
 }
 
 /**
  * Default sniffer: magic bytes only, against a short list (PNG, JPEG, GIF, WebP, AVIF, HEIC, MP4,
- * M4A, QuickTime, WebM, GLB, MP3, WAV, Ogg Vorbis/Opus, FLAC). It never returns SVG, HTML, XML or
- * any script-capable type. Bytes that carry markup after a valid magic are still typed by the
+ * M4A, QuickTime, WebM, GLB, MP3, WAV, Ogg Vorbis/Opus, FLAC, raw AAC, AIFF). It never returns SVG,
+ * HTML, XML or any script-capable type. Bytes that carry markup after a valid magic are still typed by the
  * magic: the output types are passive, which is the control (README, "Type rules").
  */
 export const defaultSniff: Sniffer = (bytes, size = bytes.length) => magic(bytes, size);

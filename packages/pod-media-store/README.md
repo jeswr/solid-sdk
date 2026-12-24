@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
 <!-- AUTHORED-BY GPT 6.2 Astra (Codex) -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 # @jeswr/pod-media-store
 
 **Experimental, AI-agent-generated. Security critical.** A generic, framework-free store for
@@ -106,7 +107,8 @@ the user that exact URL (and its `exposure`) before the first `put`. `put` still
    `defaultSniff`) decides; an `undefined` answer is `unsupported`, and a declared type that disagrees with the
    sniffed one is `unsupported` too. A thumbnail is sniffed and validated the same way and must be an image.
    A sniffer receives at most the first `SNIFF_BYTES` (4096) bytes, never the whole body, and the declared
-   extension as `hints.extension` (it selects one additional candidate, SPZ below; it never changes a type that has its own signature).
+   extension as `hints.extension` (it selects one additional candidate, SPZ, OBJ or ASCII FBX below, whose bytes must check out too; it never
+   changes a type that has its own signature). `.jpeg` counts as `.jpg`, and `.aif` and `.aifc` as `.aiff`.
 2. SHA-256 (WebCrypto). Names: `<hex><ext>` for the binary, `<hex>-thumb<ext>` for the thumbnail and
    `<hex>` for the description.
 3. The probe is asked about the library and the shard (see Exposure) before anything is written into them.
@@ -306,7 +308,7 @@ container and the saved page. A cold cursor for another path fails with `invalid
   Retry after restoring access or repairing the descriptions to resume media cleanup.
   A candidate is selected by
   the store's hash name (64 hex characters, optionally `-thumb`, then an extension), whatever its content type, so
-  PLY and SPZ orphans (`application/octet-stream`) are collected; on LWS, where the server picks names, a
+  the `application/octet-stream` formats (PLY, SPZ, FBX, PMX, PMD) are collected; on LWS, where the server picks names, a
   resource whose name or display name matches, or one with an `image|audio|video|model` type, is a candidate
   (an LWS orphan with a server-chosen name and an `application/octet-stream` type is not collected).
   Returns `{ deleted, retained, shardsSkipped }`.
@@ -383,9 +385,46 @@ approving the library does not approve its shards, or the reverse. There is no s
 ## Default sniffer
 
 `defaultSniff(bytes, hints?)` is a short allowlist of magic bytes: PNG, JPEG, GIF, WebP, AVIF, HEIC, MP4, M4A,
-QuickTime, WebM, GLB, MP3, WAV, Ogg Vorbis/Opus, FLAC, PLY and (only for a declared `.spz`) SPZ. SVG, HTML, XML
+QuickTime, WebM, GLB, MP3, WAV, Ogg Vorbis/Opus, FLAC, raw AAC, AIFF/AIFC, PLY, binary FBX, PMX, PMD and, only
+when the declared extension names them, SPZ, OBJ and ASCII FBX. SVG, HTML, XML
 and script types are never returned, and bytes carrying markup in the first 512 bytes (an XML prolog in the
-first 64) are refused, with NULs ignored so UTF-16 markup is seen. glTF JSON, OBJ and FBX are not recognised.
+first 64) are refused, with NULs ignored so UTF-16 markup is seen. It looks at the first 4096 bytes only, and
+takes fewer than that for the whole file. What lies beyond them is not checked, for any format.
+
+| Format | Stored type | Extension | Recognised by |
+| --- | --- | --- | --- |
+| Raw AAC (ADTS) | `audio/aac` | `.aac` | Consecutive frames, at least three |
+| AIFF, AIFC | `audio/aiff` | `.aiff` | `FORM` kind and a plausible `COMM` chunk |
+| OBJ | `model/obj` | `.obj` | Declared `.obj` and a line grammar |
+| FBX, binary | `application/octet-stream` | `.fbx` | Magic, version and first node record |
+| FBX, ASCII | `application/octet-stream` | `.fbx` | Declared `.fbx` and its opening statements |
+| PMX, PMD (MikuMikuDance) | `application/octet-stream` | `.pmx`, `.pmd` | Magic, version and header fields |
+| PLY | `application/octet-stream` | `.ply` | Magic and `format` line |
+| SPZ | `application/octet-stream` | `.spz` | Declared `.spz` and a container header |
+
+- **Raw AAC.** Every ADTS header in the window must be valid, repeat the 28 fixed bits of the first and sit where
+  the previous frame's length puts it, from the first byte on. At least three are needed: 36 sync bits plus the
+  repeated fields. MP3 cannot match (its layer bits are never 00). An AAC file behind an ID3v2 tag is still
+  `audio/mpeg`, as before. AAC in MP4 is `.m4a`. A short file with a trailing ID3v1 tag is refused.
+- **AIFF and AIFC.** The chunks are followed by their own lengths to `COMM`, which must lie whole within the
+  window and state at least one channel, a sample size and a rate from 1 Hz to 4 MHz that the format allows.
+  A file with more than about 4 KB of other chunks first is refused. AIFC is stored as `.aiff` too, because
+  AIFC data under an `.aif` or `.aiff` name is common and players read the form's own kind.
+- **OBJ.** The text must be valid UTF-8 with no control character and no `<` anywhere in the window, so no markup
+  fits in it. Each complete line must be a comment or a well-formed `v`, `vn`, `vt`, `vp`, `f`, `l`, `p`, `o`,
+  `g`, `s`, `usemtl` or `mtllib` statement. Three vertices are needed, and an element too when the whole file is
+  seen. Free-form surfaces, line continuations (`\`), names in another encoding and a header comment that
+  leaves no room for three vertices are refused.
+- **FBX.** Binary: the 23-byte magic, a version from 6000 to 7999 and a first node whose name and lengths are
+  consistent. ASCII: plain text (the OBJ rules) that opens with `; FBX 7.x.y project file` (or 6), then
+  `FBXHeaderExtension: {` and an `FBXVersion` within the window.
+- **PMX and PMD.** PMX 2.0 or 2.1 with its eight setting bytes in range. PMD 1.0 with a vertex count its indices
+  can address.
+- **One file only.** OBJ, FBX, PMX and PMD can name material and texture files. The store keeps the model file
+  alone, and a consumer must not fetch the names in it.
+- **Still refused.** glTF JSON (it usually needs separate `.bin` files that nothing in the window rules out, so
+  the copy could be an empty model; use GLB), the motion formats VMD and BVH and CSV (the asset model has no
+  kind for them), BMP, TIFF, AVI and Matroska.
 
 - **PLY** (`.ply`): the ASCII magic `ply` and a newline (`\n` or `\r\n`), then complete printable-ASCII header
   lines in which, after any `comment` / `obj_info` lines, the `format ascii|binary_little_endian|binary_big_endian
@@ -397,11 +436,15 @@ first 64) are refused, with NULs ignored so UTF-16 markup is seen. glTF JSON, OB
   degree of at most 4, followed by ZSTD streams, and versions 1 to 3 as one gzip member. Both are accepted for
   `.spz`: the gzip form needs the deflate method byte and no reserved flag bits; the `NGSP` form needs a
   version of exactly 4.
-- **Content type.** The same documentation names no media type, and no IANA registration for either format was
-  found (the IANA site was not reachable from the authoring environment, so this is the absence from the
-  format's own documentation rather than a registry lookup). Both are therefore reported as
-  `application/octet-stream` with extensions `.ply` and `.spz`, so a declared type of `application/octet-stream` is
-  what `put` expects. Neither is ever a renderable type.
+- **Content type.** No IANA registration was found for PLY, SPZ, FBX, PMX or PMD (the registry itself was not
+  reachable from the authoring environment; the copy of it in the `mime-db` package lists none). They are
+  therefore reported as `application/octet-stream`, told apart by the extension, and that is the declared type
+  `put` expects. `application/octet-stream` is also the type a browser never renders; `model/fbx` and
+  similar names are in use but unregistered. `audio/aac` and `model/obj` are registered. `audio/aiff` is not
+  (nor is `audio/x-aiff`): it is the name the WHATWG MIME Sniffing standard gives AIFF.
+- **Older readers.** Descriptions are unaffected (`schema:encodingFormat` is free text) and listing never sniffs, so
+  an older version lists, reads, updates and removes these items. An older `@jeswr/pod-media-loader` answers
+  `unsupported-type` for them, or an opaque blob with `inert`. An older store refuses to `put` them.
 - **Why a gzip that inflates to markup is acceptable.** The sniffer sees only the compressed bytes, so a
   `.spz` gzip whose inflated head is markup is accepted as opaque bytes. Likewise `.spz` accepts **any**
   gzip member or any bytes with an `NGSP` version 4 prefix as opaque data, not only valid splats: the store
