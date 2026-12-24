@@ -441,7 +441,7 @@ it("keeps a block for this visit when neither the pod nor the browser can store 
   };
   await mount(h(Probe));
   await act(async () => {});
-  const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+  const full = vi.spyOn(Object.getPrototypeOf(localStorage), "setItem").mockImplementation(() => {
     throw new DOMException("full", "QuotaExceededError");
   });
   vi.spyOn(me, "saveBlocked").mockRejectedValueOnce(new PrivateContainerError("blocked people"));

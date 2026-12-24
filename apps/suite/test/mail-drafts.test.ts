@@ -311,7 +311,9 @@ describe("mail drafts", () => {
     state.down = false;
     await client.fileInSent(saved.iri, saved.etag);
     state.down = false;
-    expect(await client.messagesIn(account, "sent")).toEqual([saved.iri]);
+    const folders = await client.folders(account);
+    const total = (key: string) => folders.find((folder) => folder.key === key)?.total;
+    expect([total("sent"), total("drafts")]).toEqual([1, 0]);
   });
   it("neither rewrites nor discards an unfinished draft edited elsewhere when its version is unknown", async () => {
     const { client, state, pod, mailRoot } = forgetful();

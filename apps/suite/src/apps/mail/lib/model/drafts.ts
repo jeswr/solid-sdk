@@ -312,7 +312,10 @@ export async function sendDemoDraft(
     const folderDoc = await store.load(documentOf(draftsFolder(root)), true);
     if (!folderDoc.mailbox.findFolder(draftsFolder(root))?.messageIris.has(draft.iri))
       throw new MailError("not-found", 404);
-  } else if (!unchanged(store, loaded, draft.etag)) throw new MailError("conflict", 412);
+  }
+  // A server that gives no versions at all is refused by the save itself, and says why.
+  else if (loaded.etag !== null && !unchanged(store, loaded, draft.etag))
+    throw new MailError("conflict", 412);
   const fields = draftFields({
     to: [...message.to].map(address),
     cc: [...message.cc].map(address),
