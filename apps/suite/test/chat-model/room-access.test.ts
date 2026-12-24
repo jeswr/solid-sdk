@@ -210,6 +210,11 @@ it("writes no rules when it cannot tell, or cannot write, the kind a pod uses", 
   down.failing.add(`${storage}.acr`);
   await expect(createRoom(down.fetch, storage, "team", input)).rejects.toThrow();
   expect(down.files.has(`${room}.acr`)).toBe(false);
+  // A room being finished is not this attempt's to take away.
+  down.files.set(room, { body: "", etag: '"room"' });
+  await expect(createRoom(down.fetch, storage, "team", input, { resume: true })).rejects.toThrow();
+  expect(down.files.has(room)).toBe(true);
+  down.files.delete(room);
   // Asked again once the pod answers: a failure is not remembered.
   down.failing.clear();
   // The name is free again too.
@@ -277,7 +282,13 @@ const giving = (folder: string, agent: string, how: string) => `
 it.each([
   ["the person", bob, "memberAccessControl", "chat/rooms/", false],
   ["everyone", `${ACP}PublicAgent`, "memberAccessControl", "chat/", false],
-  ["the person, by the room's own folder", bob, "memberAccessControl", "chat/rooms/team/members/", false],
+  [
+    "the person, by the room's own folder",
+    bob,
+    "memberAccessControl",
+    "chat/rooms/team/members/",
+    false,
+  ],
   ["someone else", carol, "memberAccessControl", "chat/rooms/", true],
   ["the owner", alice, "memberAccessControl", "chat/rooms/", true],
   ["everyone, but only to its own listing", `${ACP}PublicAgent`, "accessControl", "chat/", true],

@@ -711,6 +711,12 @@ async function rootRules(
     throw error;
   }
 }
+/** Which rules the server follows, given the access document it advertises for a folder. */
+const modelFor = (
+  fetch: typeof globalThis.fetch,
+  base: string,
+  document: string,
+): Promise<AccessModel> => accessModel(fetch, base, document, () => rootRules(fetch, base));
 /** Creates a new container, the access document it advertises, then its descriptor. Never overwrites a room. */
 export async function createRoom(
   fetch: typeof globalThis.fetch,
@@ -775,7 +781,7 @@ export async function createRoom(
   }
   let model: AccessModel;
   try {
-    model = await accessModel(fetch, base, aclUrl, () => rootRules(fetch, base));
+    model = await modelFor(fetch, base, aclUrl);
   } catch (error) {
     // Nothing is in the folder just made: give its name back. A pod deletes only an empty one.
     if (!resume)
@@ -843,7 +849,7 @@ async function syncAcl(
   const acl = await advertisedAcl(fetch, base, container);
   const { document, condition } = await optionalCondition(fetch, base, acl);
   const owned = managedStatement(acl);
-  const model = await accessModel(fetch, base, acl, () => rootRules(fetch, base));
+  const model = await modelFor(fetch, base, acl);
   const built = rulesFor(model, container, acl, await build(acl, document.dataset));
   const kept = new Store();
   let stale = 0;
@@ -873,7 +879,7 @@ async function assertShutOut(
   let open = false;
   try {
     const own = await advertisedAcl(fetch, base, container);
-    if ((await accessModel(fetch, base, own, () => rootRules(fetch, base))) === "wac") return;
+    if ((await modelFor(fetch, base, own)) === "wac") return;
     const folders = [base, `${base}chat/`, `${base}chat/rooms/`, container, `${container}members/`];
     for (const folder of folders) {
       const rules = await advertisedAcl(fetch, base, folder);
