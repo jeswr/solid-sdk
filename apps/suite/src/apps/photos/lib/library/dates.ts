@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+
 import type { Photo } from "@jeswr/solid-photos";
+import { dateLocale } from "@/lib/dates";
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
@@ -35,7 +37,7 @@ export function dateLabels(now = new Date()) {
     const key = JSON.stringify(options);
     let formatter = made.get(key);
     if (!formatter) {
-      formatter = new Intl.DateTimeFormat(undefined, { ...options, timeZone: "UTC" });
+      formatter = new Intl.DateTimeFormat(dateLocale(), { ...options, timeZone: "UTC" });
       made.set(key, formatter);
     }
     return formatter.format(new Date(clock.length === 10 ? `${clock}T12:00:00Z` : `${clock}Z`));

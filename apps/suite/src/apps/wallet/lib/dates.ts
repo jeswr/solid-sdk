@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+
 import type { WalletItemData } from "@jeswr/solid-wallet";
+import { dateLocale } from "@/lib/dates";
 import { type CardType, cardType } from "./card-types";
 
 /**
@@ -30,7 +32,7 @@ export function addYears(day: string, years: number): string {
   return storedDay(date);
 }
 /** "8 January 2027", in the person's own locale. */
-export function longDate(date: Date, locale?: string): string {
+export function longDate(date: Date, locale = dateLocale()): string {
   return date.toLocaleDateString(locale, {
     day: "numeric",
     month: "long",
@@ -39,7 +41,7 @@ export function longDate(date: Date, locale?: string): string {
   });
 }
 /** "Fri 8 Jan". */
-export function shortDate(date: Date, locale?: string): string {
+export function shortDate(date: Date, locale = dateLocale()): string {
   return date.toLocaleDateString(locale, {
     weekday: "short",
     day: "numeric",
@@ -54,7 +56,7 @@ const inDays = (days: number) =>
 export function expiryText(
   item: Pick<WalletItemData, "expires" | "kind" | "tags" | "credential">,
   now: Date,
-  locale?: string,
+  locale = dateLocale(),
 ): string | undefined {
   if (!item.expires) return undefined;
   const days = daysUntil(item.expires, now);

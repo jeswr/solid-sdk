@@ -1,9 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
+
 import { type MediaRecord, mediaStats } from "@jeswr/solid-media-log";
+import { dateLocale } from "@/lib/dates";
 import { localMediaDate, SHELF_KINDS, type ShelfKind, shelfKind, sortMedia } from "./view";
 
 export const MONTHS = Array.from({ length: 12 }, (_, month) =>
-  new Date(Date.UTC(2026, month, 1)).toLocaleDateString(undefined, {
+  new Date(Date.UTC(2026, month, 1)).toLocaleDateString(dateLocale(), {
     month: "short",
     timeZone: "UTC",
   }),

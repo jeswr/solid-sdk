@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** How Trips writes dates and times: a booking's own clock, in words people use. */
+
 import {
   bookingMinutes,
   isAllDay,
@@ -8,16 +9,14 @@ import {
   type TripDay,
   type TripMoment,
 } from "@jeswr/solid-trips";
+import { dateLocale } from "@/lib/dates";
 
 const DAY = 86_400_000;
 const noon = (date: string) => new Date(`${date.slice(0, 10)}T12:00:00Z`);
-const style = (options: Intl.DateTimeFormatOptions) => {
-  const own = new Intl.DateTimeFormat(undefined, { ...options, timeZone: "UTC" });
-  return (date: string, locale?: string) =>
-    (locale ? new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }) : own).format(
-      noon(date),
-    );
-};
+const style =
+  (options: Intl.DateTimeFormatOptions) =>
+  (date: string, locale = dateLocale()) =>
+    new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }).format(noon(date));
 /** "Fri 8 Jan", in the reader's own date format. */
 export const shortDay = style({ weekday: "short", day: "numeric", month: "short" });
 /** "Friday 8 January", in the reader's own date format. */

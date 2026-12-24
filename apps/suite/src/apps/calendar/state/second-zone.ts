@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+import { dateLocale } from "@/lib/dates";
 import { instantToWallClock, secondaryZoneDisplay } from "../lib/tz";
 import { useStoredSetting } from "./stored-setting";
 import { localZone } from "./time-zone";
@@ -87,12 +88,13 @@ export function zoneCity(zone: string): string {
   return (zone.split("/").at(-1) as string).replaceAll("_", " ");
 }
 
-const dayName = new Intl.DateTimeFormat(undefined, {
-  weekday: "short",
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-});
+const dayName = () =>
+  new Intl.DateTimeFormat(dateLocale(), {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
 
 export interface SecondZoneColumn {
   /** The second zone's clock at each hour line of `shown`. */
@@ -146,7 +148,7 @@ export function secondZoneColumn(
     }
     let label = `Times in ${zoneCity(zone)} (${names[0]}) and ${zoneCity(viewerZone)} (${names[1]})`;
     if (!changes.length) return { hours, names, label };
-    const when = (day: string) => dayName.format(utcWall(day));
+    const when = (day: string) => dayName().format(utcWall(day));
     let note = changes
       .map((change) => `${zoneCity(change.zone)} changes its clocks on ${when(change.day)}`)
       .join(". ");

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+
 import {
   dayKey,
   type EntryData,
@@ -8,6 +9,7 @@ import {
   markdownToPlainText,
 } from "@jeswr/solid-journal";
 import { searchTerms } from "@/apps/bookmarks/lib/highlight";
+import { dateLocale } from "@/lib/dates";
 
 /** The title, or the opening words of an entry without one. */
 export function entryHeading(entry: Pick<EntryData, "title" | "text">): string {
@@ -16,7 +18,7 @@ export function entryHeading(entry: Pick<EntryData, "title" | "text">): string {
 }
 const noon = (day: string) => new Date(`${day}T12:00:00Z`);
 /** "Wednesday 23 December" as the reader writes it, with the year once it is not this one. */
-export function dayName(day: string, today: string, locale?: string): string {
+export function dayName(day: string, today: string, locale = dateLocale()): string {
   return noon(day).toLocaleDateString(locale, {
     weekday: "long",
     day: "numeric",
@@ -30,7 +32,7 @@ export function relativeDay(day: string, today: string): string | undefined {
   const days = (noon(today).getTime() - noon(day).getTime()) / 86_400_000;
   return days === 0 ? "Today" : days === 1 ? "Yesterday" : undefined;
 }
-export function timeOfDay(date: Date, locale?: string): string {
+export function timeOfDay(date: Date, locale = dateLocale()): string {
   return date.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
 }
 
@@ -112,7 +114,7 @@ export function moodHistory(entries: readonly EntryData[], now: Date, days: numb
   return { points, averages };
 }
 /** The same moods as numbers, a month a row, newest first. */
-export function moodMonths(entries: readonly EntryData[], timeZone: string, locale?: string) {
+export function moodMonths(entries: readonly EntryData[], timeZone: string, locale = dateLocale()) {
   const months = new Map<string, Record<Mood, number>>();
   for (const { created, mood } of entries) {
     if (!mood) continue;

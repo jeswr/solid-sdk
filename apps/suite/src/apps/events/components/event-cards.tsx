@@ -5,6 +5,7 @@ import { Badge, IconButton } from "@jeswr/suite-ui";
 import { Mail, X } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { dateLocale } from "@/lib/dates";
 import { hostOf, moment, period } from "../lib/format";
 import { type InvitedRow, responseText, senderText } from "../lib/invitations";
 import { replyOverview, tallyText } from "../lib/overview";
@@ -32,7 +33,7 @@ function Card({
       <div className="ev-date" aria-hidden="true">
         {date ? (
           <>
-            <span>{date.toLocaleDateString(undefined, { month: "short" })}</span>
+            <span>{date.toLocaleDateString(dateLocale(), { month: "short" })}</span>
             <strong>{date.getDate()}</strong>
           </>
         ) : (

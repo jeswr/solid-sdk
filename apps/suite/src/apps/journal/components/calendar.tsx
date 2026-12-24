@@ -5,6 +5,7 @@ import { dayKey, type EntryData } from "@jeswr/solid-journal";
 import { Button, IconButton } from "@jeswr/suite-ui";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import { entryHeading } from "../lib/entries";
 
 /** A month of writing. `mini` fits the sidebar; the full size names each day's entry. */
@@ -31,7 +32,7 @@ export function JournalCalendar({
   const step = (by: number) => setMonth(new Date(month.getFullYear(), month.getMonth() + by, 1));
   // 1 January 2024 was a Monday.
   const weekdays = Array.from({ length: 7 }, (_, index) =>
-    new Date(2024, 0, index + 1).toLocaleDateString(undefined, { weekday: "short" }),
+    new Date(2024, 0, index + 1).toLocaleDateString(dateLocale(), { weekday: "short" }),
   );
   const prefix = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, "0")}`;
   return (
@@ -40,7 +41,7 @@ export function JournalCalendar({
       aria-label={mini ? "Month" : "Writing calendar"}
     >
       <div className="jn-row">
-        <h2>{month.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</h2>
+        <h2>{month.toLocaleDateString(dateLocale(), { month: "long", year: "numeric" })}</h2>
         <div className="jn-step">
           <IconButton label="Previous month" variant="ghost" onClick={() => step(-1)}>
             <ChevronLeft aria-hidden="true" size={18} />
@@ -77,7 +78,7 @@ export function JournalCalendar({
               disabled={key > today && !count}
               aria-current={key === today ? "date" : undefined}
               aria-pressed={selected === undefined ? undefined : selected === key}
-              aria-label={`${new Date(month.getFullYear(), month.getMonth(), index + 1).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}: ${count} ${count === 1 ? "entry" : "entries"}`}
+              aria-label={`${new Date(month.getFullYear(), month.getMonth(), index + 1).toLocaleDateString(dateLocale(), { day: "numeric", month: "long", year: "numeric" })}: ${count} ${count === 1 ? "entry" : "entries"}`}
               onClick={() => select(key)}
             >
               <span>{index + 1}</span>

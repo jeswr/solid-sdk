@@ -9,7 +9,7 @@
  * pipeline (hide dot-names → filter → sort, folders first).
  */
 
-import { formatDay } from "@/lib/dates";
+import { dateLocale, formatDay } from "@/lib/dates";
 import type { DriveItem } from "../client/client";
 import { documentNoun } from "../documents/documents";
 import { formatFileSize } from "../files";
@@ -95,7 +95,7 @@ export function orderedRange(range: ModifiedRange): { from?: string; to?: string
 }
 
 /** Chip text for a custom range, e.g. "1 Nov 2026 – 5 Nov 2026", "From 1 Nov 2026". */
-export function modifiedRangeLabel(range: ModifiedRange, locale?: string): string {
+export function modifiedRangeLabel(range: ModifiedRange, locale = dateLocale()): string {
   const format = (day: string) => formatDay(day, locale);
   const from = parseDay(range.from);
   const to = parseDay(range.to);
@@ -170,7 +170,7 @@ export function viewItems<T extends DriveItem>(
 }
 
 /** The day a moment falls on where the reader is. */
-export function formatLocalDay(date: Date, locale?: string): string {
+export function formatLocalDay(date: Date, locale = dateLocale()): string {
   const part = (value: number, width: number) => String(value).padStart(width, "0");
   return formatDay(
     `${part(date.getFullYear(), 4)}-${part(date.getMonth() + 1, 2)}-${part(date.getDate(), 2)}`,
@@ -179,7 +179,11 @@ export function formatLocalDay(date: Date, locale?: string): string {
 }
 
 /** "Modified" text: relative within 7 days, else a medium date. */
-export function formatModified(date: Date | undefined, now = new Date(), locale?: string): string {
+export function formatModified(
+  date: Date | undefined,
+  now = new Date(),
+  locale = dateLocale(),
+): string {
   if (!date) return "—";
   const diff = now.getTime() - date.getTime();
   if (diff >= 0 && diff < 7 * DAY) {

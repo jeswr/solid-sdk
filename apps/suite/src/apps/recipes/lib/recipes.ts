@@ -10,7 +10,7 @@ import {
   type RecipeRecord,
   validateRecipe,
 } from "@jeswr/solid-recipe";
-import { formatDays } from "@/lib/dates";
+import { dateLocale, formatDays } from "@/lib/dates";
 
 export type RecipeSort = "newest" | "name" | "quickest" | "rating";
 export interface RecipeFilter {
@@ -91,25 +91,25 @@ export function weekDays(day: string, offset = 0): string[] {
   );
 }
 // Days are written the reader's own way; the examples are British. Tests name a locale.
-const say = (day: string, options: Intl.DateTimeFormatOptions, locale?: string) =>
+const say = (day: string, options: Intl.DateTimeFormatOptions, locale = dateLocale()) =>
   new Date(`${day}T00:00:00Z`)
     .toLocaleDateString(locale, { ...options, timeZone: "UTC" })
     // "Fri, 8 Jan" reads better in a line of text without its comma.
     .replace(/^(\p{L}+), (?=\d)/u, "$1 ");
 /** "Fri 8 Jan" */
-export const shortDay = (day: string, locale?: string) =>
+export const shortDay = (day: string, locale = dateLocale()) =>
   say(day, { weekday: "short", day: "numeric", month: "short" }, locale);
 /** "Friday 8 January" */
-export const longDay = (day: string, locale?: string) =>
+export const longDay = (day: string, locale = dateLocale()) =>
   say(day, { weekday: "long", day: "numeric", month: "long" }, locale);
 /** "Friday", or "Fri" */
-export const weekdayName = (day: string, weekday: "long" | "short", locale?: string) =>
+export const weekdayName = (day: string, weekday: "long" | "short", locale = dateLocale()) =>
   say(day, { weekday }, locale);
 /** "8 Jan" */
-export const dayAndMonth = (day: string, locale?: string) =>
+export const dayAndMonth = (day: string, locale = dateLocale()) =>
   say(day, { day: "numeric", month: "short" }, locale);
 /** "21–27 Dec 2026" */
-export const weekLabel = (days: readonly string[], locale?: string) =>
+export const weekLabel = (days: readonly string[], locale = dateLocale()) =>
   formatDays(days[0] as string, days[6] as string, locale);
 /** The days a recipe is planned for, in date order, from every week's plan. */
 export function plannedDays(plans: readonly PlanRecord[], subject: string): string[] {
@@ -122,7 +122,7 @@ export function plannedDays(plans: readonly PlanRecord[], subject: string): stri
     .sort();
 }
 /** "Mon 21 Dec, Thu 24 Dec and 2 more days" */
-export function listDays(days: readonly string[], locale?: string): string {
+export function listDays(days: readonly string[], locale = dateLocale()): string {
   const shown = days.slice(0, 3).map((day) => shortDay(day, locale));
   const more = days.length - shown.length;
   if (more) shown.push(`${more} more ${more === 1 ? "day" : "days"}`);

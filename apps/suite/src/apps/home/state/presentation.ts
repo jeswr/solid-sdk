@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+
 import { type TypedViewData, typedViewRegistry } from "@jeswr/suite-ui";
 import { canonicalize, NS } from "@jeswr/suite-vocab";
+import { dateLocale } from "@/lib/dates";
 import { encodeRef } from "../../../lib/refs";
 import { type DomainItem, nameFromUrl, sortItems } from "../lib/model/discovery";
 import type { DataCategory, HomeApp } from "../lib/model/domains";
@@ -144,7 +146,7 @@ export function relativeTime(value: string, now: number): string {
 
 /** A clock time for "as of" lines, in the viewer's locale (e.g. "9:05 AM"). */
 export function asOfTime(value: number): string {
-  return new Date(value).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return new Date(value).toLocaleTimeString(dateLocale(), { hour: "numeric", minute: "2-digit" });
 }
 
 export function itemTitle(item: DomainItem): string {
