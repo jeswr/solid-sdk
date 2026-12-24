@@ -619,8 +619,8 @@ export function createSolidDriveClient(options: {
   const view = wacView(bridge, storageUrl);
   // Access read before a write of our own says nothing about access after it.
   const http = alreadyBridged(async (input, init) => {
-    const method = init?.method ?? (input instanceof Request ? input.method : "GET");
-    if (/^(GET|HEAD)$/i.test(method)) return view(input, init);
+    const reads = !(input instanceof Request) && /^(GET|HEAD)$/i.test(init?.method ?? "GET");
+    if (reads) return view(input, init);
     try {
       return await view(input, init);
     } finally {
