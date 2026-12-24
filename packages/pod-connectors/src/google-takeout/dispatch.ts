@@ -3,6 +3,7 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { DataFactory, Store } from "n3";
 import type { FileImportContext, FileImportOutcome, ImportFile } from "../core/file-import.js";
+import { pagedContext } from "../core/paged.js";
 import { PROV } from "../core/provenance.js";
 import type { NormalisedDoc } from "../core/types.js";
 import { CLASSES } from "../core/vocab.js";
@@ -264,6 +265,8 @@ export async function importArchive(
   options: ArchiveOptions = {},
 ): Promise<FileImportOutcome> {
   entries ??= await zipDirectory(file);
+  // Activity, places and fitness are lists of any length; one snapshot can take several pages.
+  const lists = pagedContext(ctx);
   let skipped = 0;
   const unsupported = new Set<string>();
   const contacts = new Map<string, string>();
@@ -377,7 +380,7 @@ export async function importArchive(
           retired,
         });
     }
-    if (doc.dataset.size) await ctx.write({ ...doc, writeMode: "merge" });
+    if (doc.dataset.size) await lists.write({ ...doc, writeMode: "merge" });
   };
   const mergeContactIndex = (current: ReadonlyMap<string, string>) =>
     writeContactIndex(
@@ -513,7 +516,7 @@ export async function importArchive(
               }
               // Edge stays continue the stored stays they fall inside (read before any write).
               const retired = new Map<number, Stay>();
-              const stays = await adoptStoredEdges(result, ctx, ctx.read, retired);
+              const stays = await adoptStoredEdges(result, ctx, lists.read, retired);
               const derived = new Set(stays.map((stay) => stay.start));
               const months = new Set(result.coveredUntil?.keys());
               for (const start of retired.keys()) months.add(staySlug(start));
@@ -648,7 +651,7 @@ export async function importArchive(
   );
   for (const { doc, product, subjects, window, derived, retired } of snapshots.values()) {
     if (incomplete.has(product)) continue;
-    const existing = await ctx.read(doc.slug);
+    const existing = await lists.read(doc.slug);
     // Records.json speaks only for its window and for the stays it derived: any other stored
     // stay that starts before the window or ends after it is kept.
     const keep =
@@ -676,18 +679,18 @@ export async function importArchive(
           keep.add(key);
       }
       if (!removing && !subjects.size) {
-        ctx.releaseRead?.(doc.slug);
+        lists.releaseRead?.(doc.slug);
         continue;
       }
     }
     if (!keep.size) {
-      if (existing) await ctx.remove(doc.slug);
+      if (existing) await lists.remove(doc.slug);
     } else {
       if (!existing) throw new Error("Takeout snapshot disappeared before reconciliation.");
       const dataset = new Store();
       for (const quad of existing)
         if (keep.has(`${quad.subject.termType}:${quad.subject.value}`)) dataset.add(quad);
-      await ctx.write({ ...doc, dataset });
+      await lists.write({ ...doc, dataset });
     }
   }
   if (hasContacts && !cappedProducts.has("contacts")) {

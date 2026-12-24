@@ -36,15 +36,19 @@ export interface ExportGuide {
   readonly chooseFile: string;
   /** Something that a person should know before they start or import. */
   readonly note?: string;
+  /** How to bring what was added up to date, months later; absent when the service has closed. */
+  readonly later?: string;
   /** The same kind of file from particular providers (banks). */
   readonly variants?: readonly ExportGuideVariant[];
   readonly source: ExportGuideSource;
 }
 
 const CHECKED = "2026-12-23";
-const official = (url: string): ExportGuideSource => ({
+const LATER =
+  "To bring it up to date later, get a new file and add it here. What you already have is not added twice.";
+const official = (url: string, checkedAt = CHECKED): ExportGuideSource => ({
   url,
-  checkedAt: CHECKED,
+  checkedAt,
   basis: "official",
 });
 const community = (url: string): ExportGuideSource => ({
@@ -67,6 +71,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     wait: "Spotify prepares the file and tells you when it is ready. It is not instant.",
     chooseFile: "Choose the ZIP as it is. You do not need to unzip it.",
     note: "Plays from private sessions, and details such as your IP address, are left out.",
+    later: LATER,
     source: official("https://support.spotify.com/us/article/data-rights-and-privacy-settings/"),
   },
   netflix: {
@@ -81,7 +86,8 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     wait: "The file downloads straight away.",
     chooseFile: "Choose the CSV file that Netflix downloads.",
     note: "Each profile has its own file. You can add several, and they are listed together.",
-    source: official("https://help.netflix.com/en/node/101917"),
+    later: LATER,
+    source: official("https://help.netflix.com/en/node/101917", "2026-12-24"),
   },
   "amazon-orders": {
     recognisedAs: "your Amazon order history",
@@ -95,6 +101,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     wait: "Amazon prepares the files and emails you. This often takes a few days.",
     chooseFile: "Choose the ZIP that holds your orders, or the order history CSV inside it.",
     note: "If you shop on another Amazon site, sign in there and look for the same request in your account. You can add both files.",
+    later: LATER,
     source: official(
       "https://www.amazon.com/gp/help/customer/display.html?nodeId=TP1zlemejtTn6pwYKS",
     ),
@@ -109,6 +116,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     requestUrl: "https://myprivacy.uber.com/privacy/exploreyourdata/download",
     wait: "Uber lets you know when the download is ready.",
     chooseFile: "Choose the ZIP, or the trips file in its Rider folder.",
+    later: LATER,
     source: official("https://help.uber.com/h/3d476006-87a4-4404-ac1e-216825414e05"),
   },
   "apple-health": {
@@ -122,6 +130,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     wait: "Your iPhone makes the file while you wait. Years of data can take a few minutes.",
     chooseFile: "Choose the ZIP as it is. You do not need to unzip it.",
     note: "Workouts are added. Steps, heart rate and other measurements are not.",
+    later: LATER,
     source: official("https://support.apple.com/guide/iphone/iph5ede58c3d/ios"),
   },
   whatsapp: {
@@ -135,6 +144,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     wait: "WhatsApp makes the file straight away.",
     chooseFile: "Choose the text file, or the ZIP if WhatsApp gives you one.",
     note: "Each file holds one chat. You can add several, and a newer file of the same chat adds only what is new. Keep the name WhatsApp gives the file, because it names the chat.",
+    later: LATER,
     source: official("https://faq.whatsapp.com/1180414079177245"),
   },
   goodreads: {
@@ -147,6 +157,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     requestUrl: "https://www.goodreads.com/review/import",
     wait: "A large library can take a few minutes.",
     chooseFile: "Choose the CSV file you download.",
+    later: LATER,
     source: general("https://help.goodreads.com/s/article/000001100"),
   },
   steam: {
@@ -159,6 +170,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     requestUrl: "https://help.steampowered.com/en/accountdata",
     wait: "Steam says on the page how long it needs.",
     chooseFile: "Choose the ZIP, or the JSON file that lists your games.",
+    later: LATER,
     source: general("https://help.steampowered.com/en/accountdata"),
   },
   chatgpt: {
@@ -166,12 +178,13 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     steps: [
       "Open ChatGPT and go to Settings, then Data controls.",
       "Choose Export data, then Confirm export.",
-      "Download the ZIP from the link ChatGPT emails you.",
+      "Download the ZIP from the link ChatGPT sends you.",
     ],
     requestUrl: "https://chatgpt.com",
-    wait: "The link arrives by email and stops working after 24 hours.",
+    wait: "It can take up to 7 days. The link arrives by email or text, and stops working after 24 hours.",
     chooseFile: "Choose the ZIP as it is. You do not need to unzip it.",
-    source: official("https://help.openai.com/en/articles/7260999"),
+    later: LATER,
+    source: official("https://help.openai.com/en/articles/7260999", "2026-12-24"),
   },
   "bank-statements": {
     recognisedAs: "a bank statement",
@@ -184,6 +197,8 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     wait: "Most banks give you the file straight away.",
     chooseFile: "Choose the CSV, OFX or QFX file. A PDF statement cannot be read.",
     note: "Download one account at a time.",
+    later:
+      "To bring it up to date later, download the days since then and add them here. The dates can overlap: payments that are already there are not added twice.",
     variants: [
       {
         name: "Monzo",
@@ -240,7 +255,9 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     wait: "Google says most exports arrive the same day, though large ones can take several days.",
     chooseFile: "Choose the ZIP as it is. If Google split it into parts, add them one at a time.",
     note: "The download link stops working after about a week. Contacts are listed in Home; to have them in the Contacts app too, open the ZIP and add its contacts file there.",
-    source: official("https://support.google.com/accounts/answer/3024190"),
+    later:
+      "To bring it up to date later, choose scheduled exports: Google makes a new file every 2 months for a year. Add each one here. What you already have is not added twice.",
+    source: official("https://support.google.com/accounts/answer/3024190", "2026-12-24"),
   },
   letterboxd: {
     recognisedAs: "your Letterboxd films",
@@ -252,6 +269,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     requestUrl: "https://letterboxd.com/settings/data/",
     wait: "Letterboxd makes the ZIP when you ask for it.",
     chooseFile: "Choose the ZIP as it is. You do not need to unzip it.",
+    later: LATER,
     source: official("https://support.letterboxd.com/hc/en-us/articles/15179196880911"),
   },
   pocket: {
@@ -275,6 +293,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     wait: "The StoryGraph tells you when the file is ready.",
     chooseFile: "Choose the CSV file.",
     note: "A reading log exported from Open Library works here too.",
+    later: LATER,
     source: community("https://roadmap.thestorygraph.com/requests-ideas/posts/export-csv"),
   },
   telegram: {
@@ -288,6 +307,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     wait: "Telegram makes the file while you wait.",
     chooseFile: "Choose result.json from the export folder.",
     note: "Photos and other attachments are listed by name, not copied.",
+    later: LATER,
     source: official("https://telegram.org/blog/export-and-more"),
   },
   garmin: {
@@ -300,6 +320,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     requestUrl: "https://www.garmin.com/account/datamanagement/",
     wait: "Garmin emails you when the file is ready. It is not instant.",
     chooseFile: "Choose the ZIP as it is. A list of activities saved as CSV works too.",
+    later: LATER,
     source: general("https://support.garmin.com/en-US/?faq=q22kMdCbU23NUT2Wmspz16"),
   },
   whoop: {
@@ -313,6 +334,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     wait: "The email usually arrives within 24 hours. Its link stops working after 7 days.",
     chooseFile: "Choose the ZIP as it is. You do not need to unzip it.",
     note: "Sleep, heart rate and workouts are added. WHOOP’s own scores and your journal are not.",
+    later: LATER,
     source: community("https://community.whoop.com/t/9225"),
   },
   strava: {
@@ -327,7 +349,8 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     wait: "Strava says that this may take a few hours.",
     chooseFile: "Choose the ZIP as it is. You do not need to unzip it.",
     note: "The date, time, distance and type of each activity are added, not the route. Adding the same activity as a GPX, FIT or TCX file as well would count it twice.",
-    source: official("https://support.strava.com/hc/en-us/articles/216918437"),
+    later: LATER,
+    source: official("https://support.strava.com/hc/en-us/articles/216918437", "2026-12-24"),
   },
   reddit: {
     recognisedAs: "your Reddit saves and communities",
@@ -340,6 +363,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     wait: "Reddit may take up to 30 days.",
     chooseFile: "Choose the ZIP as it is. You do not need to unzip it.",
     note: "Only what you saved and the communities you joined are read. Messages, votes and IP addresses are not.",
+    later: LATER,
     source: general("https://www.reddit.com/settings/data-request"),
   },
   "activity-files": {
@@ -351,6 +375,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     ],
     wait: "Most services give you the file straight away.",
     chooseFile: "Choose one GPX, FIT or TCX file, or a ZIP of them.",
+    later: LATER,
     source: general("https://support.strava.com/hc/en-us/articles/216918437"),
   },
 };

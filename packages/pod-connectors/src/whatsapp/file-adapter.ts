@@ -81,6 +81,7 @@ interface RawMessage {
 export const whatsappFileAdapter: FileImportAdapter = {
   vocabMap,
   metadata,
+  paged: true,
   accept: ".txt,text/plain",
   fileHint:
     "In WhatsApp, open a chat → ⋯ → More → Export chat → Without media. Select the resulting _chat.txt.",

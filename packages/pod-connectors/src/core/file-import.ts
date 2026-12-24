@@ -26,6 +26,7 @@ import { abortablePodWriter, unlessAborted } from "./abort.js";
 import { IntegrationSyncError, PrivateDestinationError } from "./errors.js";
 import type { ImportReport } from "./import-runner.js";
 import { createImportSession, type StoredRecordOptions } from "./import-session.js";
+import { pagedContext } from "./paged.js";
 import type {
   BinaryDoc,
   ConnectorStateOptions,
@@ -101,6 +102,11 @@ export interface FileImportAdapter {
    * about the files the adapter actually reads, including supported archives.
    */
   readonly accept: string;
+  /**
+   * The adapter's documents are lists that can outgrow one document (years of messages or
+   * viewings): `ctx` keeps each in as many pages as it needs. See `paged.ts`.
+   */
+  readonly paged?: boolean;
   /** Adapter enforces streaming byte caps itself; bypass the whole-upload cap. */
   readonly streaming?: boolean;
   /**
@@ -178,7 +184,7 @@ export async function runFileImport(opts: RunFileImportOptions): Promise<ImportR
   let skipped = 0;
   try {
     let removed = false;
-    const outcome = await adapter.importFile(file, {
+    const context: FileImportContext = {
       webId: opts.podWriter.webId,
       maxRows: MAX_ROWS,
       cursor: opts.cursor ?? opts.state?.cursor,
@@ -197,7 +203,8 @@ export async function runFileImport(opts: RunFileImportOptions): Promise<ImportR
         removed = true;
       }),
       signal,
-    });
+    };
+    const outcome = await adapter.importFile(file, adapter.paged ? pagedContext(context) : context);
     await session.waitForPrivateWrites();
     signal?.throwIfAborted();
     skipped += outcome?.skipped ?? 0;

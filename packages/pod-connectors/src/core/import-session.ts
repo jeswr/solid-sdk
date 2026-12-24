@@ -66,20 +66,29 @@ export interface RecordCounts {
 const HOLDERS: ReadonlySet<string> = new Set(["http://www.w3.org/2006/vcard/ns#AddressBook"]);
 const { namedNode, quad } = DataFactory;
 const RDF_TYPE = namedNode("http://www.w3.org/1999/02/22-rdf-syntax-ns#type");
-/** What a subject says, without where it came from. Blank nodes are renamed by every read. */
-function statements(dataset: DatasetCore, subject: string): string {
-  const said: string[] = [];
-  for (const { predicate, object } of dataset.match(namedNode(subject)))
+const GENERATED_BY = namedNode(`${PROV}wasGeneratedBy`);
+/**
+ * What each of these subjects says, without where it came from. Read in one pass: asking a large
+ * store about one subject takes time in proportion to the whole store.
+ */
+function statements(dataset: DatasetCore, subjects: ReadonlySet<string>): Map<string, string> {
+  const said = new Map<string, string[]>();
+  for (const { subject, predicate, object } of dataset) {
+    if (subject.termType !== "NamedNode" || !subjects.has(subject.value)) continue;
+    const known = said.get(subject.value) ?? [];
+    said.set(subject.value, known);
     if (!predicate.value.startsWith(PROV))
-      said.push(
+      known.push(
         JSON.stringify([
           predicate.value,
           object.termType,
+          // Blank nodes are renamed by every read.
           object.termType === "BlankNode" ? "" : object.value,
           ...(object.termType === "Literal" ? [object.datatype.value, object.language] : []),
         ]),
       );
-  return said.sort().join();
+  }
+  return new Map([...said].map(([subject, lines]) => [subject, lines.sort().join()]));
 }
 
 /** How a host protects records that earlier runs or a person stored. */
@@ -183,14 +192,18 @@ export function createImportSession(
     const total = recordCounts.get(url) ?? { added: 0, updated: 0, unchanged: 0 };
     recordCounts.set(url, total);
     const main = classes.filter((name) => !HOLDERS.has(name)).map((name) => namedNode(name));
-    for (const subject of records) {
-      const node = namedNode(subject);
-      if (!main.some((type) => after.has(quad(node, RDF_TYPE, type)))) continue;
-      if (!before?.match(node).size) total.added++;
-      else if (new Provenance(subject, before, DataFactory).generatedBy.has(activityUrl)) continue;
-      else if (statements(before, subject) === statements(after, subject)) total.unchanged++;
+    const counted = new Set<string>();
+    for (const subject of records)
+      if (main.some((type) => after.has(quad(namedNode(subject), RDF_TYPE, type))))
+        counted.add(subject);
+    const stored = before && statements(before, counted);
+    const now = stored?.size ? statements(after, counted) : undefined;
+    const run = namedNode(activityUrl);
+    for (const subject of counted)
+      if (!stored?.has(subject)) total.added++;
+      else if (before?.has(quad(namedNode(subject), GENERATED_BY, run))) continue;
+      else if (stored.get(subject) === now?.get(subject)) total.unchanged++;
       else total.updated++;
-    }
   }
   const privateImport = requiresPrivateDestination(id);
   let privacyRefused: Promise<PrivateDestinationError> | undefined;
