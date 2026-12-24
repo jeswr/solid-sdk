@@ -114,8 +114,9 @@ The assistant sees four tools.
   Refusal messages the engine sends are still handed on. `unknown` carries `interrupted`
   (the adapter stopped while running the proposal and nothing it held could be
   attributed) or `approval-outcome-unknown`: the committed record cannot decide yet,
-  because no saved checkpoint verifies or rows past it exist. Such a status stays linked
-  and is settled once the record is saved.
+  because no saved checkpoint verifies or rows past it exist, or the operation failed after
+  the engine held its action. Such a status stays linked to its hold and is settled once the
+  record is saved. An operation that fails with nothing held stops with `adapter-error`.
   The committed record is the ledger's physical prefix through the checkpoint the runtime
   last saved with its state, verified to end there. Rows past it are never evidence.
 - `recall` returns labelled facts held in gate memory.
