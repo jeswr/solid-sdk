@@ -9,7 +9,7 @@ description: Use when discovering or registering Solid classes with @jeswr/pod-t
 # @jeswr/pod-type-index
 
 Read README.md and `skills/solid-type-index/SKILL.md` before changing this package.
-`createTypeIndex({ storage, features, profile, fetch? })` exposes `find`, `findAll`, `register`,
+`createTypeIndex({ storage, features, profile, fetch?, ownerOnlyInside? })` exposes `find`, `findAll`, `register`,
 `unregister`, and LWS `listClasses`. The factory is synchronous and performs no requests.
 Use only the public storage-client surface for storage I/O. The optional guarded authenticated
 fetch is exclusively for LWS QUERY; absence fails closed. Never reach into storage backends.
@@ -20,7 +20,9 @@ pointers for older clients. Bootstrap only confirmed 404s with exact-name create
 strong ETags for edits. Re-read and reconcile on conflict with at most two retries. New writes use
 suite-vocab canonical classes and the generated entities in `src/generated/model.js`.
 Do not overwrite an unreadable document or grant permissions implicitly. The caller's access layer
-must provision owner-only private destinations. Preserve profile readability and unrelated RDF. Before mutations, reject known auxiliary URLs and
+must provision owner-only private destinations. A pod whose server reports
+nobody's access (Community Solid Server with ACP) gets its first index only when `ownerOnlyInside`
+answers `true` from the access documents (see the README). Preserve profile readability and unrelated RDF. Before mutations, reject known auxiliary URLs and
 targets advertised by HTTP metadata on the inspected documents and parents. Every existing
 index needs `solid:TypeIndex` on its document URL. Discovery still reads legacy untyped indexes.
 A Solid profile outside storage throws `StorageError('scope')` at construction. Construct the

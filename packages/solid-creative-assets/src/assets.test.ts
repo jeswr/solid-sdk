@@ -72,6 +72,20 @@ describe("asset description documents round trip", () => {
     expect(parsedSplat?.asset.encodingFormat).toBe("application/x-gaussian-splat");
   });
 
+  // encodingFormat is free text, so a reader needs no release to accept a format a store adds.
+  it.each([
+    ["audio", "audio/aac", ".aac"],
+    ["audio", "audio/aiff", ".aiff"],
+    ["model3d", "model/obj", ".obj"],
+    ["model3d", "application/octet-stream", ".fbx"],
+  ] as const)("round-trips %s stored as %s", (kind, encodingFormat, extension) => {
+    const input: AssetDescription = {
+      kind,
+      asset: { contentUrl: `https://pod.example/f${extension}`, encodingFormat },
+    };
+    expect(parseAssetDocument(DOC, buildAssetDocument(DOC, input))).toEqual(input);
+  });
+
   it("round-trips the smallest asset (contentUrl only)", () => {
     const minimal: AssetDescription = {
       kind: "image",
