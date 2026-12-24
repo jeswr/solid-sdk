@@ -531,3 +531,119 @@ describe("days and progress that nobody has measured", () => {
     ],
   );
 });
+
+describe("music that was played", () => {
+  const song = (title: string, by: string, ...plays: string[]) =>
+    make("media", title, { facts: [fact("type", "song"), fact("by", by)], plays });
+  const items = [
+    song("Blue Hour", "Mira & the Tides", "2026-11-02T10:00:00Z", "2026-12-22T08:00:00Z"),
+    song("Low Tide", "Juniper Coast", "2026-12-21T08:00:00Z", "2026-12-23T07:15:00Z"),
+    song("Driftwood", "Juniper Coast", "2026-12-23T07:20:00Z"),
+    make("media", "Winter Song", { facts: [fact("type", "song")] }),
+    make("media", "Ghent weekend", {
+      text: "Low Tide\nBlue Hour",
+      facts: [fact("type", "playlist"), fact("songs", "2")],
+    }),
+    make("media", "Empty list", { facts: [fact("type", "playlist")] }),
+    // Not to be taken for the band.
+    make("contact", "Remy Coast"),
+  ];
+  holds(
+    [
+      ["What have I been listening to?", "“Driftwood” by Juniper Coast, “Low Tide”", "Blue Hour"],
+      ["What did I listen to yesterday?", "“Blue Hour”", "!Low Tide"],
+      ["What did I listen to in October?", "nothing in October"],
+      ["What was the last song I played?", "“Driftwood” by Juniper Coast, today", "at 07:20"],
+      ["Who do I listen to most?", "Juniper Coast most: three times", "Mira & the Tides (2)"],
+      ["Who did I listen to most in November?", "Mira & the Tides most in November", "!Juniper"],
+      ["What is my favourite band?", "Juniper Coast"],
+      ["What are my most played songs?", "2 songs share the first place", "!Driftwood"],
+      ["Who did I listen to most in October?", "nothing in October"],
+      ["How many songs did I play this week?", "four songs, 3 of them different"],
+      ["How many songs did I play in October?", "nothing in October"],
+      ["When did I last play Juniper Coast?", "“Driftwood” by Juniper Coast today"],
+      ["When did I last listen to Blue Hour?", "yesterday, Tuesday 22 December at 08:00"],
+      ["How often do I listen to Juniper Coast?", "three times"],
+      ["How often did I listen to Juniper Coast in October?", "doesn't have", "in October"],
+      ["Who sings Blue Hour?", "“Blue Hour” by Mira & the Tides."],
+      ["What's on my Ghent weekend playlist?", "two songs: “Low Tide” and “Blue Hour”"],
+      ["What is on my empty list playlist?", "has no songs"],
+      ["What playlists do I have?", "“Ghent weekend”", "!Low Tide"],
+    ],
+    items,
+  );
+  it.each([
+    "Who sings Winter Song?",
+    "When did I last play tennis?",
+    "What's on my running playlist?",
+  ])("does not make up an answer to %s", (question) => {
+    expect(answerQuestion(question, items, options).kind).toBe("not-found");
+  });
+  it("says nothing about plays in a pod that has none", () => {
+    const { text } = answerQuestion("What have I been listening to?", calendar, options);
+    expect(text).not.toContain("played");
+  });
+});
+
+describe("symptoms in the food diary", () => {
+  const symptom = (title: string, date: string, severity?: string, text?: string) =>
+    make("other", title, {
+      app: "health",
+      date,
+      ...(text ? { text } : {}),
+      facts: [fact("type", "symptom"), ...(severity ? [fact("severity", severity)] : [])],
+    });
+  const items = [
+    symptom("Headache", "2026-12-15T16:30:00Z", "4 out of 10", "After a day at the screen."),
+    symptom("Headache", "2026-11-02T09:00:00Z"),
+    symptom("Bloating", "2026-12-21T15:00:00Z", "3 out of 10"),
+    make("event", "Haircut", { start: "2026-12-01T10:00:00Z" }),
+  ];
+  holds(
+    [
+      [
+        "When did I last have a headache?",
+        "on Tuesday 15 December at 16:30 (4 out of 10)",
+        "After a day at the screen.",
+      ],
+      ["When was my last headache?", "15 December"],
+      ["How often do I get a headache?", "twice", "15 December"],
+      ["How many headaches did I have in November?", "once in November"],
+      ["How bad was my last headache?", "4 out of 10"],
+      ["Have I had a headache this month?", "Yes.", "15 December"],
+      ["Did I have a headache this week?", "no headache this week", "The last was on", "!Yes"],
+      ["What symptoms have I had this week?", "one symptom", "bloating", "!headache"],
+      ["What symptoms did I have in October?", "no symptoms in October"],
+      ["When did I last have a haircut?", "1 December", "!health diary"],
+    ],
+    items,
+  );
+});
+
+describe("recipes and what goes in them", () => {
+  const items = [
+    make("recipe", "Red lentil dal", {
+      text: "Soft lentils.\nIngredients: 300 g red lentils; 1 onion; For the top:; 30 g butter\nRinse the lentils.",
+    }),
+    make("recipe", "Pear cake", { text: "Ingredients: 4 pears" }),
+    make("recipe", "Plum cake", { text: "Ingredients: 6 plums" }),
+    make("recipe", "Toast"),
+  ];
+  holds(
+    [
+      [
+        "What do I need for the dal?",
+        "300 g red lentils; 1 onion; For the top: 30 g butter.",
+        "I can't tell what you already have.",
+      ],
+      ["What do I need to buy to make the pear cake?", "4 pears", "!plums"],
+      ["What's in the pear cake?", "4 pears"],
+      ["Which recipes use lentils?", "“Red lentil dal”", "!cake"],
+    ],
+    items,
+  );
+  it("does not choose between two cakes, nor invent what is in the toast", () => {
+    for (const question of ["What do I need for the cake?", "What's in the toast?"])
+      expect(answerQuestion(question, items, options).text).not.toMatch(/The recipe .* needs/u);
+  });
+});

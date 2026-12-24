@@ -4,7 +4,7 @@ import { answerQuestion, type PodItem } from "@jeswr/pod-ask";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory, Parser, Store } from "n3";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { fillDemoHealth } from "../../src/apps/ask/lib/demo-health";
+import { fillDemoSamples } from "../../src/apps/ask/lib/demo-samples";
 import { podItems } from "../../src/apps/ask/lib/items";
 import { readPodItems } from "../../src/apps/ask/lib/pod-items";
 import { logDoses } from "../../src/apps/health/lib/data/doses";
@@ -44,7 +44,7 @@ describe("the demo pod", () => {
   beforeAll(async () => {
     vi.useFakeTimers({ now, toFake: ["Date"] });
     const session = await sessionOver();
-    await fillDemoHealth(session);
+    await fillDemoSamples(session);
     items = await itemsOf(session);
     vi.useRealTimers();
   }, 120_000);
@@ -85,13 +85,13 @@ describe("the demo pod", () => {
 describe("filling the demo's part of Health", () => {
   it("leaves a real pod alone", async () => {
     const session = await sessionOver("extension");
-    await fillDemoHealth(session);
+    await fillDemoSamples(session);
     expect(session.fetch).not.toHaveBeenCalled();
   });
   it("lets everything else be answered when Health can't be filled", async () => {
     const session = await sessionOver();
     vi.mocked(session.fetch).mockRejectedValue(new Error("offline"));
-    await expect(fillDemoHealth(session)).resolves.toBeUndefined();
+    await expect(fillDemoSamples(session)).resolves.toBeUndefined();
   });
 });
 

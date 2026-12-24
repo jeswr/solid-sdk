@@ -557,7 +557,7 @@ describe("writing", () => {
     const found = await one(rdf("recipes/soup.ttl", await serializeRecipe(url, soup)));
     expect(found).toMatchObject({
       group: "Dinner",
-      text: "Warm\nIngredients: 1 leek, 2 potatoes\nChop\nSimmer",
+      text: "Warm\nIngredients: 1 leek; 2 potatoes\nChop\nSimmer",
     });
     expect(facts(found)).toEqual({
       "preparation time": "10 minutes",
@@ -731,7 +731,7 @@ describe("photos, films and everything else", () => {
       ),
       rdf("thing", `<> a <https://example.org/ns#Thing>; schema:name "At the top".`),
       rdf(
-        "integrations/song.ttl",
+        "integrations/spotify/music/song.ttl",
         `<#it> a schema:MusicRecording; schema:name "Tide"; schema:byArtist "The Buoys".`,
       ),
       rdf("sheets/a/sheets/1.ttl", `<#it> a <https://example.org/ns#Table>; dct:title "Columns".`),
@@ -744,11 +744,11 @@ describe("photos, films and everything else", () => {
       ["Walks", "health", "Steps by day"],
       ["Boat", "drive", undefined],
       ["At the top", "drive", undefined],
-      ["Tide", "music", undefined],
       ["Away", "drive", undefined],
+      ["Tide", "music", undefined],
     ]);
     expect(items[1]?.href).toMatch(/^\/drive\/p\//);
-    expect(facts(items[3])).toEqual({ type: "song", by: "The Buoys" });
+    expect(facts(items[4])).toEqual({ type: "song", by: "The Buoys" });
   });
 });
 

@@ -373,19 +373,31 @@ export const companions: Answerer = (context) => {
   const terms = reading.terms.filter((term) => !drop.has(term));
   if (!terms.length) return undefined;
   const { period } = reading;
-  const next = having(corpus, terms, ["event", "trip"])
+  // "Dinner with Maya: bring the Lisbon list" is not the way to Lisbon.
+  const coming = having(corpus, terms, ["event", "trip"])
+    .filter(({ entry }) => terms.every((term) => entry.title.has(term) || entry.side.has(term)))
     .flatMap(({ entry }) => {
       const span = occurrence(entry, corpus, false, period);
       return span && !isOver(span, corpus) ? [{ entry, span }] : [];
     })
-    .sort((a, b) => a.span.start.at - b.span.start.at)[0];
-  if (!next) return undefined;
+    .sort((a, b) => a.span.start.at - b.span.start.at);
+  const [first] = coming;
+  if (!first) return undefined;
+  // "Lunch at Carol's" names somebody, though nobody is invited to it.
+  const titledIn = ({ item }: Entry) =>
+    corpus
+      .mentions(`x ${item.title}`)
+      .flatMap(({ people }) => (people.length === 1 ? [clean(people[0]?.name ?? "", 80)] : []));
+  // A trip, its flight and its days in the calendar are one thing. Any of them can say who.
+  const next =
+    coming.find(
+      ({ entry, span }) =>
+        span.start.day <= first.span.lastDay &&
+        (attending(entry, corpus).length || titledIn(entry).length),
+    ) ?? first;
   const { item } = next.entry;
   const names = attending(next.entry, corpus);
-  // "Lunch at Carol's" names somebody, though nobody is invited to it.
-  const titled = corpus
-    .mentions(`x ${item.title}`)
-    .flatMap(({ people }) => (people.length === 1 ? [clean(people[0]?.name ?? "", 80)] : []));
+  const titled = titledIn(next.entry);
   const people = [...new Set(names.length ? names : titled)];
   return result(
     people.length ? "fact" : "not-found",

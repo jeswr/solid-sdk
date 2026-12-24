@@ -21,8 +21,9 @@ import { bestDay, mood } from "./answers/diary.js";
 import { attribute, covered, missingAttribute, owned, reachable, who } from "./answers/facts.js";
 import { clashes, companions, gaps, leaving, whereabouts } from "./answers/gaps.js";
 import { conditions, jabs, medicines, overview, readings, workouts } from "./answers/health.js";
+import { listening, songs } from "./answers/listening.js";
 import { done, list, tasks, topic } from "./answers/lists.js";
-import { cookable, eaten, eatenAt, planned } from "./answers/meals.js";
+import { cookable, eaten, eatenAt, ingredients, planned } from "./answers/meals.js";
 import { messages, unanswered } from "./answers/messages.js";
 import { balances, MONEY_WORDS, payer, spending } from "./answers/money.js";
 import { bringing, gifts, news, priorities, shopping, whatIs, wishes } from "./answers/plan.js";
@@ -30,6 +31,7 @@ import { averages, billDay, moved, owing, regulars, topDay, topPayees } from "./
 import { newestOne, whereIs, worked } from "./answers/recent.js";
 import { aboutAsk, command, myself, shared } from "./answers/self.js";
 import { cells, namedSheet } from "./answers/sheets.js";
+import { symptoms } from "./answers/symptoms.js";
 import { contents, excerpt, guide } from "./answers/text.js";
 import { ticks } from "./answers/ticks.js";
 import {
@@ -100,6 +102,10 @@ const ANSWERERS: readonly Answerer[] = [
   cookable,
   eaten,
   eatenAt,
+  ingredients,
+  listening,
+  songs,
+  symptoms,
   medicines,
   conditions,
   jabs,

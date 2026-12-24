@@ -128,6 +128,11 @@ const RULES: readonly (readonly [RegExp, string, string?])[] = (
       "Which bookmarks do I have?",
     ],
     ["(?:show me |what are )?my (?:saved )?(?:links|bookmarks)", "Which bookmarks do I have?"],
+    // Recipes
+    [
+      "(?:what|which) recipes? (?:do i have (?:that )?)?(?:use|uses|have|has|need|needs|contain|contains|include|includes|call for|with) (.{2,40})",
+      "Which recipes mention $1?",
+    ],
     // Health
     [
       "(?:am i|do i) (?:getting|get|having|have|sleeping|sleep) enough(?: sleep)?",

@@ -124,9 +124,15 @@ export class Corpus {
   #has(phrase: string): boolean {
     const wanted = fold(phrase);
     return this.entries.some(({ item }) =>
-      [item.title, item.text, item.from, item.location, item.group, ...(item.people ?? [])].some(
-        (text) => text && fold(text.slice(0, MAX_TEXT)).includes(wanted),
-      ),
+      [
+        item.title,
+        item.text,
+        item.from,
+        item.location,
+        item.group,
+        ...(item.people ?? []),
+        ...(item.facts ?? []).map(({ value }) => value),
+      ].some((text) => text && fold(text.slice(0, MAX_TEXT)).includes(wanted)),
     );
   }
 

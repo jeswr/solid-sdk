@@ -116,6 +116,34 @@ export const cookable: Answerer = (context) => {
   );
 };
 
+const INGREDIENTS =
+  /^what (?:ingredients )?(?:do|will|would|did) (?:i|we) need(?: to (?:buy|get|have))? (?:for|to (?:make|cook|bake)) (?:the |my |an? |some )?(.+)$|^what (?:is|goes) in(?:to)? (?:the |my |an? )?(.+)$|^(?:what are )?(?:the )?ingredients (?:for|of|in) (?:the |my |an? )?(.+)$/u;
+/** "What do I need for the dal?" */
+export const ingredients: Answerer = (context) => {
+  const { corpus, reading } = context;
+  const text = reading.full
+    .trim()
+    .replace(/[\s?.!,]+$/u, "")
+    .slice(0, 200);
+  const match = INGREDIENTS.exec(text);
+  const terms = corpus.stemsOf(match?.[1] ?? match?.[2] ?? match?.[3] ?? "");
+  if (!terms.length) return undefined;
+  const found = corpus.entries.filter(
+    ({ item, title }) => item.kind === "recipe" && terms.every((term) => title.has(term)),
+  );
+  const [recipe] = found;
+  const list = /^Ingredients: (.+)$/mu.exec(recipe?.item.text ?? "")?.[1];
+  // "The Lisbon folder" is no recipe, and of two cakes neither is the one that was meant.
+  if (!recipe || !list || found.length > 1) return undefined;
+  context.claims.all();
+  return result(
+    "list",
+    `The recipe ${quote(titleOf(recipe.item), 80)} needs ${clean(list, 700).replaceAll(":; ", ": ")}. I can't tell what you already have.`,
+    [recipe],
+    "The ingredients of a recipe",
+  );
+};
+
 /** "What did I have for lunch yesterday?" */
 export const eaten: Answerer = (context) => {
   const { corpus, reading } = context;

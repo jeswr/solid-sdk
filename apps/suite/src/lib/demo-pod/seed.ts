@@ -40,6 +40,7 @@ const VCARD = "http://www.w3.org/2006/vcard/ns#";
 const LDP = "http://www.w3.org/ns/ldp#";
 
 import { DEMO_ROOT, DEMO_WEBID } from "./constants";
+import { ALICE } from "./story/facts";
 
 export { DEMO_ROOT, DEMO_WEBID };
 export const DEMO_NAME = "Alice Wilder";
@@ -76,6 +77,9 @@ export async function buildDemoSeed(
       ...(await demoApprovalVerificationMethod()).quads,
       quad(me, RDF_TYPE, namedNode(`${FOAF}Person`)),
       quad(me, namedNode(`${FOAF}name`), literal(DEMO_NAME)),
+      quad(me, namedNode(`${VCARD}hasEmail`), namedNode(`mailto:${ALICE.email}`)),
+      quad(me, namedNode(`${VCARD}role`), literal("Designer")),
+      quad(me, namedNode(`${VCARD}organization-name`), literal("Northbank Studio")),
       quad(me, namedNode(`${PIM}storage`), root),
       quad(me, namedNode(`${LDP}inbox`), namedNode(`${DEMO_ROOT}${DEMO_INBOX}`)),
       quad(
@@ -84,7 +88,7 @@ export async function buildDemoSeed(
         namedNode(`${DEMO_ROOT}settings/privateTypeIndex.ttl`),
       ),
     ],
-    { foaf: FOAF, pim: PIM, solid: SOLID, ldp: LDP },
+    { foaf: FOAF, pim: PIM, solid: SOLID, ldp: LDP, vcard: VCARD },
   );
   const index = namedNode(`${DEMO_ROOT}settings/privateTypeIndex.ttl`);
   let typeIndex = await turtle(

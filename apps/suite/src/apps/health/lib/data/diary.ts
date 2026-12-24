@@ -118,7 +118,7 @@ class DiaryFields extends TermWrapper {
   }
 }
 /** Health canonicalizes schema to HTTPS; the diary package currently reads HTTP. */
-function packageDataset(document: DatasetCore) {
+export function packageDataset(document: DatasetCore) {
   const copy = new Store([...document]);
   for (const quad of [...copy]) {
     if (!quad.predicate.value.startsWith(NS.SCHEMA)) continue;

@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Health's records, readings, workouts and doses, as Health itself reads them. */
 import type { PodDue, PodFact, PodItem } from "@jeswr/pod-ask";
+import { parseMeal, parseSymptom } from "@jeswr/solid-health-diary";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
+import { packageDataset } from "@/apps/health/lib/data/diary";
 import { scheduledDoses } from "@/apps/health/lib/data/doses";
 import { CATALOGUE, type MetricId, sleepDays } from "@/apps/health/lib/data/metrics";
 import {
@@ -206,7 +208,62 @@ export function health(source: PodSource): PodItem[] {
       }),
     ];
   });
-  return [...clinical, ...effort, ...measured];
+  return [...clinical, ...effort, ...measured, ...diary(source)];
+}
+
+/** Health keeps when a meal was, not which one: its hour says that. */
+function mealAt(at: Date, timeZone: string): string {
+  const hour = Number(
+    new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone }).format(at),
+  );
+  if (hour < 4 || hour >= 22) return "Snack";
+  return hour < 11 ? "Breakfast" : hour < 16 ? "Lunch" : "Dinner";
+}
+/** The food diary: one item for each meal, and one for each time that something was wrong. */
+function diary(source: PodSource): PodItem[] {
+  const { timeZone } = source;
+  const dayOf = createBucketer({ period: "day", timeZone });
+  return source.kept(["health"]).flatMap(({ url, dataset, modified }) => {
+    if (!dataset || !source.path(url).startsWith("health/diary/")) return [];
+    const compatible = packageDataset(dataset);
+    const meal = parseMeal(url, compatible);
+    const symptom = meal ? undefined : parseSymptom(url, compatible);
+    const at = meal?.startTime ?? symptom?.onset;
+    if (!at) return [];
+    const base = {
+      url: `${url}#it`,
+      kind: "other",
+      app: "health",
+      href: `/health/diary?date=${dayOf(at.getTime())}`,
+      date: isoOf(at),
+      modified,
+    } as const;
+    if (meal)
+      return [
+        item({
+          ...base,
+          title: meal.items.flatMap(({ name }) => name ?? []).join(", ") || "Meal",
+          text: meal.note,
+          group: mealAt(at, timeZone),
+          facts: fact("type", "food diary"),
+        }),
+      ];
+    const name = (symptom?.symptomType ?? "").replaceAll("-", " ");
+    return [
+      item({
+        ...base,
+        title: `${name.slice(0, 1).toUpperCase()}${name.slice(1)}`,
+        text: symptom?.note,
+        facts: [
+          ...fact("type", "symptom"),
+          ...fact(
+            "severity",
+            symptom?.severity === undefined ? undefined : `${symptom.severity} out of 10`,
+          ),
+        ],
+      }),
+    ];
+  });
 }
 const isHealth = (type: string) =>
   type.startsWith(NS.HEALTH) ||

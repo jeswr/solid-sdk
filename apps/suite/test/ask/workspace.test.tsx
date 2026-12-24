@@ -38,7 +38,7 @@ vi.mock("@/lib/session/pod-session", () => ({
 }));
 vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => mocks.connection }));
 vi.mock("../../src/apps/ask/lib/pod-items", () => ({ readPodItems: mocks.read }));
-vi.mock("../../src/apps/ask/lib/demo-health", () => ({ fillDemoHealth: async () => {} }));
+vi.mock("../../src/apps/ask/lib/demo-samples", () => ({ fillDemoSamples: async () => {} }));
 
 import { AskApp, AskWorkspace } from "../../src/apps/ask/components/ask-app";
 import { AskModelError } from "../../src/apps/ask/lib/model";

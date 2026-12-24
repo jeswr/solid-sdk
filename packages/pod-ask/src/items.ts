@@ -83,7 +83,7 @@ export interface PodCheck {
  * "assigned to", "status" ("unread"), "category" (of a place: "food", "home", "work") and "part of"
  * (a parent category, for a payment or a budget). A type can also be "profile" (the owner's own
  * details, with "role", "website" and "webid"), "account" and "budget", "planned meal" (`date` is its
- * day) and "food diary" (`group` is the meal). Any other label can be
+ * day), "food diary" (`group` is the meal) and "symptom". A song also has "by". Any other label can be
  * asked for by its own words, for example "balance" or "servings".
  *
  * An item of the kind "health" has the type "medication", "condition", "immunisation", "reading"
@@ -106,7 +106,10 @@ export interface PodItem {
   /** The page that opens it, for a caller that links its sources. Never part of an answer. */
   href?: string;
   title: string;
-  /** Plain text of its body, if it has one. */
+  /**
+   * Plain text of its body, if it has one. A recipe has a line that starts with "Ingredients: ",
+   * and a playlist has the name of one song on each line.
+   */
   text?: string;
   /**
    * Start and end of an event, booking or trip: an ISO day (all day) or an ISO instant.
@@ -129,6 +132,8 @@ export interface PodItem {
   done?: boolean;
   /** When it was sent, written, paid or saved; for a task that is done, when it was finished. */
   date?: string;
+  /** For a song: every moment it was played, oldest first. */
+  plays?: readonly string[];
   /** Money paid out is negative and money received is positive, as on a bank statement. */
   amount?: { value: number; currency: string };
   /**

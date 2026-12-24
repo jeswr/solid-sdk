@@ -48,6 +48,7 @@ const KIND_WORDS: readonly (readonly [RegExp, KindWord])[] = [
   [/\bphotos?\b|\bpictures?\b/u, kind(["media"], "photo", "photos", "photo")],
   [/\bvideos?\b/u, kind(["media"], "video", "videos", "video")],
   [/\bsongs?\b/u, kind(["media"], "song", "songs", "song")],
+  [/\bplaylists?\b/u, kind(["media"], "playlist", "playlists", "playlist")],
 ];
 
 export interface Reading {
