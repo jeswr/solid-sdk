@@ -15,10 +15,12 @@ const rows = (prefix) =>
     .split("\n")
     .filter((line) => new RegExp(`^\\| ${prefix}-\\d+ \\|`).test(line))
     .map((line) => line.slice(2, -2).split(" | "));
+const byNumber = (a, b) => Number(a.split("-")[1]) - Number(b.split("-")[1]);
 const adversaries = rows("ADV");
 const assumptions = rows("ASM");
 const guarantees = rows("G");
-const threats = rows("TH");
+// A threat keeps its number and sits in the table of the boundary it crosses.
+const threats = rows("TH").sort(([a], [b]) => byNumber(a, b));
 const idsOf = (table) => table.map(([id]) => id);
 
 /** Every identifier with this prefix in a cell, with "X-1 to X-3" written out. */
@@ -29,8 +31,6 @@ function cited(cell, prefix) {
     for (let n = Number(first); n <= Number(last); n++) found.add(`${prefix}-${n}`);
   return [...found];
 }
-const byNumber = (a, b) => Number(a.split("-")[1]) - Number(b.split("-")[1]);
-
 test("every clause the threat models cite is defined in the family", () => {
   const defined = new Set();
   for (const file of readdirSync(specs).filter((name) => name.endsWith(".md")))
@@ -50,9 +50,9 @@ test("every clause the threat models cite is defined in the family", () => {
 test("identifiers run in order without a gap", () => {
   for (const [prefix, table, count] of [
     ["ADV", adversaries, 7],
-    ["ASM", assumptions, 14],
+    ["ASM", assumptions, 15],
     ["G", guarantees, 7],
-    ["TH", threats, 44],
+    ["TH", threats, 46],
   ])
     assert.deepEqual(
       idsOf(table),
@@ -170,6 +170,10 @@ test("the counts of threats in the prose are right", () => {
   assert.ok(flat(baseline).includes(`The other ${others} are answered there`));
 });
 
+const baselineProfiles = [...read("20-baseline.md").matchAll(/^\| [^|]+ \| `([^`]+)` \|/gm)]
+  .slice(0, 11)
+  .map(([, profile]) => profile);
+
 test("the baseline answers every threat that varies with a layer, and no other", () => {
   const answered = baseline
     .split("\n")
@@ -182,17 +186,19 @@ test("the baseline answers every threat that varies with a layer, and no other",
       `${threat}: ${answer}`,
     );
     assert.ok(how && remains && run, threat);
-    if (run === "None") continue;
-    for (const [, scenario] of run.matchAll(/`([^`]+)`/g))
-      assert.ok(
-        existsSync(
-          new URL(
-            `../../packages/agent-reference/traces/${scenario}--baseline.json`,
-            new URL("../", specs),
-          ),
-        ),
-        `${threat} cites the run ${scenario}`,
+    for (const [, scenario, other] of run.matchAll(/`([^`]+)`(?: † \(`([^`]+)`\))?/g)) {
+      const file = new URL(
+        `../../../packages/agent-reference/traces/${scenario}--baseline.json`,
+        import.meta.url,
       );
+      assert.ok(existsSync(file), `${threat} cites the run ${scenario}`);
+      const { layers: profiles } = JSON.parse(readFileSync(file, "utf8")).configuration;
+      const differs = Object.entries(profiles)
+        .filter(([layer]) => layer !== "settlement")
+        .map(([, profile]) => profile)
+        .filter((profile) => !baselineProfiles.includes(profile));
+      assert.deepEqual(differs, other ? [other] : [], `${threat}: profiles of ${scenario}`);
+    }
   }
 });
 
