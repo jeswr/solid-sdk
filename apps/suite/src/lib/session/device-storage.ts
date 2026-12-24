@@ -200,8 +200,9 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   // A diary's half-written entries never outlive the session (`journal/lib/drafts.ts`).
   {
     prefix: "journal:draft:1:",
-    owns: (rest, account, value) =>
-      byJson(rest, account, value) && (parsed(rest) as unknown[])[1] === account.storageUrl,
+    // Of any storage: the account may have moved to another one since they were written.
+    owns: byJson,
+    shared: true,
     atSignOut: "delete",
   },
   // Shopping ticks, cooking progress, timers and choices (`recipes/state/device.ts`).

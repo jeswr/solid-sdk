@@ -58,8 +58,13 @@ export interface JournalStore {
   attach(file: Blob): Promise<string>;
   photo(url: string): Promise<Blob>;
 }
-const PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
-const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+export const PHOTO_TYPES: ReadonlySet<string> = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+]);
+export const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
 const ENTRY_MAX_BYTES = 16 * 1024 * 1024;
 const LIST_CONCURRENCY = 12;
 /** Photos asked for within this time of each other are on one page: they share policy reads. */

@@ -663,3 +663,42 @@ it("starts an entry when the launcher asks for one, once", async () => {
     asked.search = "";
   }
 });
+
+it("offers a draft from the storage the account left, and saves nothing by itself", async () => {
+  const earlier = createJournalDrafts(() => localStorage, {
+    ...account,
+    storageUrl: "https://old.example/",
+  });
+  const old = { title: "", tags: [], location: "", weather: "", updated: 1 };
+  const created = "2026-11-10T12:00:00.000Z";
+  earlier.put({
+    ...old,
+    id: "a",
+    created,
+    text: "Half a thought",
+    images: ["https://old.example/p"],
+  });
+  earlier.put({ ...old, id: "b", created, text: "Another", images: [] });
+  state.drafts = createJournalDrafts(() => localStorage, account);
+  await render();
+  const notice = () => host.querySelector('[aria-label="Drafts from your earlier storage"]');
+  expect(notice()?.textContent).toContain("You wrote 2 drafts before your account moved");
+  expect(notice()?.textContent).toContain("Written for old.example");
+  const press = async (label: string, at = 0) => {
+    const found = [...(notice()?.querySelectorAll("button") ?? [])].filter(
+      (node) => node.textContent === label,
+    );
+    await act(async () => found[at]?.click());
+  };
+  await press("Discard", 1);
+  await press("Keep draft");
+  await press("Discard", 1);
+  await press("Discard for good");
+  expect(notice()?.textContent).toContain("You wrote a draft before");
+  await press("Continue as a new entry");
+  expect(words()?.value).toBe("Half a thought");
+  expect(notice()).toBeNull();
+  // It is this storage's draft now, without the photo that only the old storage has.
+  expect(state.drafts.getSnapshot()).toMatchObject([{ text: "Half a thought", images: [] }]);
+  expect(state.controller.save).not.toHaveBeenCalled();
+});

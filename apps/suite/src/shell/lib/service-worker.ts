@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 /**
  * The suite's offline service worker (02-suite-shell §10), served from `/service-worker`.
  *
@@ -8,12 +9,13 @@
  *
  * SECURITY: it never caches storage. It handles same-origin GETs only, never a request that
  * carries `Authorization` or `DPoP`, never a cross-origin or opaque response, and nothing but
- * the suite's own HTML pages and `/_next/static/` assets. Caching signed-in storage reads
+ * the suite's own HTML pages and `/_next/static/` assets. The one POST it answers is a link from a
+ * phone's share sheet, which it hands to Bookmarks without the network (see `shared`). Caching signed-in storage reads
  * needs the solid-offline per-account design and is out of scope here.
  *
  * `installServiceWorker` is serialised with `Function.prototype.toString`, so it must stay
- * self-contained: it may use only its parameters and worker globals (`URL`, `Response`,
- * `Request`, `Promise`, `Set`), never module-level values.
+ * self-contained: it may use only its parameters and worker globals (`URL`, `URLSearchParams`,
+ * `Response`, `Request`, `Promise`, `Set`), never module-level values.
  */
 
 /**
@@ -208,6 +210,27 @@ export function installServiceWorker(
       );
     }
   }
+  /**
+   * What a phone's share sheet sends (the manifest's `share_target`), moved after the `#` of the
+   * Bookmarks page. It never reaches a server, and nothing is kept until the person presses Save.
+   */
+  async function shared(request: Request): Promise<Response> {
+    const given = new URLSearchParams();
+    try {
+      const form = await request.formData();
+      const text = (name: string) => String(form.get(name) ?? "").trim();
+      const link = text("url") || text("text");
+      if (link) given.set("add", link);
+      if (link && text("title")) given.set("title", text("title"));
+      // Words shared beside a link are kept as its note.
+      if (text("url") && text("text") && text("text") !== text("url"))
+        given.set("note", text("text"));
+    } catch {
+      /* Bookmarks still opens, with nothing filled in. */
+    }
+    const hash = given.toString();
+    return Response.redirect(absolute(`/bookmarks${hash ? `#${hash}` : ""}`), 303);
+  }
   async function remember(path: string): Promise<void> {
     const gen = generation;
     if (!(await storePages(pagesName, [path], gen))[0]) return;
@@ -275,6 +298,11 @@ export function installServiceWorker(
   });
   sw.addEventListener("fetch", (event) => {
     const request = event.request;
+    if (request.method === "POST" && request.mode === "navigate") {
+      const { origin: from, pathname } = new URL(request.url);
+      if (from === origin && pathname === "/bookmarks") event.respondWith(shared(request));
+      return;
+    }
     if (request.method !== "GET") return;
     if (request.headers.has("authorization") || request.headers.has("dpop")) return;
     const url = new URL(request.url);

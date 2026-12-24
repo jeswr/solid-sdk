@@ -174,12 +174,13 @@ describe("purging and counting", () => {
 
   it("removes Journal's drafts and what was being typed in Tasks", () => {
     const journal = `journal:draft:1:${JSON.stringify([alice.webId, alice.storageUrl, "new"])}`;
+    // From before the account moved to another storage: a diary must not outlive the session.
+    const earlier = `journal:draft:1:${JSON.stringify([alice.webId, "https://other.example/", "new"])}`;
     const elsewhere = [
-      `journal:draft:1:${JSON.stringify([alice.webId, "https://other.example/", "new"])}`,
       `journal:draft:1:${JSON.stringify([bob.webId, bob.storageUrl, "new"])}`,
       "journal:draft:1:not json",
     ];
-    for (const key of [journal, ...elsewhere]) localStorage.setItem(key, "{}");
+    for (const key of [journal, earlier, ...elsewhere]) localStorage.setItem(key, "{}");
     const typing = ({ webId }: typeof alice) => `suite.tasks.draft.v1:${webId}:composer`;
     for (const account of [alice, bob]) sessionStorage.setItem(typing(account), "{}");
     purgeDeviceKeys(alice);

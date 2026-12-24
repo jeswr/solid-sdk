@@ -49,7 +49,7 @@ import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { useCreateIntent } from "@/shell/create-intent";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { draftSavedAs, type JournalDraft } from "../lib/drafts";
+import { draftSavedAs, type JournalDraft, type StrandedDraft } from "../lib/drafts";
 import {
   dayName,
   type EntryFilters,
@@ -73,6 +73,7 @@ import { Photo } from "./photo";
 import { PrintView } from "./print-view";
 import { PrivacyRepair } from "./privacy-repair";
 import { Reader } from "./reader";
+import { StrandedDrafts } from "./stranded-drafts";
 import { downloadMarkdown, UnsavedChanges } from "./unsaved-changes";
 
 const VIEWS = [
@@ -320,6 +321,13 @@ export function JournalPage() {
             ...(mood ? { mood } : {}),
           };
     write({ id, entry, start: draft, stale });
+  };
+  /** Words written for another storage, now a draft of a new entry here. Its photos stay there. */
+  const resumeStranded = ({ key, draft }: StrandedDraft) => {
+    const { entry: _entry, ...rest } = draft;
+    const moved = { ...rest, id: crypto.randomUUID(), images: [], updated: Date.now() };
+    if (drafts.put(moved)) drafts.dropStranded(key);
+    resume(moved);
   };
   /** The version the pod did not take, with its photos. It is a draft again until it is saved. */
   const rewrite = (edit: FailedEdit) => {
@@ -610,6 +618,7 @@ export function JournalPage() {
           </div>
         )}
         <UnsavedChanges edit={rewrite} />
+        <StrandedDrafts resume={resumeStranded} />
         {openKey === undefined &&
           unfinished.map((draft) => (
             <section key={draft.id} className="jn-notice jn-draft" aria-label="Unsaved draft">
