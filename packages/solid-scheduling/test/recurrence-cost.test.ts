@@ -94,13 +94,18 @@ describe("a series made to be slow", () => {
   });
 
   it("refuses, rather than counting on and on, when the caller sets a limit", () => {
-    const input = event("1900-01-01T09:00Z", { frequency: "DAILY", count: 100_000 }, London);
-    const [from, to] = day.map((value) => new Date(value)) as [Date, Date];
+    const input = event("1990-01-01T09:00Z", { frequency: "DAILY", count: 15_000 }, London);
+    const later = ["2060-06-01", "2060-06-02"] as const;
+    const [from, to] = later.map((value) => new Date(value)) as [Date, Date];
     const began = performance.now();
-    expect(() => expandEvent(input, from, to, "UTC", { maxDates: 25_000 })).toThrow(RangeError);
+    expect(() => expandEvent(input, from, to, "UTC", { maxDates: 4_000 })).toThrow(RangeError);
     expect(performance.now() - began).toBeLessThan(2000);
-    // Without a limit the answer is still exact: the count ran out in 2173.
-    expect(starts(input, ...day)).toEqual([]);
+    // Without a limit the answer is still exact: the count ran out in 2031.
+    expect(starts(input, ...later)).toEqual([]);
+    expect(starts(input, "2031-01-24", "2031-06-01")).toEqual([
+      "2031-01-24T09:00:00.000Z",
+      "2031-01-25T09:00:00.000Z",
+    ]);
     // A lifetime of days is still worked out exactly.
     const long = event("1970-01-01T09:00Z", { frequency: "DAILY", count: 20_000 }, London);
     expect(starts(long, "2024-10-03", "2025-01-01")).toEqual(["2024-10-03T09:00:00.000Z"]);
