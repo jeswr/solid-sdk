@@ -33,11 +33,9 @@ export const guestListUrl = (eventUrl: string): string =>
 
 /** A name as it may be shown to everyone: one line, and never an address of any kind. */
 export function publicName(name: string | undefined): string | undefined {
-  const line = (name ?? "")
-    .replace(/[\p{Cc}\p{Cf}\s]+/gu, " ")
-    .trim()
-    .slice(0, MAX_NAME)
-    .trim();
+  const whole = (name ?? "").replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim();
+  // By character, so that an emoji at the end isn't cut in half.
+  const line = [...whole].slice(0, MAX_NAME).join("").trim();
   return !line || /@|:\/\/|\bwww\./i.test(line) ? undefined : line;
 }
 

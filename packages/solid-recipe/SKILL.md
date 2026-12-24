@@ -1,6 +1,6 @@
 ---
 name: solid-recipe
-description: Use when reading or writing Solid recipes and weekly meal plans through @jeswr/solid-recipe, changing its generated profile, importing schema.org JSON-LD, storing recipe pictures, scaling or converting ingredients, building shopping lists, finding timers in method steps or formatting cooking durations.
+description: Use when reading or writing Solid recipes and weekly meal plans through @jeswr/solid-recipe, changing its generated profile, importing schema.org JSON-LD, storing recipe pictures, planning several meals a day, keeping one shopping list on every device, scaling or converting ingredients, building shopping lists, finding timers in method steps or formatting cooking durations.
 ---
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Codex GPT-6 -->
@@ -19,7 +19,8 @@ test and the README's "Exact divergences" regression pins must pass.
 The composite Recipe includes optional NutritionInformation and personal Review →
 Rating nodes. No federation recipe sector exists in this revision; profile
 narrowings are documented in the README. MealPlan is generated with one
-optional recipe subject IRI per weekday and optional `schema:startDate` (`xsd:date`,
+optional recipe subject IRI per weekday (the first dinner dish), repeated ones for
+breakfast, lunch and further dinner dishes, and optional `schema:startDate` (`xsd:date`,
 a Monday at midnight UTC), mirrored into `schema:name` for existing week lookups.
 The facade still reads legacy name-only weeks. The pod model reads and writes only
 `http://schema.org/` classes and properties, following the suite convention.
@@ -38,6 +39,8 @@ Repeated composite children and RDF lists are not admitted by the generator.
 Do not rewrite RDF strings to change namespaces. Keywords trim, drop blanks and
 sort on read.
 
+`recipesFromJson` reads whole collections, including the exports of other recipe apps, and
+`toSchemaOrgJsonLd` writes a recipe that it reads back. Unpack and bound files before calling it.
 `fromSchemaOrgJsonLd`, `extractRecipeJsonLd` and `importRecipe` are inert and
 network-free. Keep the input and traversal bounds. `durationMinutes` accepts
 nonnegative fixed cooking durations in XSD lexical form; only seconds may be
@@ -45,14 +48,24 @@ fractional. `durationFromMinutes` normalises numeric form input into whole hours
 minutes and decimal seconds at microsecond precision. `normalizeDuration` omits
 invalid, unsupported or unsafe-size optional imports.
 
-A cook's notes are the last lines of `instructions`, after "Notes:". Always go through
-`splitNotes` and `joinNotes`: showing `instructions` as they are lists the notes as steps.
-`fromPaprika` reads one unpacked Paprika recipe; the caller unpacks and bounds the file.
-
 `formatIngredient` scales and converts the amounts in a line, `shoppingList` adds them
 up across recipes, `findTimers` finds waits and `ingredientsInStep` matches a step to its
 ingredients. They read stored text and store nothing. Never convert between weight and
 volume.
+
+Read a week with `meals(plan.data)` and change it with `changePlan(week, operations, record?)`,
+which reapplies `addDish`, `removeDish` and `moveDish` to the stored plan after a conflict. Never
+read or write the weekday fields one by one in an app: they miss the other meals. `savePlan`
+replaces whole meals and fails on a conflict.
+
+`readShoppingList` and `changeShoppingList(operations)` keep one owner-only list in
+`recipes/shopping/list.ttl`. Every operation must give the same list when applied twice, so that
+apps can queue and resend them: a new one sets something, and never adds to or toggles it. Read a
+queue back with `parseShoppingListOperations`. `shoppingListUrl` is undefined where a pod can't keep
+the list; the app then keeps it on the device. Bound what is read, keep unknown values in the file, and
+never save over a file that couldn't be read.
+
+`note` is private to the box until the recipe is shared: `readSharedRecipe` returns it.
 
 Pictures live in `recipes/pictures/` through `addPicture`, `readPicture` and
 `removePicture`. Keep the order in `addPicture`: an empty file, proof that it is

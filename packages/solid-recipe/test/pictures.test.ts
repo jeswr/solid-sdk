@@ -134,3 +134,19 @@ it("uses a pictures folder made by another tab, and reports one it can't open", 
   vi.mocked(storage.create).mockRejectedValueOnce(new Error("full"));
   await expect(store.addPicture(picture)).rejects.toThrow("full");
 });
+
+it("checks the recipes folder once for many pictures, and each picture's folder every time", async () => {
+  const { store, container } = await setup();
+  await store.addPicture(picture);
+  const checked = () => vi.mocked(checkOwnerOnly).mock.calls.map(([{ url }]) => url);
+  expect(checked()).toContain(container);
+  vi.mocked(checkOwnerOnly).mockClear();
+  const url = await store.addPicture(picture);
+  const folder = `${container}pictures/`;
+  expect(checked()).toEqual([folder, folder, url]);
+  // A folder that isn't private any more stops the next one before there is a file.
+  vi.mocked(checkOwnerOnly).mockImplementation(async (options) =>
+    options.url === folder ? { private: false, reasons: [] } : { private: true },
+  );
+  await expect(store.addPicture(picture)).rejects.toThrow("owner-only");
+});

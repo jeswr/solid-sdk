@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { type RecipeRecord, splitNotes } from "@jeswr/solid-recipe";
+import type { RecipeRecord } from "@jeswr/solid-recipe";
 import { Button } from "@jeswr/suite-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ShareDialog, wacShareCapabilities } from "@/shell/share";
@@ -24,9 +24,9 @@ const showing = (recipes: readonly RecipeRecord[], recipe: string, image: string
 
 /** What goes with a shared recipe, and what doesn't. */
 export function shareNotice({ url, data }: RecipeRecord, pictureInPod: boolean) {
-  const { image, rating, favourite } = data;
+  const { image, rating, favourite, note } = data;
   const personal = [
-    splitNotes(data.instructions).notes.length > 0 && "your notes",
+    note && "your notes",
     rating !== undefined && "your rating",
     favourite && "that it's a favourite",
     "when you added and last changed it",

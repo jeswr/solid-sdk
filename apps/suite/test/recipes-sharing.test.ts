@@ -381,7 +381,7 @@ describe("deleting a shared recipe", () => {
     // Nobody can open a picture that no recipe shows.
     expect(await at.readers(saved.image)).toEqual([]);
     const shared = await new Promise((resolve) => removed.restore(resolve));
-    expect(shared).toBe(true);
+    expect(shared).toMatchObject({ shared: true });
     expect(await at.readers(url)).toEqual([BOB, "link"]);
     expect(await at.readers(saved.image)).toEqual([BOB, "link"]);
     at.state.rate(url, 5);
@@ -392,7 +392,9 @@ describe("deleting a shared recipe", () => {
     const { url } = await at.add(data("Toast"));
     await (await at.share(url)).setPerson(url, BOB, "viewer");
     const removed = await at.remove(url);
-    expect(await new Promise((resolve) => removed.restore(resolve))).toBe(true);
+    expect(await new Promise((resolve) => removed.restore(resolve))).toMatchObject({
+      shared: true,
+    });
     expect(await at.readers(url)).toEqual([BOB]);
   });
   it("brings a private recipe back as private", async () => {
@@ -400,7 +402,9 @@ describe("deleting a shared recipe", () => {
     await at.share(url);
     const opened = await at.remove(url);
     expect(opened.access).toBe("private");
-    expect(await new Promise((resolve) => opened.restore(resolve))).toBe(false);
+    expect(await new Promise((resolve) => opened.restore(resolve))).toMatchObject({
+      shared: false,
+    });
     expect(await at.readers(url)).toEqual([]);
     const { url: second } = await at.add(data("Toast"));
     expect((await at.remove(second)).access).toBe("private");
@@ -446,7 +450,9 @@ describe("deleting a shared recipe", () => {
     const removed = await at.remove(url);
     expect(removed.access).toBe("unknown");
     at.refuse(() => undefined);
-    expect(await new Promise((resolve) => removed.restore(resolve))).toBe(false);
+    expect(await new Promise((resolve) => removed.restore(resolve))).toMatchObject({
+      shared: false,
+    });
     expect(await at.readers(url)).toEqual([]);
   });
   it("restores it privately, picture included, when the pod won't take the access back", async () => {
@@ -459,7 +465,9 @@ describe("deleting a shared recipe", () => {
       written = true;
       return new Response(null, { status: 500 });
     });
-    expect(await new Promise((resolve) => removed.restore(resolve))).toBe(false);
+    expect(await new Promise((resolve) => removed.restore(resolve))).toMatchObject({
+      shared: false,
+    });
     expect(written).toBe(true);
     expect(at.record(url).data.name).toBe("Soup");
     expect(await at.readers(url)).toEqual([]);
@@ -474,7 +482,9 @@ describe("deleting a shared recipe", () => {
       if (method === "PUT" && address === `${url}.acl`) blocked = true;
       return blocked && address.includes(".acl") ? new Response(null, { status: 500 }) : undefined;
     });
-    expect(await new Promise((resolve) => removed.restore(resolve))).toBe(false);
+    expect(await new Promise((resolve) => removed.restore(resolve))).toMatchObject({
+      shared: false,
+    });
     expect(at.errors).toHaveBeenCalledWith(expect.any(PictureAccessError));
   });
   it("never replaces access rules that are already there", async () => {

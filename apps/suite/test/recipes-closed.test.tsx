@@ -2,6 +2,9 @@
 // @vitest-environment jsdom
 // Changes to recipes that fail once the person has left Recipes.
 import {
+  applyMealPlanOperations,
+  type Day,
+  type MealPlanOperation,
   openRecipeStore,
   type PlanRecord,
   type RecipeData,
@@ -47,6 +50,12 @@ const stew: RecipeRecord = {
   data: { name: "Stew", ingredients: [], instructions: [] },
 };
 const week = "2026-12-21";
+const dinner = (day: Day, { url }: RecipeRecord, op: "addDish" | "removeDish" = "addDish") => ({
+  op,
+  day,
+  meal: "dinner" as const,
+  recipe: recipeSubject(url),
+});
 const refused = (url: string) => new StorageError("precondition-failed", { method: "PUT", url });
 
 /** A pod with conditional writes, whose connection can fail before or after a write lands. */
@@ -97,19 +106,23 @@ function pod() {
         return undefined;
       }),
     ),
-    savePlan: vi.fn((data: PlanRecord["data"], previous?: PlanRecord) =>
+    savePlan: vi.fn(),
+    ownsPicture: (url: string) => url.startsWith(`${container}pictures/`),
+    addPicture: vi.fn(async () => `${container}pictures/${++version}.webp`),
+    readPicture: vi.fn(),
+    removePicture: vi.fn(async (_url: string) => {}),
+    // Like the store's own: onto whatever is there by then.
+    changePlan: vi.fn((name: string, changes: readonly MealPlanOperation[]) =>
       send(() => {
-        const url = `${container}plan-${data.name}`;
-        if (plans.get(url)?.etag !== previous?.etag) throw refused(url);
+        const url = `${container}plan-${name}`;
+        const data = applyMealPlanOperations(plans.get(url)?.data ?? { name }, changes);
         const record = { url, etag: `"${++version}"`, data };
         plans.set(url, record);
         return record;
       }),
     ),
-    ownsPicture: (url: string) => url.startsWith(`${container}pictures/`),
-    addPicture: vi.fn(async () => `${container}pictures/${++version}.webp`),
-    readPicture: vi.fn(),
-    removePicture: vi.fn(async (_url: string) => {}),
+    readShoppingList: vi.fn(),
+    changeShoppingList: vi.fn(),
   };
   const elsewhere = (url: string, change: Partial<RecipeData>) =>
     put(url, { ...(recipes.get(url) as RecipeRecord).data, ...change });
@@ -180,7 +193,7 @@ it("never replaces what was changed somewhere else, at first or on another try",
   state.save({ ...soup.data, name: "My soup" }, { opened: soup, picture: new Blob(["new"]) });
   state.rate(soup.url, 4);
   state.remove(soup.url);
-  state.arrange(week, { monday: recipeSubject(soup.url) });
+  state.changeMeals(week, [dinner("monday", soup)]);
   await leave(5);
   expect(lost.map(({ act = "save", what }) => `${act} ${what}`)).toEqual([
     "save recipe My soup",
@@ -193,7 +206,15 @@ it("never replaces what was changed somewhere else, at first or on another try",
   elsewhere(soup.url, { name: "Their soup", rating: 2 });
   const plan = { url: `${container}plan-${week}`, etag: '"x"' };
   plans.set(plan.url, { ...plan, data: { name: week, monday: recipeSubject(stew.url) } });
-  for (const unsaved of lost) expect(await again(unsaved)).toMatchObject({ changed: true });
+  for (const unsaved of lost.slice(0, 4))
+    expect(await again(unsaved)).toMatchObject({ changed: true });
+  // A meal is added beside what was planned meanwhile, so there is nothing to refuse.
+  expect(await again(lost[4])).toBeUndefined();
+  expect(plans.get(plan.url)?.data).toEqual({
+    name: week,
+    monday: recipeSubject(stew.url),
+    mondayAlso: [recipeSubject(soup.url)],
+  });
   expect(recipes.get(soup.url)?.data).toMatchObject({ name: "Their soup", rating: 2 });
   // Nothing points at the picture that was added for it.
   expect(store.removePicture).toHaveBeenCalledExactlyOnceWith(
@@ -209,8 +230,16 @@ it("never replaces what was changed somewhere else, at first or on another try",
 it("keeps the newer of two changes, whichever is tried again first", async () => {
   const { state, at, leave, lost, plans, recipes } = await setup();
   at.mode = "offline";
-  state.arrange(week, { monday: recipeSubject(soup.url), tuesday: recipeSubject(soup.url) });
-  state.arrange(week, { monday: undefined, friday: recipeSubject(stew.url) });
+  state.changeMeals(week, [
+    dinner("monday", soup),
+    {
+      op: "moveDish",
+      recipe: recipeSubject(soup.url),
+      from: { day: "sunday", meal: "dinner" },
+      to: { day: "tuesday", meal: "dinner" },
+    },
+  ]);
+  state.changeMeals(week, [dinner("monday", soup, "removeDish"), dinner("friday", stew)]);
   state.rate(`${container}missing`, 3);
   state.remove(`${container}missing`);
   await leave(4);
@@ -227,6 +256,36 @@ it("keeps the newer of two changes, whichever is tried again first", async () =>
   expect(recipes.size).toBe(2);
 });
 
+it("says when a note has reached the pod, also after leaving, and once it is there anyway", async () => {
+  // Otherwise the copy on this device would be taken for something unsaved.
+  const { state } = await setup();
+  const first = vi.fn();
+  state.note(soup.url, "Less salt", { from: undefined, onStored: first });
+  state.dispose();
+  await vi.waitFor(() => expect(first).toHaveBeenCalledOnce());
+  const other = await setup();
+  other.at.mode = "offline";
+  const stored = vi.fn();
+  other.state.note(stew.url, "More salt", { from: undefined, onStored: stored });
+  await other.leave();
+  other.at.mode = "online";
+  other.elsewhere(stew.url, { note: "More salt" });
+  expect(await again(other.lost[0])).toBeUndefined();
+  expect(stored).toHaveBeenCalledOnce();
+});
+it("does nothing for a meal that was changed again since", async () => {
+  const { state, at, leave, lost, plans, store } = await setup();
+  at.mode = "offline";
+  state.changeMeals(week, [dinner("monday", soup)]);
+  state.changeMeals(week, [dinner("monday", soup, "removeDish")]);
+  await leave(2);
+  at.mode = "online";
+  expect(await again(lost[1])).toBeUndefined();
+  vi.mocked(store.changePlan).mockClear();
+  expect(await again(lost[0])).toBeUndefined();
+  expect(store.changePlan).not.toHaveBeenCalled();
+  expect([...plans.values()].map((plan) => plan.data)).toEqual([{ name: week }]);
+});
 it("adds, deletes and puts back on another try, once each", async () => {
   const { state, at, leave, lost, recipes } = await setup();
   let removed: RemovedRecipe | undefined;

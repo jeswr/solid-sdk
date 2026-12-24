@@ -10,18 +10,20 @@ import { CreateButton } from "@/components/create-button";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { HOME, parseRoute, type RecipesRoute } from "../lib/address";
-import { listDays, plannedDays } from "../lib/recipes";
+import { parseRoute, type RecipesRoute } from "../lib/address";
+import { copyName, listDays, plannedDays } from "../lib/recipes";
 import { isElsewhere } from "../lib/shared-recipe";
 import type { RemovedRecipe } from "../state/recipe-state";
 import { RecipesProvider, useRecipes } from "../state/recipes-context";
 import { ImportDialog } from "./import-dialog";
+import { ImportStrip } from "./import-progress";
+import { DownloadAll, useFileDrop, useImports } from "./import-tools";
 import { MealPlan } from "./meal-plan";
 import { RecipeBox } from "./recipe-box";
 import { RecipeDetail } from "./recipe-detail";
 import { RecipeForm } from "./recipe-form";
 import { SharedRecipe } from "./shared-recipe";
-import { ShoppingList } from "./shopping-list";
+import { RecipeShoppingList, ShoppingList } from "./shopping-list";
 import { Timers, useAlarms } from "./timers";
 import { type Go, RouteLink, useRecipesRoute } from "./use-route";
 
@@ -56,7 +58,8 @@ const VIEWS = [
 interface Editing {
   title: string;
   data?: RecipeData;
-  picture?: Blob | undefined;
+  /** The photo that came with an imported recipe. */
+  photo?: File | undefined;
   record?: RecipeRecord;
   unsaved?: boolean;
   /** Other people can open the recipe. */
@@ -121,12 +124,19 @@ function useUndo(actions: ReturnType<typeof useRecipes>["actions"], go: Go) {
           label: "Undo",
           onClick: () =>
             removed.restore(
-              (shared) =>
-                removed.access === "private" || shared
-                  ? toast.success(`'${name}' is back`)
-                  : toast.warning(`'${name}' is back, but only you can open it`, {
-                      description: "Share it again if other people should see it.",
-                    }),
+              ({ shared, unplanned }) => {
+                const closed = removed.access !== "private" && !shared;
+                if (!closed && !unplanned.length) return toast.success(`'${name}' is back`);
+                toast.warning(`'${name}' is back${closed ? ", but only you can open it" : ""}`, {
+                  description: [
+                    closed && "Share it again if other people should see it.",
+                    unplanned.length > 0 &&
+                      `It couldn't be put back in your meal plan for ${listDays(unplanned)}.`,
+                  ]
+                    .filter(Boolean)
+                    .join(" "),
+                });
+              },
               () => offer(removed),
             ),
         },
@@ -164,42 +174,32 @@ function useUndo(actions: ReturnType<typeof useRecipes>["actions"], go: Go) {
         },
       });
     });
-  /** Says how many recipes of a file were added, and takes them all out again on Undo. */
-  const added = (saved: readonly RecipeRecord[], chosen: number) => {
-    const count = (n: number) => `${n} ${n === 1 ? "recipe" : "recipes"}`;
-    if (!saved.length) return;
-    const undo = {
-      label: "Undo",
-      onClick: () => {
-        for (const { url } of saved) actions.remove(url);
-        toast.success(`Took out ${count(saved.length)}`);
-      },
-    };
-    const id =
-      saved.length === chosen
-        ? toast.success(`Added ${count(chosen)}`, { action: undo })
-        : toast.warning(`Added ${saved.length} of ${count(chosen)}`, {
-            description: "Import the file again to add the rest. It skips the ones you have.",
-            action: undo,
-          });
-    open.current.add(id);
-  };
-  return { remove, copy, added };
+  return { remove, copy };
 }
 
 function Workspace() {
   const { recipes, plans, skipped, status, pending, actions, session } = useRecipes();
-  const offline = useConnectionState() !== "online";
+  /** The pod can't be reached: this is what the device kept, to cook and shop from. */
+  const copy = status === "copy";
+  const connection = useConnectionState();
+  const offline = connection !== "online" || copy;
   const [route, go] = useRecipesRoute();
   const [editing, setEditing] = useState<Editing>();
   const [saving, setSaving] = useState(false);
-  const [importing, setImporting] = useState(false);
+  const imports = useImports();
+  const importing = imports.open;
   const openedCooking = useRef(false);
-  const { remove, copy, added } = useUndo(actions, go);
+  /** The recipe that was just deleted here, until the address has caught up. */
+  const [deleted, setDeleted] = useState<string>();
+  useEffect(() => {
+    if (!route.recipe) setDeleted(undefined);
+  }, [route.recipe]);
+  const { remove, copy: keepCopy } = useUndo(actions, go);
   useAlarms();
-  usePagePosition(route, status === "ready");
+  usePagePosition(route, status === "ready" || copy);
   const record = recipes.find((item) => item.url === route.recipe);
   const locked = offline || status !== "ready";
+  const dropping = useFileDrop(!locked && !editing && !imports.run, imports.show);
   const add = () => setEditing({ title: "New recipe" });
   // Leaving cook mode is the same as Back when it was opened from here, so that Back afterwards
   // doesn't open it again.
@@ -214,6 +214,8 @@ function Workspace() {
     if (change.cook && !options?.replace) openedCooking.current = true;
     go(change, options);
   };
+  const unreachable =
+    connection === "online" ? "We couldn't reach your recipes." : "You're offline.";
   const views = (className: string, label: string) => (
     <nav className={className} aria-label={label}>
       {VIEWS.map(([view, name, Icon]) => {
@@ -245,7 +247,7 @@ function Workspace() {
           go={navigate}
           offline={offline}
           onLeaveCooking={leaveCooking}
-          onSave={status === "ready" ? copy : undefined}
+          onSave={status === "ready" ? keepCopy : undefined}
           back={
             <RouteLink
               className="recipes-back"
@@ -262,12 +264,16 @@ function Workspace() {
     if (status === "loading") return <LoadingSkeleton preset="grid" label="Loading your recipes" />;
     if (status === "error")
       return <ErrorState error="unreachable" actions={{ retry: () => void actions.refresh() }} />;
-    if (route.recipe && !record)
+    if (route.recipe && !record && route.recipe !== deleted)
       return (
         <EmptyState
           headingLevel={2}
-          title="This recipe isn't in your box"
-          body="It may have been deleted, or belong to another account."
+          title={copy ? "This recipe isn't on this device" : "This recipe isn't in your box"}
+          body={
+            copy
+              ? "Only recipes that are planned for this week and next are kept here. Connect to open the rest."
+              : "It may have been deleted, or belong to another account."
+          }
           primaryAction={
             <Button onClick={() => go({ view: "box", recipe: undefined, cook: false })}>
               All recipes
@@ -276,7 +282,11 @@ function Workspace() {
         />
       );
     if (route.view === "shopping")
-      return <ShoppingList route={route} go={go} only={record} offline={offline} />;
+      return record ? (
+        <RecipeShoppingList route={route} go={go} only={record} offline={offline} />
+      ) : (
+        <ShoppingList route={route} go={go} offline={offline} />
+      );
     if (route.view === "plan")
       return <MealPlan route={route} go={navigate} offline={offline} onAdd={add} />;
     if (record)
@@ -296,7 +306,10 @@ function Workspace() {
             actions.save(
               {
                 ...copied,
-                name: `${record.data.name} (copy)`,
+                name: copyName(
+                  record.data.name,
+                  recipes.map(({ data }) => data.name),
+                ),
                 favourite: false,
                 created: now,
                 modified: now,
@@ -310,6 +323,7 @@ function Workspace() {
             );
           }}
           onDelete={() => {
+            setDeleted(record.url);
             remove(record, plannedDays(plans, recipeSubject(record.url)));
             go({ recipe: undefined, factor: 1 }, { replace: true });
           }}
@@ -322,7 +336,7 @@ function Workspace() {
         go={navigate}
         offline={offline}
         onAdd={add}
-        onImport={() => setImporting(true)}
+        onImport={() => imports.show()}
       />
     );
   };
@@ -343,15 +357,18 @@ function Workspace() {
         onSubmit: (query) => go({ view: "box", recipe: undefined, cook: false, factor: 1, query }),
       }}
       actions={
-        <Button
-          variant="outline"
-          className="recipes-import-button"
-          onClick={() => setImporting(true)}
-          disabled={locked}
-        >
-          <Upload aria-hidden="true" />
-          <span>Import</span>
-        </Button>
+        <>
+          <Button
+            variant="outline"
+            className="recipes-import-button"
+            onClick={() => imports.show()}
+            disabled={locked}
+          >
+            <Upload aria-hidden="true" />
+            <span>Import</span>
+          </Button>
+          <DownloadAll />
+        </>
       }
     >
       <div className="recipes-app">
@@ -359,7 +376,16 @@ function Workspace() {
         {!route.recipe && views("recipes-tabs", "Recipes sections")}
         {offline && (
           <p role="status" className="recipes-notice">
-            You're offline. Recipes that are already open still work. Reconnect to save changes.
+            {route.view === "shopping" && !route.recipe
+              ? `${unreachable} You can go on ticking and adding things.`
+              : copy
+                ? `${unreachable} These are the recipes you've planned for this week and next.`
+                : "You're offline. Recipes that are already open still work. Reconnect to save changes."}
+            {copy && (
+              <Button variant="link" onClick={() => void actions.refresh()}>
+                Try again
+              </Button>
+            )}
           </p>
         )}
         {status === "ready" && skipped.length > 0 && (
@@ -368,6 +394,9 @@ function Workspace() {
               ? "One file in your recipes folder could not be read as a recipe, so it is not shown."
               : `${skipped.length} files in your recipes folder could not be read as recipes, so they are not shown.`}
           </p>
+        )}
+        {imports.run && !importing && (
+          <ImportStrip run={imports.run} onShow={() => imports.show()} />
         )}
         {!route.cook && (
           <Timers onOpen={(recipe) => navigate({ view: "box", recipe, cook: true, factor: 1 })} />
@@ -387,7 +416,7 @@ function Workspace() {
           offline={offline}
           saving={saving}
           initial={editing.data}
-          picture={editing.picture}
+          found={editing.photo}
           unsaved={editing.unsaved ?? false}
           shared={editing.shared ?? false}
           onClose={() => setEditing(undefined)}
@@ -410,28 +439,21 @@ function Workspace() {
       )}
       {importing && (
         <ImportDialog
+          // Files dropped while it is open start it again.
+          key={imports.dropped}
           offline={offline}
-          box={recipes}
-          onClose={() => setImporting(false)}
-          onImport={(data, picture) => {
-            setImporting(false);
-            setEditing({ title: "Check your recipe", data, picture, unsaved: true });
-          }}
-          onSave={(data, picture) =>
-            new Promise((settle) =>
-              actions.save(data, {
-                picture,
-                onSaved: settle,
-                onFailed: () => settle(undefined),
-              }),
-            )
-          }
-          onAdded={(saved, chosen) => {
-            setImporting(false);
-            added(saved, chosen);
-            if (saved.length) go({ ...HOME });
+          imports={imports}
+          onOne={(data, photo) => {
+            imports.hide();
+            setEditing({ title: "Check your recipe", data, photo, unsaved: true });
           }}
         />
+      )}
+      {dropping && (
+        <div className="recipes-drop" aria-hidden="true">
+          <Upload />
+          <p>Drop to import recipes</p>
+        </div>
       )}
     </AppFrame>
   );

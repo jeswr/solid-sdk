@@ -128,8 +128,12 @@ The explicit `demo: true` adapter ignores any supplied client and requires the i
 non-enforcement header. It is never selected automatically for real storage and does not establish
 actual access enforcement.
 
-Visibility is fixed after creation, and so is the guest-list setting of an invitation for named guests. Saved drafts can be published after
-confirmation. `unshare(invitation)` stops sharing a published invitation: judged from the stored
+Visibility and the guest-list setting are fixed while an invitation is published (`showGuestList`, `hideGuestList`
+and `openToLink` change them on purpose). A draft's can be changed by `update`; showing guests each other's replies is
+refused (`EarlierRepliesError`) once anybody has replied without knowing that. `openToLink(event)` opens a published
+invitation for named guests to anyone with the link: it is withdrawn and made a private draft first, then published to
+the public, so a failure leaves it private. Its list of who is coming starts hidden. The way back is `unshare`, an edit,
+and publishing again. Saved drafts can be published after confirmation. `unshare(invitation)` stops sharing a published invitation: judged from the stored
 invitation (`cache: "no-store"`, organiser-only, ETag must match), it revokes every grant on the invitation
 and its replies except the organiser's and confirms that none is left, then writes the invitation back as a private draft, which can be published
 again. On a draft it withdraws whatever access a failed publication left; `isShared(invitation)` says whether
@@ -192,7 +196,7 @@ guarded-fetch's contract. Remote descriptions are plain text. Validated HTTP(S) 
 detail and invite page, with lazy loading and no referrer.
 
 An event can also keep a small picture itself. `EventData.image` is then a base64 `data:` URL of a JPEG, PNG or WebP
-of at most `MAX_PICTURE_BYTES` (60 KiB), which `isEventPicture` recognises; other `data:` URLs are refused. In the
+of at most `MAX_PICTURE_BYTES` (120 KiB), which `isEventPicture` recognises; other `data:` URLs are refused. In the
 document, `schema:image` names a `schema:ImageObject` at `#picture` whose `schema:contentUrl` holds the picture. It has
 the event's own audience, is withdrawn and deleted with it, and can be shown to a guest at once, because showing it
 contacts nobody. Every reader of the event downloads it, hence the limit. Writing one needs the `factory` option.
@@ -209,11 +213,15 @@ without one there are no such lists, and a requested one is stored hidden.
 
 - The invitation says that there is a list before there is one, so guests are told before they answer.
   `dct:created` is when it began to say so, by the server's clock where it gives a date. `listedGuests` leaves out
-  everyone whose latest answer is not newer than that: they were told that only the organiser sees it.
+  everyone whose latest answer is not newer than that: they were told that only the organiser sees it. When the list is missing although the invitation speaks of it,
+  `showGuestList` and `reshare` save the invitation again first, so the list starts then.
 - `showGuestList` and `hideGuestList` change it for a published event; a draft is changed with `update`.
   Hiding deletes the document, confirms that it is gone, saves the invitation without it, and then checks again. `GuestListError`
   says what failed. `unshare`, a failed publication and `remove` delete it too, and none reports success otherwise.
+- Anyone with the link chooses the name on their reply. `removeReply(event, replyUrl)` deletes one reply from the
+  organiser's pod; the next `updateGuestList` then leaves it out. Don't update the list while `readReplies` reports `missed`.
 - `updateGuestList` writes conditionally and never creates, so a tab that still shows an old state can't bring back a list that was hidden.
+  Hiding wins over it: a deletion that meets a newer version looks again, up to five times.
 - `reshare` makes a missing list again. If publishing succeeds but its list can't be opened, the event stays published
   and `guestList(event)` is undefined until `showGuestList` or `reshare` is repeated.
 - Guests read it with `readGuestList(fetch, eventUrl, factory)`, which bounds the size, the number of guests and each name.
@@ -260,8 +268,9 @@ contain plaintext keys; readers never use those keys to authenticate anyone. Cap
 
 Replies are created by POST to `rsvps/` with a Slug hint and the server's scoped Location is used
 as the receipt URL. The subject is generated independently of the final document name. No guest
-child Write or inherited Append is needed. `readReplies` returns `{ replies, invalid, total, nextOffset, listingLimited, members }`: individual
-malformed, unreadable, unrelated or over-64-KiB resources increment `invalid`; container denial
+child Write or inherited Append is needed. `readReplies` returns `{ replies, invalid, missed, total, nextOffset, listingLimited, members }`: individual
+malformed, unrelated or over-64-KiB resources increment `invalid`, and files that couldn't be fetched (no answer, or a
+server error) increment `missed`, since each may hold somebody's latest answer; container denial
 still rejects. The reader reuses fetch-rdf's streaming byte cap (storage-client's `boundedText`
 is internal), refuses redirects, and reads at most 200 eligible files per call, with at most
 six requests active, in listing order. Solid listings are unordered and can change between reads, so `members` is the
@@ -283,7 +292,7 @@ The first cut has no durable outbox and cannot guarantee writes after browser te
 ## Deferred
 
 - All-day date/dateTime choice: generator closed admission rejects sh:or.
-- Audience changes and reopening cancelled/postponed replies.
+- Reopening cancelled/postponed replies.
 - ESS ACP and LWS sharing, own-pod authorship verification and cross-device anonymous receipts.
 - Durable offline writes and transactional capacity reservations.
 - Email invitations.

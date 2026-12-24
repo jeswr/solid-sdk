@@ -3,10 +3,9 @@ import { type Reply, type ReplyList, readReplies } from "@jeswr/solid-events";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 export interface RepliesState
-  extends Pick<ReplyList, "total" | "nextOffset" | "listingLimited" | "members"> {
+  extends Pick<ReplyList, "total" | "nextOffset" | "listingLimited" | "members" | "missed"> {
   status: "loading" | "ready" | "error";
   replies: Reply[];
-  /** Files that could not be read, or were not replies. */
   invalid: number;
   more: "idle" | "loading" | "error";
 }
@@ -14,6 +13,7 @@ const EMPTY: RepliesState = {
   status: "loading",
   replies: [],
   invalid: 0,
+  missed: 0,
   total: 0,
   nextOffset: null,
   listingLimited: false,
@@ -29,7 +29,8 @@ export function allRead(state: RepliesState): boolean {
     state.status === "ready" &&
     state.nextOffset === null &&
     !state.listingLimited &&
-    state.invalid === 0
+    state.invalid === 0 &&
+    state.missed === 0
   );
 }
 
@@ -89,13 +90,14 @@ class ReplyStore {
     try {
       const result = await readReplies(this.fetch, url, { offset: nextOffset, members });
       if (!current()) return;
-      const { replies, invalid } = this.get(url);
+      const { replies, invalid, missed } = this.get(url);
       this.set(url, {
         ...result,
         replies: [
           ...new Map([...replies, ...result.replies].map((reply) => [reply.url, reply])).values(),
         ],
         invalid: invalid + result.invalid,
+        missed: missed + result.missed,
         more: "idle",
       });
     } catch {
@@ -106,6 +108,10 @@ class ReplyStore {
   add(url: string, reply: Reply) {
     const { replies } = this.get(url);
     this.set(url, { replies: [...replies.filter((row) => row.url !== reply.url), reply] });
+  }
+  /** Take one that was deleted off the list. */
+  remove(url: string, reply: string) {
+    this.set(url, { replies: this.get(url).replies.filter((row) => row.url !== reply) });
   }
 }
 const stores = new WeakMap<typeof globalThis.fetch, ReplyStore>();
@@ -131,6 +137,7 @@ export function useReplies(fetch: typeof globalThis.fetch, url: string, enabled 
       reload: () => void store.load(url),
       loadMore: () => void store.loadMore(url),
       add: (reply: Reply) => store.add(url, reply),
+      remove: (reply: Reply) => store.remove(url, reply.url),
     }),
     [store, url],
   );

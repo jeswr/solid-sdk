@@ -40,13 +40,7 @@ Freezes well.`),
       cookTime: "PT1H5M",
       author: "Rowan Finch",
       ingredients: ["2 leeks, sliced", "1.5 litres stock", "For the top:", "1 handful chives"],
-      instructions: [
-        "Soften the leeks.",
-        "Add the stock",
-        "Simmer for 1 hour.",
-        "Notes:",
-        "Freezes well.",
-      ],
+      instructions: ["Soften the leeks.", "Add the stock", "Simmer for 1 hour."],
     });
   });
   it("copes with a copied page: menus, labels on their own lines and what follows the recipe", () => {
@@ -187,4 +181,18 @@ describe("page source", () => {
       instructions: ["Sauce:", "Melt.", "Stir.", "Bake:", "Bake."],
     });
   });
+});
+
+it("keeps the steps that go on after a note in the middle of the method", () => {
+  const read = (method: string) =>
+    recipeFromText(`Bread\nIngredients\n500 g flour\nMethod\n${method}`).instructions;
+  expect(read("1. Mix.\nNote:\nIt is sticky.\n2. Bake.\nNotes\nFreezes well.")).toEqual([
+    "Mix.",
+    "Note:",
+    "It is sticky.",
+    "Bake.",
+  ]);
+  // Notes with numbers of their own, and a method without any, still end there.
+  expect(read("1. Mix.\n2. Bake.\nNotes\n1. Freezes well.\n2. Keeps.")).toEqual(["Mix.", "Bake."]);
+  expect(read("Mix.\nBake.\nNotes\nFreezes well.")).toEqual(["Mix.", "Bake."]);
 });

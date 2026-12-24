@@ -5,8 +5,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 import {
   afterCancelling,
   emailGuests,
-  offerToTell,
+  tellOfChange,
 } from "../../src/apps/events/components/send-invitations";
+import { noteEmail } from "../../src/apps/events/lib/links";
 import { tellGuests } from "../../src/apps/events/state/telling";
 import type { PodSession } from "../../src/lib/session/pod-session";
 import "../drive-ui-dom";
@@ -85,25 +86,17 @@ async function drafts(run: () => unknown): Promise<string[]> {
   click.mockRestore();
   return opened.map((href) => decodeURIComponent(href));
 }
-type Offer = [string, { description: string; action: { label: string; onClick(): void } }];
+type Offer = [string, { action: { label: string; onClick(): void } }];
 const planned = {
   ...event,
   eventStatus: EVENT_STATUS.scheduled,
   publication: "published",
 } as const;
 const moved = { ...planned, startDate: new Date("2099-02-08T18:00:00Z"), location: "The barn" };
-it("offers to tell guests of a new time or place, and tells nobody before that", async () => {
+it("tells guests of a new time or place, and drafts an email to those it didn't reach", async () => {
   mocks.notify.mockImplementation(async (webId: string) => ({ delivered: webId === cleo.webId }));
   mocks.emails.mockResolvedValue(["maya@example.org"]);
-  const host = guest("Me", session.webId);
-  offerToTell(session, planned, moved, [host, cleo, maya]);
-  const [said, offer] = mocks.success.mock.lastCall as Offer;
-  expect(said).toBe("The new time and place are saved");
-  expect(offer.description).toContain("They haven't been told");
-  expect(offer.action.label).toBe("Tell guests");
-  expect(mocks.notify).not.toHaveBeenCalled();
-  offer.action.onClick();
-  await vi.waitFor(() => expect(mocks.warning).toHaveBeenCalled());
+  await tellOfChange(session, { before: planned, event: moved, guests: [cleo, maya] });
   expect(mocks.notify.mock.calls.map(([webId]) => webId)).toEqual([cleo.webId, maya.webId]);
   expect(mocks.notify.mock.lastCall?.[1].summary).toBe(
     "The time or place of an event you were invited to has changed",
@@ -111,43 +104,46 @@ it("offers to tell guests of a new time or place, and tells nobody before that",
   const [missed, instead] = mocks.warning.mock.lastCall as Offer;
   expect(missed).toBe("Sent to the Solid inbox of Cleo. Couldn't reach Maya through their inbox.");
   const [email] = await drafts(instead.action.onClick);
+  expect(mocks.emails).toHaveBeenCalledWith(session, [maya.webId]);
   expect(email).toMatch(/^mailto:maya@example\.org\?subject=Changed: Supper/);
   expect(email).toMatch(/When: .*February 8, 2099.*\(it was .*February 1, 2099/);
   expect(email).toContain("Where: The barn");
   // Everyone reached needs nothing more.
-  mocks.success.mockClear();
-  offerToTell(session, planned, { ...planned, location: "The barn" }, [cleo]);
-  (mocks.success.mock.lastCall as Offer)[1].action.onClick();
-  await vi.waitFor(() =>
-    expect(mocks.success).toHaveBeenLastCalledWith("Sent to the Solid inbox of Cleo."),
-  );
+  await tellOfChange(session, { before: planned, event: moved, guests: [cleo] });
+  expect(mocks.success).toHaveBeenLastCalledWith("Sent to the Solid inbox of Cleo.");
+  // Unless others can't be reached from here.
+  const rest = "Anyone else hasn't been told.";
+  await tellOfChange(session, { before: planned, event: moved, guests: [cleo], rest });
+  expect(mocks.warning.mock.lastCall?.[0]).toBe(`Sent to the Solid inbox of Cleo. ${rest}`);
 });
-it("drafts an email when nobody on the list has an inbox", async () => {
-  offerToTell(session, planned, { ...planned, location: "The barn" }, []);
-  const [said, offer] = mocks.success.mock.lastCall as Offer;
-  expect(said).toBe("The new place is saved");
-  expect(offer.action.label).toBe("Email guests");
-  const [email] = await drafts(offer.action.onClick);
+it("drafts what is new without what it was when only the place is", async () => {
+  mocks.notify.mockResolvedValue({ delivered: false });
+  await tellOfChange(session, {
+    before: planned,
+    event: { ...planned, location: "The barn" },
+    guests: [maya],
+  });
+  const [email] = await drafts((mocks.warning.mock.lastCall as Offer)[1].action.onClick);
   expect(email).toContain("mailto:?subject=Changed: Supper");
   expect(email).not.toContain("it was");
 });
-it("offers nothing for a draft, a cancellation or an edit that moves nothing", () => {
-  offerToTell(session, { ...planned, publication: "draft" }, moved, [cleo]);
-  offerToTell(session, planned, { ...moved, eventStatus: EVENT_STATUS.cancelled }, [cleo]);
-  offerToTell(session, planned, { ...planned, name: "Late supper" }, [cleo]);
-  expect(mocks.success).not.toHaveBeenCalled();
-});
-it("starts a note to the guests, and says whose address it doesn't have", async () => {
+it("starts one note to everyone whose address is in Contacts, and says who isn't", async () => {
   mocks.emails.mockResolvedValue(["cleo@example.org", "maya@example.org"]);
-  const [email] = await drafts(() => emailGuests(session, planned, [cleo, maya]));
+  const note = (to: readonly string[]) => noteEmail(planned, "https://suite.example/x", to);
+  const [email] = await drafts(() =>
+    emailGuests(session, [session.webId, cleo.webId, maya.webId, maya.webId, undefined], note),
+  );
+  expect(mocks.emails.mock.lastCall?.[1]).toEqual([cleo.webId, maya.webId]);
   expect(email).toMatch(/^mailto:\?bcc=cleo@example\.org,maya@example\.org&subject=Supper&body=/);
-  expect(email).toContain("/events/view?event=");
+  expect(email).toContain("https://suite.example/x");
   expect(mocks.info).not.toHaveBeenCalled();
   mocks.emails.mockResolvedValue([]);
-  await drafts(() => emailGuests(session, planned, [cleo]));
+  await drafts(() => emailGuests(session, [cleo.webId], note));
   expect(mocks.info).toHaveBeenCalledWith(
     "Contacts has no email address for 1 guest, so add it yourself.",
   );
+  await drafts(() => emailGuests(session, [cleo.webId, maya.webId], note));
+  expect(mocks.info.mock.lastCall?.[0]).toContain("2 guests, so add them yourself");
 });
 it("writes to nobody unless asked, says so, and only offers an email", async () => {
   await afterCancelling(session, event, { guests: [cleo, maya], tell: false });

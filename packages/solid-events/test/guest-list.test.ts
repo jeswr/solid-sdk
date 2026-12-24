@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { publicName, serializeGuestList } from "../src/guest-list.js";
 import {
   appendRsvp,
+  createEventsRepository,
   EVENT_STATUS,
   type EventData,
   type EventsRepositoryOptions,
@@ -28,7 +29,7 @@ import {
   showsGuestList,
   UnshareError,
 } from "../src/index.js";
-import { eventData, open, ROOT, refuse } from "./harness.js";
+import { eventData, OWNER, open, ROOT, refuse } from "./harness.js";
 
 vi.mock("@jeswr/storage-client", async (original) => ({
   ...(await original<typeof import("@jeswr/storage-client")>()),
@@ -330,6 +331,42 @@ it("uses its own clock when the server gives no date, and no list without a vers
   pod.storage.readRdf = async (at, ...rest) => ({ ...(await readRdf(at, ...rest)), etag: null });
   expect(await pod.repository.guestList(shown)).toBeUndefined();
 });
+describe("a list that is missing although the event says there is one", () => {
+  const lost = async () => {
+    const pod = await start();
+    const shown = await pod.repository.create(link({ guestListVisible: true }), [], "supper");
+    await drop(pod, list);
+    // The event was last written long ago, and Cleo answered since.
+    let written = new Date(Date.now() - 86_400_000);
+    const head = pod.storage.head.bind(pod.storage);
+    pod.storage.head = async (at, ...rest) => ({
+      ...(await head(at, ...rest)),
+      lastModified: at === url ? written : null,
+    });
+    const write = pod.storage.write.bind(pod.storage);
+    pod.storage.write = async (at, ...rest) => {
+      const result = await write(at, ...rest);
+      if (at === url) written = new Date();
+      return result;
+    };
+    const cleo = reply({ repliedAt: new Date(Date.now() - 3_600_000) });
+    return { pod, shown, cleo };
+  };
+  const listing = (cleo: Reply, shown: Invitation) => (now: { since: Date }) =>
+    listedGuests([cleo], shown, now.since);
+  it.each([
+    "showGuestList",
+    "reshare",
+  ] as const)("starts from now with %s, without those who answered before", async (again) => {
+    const { pod, shown, cleo } = await lost();
+    const saved = await pod.repository[again](shown);
+    const written = await pod.repository.updateGuestList(saved, listing(cleo, saved));
+    expect(written?.guests).toEqual([]);
+    expect(await pod.modes(list)).toEqual(PUBLIC);
+    // What is given back is what is stored, so it can be changed again.
+    expect((await pod.repository.hideGuestList(saved)).guestListVisible).toBe(false);
+  });
+});
 it("leaves the list alone when it already says the same", async () => {
   const pod = await start();
   const shown = await pod.repository.create(link({ guestListVisible: true }), [], "supper");
@@ -341,7 +378,22 @@ it("leaves the list alone when it already says the same", async () => {
   expect((await pod.storage.head(list)).etag).toBe(etag);
 });
 
+it("makes no list when the event can't say so again", async () => {
+  const pod = await start();
+  const shown = await pod.repository.create(link({ guestListVisible: true }), [], "supper");
+  await drop(pod, list);
+  const state = refuse(pod.storage, url);
+  expect(await pod.repository.reshare(shown)).toEqual(shown);
+  await expect(pod.repository.showGuestList(shown)).rejects.toMatchObject({ operation: "show" });
+  expect(await missing(pod)).toBe(true);
+  state.on = false;
+  await pod.repository.showGuestList(shown);
+  expect(await pod.modes(list)).toEqual(PUBLIC);
+});
+
 describe("when something fails", () => {
+  const tab = (pod: Awaited<ReturnType<typeof start>>) =>
+    createEventsRepository({ fetch: pod.fetch, storageRoot: ROOT, owner: OWNER, factory });
   const broken = async () => {
     const pod = await start();
     const event = await pod.repository.create(link(), [], "supper");
@@ -389,9 +441,9 @@ describe("when something fails", () => {
   });
   it("sharing again puts the list right, both ways", async () => {
     const { pod, event } = await broken();
-    const shown = await pod.repository.showGuestList(event);
+    const first = await pod.repository.showGuestList(event);
     await drop(pod, list);
-    await pod.repository.reshare(shown);
+    const shown = await pod.repository.reshare(first);
     expect(await pod.modes(list)).toEqual(PUBLIC);
     // One that everybody was kept from keeps its start and its guests.
     await pod.repository.updateGuestList(shown, () => [{ name: "Cleo", response: yes }]);
@@ -454,6 +506,100 @@ describe("when something fails", () => {
     await expect(pod.repository.showGuestList(event)).rejects.toMatchObject({ operation: "show" });
     expect(await missing(pod)).toBe(true);
   });
+  it("hiding wins over a list that is being brought up to date in another tab", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    const other = tab(pod);
+    const remove = pod.storage.delete.bind(pod.storage);
+    let updates = 0;
+    // The other tab writes between this one's look at the list and its deletion, twice.
+    pod.storage.delete = async (at, options) => {
+      if (at === list && updates < 2)
+        await other.updateGuestList(shown, () => [{ name: `Guest ${++updates}`, response: yes }]);
+      return remove(at, options);
+    };
+    const hidden = await pod.repository.hideGuestList(shown);
+    expect(updates).toBe(2);
+    expect(hidden.guestListVisible).toBe(false);
+    expect(await missing(pod)).toBe(true);
+    // Nor does one that starts later, from what it showed before.
+    expect(await other.updateGuestList(shown, () => [{ response: yes }])).toBeUndefined();
+    expect(await missing(pod)).toBe(true);
+  });
+  it("gives up on hiding a list that never stops changing, and says so", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    const remove = vi.fn(async (at: string) => {
+      throw new StorageError("precondition-failed", { url: at, method: "DELETE", status: 412 });
+    });
+    pod.storage.delete = remove;
+    await expect(pod.repository.hideGuestList(shown)).rejects.toMatchObject({
+      operation: "hide",
+      removed: false,
+    });
+    expect(remove).toHaveBeenCalledTimes(5);
+  });
+  // Community Solid Server makes a document anew when a write that names a version finds it gone.
+  // An answer that arrived while the list was being hidden brought the list back that way.
+  const remaking = (pod: Awaited<ReturnType<typeof start>>, before: () => Promise<unknown>) => {
+    const write = pod.storage.write.bind(pod.storage);
+    pod.storage.write = async (at, body, options) => {
+      if (at !== list) return write(at, body, options);
+      await before();
+      if (!(await missing(pod))) return write(at, body, options);
+      return pod.storage.create(`${ROOT}events/supper/`, body, {
+        name: "guest-list.ttl",
+        contentType: "text/turtle",
+      });
+    };
+  };
+  it("an update from another tab doesn't bring back a list that was just hidden", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    let hidden: Invitation | undefined;
+    remaking(pod, async () => {
+      hidden = await pod.repository.hideGuestList(shown);
+    });
+    expect(await tab(pod).updateGuestList(shown, () => [{ response: yes }])).toBeUndefined();
+    expect(hidden?.guestListVisible).toBe(false);
+    expect(await missing(pod)).toBe(true);
+  });
+  it("hiding waits for a write from this tab that has already gone out", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    let arrive = () => {};
+    const sent = Promise.withResolvers<void>();
+    remaking(pod, () => {
+      sent.resolve();
+      return new Promise<void>((resolve) => {
+        arrive = resolve;
+      });
+    });
+    const updated = pod.repository.updateGuestList(shown, () => [{ response: yes }]);
+    await sent.promise;
+    const remove = vi.spyOn(pod.storage, "delete");
+    const hidden = pod.repository.hideGuestList(shown);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(remove).not.toHaveBeenCalled();
+    arrive();
+    await updated;
+    expect((await hidden).guestListVisible).toBe(false);
+    expect(await missing(pod)).toBe(true);
+  });
+  it("an update that was under way when hiding began writes nothing", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    const write = vi.spyOn(pod.storage, "write");
+    let hiding: Promise<Invitation> | undefined;
+    const updated = await pod.repository.updateGuestList(shown, () => {
+      hiding = pod.repository.hideGuestList(shown);
+      return [{ name: "Cleo", response: yes }];
+    });
+    expect(updated).toBeUndefined();
+    expect((await hiding)?.guestListVisible).toBe(false);
+    expect(write.mock.calls.filter(([at]) => at === list)).toEqual([]);
+    expect(await missing(pod)).toBe(true);
+  });
   it("says so when hiding it can't be confirmed, and changes nothing else", async () => {
     const { pod, event } = await broken();
     const shown = await pod.repository.showGuestList(event);
@@ -479,6 +625,64 @@ describe("when something fails", () => {
     // Hiding one that is hidden already is safe.
     const hidden = await pod.repository.hideGuestList(shown);
     expect(await pod.repository.hideGuestList(hidden)).toEqual(hidden);
+  });
+  // On a real server "Hide from guests" failed whenever the page was just writing a new answer.
+  it("hides a list that is being brought up to date at that moment", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    const other = tab(pod);
+    const remove = pod.storage.delete.bind(pod.storage);
+    let writes = 0;
+    pod.storage.delete = async (at, ...rest) => {
+      if (at === list && writes++ < 2)
+        await other.updateGuestList(shown, () => [{ name: `C${writes}`, response: yes }]);
+      return remove(at, ...rest);
+    };
+    expect((await pod.repository.hideGuestList(shown)).guestListVisible).toBe(false);
+    expect(await missing(pod)).toBe(true);
+    // It doesn't go on for ever.
+    const again = await pod.repository.showGuestList(
+      (await pod.repository.list())[0] as Invitation,
+    );
+    writes = -9;
+    await expect(pod.repository.hideGuestList(again)).rejects.toMatchObject({ operation: "hide" });
+  });
+  it("names what repeats it when the event says already that the list is hidden", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    const body = await (await pod.fetch(list)).text();
+    const hidden = await pod.repository.hideGuestList(shown);
+    await pod.storage.create(`${ROOT}events/supper/`, body, {
+      name: "guest-list.ttl",
+      contentType: "text/turtle",
+    });
+    const remove = pod.storage.delete.bind(pod.storage);
+    pod.storage.delete = async () => undefined;
+    const failure = await pod.repository.reshare(hidden).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(GuestListError);
+    expect((failure as Error).message).toContain("Choose Repair guest access");
+    pod.storage.delete = remove;
+    await pod.repository.reshare(hidden);
+    expect(await missing(pod)).toBe(true);
+  });
+  it("deletes one reply, and nothing outside the replies", async () => {
+    const { pod, event } = await broken();
+    const file = `${ROOT}events/supper/rsvps/one.ttl`;
+    await pod.storage.create(`${ROOT}events/supper/rsvps/`, "", {
+      name: "one.ttl",
+      contentType: "text/turtle",
+    });
+    for (const at of [event.url, `${ROOT}events/supper/rsvps/`, `${ROOT}events/other/rsvps/a.ttl`])
+      await expect(pod.repository.removeReply(event, at)).rejects.toThrow();
+    expect((await pod.fetch(event.url)).status).toBe(200);
+    const remove = pod.storage.delete.bind(pod.storage);
+    pod.storage.delete = async () => undefined;
+    await expect(pod.repository.removeReply(event, file)).rejects.toThrow("Couldn't confirm");
+    pod.storage.delete = remove;
+    await pod.repository.removeReply(event, file);
+    expect((await pod.fetch(file)).status).toBe(404);
+    // Deleted elsewhere already.
+    await pod.repository.removeReply(event, file);
   });
   it("removes one that another tab made while the event was being changed", async () => {
     const { pod, event } = await broken();
@@ -535,4 +739,8 @@ describe("when something fails", () => {
     await expect(pod.repository.reshare(shown)).rejects.toMatchObject({ operation: "reshare" });
     expect(await missing(pod)).toBe(true);
   });
+});
+it("cuts a long name by character, so that the list isn't written again for the same name", () => {
+  const name = `${"a".repeat(99)}\u{1f600}\u{1f600}`;
+  expect(publicName(name)).toBe(`${"a".repeat(99)}\u{1f600}`);
 });

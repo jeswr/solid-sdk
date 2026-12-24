@@ -24,6 +24,7 @@ const mine = [
   `publish:outdated:1:${JSON.stringify([account.webId, "solid:https://alice.example/"])}`,
   `events:reply:${account.webId}:https://host.example/events/e/index.ttl`,
   `recipes:device:${account.webId}:timers`,
+  `recipes:copy:${account.webId}:box:${account.storageUrl}`,
 ];
 const others = [
   // Unsaved work, which sign-out keeps, counts and offers to discard.
@@ -39,6 +40,7 @@ const others = [
   "recipes:device:https://bob.example/#me:timers",
   "recipes:device:anonymous:kitchen",
   `whiteboard.drafts.v1:${encodeURIComponent("https://bob.example/#me")}:${encodeURIComponent(account.storageUrl)}`,
+  `recipes:note-drafts:${account.webId}:https://alice.example/recipes/soup`,
   "unrelated",
 ];
 afterEach(() => localStorage.clear());

@@ -294,6 +294,14 @@ export function SharedRecipe({
             )
           }
           source={recipe.url && <SourceLink url={recipe.url} />}
+          notes={
+            recipe.note && (
+              <section className="recipes-notes" aria-labelledby="recipe-notes-heading">
+                <h2 id="recipe-notes-heading">Their notes</h2>
+                <p className="recipes-note">{recipe.note}</p>
+              </section>
+            )
+          }
           onLeaveCooking={onLeaveCooking}
         />
       </article>

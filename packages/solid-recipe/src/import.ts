@@ -1,11 +1,11 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import { normalizeDuration } from "./format.js";
-import { type RecipeData, validateRecipe } from "./model.js";
+import { type RecipeData, RecipeInputError, validateRecipe } from "./model.js";
 import { htmlToText, recipeFromText } from "./plain-text.js";
 
-type JsonObject = Record<string, unknown>;
-function object(value: unknown): JsonObject | undefined {
+export type JsonObject = Record<string, unknown>;
+export function object(value: unknown): JsonObject | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as JsonObject)
     : undefined;
@@ -17,23 +17,31 @@ function raw(value: unknown): string | undefined {
       ? String(value)
       : undefined;
 }
+/** The longest text that is read from one field. What follows is left out before any searching. */
+export const MAX_TEXT = 200_000;
+/** A picture inside the text of an address, which is never searched. */
+const PICTURE = /^data:image\//i;
+export const tooLong = (value: unknown) =>
+  typeof value === "string" && value.length > MAX_TEXT && !PICTURE.test(value);
 /** Many sites put markup and entities inside their structured data. Lines stay separate. */
-function prose(value: unknown): string | undefined {
+export function prose(value: unknown): string | undefined {
   const found = raw(value);
-  return (found && /[<&]/.test(found) ? htmlToText(found) : found) || undefined;
+  if (!found || PICTURE.test(found)) return found;
+  const kept = found.slice(0, MAX_TEXT);
+  return (/[<&]/.test(kept) ? htmlToText(kept) : kept) || undefined;
 }
-function text(value: unknown): string | undefined {
+export function text(value: unknown): string | undefined {
   return prose(value)?.replace(/\s+/g, " ");
 }
-function list(value: unknown): unknown[] {
+export function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : value == null ? [] : [value];
 }
-function strings(value: unknown): string[] {
+export function strings(value: unknown): string[] {
   return list(value)
     .map(text)
     .filter((entry): entry is string => entry !== undefined);
 }
-function http(value: unknown, base?: string): string | undefined {
+export function http(value: unknown, base?: string): string | undefined {
   for (const entry of list(value)) {
     const row = object(entry);
     const address = raw(entry) ?? raw(row?.url) ?? raw(row?.contentUrl) ?? raw(row?.["@id"]);
@@ -48,7 +56,7 @@ function http(value: unknown, base?: string): string | undefined {
   }
   return undefined;
 }
-function* recipes(json: unknown): Generator<JsonObject> {
+export function* recipes(json: unknown): Generator<JsonObject> {
   // Iterative, bounded traversal prevents pathological @graph nesting from exhausting the stack.
   const pending = [json];
   const seen = new Set<unknown>();
@@ -78,7 +86,7 @@ function* recipes(json: unknown): Generator<JsonObject> {
   }
 }
 function steps(value: unknown, depth = 0): string[] {
-  if (depth > 30) throw new TypeError("Recipe instructions are nested too deeply");
+  if (depth > 30) throw new RecipeInputError("Recipe instructions are nested too deeply");
   const entries = list(value);
   const sections = entries.filter((entry) => object(entry)?.itemListElement !== undefined);
   return entries.flatMap((entry) => {
@@ -98,7 +106,7 @@ function steps(value: unknown, depth = 0): string[] {
       : [];
   });
 }
-function duration(value: unknown): string | undefined {
+export function duration(value: unknown): string | undefined {
   const found = raw(value);
   if (!found) return undefined;
   const weeks = /^P(\d+)W$/.exec(found);
@@ -121,25 +129,11 @@ export function fromSchemaOrgJsonLd(json: unknown, base?: string): RecipeData {
       firstError ??= error;
     }
   }
-  throw firstError ?? new TypeError("No schema.org Recipe found");
+  throw firstError ?? new RecipeInputError("No schema.org Recipe found");
 }
-/** Every readable recipe in a file of them, such as another app's export. At least one, or throws. */
-export function recipesFromSchemaOrgJsonLd(json: unknown): RecipeData[] {
-  const found: RecipeData[] = [];
-  let firstError: unknown;
-  for (const row of recipes(typeof json === "string" ? JSON.parse(json) : json)) {
-    try {
-      found.push(readRecipe(row));
-    } catch (error) {
-      firstError ??= error;
-    }
-  }
-  if (!found.length) throw firstError ?? new TypeError("No schema.org Recipe found");
-  return found;
-}
-function readRecipe(row: JsonObject, base?: string): RecipeData {
+export function readRecipe(row: JsonObject, base?: string): RecipeData {
   const name = text(row.name);
-  if (!name) throw new TypeError("The recipe needs a name");
+  if (!name) throw new RecipeInputError("The recipe needs a name");
   const recipe: RecipeData = {
     name,
     description: text(row.description),
@@ -171,7 +165,7 @@ function readRecipe(row: JsonObject, base?: string): RecipeData {
 
 /** Read JSON only. No DOM insertion, script execution, remote contexts or network access. */
 export function extractRecipeJsonLd(html: string): unknown[] {
-  if (html.length > 5_000_000) throw new TypeError("Paste a page smaller than 5 MB");
+  if (html.length > 5_000_000) throw new RecipeInputError("Paste a page smaller than 5 MB");
   const result: unknown[] = [];
   // Script raw-text ends at its first closing tag. Quoted attributes may contain '>'.
   const opening = /<script\b/gi;
@@ -213,7 +207,7 @@ export function extractRecipeJsonLd(html: string): unknown[] {
  * `page` is the address it came from, when known.
  */
 export function importRecipe(source: string, page?: string): RecipeData {
-  if (source.length > 5_000_000) throw new TypeError("Paste a page smaller than 5 MB");
+  if (source.length > 5_000_000) throw new RecipeInputError("Paste a page smaller than 5 MB");
   const start = source.trim().charAt(0);
   if (start === "{" || start === "[") return fromSchemaOrgJsonLd(source, page);
   if (start !== "<") return { ...recipeFromText(source), url: page };
@@ -227,6 +221,8 @@ export function importRecipe(source: string, page?: string): RecipeData {
   try {
     return { ...recipeFromText(htmlToText(source)), url: page };
   } catch {
-    throw new TypeError("No recipe found. Copy the recipe's text from the page and paste that.");
+    throw new RecipeInputError(
+      "No recipe found. Copy the recipe's text from the page and paste that.",
+    );
   }
 }

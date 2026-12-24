@@ -20,25 +20,30 @@ const file = (name: string) => new File(["x"], name, { type: "image/png" });
 
 it("keeps the last picture chosen, and says why one can't be used", async () => {
   const onChange = vi.fn();
-  const view = await mount(h(PictureField, { value: undefined, onChange }));
+  const onBusy = vi.fn();
+  const view = await mount(h(PictureField, { value: undefined, onChange, onBusy }));
   const slow = deferred<string>();
   made.picture.mockReturnValueOnce(slow.promise).mockResolvedValueOnce(PICTURE);
   await choose(view.host, file("slow.png"));
   expect(view.host.textContent).toContain("Adding picture…");
+  expect(onBusy).toHaveBeenLastCalledWith(true);
   await choose(view.host, file("quick.png"));
+  expect(onBusy).toHaveBeenLastCalledWith(false);
   await act(async () => slow.resolve("data:image/webp;base64,AAAA"));
   expect(onChange.mock.calls).toEqual([[PICTURE]]);
   made.picture.mockRejectedValueOnce(new Error("This browser can't open that picture."));
   await choose(view.host, file("odd.heic"));
   expect(view.host.querySelector('[role="alert"]')?.textContent).toContain("can't open");
   expect(onChange).toHaveBeenCalledTimes(1);
-  await view.render(h(PictureField, { value: PICTURE, onChange }));
+  await view.render(h(PictureField, { value: PICTURE, shared: true, onChange, onBusy }));
+  expect(view.host.textContent).toContain("Your guests will see this picture once you save.");
   expect(view.host.querySelector("img")?.src).toBe(PICTURE);
   const remove = [...view.host.querySelectorAll("button")].find(
     (button) => button.textContent === "Remove picture",
   );
   await click(remove as HTMLElement);
   expect(onChange).toHaveBeenLastCalledWith(undefined);
+  expect(document.activeElement?.textContent).toBe("Change picture");
 });
 it("shows guests a picture that came with the event, without asking anyone for it", async () => {
   const event = {
@@ -50,4 +55,28 @@ it("shows guests a picture that came with the event, without asking anyone for i
   const view = await mount(h(EventHeader, { event }));
   expect(view.host.querySelector("img")?.src).toBe(PICTURE);
   expect(view.host.textContent).not.toContain("Load cover image");
+});
+it("takes a photo with the camera, and says nothing of guests who can't see it yet", async () => {
+  const onChange = vi.fn();
+  const props = { onChange, onBusy: vi.fn() };
+  const view = await mount(h(PictureField, { ...props, value: undefined }));
+  const camera = view.host.querySelector("input[capture]") as HTMLInputElement;
+  expect(camera.getAttribute("capture")).toBe("environment");
+  for (const [label, input] of [
+    ["Take a photo", camera],
+    ["Add a picture", view.host.querySelector("input:not([capture])") as HTMLInputElement],
+  ] as const) {
+    const opened = vi.spyOn(input, "click").mockImplementation(() => {});
+    const button = [...view.host.querySelectorAll("button")].find((b) => b.textContent === label);
+    await click(button as HTMLElement);
+    expect(opened).toHaveBeenCalledOnce();
+  }
+  made.picture.mockResolvedValueOnce(PICTURE);
+  Object.defineProperty(camera, "files", { value: [file("new.jpg")], configurable: true });
+  await act(async () => {
+    camera.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+  expect(onChange).toHaveBeenCalledWith(PICTURE);
+  await view.render(h(PictureField, { ...props, value: PICTURE }));
+  expect(view.host.textContent).not.toContain("Your guests will see");
 });

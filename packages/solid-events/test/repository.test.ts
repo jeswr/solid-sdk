@@ -351,6 +351,25 @@ it("keeps good replies when individual files are malformed, inaccessible, oversi
     replies: [{ url: urls[0], receivedAt: new Date("2026-11-11T12:00:00Z") }],
   });
 });
+it("tells replies that couldn't be fetched from files that aren't replies", async () => {
+  const urls = ["busy", "slow", "gone", "closed", "cut", "text"].map(
+    (id) => `${ROOT}e/rsvps/${id}`,
+  );
+  vi.mocked(readContainerMembers).mockResolvedValue(urls.map((url) => ({ url, container: false })));
+  const status: Record<string, number> = {
+    busy: 503,
+    slow: 429,
+    gone: 404,
+    closed: 403,
+    text: 200,
+  };
+  const fetch: typeof globalThis.fetch = async (input) => {
+    const code = status[String(input).split("/").at(-1) as string];
+    if (!code) throw new TypeError("Failed to fetch");
+    return new Response("not a reply", { status: code, headers: { "content-type": "text/plain" } });
+  };
+  expect(await readReplies(fetch, `${ROOT}e/index.ttl`)).toMatchObject({ missed: 3, invalid: 3 });
+});
 it("reads at most 200 replies per page with six concurrent requests and can load beyond 500", async () => {
   const { repository } = harness();
   const event = await repository.create(eventData(), [], "good");

@@ -5,10 +5,11 @@ import {
   durationFromMinutes,
   durationMinutes,
   formatDuration,
-  joinNotes,
+  meals,
   type PlanRecord,
   type RecipeData,
   type RecipeRecord,
+  recipeSubject,
   validateRecipe,
 } from "@jeswr/solid-recipe";
 import { dateLocale, formatDays } from "@/lib/dates";
@@ -61,6 +62,7 @@ export function filterRecipes(
             data.author,
             data.category,
             data.cuisine,
+            data.note,
             ...(data.keywords ?? []),
             ...data.ingredients,
           ]
@@ -115,14 +117,20 @@ export const dayAndMonth = (day: string, locale = dateLocale()) =>
 /** "21–27 Dec 2026" */
 export const weekLabel = (days: readonly string[], locale = dateLocale()) =>
   formatDays(days[0] as string, days[6] as string, locale);
-/** The days a recipe is planned for, in date order, from every week's plan. */
+/** A recipe still being saved has no address yet, so no plan can point at it. */
+export const subjectOf = ({ url }: Pick<RecipeRecord, "url">): string | undefined =>
+  url.startsWith("local:") ? undefined : recipeSubject(url);
+/** The days a recipe is planned for, in date order, each once, from every week's plan. */
 export function plannedDays(plans: readonly PlanRecord[], subject: string): string[] {
   return plans
     .flatMap(({ data }) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(data.name)) return [];
       const days = weekDays(data.name);
-      return DAYS.flatMap((day, index) => (data[day] === subject ? [days[index] as string] : []));
+      return meals(data).flatMap(({ day, recipe }) =>
+        recipe === subject ? [days[DAYS.indexOf(day)] as string] : [],
+      );
     })
+    .filter((day, index, all) => all.indexOf(day) === index)
     .sort();
 }
 /** "Mon 21 Dec, Thu 24 Dec and 2 more days" */
@@ -172,7 +180,8 @@ export function recipeFromForm(
     category: optional("category"),
     cuisine: optional("cuisine"),
     ingredients: lines("ingredients"),
-    instructions: joinNotes(lines("instructions"), lines("notes")),
+    instructions: lines("instructions"),
+    note: get("note").replace(/\r\n?/g, "\n") || undefined,
     keywords: get("keywords")
       .split(",")
       .map((tag) => tag.trim())
@@ -188,4 +197,13 @@ export function recipeFromForm(
   if (!data.totalTime && total) data.totalTime = durationFromMinutes(total);
   validateRecipe(data);
   return data;
+}
+
+/** What to call a copy: "Soup (copy)", then "Soup (copy 2)", also for a copy of a copy. */
+export function copyName(name: string, names: readonly string[]): string {
+  const base = name.replace(/ \(copy(?: \d+)?\)$/, "");
+  const taken = new Set(names);
+  let copy = `${base} (copy)`;
+  for (let count = 2; taken.has(copy); count++) copy = `${base} (copy ${count})`;
+  return copy;
 }
