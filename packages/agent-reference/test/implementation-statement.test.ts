@@ -640,6 +640,40 @@ it("settles in one recovery pass the receipt of a planned effect whose conversat
   expect(execute).not.toHaveBeenCalled();
 });
 
+it("records an undeliverable receipt once when the state save after it fails", async () => {
+  const f = await controlsFixture();
+  const id = "urn:test:unsaved-disposition-effect";
+  const conversation = await owedReceipt(f, id);
+  const state = f.store.load();
+  state.effects[id] = {
+    ...required(state.effects[id]),
+    status: "concluded",
+    conclusion: "uncertain",
+  };
+  state.conversations[conversation] = {
+    ...required(state.conversations[conversation]),
+    phase: "expired",
+  };
+  f.store.save(state);
+  const failing = await f.make({ effects: [] });
+  const save = f.store.save.bind(f.store);
+  const error = new Error("save failed");
+  const fault = vi.spyOn(f.store, "save").mockImplementation((next) => {
+    if (undeliverable(f).length) throw error;
+    save(next);
+  });
+  await expect(failing.reconcile()).rejects.toBe(error);
+  fault.mockRestore();
+  expect(undeliverable(f)).toHaveLength(1);
+  expect(f.store.load().effects[id]).not.toHaveProperty("receiptDisposition");
+
+  // The same live ledger, with the snapshot saved before its last row.
+  const restarted = await f.make({ effects: [] });
+  await restarted.reconcile();
+  expect(undeliverable(f)).toHaveLength(1);
+  expect(f.store.load().effects[id]).toMatchObject({ receiptDisposition: "conversation-closed" });
+});
+
 it("refuses re-sealed entries that downgrade or name a statement outside its activation interval", async () => {
   const f = await controlsFixture();
   const runtime = await f.make();

@@ -11342,15 +11342,20 @@ export class AgentRuntime {
       return;
     const owner = this.state.conversations[effect.conversation];
     if (!owner || !isTerminal(owner.phase)) return;
-    this.record({
-      type: "receipt-undeliverable",
-      effect: key,
-      activity: effect.activity,
-      conversation: owner.id,
-      phase: owner.phase,
-      outcome: effect.conclusion,
-      at: this.now(),
-    });
+    // The row may already be there: the state save after an earlier append can fail.
+    const recorded = this.ledger
+      .entries()
+      .some(({ record }) => record.type === "receipt-undeliverable" && record.effect === key);
+    if (!recorded)
+      this.record({
+        type: "receipt-undeliverable",
+        effect: key,
+        activity: effect.activity,
+        conversation: owner.id,
+        phase: owner.phase,
+        outcome: effect.conclusion,
+        at: this.now(),
+      });
     this.state.effects[key] = { ...effect, receiptDisposition: "conversation-closed" };
     this.persist();
   }
