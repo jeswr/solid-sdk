@@ -144,6 +144,25 @@ describe("people validation", () => {
       validatePersonEntry("bram@example.com", [{ ...contact, webId: "javascript:alert(1)" }]).valid,
     ).toBe(false);
   });
+  it("asks which person is meant when several contacts have the same email", () => {
+    const other = { ...contact, webId: "https://bram.elsewhere/profile#me", displayName: "Bram T" };
+    expect(validatePersonEntry("bram@example.com", [contact, contact])).toMatchObject({
+      valid: true,
+    });
+    render(<Picker people={[contact, other]} />);
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "bram@example.com" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("alert").textContent).toContain("Choose the person you mean");
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("list", { name: "Selected people" }).textContent).toContain(
+      "bram.elsewhere",
+    );
+  });
   it("selects a contact using keyboard and renders the supplied profile and Account ID", () => {
     render(<Picker />);
     const input = screen.getByRole("combobox");

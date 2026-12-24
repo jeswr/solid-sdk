@@ -43,7 +43,7 @@ export function validatePersonEntry(
   return result.valid ? result : { valid: false, message: en.sharing[result.code] };
 }
 
-type EntryError = "enter" | "invalid" | "noEmail" | "duplicate";
+type EntryError = "enter" | "invalid" | "noEmail" | "chooseContact" | "duplicate";
 function validateEntry(
   entry: string,
   contacts: readonly SharingPerson[],
@@ -57,12 +57,15 @@ function validateEntry(
     };
   }
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
-    const contact = contacts.find(
+    const found = contacts.filter(
       (person) =>
         person.emails?.some((email) => email.toLowerCase() === value.toLowerCase()) &&
         validAccountId(person.webId),
     );
-    return contact ? { valid: true, person: contact } : { valid: false, code: "noEmail" };
+    // One address can belong to several people, and only the person sharing knows who they mean.
+    if (new Set(found.map(({ webId }) => webId)).size > 1)
+      return { valid: false, code: "chooseContact" };
+    return found[0] ? { valid: true, person: found[0] } : { valid: false, code: "noEmail" };
   }
   return { valid: false, code: "invalid" };
 }
@@ -216,7 +219,13 @@ export function PeoplePicker({
   function addEntry() {
     const result = validateEntry(query, contacts.people);
     if (result.valid) add(result.person);
-    else setError(result.code);
+    else {
+      setError(result.code);
+      if (result.code === "chooseContact") {
+        setOpen(true);
+        inputRef.current?.focus();
+      }
+    }
   }
   return (
     <div className="su-people-picker su-stack">

@@ -19,16 +19,25 @@ export function useDeleteForm(done: () => void) {
       restore({ ...stored, access, answers: 0 });
       const open = typeof access === "object" && access.status === "open";
       const wasOpen = typeof form.access === "object" && form.access.status === "open";
-      if (wasOpen && !open)
+      if (form.access === "unknown") toast("The form is back. Check in Share who can answer it.");
+      else if (wasOpen && !open)
         toast.error("The form is back, but it isn't open. Use Share to open it again.");
       else toast.success(`“${form.model.label ?? "Untitled form"}” is back`);
     } catch {
       toast.error("Couldn't bring the form back. Check your connection and try again.");
     }
   };
-  const erase = async (form: FormEntry, withAnswers: boolean) => {
+  const erase = async (listed: FormEntry, withAnswers: boolean) => {
     if (!library) return;
-    drop(form.url);
+    drop(listed.url);
+    // Deleting closes the form, so who could answer it has to be known first to bring it back.
+    const known = typeof listed.access === "object";
+    const form = known
+      ? listed
+      : {
+          ...listed,
+          access: await library.access.read(listed.model.shape).catch(() => "unknown" as const),
+        };
     try {
       const answers = await deleteForm(library, form, { withAnswers });
       if (!answers) {

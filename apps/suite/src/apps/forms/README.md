@@ -62,9 +62,9 @@ first, and reads one page at a time. Documents too large to be answers are set a
 take no answer's place. It keeps only the form's own questions and counts what it cannot read. A
 folder too large to list is an error of its own (`TooManyAnswersError`), never a partial list.
 
-A sender's address is shown as something the sender said. To show a name, the "One by one" and
-"Table" views read the profile at that address, without credentials and for at most 50 senders at
-once; the summary reads none. Nothing else that an answer mentions is ever fetched. The time is the storage's own. Copies of one answer count once, when both their name and their content
+A sender's address is shown as something the sender said, with the name it has in the reader's own
+contacts, if any. Nothing that an answer mentions is ever fetched: reading the profile at that
+address would tell its owner when the answer is read. The time is the storage's own. Copies of one answer count once, when both their name and their content
 match. Answers stay readable after a question's choices or limits change (`readingModel`).
 
 ## Editing

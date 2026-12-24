@@ -735,7 +735,14 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
         );
       const { trashWorkbook } = await import("./trash");
       const trashed = await trashWorkbook(options, container, title);
-      if (trashed.whole && sent !== false) await forgetCopies(container);
+      if (trashed.whole && sent !== false) {
+        // It may hold edits made here earlier that were never sent, whether or not it was open.
+        const { clearSentCopy } = await import("../collaboration/device-copies");
+        if (await clearSentCopy(options.webId, container).catch(() => false)) {
+          const { clearOfflineCopy } = await import("../collaboration/offline-copy");
+          await clearOfflineCopy(options.webId, container);
+        }
+      }
       return trashed;
     },
     async dropUnsent(container) {

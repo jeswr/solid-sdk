@@ -648,6 +648,9 @@ export function publishRepository(
   async function removeChanges(stored: Stored<PageData> | undefined) {
     if (stored) await storage.delete(stored.url, { ifMatch: stored.etag });
   }
+  /** After a page took them in. Edits older than their page are ignored, so failing is harmless. */
+  const forgetChanges = (stored: Stored<PageData> | undefined) =>
+    removeChanges(stored).catch(() => {});
   async function discardChanges(site: StoredSite, page: StoredPage): Promise<StoredPage> {
     await removeChanges(await seenChanges(site, page));
     const { changes: _changes, ...published } = page;
@@ -955,14 +958,18 @@ export function publishRepository(
     };
     // Refuse before the source is marked published or any public byte is written.
     await assertNoRetainedFiles([validatePage(next).slug], site);
+    // An unpublish of this page that stopped earlier is off, so nothing may finish it any more.
+    const front = new URL("index.html", publicUrl(site)).href;
+    const html = await publicText(front);
+    if (html !== undefined && readLeaving(html) === idOf(page))
+      await output(front, html.replace(leavingMark(idOf(page)), ""), "text/html; charset=utf-8");
     const saved = await writePage(site, page, next);
     try {
       const rebuilt = await rebuild(site, saved);
       // Finishing an interrupted update publishes the same words again, not the edits made since.
       if (page.changes && Number(data.modified) === Number(page.data.modified))
         return { page: { ...saved, changes: page.changes }, site: rebuilt };
-      // Edits older than their page are ignored, so a failure here cannot bring them back.
-      await removeChanges(edits).catch(() => {});
+      await forgetChanges(edits);
       return { page: saved, site: rebuilt };
     } catch (cause) {
       throw new PublicationError(
@@ -993,6 +1000,14 @@ export function publishRepository(
     };
     if (page.data.published) draft.published ??= page.data.published;
     try {
+      if (!site.data.publicUrl) {
+        // Never public, or closed by a delete that stopped: its other pages must not come back.
+        await takeDown(site);
+        await removePageOutput(site, page.data.slug);
+        const saved = await writePage(site, page, draft);
+        await forgetChanges(edits);
+        return { page: saved, site };
+      }
       // Remove public bytes before recording draft status; a failed delete never claims privacy.
       // The front page and the feed hold the page's words too, and lose them first. The front page
       // also says which page is leaving, so that whatever stops this, a later rebuild finishes it.
@@ -1007,7 +1022,7 @@ export function publishRepository(
         await cleanStaleOutput(site, live);
       }
       const saved = await writePage(site, page, draft);
-      await removeChanges(edits).catch(() => {});
+      await forgetChanges(edits);
       return { page: saved, site: await rebuild(site) };
     } catch (cause) {
       throw new PublicationError(
@@ -1069,6 +1084,16 @@ export function publishRepository(
       if (!(error instanceof StorageError && error.code === "conflict")) throw error;
     }
   }
+  /** Remove everything Publish made public for a site. Answers whether there was a folder. */
+  async function takeDown(site: StoredSite): Promise<boolean> {
+    const root = publicUrl(site);
+    if (!(await exists(root))) return false;
+    await cleanStaleOutput(site, []);
+    await remove(new URL("index.html", root).href);
+    await remove(new URL("feed.xml", root).href);
+    await permissions(root, false);
+    return true;
+  }
   async function deleteSite(site: StoredSite): Promise<void> {
     await requireCurrent(site);
     let state = "so some of it may still be public";
@@ -1078,15 +1103,8 @@ export function publishRepository(
       const closed = site.data.publicUrl
         ? await writeSite(site, { ...site.data, publicUrl: undefined })
         : site;
-      const root = publicUrl(site);
       // Readers lose access first; the site itself goes last, so an interrupted delete can go on.
-      if (await exists(root)) {
-        await cleanStaleOutput(site, []);
-        await remove(new URL("index.html", root).href);
-        await remove(new URL("feed.xml", root).href);
-        await permissions(root, false);
-        await removeFolder(root);
-      }
+      if (await takeDown(site)) await removeFolder(publicUrl(site));
       state = "but nothing of it is public any more";
       await deleteSources(closed);
     } catch (cause) {

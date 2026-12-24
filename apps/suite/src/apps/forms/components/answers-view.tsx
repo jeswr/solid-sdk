@@ -24,7 +24,6 @@ import {
 import { ChevronLeft, ChevronRight, Download, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { saveBlob } from "@/lib/native/save-file";
-import { useDisplayNames } from "@/lib/profile/use-display-names";
 import {
   type Answer,
   answerTexts,
@@ -39,12 +38,12 @@ import { type ReceivedAnswers, TooManyAnswersError } from "../lib/data/store";
 import { answersFolder } from "../lib/form-url";
 import { asked, type FormModel } from "../lib/questions";
 import { type FormEntry, useForms, useLibrary } from "./forms-context";
+import { useContactNames } from "./use-contact-names";
 
 export const answerViews = ["summary", "each", "table"] as const;
 export type AnswerView = (typeof answerViews)[number];
 const REFRESH_MS = 30_000;
 /** Anyone can put any address in an answer, so only so many are asked for a name at once. */
-const MAX_NAMES = 50;
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 const idOf = (answer: Answer) => answer.urls[0] as string;
 
@@ -350,19 +349,22 @@ export function AnswersView({
 }
 
 /**
- * Nobody checked who sent an answer, so a name is only ever something the sender said. The name
- * comes from the profile at the address they gave, which is shown with it.
+ * Nobody checked who sent an answer, so who they are is only ever something the sender said. The
+ * name is the one in the reader's own contacts: reading the address would tell its owner, who may
+ * have sent it for that, when their answer is read.
  */
 function Sender({ sender }: { sender: string | undefined }) {
-  const nameOf = useDisplayNames([sender]);
+  const name = useContactNames(!!sender)(sender);
   return sender ? (
     <div className="fm-sender">
       <p>
-        They say they are <bdi>{nameOf(sender)}</bdi>. This hasn't been checked.
+        They say they are <bdi>{name ?? sender}</bdi>. This hasn't been checked.
       </p>
-      <p className="fm-muted">
-        Address they gave: <bdi>{sender}</bdi>
-      </p>
+      {name && (
+        <p className="fm-muted">
+          Address they gave: <bdi>{sender}</bdi>
+        </p>
+      )}
     </div>
   ) : (
     <p className="fm-sender">They didn't say who they are.</p>
@@ -479,8 +481,7 @@ function AnswersTable({
   remove: (answers: Answer[]) => void;
 }) {
   const fields = asked(form);
-  const senders = [...new Set(answers.flatMap(({ sender }) => sender ?? []))];
-  const nameOf = useDisplayNames(senders.slice(0, MAX_NAMES));
+  const nameOf = useContactNames(answers.some(({ sender }) => sender));
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   // An answer that has gone since it was ticked no longer counts.
   const chosen = answers.filter((answer) => ticked.has(idOf(answer)));
@@ -556,7 +557,9 @@ function AnswersTable({
                     </td>
                   );
                 })}
-                <td>{answer.sender ? <bdi>{nameOf(answer.sender)}</bdi> : null}</td>
+                <td>
+                  {answer.sender ? <bdi>{nameOf(answer.sender) ?? answer.sender}</bdi> : null}
+                </td>
                 <td className="fm-cell-action">
                   <IconButton
                     variant="ghost"

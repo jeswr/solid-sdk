@@ -67,7 +67,7 @@ export async function showUnsentEdits(
 }
 
 /** Remove this device's copy of a workbook, unless it holds edits that were never sent. */
-async function clearSentCopy(webId: string, workbook: string): Promise<boolean> {
+export async function clearSentCopy(webId: string, workbook: string): Promise<boolean> {
   const { clearLocalMirrors, hasUnconfirmedLocalState, openLocalMirror } = await import(
     "@jeswr/y-solid/local"
   );

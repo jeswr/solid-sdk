@@ -191,6 +191,8 @@ test("the list copies and deletes forms, and the samples have answers", async ({
   await accessible(page);
   await button(page, "Delete form").click();
   await expect(help).toBeHidden();
+  // It leaves the list at once, and is said to be deleted when every answer has gone.
+  await expect(page.getByText("Deleted “Can you help at the open day?”")).toBeVisible();
   await page.reload();
   await expect(copy).toContainText("0 answers");
   await expect(help).toBeHidden();
@@ -199,6 +201,7 @@ test("the list copies and deletes forms, and the samples have answers", async ({
 test("the header search finds a form by its title, and the round button makes one on phones", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
   await list(page);
   await page.locator("input[data-global-search]").fill("open day");
   await page.getByRole("option", { name: /Can you help at the open day/ }).click();

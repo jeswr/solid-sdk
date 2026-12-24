@@ -28,15 +28,13 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(at.query),
   useRouter: () => ({ push: vi.fn() }),
 }));
-const named = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/profile/use-display-names", () => ({
-  useDisplayNames: (ids: string[]) => {
-    named(ids);
-    return () => "Bob Meadow";
-  },
-}));
+const contacts = vi.hoisted(() => vi.fn());
+vi.mock("@/shell/share/contacts", () => ({ readContacts: contacts }));
 beforeEach(() => {
   at.query = "";
+  contacts.mockImplementation(async function* () {
+    yield [{ webId: BOB, displayName: "Bob Meadow" }, { displayName: "No account" }];
+  });
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -109,6 +107,42 @@ it("deletes a form nobody answered at once, and Undo brings it back open", async
   expect(await access.read(form.model.shape)).toMatchObject({ status: "open" });
 });
 
+it("finds out who could answer before deleting, and says when it couldn't", async () => {
+  for (const known of [true, false]) {
+    const { session, access, form } = await setup();
+    await access.open(form.model.shape, { kind: "anyone" });
+    const read = access.read;
+    const { useForms } = await import("../src/apps/forms/components/forms-context");
+    const { useDeleteForm } = await import("../src/apps/forms/components/use-delete-form");
+    const Remove = () => {
+      const { library } = useForms();
+      const { remove } = useDeleteForm(() => {});
+      if (library && !known)
+        library.access.read = async () => {
+          throw new Error("offline");
+        };
+      return library ? (
+        <button type="button" onClick={() => remove({ ...form, access: "unknown", answers: 0 })}>
+          Remove it
+        </button>
+      ) : null;
+    };
+    const page = render(
+      <FormsProvider session={session}>
+        <Remove />
+        <Toaster />
+      </FormsProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Remove it" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await screen.findByText(
+      known ? "“Tea” is back" : "The form is back. Check in Share who can answer it.",
+    );
+    expect((await read(form.model.shape)).status).toBe(known ? "open" : "closed");
+    page.unmount();
+  }
+});
+
 it("asks before deleting a form with answers, and says what is lost", async () => {
   const { session, access, form, pod, answer } = await setup();
   await access.open(form.model.shape, { kind: "anyone" });
@@ -140,8 +174,6 @@ it("names senders without vouching for them, and deletes several answers at once
   at.query = query("");
   const page = show(session);
   await screen.findByRole("heading", { name: "3 answers" });
-  // Nothing an answer names is asked for anything until a name is to be shown.
-  expect(named).not.toHaveBeenCalled();
   page.unmount();
 
   at.query = query("&show=each");
@@ -165,6 +197,27 @@ it("names senders without vouching for them, and deletes several answers at once
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
   await screen.findByRole("heading", { name: "1 answer" });
   expect(await store.count(form.model)).toBe(1);
+});
+
+it("never asks the address a sender gave for anything", async () => {
+  const { session, access, form, answer, store } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  const stranger = "https://stranger.example/profile#me";
+  await answer("a", "Robin", stranger);
+  const asking = vi.spyOn(session, "fetch");
+  const outside = vi.spyOn(session as { publicFetch: typeof fetch }, "publicFetch");
+  contacts.mockImplementation(async function* () {
+    yield [];
+    throw new Error("offline");
+  });
+  for (const view of ["each", "table"]) {
+    at.query = `form=${encodeURIComponent(formParam(form.url, store.formsFolder))}&view=answers&show=${view}`;
+    const page = show(session);
+    await screen.findByText(stranger);
+    page.unmount();
+  }
+  expect(outside).not.toHaveBeenCalled();
+  expect(asking.mock.calls.map(([input]) => String(input)).join()).not.toContain("stranger");
 });
 
 it("pages through many answers, and explains when there are too many to list", async () => {

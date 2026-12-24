@@ -104,6 +104,8 @@ export const en = {
     noMore: "No more contacts. Enter an account ID to add someone.",
     enter: "Enter a name, email or account ID",
     noEmail: "No account found for this email — paste their account ID",
+    chooseContact:
+      "More than one of your contacts has this email. Choose the person you mean from the list",
     invalid: "Enter an account ID starting with http:// or https://",
     saved: "Offline — showing saved copies",
     signIn: "Sign in again",

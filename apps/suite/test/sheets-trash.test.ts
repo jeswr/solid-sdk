@@ -64,6 +64,28 @@ it("keeps edits the pod has not received on this device, for when the spreadshee
   await back.destroy();
 });
 
+it("keeps unsent edits when the spreadsheet isn't open any more", async () => {
+  const { service, book, open, setHook, collaboration } = await edited(false);
+  await expect(collaboration.flush()).rejects.toThrow();
+  await collaboration.destroy().catch(() => {});
+  const trashed = await service.trash(book.container, "Budget");
+  expect(trashed.whole).toBe(true);
+  setHook(() => undefined);
+  await trashed.restore();
+  const back = await open();
+  expect(JSON.stringify(sheetStates(back.doc).toJSON())).toContain("Only in the log");
+  await back.destroy();
+});
+
+it("leaves no copy on this device of a spreadsheet whose edits were all sent", async () => {
+  const { service, book, collaboration } = await edited();
+  await collaboration.flush();
+  await collaboration.destroy();
+  await service.trash(book.container, "Budget");
+  const left = (await indexedDB.databases()).map(({ name }) => name);
+  expect(left.filter((name) => name?.includes(book.container))).toEqual([]);
+});
+
 it("says when only some of it moved, or came back", async () => {
   const { service, book, setHook } = await edited();
   setHook(({ method, url }) =>

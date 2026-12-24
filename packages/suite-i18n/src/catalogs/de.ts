@@ -107,6 +107,8 @@ export const de = {
     noMore: "Keine weiteren Kontakte. Gib eine Konto-ID ein, um jemanden hinzuzufügen.",
     enter: "Name, E-Mail-Adresse oder Konto-ID eingeben",
     noEmail: "Kein Konto für diese E-Mail-Adresse gefunden. Füge die Konto-ID ein",
+    chooseContact:
+      "Mehrere Kontakte haben diese E-Mail-Adresse. Wähle die gemeinte Person aus der Liste",
     invalid: "Gib eine Konto-ID ein, die mit http:// oder https:// beginnt",
     saved: "Offline – gespeicherte Kopien werden angezeigt",
     signIn: "Erneut anmelden",

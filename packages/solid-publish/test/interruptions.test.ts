@@ -134,7 +134,58 @@ describe("a delete that stops part of the way", () => {
   });
 });
 
+describe("a site whose delete stopped", () => {
+  it.each([
+    "unpublish",
+    "deletePage",
+  ] as const)("is never made public again by %s, only by publishing", async (operation) => {
+    let finished = false;
+    for (let stop = 1; !finished; stop++) {
+      const pod = await published();
+      finished = await stoppingAfter(pod.pod, stop)
+        .deleteSite(pod.site)
+        .then(
+          () => true,
+          () => false,
+        );
+      const site = await siteOf(pod.repo);
+      const page = site && (await pageOf(pod.repo, site, "first"));
+      if (!page || site.data.publicUrl) continue;
+      await pod.repo[operation](site, page);
+      expect((await publicFiles(pod.pod)).size).toBe(0);
+      await reopen(pod.repo);
+      expect((await publicFiles(pod.pod)).size).toBe(0);
+      const closed = await siteOf(pod.repo);
+      expect(closed.data.publicUrl).toBeUndefined();
+      const other = await pageOf(pod.repo, closed, "second");
+      if (!other) continue;
+      await expect(pod.repo.publish(closed, other, other.data, false)).rejects.toThrow(/Confirm/);
+      const live = await pod.repo.publish(closed, other, other.data, true);
+      expect(live.site.data.publicUrl).toBeDefined();
+      expect([...(await publicFiles(pod.pod)).values()].join()).not.toContain("Secret words");
+    }
+  });
+});
+
 describe("an unpublish that stops part of the way", () => {
+  it("can't undo publishing the page again, wherever that stops", async () => {
+    let finished = false;
+    for (let stop = 0; !finished; stop++) {
+      const pod = await published();
+      await expect(stoppingAfter(pod.pod, 2).unpublish(pod.site, pod.page)).rejects.toThrow();
+      const words = { ...pod.page.data, body: "Again", modified: new Date(later.getTime() + 1) };
+      finished = await stoppingAfter(pod.pod, stop)
+        .publish(pod.site, pod.page, words, false)
+        .then(
+          () => true,
+          () => false,
+        );
+      await reopen(pod.repo);
+      const page = await pageOf(pod.repo, pod.site, "first");
+      // Until its first step is done, nothing says that the page is wanted back.
+      expect(page.data.status).toBe(stop === 0 ? "draft" : "published");
+    }
+  });
   it.each([
     false,
     true,
