@@ -223,6 +223,14 @@ async function share(page: Page) {
 test("a trip is shared to view, and a booking added later is shared with one press", async ({
   page,
 }) => {
+  // Adding someone looks for their account first.
+  await page.context().route("https://anna.example/**", (route) =>
+    route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      contentType: "text/turtle",
+      body: '<#me> <http://xmlns.com/foaf/0.1/name> "Anna" .',
+    }),
+  );
   await open(page);
   const dialog = await share(page);
   const listed = dialog.getByRole("list", { name: "Bookings that are shared", exact: true });
@@ -292,6 +300,31 @@ const markup = JSON.stringify([
     reservationFor: { "@type": "Hotel", name: "Hudson Example Hotel" },
   },
 ]);
+
+test("a return flight pasted as plain words gives both flights to check", async ({ page }) => {
+  await page.goto("/trips");
+  await choose(page, "Add bookings", "From an email or file");
+  await page.getByLabel("Confirmation email", { exact: true }).fill(`Your return flights to Lisbon
+Booking reference: EX4Q8R
+Outbound: Friday 8 October 2027
+Flight EX204 London Heathrow (LHR) to Lisbon (LIS)
+Departs 09:30 Arrives 12:15
+Return: Sunday 10 October 2027
+Flight EX205 Lisbon (LIS) to London Heathrow (LHR)
+Departs 13:00 Arrives 15:45`);
+  await page.getByRole("button", { name: "Find bookings", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "Check your bookings" });
+  await expect(review).toContainText(
+    "Found 2 bookings in the words of your confirmation, so some of it may be wrong.",
+  );
+  await expect(review.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await review.getByRole("button", { name: "Add 2 bookings", exact: true }).click();
+  await saved(page);
+  await expect(page.getByRole("region", { name: /^Friday,? 8 October$/ })).toContainText("EX204");
+  const back = page.getByRole("region", { name: /^Sunday,? 10 October$/ });
+  await expect(back).toContainText("EX205");
+  await expect(back).toContainText("EX4Q8R");
+});
 
 test("a pasted confirmation becomes a trip without its HTML ever being shown", async ({ page }) => {
   const outside: string[] = [];

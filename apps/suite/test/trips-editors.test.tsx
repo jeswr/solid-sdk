@@ -134,6 +134,21 @@ it("asks before the page is left with unsaved work, and not otherwise", async ()
   root = undefined;
   expect(leavingNeedsWarning()).toBe(false);
 });
+it("says what is wrong with a picture's address, and keeps what was typed", async () => {
+  root = createRoot(host);
+  const close = vi.fn();
+  await act(() => root?.render(<TripEditor trip={trip} close={close} />));
+  await type("Picture address", "holiday.jpg");
+  await submit();
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+    "The picture's address must start with https://.",
+  );
+  expect(field("Picture address").value).toBe("holiday.jpg");
+  expect(close).not.toHaveBeenCalled();
+  await type("Picture address", "https://pictures.example/holiday.jpg");
+  await submit();
+  expect(close).toHaveBeenCalled();
+});
 it("saves the day alone when the time isn't known yet", async () => {
   await mount();
   await submit();

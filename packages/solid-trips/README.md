@@ -200,7 +200,8 @@ compensation can delete only a new manual booking with its observed response val
 returns `"unverified"`. The app passes `@jeswr/pod-connectors/mail/markup` through
 `bookingsFromMarkup(nodes)`, which maps schema.org JSON-LD and microdata to bookings.
 `bookingFromEvent(event)` reads a calendar event, and `bookingFromText(raw, { today })` makes a
-first guess from plain words for the person to check. None of them fetches anything, and none
+first guess from plain words for the person to check. `bookingsFromText` does the same and gives the
+way back as a second booking when the words have a line and a date for it. None of them fetches anything, and none
 claims trust: someone who forwards a confirmation has not verified its sender.
 
 Known generator/profile gaps:
