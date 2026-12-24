@@ -607,6 +607,12 @@ export class ContactsController {
     for (const id of load.unfinished.keys()) if (!waiting.has(id)) load.unfinished.delete(id);
     return tried;
   }
+  /** Throws while the address book's folder may not be saved to. */
+  private async checkFolder(bookUrl = this.bookUrl) {
+    const folder = new URL(".", bookUrl).href;
+    const refused = await this.prepareFolder(folder);
+    if (refused) throw new ContactsWriteError(refused.status, folder, refused.headers.get("etag"));
+  }
   private async perform(
     bookUrl: string,
     matches: (intent: Intent) => boolean,
@@ -614,6 +620,8 @@ export class ContactsController {
     blocked?: (intent: Intent) => boolean,
     chosen?: (intent: Intent) => void,
   ) {
+    // Before each of several changes made as one: the folder may be shared part-way through.
+    await this.checkFolder(bookUrl);
     const journal = this.journal(bookUrl);
     return journal.lock(async () => {
       const pending = journal.list();
@@ -1223,10 +1231,7 @@ export class ContactsController {
       let failure: { error: unknown } | undefined;
       let writing = false;
       try {
-        const folder = new URL(".", this.bookUrl).href;
-        const refused = mutation.saves === false ? undefined : await this.prepareFolder(folder);
-        if (refused)
-          throw new ContactsWriteError(refused.status, folder, refused.headers.get("etag"));
+        if (mutation.saves !== false) await this.checkFolder();
         writing = true;
         await mutation.write(this.baseline);
       } catch (error) {
@@ -1352,6 +1357,7 @@ export class ContactsController {
       return { created: items.map(({ id }) => id), failed };
     }
     const reasons = new Map<string, string>();
+    let begun = false;
     const creations = items.map((item) => ({
       ...item,
       mutation: this.creation(item.data, item.url),
@@ -1364,6 +1370,7 @@ export class ContactsController {
         ).apply(data),
       write: async (data) => {
         this.book(data);
+        begun = true;
         for (const { url, mutation } of creations) {
           await mutation.write(data).catch((error: unknown) => {
             // The contact is named beside it, so the same refusal reads the same for all of them.
@@ -1375,6 +1382,11 @@ export class ContactsController {
           onProgress?.(++completed);
         }
       },
+    }).catch((error: unknown) => {
+      // Refused before the first one: none was added, and all for the same reason.
+      if (begun || !privacyRefusal(error)) throw error;
+      for (const { url } of creations) reasons.set(url, writeMessage(error));
+      onProgress?.(contacts.length);
     });
     // The reload may have finished one whose write was cut short.
     const saved = new Set(this.baseline.people.map((person) => person.url));

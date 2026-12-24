@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ContactsController } from "../src/apps/contacts/state/controller";
 import { ContactsReadCache, contactsCacheKey } from "../src/apps/contacts/state/offline-cache";
 import { ContactsOutbox, contactsOutboxKey } from "../src/apps/contacts/state/outbox";
+import { PrivateContainerError } from "../src/lib/private-container-error";
 import {
   ALICE,
   BOB,
@@ -21,7 +22,7 @@ const WEBID = `${ROOT}profile/card#me`;
 const IDS = [`${ALICE}#this`, `${BOB}#this`];
 const LABEL = `${FRIENDS}#this`;
 
-async function harness() {
+async function harness(prepareFolder?: () => Promise<Response | undefined>) {
   const { pod } = await setup();
   listContainers(pod);
   pod.seed(
@@ -53,12 +54,13 @@ async function harness() {
       offline: () => link.offline,
     }),
     new ContactsOutbox(new MemoryIntentStorage(), contactsOutboxKey(WEBID, ROOT)),
+    prepareFolder,
   );
   await controller.refresh();
   expect(controller.getSnapshot().status, String(controller.getSnapshot().error)).toBe("ready");
   const names = () => controller.getSnapshot().data.people.map((person) => person.data.name);
   const members = () => controller.getSnapshot().data.groups[0]?.data.members ?? [];
-  return { controller, pod, link, errors, deleted, names, members };
+  return { controller, pod, link, errors, deleted, names, members, storage };
 }
 
 describe("changing several contacts at once", () => {
@@ -231,6 +233,57 @@ describe("adding several contacts at once", () => {
     pod.fail = undefined;
     await controller.refresh();
     expect(names()).toContain("Dov");
+  });
+  // The folder used to be checked once for the whole batch, so sharing it part-way let the rest
+  // be written, or left them waiting to be refused again by every later load.
+  it("stops part-way through once other people can read the folder", async () => {
+    let open = false;
+    const refusal = "Other people can read your Contacts folder.";
+    const { controller, pod, storage, names } = await harness(async () => {
+      if (open) throw new PrivateContainerError("Contacts", refusal);
+      return undefined;
+    });
+    const wanted = ["Ada", "Bo", "Cy", "Di"].map((name) => ({ name }));
+    const { created, failed } = await controller.createMany(wanted, {
+      onProgress: (done) => {
+        open = done >= 2;
+      },
+    });
+    expect(created).toHaveLength(2);
+    expect(failed).toEqual([
+      { index: 2, reason: refusal },
+      { index: 3, reason: refusal },
+    ]);
+    expect(names()).toEqual(expect.arrayContaining(["Ada", "Bo"]));
+    expect(storage.length).toBe(0);
+    // Refused from the start: every contact says why, and nothing is written.
+    const writes = pod.writes.length;
+    const none = await controller.createMany(wanted.slice(0, 2));
+    expect(none).toEqual({
+      created: [],
+      failed: [0, 1].map((index) => ({ index, reason: refusal })),
+    });
+    // The same holds for a bulk delete.
+    let checks = 0;
+    open = false;
+    const partly = await harness(async () => {
+      // Once for the change as a whole, then before each contact.
+      if (++checks > 2) throw new PrivateContainerError("Contacts", refusal);
+      return undefined;
+    });
+    expect(await partly.controller.deleteMany(IDS)).toHaveLength(1);
+    expect(partly.names()).toEqual(["Bob"]);
+    expect(partly.storage.length).toBe(0);
+    expect(pod.writes).toHaveLength(writes);
+  });
+  it("rejects when the pod can't say whether its folder may be saved to", async () => {
+    const { controller, pod, storage } = await harness(
+      async () => new Response(null, { status: 503 }),
+    );
+    const writes = pod.writes.length;
+    await expect(controller.createMany([{ name: "Ada" }])).rejects.toMatchObject({ status: 503 });
+    expect(pod.writes).toHaveLength(writes);
+    expect(storage.length).toBe(0);
   });
   it("writes nothing when none is valid", async () => {
     const { controller, pod } = await harness();
