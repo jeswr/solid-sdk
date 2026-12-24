@@ -134,8 +134,19 @@ function steered(full: string, question: string, corpus: Corpus): [string, [stri
 }
 
 export function read(question: string, corpus: Corpus): Reading {
-  const [full, slips] = steered(normalise(question), question, corpus);
   const all = corpus.mentions(question);
+  const plain = normalise(question);
+  const [full, slips] = steered(
+    // "Is stand-up on tomorrow?", and not "Is Bob on tomorrow?" or "Is the party on tomorrow?".
+    all.length
+      ? plain
+      : plain.replace(
+          /^is (?!there\b|the\b|my\b|our\b|it\b)(.+?) on (?=(?:today|tomorrow|tonight)\W*$)/u,
+          "is there $1 ",
+        ),
+    question,
+    corpus,
+  );
   const masked = withoutNames(full, all);
   const spokenPast = PAST.test(full) && !/\bhad better\b/u.test(full);
   // "My spending in October" is about the one that is over, though no verb says so.
@@ -186,6 +197,11 @@ export function read(question: string, corpus: Corpus): Reading {
   for (const word of words(subject)) {
     if (isStop(word)) continue;
     let term = stem(word);
+    // Pay goes by several names, and the pod may have only one of them.
+    if (word === "wages" && !corpus.knows(term) && corpus.knows("salary")) {
+      term = "salary";
+      respelled.set(word, term);
+    }
     if (word === verb && !corpus.knows(term) && words(subject).filter((w) => !isStop(w)).length > 1)
       continue;
     // A possessive or plural name: "Carols" for "Carol's".
@@ -204,8 +220,8 @@ export function read(question: string, corpus: Corpus): Reading {
       !UNDERSTOOD.has(term) &&
       !/\d/u.test(word)
     ) {
-      // "Coffe" loses its last letter to the stemmer, and is one slip away only as it was typed.
-      const near = (term.length > 4 && nearest(term, corpus)) || nearest(word, corpus);
+      // "Coffe" has lost its last letter: anything less like the word could be another word.
+      const near = term.length > 4 ? nearest(term, corpus) : unended(word, corpus);
       // Someone else with a similar name is not a slip of the keyboard.
       if (
         near &&
@@ -259,6 +275,10 @@ function nearest(term: string, corpus: Corpus): string | undefined {
     found = word;
   }
   return found;
+}
+function unended(word: string, corpus: Corpus): string | undefined {
+  const found = [...corpus.vocabulary].filter((one) => one.slice(0, -1) === word);
+  return found.length === 1 ? found[0] : undefined;
 }
 /** One letter added, missing, wrong or swapped with its neighbour. */
 function oneSlip(a: string, b: string): boolean {

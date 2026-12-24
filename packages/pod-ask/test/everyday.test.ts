@@ -183,6 +183,67 @@ describe("words for money and cards", () => {
   holds([["What are my monthly subscriptions?", "!Print"]], once);
 });
 
+describe("words that only look like those", () => {
+  const more = (...items: PodItem[]) => [...everyday, ...items];
+  holds(
+    [
+      ["How much did I spend on coats?", "!£310"],
+      ["Did I buy any coats?", "!Yes"],
+      ["Who sings the most?", "!is by"],
+    ],
+    more(paid("Coast Cottages", "2026-12-04", -310, "Travel")),
+  );
+  holds([
+    ["Is Bob on today?", "!is there"],
+    ["Is Maya on tonight?", "Dinner with Maya"],
+    ["Do we still need the travel insurance?", "!Yes, “"],
+    ["Am I spending more than this time last month?", "!Yes", "!this week"],
+    ["What's the weather in Ghent?", "!Bright"],
+  ]);
+  holds(
+    [
+      ["Do we still need washing powder?", "No. “Washing powder” is ticked"],
+      ["Do we still need sandwich bags?", "Yes. “Sandwich bags” is not ticked"],
+      ["Do we still need the pump?", "!Yes", "!No"],
+      ["When did I renew my passport?", "Sunday 20 December", "!valid from"],
+      ["When was the boiler last serviced?", "You finished “Service the boiler”"],
+      ["Where is the office?", "5 Quay Street", "!most often"],
+      ["What's my policy number?", "POL-731", "!QQ"],
+      ["What books have I finished?", "!Book the hall"],
+      ["How much were my wages this month?", "£2,760.00"],
+      ["How much did I get back from Shoe Barn?", "£18.00", "!You paid"],
+      ["When do the Easter holidays start?", "Monday 29 March"],
+      ["How many hours do I work on Friday?", "eight hours"],
+      ["What are my monthly subscriptions?", "one name", "!Yearly"],
+      ["Do we have swimming on Tuesday?", "Swimming lesson", "!Health"],
+      ["Is my passport in date?", "Yes."],
+    ],
+    more(
+      make("note", "Shopping", {
+        checks: [
+          { text: "Washing powder", done: true },
+          { text: "Sandwich bags", done: false },
+        ],
+      }),
+      make("task", "Return the pump", { done: true, date: "2026-12-19T10:00:00Z" }),
+      make("task", "Renew my passport", { done: true, date: "2026-12-20T10:00:00Z" }),
+      make("task", "Service the boiler", { done: true, date: "2026-12-09T10:00:00Z" }),
+      make("task", "Book the hall", { done: true, date: "2026-12-09T10:00:00Z" }),
+      make("place", "Office", { location: "5 Quay Street" }),
+      make("other", "National Insurance card", { also: { type: "card", number: "QQ123456C" } }),
+      paid("Aunt Rose", "2026-12-05", 100, "Gifts"),
+      paid("Shoe Barn", "2026-12-06", -52, "Clothes"),
+      paid("Shoe Barn", "2026-12-08", 18, "Clothes"),
+      paid("Yearly Box", "2025-12-08", -60, "Subscriptions"),
+      paid("Yearly Box", "2026-12-08", -60, "Subscriptions"),
+      make("event", "Easter holidays", { start: "2027-03-29", end: "2027-04-09" }),
+      make("trip", "Whitby", { start: "2027-04-05", end: "2027-04-08", location: "Whitby" }),
+      make("event", "Work", { start: "2026-12-25T09:00:00Z", end: "2026-12-25T17:00:00Z" }),
+      make("event", "Swimming lesson", { start: "2026-12-29T16:30:00Z" }),
+    ),
+  );
+});
+
 it("does not take a reading list for a health reading", () => {
   expect(ask("What is on my reading list?", pod).text).not.toContain("The latest in Health");
 });

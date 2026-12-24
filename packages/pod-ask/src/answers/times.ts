@@ -466,6 +466,13 @@ export const when: Answerer = (context) => {
     /^when did (?:i|we) (?:last )?(?:get|renew) (?:my|our|the) (.+?)\W*$/u.exec(full) ?? [];
   const card =
     got &&
+    // What was done or paid for on a day says more than the card.
+    !corpus.entries.some(
+      ({ item, title, date }) =>
+        date &&
+        (item.kind === "transaction" || (item.kind === "task" && item.done)) &&
+        stems(got).every((term) => title.has(term)),
+    ) &&
     having(corpus, stems(got)).find(
       ({ entry }) =>
         fact(entry.item, "valid from") && stems(got).every((term) => entry.title.has(term)),
@@ -500,12 +507,15 @@ export const when: Answerer = (context) => {
         : // A task to take the books back does not say when the library closes.
           (item.kind !== "task" ||
             !/^(?:when|what time) (?:do|does) .+ (?:close|open|shut)\b/u.test(full)) &&
-          (!(past && WENT.test(full)) || !["task", "transaction", "journal"].includes(item.kind));
+          (!(past && WENT.test(full)) ||
+            // "When was the car last serviced?" is answered by the task that was done.
+            (item.kind === "task" && item.done === true && /^when was\b/u.test(full)) ||
+            !["task", "transaction", "journal"].includes(item.kind));
   // "Holiday" names a kind of thing, and it is also what people call a day off.
   const titled = having(corpus, [...terms, ...reading.kindStems], ["event"]).some(({ entry }) =>
     [...reading.kindStems].every((term) => entry.title.has(term)),
   );
-  if (titled && !terms.length) terms = [...reading.kindStems];
+  if (titled) terms = [...new Set([...terms, ...reading.kindStems])];
   if (!terms.length && !(asked && reading.kind && past)) return theDate(context);
   claims.period();
   claims.terms([...terms, ...GOING, ...PAYING]);
@@ -812,7 +822,10 @@ export const howLong: Answerer = (context) => {
   const length = /\bhow (?:long|many (?:days|nights|hours))\b/u.test(full);
   if (!until && !since && !length) return undefined;
   // One event's length is not how much somebody worked.
-  if (/\bhow many hours (?:have|had|did|do) (?:i|we) (?:worked|work|put in)\b/u.test(full))
+  if (
+    /\bhow many hours (?:have|had|did|do) (?:i|we) (?:worked|work|put in)\b/u.test(full) &&
+    (!period?.from || period.from !== period.to)
+  )
     return undefined;
   claims.says(
     /\bhow (?:long|many \w+|soon)\b|\b(?:until|till|before|ago|since|countdown|to go|last|lasts?|time|take|takes|took)\b/gu,
@@ -895,6 +908,7 @@ function daysTo({ corpus }: Context, { from, to }: Period) {
 
 const WORKPLACE =
   /^where (?:do|does|did) (?:i|we) work\W*$|^where is (?:my|our|the) (?:work|workplace|office)\W*$/u;
+const stemmedWorkplace = (full: string) => stems(/(\w+)\W*$/u.exec(full)?.[1] ?? "");
 /** No field holds this, but the calendar says where most of the work is. */
 function workplace({ corpus, claims }: Context) {
   const places = new Map<string, Entry[]>();
@@ -928,7 +942,15 @@ export const where: Answerer = (context) => {
   )
     return undefined;
   const { past, period } = reading;
-  if (WORKPLACE.test(reading.full)) return workplace(context);
+  if (WORKPLACE.test(reading.full)) {
+    // An office that is saved as a place has the better answer below.
+    const saved = having(corpus, stemmedWorkplace(reading.full)).some(
+      ({ entry: { item, title } }) =>
+        (item.kind === "place" || item.kind === "contact") &&
+        stemmedWorkplace(reading.full).every((term) => title.has(term)),
+    );
+    if (!saved) return workplace(context);
+  }
   const terms = subjectOf(context, stemmed("place venue location live take meet held stay eat"));
   const staying = reading.terms.includes("stay");
   claims.terms([...terms, ...stemmed("place venue location take meet held stay eat")]);

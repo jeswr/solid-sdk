@@ -185,7 +185,7 @@ function excluded(full: string): string | undefined {
   return match && full.slice(match.index + match[0].length);
 }
 export const MONEY_WORDS = new Set(
-  "first small smallest lowest least less more usual typic spend pay buy cost pric money total amount earn incom receiv cash pound euro dollar expens cheap biggest larg largest high highest top averag purchas payment transaction out altogether overall sum bill each per category sort type".split(
+  "first small smallest lowest least less more usual typic spend pay buy cost pric money total amount earn incom receiv cash pound euro dollar expens cheap biggest larg largest high highest top averag purchas payment transaction out altogether overall sum bill each per category sort type refund".split(
     " ",
   ),
 );
@@ -300,7 +300,7 @@ export const spending: Answerer = (context) => {
   if (reading.kind?.kinds.some((kind) => kind === "email" || kind === "chat")) return undefined;
   const cost = /\bcosts?\b|\bprice\b/u.test(full);
   const income =
-    /\b(?:earn\w*|income|receive\w*|get paid|got paid|been paid|salary|wages|(?:pay|pays|paid) me|(?:came|come|coming) in)\b/u.test(
+    /\b(?:earn\w*|income|receive\w*|get paid|got paid|been paid|refunds?|refunded|salary|wages|(?:pay|pays|paid) me|(?:came|come|coming) in)\b/u.test(
       full,
     );
   const spend =
@@ -335,7 +335,7 @@ export const spending: Answerer = (context) => {
     (spend && !/\bwhen\b|\bwho\b|\bwhere\b/u.test(full) && !/^(?:have|has|did|do)\b/u.test(full));
   if (!amounts) return undefined;
   claims.says(
-    /\b(?:spen[dt]|spending|pay|paid|buy|bought|costs?|pric\w*|money|total|amounts?|earn\w*|income|incoming|receive\w*|purchases?|payments?|transactions?|expenses?|outgoings|out|altogether|overall|in all|sum|bills?|salary|wages|cash|came in|come in|me|made|make|need|bought)\b/gu,
+    /\b(?:spen[dt]|spending|pay|paid|buy|bought|costs?|pric\w*|money|total|amounts?|earn\w*|income|incoming|receive\w*|purchases?|payments?|transactions?|expenses?|outgoings|out|altogether|overall|in all|sum|bills?|salary|wages|cash|refunds?|refunded|came in|come in|me|made|make|need|bought)\b/gu,
   );
   claims.period();
   const without = excluded(full);
@@ -384,7 +384,12 @@ export const spending: Answerer = (context) => {
   }
   const out = matches.filter((entry) => value(entry) < 0);
   const back = matches.filter((entry) => value(entry) > 0);
-  const chosen = income ? back : out;
+  // "My wages" are filed as pay, and are not a refund or a gift.
+  const wages = income && !terms.length && /\b(?:salary|wages)\b/u.test(full);
+  const pay = wages
+    ? back.filter(({ item }) => /\b(?:salary|wages?|pay)\b/iu.test(item.group ?? ""))
+    : [];
+  const chosen = pay.length ? pay : income ? back : out;
   const byDate = [...chosen].sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0));
   const { today } = corpus.calendar;
   const topic = typed(reading, terms);

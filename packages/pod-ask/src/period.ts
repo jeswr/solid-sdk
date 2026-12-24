@@ -237,7 +237,7 @@ function rules(calendar: Calendar, past: boolean): Rule[] {
           : {},
     ],
     [
-      /\b(?:(?:at|around|about) )?this time last (week|month|year)\b/gu,
+      /(?<!\b(?:than|with|to|by|versus|vs|as|from) )\b(?:(?:at|around|about) )?this time last (week|month|year)\b/gu,
       ([, unit]) => {
         const at =
           unit === "week" ? addDays(today, -7) : addMonths(today, unit === "month" ? -1 : -12);
