@@ -95,6 +95,14 @@ export class DriveRootDiscoveryError extends Error {
   }
 }
 
+/** What the attempts to set up a new Drive folder have done so far. */
+interface Progress {
+  /** This visit made the folder. */
+  created: boolean;
+  /** The folder this attempt had settled and was registering when it ended. */
+  registering?: string | undefined;
+}
+
 async function resolveDriveRoot(
   client: DriveClient,
   session: PodSession,
@@ -102,17 +110,22 @@ async function resolveDriveRoot(
   provision: boolean,
   onFolder: (root: string) => void,
 ): Promise<string> {
-  const created = new Set<string>();
+  const progress: Progress = { created: false };
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     try {
-      return await resolveDriveRootAttempt(client, session, signal, provision, created, onFolder);
+      return await resolveDriveRootAttempt(client, session, signal, provision, progress, onFolder);
     } catch (error) {
       const conflict =
         error instanceof BootstrapIdentityError ||
         (error instanceof DriveError && error.kind === "conflict") ||
         (error instanceof ResourceWriteError && error.status === 412);
-      if (!conflict || attempt >= 3) throw error;
+      if (!conflict || attempt >= 3) {
+        // An earlier visit that could not register it either may have left files here: show them.
+        const { registering } = progress;
+        if (registering && (await readable(client, registering, signal))) onFolder(registering);
+        throw error;
+      }
       // Another tab may have linked or registered its index. Start with discovery
       // again and fresh bootstrap captures, never replay a stale conditional write.
     }
@@ -133,9 +146,10 @@ async function resolveDriveRootAttempt(
   session: PodSession,
   signal: AbortSignal,
   provision: boolean,
-  created: Set<string>,
+  progress: Progress,
   onFolder: (root: string) => void,
 ): Promise<string> {
+  progress.registering = undefined;
   try {
     const discover = () =>
       discoverProfileRegistrations(
@@ -168,30 +182,25 @@ async function resolveDriveRootAttempt(
   if (!provision) return root;
   // The suite's own first set-up often links the index at the same moment, so registering has to
   // start again. The folder is settled by then and need not be.
-  if (!created.has(root)) {
+  if (!progress.created) {
     try {
       await client.createFolder(root, { kind: "inherit-verified" });
       // A conflict means another tab is creating it and may yet withdraw it: check again.
-      created.add(root);
+      progress.created = true;
     } catch (error) {
       if (!(error instanceof DriveError && error.kind === "conflict")) throw error;
     }
   }
   // The folder is ready to use: listing it does not wait for the rest.
-  if (created.has(root)) onFolder(root);
+  if (progress.created) onFolder(root);
+  progress.registering = root;
   // Register the root so other apps (and Drive on another device) find it.
-  try {
-    await ensureTypeRegistrations({
-      webId: session.webId,
-      podRoot: session.storageUrl,
-      registrations: [{ forClass: DRIVE_ROOT_CLASS, container: root }],
-      fetchImpl: driveBootstrapFetch(session.fetch, session.storageUrl),
-    });
-  } catch (error) {
-    // An earlier visit that could not register it either may have left files here: show them.
-    if (!created.has(root) && (await readable(client, root, signal))) onFolder(root);
-    throw error;
-  }
+  await ensureTypeRegistrations({
+    webId: session.webId,
+    podRoot: session.storageUrl,
+    registrations: [{ forClass: DRIVE_ROOT_CLASS, container: root }],
+    fetchImpl: driveBootstrapFetch(session.fetch, session.storageUrl),
+  });
   return root;
 }
 

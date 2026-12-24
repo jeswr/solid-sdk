@@ -29,6 +29,7 @@ export function ChooseProvider({
   const [signingIn, setSigningIn] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const attempt = useRef<AbortController | null>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
   const signInButton = useRef<HTMLButtonElement>(null);
   useEffect(() => () => attempt.current?.abort(), []);
   const only = choices.length === 1 ? choices[0] : undefined;
@@ -51,6 +52,8 @@ export function ChooseProvider({
       );
     } finally {
       attempt.current = null;
+      // Cancel goes away: keep the keyboard's place if it was there.
+      if (document.activeElement === cancelButton.current) signInButton.current?.focus();
       setSigningIn(false);
     }
   };
@@ -108,13 +111,7 @@ export function ChooseProvider({
                   : `Sign in with ${(visited ?? only)?.name}`}
               </Button>
               {signingIn && (
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    attempt.current?.abort();
-                    signInButton.current?.focus();
-                  }}
-                >
+                <Button ref={cancelButton} variant="ghost" onClick={() => attempt.current?.abort()}>
                   Cancel
                 </Button>
               )}

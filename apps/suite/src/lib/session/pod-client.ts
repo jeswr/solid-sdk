@@ -59,11 +59,12 @@ export function sharePodDescription(fetch: typeof globalThis.fetch, account: obj
 /** `work`, unless the caller gives up first. Its failure is not the caller's. */
 function settled(work: Promise<unknown>, signal: AbortSignal | undefined): Promise<void> {
   return new Promise((resolve) => {
-    work.then(
-      () => resolve(),
-      () => resolve(),
-    );
-    signal?.addEventListener("abort", () => resolve(), { once: true });
+    const done = () => {
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    signal?.addEventListener("abort", done, { once: true });
+    work.then(done, done);
   });
 }
 

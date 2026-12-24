@@ -119,6 +119,8 @@ it("checks the folder again when another tab was the one creating it", async () 
   await mount(h(DriveProvider, { session, children: null }));
   expect(ensure).toHaveBeenCalledTimes(2);
   expect(createFolder).toHaveBeenCalledTimes(2);
+  // The other tab may still withdraw it, so it is not opened before the retry has settled it.
+  expect(list).not.toHaveBeenCalled();
 });
 
 it("opens a new Drive folder without waiting for it to be registered", async () => {

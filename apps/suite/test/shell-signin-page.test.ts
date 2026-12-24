@@ -8,6 +8,7 @@ import { act, h, mount } from "./drive-ui-dom";
 
 const fixture = vi.hoisted(() => ({
   canSignUp: false,
+  ready: true,
   status: "loading",
   signingOut: false,
   active: null as { name: string } | null,
@@ -29,7 +30,7 @@ const environment = vi.hoisted(() => ({ NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS: [] as
 vi.mock("../src/shell/environment", () => ({ useSuiteEnvironment: () => environment }));
 vi.mock("../src/shell/app-frame-loaders", () => ({ preloadAppFrame: async () => {} }));
 vi.mock("../src/shell/registration/use-registration", () => ({
-  useRegistration: () => ({ available: fixture.canSignUp }),
+  useRegistration: () => ({ ready: fixture.ready, available: fixture.canSignUp }),
 }));
 vi.mock("../src/shell/public/demo-button", () => ({ DemoButton: () => "demo button" }));
 vi.mock("../src/shell/public/pod-explainer", () => ({ PodExplainer: () => null }));
@@ -143,6 +144,16 @@ it("has one way to an account where /signup offers one, not a second list of pro
   environment.NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS = [];
   fixture.canSignUp = false;
   expect(view.host.querySelector('a[href="/signup"]')?.textContent).toBe("Create an account");
+  expect(view.host.querySelector("a[target=_blank]")).toBeNull();
+});
+
+it("lists no providers while /signup's answer is awaited: the buttons below would move", async () => {
+  fixture.status = "signed-out";
+  fixture.ready = false;
+  environment.NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS = ["https://solidcommunity.net/"];
+  const view = await mount(h(SignInPage));
+  environment.NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS = [];
+  fixture.ready = true;
   expect(view.host.querySelector("a[target=_blank]")).toBeNull();
 });
 

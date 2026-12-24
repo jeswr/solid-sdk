@@ -98,6 +98,7 @@ it("can be cancelled while the sign-in window is open", async () => {
   // It keeps the keyboard's place, so pressing it again must not open a second window.
   await click(waiting as Element);
   expect(signInAt).toHaveBeenCalledOnce();
+  button(host, "Cancel")?.focus();
   await act(() => button(host, "Cancel")?.click());
   expect(host.querySelector("[role=alert]")?.textContent).toBe("Sign-in was cancelled.");
   const again = button(host, "Sign in with A");
