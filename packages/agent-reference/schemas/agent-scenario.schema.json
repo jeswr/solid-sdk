@@ -574,6 +574,55 @@
       ],
       "additionalProperties": false
     },
+    "mandateStatusAnswers": {
+      "type": "object",
+      "properties": {
+        "withoutPlace": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          }
+        },
+        "changes": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "agent": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "withdrawn",
+                  "unreachable",
+                  "earlier"
+                ]
+              }
+            },
+            "required": [
+              "at",
+              "agent",
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "withoutPlace",
+        "changes"
+      ],
+      "additionalProperties": false
+    },
     "gateFault": {
       "type": "object",
       "properties": {

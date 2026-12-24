@@ -185,6 +185,7 @@ import {
 import { installHandler } from "./handlers.js";
 import { applyIdentityNames } from "./identity-names.js";
 import { scenarioProfile, validateReferences } from "./load.js";
+import { MandateStatusPlaces } from "./mandate-status.js";
 import {
   advertisedConfigurations,
   directHttpTrace,
@@ -1217,6 +1218,11 @@ async function runPath(
         mandate: mandateJws,
       }),
     });
+  }
+  let statusPlaces: MandateStatusPlaces | undefined;
+  if (scenario.mandateStatusAnswers) {
+    statusPlaces = new MandateStatusPlaces(cast, now);
+    await statusPlaces.install(scenario.mandateStatusAnswers);
   }
   let authorizationServer: FictionalAuthorizationServer | undefined;
   let authorizationGrant: string | undefined;
@@ -2289,6 +2295,9 @@ async function runPath(
   const openings = new Map<string, unknown>();
   const responses = new Map<string, { reply?: unknown; agreementPlan?: unknown }>();
   const partyName = (party: Scenario["parties"][number]) => profile.parties[party.id] ?? party.name;
+  /** The name of the party an agent acts for. */
+  const principalName = (agent: string) =>
+    partyName(required(parties.get(required(parties.get(agent)?.actsFor))));
   const labels = new LabelIndex();
   for (const [iri, label] of Object.entries(profile.labels)) labels.add(iri, label);
   for (const operation of profile.operations) labels.add(operation.id, operation.label);
@@ -2573,6 +2582,19 @@ async function runPath(
                 });
                 return failure;
               },
+            },
+          }
+        : {}),
+      ...(statusPlaces
+        ? {
+            mandateStatusAnswers: {
+              resolver: statusPlaces.resolver((about, says) =>
+                recorder.sink(agent.traceId ?? agent.id).emit({
+                  part: "transport",
+                  kind: "record",
+                  caption: `The place that ${principalName(about)}'s mandate names ${says}.`,
+                }),
+              ),
             },
           }
         : {}),
@@ -3376,6 +3398,19 @@ async function runPath(
         .emit({ part: "outbound-gate", kind: "record", caption: FAULTY_GATE_CAPTION });
     }
     if (agreementStatus) await agreementStatus.refresh();
+    for (const { at, agent, kind } of scenario.mandateStatusAnswers?.changes ?? []) {
+      if (at !== step.id) continue;
+      required(statusPlaces).change(agent, kind);
+      recorder.sink(parties.get(agent)?.traceId ?? agent).emit({
+        part: "principal",
+        kind: "record",
+        caption: {
+          withdrawn: `${principalName(agent)} withdraws the mandate and signs that at the place it names.`,
+          unreachable: `The place that ${principalName(agent)}'s mandate names stops answering.`,
+          earlier: `The place that ${principalName(agent)}'s mandate names starts to repeat an earlier answer.`,
+        }[kind],
+      });
+    }
     solidStep = step.id;
     if (authorizationServer) await authorizationServer.refreshStatus();
     if (mandateLists) {

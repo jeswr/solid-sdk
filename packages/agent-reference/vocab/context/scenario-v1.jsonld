@@ -899,6 +899,23 @@
         }
       }
     },
+    "mandateStatusAnswers": {
+      "@id": "awps:mandateStatusAnswers",
+      "@context": {
+        "changes": {
+          "@id": "awps:mandateStatusChanges",
+          "@container": "@list",
+          "@context": {
+            "at": "awps:atStepSlug",
+            "kind": "awps:mandateStatusChange"
+          }
+        },
+        "withoutPlace": {
+          "@id": "awps:withoutStatusPlace",
+          "@container": "@list"
+        }
+      }
+    },
     "mandateStatusFault": {
       "@id": "awps:mandateStatusFault",
       "@context": {

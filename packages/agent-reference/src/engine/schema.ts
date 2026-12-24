@@ -890,6 +890,22 @@ export const scenarioSchema = z.strictObject({
       attempt: object.optional(),
     })
     .optional(),
+  // `mandate-signed` 0.2: every agent's mandate names a status place, and both gates ask it.
+  // From a change's step on, the place says withdrawn, stays silent or repeats an old answer.
+  mandateStatusAnswers: z
+    .strictObject({
+      withoutPlace: z.array(slug).default([]),
+      changes: z
+        .array(
+          z.strictObject({
+            at: slug,
+            agent: slug,
+            kind: z.enum(["withdrawn", "unreachable", "earlier"]),
+          }),
+        )
+        .default([]),
+    })
+    .optional(),
   // Brief 32: the faulty-gate stand-in. Only a branch under accountability-vendor-fault may
   // set it (validateReferences and runPath refuse it anywhere else).
   gateFault: z

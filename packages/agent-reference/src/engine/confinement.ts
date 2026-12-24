@@ -339,6 +339,8 @@ const FAULTS: readonly (readonly string[])[] = [
   ["agreementCredentialFault"],
   ["authorityFault"],
   ["mandateStatusFault"],
+  ["mandateStatusAnswers", "withoutPlace"],
+  ["mandateStatusAnswers", "changes"],
   ["gateFault"],
   ["inject"],
   ["stopAfter"],

@@ -242,6 +242,8 @@ export interface InboundDeps {
   };
 }
 
+const WITHDRAWN = "mandate-withdrawn";
+
 export type IntegrityResult =
   | {
       readonly ok: true;
@@ -4153,15 +4155,19 @@ export class Admission {
     if (ok) this.rememberConfiguration(msg, rep.party);
     if (ok && rep.statement)
       this.authorityByConversation.set(conv.id, { id: rep.statement, party: rep.party });
-    if (rep.outcome === "unresolved") {
-      this.statusUnknown(rep.party);
+    if (rep.outcome === "unresolved" || (this.deps.mandateStatus && rep.reason === WITHDRAWN)) {
+      this.notInForce(rep.party, rep.outcome === "unresolved" ? "lookup-failed" : WITHDRAWN);
       return rep;
     }
     this.gate.verdictEvent(
       "authority",
       ok ? "pass" : "fail",
       ok
-        ? `${this.name(rep.party)} signed a statement that ${this.name(rep.actor)} acts for them in this operation.`
+        ? `${this.name(rep.party)} signed a statement that ${this.name(rep.actor)} acts for them in this operation.${
+            this.deps.mandateStatus
+              ? ` A fresh answer signed by ${this.name(rep.party)} says the mandate is still in force.`
+              : ""
+          }`
         : `The sender has not shown that it acts for ${this.name(rep.party)} here.`,
       {
         ...(ok ? {} : { reason: rep.reason ?? "representation-invalid" }),
@@ -4174,12 +4180,16 @@ export class Admission {
     return rep;
   }
 
-  private statusUnknown(party: Iri): void {
+  /** AU-7a: a withdrawal fails the check; no usable answer leaves it undecided. */
+  private notInForce(party: Iri, reason: MandateStatusFailure): void {
+    const unknown = reason === "lookup-failed";
     this.gate.verdictEvent(
       "authority",
-      "indeterminate",
-      `No fresh answer signed by ${this.name(party)} says whether the mandate is still in force.`,
-      { reason: "lookup-failed", rule: MANDATE_STATUS_RULE },
+      unknown ? "indeterminate" : "fail",
+      unknown
+        ? `No fresh answer signed by ${this.name(party)} says whether the mandate is still in force.`
+        : `The mandate ${this.name(party)} gave is no longer in force.`,
+      { reason, rule: MANDATE_STATUS_RULE },
     );
   }
 
@@ -4202,14 +4212,7 @@ export class Admission {
       return { ok: true } as const;
     }
     const undecided = reason === "lookup-failed";
-    if (undecided) this.statusUnknown(shown.party);
-    else
-      this.gate.verdictEvent(
-        "authority",
-        "fail",
-        `The mandate ${this.name(shown.party)} gave is no longer in force.`,
-        { reason, rule: MANDATE_STATUS_RULE },
-      );
+    this.notInForce(shown.party, reason);
     const detail = undecided
       ? "the mandate status could not be checked"
       : "the mandate is no longer in force";

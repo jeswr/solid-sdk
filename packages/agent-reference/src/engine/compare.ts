@@ -8,7 +8,7 @@ import { DataFactory, type Store } from "n3";
 import { digestBytes, digestOf, isIri, scopedUrn } from "../core/canonical.js";
 import { BoundsError } from "../core/limits.js";
 import { instantAtOrBefore } from "../core/schema.js";
-import { mandateSchema } from "../mechanisms/mandate.js";
+import { mandateSchema, type OwnerMandate } from "../mechanisms/mandate.js";
 import { TYP } from "../mechanisms/statements.js";
 import { attachmentGraph, attachmentGraphs, materializeAttachments } from "../model/attachments.js";
 import { NamedValuesNode, SCHEMA, scopedId } from "../model/named-values.js";
@@ -26,6 +26,7 @@ import {
   documentConfiguration,
   isMessagePacket,
 } from "../wire/message-packet.js";
+import { withStatusPlace } from "./mandate-status.js";
 import {
   explainedValues,
   maskJsonStrings,
@@ -562,7 +563,14 @@ function provisionedMandateDigest(
             }),
           ),
         }
-      : base;
+      : scenario.mandateStatusAnswers
+        ? withStatusPlace(
+            mandateSchema.parse(base) as OwnerMandate,
+            agent.id,
+            syntheticKey(agent.id, "actor").kid,
+            scenario.mandateStatusAnswers,
+          )
+        : base;
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const input = `${encode({ alg: "EdDSA", kid, typ: TYP.mandate })}.${encode(payload)}`;
   return digestBytes(`${input}.${sign(null, Buffer.from(input), key).toString("base64url")}`);
@@ -593,6 +601,10 @@ function mandateRevoked(
     (step, index) =>
       (sendStep < 0 || index <= sendStep) &&
       ((step.type === "revoke-mandate" && step.agent === agent) ||
+        scenario.mandateStatusAnswers?.changes.some(
+          (change) =>
+            change.kind === "withdrawn" && change.agent === agent && change.at === step.id,
+        ) ||
         (status && status.purpose === "revocation" && step.id === status.at)),
   );
 }

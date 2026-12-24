@@ -1190,6 +1190,21 @@ awps:mandateStatus a rdf:Property;
     rdfs:comment "Records mandate status in the authored fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:string.
+awps:mandateStatusAnswers a rdf:Property;
+    rdfs:label "mandate status answers";
+    rdfs:comment "Records the places that sign mandate status in the authored fixture.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+awps:mandateStatusChange a rdf:Property;
+    rdfs:label "mandate status change";
+    rdfs:comment "Records what a mandate status place does from a step on.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+awps:mandateStatusChanges a rdf:Property;
+    rdfs:label "mandate status changes";
+    rdfs:comment "Records the changes to mandate status places in the authored fixture.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdf:List.
 awps:mandateStatusFault a rdf:Property;
     rdfs:label "mandate status fault";
     rdfs:comment "Records mandate status fault in the authored fixture.";
@@ -2499,6 +2514,11 @@ awps:withinSeconds a rdf:Property;
     rdfs:comment "Records within seconds in the authored fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:decimal.
+awps:withoutStatusPlace a rdf:Property;
+    rdfs:label "without status place";
+    rdfs:comment "Lists the agents whose mandate names no status place in the authored fixture.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdf:List.
 awps:witness a rdf:Property;
     rdfs:label "witness";
     rdfs:comment "Records witness in the authored fixture.";

@@ -2079,7 +2079,11 @@ export class OutboundGate {
       "pass",
       decision.policy.evaluator === "grant-withdrawal"
         ? "The original grant authorizes removal of its own access rule at expiry."
-        : `${this.owner}'s mandate covers this action${matched?.withApproval ? ", with approval" : ""}.`,
+        : `${this.owner}'s mandate covers this action${matched?.withApproval ? ", with approval" : ""}.${
+            this.deps.mandateStatus
+              ? ` A fresh answer signed by ${this.owner} says it is still in force.`
+              : ""
+          }`,
       ruleRef,
     );
 
