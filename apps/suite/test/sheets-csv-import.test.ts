@@ -8,6 +8,7 @@ import {
   fileDelimiter,
   importTitle,
   readDelimited,
+  readDelimitedText,
   tableCells,
 } from "../src/apps/sheets/lib/csv";
 import {
@@ -70,6 +71,35 @@ describe("delimited import", () => {
     expect(cells[2]?.[1]).toEqual({ v: -2.5, t: 2 });
     expect(cells[2]?.[2]).toEqual({ v: 0, t: 3 });
     expect(cells[2]?.[6]).toEqual({ v: "", t: 1 });
+  });
+
+  it("reads amounts with pennies as numbers that still show them", () => {
+    // 4.50 used to be text, so a total of the column was 0.
+    const cells = tableCells(
+      readDelimited("Item,Price\nTea,4.50\nCake,12.25\nBread,-3.00\nMilk,\n"),
+    );
+    expect([1, 2, 3, 4].map((row) => cells[row]?.[1])).toEqual([
+      { v: 4.5, t: 2, s: { n: { pattern: "0.00" } } },
+      { v: 12.25, t: 2 },
+      { v: -3, t: 2, s: { n: { pattern: "0.00" } } },
+      { v: "", t: 1 },
+    ]);
+    // Versions, exponents and numbers too long to hold keep their text.
+    for (const column of [
+      "1.9\n1.10",
+      "1e5\n2e5",
+      "0.12345678901234567890\n0.10000000000000000000",
+    ])
+      expect(readDelimited(`Item\n${column}\n`).body).toEqual(["text"]);
+  });
+
+  it("reads the encodings that Excel saves", async () => {
+    // Accents and currency signs from Excel's plain CSV used to turn into question marks.
+    const read = (...bytes: number[]) => readDelimitedText(new Blob([new Uint8Array(bytes)]));
+    expect(await read(0x63, 0x61, 0x66, 0xe9, 0x2c, 0x80, 0x35)).toBe("café,€5");
+    expect(await read(0xff, 0xfe, 0xe9, 0x00)).toBe("é");
+    expect(await read(0xfe, 0xff, 0x00, 0xe9)).toBe("é");
+    expect(await read(0xc3, 0xa9)).toBe("é");
   });
 
   it("types a first row that agrees with the rows below it and keeps blanks as text", () => {

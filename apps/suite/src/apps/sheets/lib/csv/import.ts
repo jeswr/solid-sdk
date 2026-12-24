@@ -19,6 +19,8 @@ export interface DelimitedTable {
 export interface ImportedCell {
   v: string | number;
   t: 1 | 2 | 3;
+  /** Keeps the zeros at the end of an amount such as 4.50 on show. */
+  s?: { n: { pattern: string } };
 }
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -44,6 +46,21 @@ export function fileDelimiter(name: string, type = ""): CsvDelimiter | undefined
     type.split(";")[0]?.trim().toLowerCase() === "text/tab-separated-values"
     ? "\t"
     : undefined;
+}
+
+/**
+ * The text of a chosen file. Excel's plain "CSV" is in Windows' own encoding and its "Unicode
+ * text" is UTF-16; read as UTF-8, their accents and currency signs would be lost.
+ */
+export async function readDelimitedText(file: Blob): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder("windows-1252").decode(bytes);
+  }
 }
 
 /** A file name without its delimited-text extension, for sheet and workbook titles. */
@@ -79,14 +96,30 @@ function guessDelimiter(text: string): CsvDelimiter {
   return best;
 }
 
+const decimals = (value: string) => (value.split(".")[1] ?? "").length;
+
 /**
- * Numbers and booleans become typed cells only when every value in the column is written
- * canonically, so `001`, `1.10` and `1e5` keep their text. Dates stay text.
+ * Whether a column of numbers can become number cells without changing how any is written:
+ * all are canonical, or all have the same decimals, as amounts of money do (`4.50`, `12.00`).
+ */
+function plainNumbers(values: readonly string[]): boolean {
+  const filled = values.filter((value) => value !== "");
+  if (filled.every((value) => String(Number(value)) === value)) return true;
+  const places = decimals(filled[0] as string);
+  return (
+    places > 0 &&
+    places <= 20 &&
+    filled.every((value) => decimals(value) === places && Number(value).toFixed(places) === value)
+  );
+}
+
+/**
+ * Numbers and booleans become typed cells only when the whole column can, so `001` and `1e5`
+ * keep their text, and so does a mix such as `1.9` and `1.10`. Dates stay text.
  */
 function valueTypes(rows: readonly (readonly string[])[]): CsvColumnType[] {
   return inferColumnTypes(rows, DELIMITED_IMPORT_LIMITS).map((type, c) =>
-    type === "date" ||
-    (type === "number" && rows.some((row) => row[c] !== "" && String(Number(row[c])) !== row[c]))
+    type === "date" || (type === "number" && !plainNumbers(rows.map((row) => row[c] as string)))
       ? "text"
       : type,
   );
@@ -138,7 +171,13 @@ export function tableCells(table: DelimitedTable): Record<number, Record<number,
       const type = value === "" ? "text" : types[c];
       out[c] =
         type === "number"
-          ? { v: Number(value), t: 2 }
+          ? {
+              v: Number(value),
+              t: 2,
+              ...(String(Number(value)) === value
+                ? {}
+                : { s: { n: { pattern: `0.${"0".repeat(decimals(value))}` } } }),
+            }
           : type === "boolean"
             ? { v: value === "true" ? 1 : 0, t: 3 }
             : { v: value, t: 1 };
