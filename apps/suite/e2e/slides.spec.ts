@@ -8,6 +8,7 @@ import { type Deck, newDeck, newSlide, serializeDeck } from "@jeswr/solid-slides
 import { expect, type Page, test } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
 import { seedDemoSession } from "./demo-session";
+import { searchFor } from "./header-search";
 
 const PICTURE = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAFCAIAAADzBuo/AAAAFklEQVR4nGNk+M+ABzDhkxxWuqzhPwAyBgIJ8o0QmgAAAABJRU5ErkJggg==",
@@ -116,6 +117,8 @@ for (const width of [375, 768, 1280]) {
       await expect(
         page.getByRole("button", { name: "Lantern launch revised", exact: true }),
       ).toBeVisible();
+      // Once the presentation came back without a word.
+      await expect(page.getByText("Restored “Lantern launch revised”")).toBeVisible();
     });
   }
 }
@@ -335,9 +338,7 @@ test("Back returns to the library, which sorts, finds, renames and copies", asyn
     "Alder road crossing",
   );
   await page.goBack();
-  const search = page.getByRole("searchbox", { name: "Search presentations" });
-  await search.fill("alder road");
-  await search.press("Enter");
+  await searchFor(page, "Search presentations", "alder road");
   await expect(page.getByText("Presentations matching “alder road”")).toBeVisible();
   await expect(cards).toHaveCount(2);
   await page.getByRole("button", { name: "Clear search", exact: true }).click();

@@ -154,12 +154,12 @@ describe("delete with undo", () => {
     const { store, repo } = setup();
     store.remove(item().url);
     expect(store.getSnapshot().decks).toEqual([]);
-    store.undo(item().url);
+    expect(store.undo(item().url)).toBe(true);
     expect(store.getSnapshot().decks).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(6000);
     expect(repo.remove).not.toHaveBeenCalled();
     store.remove("unknown");
-    store.undo("unknown");
+    expect(store.undo("unknown")).toBe(false);
     store.dispose();
   });
   it("deletes after the undo window and restores on failure", async () => {
