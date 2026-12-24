@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/journal/demo/sample";
 import { openJournalData } from "../src/apps/journal/lib/data/store";
 import { JournalProvider, useDrafts, useJournal } from "../src/apps/journal/state/journal-context";
+import { RELOAD_GAP_MS } from "../src/lib/pod-reloads";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 vi.mock("../src/apps/journal/demo/sample", () => ({ ensureSample: vi.fn(async () => {}) }));
@@ -81,11 +82,14 @@ it("initialises, seeds and loads, rechecks on journal and storage-root changes, 
   expect(store.list).toHaveBeenCalledOnce();
   await act(async () => notify?.("https://pod.example/journal/change.ttl"));
   expect(store.list).toHaveBeenCalledTimes(2);
+  // The next reload waits a moment, for changes that come in bursts.
+  await act(() => new Promise((done) => setTimeout(done, RELOAD_GAP_MS + 20)));
   vi.mocked(store.list).mockResolvedValueOnce([
     { created: new Date(), url: `${store.container}one.ttl`, etag: '"1"', text: "Private words" },
   ]);
   await act(async () => notify?.(session.storageUrl));
   expect(host.textContent).toBe("1 entries");
+  await act(() => new Promise((done) => setTimeout(done, RELOAD_GAP_MS + 20)));
   vi.mocked(store.list).mockImplementationOnce(async (options) => {
     options?.onPrivacySkip?.(`${store.container}one.ttl`);
     return [];
