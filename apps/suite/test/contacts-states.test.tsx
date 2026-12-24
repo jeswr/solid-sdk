@@ -8,27 +8,29 @@ import { click, h, mount } from "./drive-ui-dom";
 const env = vi.hoisted(() => ({
   params: "",
   status: "ready",
-  book: true,
   contacts: [] as { id: string; displayName: string }[],
   retry: vi.fn(),
   error: undefined as unknown,
-  createAddressBook: vi.fn(async () => {}),
 }));
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(env.params),
 }));
 vi.mock("next/link", () => ({ default: "a" }));
 vi.mock("../src/apps/contacts/state/contacts-context", () => ({
-  useAddressBook: () => ({ book: null, data: { people: [], groups: [] } }),
+  useAddressBook: () => ({
+    bookUrl: "https://pod.example/contacts/book.ttl",
+    data: { people: [], groups: [] },
+  }),
   useContacts: () => ({
     status: env.status,
     error: env.error,
-    book: env.book ? { url: "https://pod.example/contacts/book.ttl" } : null,
+    // There is no address book until something is saved.
+    book: null,
+    bookUrl: "https://pod.example/contacts/book.ttl",
     data: { people: [], groups: [], incomplete: false },
     contacts: env.contacts,
     labels: () => [],
     retry: env.retry,
-    createAddressBook: env.createAddressBook,
   }),
   useStarred: () => ({ stars: new Set(), toggle: vi.fn() }),
   useContactMutations: () => ({}),
@@ -42,7 +44,6 @@ beforeEach(() => {
   env.status = "ready";
   // A browser's own network failure, unless a test sets another error.
   env.error = new TypeError("Failed to fetch");
-  env.book = true;
   env.contacts = [];
   vi.clearAllMocks();
 });
@@ -53,7 +54,7 @@ describe("Contacts empty and error states", () => {
     const empty = host.querySelector('.suite-async-state[role="status"]');
     expect(empty?.querySelector("h2")?.textContent).toBe("No contacts yet");
     expect(empty?.querySelector("p")?.textContent).toBe(
-      "Keep contact details together in your pod. Add a contact or import a vCard file.",
+      "Add the people you know, or import them from Google, iPhone or Outlook.",
     );
     expect(empty?.querySelector('.suite-async-tile[aria-hidden="true"] svg')).not.toBeNull();
     const actions = empty?.querySelectorAll("a") ?? [];
@@ -90,24 +91,26 @@ describe("Contacts empty and error states", () => {
     expect(host.querySelector('a[href="/contacts/import"]')).toBeNull();
   });
 
-  it("offers address-book setup before first use when no book exists", async () => {
-    env.book = false;
+  // A new person had to press "Create address book" first, and phones had no + until then.
+  it("has a + for phones on an empty list, and nothing to set up", async () => {
     const { host } = await mount(list());
-    expect(host.querySelector("h2")?.textContent).toBe("Create your address book");
-    await click(host.querySelector("button") as HTMLButtonElement);
-    expect(env.createAddressBook).toHaveBeenCalledOnce();
+    const add = host.querySelector(".con-new-contact");
+    expect(add?.getAttribute("href")).toBe("/contacts/new");
+    expect(add?.textContent).toBe("New contact");
+    // Wider than a phone, New contact in the middle of the page is enough.
+    expect(add?.classList).toContain("con-only-phone");
+    expect(host.textContent).not.toMatch(/address book/i);
+    expect(host.querySelector(".con-list-heading [role='status']")?.textContent).toBe("0 contacts");
   });
 
   it("announces a load failure in plain English and retries without presenting an empty book", async () => {
     env.status = "error";
-    env.book = false;
     const { host } = await mount(list());
     const alert = host.querySelector('[role="alert"]');
     expect(alert?.querySelector("h2")?.textContent).toBe("Can't reach your storage");
     expect(alert?.querySelector("p")?.textContent).toBe(
       "We couldn't load your contacts. Check your connection and try again.",
     );
-    expect(host.textContent).not.toContain("Create your address book");
     expect(host.textContent).not.toContain("No contacts yet");
     const retry = alert?.querySelector("button");
     expect(retry?.textContent).toBe("Retry");
@@ -172,7 +175,6 @@ describe("Contacts empty and error states", () => {
 
   it("shows loading instead of an empty state while contacts are being fetched", async () => {
     env.status = "loading";
-    env.book = false;
     const { host } = await mount(list());
     expect(host.querySelector('[aria-label="Loading contacts"]')).not.toBeNull();
     expect(host.querySelector(".suite-async-state")).toBeNull();

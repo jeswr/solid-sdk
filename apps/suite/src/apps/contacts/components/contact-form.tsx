@@ -56,6 +56,7 @@ import {
 } from "../state/data";
 import { ContactLoadError } from "./contact-load-error";
 import { ContactPhotoField } from "./contact-photo-field";
+import { NewLabelField } from "./new-label-field";
 
 export function ContactEditor({ contactRef }: { contactRef?: string }) {
   const state = useContact(contactRef ?? "");
@@ -67,21 +68,6 @@ export function ContactEditor({ contactRef }: { contactRef?: string }) {
     return <LoadingSkeleton preset="detail" label="Loading contact form" />;
   if (!shown && state.status === "error")
     return <ContactLoadError error={state.error} onRetry={state.retry} />;
-  if (!state.book && !shown)
-    return (
-      <EmptyState
-        title="Create your address book first"
-        primaryAction={
-          <Button
-            onClick={() => {
-              void state.createAddressBook().catch(() => {});
-            }}
-          >
-            Create address book
-          </Button>
-        }
-      />
-    );
   const person = state.contact ?? shown?.person;
   if (contactRef && !person)
     return (
@@ -90,7 +76,7 @@ export function ContactEditor({ contactRef }: { contactRef?: string }) {
         primaryAction={<Link href="/contacts">Back to contacts</Link>}
       />
     );
-  const bookUrl = shown?.bookUrl ?? (state.book as NonNullable<typeof state.book>).url;
+  const bookUrl = shown?.bookUrl ?? state.bookUrl;
   open.current = { ref: contactRef, bookUrl, ...(person ? { person } : {}) };
   // Other apps open the form filled in: /contacts/new?name=&email=&webid=
   const given = (name: string) => params.get(name)?.trim().slice(0, 500) ?? "";
@@ -285,12 +271,28 @@ function ContactDraft({
     };
   }, []);
   // The same document on every try, so saving again finishes an add that stopped part-way.
-  const [url] = useState(
+  const [url, setUrl] = useState(
     () => person?.url ?? new URL(`people/${crypto.randomUUID()}.ttl`, bookUrl).href,
   );
+  // Labels named here are made when the contact is saved.
+  const [newLabels, setNewLabels] = useState<readonly string[]>([]);
+  const latestNew = useRef(newLabels);
+  const changeNewLabels = (names: readonly string[]) => {
+    latestNew.current = names;
+    setNewLabels(names);
+  };
+  const setLabels = (labels: string[]) => form.setValue("labels", labels, { shouldDirty: true });
+  const addLabel = (name: string) => {
+    const same = (other: string) => other.toLocaleLowerCase() === name.toLocaleLowerCase();
+    const known = state.data.groups.find((group) => same(group.data.name));
+    const label = known && `${known.url}#this`;
+    const chosen = form.getValues("labels");
+    if (label) setLabels([...chosen.filter((item) => item !== label), label]);
+    else if (!latestNew.current.some(same)) changeNewLabels([...latestNew.current, name]);
+  };
   const title = person ? "Edit contact" : "New contact";
   const destination = person ? `/contacts/c/${encodeContactRef(bookUrl, person.url)}` : "/contacts";
-  const dirty = form.formState.isDirty || picture !== undefined;
+  const dirty = form.formState.isDirty || picture !== undefined || newLabels.length > 0;
   const errors = form.formState.errors;
   const values = form.watch();
   const validation = schema.safeParse(values);
@@ -302,7 +304,7 @@ function ContactDraft({
     : undefined;
   const cancel = () => {
     if (dirty) setDiscard(true);
-    else router.push(destination);
+    else router.replace(destination);
   };
   useEffect(() => {
     const media = matchMedia("(min-width: 1024px)");
@@ -318,7 +320,7 @@ function ContactDraft({
     let typed = JSON.stringify(form.getValues());
     const chosen = latestPicture.current;
     const data = contactFormData(chosen ? { ...values, photo: "" } : values, schema, phoneOptions);
-    const contactId = `${url}#this`;
+    let contactId = `${url}#this`;
     const patch: ContactPatch = {};
     let problem = "";
     // The controller shows the change at once. The form stays until it is saved (offline: kept on
@@ -354,14 +356,25 @@ function ContactDraft({
         if (data.webId !== undefined) created.webId = data.webId;
         if (data.birthday !== undefined) created.birthday = data.birthday;
         if (data.photo !== undefined) created.photo = data.photo;
-        await mutations.create(created, url);
+        contactId = await mutations.create(created, url);
+        // Somewhere else only when the address book was found there meanwhile.
+        setUrl(contactId.replace(/#this$/, ""));
         added.current = true;
         base.current = created;
         moved.current = new Set(EDITED);
       }
       problem = "The contact is saved, but its labels aren't. Try again.";
-      for (const label of new Set([...labelled.current, ...values.labels])) {
-        const on = values.labels.includes(label);
+      const labels = [...values.labels];
+      for (const name of latestNew.current) {
+        const label = await mutations.createLabel(name);
+        labels.push(label);
+        const unchanged = JSON.stringify(form.getValues()) === typed;
+        changeNewLabels(latestNew.current.filter((item) => item !== name));
+        setLabels([...form.getValues("labels"), label]);
+        if (unchanged) typed = JSON.stringify(form.getValues());
+      }
+      for (const label of new Set([...labelled.current, ...labels])) {
+        const on = labels.includes(label);
         if (labelled.current.has(label) === on) continue;
         await mutations.setLabel(contactId, label, on);
         if (on) labelled.current.add(label);
@@ -387,7 +400,8 @@ function ContactDraft({
       return;
     }
     submitted.current = true;
-    router.push(`/contacts/c/${encodeContactRef(bookUrl, url)}`);
+    // Going back from the contact returns to where the form was opened, not to the form.
+    router.replace(`/contacts/c/${encodeContactRef(mutations.addressBookUrl, contactId)}`);
   };
   /** The person has seen the values from elsewhere: keep their own, or take those. */
   const settle = ({ error }: { error: EditConflictError }, mine: boolean) => {
@@ -430,6 +444,7 @@ function ContactDraft({
           type={type}
           // These are someone else's details: the browser would offer the user's own.
           autoComplete="off"
+          autoFocus={name === "name" && !person}
           {...form.register(name)}
           aria-required={name === "name" && !values.organization.trim()}
           aria-invalid={!!error}
@@ -681,9 +696,9 @@ function ContactDraft({
             <label htmlFor="con-note">Note</label>
             <Textarea id="con-note" {...form.register("note")} />
           </div>
-          {state.data.groups.length > 0 && (
-            <fieldset>
-              <legend>Labels</legend>
+          <fieldset>
+            <legend>Labels</legend>
+            {(state.data.groups.length > 0 || newLabels.length > 0) && (
               <div className="con-label-options">
                 {state.data.groups.map((group) => {
                   const label = `${group.url}#this`;
@@ -693,12 +708,10 @@ function ContactDraft({
                         type="checkbox"
                         checked={values.labels.includes(label)}
                         onChange={(event) =>
-                          form.setValue(
-                            "labels",
+                          setLabels(
                             event.target.checked
                               ? [...values.labels, label]
                               : values.labels.filter((item) => item !== label),
-                            { shouldDirty: true },
                           )
                         }
                       />
@@ -706,9 +719,20 @@ function ContactDraft({
                     </label>
                   );
                 })}
+                {newLabels.map((name) => (
+                  <label key={name} className="con-label-option">
+                    <input
+                      type="checkbox"
+                      checked
+                      onChange={() => changeNewLabels(newLabels.filter((item) => item !== name))}
+                    />
+                    {name}
+                  </label>
+                ))}
               </div>
-            </fieldset>
-          )}
+            )}
+            <NewLabelField onAdd={addLabel} />
+          </fieldset>
           <div className="con-form-actions">
             <Button type="submit" aria-disabled={form.formState.isSubmitting}>
               {form.formState.isSubmitting ? "Saving…" : "Save contact"}
@@ -770,7 +794,7 @@ function ContactDraft({
             <AlertDialogAction
               onClick={() => {
                 submitted.current = true;
-                router.push(destination);
+                router.replace(destination);
               }}
             >
               Discard changes

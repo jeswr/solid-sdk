@@ -6,8 +6,9 @@
 
 `ContactsProvider` belongs below `PodSessionProvider`; the Contacts layout already supplies both.
 
-- `useAddressBook()` exposes `status`, `book`, `data`, `saving`, `retry()`, `createAddressBook()` and `discardQueued()`.
-  A ready state with `book === null` is first use; unreadable documents are errors. Once contacts
+- `useAddressBook()` exposes `status`, `book`, `bookUrl`, `data`, `saving`, `retry()` and `discardQueued()`.
+  A ready state with `book === null` is first use: an ordinary empty list, whose first change makes
+  the address book at `bookUrl` (below). Unreadable documents are errors. Once contacts
   have loaded, a refresh that fails keeps them and sets `refreshError`; `unfinished` names the
   journaled changes that are still to be completed. `ContactNotices` shows both.
 - `useContacts()` adds projected `contacts`, alphabetical `sections` and `labels(contactId)`.
@@ -64,7 +65,9 @@
 - `useDuplicates()` returns likely duplicate `groups` (from `merge.ts`: the dedupe library's
   email/phone/WebID clusters, split at pairs the user dismissed, then contacts that share only a
   name, which `lessCertain(group)` marks as a guess) and `dismiss(contactIds)`, which
-  remembers every pair of that group per WebID in localStorage, like stars.
+  remembers every pair of that group per WebID in localStorage, and in the person's storage under
+  `notDuplicates` in `settings/contacts-preferences.json` (`not-duplicates.ts`), so that every
+  device has them. Choices are only ever added; a failure keeps them on the device until the next visit.
 - `merge(primaryId, duplicateIds, selection)` keeps the primary document and UID. `selection`
   names the kept name, organisation, note and WebID; an omitted field keeps the primary's value,
   else a copy's. `mergeChoices` offers different notes joined together first, so both are kept
@@ -76,7 +79,7 @@ without displaying a duplicate error. After a change only the documents it touch
 Try again, and a change whose outcome is unknown, read everything. Shared-index writes are queued in intent order; the
 visible state applies every pending intention over the confirmed baseline.
 
-Contact creation, deletion, Undo, migration, merge and book creation use the same intent journal.
+Contact creation, deletion, Undo, migration and merge use the same intent journal.
 Before writing, it stores an operation in localStorage under the WebID, normalized book document
 URL and operation ID. Each record retains its destinations, confirmed steps and any attempted
 step, full serialized person RDF and delete memberships, or original migration source and ETag.
@@ -241,7 +244,8 @@ entries stay shown from the queue until that reload. An edit made while its cont
 being written, or after it was saved in the current pass, queues behind it. If storage refuses the queue it is kept in this tab only, with a warning
 (`OUTBOX_MEMORY_MESSAGE`). Other tabs see the queue through the `storage` event.
 
-Not queued offline (they still need a connection): creating, renaming and deleting labels, delete, Undo, trash, merge, import, migration and book creation.
+Not queued offline (they still need a connection): creating, renaming and deleting labels, delete, Undo, trash, merge, import and migration.
+Contacts added offline before there is an address book wait in the queue; the replay makes the book first.
 
 ## Trash
 
@@ -266,7 +270,15 @@ days; a failed purge keeps the item listed and retries next load. Trash read fai
 the address book. Trashed contacts are absent from the people index, so they never appear in the
 list, search, labels or duplicates.
 
-Book creation resumes completed empty indexes. A missing private Type Index is created and linked
+The first contact, label, import or photo makes the address book (`firstBook`). It is looked for
+again just before, so a book made meanwhile by another app or device is used, and a look that fails
+makes nothing. Its lists are written first and `book.ttl` last, all only if absent, so an attempt cut
+short is finished by the next one and simultaneous ones end with one book. No journal record is kept.
+
+Listing the book for other apps (`listForOthers`, `listBook`) happens once per visit, after the
+book is open and without a message: Contacts works without it, and the next visit tries again. A
+409 or 412, such as when Home sets up the same documents, is read again and retried up to five
+times (`retryConflicts`). A missing private Type Index is created and linked
 through preferences using conditional writes; unreadable documents are never treated as missing. An index that answers 403 leaves the address book
 working but unlisted. Before a change is journaled, `prepareFolder` makes or checks the address
 book's folder; while others can read it nothing is saved, a queued change waits, and the list opens.

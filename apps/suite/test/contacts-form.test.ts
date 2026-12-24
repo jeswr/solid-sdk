@@ -8,19 +8,22 @@ const env = vi.hoisted(() => ({
   contact: undefined as { url: string; data: Record<string, unknown> } | undefined,
   people: [] as { url: string; data: Record<string, unknown> }[],
   groups: [] as { url: string; data: { name: string; members: string[] } }[],
-  book: true,
   status: "ready",
 }));
-const push = vi.hoisted(() => vi.fn());
+const replace = vi.hoisted(() => vi.fn());
 const mutations = vi.hoisted(() => ({
-  create: vi.fn(),
+  addressBookUrl: "https://alice.demo.pod/contacts/book.ttl",
+  create: vi.fn(async (_data: unknown, url: string) => `${url}#this`),
+  createLabel: vi.fn(
+    async (name: string) => `https://alice.demo.pod/contacts/groups/${name}.ttl#this`,
+  ),
   update: vi.fn(),
   setLabel: vi.fn(),
   savePhoto: vi.fn(),
   discardPhoto: vi.fn(async () => {}),
 }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push: vi.fn(), replace }),
   useSearchParams: () => new URLSearchParams(env.params),
 }));
 vi.mock("next/link", () => ({
@@ -31,7 +34,7 @@ vi.mock("../src/apps/contacts/state/contacts-context", () => ({
   useContact: (ref: string) => ({
     ...(ref ? { contact: env.contact } : {}),
     status: env.status,
-    ...(env.book ? { book: { url: "https://alice.demo.pod/contacts/book.ttl" } } : {}),
+    bookUrl: "https://alice.demo.pod/contacts/book.ttl",
     data: { people: env.people, groups: env.groups },
   }),
   useContactMutations: () => mutations,
@@ -43,12 +46,12 @@ import { EditConflictError } from "../src/apps/contacts/state/controller";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mutations.create.mockImplementation(async (_data, url) => `${url}#this`);
   Object.assign(env, {
     params: "",
     contact: undefined,
     people: [],
     groups: [],
-    book: true,
     status: "ready",
   });
   vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
@@ -151,7 +154,6 @@ it("adds a contact with a birthday and a photo address, labelled and validated (
   expect(mutations.create).not.toHaveBeenCalled();
   await fill(view.field("birthday"), "1990-04-21");
   await fill(view.field("photo"), "https://img.example/p.jpg");
-  mutations.create.mockResolvedValue(undefined);
   await submit(view.form);
   expect(mutations.create).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -184,7 +186,6 @@ it("opens filled in from another app's link, and saves what it was given", async
   // Someone already saved is offered instead of a second copy.
   expect(view.form.textContent).toContain("Office already uses this email");
   expect(view.form.textContent).toContain("B. Kerst already has this account");
-  mutations.create.mockResolvedValue(undefined);
   await submit(view.form);
   expect(mutations.create).toHaveBeenCalledWith(
     {
@@ -224,7 +225,6 @@ it("takes a number typed the local way, and says how it will be saved", async ()
   const help = document.getElementById("con-phones.0.value-help");
   expect(help?.textContent).toBe("Will be saved as +441614960000");
   expect(view.field("phones.0.value").getAttribute("aria-describedby")).toBe(help?.id);
-  mutations.create.mockResolvedValue(undefined);
   await submit(view.form);
   expect(mutations.create).toHaveBeenCalledWith(
     expect.objectContaining({ phones: ["tel:+441614960000"] }),
@@ -240,7 +240,6 @@ it("saves a local number whose country it doesn't know, and says it has no count
   expect(document.getElementById("con-phones.0.value-help")?.textContent).toMatch(
     /^Saved without a country code/,
   );
-  mutations.create.mockResolvedValue(undefined);
   await submit(view.form);
   expect(mutations.create).toHaveBeenCalledWith(
     expect.objectContaining({ phones: ["tel:912345678"] }),
@@ -257,7 +256,6 @@ it("saves a company with a short number and no person's name", async () => {
   await fill(view.field("organization"), "Ace Plumbing");
   expect(view.field("name").getAttribute("aria-required")).toBe("false");
   await fill(view.field("phones.0.value"), "87121");
-  mutations.create.mockResolvedValue(undefined);
   await submit(view.form);
   expect(mutations.create).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -276,7 +274,6 @@ it("offers to keep an extension, or anything that isn't a number, in the note", 
   await fill(view.field("phones.0.value"), "+44 20 7946 0018 ext 5");
   await click(view.button("Keep it in the note: phone 1"));
   expect(document.activeElement).toBe(view.field("phones.0.value"));
-  mutations.create.mockResolvedValue(undefined);
   await submit(view.form);
   expect(mutations.create).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -326,7 +323,7 @@ it("stays open with what was typed when an edit fails to save, and saves it on t
   await fill(view.field("name"), "Mira Vance");
   mutations.update.mockRejectedValueOnce(new Error("no"));
   await submit(view.form);
-  expect(push).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
   expect(alert(view)).toContain("aren't saved yet");
   expect(view.field("name").value).toBe("Mira Vance");
   mutations.update.mockResolvedValue(undefined);
@@ -336,7 +333,7 @@ it("stays open with what was typed when an edit fails to save, and saves it on t
     { name: "Mira Vance" },
     { name: "Mira", note: "Old" },
   );
-  expect(push).toHaveBeenCalledTimes(1);
+  expect(replace).toHaveBeenCalledTimes(1);
 });
 
 it("waits for the save, and saves once however often it is asked", async () => {
@@ -349,9 +346,9 @@ it("waits for the save, and saves once however often it is asked", async () => {
   expect(view.button("Saving…").getAttribute("aria-disabled")).toBe("true");
   await submit(view.form);
   expect(mutations.update).toHaveBeenCalledTimes(1);
-  expect(push).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
   await act(async () => done());
-  expect(push).toHaveBeenCalledTimes(1);
+  expect(replace).toHaveBeenCalledTimes(1);
 });
 
 it("keeps what is typed while a save is running", async () => {
@@ -364,12 +361,12 @@ it("keeps what is typed while a save is running", async () => {
   // Back to the first name: no longer a change to the form, but one to what was just saved.
   await fill(view.field("name"), "Mira");
   await act(async () => done());
-  expect(push).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
   expect(alert(view)).toContain("except for what you changed since");
   mutations.update.mockResolvedValue(undefined);
   await submit(view.form);
   expect(mutations.update).toHaveBeenLastCalledWith(mira, { name: "Mira" }, { name: "Mira Vance" });
-  expect(push).toHaveBeenCalledTimes(1);
+  expect(replace).toHaveBeenCalledTimes(1);
 });
 
 it("retries a new contact in the same document, and its labels alone once it is saved", async () => {
@@ -379,13 +376,12 @@ it("retries a new contact in the same document, and its labels alone once it is 
   await act(async () => view.form.querySelector<HTMLInputElement>('[type="checkbox"]')?.click());
   mutations.create.mockRejectedValueOnce(new Error("no"));
   await submit(view.form);
-  mutations.create.mockResolvedValue(undefined);
   mutations.setLabel.mockRejectedValueOnce(new Error("no"));
   await submit(view.form);
   const urls = mutations.create.mock.calls.map(([, url]) => url);
   expect(urls).toHaveLength(2);
   expect(urls[0]).toBe(urls[1]);
-  expect(push).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
   expect(alert(view)).toContain("The contact is saved, but its labels aren't");
   mutations.setLabel.mockResolvedValue(undefined);
   mutations.update.mockResolvedValue(undefined);
@@ -396,7 +392,7 @@ it("retries a new contact in the same document, and its labels alone once it is 
     `${BOOK}groups/family.ttl#this`,
     true,
   );
-  expect(push).toHaveBeenCalledTimes(1);
+  expect(replace).toHaveBeenCalledTimes(1);
 });
 
 const theirs: ContactData = { name: "Mira", note: "From my phone", phones: ["tel:12345"] };
@@ -409,7 +405,7 @@ async function conflicted() {
   const dialog = document.querySelector('[role="alertdialog"]');
   expect(dialog?.textContent).toContain("Yours: Mine");
   expect(dialog?.textContent).toContain("Changed elsewhere: From my phone");
-  expect(push).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
   mutations.update.mockResolvedValue(undefined);
   return view;
 }
@@ -424,14 +420,14 @@ it("asks which to keep when a field was changed elsewhere, and saves mine over i
     { note: "Mine" },
     { name: "Mira", note: "From my phone" },
   );
-  expect(push).toHaveBeenCalledTimes(1);
+  expect(replace).toHaveBeenCalledTimes(1);
 });
 
 it("takes the other version into the form, which stays open", async () => {
   const view = await conflicted();
   await click(dialogButton("Use the other version"));
   expect(view.field("note").value).toBe("From my phone");
-  expect(push).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
   // The note the form opened with is a change again.
   await fill(view.field("note"), "Old");
   await submit(view.form);
@@ -463,7 +459,6 @@ it("keeps the form when the contact is deleted or can't be read meanwhile", asyn
     { status: "loading" },
     { status: "error" },
     { status: "ready", contact: undefined },
-    { book: false },
   ]) {
     Object.assign(env, change);
     await view.render(h(ContactEditor, { contactRef: "mira" }));
@@ -549,7 +544,7 @@ describe("the photo", () => {
     await submit(view.form);
     expect(mutations.savePhoto).toHaveBeenCalledTimes(1);
     expect(mutations.update).toHaveBeenLastCalledWith(mira, { photo: New }, env.contact?.data);
-    expect(push).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledTimes(1);
     await view.unmount();
     expect(mutations.discardPhoto).not.toHaveBeenCalled();
   });
@@ -595,5 +590,86 @@ describe("the photo", () => {
     expect(text(view)).not.toContain("can't be used");
     await click(dialogButton("Cancel"));
     expect(text(view)).toContain("Choose a photo");
+  });
+});
+
+describe("labels named while a contact is being made", () => {
+  const Family = "https://alice.demo.pod/contacts/groups/family.ttl";
+  const enter = (input: HTMLInputElement) =>
+    act(async () => {
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+    });
+  const box = (form: HTMLFormElement) => form.querySelector("#con-new-label") as HTMLInputElement;
+
+  it("makes them when the contact is saved, and chooses the one there is", async () => {
+    env.groups = [{ url: Family, data: { name: "Family", members: [] } }];
+    const view = await editor(1280);
+    expect(document.activeElement).toBe(view.field("name"));
+    await fill(view.field("name"), "Hazel");
+    for (const name of ["family", "Choir", "choir"]) {
+      await fill(box(view.form), name);
+      await enter(box(view.form));
+      expect(box(view.form).value).toBe("");
+    }
+    expect(mutations.create).not.toHaveBeenCalled();
+    await submit(view.form);
+    const id = `${mutations.create.mock.calls[0]?.[1]}#this`;
+    expect(mutations.createLabel.mock.calls).toEqual([["Choir"]]);
+    expect(mutations.setLabel.mock.calls).toEqual([
+      [id, `${Family}#this`, true],
+      [id, "https://alice.demo.pod/contacts/groups/Choir.ttl#this", true],
+    ]);
+    expect(replace).toHaveBeenCalledOnce();
+  });
+
+  it("takes a name that was typed but not added", async () => {
+    const view = await editor(390);
+    await fill(view.field("name"), "Hazel");
+    await act(async () => box(view.form).focus());
+    await fill(box(view.form), "Work");
+    await act(async () => view.field("name").focus());
+    await submit(view.form);
+    expect(mutations.createLabel.mock.calls).toEqual([["Work"]]);
+  });
+
+  it("refuses the name the stars use, and says what to do instead", async () => {
+    const view = await editor(1280);
+    await fill(box(view.form), "Starred");
+    await enter(box(view.form));
+    expect(box(view.form).getAttribute("aria-invalid")).toBe("true");
+    expect(view.form.querySelector("#con-new-label-error")?.textContent).toBe(
+      "Use the star on their card for this.",
+    );
+    expect(box(view.form).value).toBe("Starred");
+  });
+
+  it("makes only the labels that are missing when a save is tried again", async () => {
+    const view = await editor(1280);
+    await fill(view.field("name"), "Hazel");
+    for (const name of ["Choir", "Work"]) {
+      await fill(box(view.form), name);
+      await enter(box(view.form));
+    }
+    mutations.createLabel
+      .mockImplementationOnce(
+        async (name) => `https://alice.demo.pod/contacts/groups/${name}.ttl#this`,
+      )
+      .mockRejectedValueOnce(new Error("refused"));
+    await submit(view.form);
+    expect(view.form.textContent).toContain(
+      "The contact is saved, but its labels aren't. Try again.",
+    );
+    expect(replace).not.toHaveBeenCalled();
+    await submit(view.form);
+    expect(mutations.create).toHaveBeenCalledOnce();
+    expect(mutations.createLabel.mock.calls.map(([name]) => name)).toEqual([
+      "Choir",
+      "Work",
+      "Work",
+    ]);
+    expect(mutations.setLabel).toHaveBeenCalledTimes(2);
+    expect(replace).toHaveBeenCalledOnce();
   });
 });

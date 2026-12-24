@@ -96,7 +96,7 @@ import {
   withMember,
 } from "./outbox";
 import { ContactPhotos, readPicture } from "./photos";
-import { optionalDocument, pointer } from "./recovery";
+import { ensureBook, listBook, optionalDocument, pointer } from "./recovery";
 
 /**
  * A delete queued on this device (offline, or behind other queued changes): `undo` takes it out
@@ -482,6 +482,10 @@ export class ContactsController {
     this.runner = new IntentRunner(this.model, webId, (token) => {
       if (!this.batching) onDeleted(token);
     });
+  }
+  /** Where the address book is, or will be once the first change makes it. */
+  get addressBookUrl() {
+    return this.baseline.book?.url ?? this.bookUrl;
   }
   /** Requests that could not reach the pod at all (fetch's own `TypeError`). */
   private networkFailures = 0;
@@ -941,8 +945,11 @@ export class ContactsController {
       const data = await this.load(discovery);
       if (generation !== this.generation) return;
       this.confirm(data);
+      // Done, so the changes waiting to be saved don't overtake it and ask for another.
+      this.refreshing = 0;
       this.publish();
       this.deleteReleased();
+      this.listForOthers();
       if (!this.offline) this.flushOutbox();
     } catch (error) {
       if (generation !== this.generation) return;
@@ -996,6 +1003,7 @@ export class ContactsController {
   async savePhoto(picture: Blob): Promise<string> {
     const offline = this.refuseOffline(OFFLINE_PHOTO_MESSAGE);
     if (offline) throw offline;
+    if (this.needsBook()) await this.firstBook();
     try {
       await this.checkFolder();
       const photo = await preparePhoto(picture);
@@ -1139,6 +1147,17 @@ export class ContactsController {
           done.push(entry.id);
           continue;
         }
+        // The first contacts, added offline: there may still be no address book to put them in.
+        if (this.needsBook()) {
+          const failures = this.networkFailures;
+          try {
+            await this.firstBook(true);
+          } catch (error) {
+            this.reportNoBook(error, this.networkFailures > failures);
+            return;
+          }
+        }
+        const target = this.inBook(entry.url);
         // A delete also writes the labels the contact is in.
         const documents =
           entry.kind === "label"
@@ -1160,7 +1179,7 @@ export class ContactsController {
         // written.
         if (
           entry.kind === "create" &&
-          (this.baseline.people.some((p) => p.url === entry.url) || !this.queuedDocument(entry.url))
+          (this.baseline.people.some((p) => p.url === target) || !this.queuedDocument(target))
         ) {
           outbox.remove(entry.id);
           this.publish();
@@ -1225,7 +1244,8 @@ export class ContactsController {
   }
   /** The write that saves a queued change through the normal paths. */
   private replayWrite(entry: OutboxEntry): Mutation {
-    if (entry.kind === "create") return this.creation(contactOf(entry.data), entry.url);
+    if (entry.kind === "create")
+      return this.creation(contactOf(entry.data), this.inBook(entry.url));
     if (entry.kind === "label")
       return this.labelling(`${entry.url}#this`, entry.label, entry.add, true);
     if (entry.kind === "delete")
@@ -1388,8 +1408,81 @@ export class ContactsController {
     if (this.loadError !== undefined) throw this.loadError;
   }
   private book(data: ContactsData) {
-    if (!data.book) throw new Error("Create an address book first.");
+    if (!data.book) throw new Error("Your contacts haven't loaded yet. Try again in a moment.");
     return data.book;
+  }
+  /** The contacts were read, and there is no address book: the first change makes it. */
+  private needsBook() {
+    return this.loaded && !this.baseline.book;
+  }
+  private making: Promise<void> | undefined;
+  /**
+   * Make the address book for the first change that needs one. It is looked for again first, since
+   * another device or app may have made it: a look that fails makes nothing.
+   */
+  private firstBook(quiet = false): Promise<void> {
+    this.making ??= this.mutate({
+      ...(quiet ? { quiet } : {}),
+      apply: (data) => data,
+      write: async () => {
+        await this.discover();
+        if (await optionalDocument(() => this.model.loadAddressBook(this.bookUrl))) return;
+        this.bookUrl = this.model.bookUrl;
+        await this.journal(this.bookUrl).lock(() => ensureBook(this.model, this.webId));
+      },
+    })
+      .then(() => {
+        if (!this.baseline.book) throw this.loadError ?? new Error("The address book is missing.");
+        this.listForOthers();
+      })
+      .finally(() => {
+        this.making = undefined;
+      });
+    return this.making;
+  }
+  private noBookReported = false;
+  /**
+   * The first contacts, added offline, wait for as long as the address book can't be made. Only a
+   * refusal that waiting won't end is reported, once per visit.
+   */
+  private reportNoBook(error: unknown, network: boolean) {
+    const verdict = replayFailure(error, network || !this.online);
+    const passes = ["wait", "retry", "changed"].includes(verdict) && !privacyRefusal(error);
+    if (passes || this.noBookReported) return;
+    this.noBookReported = true;
+    this.onError(writeMessage(error));
+  }
+  private async withBook<T>(change: () => Promise<T>): Promise<T> {
+    await this.firstBook();
+    return change();
+  }
+  /**
+   * Where a contact named before there was an address book goes, if the book turned out to be
+   * somewhere else.
+   */
+  private inBook(url: string) {
+    const people = new URL("people/", this.model.bookUrl).href;
+    return url.startsWith(people) && !this.queuedDocument(url)
+      ? new URL(`people/${url.slice(people.length)}`, this.bookUrl).href
+      : url;
+  }
+  private listing: Promise<void> | undefined;
+  /**
+   * Tell other apps where the address book is, once per visit. Contacts works without it, so a
+   * failure is not reported: the next visit tries again.
+   */
+  private listForOthers() {
+    const { book } = this.baseline;
+    if (!book || !this.registrationPending || this.listing || this.offline || !this.online) return;
+    this.listing = listBook(this.model, this.webId, book.url).then(
+      (index) => {
+        this.indexUrl = index;
+        this.registrationPending = false;
+        this.baseline = { ...this.baseline, registrationPending: false };
+        this.publish();
+      },
+      () => {},
+    );
   }
   private person(data: ContactsData, id: string) {
     const person = data.people.find((p) => `${p.url}#this` === id);
@@ -1401,35 +1494,22 @@ export class ContactsController {
     if (!group) throw new Error("Label no longer exists.");
     return group;
   }
+  /** The address book, made if there is none and listed for other apps as far as it can be. */
   async createBook() {
-    await this.mutate({
-      apply: (data) => data,
-      write: async () => {
-        this.registrationPending = true;
-        const intent = await this.perform(
-          this.bookUrl,
-          (intent) => intent.kind === "book",
-          async () =>
-            newIntent("book", this.bookUrl, this.indexUrl, {
-              destinations: [
-                this.bookUrl,
-                this.indexUrl,
-                this.baseline.book?.data.nameEmailIndex ?? new URL("people.ttl", this.bookUrl).href,
-                this.baseline.book?.data.groupIndex ?? new URL("groups.ttl", this.bookUrl).href,
-              ],
-            }),
-        );
-        this.registrationPending = !intent.completed.includes("registration");
-      },
-    });
+    if (this.needsBook()) await this.firstBook();
+    this.listForOthers();
+    await this.listing;
   }
+  /** Resolves with the new contact's identifier, which `named` gives unless the address book moved. */
   create(
     data: ContactData,
-    url = new URL(`people/${crypto.randomUUID()}.ttl`, this.bookUrl).href,
+    named = new URL(`people/${crypto.randomUUID()}.ttl`, this.bookUrl).href,
   ): Promise<string> {
+    if (this.needsBook() && !this.queues()) return this.withBook(() => this.create(data, named));
+    const url = this.inBook(named);
     if (this.queues())
       return this.enqueue((outbox) => {
-        this.book(this.current.data);
+        if (!this.needsBook()) this.book(this.current.data);
         if (!this.queuedDocument(url)) throw new TypeError("Invalid contact reference");
         validateContact(data);
         return outbox.queueCreate(url, data);
@@ -1473,9 +1553,22 @@ export class ContactsController {
     let completed = failed.length;
     if (completed) onProgress?.(completed);
     if (!items.length) return { created: [], failed };
+    if (this.needsBook() && !this.queues()) {
+      try {
+        await this.firstBook();
+      } catch (error) {
+        for (const { index } of items) failed.push({ index, reason: writeMessage(error) });
+        onProgress?.(contacts.length);
+        return { created: [], failed: failed.sort((a, b) => a.index - b.index) };
+      }
+      for (const item of items) {
+        item.url = this.inBook(item.url);
+        item.id = `${item.url}#this`;
+      }
+    }
     if (this.queues()) {
       await this.enqueue((outbox) => {
-        this.book(this.current.data);
+        if (!this.needsBook()) this.book(this.current.data);
         const kept = items.map(({ url, data }) => outbox.queueCreate(url, data));
         return kept.every(Boolean);
       });
@@ -2318,6 +2411,7 @@ export class ContactsController {
   }
   /** Resolves with the new label's identifier. */
   createLabel(name: string): Promise<string> {
+    if (this.needsBook()) return this.withBook(() => this.createLabel(name));
     const group = {
       url: new URL(`groups/${crypto.randomUUID()}.ttl`, this.bookUrl).href,
       etag: null,
@@ -2354,6 +2448,7 @@ export class ContactsController {
   async migrate(): Promise<{ moved: number; failed: number }> {
     const offline = this.refuseOffline();
     if (offline) throw offline;
+    if (this.needsBook()) await this.firstBook();
     let moved = 0;
     let failed = 0;
     // One source at a time: successful entries disappear, failures remain available for retry.

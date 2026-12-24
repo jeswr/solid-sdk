@@ -51,7 +51,7 @@ function GroupCard({
   onMerge(primary: Person, others: readonly Person[], selection: MergeSelection): void;
 }) {
   const uid = useId();
-  const { book } = useAddressBook();
+  const { bookUrl } = useAddressBook();
   const title = joinNames(people.map((person) => person.data.name));
   return (
     <section className="con-dup-group" aria-labelledby={`${uid}-title`}>
@@ -67,16 +67,12 @@ function GroupCard({
           <li key={person.url} className="con-person">
             <ContactAvatar contact={projectContact(person)} />
             <span className="con-person-text">
-              {book ? (
-                <Link
-                  className="con-name"
-                  href={`/contacts/c/${encodeContactRef(book.url, contactId(person))}`}
-                >
-                  {person.data.name}
-                </Link>
-              ) : (
-                <span className="con-name">{person.data.name}</span>
-              )}
+              <Link
+                className="con-name"
+                href={`/contacts/c/${encodeContactRef(bookUrl, contactId(person))}`}
+              >
+                {person.data.name}
+              </Link>
               <Summary person={person} />
             </span>
           </li>
@@ -135,7 +131,7 @@ export function ContactDuplicates() {
     <section className="con-duplicates" aria-labelledby="con-dup-heading">
       <div className="con-list-heading">
         <h1 id="con-dup-heading">Merge duplicates</h1>
-        {state.status === "ready" && state.book && (
+        {state.status === "ready" && (
           <span className="con-dup-count">{count === 1 ? "1 group" : `${count} groups`}</span>
         )}
       </div>
@@ -153,15 +149,15 @@ export function ContactDuplicates() {
         error: state.status === "error" && (
           <ErrorState error="unreachable" actions={{ retry: state.retry }} />
         ),
-        empty: (!state.book || !count) && (
+        empty: !count && (
           <div className="con-dup-empty">
             <h2 ref={empty} tabIndex={-1}>
               No duplicates
             </h2>
             <p>
-              {state.book
+              {state.data.people.length
                 ? "Every contact has its own name, email addresses, phone numbers and account."
-                : "Create your address book to start adding contacts."}
+                : "Once you have contacts, any that look alike are listed here."}
             </p>
             <Button variant="outline" asChild>
               <Link href="/contacts">All contacts</Link>
