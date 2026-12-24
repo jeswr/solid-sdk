@@ -160,8 +160,8 @@ Incomplete evidence, malformed animation headers, and other admitted image types
 
 ## Type rules
 
-The default allowlist is PNG, JPEG, GIF, WebP, AVIF, MP4, WebM, MP3, M4A, WAV, Ogg (Vorbis or Opus),
-FLAC and GLB. `allow` replaces it, but only with passive `image/`, `audio/`, `video/` or `model/`
+The default allowlist is PNG, JPEG, GIF, WebP, AVIF, MP4, WebM, MP3, M4A, raw AAC (`audio/aac`), WAV,
+Ogg (Vorbis or Opus), FLAC and GLB. `allow` replaces it, but only with passive `image/`, `audio/`, `video/` or `model/`
 types and never anything naming svg, xml, html or script: such a list throws at creation.
 
 - **Safety rests on the output type, not on inspecting the bytes.** The sniffer decides the type
@@ -171,8 +171,14 @@ types and never anything naming svg, xml, html or script: such a list throws at 
   HTML, XML, text, UTF-16 markup) is `unsupported-type`.
 - MP3 needs a valid ID3v2 header followed by a plausible MPEG frame, or two consecutive frame
   headers, so plain text does not sniff as audio.
-- Anything the sniffer does not recognise, or recognises but `allow` omits (HEIC and QuickTime
-  are sniffed but not on the default list), is `unsupported-type`.
+- Raw AAC needs three consecutive ADTS frames with equal parameters, AIFF and AIFC (both `audio/aiff`)
+  a valid `COMM` chunk. The AAC frames may follow an ID3v2 tag (`src/sniff-audio.ts`, the same file as in `@jeswr/pod-media-store`).
+- Anything the sniffer does not recognise, or recognises but `allow` omits, is `unsupported-type`.
+  HEIC, QuickTime and AIFF are sniffed but not on the default list, because only some browsers show
+  or play them. Where the webview does (WebKit), pass `allow: [...DEFAULT_ALLOWED_TYPES, "audio/aiff"]`.
+- OBJ, FBX, PLY, SPZ, PMX and PMD, which the store accepts, are not sniffed here: nothing shows them
+  as a blob URL. Read them with `inert: true`. To name a saved file, use the store's `defaultSniff`
+  with the extension from the resource's URL (a server that picks its own names may not keep one).
 - A custom `sniff` receives the first 64 KiB and the full size `(bytes, size)`.
 - `inert: true` is for download-only use. It **never fails for type or pixel reasons**: anything not
   on the allowlist, over `maxPixels`, or with unreadable dimensions comes back as an
@@ -191,7 +197,7 @@ types and never anything naming svg, xml, html or script: such a list throws at 
 **Sniffer convergence (follow-up).** `src/sniff.ts` started as a port of the sniffer in
 `packages/pod-media-store/src/sniff.ts` (branch `feat/pod-media-store`, not on main). It has already
 diverged on purpose (no text-polyglot guard, ID3 frame check, GLB validation, `size` argument), and
-the store copy has PLY/SPZ and a `hints` parameter. The two must converge into one shared module
+the store copy has the other 3D formats and a `hints` parameter. The two must converge into one shared module
 once both packages are on main. Extracting it now was declined because the store is an unmerged
 branch; a tracker bead for the shared module is a follow-up for the maintainer.
 
