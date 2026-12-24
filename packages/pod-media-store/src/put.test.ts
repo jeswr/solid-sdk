@@ -235,6 +235,30 @@ describe.each(["solid", "lws"] as const)("put (%s)", (protocol) => {
     });
   });
 
+  it.each([".aif", ".aiff", ".aifc", "AIF"])("stores AIFF declared as %s as .aiff", async (ext) => {
+    const h = await harness(protocol);
+    const bytes = Uint8Array.from(
+      "FORM\0\0\0\x1eAIFFCOMM\0\0\0\x12\0\x01\0\0\0\0\0\x10\x40\x0e\xac\x44\0\0\0\0\0\0",
+      (c) => c.charCodeAt(0),
+    );
+    const out = must(
+      await h.store.put(putInput({ bytes, contentType: "audio/aiff", extension: ext })),
+    );
+    expect((await h.storage.head(out.binaryUrl)).contentType).toBe("audio/aiff");
+    expect(out.binaryUrl.endsWith(".aiff")).toBe(true);
+  });
+
+  it("stores raw AAC as audio/aac", async () => {
+    const h = await harness(protocol);
+    const frame = [0xff, 0xf1, 0x50, 0x80, 0x01, 0x1f, 0xfc, 0];
+    const bytes = Uint8Array.from([...frame, ...frame, ...frame]);
+    const out = must(
+      await h.store.put(putInput({ bytes, contentType: "audio/aac", extension: ".aac" })),
+    );
+    expect((await h.storage.head(out.binaryUrl)).contentType).toBe("audio/aac");
+    expect(out.binaryUrl.endsWith(".aac")).toBe(true);
+  });
+
   describe("3D formats", () => {
     const ply = new TextEncoder().encode(
       "ply\nformat binary_little_endian 1.0\nelement vertex 1\nend_header\n\u0000\u0001\u0002",
@@ -271,7 +295,60 @@ describe.each(["solid", "lws"] as const)("put (%s)", (protocol) => {
       }
     });
 
-    it("keeps refusing glTF JSON, OBJ and FBX, and svg named as a model", async () => {
+    const Model = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+
+    it("stores OBJ as model/obj, only when the declared extension is .obj", async () => {
+      const h = await harness(protocol);
+      const bytes = new TextEncoder().encode(Model);
+      const put = (contentType: string, extension: string) =>
+        h.store.put(putInput({ bytes, contentType, extension }));
+      for (const extension of [".txt", ".html", ".fbx"]) {
+        expect(await put("model/obj", extension)).toEqual({
+          ok: false,
+          error: { kind: "unsupported", reason: "unsniffable" },
+        });
+      }
+      expect(await put("text/html", ".obj")).toEqual({
+        ok: false,
+        error: { kind: "unsupported", reason: "type-mismatch" },
+      });
+      const out = must(await put("model/obj", ".obj"));
+      expect((await h.storage.head(out.binaryUrl)).contentType).toBe("model/obj");
+      expect(out.binaryUrl.endsWith(".obj")).toBe(true);
+    });
+
+    it("checks a small OBJ to its last line, and a large one within the sniffed bytes", async () => {
+      const h = await harness(protocol);
+      const put = (text: string) =>
+        h.store.put(
+          putInput({
+            bytes: new TextEncoder().encode(text),
+            contentType: "model/obj",
+            extension: ".obj",
+          }),
+        );
+      expect((await put(`${Model}not a statement`)).ok).toBe(false);
+      expect((await put(`${Model}${"# x\n".repeat(2000)}`)).ok).toBe(true);
+    });
+
+    it("stores FBX as an opaque model (application/octet-stream, .fbx)", async () => {
+      const h = await harness(protocol);
+      const bytes = new Uint8Array(64);
+      bytes.set(new TextEncoder().encode("Kaydara FBX Binary  \0\x1a\0"));
+      new DataView(bytes.buffer).setUint32(23, 7400, true);
+      new DataView(bytes.buffer).setUint32(27, 64, true);
+      bytes[39] = 7;
+      bytes.set(new TextEncoder().encode("Objects"), 40);
+      const out = must(
+        await h.store.put(
+          putInput({ bytes, contentType: "application/octet-stream", extension: ".fbx" }),
+        ),
+      );
+      expect((await h.storage.head(out.binaryUrl)).contentType).toBe("application/octet-stream");
+      expect(out.binaryUrl.endsWith(".fbx")).toBe(true);
+    });
+
+    it("keeps refusing glTF JSON, a stub OBJ or FBX, and svg named as a model", async () => {
       const h = await harness(protocol);
       for (const [text, extension] of [
         ['{"asset":{"version":"2.0"}}', ".gltf"],
