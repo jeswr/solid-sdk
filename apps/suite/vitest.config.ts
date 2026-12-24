@@ -62,7 +62,6 @@ export default defineConfig({
         "src/apps/publish/state/*.{ts,tsx}",
         "src/apps/ask/lib/**/*.ts",
         "src/apps/ask/state/**/*.{ts,tsx}",
-        "src/apps/ask/demo/sample.ts",
         "src/apps/agent/lib/**/*.ts",
         "src/apps/slides/lib/**/*.ts",
         "src/apps/slides/state/**/*.{ts,tsx}",

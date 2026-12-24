@@ -116,7 +116,7 @@ async function until(condition: () => boolean, timeoutMs = 5000) {
   expect(condition()).toBe(true);
 }
 
-it("groups cards by channel, renders local provider logos, state labels and safe conflict guidance", async () => {
+it("puts working accounts first, then broken ones, then those it could connect", async () => {
   const list = (["none", "setup-required", "connected", "error", "disabled"] as const).map(
     (bindingState, i) => ({
       ...account,
@@ -127,9 +127,20 @@ it("groups cards by channel, renders local provider logos, state labels and safe
   );
   const view = await screen(list);
   expect([...view.host.querySelectorAll("h2")].map((heading) => heading.textContent)).toEqual([
-    "Email",
-    "Matrix",
+    "Connected",
+    "Accounts you could connect",
   ]);
+  const inOrder = [...view.host.querySelectorAll("[data-agent-account]")].map(
+    (row) => row.textContent ?? "",
+  );
+  for (const [index, state] of [
+    "Connected, not checked yet",
+    "Your agent can't get in",
+    "Not connected",
+    "Not finished connecting",
+    "Disconnected",
+  ].entries())
+    expect(inOrder[index]).toContain(state);
   expect(view.host.querySelectorAll("[data-agent-account]")).toHaveLength(5);
   expect([...view.host.querySelectorAll("img")].map((img) => img.getAttribute("src"))).toEqual([
     ...Array(4).fill("/agent/providers/google.svg"),
@@ -137,20 +148,15 @@ it("groups cards by channel, renders local provider logos, state labels and safe
   ]);
   for (const label of [
     "Personal mail",
-    "Example",
-    "Not set up",
-    "Setup required",
-    "Connected",
-    "Error",
-    "Disabled",
-    "Two different handles recorded — pick one",
+    "Two different addresses are saved for this account.",
     "Only you can make this choice.",
+    "Connect the account again to fix this.",
   ])
     expect(view.host.textContent).toContain(label);
-  expect(view.host.querySelectorAll('[role="switch"][aria-checked="false"]')).toHaveLength(20);
-  // Send on every account, and every switch of the disconnected one.
-  expect(view.host.querySelectorAll('[role="switch"][disabled]')).toHaveLength(8);
-  expect(view.host.textContent).toContain("Last ingest: Not recorded");
+  // Switches only where they do something: the one account that works.
+  expect(view.host.querySelectorAll('[role="switch"][aria-checked="false"]')).toHaveLength(4);
+  expect(view.host.querySelectorAll('[role="switch"][disabled]')).toHaveLength(1);
+  expect(view.host.textContent).not.toContain(account.channelHandleHash);
   expect(account.inventory?.identityConflicts).toHaveLength(1);
   await view.unmount();
 });
@@ -176,19 +182,18 @@ it("renders only this account's granted scopes and plain-language capabilities",
   const scopeDetails = view.host.querySelector(".agent-scopes")?.closest("details");
   expect(scopeDetails?.open).toBe(false);
   expect(scopeDetails?.querySelector("summary")?.textContent).toBe("Technical details");
-  expect(view.host.querySelector("table")?.textContent).toContain("Can carry structured dataYes");
-  expect(view.host.querySelector("table")?.textContent).toContain("End-to-end encryptedNo");
-  expect(view.host.textContent).not.toContain("Last ingest: Not recorded");
+  expect(view.host.textContent).toContain("Can carry event and other detailsYes");
+  expect(view.host.textContent).toContain("Private from the service itselfNo");
   await view.unmount();
 });
 
 it("distinguishes no granted scopes from scopes the daemon has not recorded", async () => {
   const empty = await screen([account], [{ ...descriptor, grantedScopes: [] }], "mail");
-  expect(empty.host.textContent).toContain("No scopes granted.");
+  expect(empty.host.textContent).toContain("Access granted by the serviceNone");
   await empty.unmount();
   const missing = await screen([account], [], "mail");
-  expect(missing.host.textContent).toContain("No scopes recorded by the agent.");
-  expect(missing.host.textContent).toContain("No capabilities recorded for this account.");
+  expect(missing.host.textContent).toContain("Access granted by the serviceYour agent hasn't said");
+  expect(missing.host.textContent).toContain("Your agent fills this in");
   await missing.unmount();
 });
 
@@ -202,8 +207,32 @@ it("shows a disconnected account as off and offers to reconnect it", async () =>
   expect(view.host.querySelectorAll('[role="switch"][aria-checked="true"]')).toHaveLength(0);
   expect(view.host.querySelectorAll('[role="switch"][disabled]')).toHaveLength(4);
   const buttons = [...view.host.querySelectorAll("button")].map((button) => button.textContent);
-  expect(buttons).toContain("Reconnect");
+  expect(buttons).toContain("Connect again");
   expect(buttons).not.toContain("Disconnect");
+  await view.unmount();
+});
+
+it("keeps the focus on Connect again while a disconnect is saved", async () => {
+  let saved = () => {};
+  const persist = vi
+    .spyOn(accounts, "persistAccountPatch")
+    .mockImplementation(() => new Promise((done) => (saved = () => done(account))));
+  const view = await screen([account], [descriptor], "mail");
+  await act(() => button("Disconnect", view.host)?.click());
+  await until(() => !!document.querySelector('[role="alertdialog"]'));
+  const dialog = document.querySelector('[role="alertdialog"]') as HTMLElement;
+  await act(() => button("Disconnect", dialog)?.click());
+  await until(() => persist.mock.calls.length === 1);
+  const again = () => button("Connect again", view.host) as HTMLButtonElement;
+  await until(() => document.activeElement === again());
+  // A disabled button can't hold the focus, and this one does nothing until the change is saved.
+  expect(again().disabled).toBe(false);
+  expect(again().getAttribute("aria-disabled")).toBe("true");
+  await act(() => again().click());
+  expect(persist).toHaveBeenCalledTimes(1);
+  await act(async () => saved());
+  await until(() => !again().hasAttribute("aria-disabled"));
+  expect(document.activeElement).toBe(again());
   await view.unmount();
 });
 
@@ -215,8 +244,10 @@ it.each([
   const patch = { bindingState: "connected" as const };
   const persist = vi.spyOn(accounts, "persistAccountPatch").mockResolvedValue(account);
   const view = await screen([{ ...account, lapse: { at, patch } }], [descriptor], "mail");
-  const date = new Date(at).toLocaleDateString(undefined, { dateStyle: "long" });
-  expect(view.host.textContent).toContain(`This account turns off on ${date} unless you renew it.`);
+  const date = new Date(at).toLocaleDateString("en-GB", { dateStyle: "long" });
+  expect(view.host.textContent).toContain(
+    `Your agent stops using this account on ${date} unless you renew it.`,
+  );
   const renew = button("Renew for a year", view.host);
   expect(!!renew).toBe(offered);
   if (renew) {
@@ -229,7 +260,7 @@ it.each([
 it("names the switches that run out", async () => {
   const lapse = { at: Date.now(), patch: { restrictions: { read: true, send: true } } };
   const view = await screen([{ ...account, lapse }], [descriptor], "mail");
-  expect(view.host.textContent).toContain("Read and Send turn off on");
+  expect(view.host.textContent).toContain("Permission to read messages and send messages ends on");
   await view.unmount();
 });
 
@@ -240,7 +271,7 @@ it("offers to replace a change dated in the future, and does so only when asked"
     .mockResolvedValue(account);
   const off = { ...account, bindingState: "disabled" as const };
   const view = await screen([off], [descriptor], "mail");
-  await act(() => button("Reconnect", view.host)?.click());
+  await act(() => button("Connect again", view.host)?.click());
   await until(() => !!button("Replace it"));
   expect(document.body.textContent).toContain("Everything else that is off for this account stays");
   expect(persist).toHaveBeenCalledTimes(1);
@@ -275,6 +306,6 @@ it.each([
 it("says that nothing confirms a change in the demo", async () => {
   const controls = [{ ...change, attributedTo: "https://alice.demo.pod/profile/card#me" }];
   const view = await screen([account], [descriptor], "mail", { controls, demo: true });
-  expect(view.host.textContent).toContain("no agent computer");
+  expect(view.host.textContent).toContain("there is no computer to confirm your changes");
   await view.unmount();
 });

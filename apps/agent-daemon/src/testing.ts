@@ -78,6 +78,7 @@ export function createTestMemory() {
       resolveKey: async () => undefined,
       isControlledBy: async () => false,
     },
+    loadRefused: async () => new Set(),
     shapes: "# This recall-only fixture has no owner write path.",
   });
   return createRuntimeMemory({ facts: () => [], owner, purpose: "urn:test:daemon-memory" });

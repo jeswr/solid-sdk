@@ -61,6 +61,13 @@ export interface AgentMemoryOptions {
   /** Durable, idempotent upsert into the host's approval queue, keyed by proposal.id. */
   readonly queueApproval: (proposal: RememberProposal) => Promise<void>;
   readonly webIdKeyResolver: Parameters<typeof verifyApproval>[1]["webIdKeyResolver"];
+  /**
+   * What the owner has refused, by the pending address a refusal names and by terms digest, read
+   * for each recall, promotion and rules import. Nothing it has is recalled or saved, whatever
+   * approval it has. Must include every current refusal in the pod (see `refusedMemories` in
+   * `./contract`) and every one the host has seen before, and must reject when either can't be read.
+   */
+  readonly loadRefused: () => Promise<{ has(addressOrDigest: string): boolean }>;
   /** Canonical knowledge-graph/shapes.ttl supplied by the host; never fetched implicitly. */
   readonly shapes: string;
   /** Defaults to the real Node rdf-engine. CI may inject a pyshacl adapter. Errors fail closed. */
@@ -74,6 +81,9 @@ export interface AgentMemory {
   proposeRemember(claim: RememberClaim): Promise<RememberProposal>;
   /** Verify a signed owner approval, validate the approved snapshot, copy then conditionally delete. */
   approveRemember(proposal: string, approval: { id: string; document: string }): Promise<string>;
-  /** Import once per owner; pending imports are requeued, approved imports are never rewritten. */
+  /**
+   * Import once per owner; pending imports are requeued, approved imports are never rewritten.
+   * After the owner refused or forgot an import, the next one gets a new address.
+   */
   importCommunicationRules(input: CommunicationRulesImport): Promise<RememberProposal>;
 }

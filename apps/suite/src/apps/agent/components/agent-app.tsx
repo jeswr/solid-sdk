@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import type { ReactNode } from "react";
@@ -7,6 +8,7 @@ import { AppFrame, AppSessionGuard } from "../../../shell/app-frame";
 import { AgentWorkspaceProvider } from "../lib/hooks";
 import { ApprovalDeviceProvider } from "./approval-key-setup-sheet";
 import { AgentSidebar } from "./sidebar";
+import { StartGate } from "./start-page";
 
 function SessionGate({ children }: { children: ReactNode }) {
   const state = usePodSessionState();
@@ -28,7 +30,7 @@ function SessionGate({ children }: { children: ReactNode }) {
     >
       <ApprovalDeviceProvider>
         <AppFrame app="agent" flush sidebar={<AgentSidebar />}>
-          {children}
+          <StartGate>{children}</StartGate>
         </AppFrame>
       </ApprovalDeviceProvider>
     </AgentWorkspaceProvider>

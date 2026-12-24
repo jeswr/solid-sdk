@@ -1,5 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
+import { rememberSentence } from "../../apps/agent/lib/approval-details";
 import { createAgentClient } from "../../apps/agent/lib/client";
+import { memoryRequests, readMemoryRequests, waitingForOwner } from "../../apps/agent/lib/memory";
 import { discoverWorkspace, resourceSlug } from "../../apps/agent/lib/paths";
 import { pendingApprovals } from "../../apps/agent/lib/queue";
 import {
@@ -48,11 +51,13 @@ export function createAgentNotificationSource(
           fetch: bounded,
           publicFetch,
         };
-        const [audit, proposals, approvals, outbox] = await Promise.all([
+        const [audit, proposals, approvals, outbox, staged] = await Promise.all([
           readAudit(client, { limit: 100 }),
           readProposals(client),
           readApprovals(client, createAgentVerifier(session)),
           readOutbox(client),
+          // A memory that can't be read must not hide the requests that can.
+          readMemoryRequests(client, account.webId).catch(() => []),
         ]);
         signal.throwIfAborted();
         const actions = loadedRecords(audit).flatMap((entry): SuiteNotification[] => {
@@ -72,26 +77,56 @@ export function createAgentNotificationSource(
             },
           ];
         });
-        const waiting: SuiteNotification[] = pendingApprovals(
-          loadedRecords(proposals),
-          loadedRecords(approvals),
-          loadedRecords(outbox),
-          Date.now(),
-          approvals.complete && outbox.complete,
-        )
-          .filter((row) => row.state === "pending")
-          .map((row) => ({
-            id: `agent-approval:${row.proposal.id}:${row.proposal.intent.termsDigest}`,
-            kind: "task",
-            app: "agent",
-            category: "agent-approval",
-            blocking: true,
-            title: String(row.proposal.intent.parameters.summary ?? "Your agent needs approval"),
-            href: `/agent/approvals/${encodeURIComponent(resourceSlug(row.proposal.id) ?? "")}`,
-            createdAt: new Date(row.proposal.createdAt),
-            read: false,
-          }));
-        return [...actions, ...waiting];
+        const now = Date.now();
+        const decisions = loadedRecords(approvals);
+        // The same count as the badge beside Approvals.
+        const waiting = waitingForOwner(
+          pendingApprovals(
+            loadedRecords(proposals),
+            decisions,
+            loadedRecords(outbox),
+            now,
+            approvals.complete && outbox.complete,
+          ),
+          memoryRequests(loadedRecords(staged), decisions, now, approvals.complete),
+        );
+        const ask = (
+          id: string,
+          termsDigest: string,
+          title: string,
+          at: string | undefined,
+        ): SuiteNotification => ({
+          id: `agent-approval:${id}:${termsDigest}`,
+          kind: "task",
+          app: "agent",
+          category: "agent-approval",
+          blocking: true,
+          title,
+          href: `/agent/approvals/${encodeURIComponent(resourceSlug(id) ?? "")}`,
+          createdAt: new Date(at ?? now),
+          read: false,
+        });
+        return [
+          ...actions,
+          ...waiting.requests.map(({ proposal }) =>
+            ask(
+              proposal.id,
+              proposal.intent.termsDigest,
+              String(proposal.intent.parameters.summary ?? "Your agent needs approval"),
+              proposal.createdAt,
+            ),
+          ),
+          ...waiting.memories.map(({ id, termsDigest, memory, at }) =>
+            ask(
+              id,
+              termsDigest,
+              memory
+                ? rememberSentence(memory.fact).title
+                : "Your agent wants to remember something",
+              at,
+            ),
+          ),
+        ];
       } catch {
         signal.throwIfAborted();
         // Agent discovery and reads are optional; an unavailable workspace is no agent.

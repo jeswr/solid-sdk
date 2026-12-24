@@ -61,10 +61,10 @@ import {
   buildEditorMandate,
   canAllowSimilar,
   DAY,
-  describeMandate,
   type EditorValues,
   editorDefaults,
   editorSchema,
+  editorValues,
   MEMORY_CATEGORIES,
   mandateBoundaries,
   mandateNamesBinding,
@@ -74,11 +74,12 @@ import {
   proposalIntent,
   reissueMandate,
   removePermission,
-  replyTemplate,
   testsTemplate,
 } from "../src/apps/agent/lib/mandate-rules";
 import {
+  AgentIdentityError,
   activateMandate,
+  agentIdentity,
   lastSignedMandate,
   loadVerifiedMandate,
   mandateHistory,
@@ -92,6 +93,7 @@ import {
   statusIndex,
 } from "../src/apps/agent/lib/mandates";
 import { metadataNode, RDF } from "../src/apps/agent/lib/paths";
+import { permissionSummary } from "../src/apps/agent/lib/permission-summary";
 import {
   loadedRecords,
   readControl,
@@ -233,44 +235,16 @@ async function pointer(client: AgentClient, vc: VerifiableCredential) {
   return record;
 }
 
-describe("plain-language mandate rules", () => {
-  it("reports only probed authority for actual own accounts", async () => {
-    const lines = await describeMandate(mandate(), [account(HASH, "Personal email")], "GBP", NOW);
-    expect(lines).toContain("Asks you first: send messages for Personal email on gmail");
-    expect(lines).toContain("Never: move money for Personal email on gmail (at zero cost)");
-    expect(lines).toContain("Never: sign documents for Personal email on gmail (at zero cost)");
-    expect(lines).toContain("Valid until 01/12/2026");
-    expect(lines.some((line) => line.startsWith("May"))).toBe(false);
-    expect(lines.join(" ")).not.toContain(HASH);
-    expect(lines.join(" ")).not.toContain(AGENT_ID);
-  });
-  it("describes accounting metadata, unknown actions and unprobed contexts conservatively", async () => {
-    const m: Mandate = {
-      ...mandate(),
-      autonomous: { id: "urn:auto", permissions: [permission("Unfamiliar")] },
-      limits: [
-        limitConstraint(`${AGENT}spendPerDay`, 12.5, "hard"),
-        limitConstraint(`${AGENT}sendsPerDay`, 10, "hard"),
-        limitConstraint(`${AGENT}perRecipientPerDay`, 3, "hard"),
-        limitConstraint(`${AGENT}spendPerWeek`, 20, "soft"),
-      ],
-      currency: "GBP",
-    };
-    const lines = await describeMandate(m, [], "USD", NOW);
-    expect(lines).toContain("Asks you first: another action");
-    expect(lines).toContain("Asks you first: send messages");
-    expect(lines).toContain("Daily limit: £12.50");
-    expect(lines).toContain("Daily send limit: 10");
-    expect(lines).toContain("Contact the same person at most 3 times a day");
-    expect(await describeMandate({ ...m, currency: "USD" }, [], "GBP", NOW)).toContain(
-      "Daily limit: US$12.50",
-    );
-    // An unsigned currency is shown as unusable, because the executor refuses under it.
-    const { currency: _signed, ...withoutCurrency } = m;
-    const unsigned = await describeMandate(withoutCurrency, [], "GBP", NOW);
-    expect(unsigned.some((line) => line.includes("no signed currency"))).toBe(true);
-    expect(unsigned.some((line) => line.startsWith("Daily limit:"))).toBe(false);
-  });
+/** Whether the summary says the agent writes from and to this account by itself. */
+const settled = async (m: Mandate, accounts: Account[], now = NOW) =>
+  (await permissionSummary(m, accounts, now)).auto.some(
+    ({ scope }) =>
+      scope?.action === `${AGENT}SendMessage` &&
+      scope.from.includes("gmail") &&
+      scope.to.includes(HASH),
+  );
+
+describe("permission templates", () => {
   it("keeps the tests-between-own-accounts template canonically equal to defaultMandate", async () => {
     const input = { ...options(), recipientHashes: [HASH, OTHER_HASH] };
     const status = { statusListCredential: at("mandates/status.ttl"), statusListIndex: "0" };
@@ -283,6 +257,54 @@ describe("plain-language mandate rules", () => {
 });
 
 describe("permission editor safety and policy evaluation", () => {
+  it("opens with the current choices when the form made them", () => {
+    for (const changes of [
+      {},
+      { SendMessage: "auto", Remember: "auto", sends: 4, perRecipient: 2 },
+      { transfer: true, spend: 5, BookAppointment: "auto", recipients: [HASH, OTHER_HASH] },
+      { memoryScope: [], bindings: ["gmail", "matrix"], until: "2026-12-05" },
+    ] as Partial<EditorValues>[]) {
+      const chosen = values(changes);
+      expect(editorValues(buildEditorMandate(chosen, options()), NOW)).toEqual(chosen);
+    }
+  });
+  it("treats a rule with an empty list of duties as the same rule", () => {
+    const made = buildEditorMandate(values(), options());
+    const withApproval = {
+      ...made.withApproval,
+      permissions: made.withApproval.permissions?.map((rule) => ({ ...rule, duties: [] })),
+    } as typeof made.withApproval;
+    expect(editorValues({ ...made, withApproval }, NOW)).toEqual(values());
+  });
+  it("starts afresh when the form couldn't show every current rule", () => {
+    const made = buildEditorMandate(values({ SendMessage: "auto" }), options());
+    const { currency: _currency, ...unsigned } = made;
+    for (const m of [
+      mandate(),
+      allowSimilar(made, proposal(), at("mandates/similar.trig"), NOW),
+      { ...made, prohibitions: made.prohibitions.slice(1) },
+      { ...made, limits: made.limits.slice(1) },
+      { ...made, limits: [] },
+      { ...made, prohibitions: [{ type: "prohibition" as const, action: `${AGENT}Sign` }] },
+      {
+        ...made,
+        autonomous: { ...made.autonomous, obligations: [{ action: "inform" as const }] },
+      },
+      {
+        ...made,
+        autonomous: {
+          id: "urn:auto",
+          permissions: (made.autonomous.permissions ?? []).map((rule) => ({
+            ...rule,
+            assignee: "urn:other",
+            duties: [{ action: "inform" as const }],
+          })),
+        },
+      },
+      { ...unsigned, autonomous: { id: "urn:auto" }, withApproval: { id: "urn:ask" } },
+    ])
+      expect(editorValues(m, NOW)).toBeUndefined();
+  });
   it("defaults to 30 days, GBP, approval and zero spend", () => {
     expect(editorDefaults(NOW)).toMatchObject({
       until: "2026-12-01",
@@ -339,33 +361,6 @@ describe("permission editor safety and policy evaluation", () => {
       { until: "2027-10-31" },
     ])
       expect(editorSchema.safeParse(values(changes)).success).toBe(true);
-  });
-  it("keeps the reply template limited to approval-only sends over the supplied email bindings", async () => {
-    const original = defaultMandate(options());
-    const reply = replyTemplate({ ...options(), recipientHashes: [HASH, OTHER_HASH] }, [
-      "gmail",
-      "graph-mail",
-    ]);
-    expect(reply.autonomous).toEqual(original.autonomous);
-    expect(reply.prohibitions).toEqual(original.prohibitions);
-    expect(reply.limits).toEqual(original.limits);
-    expect(reply.withApproval.permissions?.map((r) => r.action)).toEqual([`${AGENT}SendMessage`]);
-    for (const binding of ["gmail", "graph-mail"]) {
-      const decision = await evaluateIntent(
-        reply,
-        proposalIntent(proposal({ binding, recipientHash: OTHER_HASH }), AGENT_ID, NOW),
-      );
-      expect(decision).toEqual({ decision: "confirm-required", reason: "owner-approval" });
-    }
-    expect(
-      await evaluateIntent(reply, proposalIntent(proposal({ binding: "matrix" }), AGENT_ID, NOW)),
-    ).toEqual({ decision: "confirm-required", reason: "no-matching-rule" });
-    expect(
-      await evaluateIntent(
-        reply,
-        proposalIntent(proposal({ action: `${AGENT}Remember` }), AGENT_ID, NOW),
-      ),
-    ).toEqual({ decision: "confirm-required", reason: "no-matching-rule" });
   });
   it("builds scoped ask/autonomous rules with hard limits and explicit prohibitions", async () => {
     const m = buildEditorMandate(
@@ -519,6 +514,30 @@ describe("agent introduction and status allocation", () => {
       "application/trig",
     );
     expect(await readAgentIdentity(empty)).toBeUndefined();
+  });
+  it("accepts only the names an agent of this pod can have, so permissions never go to a stranger", async () => {
+    const named = async (identity: string) => {
+      const { client, session } = await fixture(false, false);
+      const file = await introduction(undefined, [identity]);
+      await client.create(new URL(file.path, ROOT).href, file.body as string);
+      return { client, session };
+    };
+    const made = await named(`${BASE}descriptors/agent.ttl#agent`);
+    expect(await readAgentIdentity(made.client)).toBe(`${BASE}descriptors/agent.ttl#agent`);
+    const stranger = "https://stranger.example/agent#it";
+    for (const identity of [stranger, OWNER, `${ROOT}public/agent.ttl#agent`]) {
+      const { client, session } = await named(identity);
+      await expect(readAgentIdentity(client), identity).rejects.toMatchObject({
+        url: client.paths.agentIntroduction,
+      });
+      await expect(
+        activateMandate(client, session, { ...mandate(), subject: identity }, NOW),
+      ).rejects.toThrow(AgentIdentityError);
+    }
+    // Even where the owner uses one of the two names.
+    await expect(agentIdentity(made.client, `${BASE}descriptors/agent.ttl#agent`)).rejects.toThrow(
+      AgentIdentityError,
+    );
   });
   it("treats a gone introduction as absent and refuses an unreadable one", async () => {
     const status = (code: number) => clientFor(async () => new Response(null, { status: code }));
@@ -2173,8 +2192,7 @@ describe("UI authority agrees with the shared evaluator on unchanged signed poli
     expect(await mandateNamesBinding(m, own, NOW)).toBe(
       expected.decision === "permit" || expected.reason === "owner-approval",
     );
-    const lines = await describeMandate(m, [own], "GBP", NOW);
-    expect(lines.some((line) => line.startsWith("May send"))).toBe(expected.decision === "permit");
+    expect(await settled(m, [own])).toBe(expected.decision === "permit");
   });
   it.each([
     ["eq", HASH],
@@ -2196,9 +2214,7 @@ describe("UI authority agrees with the shared evaluator on unchanged signed poli
     expect(await proposalBadge(m, proposal(), NOW)).toBe(
       expected.decision === "permit" ? "Allowed" : "Ask first",
     );
-    const lines = await describeMandate(m, [own], "GBP", NOW);
-    expect(lines.some((line) => line.startsWith("May send"))).toBe(expected.decision === "permit");
-    expect(lines.join(" ")).not.toContain(HASH);
+    expect(await settled(m, [own])).toBe(expected.decision === "permit");
   });
   it.each([
     ["eq", 0],
@@ -2225,9 +2241,7 @@ describe("UI authority agrees with the shared evaluator on unchanged signed poli
     const m = auto({ type: "permission", action });
     expect(await proposalBadge(m, proposal(), NOW)).toBe("Ask first");
     expect(await mandateNamesBinding(m, own, NOW)).toBe(false);
-    expect(
-      (await describeMandate(m, [own], "GBP", NOW)).some((line) => line.startsWith("May")),
-    ).toBe(false);
+    expect(await settled(m, [own])).toBe(false);
     expect(await canAllowSimilar(m, proposal(), NOW)).toBe(false);
   });
   it.each([
@@ -2261,9 +2275,7 @@ describe("UI authority agrees with the shared evaluator on unchanged signed poli
     const m: Mandate = { ...base, [set]: { ...base[set], obligations: [{ action: "attribute" }] } };
     expect(await proposalBadge(m, proposal(), NOW)).toBe("Ask first");
     expect(await mandateNamesBinding(m, own, NOW)).toBe(false);
-    expect(
-      (await describeMandate(m, [own], "GBP", NOW)).some((line) => line.startsWith("May")),
-    ).toBe(false);
+    expect(await settled(m, [own])).toBe(false);
     expect(await canAllowSimilar(m, proposal(), NOW)).toBe(false);
   });
   it("requires confirmation for duties, profiles, and policy assignees the probe cannot satisfy", async () => {
@@ -2281,9 +2293,7 @@ describe("UI authority agrees with the shared evaluator on unchanged signed poli
       };
       expect(await proposalBadge(m, proposal(), NOW)).toBe("Ask first");
       expect(await mandateNamesBinding(m, own, NOW)).toBe(false);
-      expect(
-        (await describeMandate(m, [own], "GBP", NOW)).some((line) => line.startsWith("May")),
-      ).toBe(false);
+      expect(await settled(m, [own])).toBe(false);
     }
   });
   it("probes canonical actions, actual accounts and seven-day validity without inventing recipients", async () => {
@@ -2291,22 +2301,8 @@ describe("UI authority agrees with the shared evaluator on unchanged signed poli
     expect(await canAllowSimilar(undefined, proposal(), NOW)).toBe(false);
     expect(await canAllowSimilar(m, proposal(), NOW)).toBe(true);
     expect(await canAllowSimilar(m, proposal({ action: `${AGENT}Transfer` }), NOW)).toBe(false);
-    const lines = await describeMandate(m, [own, account(OTHER_HASH)], "GBP", NOW);
-    expect(lines).toContain(
-      "May send messages without asking for Personal email on gmail (at zero cost)",
-    );
-    expect(lines).toContain(
-      "May send messages without asking for another account on gmail (at zero cost)",
-    );
-    const { channelHandleHash: _, ...noHash } = own;
-    expect(
-      (await describeMandate(m, [noHash], "GBP", NOW)).some((line) => line.startsWith("May")),
-    ).toBe(false);
-    expect(
-      (await describeMandate(m, [own], "GBP", new Date(m.validUntil))).some((line) =>
-        line.startsWith("May"),
-      ),
-    ).toBe(false);
+    expect(await settled(m, [own, account(OTHER_HASH)])).toBe(true);
+    expect(await settled(m, [own], new Date(m.validUntil))).toBe(false);
   });
   it("handles empty policy sets and watches prohibitions in either set at their exact boundaries", async () => {
     const end = new Date(NOW.getTime() + DAY).toISOString();
@@ -2326,9 +2322,7 @@ describe("UI authority agrees with the shared evaluator on unchanged signed poli
       Date.parse(end),
       Date.parse(end),
     ]);
-    const lines = await describeMandate(m);
-    expect(lines).toContain("Asks you first: send messages");
-    expect(lines.some((line) => line.startsWith("May"))).toBe(false);
+    expect(await settled(m, [])).toBe(false);
   });
   it("extracts exact validity and temporal boundaries without rewriting signed operands", () => {
     expect(mandateBoundaries(undefined)).toEqual([]);
@@ -2361,12 +2355,6 @@ describe("Home permission reductions and signed memory scope", () => {
     expect(memoryScope(mandate())).toEqual([MEMORY_CATEGORIES[0].id]);
     expect(memoryScope({ ...mandate(), memoryScope: [] })).toEqual([]);
     expect(memoryCategoryLabel("https://w3id.org/dpv/pd#Location")).toBe("Other saved information");
-    expect(await describeMandate(mandate(), [], "GBP", NOW)).toContain(
-      "Memory it may use: Preferences",
-    );
-    expect(await describeMandate({ ...mandate(), memoryScope: [] }, [], "GBP", NOW)).toContain(
-      "Memory it may use: none",
-    );
   });
   it("demotes automatic permission while retaining limits, bans, expiry and other conditions", async () => {
     const m = buildEditorMandate(values({ SendMessage: "auto" }), options());
@@ -2453,37 +2441,30 @@ describe("Home permission reductions and signed memory scope", () => {
 
 it("describes the zero-cost booking ban only at its exact signed scope", async () => {
   const m = mandate();
-  expect(await describeMandate(m, [], "GBP", NOW)).toContain(
-    "Never: book anything that costs money",
-  );
+  const never = async (held: Mandate, now = NOW) =>
+    (await permissionSummary(held, [], now)).never.map((line) => line.text);
+  expect(await never(m)).toContain("Book anything that costs money");
   const base = m.prohibitions[2];
   if (!base) throw new Error("Missing default ban");
-  expect(await describeMandate(m, [], "GBP", new Date(m.validUntil))).not.toContain(
-    "Never: book anything that costs money",
-  );
+  expect(await never(m, new Date(m.validUntil))).not.toContain("Book anything that costs money");
   expect(
-    await describeMandate(
-      {
-        ...m,
-        prohibitions: [
-          {
-            ...base,
-            constraints: [
-              {
-                leftOperand: `${AGENT}costExceeds`,
-                operator: "gt",
-                rightOperand: 0,
-                datatype: "urn:unknown",
-              },
-            ],
-          },
-        ],
-      },
-      [],
-      "GBP",
-      NOW,
-    ),
-  ).not.toContain("Never: book anything that costs money");
+    await never({
+      ...m,
+      prohibitions: [
+        {
+          ...base,
+          constraints: [
+            {
+              leftOperand: `${AGENT}costExceeds`,
+              operator: "gt",
+              rightOperand: 0,
+              datatype: "urn:unknown",
+            },
+          ],
+        },
+      ],
+    }),
+  ).not.toContain("Book anything that costs money");
   const { constraints: _constraints, ...withoutConstraints } = base;
   for (const rule of [
     { ...base, target: "urn:target" },
@@ -2507,8 +2488,8 @@ it("describes the zero-cost booking ban only at its exact signed scope", async (
       ],
     },
   ])
-    expect(await describeMandate({ ...m, prohibitions: [rule] }, [], "GBP", NOW)).not.toContain(
-      "Never: book anything that costs money",
+    expect(await never({ ...m, prohibitions: [rule] })).not.toContain(
+      "Book anything that costs money",
     );
 });
 

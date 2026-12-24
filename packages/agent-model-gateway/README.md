@@ -50,19 +50,29 @@ preprocessing of conversation text (requires Claude Agent SDK >=0.3.280).
 excluding `wasGeneratedBy`, and returns the proposal locally. The gateway supplies
 `wasGeneratedBy` using the producing model-call UUID IRI. The runtime
 must persist that provenance and the proposals, and enforce mandates and approvals.
-The gateway has no send tool, pod mutation tool or audit writer.
+The gateway has no send tool, pod mutation tool or audit writer. A host with no connected
+account passes `proposals: false` in the `converse` context: the model then gets no `propose`
+tool and is told that it cannot act. `effort` sets how much a current Anthropic model thinks;
+leave it out for models without that setting. `ConversationInput.places` lists where the owner's
+apps keep things. Other apps can write that list, so it is quoted in the data block with the turns
+and never joins the instructions.
 
 Both contexts return call records with local UUID IRI, context, configured provider/model,
 tool-call count, latency and retry count. Measured usage supplies `tokens: { input, output }`
 and `inputTokens`/`outputTokens`, including measured zeroes. Failed requests carry `failed: true`
-and omit token counts when usage is unavailable. Anthropic input totals include uncached,
+and omit token counts when usage is unavailable. An Anthropic response that began and never
+finished keeps its `inputTokens` only. Anthropic input totals include uncached,
 cache-creation and cache-read tokens.
 SDK fragments sharing a provider message ID produce one record; its aggregate
 result is not counted again. Partial SDK events supply final output counts per message ID,
 replacing assistant-message placeholders. A result total can fill one missing output count;
 multiple missing counts fail closed rather than guessing their distribution.
 HTTP retries share one record. `GatewayError.calls` preserves
-completed/failed-request counters without provider error text, prompts or secrets. The caller
+completed/failed-request counters without provider error text, prompts or secrets, and
+`GatewayError.reason` says why from the provider's status alone: `key-refused`, `billing`,
+`model-not-found`, `rate-limited` or `unavailable`. One reason needs the provider's words:
+`data-retention`, when a 400 says that the account must have data retention enabled, as Claude
+Opus 5.6 requires. Only the reason is kept, never the text. The caller
 owns audit persistence. Latency includes transport and local tool time between SDK responses;
 SDK retry counts come from `api_retry` events; the gateway aborts when that budget is exceeded.
 Tool exceptions are redacted before they reach the SDK; unsuccessful pod-tool results
