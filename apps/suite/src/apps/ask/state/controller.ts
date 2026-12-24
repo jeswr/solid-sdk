@@ -84,9 +84,13 @@ export class AskController {
   #disposed = false;
   #request = new AbortController();
   /** How to answer the question that was asked while the pod was still being read. */
-  #waiting: { noAi: boolean; online: boolean } | undefined;
+  #waiting:
+    | { noAi: boolean; online: boolean; leans: boolean; before: string | undefined }
+    | undefined;
   /** The last whole question that had an answer, for "And the month before?". */
   #context: string | undefined;
+  /** What the question on the page leant on, so that asking it again gives the same answer. */
+  #leant: string | undefined;
   readonly model: AnswerModel | undefined;
   readonly demo: boolean;
   readonly #options: AskOptions;
@@ -115,7 +119,11 @@ export class AskController {
     const waiting = this.#waiting;
     this.#waiting = undefined;
     const { answer, question, scope, status } = this.#state;
-    if (waiting) await this.ask(question, waiting.noAi, waiting.online, { scope });
+    if (waiting) {
+      // The question before it, which it may lean on.
+      if (waiting.before) await this.ask(waiting.before, true, true);
+      await this.ask(question, waiting.noAi, waiting.online, { scope, leans: waiting.leans });
+    }
     // Read again: the answer on the page is made again from what is there now.
     else if (status === "answered")
       await this.ask(answer?.asked ?? question, true, true, { scope });
@@ -141,6 +149,7 @@ export class AskController {
     this.#plan = undefined;
     this.#waiting = undefined;
     this.#context = undefined;
+    this.#leant = undefined;
     this.#set({
       status: "idle",
       question: "",
@@ -169,19 +178,27 @@ export class AskController {
       [entry, ...this.#state.recent.filter((other) => other !== entry)].slice(0, RECENT);
     const { reading } = this.#state;
     if (!reading) {
-      this.#waiting = { noAi, online };
+      const { question: before } = this.#state;
+      this.#waiting = {
+        noAi,
+        online,
+        leans,
+        before: !leans ? undefined : before === q ? this.#waiting?.before : before,
+      };
       this.#set({ status: "preparing", question: q, scope, recent: latest(q) });
       return;
     }
     const clock = this.clock();
     const items = scope ? reading.items.filter(({ app }) => app === scope) : reading.items;
-    const answer = answerQuestion(q, items, {
-      ...clock,
-      ...(leans && this.#context ? { after: this.#context } : {}),
-    });
+    const again = this.#state.answer !== null && q === this.#state.question;
+    const after = leans ? (again ? this.#leant : this.#context) : undefined;
+    this.#leant = after;
+    const answer = answerQuestion(q, items, { ...clock, ...(after ? { after } : {}) });
     const whole = answer.asked ?? q;
-    // Something that was not understood is nothing to go on from.
+    // Something that was not understood is nothing to go on from. After a slip in typing the
+    // question before it still is, but not after going back to another.
     if (canFollow(answer)) this.#context = whole;
+    else if (!leans) this.#context = undefined;
     this.#set({
       status: "answered",
       question: q,

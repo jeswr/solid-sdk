@@ -125,9 +125,27 @@ describe("answers made in the browser", () => {
     expect(controller.getSnapshot().answer?.asked).toBeUndefined();
     await controller.ask(whole, true, true);
     // What was not understood is nothing to go on from: the last answer still is.
-    await controller.ask("unicorn astrophysics", true, true);
+    await controller.ask("unicorn astrophysics", true, true, { leans: true });
     await controller.ask("And the month before?", true, true, { leans: true });
     expect(controller.getSnapshot().answer?.text).toContain("£5.00");
+    // The same words sent twice are the same question, not one month further back.
+    await controller.ask("And the month before?", true, true, { leans: true });
+    expect(controller.getSnapshot().answer?.text).toContain("£5.00");
+    // Going back to something that was not understood leaves nothing to lean on.
+    await controller.ask("unicorn astrophysics", true, true);
+    await controller.ask("And the month before?", true, true, { leans: true });
+    expect(controller.getSnapshot().answer?.asked).toBeUndefined();
+  });
+  it("answers a follow-up that was typed before the pod was read", async () => {
+    const controller = create();
+    await controller.ask("How much did I spend on groceries last month?", true, true);
+    await controller.ask("And the month before?", true, true, { leans: true });
+    // Sent twice.
+    await controller.ask("And the month before?", true, true, { leans: true });
+    await controller.ready(read([spent("a", "11-05", 40), spent("b", "10-05", 25)]));
+    expect(controller.getSnapshot().answer).toMatchObject({
+      asked: "How much did I spend on groceries in October?",
+    });
   });
   it("starts again, with nothing for the next question to lean on", async () => {
     const controller = await ready({}, read([spent("a", "11-05", 40), spent("b", "10-05", 25)]));

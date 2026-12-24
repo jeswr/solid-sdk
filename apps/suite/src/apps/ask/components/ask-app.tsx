@@ -188,6 +188,7 @@ export function AskWorkspace({
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
+                if (event.repeat) return;
                 ask(question, { leans: true });
                 // Typing the next question replaces this one. On a phone the keyboard would cover
                 // the answer, so it goes, and the question is selected when the box is next used.

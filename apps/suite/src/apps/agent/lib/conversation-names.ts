@@ -100,12 +100,20 @@ export interface AllTurns {
   turns: Map<string, ConversationTurn[]>;
   /** False when some could not be read, or were too many to. */
   complete: boolean;
+  /** What was newest when they were read. */
+  asOf: string;
 }
+/** A search that found everything is kept, so opening a result doesn't read it all again. */
+const kept = new WeakMap<AgentClient, AllTurns>();
+export const keptTurns = (client: AgentClient) => kept.get(client);
 /** Every message of these conversations, to look for words in. */
 export async function readAllTurns(
   client: AgentClient,
   conversations: readonly string[],
+  asOf: string,
 ): Promise<AllTurns> {
+  const before = kept.get(client);
+  if (before?.asOf === asOf) return before;
   let complete = true;
   const turns = new Map<string, ConversationTurn[]>();
   await mapBounded([...conversations], async (conversation) => {
@@ -117,7 +125,9 @@ export async function readAllTurns(
       complete = false;
     }
   });
-  return { turns, complete };
+  const all = { turns, complete, asOf };
+  if (complete) kept.set(client, all);
+  return all;
 }
 export interface Hit {
   /** What to show of the conversation. */

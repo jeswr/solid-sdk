@@ -26,13 +26,14 @@ import {
 import { MoreHorizontal, SquarePen, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { keepSearch, searchedFor } from "../lib/chat-work";
+import { keepSearch, searchedFor, takeFocusNew } from "../lib/chat-work";
 import type { Row } from "../lib/client";
 import { type ConversationSummary, isConversationUnread } from "../lib/conversation";
 import {
   deleteConversation,
   type Hit,
   hitIn,
+  keptTurns,
   NAME_LIMIT,
   readAllTurns,
   renameConversation,
@@ -51,6 +52,7 @@ import { QueryRows } from "./states";
 
 /** From this many letters on, a search looks in every message. */
 const SEARCH_FROM = 2;
+const optionsId = (slug: string) => `agent-chat-options-${slug}`;
 
 export function ConversationList({
   query,
@@ -83,24 +85,26 @@ export function ConversationList({
   // Messages are read for the first search, and again only when there is a newer one. Each is read
   // once, so typing on costs nothing. What was found stays while a newer one is looked for.
   const newest = known[0] && `${known.length} ${known[0].updatedAt}`;
-  const [asOf, setAsOf] = useState<string>();
+  const [asOf, setAsOf] = useState(() => keptTurns(client)?.asOf);
+  const looks = searching && asOf !== undefined;
   useEffect(() => {
     if (!searching || !newest) return;
     const timer = setTimeout(() => setAsOf(newest), 250);
     return () => clearTimeout(timer);
   }, [searching, newest]);
   const messages = useSteady(
-    useAgentQuery(`${client.paths.conversations}#${asOf ?? "none"}`, async (c) =>
-      asOf === undefined
+    useAgentQuery(`${client.paths.conversations}#${looks ? asOf : "none"}`, async (c) =>
+      !looks
         ? undefined
         : readAllTurns(
             c,
             known.map(({ id }) => id),
+            asOf,
           ),
     ),
-    asOf === undefined ? "none" : "messages",
+    looks ? "messages" : "none",
   );
-  const looking = messages.status !== "ready" || !messages.data;
+  const looking = messages.data?.asOf !== newest;
   const turns = messages.data?.turns;
   const hits = useMemo(() => {
     const found = new Map<string, Hit>();
@@ -111,9 +115,23 @@ export function ConversationList({
       }
     return found;
   }, [searching, query, turns, words]);
-  const ask = (row: ConversationSummary, to: "rename" | "delete") =>
+  const opened = useRef("");
+  const ask = (row: ConversationSummary, to: "rename" | "delete") => {
+    opened.current = resourceSlug(row.id) as string;
     // The menu gives the focus back first, and then the dialog takes it.
     requestAnimationFrame(() => setAsked({ row, to }));
+  };
+  /** Closing a dialog goes back to the row it was opened from, or past one that is gone. */
+  const removed = useRef(false);
+  const focusBack = (event: Event) => {
+    event.preventDefault();
+    const row = removed.current ? null : document.getElementById(optionsId(opened.current));
+    removed.current = false;
+    (row ?? newButton.current)?.focus();
+  };
+  useEffect(() => {
+    if (takeFocusNew(session)) newButton.current?.focus();
+  }, [session]);
   return (
     <aside className="agent-chat-list" aria-label="Conversations">
       <header>
@@ -156,7 +174,7 @@ export function ConversationList({
           </search>
         )}
       </header>
-      {searching && (
+      {searching && newest && (
         <div className="agent-chat-found" role="status">
           {looking
             ? "Looking in your messages"
@@ -206,6 +224,7 @@ export function ConversationList({
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <IconButton
+                        id={optionsId(slug)}
                         variant="ghost"
                         size="icon-sm"
                         className="agent-chat-more"
@@ -232,6 +251,7 @@ export function ConversationList({
       {asked?.to === "rename" && (
         <Rename
           title={asked.row.title}
+          focus={focusBack}
           close={() => setAsked(undefined)}
           save={(name) => renameConversation(client, asked.row.id, name)}
         />
@@ -239,6 +259,7 @@ export function ConversationList({
       {asked?.to === "delete" && (
         <Delete
           title={asked.row.title}
+          focus={focusBack}
           close={() => setAsked(undefined)}
           remove={async () => {
             const { id } = asked.row;
@@ -249,9 +270,8 @@ export function ConversationList({
               invalidate(id, true);
               throw error;
             }
+            removed.current = true;
             deleted(resourceSlug(id) as string);
-            // The row that had the focus is gone.
-            newButton.current?.focus();
           }}
         />
       )}
@@ -261,10 +281,12 @@ export function ConversationList({
 
 function Rename({
   title,
+  focus,
   close,
   save,
 }: {
   title: string;
+  focus(event: Event): void;
   close(): void;
   save(name: string): Promise<void>;
 }) {
@@ -272,7 +294,7 @@ function Rename({
   const [state, setState] = useState<"" | "saving" | "failed">("");
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={focus}>
         <DialogTitle>Rename conversation</DialogTitle>
         <DialogDescription>
           Only you see this name. Leave it empty to use your first message.
@@ -311,17 +333,19 @@ function Rename({
 
 function Delete({
   title,
+  focus,
   close,
   remove,
 }: {
   title: string;
+  focus(event: Event): void;
   close(): void;
   remove(): Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   return (
     <AlertDialog open onOpenChange={(open) => !open && !busy && close()}>
-      <AlertDialogContent>
+      <AlertDialogContent onCloseAutoFocus={focus}>
         <AlertDialogHeader>
           <AlertDialogTitle>Delete “{title}”?</AlertDialogTitle>
           <AlertDialogDescription>

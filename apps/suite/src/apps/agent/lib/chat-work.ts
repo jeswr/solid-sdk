@@ -100,6 +100,11 @@ export const keepSearch = (session: object, words: string) => {
   searches.set(session, words);
 };
 
+/** The list opens again without the conversation that had the focus: "New" takes it, once. */
+const refocus = new WeakSet<object>();
+export const focusNew = (session: object) => void refocus.add(session);
+export const takeFocusNew = (session: object) => refocus.delete(session);
+
 /** The time to save a message under: later than any other from here, so each can be told apart. */
 export function turnTime({ pending, saved }: ChatState, now = Date.now()): string {
   const latest = Math.max(

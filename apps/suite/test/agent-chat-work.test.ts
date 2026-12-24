@@ -14,10 +14,12 @@ import {
   chatWork,
   createChatWork,
   dropChatWork,
+  focusNew,
   keepSearch,
   openChatWork,
   type PendingTurn,
   searchedFor,
+  takeFocusNew,
   turnTime,
   withoutChange,
 } from "../src/apps/agent/lib/chat-work";
@@ -43,6 +45,12 @@ describe("what is being written in a conversation", () => {
     expect(before.dropped).toBe(true);
     expect(chatWork(session, "trip")).toMatchObject({ dropped: false });
     expect(chatWork(session, "trip").get().text).toBe("");
+  });
+  it("gives New the focus once", () => {
+    const session = {};
+    expect(takeFocusNew(session)).toBe(false);
+    focusNew(session);
+    expect([takeFocusNew(session), takeFocusNew(session)]).toEqual([true, false]);
   });
   it("keeps what was searched for, for each session", () => {
     const session = {};

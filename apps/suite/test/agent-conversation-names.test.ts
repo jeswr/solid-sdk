@@ -12,6 +12,7 @@ import {
   deleteConversation,
   hasWords,
   hitIn,
+  keptTurns,
   NAME_LIMIT,
   readAllTurns,
   renameConversation,
@@ -201,8 +202,13 @@ describe("finding a conversation", () => {
     const { turns: all, complete } = await readAllTurns(
       client,
       rows.map(({ id }) => id),
+      "now",
     );
     expect(complete).toBe(true);
+    // Kept for the next look, until there is something newer.
+    expect((await readAllTurns(client, [], "now")).turns).toBe(all);
+    expect(keptTurns(client)?.turns).toBe(all);
+    expect((await readAllTurns(client, [], "later")).turns.size).toBe(0);
     const hits = (query: string) =>
       rows.flatMap((row) => {
         const hit = hitIn(row, all.get(row.id) ?? [], query);
@@ -223,7 +229,7 @@ describe("finding a conversation", () => {
       workspace: BASE,
     });
     const search = async () => {
-      const { turns, complete } = await readAllTurns(reader, [at("garden"), at("trip")]);
+      const { turns, complete } = await readAllTurns(reader, [at("garden"), at("trip")], "now");
       return [turns.get(at("garden"))?.length, turns.get(at("trip"))?.length, complete];
     };
     expect(await search()).toEqual([1, 1, false]);

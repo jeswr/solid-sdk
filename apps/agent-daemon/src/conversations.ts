@@ -386,7 +386,11 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     }
     // A Halt that landed while the model ran stops the proposals too, not only the turn.
     if (!(await o.running())) return false;
-    const published = await o.publish(key, result, task);
+    // Nor is anything asked of an owner who deleted the conversation meanwhile.
+    const there =
+      !result.proposals.length ||
+      (await o.workspace.turns(conversation)).some(({ n }) => n === request.n);
+    const published = await o.publish(key, there ? result : { ...result, proposals: [] }, task);
     return write(conversation, request, key, withDraftNote(published));
   }
   /**

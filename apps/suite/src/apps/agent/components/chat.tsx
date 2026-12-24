@@ -36,6 +36,7 @@ import {
   backInBox,
   chatWork,
   dropChatWork,
+  focusNew,
   openChatWork,
   type PendingTurn,
   turnTime,
@@ -239,9 +240,6 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
         pending: current.pending.filter((turn) => !landed.includes(turn)),
       }));
   }, [unsent, pending, work]);
-  /** Whether the pod has any message of this conversation. */
-  const known = useRef(false);
-  if (turns.length) known.current = true;
   const latest = turns.at(-1);
   const refs = useMemo(
     () => [
@@ -303,7 +301,9 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   const save = (turn: PendingTurn) =>
     work.queue(async () => {
       // One record of the attempts, so a retry knows what the earlier ones wrote.
-      const tried = { from: turn.from, existing: known.current };
+      // An open conversation has messages. If it has none any more, it was deleted.
+      const existing = id !== undefined || work.get().saved.length > 0;
+      const tried = { from: turn.from, existing };
       if (work.dropped) return;
       try {
         const slug = work.slug ?? (await newConversation(client));
@@ -318,7 +318,6 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
           tried,
         );
         if (!id) openChatWork(session, work, slug);
-        known.current = true;
         work.set((current) => ({
           saved: [...current.saved, record],
           pending: current.pending.filter(({ key }) => key !== turn.key),
@@ -452,7 +451,11 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
         />
       </div>
     );
-  const started = turns.length > 0 || unsent.length > 0;
+  // An address can outlive its conversation: in Back, a bookmark, or when it is deleted elsewhere.
+  const gone = id !== undefined && thread.status === "ready" && !thread.failed && !loaded?.length;
+  /** What was written here and is in no conversation. */
+  const left = [...unsent.map((turn) => turn.text), text].filter((words) => words.trim());
+  const started = !gone && (turns.length > 0 || unsent.length > 0);
   const composing = id !== undefined || ["new", "q", "about"].some((name) => params.has(name));
   const named =
     conversations.status === "ready" &&
@@ -460,8 +463,6 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   const title = id
     ? named || conversationTitle(turns[0]?.text ?? unsent[0]?.text)
     : "New conversation";
-  // An address can outlive its conversation: in Back, a bookmark or something it remembers.
-  const gone = id !== undefined && thread.status === "ready" && !thread.failed && !unreadable;
   const subtitle = {
     running: status.demo ? "Demo agent: fixed rules, not AI" : "Running",
     paused: "Paused",
@@ -480,7 +481,9 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
         deleted={(slug) => {
           dropChatWork(session, slug);
           // Another conversation may have been opened while this one was being deleted.
-          if (slug === id && mounted.current) router.replace("/agent/chat");
+          if (slug !== id || !mounted.current) return;
+          focusNew(session);
+          router.replace("/agent/chat");
         }}
       />
       <div className="agent-chat-main">
@@ -542,12 +545,22 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
           <div className="agent-chat-scroller">
             <LoadingSkeleton label="Opening the conversation" />
           </div>
-        ) : gone && !started ? (
+        ) : gone ? (
           <div className="agent-chat-scroller agent-chat-welcome">
             <h3>There is nothing here</h3>
             <p>This conversation has no messages. It may have been deleted.</p>
-            <Button asChild variant="outline">
-              <Link href="/agent/chat?new=1">Start a new conversation</Link>
+            {left.length > 0 && <p>What you were writing is kept for a new conversation.</p>}
+            <Button
+              variant="outline"
+              onClick={() => {
+                const next = chatWork(session, undefined);
+                if (left.length)
+                  next.set({ text: left.concat(next.get().text).join("\n\n").trim() });
+                dropChatWork(session, id);
+                router.push("/agent/chat?new=1");
+              }}
+            >
+              Start a new conversation
             </Button>
           </div>
         ) : started ? (
@@ -597,7 +610,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
             {notice}
           </div>
         )}
-        {!(gone && !started) && (
+        {!gone && (
           <Composer
             text={text}
             setText={setText}

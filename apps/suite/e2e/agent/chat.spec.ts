@@ -313,12 +313,13 @@ for (const [device, viewport] of [
     const question = page.getByRole("alertdialog");
     await expect(question).toContainText("can't be brought back");
     await question.getByRole("button", { name: "Cancel" }).click();
-    await expect(renamed).toBeVisible();
+    await expect(renamed.getByRole("button", { name: "Options for Lisbon ferries" })).toBeFocused();
     await renamed.getByRole("button", { name: "Options for Lisbon ferries" }).click();
     await page.getByRole("menuitem", { name: "Delete" }).click();
     await question.getByRole("button", { name: "Delete" }).click();
     await expect(page.getByText("Conversation deleted", { exact: true })).toBeVisible();
     await expect(renamed).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "New conversation" })).toBeFocused();
     await expect(conversationRow(page, "Plan my week")).toBeVisible();
     await page.goto(address);
     await expect(page.getByRole("heading", { name: "There is nothing here" })).toBeVisible();

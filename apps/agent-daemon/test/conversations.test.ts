@@ -551,12 +551,18 @@ it("does not bring back a conversation that was deleted while it was thinking", 
   h.converse.mockImplementationOnce(async () => {
     const first = `${CONVERSATION}0.ttl`;
     await h.pod.storage.delete(first, { ifMatch: (await h.pod.storage.head(first)).etag ?? "" });
-    return { reply: "Here you are.", proposals: [], calls: [] };
+    return {
+      reply: "Here you are.",
+      proposals: [{ ...sendProposal, wasGeneratedBy: "urn:model-call:one" }],
+      calls: [call("one")],
+    };
   });
   await h.daemon().once();
   await h.daemon().once();
   expect(h.converse).toHaveBeenCalledOnce();
   expect(await h.turns()).toEqual([]);
+  // Nor is the owner asked to approve what came of it.
+  expect(h.records("proposal")).toEqual([]);
 });
 
 it("re-lists on a 412 race and answers the newest owner turn instead of an out-of-order reply", async () => {
