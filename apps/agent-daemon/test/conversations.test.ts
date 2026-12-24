@@ -197,6 +197,7 @@ function harness() {
       entry.proposal.intent.termsDigest = proposalTermsDigest(entry);
       return entry;
     },
+    enqueue: vi.fn(async () => undefined),
     gateway: {
       reader: { extract: vi.fn() },
       proposer: {

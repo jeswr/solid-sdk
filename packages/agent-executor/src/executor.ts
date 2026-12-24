@@ -903,9 +903,10 @@ export function createExecutor(options: ExecutorOptions) {
     },
     /**
      * Check a projected entry against its gate release before the owner is asked to approve it,
-     * with the bindings, summary and account records this executor sends with. The account must
-     * have a fitting owner record. Rejects when that record can't be read, which says nothing
-     * about the entry. Reads and writes no proposal, approval or transmission.
+     * with the bindings, summary and account records this executor sends with. An owner record
+     * for another kind of account refuses it. A record that is missing or can't be read now
+     * doesn't: every send needs a fitting one. Reads and writes no proposal, approval or
+     * transmission.
      */
     async checkEntry(
       projected: OutboxEntry,
@@ -923,13 +924,13 @@ export function createExecutor(options: ExecutorOptions) {
       }
       const checked = await checkContent(entry.proposal.id, entry);
       if ("failure" in checked) return { ok: false, reason: checked.failure };
-      try {
-        await ownerRecord(entry.account, entry.proposal.intent.binding);
-      } catch (error) {
-        if (!(error instanceof AccountRecordError)) throw error;
-        return { ok: false, reason: "account-record-unavailable" };
-      }
-      return { ok: true };
+      const { binding } = entry.proposal.intent;
+      const record = await o
+        .accountRecord({ id: entry.account.id }, binding)
+        .catch(() => undefined);
+      return record?.type === "account" && accountBinding(record) !== binding
+        ? { ok: false, reason: "account-record-unavailable" }
+        : { ok: true };
     },
     /**
      * The newest control read for each account that this executor applies controls to, for the

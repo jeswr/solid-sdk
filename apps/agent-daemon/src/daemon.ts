@@ -147,10 +147,10 @@ export async function composeDaemon(options: {
   }
 }
 
-/** The approval terms the gate released, without the terms digest the projector fills in. */
-function projectedTerms({ id, intent, validUntil }: ActionProposal) {
+/** The proposal the gate released, without the preview and terms digest the projector fills in. */
+function projectedTerms({ renderedPreview: _preview, intent, ...proposal }: ActionProposal) {
   const { termsDigest: _digest, ...terms } = intent;
-  return { id, intent: terms, validUntil };
+  return { ...proposal, intent: terms };
 }
 
 /** Serial account passes keep shared bindings and durable cursors ordered. */
@@ -169,6 +169,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
   const proposerImplementation = o.proposerImplementation && { ...o.proposerImplementation };
   if (typeof o.executor?.checkEntry !== "function")
     throw new Error("Missing executor projection check");
+  if (typeof o.enqueue !== "function") throw new Error("Missing executor outbox queue");
   const now = o.now ?? Date.now;
   const timers = o.timers ?? systemTimers;
   const accounts = o.accounts.map((account) => ({ ...account }));
@@ -448,8 +449,8 @@ export function createDaemon(o: DaemonOptions): Daemon {
       if (entry.proposal.intent.termsDigest !== digestOf(proposalApprovalTerms(entry)))
         throw fatal(new Error("Outbox terms digest mismatch"));
       // CORE-OUT-7: the owner approves the gate's own summary and the exact channel preview on
-      // every channel, for an account the owner has a record of. The executor checks this with
-      // what it sends with. It rejects when that record can't be read; the pass is then retried.
+      // every channel. The executor checks this with what it sends with. It gets the entry only
+      // after publication below, so it can't send one that was refused here.
       const checked = await o.executor.checkEntry(entry, gateRelease);
       if (!checked.ok) {
         refused.push({ id: proposal.id, reason: checked.reason });
@@ -493,6 +494,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
         termsDigest: digestOf(terms),
         ...task,
       });
+      await o.enqueue(entry);
     }
     return result;
   }

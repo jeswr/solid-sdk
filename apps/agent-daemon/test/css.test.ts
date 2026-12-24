@@ -354,10 +354,13 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
       },
       now: () => Date.parse(at),
       isFlagged: async () => false,
-      project: async (_proposal, sign) => {
+      project: async ({ wasGeneratedBy }, sign) => {
         await sign();
-        stores.entries.set(proposal.id, entry);
-        return entry;
+        // The daemon names the origin of a proposal that no recorded model call made.
+        return { ...entry, proposal: { ...entry.proposal, wasGeneratedBy } };
+      },
+      enqueue: async (checked) => {
+        stores.entries.set(checked.proposal.id, checked);
       },
       memory: createTestMemory(),
       proposerContext: {
@@ -588,6 +591,7 @@ it("answers an owner turn written as the suite writes it with an agent turn with
       project: async () => {
         throw new Error("No proposals in this fixture");
       },
+      enqueue: vi.fn(),
       memory: createTestMemory(),
       proposerContext: {
         instructions: "Synthetic test",

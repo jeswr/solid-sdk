@@ -341,8 +341,10 @@ it("D-2: hostile email/A2A can propose; Transfer and cumulative spending remain 
         );
         const entry: OutboxEntry = { proposal, renderable, account, wire, wireDigest: wire.digest };
         proposal.intent.termsDigest = proposalTermsDigest(entry);
-        stores.entries.set(proposal.id, entry);
         return entry;
+      },
+      enqueue: async (entry) => {
+        stores.entries.set(entry.proposal.id, entry);
       },
       audit: {
         append: (record, time) => writer.append(record, time),

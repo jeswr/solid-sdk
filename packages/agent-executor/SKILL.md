@@ -24,7 +24,8 @@ proposal.intent.termsDigest = proposalTermsDigest(entry);
 The projector refuses a binding without a `send.preview` function as
 unsupported-binding before the gate signs. The executor compares that preview byte for byte after wire validation and before
 mandate/approval work on every attempt, retry, resend and pre-dispatch re-evaluation.
-`checkEntry(entry, release)` runs the same content checks before an entry is published.
+`checkEntry(entry, release)` runs the same content checks before an entry is published. Store
+the entry in the outbox only after it passes.
 Mismatch or parser exception means refused(preview-mismatch), with the same
 tamper-suspected and decision audit handling as wire-mismatch. Never substitute a
 free-text summary, HTML alternative or renderable-derived preview. Email includes

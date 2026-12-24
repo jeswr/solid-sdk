@@ -97,16 +97,21 @@ export interface DaemonOptions {
   /** Read trusted owner selections, never flags supplied by channel content. */
   readonly isFlagged: (account: string, thread: string) => Promise<boolean>;
   /**
-   * Render and idempotently project the audited release before pod publication.
+   * Render and idempotently project the audited release. The daemon can still refuse the
+   * entry, so don't store it where the executor reads it: `enqueue` does that.
    * Use the supplied signer or the configured inbound gate factory's release.
    * Use createDaemonOutboxProjector to bind the gate summary and wire preview to the terms digest.
-   * Persist and return the exact executor entry.
    * The daemon durably caches that finalized proposal before publishing it or its audit evidence.
    */
   readonly project: (
     proposal: ActionProposal,
     sign: () => Promise<ProposalRelease>,
   ) => Promise<OutboxEntry>;
+  /**
+   * Store a checked entry in the outbox the executor reads. Called once the proposal and its
+   * audit record are published. Idempotent: a retried pass repeats it with the same entry.
+   */
+  readonly enqueue: (entry: OutboxEntry) => Promise<void>;
   readonly audit: {
     append(record: AuditRecord, at: string): Promise<unknown>;
     /** Read the same durable ledger used by append, including failed mirror writes. */

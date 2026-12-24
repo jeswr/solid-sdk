@@ -216,7 +216,8 @@ from backup (`awp gate status` reports it as `malformedAttempt` and exits 1). Th
 summary reads only the signed payload; a summary failure is a recorded `malformed`
 refusal. The daemon checks private copies of the release and the projected entry with
 `executor.checkEntry`, so a preview, wire, binding or account the executor would not send is
-refused before publication (CORE-OUT-7). Never give the daemon its own bindings. It throws when the entry's proposal differs from the released one in anything
+refused before publication (CORE-OUT-7). Never give the daemon its own bindings, and never store the
+entry in `project`: `enqueue` gets it after publication. The daemon throws when the entry's proposal differs from the released one in anything
 but the preview and terms digest, and refuses a Proposer declaration that a pre-opened
 gate cannot sign. Channel previews start with the destination the wire names
 (`Where it is sent:`); entries queued under an older preview refuse, never send.

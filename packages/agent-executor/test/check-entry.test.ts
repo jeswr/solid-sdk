@@ -52,6 +52,14 @@ it.each<[string, string, (entry: OutboxEntry, h: Harness) => void]>([
     },
   ],
   [
+    "another media type",
+    "wire-mismatch",
+    (entry) => {
+      Object.assign(entry.wire, { mediaType: "text/html" });
+      seal(entry);
+    },
+  ],
+  [
     "an account the binding does not accept",
     "wire-mismatch",
     (_entry, h) =>
@@ -92,17 +100,22 @@ it("refuses a released envelope or summary other than the entry's", async () => 
   });
 });
 
-it("refuses an account with no fitting owner record, and rejects when it can't be read", async () => {
+it("refuses an account of another kind, and leaves a record it can't read to the send", async () => {
   const { h, entry, release } = await projected();
   const accountRecord = vi.fn(h.options.accountRecord);
   const executor = createExecutor({ ...h.options, accountRecord });
-  accountRecord.mockResolvedValueOnce(undefined);
-  const refusal = { ok: false, reason: "account-record-unavailable" };
-  expect(await executor.checkEntry(entry, release)).toEqual(refusal);
-  expect(accountRecord).toHaveBeenCalledWith({ id: entry.account.id }, "gmail");
   accountRecord.mockImplementationOnce((account) => h.options.accountRecord(account, "matrix"));
-  expect(await executor.checkEntry(entry, release)).toEqual(refusal);
-  accountRecord.mockRejectedValueOnce(new Error("pod unavailable"));
-  await expect(executor.checkEntry(entry, release)).rejects.toThrow("pod unavailable");
+  expect(await executor.checkEntry(entry, release)).toEqual({
+    ok: false,
+    reason: "account-record-unavailable",
+  });
+  expect(accountRecord).toHaveBeenCalledWith({ id: entry.account.id }, "gmail");
+  accountRecord.mockResolvedValue(undefined);
   expect(await executor.checkEntry(entry, release)).toEqual({ ok: true });
+  accountRecord.mockRejectedValue(new Error("pod unavailable"));
+  expect(await executor.checkEntry(entry, release)).toEqual({ ok: true });
+  expect(await executor.transmit(entry.proposal.id)).toEqual({
+    status: "refused",
+    reason: "account-record-unavailable",
+  });
 });

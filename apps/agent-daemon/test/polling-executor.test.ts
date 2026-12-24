@@ -171,6 +171,7 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
       sync: async () => undefined,
     },
     project: vi.fn(),
+    enqueue: vi.fn(),
     gateway: { reader: { extract: vi.fn() }, proposer: { propose: vi.fn() } },
     memory: createTestMemory(),
     proposerContext: {

@@ -28,9 +28,10 @@ preview. The heading is reserved and the composed text must fit 16,384 character
 `approvalPreview(summary, binding, wire, renderable)` is the exact check both use. A host
 that publishes entries calls `executor.checkEntry(entry, release)` first: it runs every
 content check a send repeats (wire, account binding, terms digest, preview) with the
-executor's own bindings, compares the entry with the release, and requires an owner account
-record. It writes nothing, returns the refusal reason, and rejects only when the account
-record can't be read.
+executor's own bindings, compares the entry with the release, and refuses an account whose
+owner record is for another kind. A missing or unreadable account record passes here and
+holds the send instead. It writes nothing and returns the refusal reason. Store the entry in
+the outbox only after it passes, or the executor can send an entry the host refused.
 Both the projector and executor check that a channel carrying the signed envelope
 shows the released JWS payload. The gate summary must also pass the channel previews'
 character validation. `assertPreviewableText(text)` lets a host check free text, raw and

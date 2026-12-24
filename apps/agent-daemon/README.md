@@ -584,23 +584,19 @@ const gate = createInboundGate({
 });
 // Configure every send half used by bindings with verify: gate.verifyOwn.
 // Configure createExecutor with summarize: summarizeGateDecision.
-const project: DaemonOptions["project"] = async (proposal, sign) => {
-  const prepareEntry = createDaemonOutboxProjector({
-    bindings,
-    accounts: outboundAccountsByBinding,
-    sign,
-  });
-  const entry = await prepareEntry(proposal);
-  await persistOutboxEntry(entry); // Host's idempotent executor store write.
-  return entry;
-};
-// Supply gate and project to createDaemon or composeDaemon.
+const project: DaemonOptions["project"] = (proposal, sign) =>
+  createDaemonOutboxProjector({ bindings, accounts: outboundAccountsByBinding, sign })(proposal);
+// Host's idempotent write to the store behind the executor's `proposals`.
+const enqueue: DaemonOptions["enqueue"] = (entry) => persistOutboxEntry(entry);
+// Supply gate, project and enqueue to createDaemon or composeDaemon.
 ```
 
 The projector can use the daemon's `sign` callback or be configured with
 `sign: gate.release`. Both pass through the leased gate and write the linked
-decision before returning the release for rendering. Persist and return the exact
-entry the executor reads. `createDaemonOutboxProjector` uses the executor's projector
+decision before returning the release for rendering. Never store the entry in `project`: the
+daemon can still refuse it. It passes the checked entry to `enqueue` after the proposal and
+its audit record are published, so the executor never sends what the ledger records as
+refused. `createDaemonOutboxProjector` uses the executor's projector
 with `summarizeGateDecision`. The approval text starts with the gate's one-line
 summary under `What the gate decided:`, followed by the channel's exact wire preview,
 which starts with the provider-side destination the wire names (Matrix room, Teams chat,
@@ -614,13 +610,15 @@ records a `malformed` refusal and nothing is offered for approval. `approvalRule
 when present, is unsigned host metadata bound by the
 approval digest. Full terms appear in the signed-message portion of channels that
 carry it. Footer-only channels such as Mastodon still show the gate's summary.
-The daemon refuses any projection, including one from a host's own projector, that the
+The daemon refuses any projection, including one from a host's own projector, whose content the
 executor would not send. It asks the executor instance (`executor.checkEntry(entry, release)`),
 so the check uses the bindings, summary and account records that executor sends with, not a
-copy. A preview that is not exactly the text the executor will require is refused with
-`preview-mismatch`; an entry for another envelope, wire or binding with `wire-mismatch`; an
-account for which the owner has no fitting record with `account-record-unavailable`. When the
-record can't be read, nothing is refused or published and the pass is retried.
+copy. The mandate, limits, validity and account settings are left to each send. A preview that
+is not exactly the text the executor will require is refused with `preview-mismatch`; an entry for another envelope, wire or binding with `wire-mismatch`; an
+account whose owner record is for another kind with `account-record-unavailable`. A record that
+is missing or can't be read refuses nothing here; the executor holds the send until it fits. An
+entry for another account of the same kind passes unless the binding's `validate` compares the
+account; the shipped send halves compare it when they transmit.
 The approval digest binds the entire preview, account, wire and
 intent. The daemon verifies that digest before publishing the pending proposal. A
 typed refusal is cached and audited with the

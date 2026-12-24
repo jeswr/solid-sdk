@@ -168,6 +168,7 @@ export function createBuiltinHost(o: BuiltinHostOptions): CliHost {
         accounts: {},
         sign: (proposal) => gate.release(proposal),
       }),
+      enqueue: refuseSend,
       executor: createExecutor({
         ownerWebId,
         agentWebId,

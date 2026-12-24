@@ -33,10 +33,12 @@ import {
   type ApprovalContext,
   composeApprovalPreview,
   createExecutor,
+  type ExecutorOptions,
   type OutboxEntry,
   ProposalRefusedError,
   proposalApprovalTerms,
   proposalTermsDigest,
+  type SendBinding,
 } from "@jeswr/agent-executor";
 import { createMemoryStores } from "@jeswr/agent-executor/testing";
 import {
@@ -109,7 +111,7 @@ import {
 } from "../src/testing.js";
 import type { DaemonOptions } from "../src/types.js";
 import { PodWorkspace } from "../src/workspace.js";
-import { fixtureBindings, fixtureEntryCheck } from "./fixture-binding.js";
+import { fixtureBinding, fixtureBindings, fixtureEntryCheck } from "./fixture-binding.js";
 import { testRecordPort } from "./record-port.js";
 
 export const ROOT = "https://pod.example/";
@@ -278,6 +280,7 @@ function harness() {
       entry.proposal.intent.termsDigest = proposalTermsDigest(entry);
       return entry;
     },
+    enqueue: vi.fn(async () => undefined),
     gateway: {
       reader,
       proposer: {
@@ -3122,6 +3125,21 @@ it.each([
   expect(publish).not.toHaveBeenCalled();
 });
 
+it.each([
+  ["creation time", { createdAt: "2020-01-01T00:00:00.000Z" }],
+  ["origin", { wasGeneratedBy: "urn:model-call:other" }],
+])("refuses a projected entry whose %s differs from the released proposal", async (_field, change) => {
+  const h = harness();
+  const project: DaemonOptions["project"] = async (proposal, sign) => {
+    const entry = await h.options.project(proposal, sign);
+    return { ...entry, proposal: { ...entry.proposal, ...change } };
+  };
+  await expect(createDaemon({ ...h.options, project }).once()).rejects.toThrow(
+    "Outbox proposal mismatch",
+  );
+  expect(h.options.enqueue).not.toHaveBeenCalled();
+});
+
 it("checks a projection with the executor's own bindings, not a copy given to the daemon", async () => {
   const h = harness();
   const bindings = fixtureBindings("direct");
@@ -3144,43 +3162,157 @@ it("refuses a projection for a binding the executor does not have", async () => 
   expect(refusals(h)).toMatchObject([{ reason: "wire-mismatch" }]);
 });
 
-it("refuses a projection for an account the owner has no record of", async () => {
+it("refuses a projection for an account whose owner record is for another kind", async () => {
   const h = harness();
   const stores = createMemoryStores();
   h.executor.checkEntry.mockImplementation(
     fixtureEntryCheck(fixtureBindings("direct"), async (account, binding) =>
-      account.id === "fixture" ? stores.accountRecord(account, binding) : undefined,
+      stores.accountRecord(account, account.id === "fixture" ? binding : "gmail"),
     ),
   );
-  const project = vi.fn<DaemonOptions["project"]>(async (proposal, sign) => {
-    const entry = { ...(await h.options.project(proposal, sign)), account: { id: "elsewhere" } };
-    entry.proposal.intent.termsDigest = proposalTermsDigest(entry);
-    return entry;
-  });
   const publish = vi.spyOn(h.workspace, "proposal");
-  await createDaemon({ ...h.options, project }).once();
-  expect(project).toHaveBeenCalledOnce();
+  await createDaemon({ ...h.options, project: through(h, "elsewhere") }).once();
   expect(publish).not.toHaveBeenCalled();
+  expect(h.options.enqueue).not.toHaveBeenCalled();
   expect(refusals(h)).toMatchObject([{ reason: "account-record-unavailable" }]);
 });
 
-it("retries a projection whose account record could not be read, and refuses nothing", async () => {
+/** A projector that sends through another account than the one the message came in on. */
+function through(h: ReturnType<typeof harness>, id: string): DaemonOptions["project"] {
+  return async (proposal, sign) => {
+    const entry = { ...(await h.options.project(proposal, sign)), account: { id } };
+    entry.proposal.intent.termsDigest = proposalTermsDigest(entry);
+    return entry;
+  };
+}
+
+/** The real executor, permitted to send alone, over the outbox that `enqueue` fills. */
+function sending(
+  h: ReturnType<typeof harness>,
+  { validate, accountRecord }: Partial<ExecutorOptions & SendBinding["send"]>,
+) {
+  const stores = createMemoryStores(sendProposal.createdAt);
+  const binding = fixtureBinding("direct");
+  const transmit = vi.fn<SendBinding["send"]["transmit"]>(async (_wire, io) => {
+    await io.tokens.send(io.account);
+    io.assertAuthority();
+    return { outcome: "accepted", providerRef: "fixture:1" };
+  });
+  Object.assign(binding.send, { transmit, ...(validate && { validate }) });
+  const permission = {
+    type: "permission" as const,
+    action: sendProposal.intent.action,
+    target: sendProposal.intent.target,
+  };
+  const executor = createExecutor({
+    ...stores,
+    ownerWebId: OWNER,
+    agentWebId: AGENT_ID,
+    accountRecord: accountRecord ?? stores.accountRecord,
+    approvals: stores.approvalStore,
+    mandates: {
+      load: async () => ({
+        id: "urn:mandate:fixture",
+        issuer: OWNER,
+        subject: AGENT_ID,
+        validFrom: "2026-01-01T00:00:00.000Z",
+        validUntil: "2027-01-01T00:00:00.000Z",
+        autonomous: { id: "urn:policy:autonomous", permissions: [permission] },
+        withApproval: { id: "urn:policy:approval", permissions: [] },
+        prohibitions: [],
+        limits: [],
+      }),
+    },
+    policy: solidOdrlEngine,
+    tokens: { send: async () => ({ access: "send", accessToken: "fixture" }) },
+    bindings: { direct: binding },
+    summarize: () => "Fixture preview",
+    dryRun: false,
+  });
+  const part = (value: unknown) => Buffer.from(canonicalJson(value)).toString("base64url");
+  const compactJws = `${part({ alg: "none" })}.${part({ kind: "invoke" })}.c2ln`;
+  const options: DaemonOptions = {
+    ...h.options,
+    executor,
+    gate: {
+      ...testRecordPort(AGENT_ID, OWNER),
+      check: h.options.gate.check,
+      async release(proposal) {
+        const release = h.release(proposal);
+        return { ...release, renderable: { ...release.renderable, compactJws } };
+      },
+    },
+    enqueue: async (entry) => {
+      stores.entries.set(entry.proposal.id, structuredClone(entry));
+    },
+  };
+  return { executor, transmit, options };
+}
+
+it("never sends a projection it refused, even when the executor would now accept it", async () => {
   const h = harness();
   const publish = vi.spyOn(h.workspace, "proposal");
-  h.executor.checkEntry.mockRejectedValueOnce(new Error("pod unavailable"));
-  await expect(createDaemon(h.options).once()).rejects.toThrow("pod unavailable");
+  const validate = vi
+    .fn<SendBinding["send"]["validate"]>(async () => ({ ok: true }))
+    .mockRejectedValueOnce(new Error("Validator unavailable"));
+  const { executor, transmit, options } = sending(h, { validate });
+  await createDaemon(options).once();
+  expect(refusals(h)).toMatchObject([{ reason: "wire-mismatch" }]);
+  await executor.runOutboxOnce();
   expect(publish).not.toHaveBeenCalled();
-  expect(refusals(h)).toEqual([]);
-  await createDaemon(h.options).once();
-  expect(publish).toHaveBeenCalledOnce();
+  expect(transmit).not.toHaveBeenCalled();
+  // The same projection, accepted, is sent.
+  const accepted = sending(harness(), {});
+  await createDaemon(accepted.options).once();
+  expect(accepted.transmit).toHaveBeenCalledOnce();
 });
 
-it("requires an executor that can check projections", () => {
+it.each<[string, () => Promise<undefined>]>([
+  ["missing", async () => undefined],
+  ["unreadable", () => Promise.reject(new Error("pod unavailable"))],
+])("publishes a projection whose account record is %s, and sends once it fits", async (_case, failed) => {
+  const h = harness();
+  const publish = vi.spyOn(h.workspace, "proposal");
+  const stores = createMemoryStores();
+  const accountRecord = vi.fn<ExecutorOptions["accountRecord"]>(async (account, binding) =>
+    account.id === "out" ? failed() : stores.accountRecord(account, binding),
+  );
+  const { executor, transmit, options } = sending(h, { accountRecord });
+  // The other account's pass is not held up.
+  await createDaemon({ ...options, project: through(h, "out") }).once();
+  expect(publish).toHaveBeenCalledOnce();
+  expect(refusals(h)).toEqual([]);
+  expect(h.state.cursors.get("fixture")).toBe("one");
+  expect(transmit).not.toHaveBeenCalled();
+  accountRecord.mockImplementation(stores.accountRecord);
+  await executor.runOutboxOnce();
+  expect(transmit).toHaveBeenCalledOnce();
+});
+
+it("queues a projection only after publishing it, and again when the pass is retried", async () => {
+  const h = harness();
+  const enqueue = vi.fn<DaemonOptions["enqueue"]>(async (entry) => {
+    expect(h.ledger.entries().at(-1)?.record).toMatchObject({ id: entry.proposal.id });
+  });
+  enqueue.mockRejectedValueOnce(new Error("outbox unavailable"));
+  await expect(createDaemon({ ...h.options, enqueue }).once()).rejects.toThrow(
+    "outbox unavailable",
+  );
+  expect(h.state.cursors.size).toBe(0);
+  enqueue.mockResolvedValue(undefined);
+  await createDaemon({ ...h.options, enqueue }).once();
+  expect(enqueue).toHaveBeenCalledTimes(2);
+  expect(enqueue.mock.calls[1]).toEqual(enqueue.mock.calls[0]);
+});
+
+it("requires an executor that can check projections, and its outbox", () => {
   const h = harness();
   const { checkEntry: _checkEntry, ...executor } = h.executor;
   expect(() => createDaemon({ ...h.options, executor } as unknown as DaemonOptions)).toThrow(
     "Missing executor projection check",
   );
+  const { enqueue: _enqueue, ...options } = h.options;
+  expect(() => createDaemon(options as DaemonOptions)).toThrow("Missing executor outbox queue");
 });
 
 it("refuses a Proposer declaration that a pre-opened gate would silently ignore", () => {

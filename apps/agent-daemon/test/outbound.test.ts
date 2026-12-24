@@ -1243,6 +1243,7 @@ it("renders a valid release using sign: gate.release only after its linked decis
         },
         isFlagged: async () => false,
         project,
+        enqueue: async () => undefined,
         audit: {
           append: async (record, at) => ledger.append(record, at),
           entries: () => ledger.entries(),
