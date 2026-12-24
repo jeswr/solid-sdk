@@ -41,7 +41,7 @@ import {
 } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { shortWebId } from "@/lib/profile/display-name";
-import { canTell, MESSAGE_LIMIT, noticeText, tellShared } from "@/lib/shared/tell";
+import { canTell, MESSAGE_LIMIT, tellShared } from "@/lib/shared/tell";
 import { useDateFormat } from "@/lib/use-date-format";
 import { refusalMessage } from "@/lib/wac-view";
 import type { GroupsSession } from "../groups/client";
@@ -392,7 +392,10 @@ function SharingContent({
   }, [adapter, url, attempt]);
   const nameOf = useShareNames(
     session,
-    state?.people.filter((person) => !person.name).map((person) => person.webId) ?? [],
+    [
+      ...(state?.people ?? []).filter((person) => !person.name).map((person) => person.webId),
+      ...untold,
+    ],
     contacts.people,
   );
   // Everyone by name; a row falls back to the address only when no name is known.
@@ -408,6 +411,8 @@ function SharingContent({
   ];
   const isGroup = (person: SharingPerson) => groupIds.has(addressOf(person.webId));
   const groupsRoot = groupSession?.storageUrl && new URL("groups/", groupSession.storageUrl).href;
+  /** This pod can't share with groups: the dialog doesn't mention them. */
+  const [groupsUnsupported, setGroupsUnsupported] = useState(false);
   const onGroups = useCallback((choices: SharingPerson[], shared: SharingPerson[]) => {
     setGroups(choices);
     setSharedGroups(shared);
@@ -440,7 +445,7 @@ function SharingContent({
   const roles = shareRoleOptions(kind, caps, !!state?.canManage, adapter.supportsCommenter).filter(
     (entry) => !allowedRoles || allowedRoles.includes(entry),
   );
-  const canAddGroups = !!groupSession && !groupsRemoveOnly;
+  const canAddGroups = !!groupSession && !groupsRemoveOnly && !groupsUnsupported;
   // A group can hold only these two roles; the one role choice narrows while a group is picked.
   const groupRoles = roles.filter((entry) => entry === "viewer" || entry === "editor");
   const addRoles = selected.some(isGroup) ? groupRoles : roles;
@@ -698,21 +703,15 @@ function SharingContent({
     const added: string[] = [];
     /** Whose access was being saved when the add stopped. */
     const attempt = { webId: "" };
-    // Read before the people are added: telling them empties the box.
-    const groupNotice = notify && tells && { content: noticeText(name, message) };
+    let grouped: Awaited<ReturnType<GroupSharingHandle["share"]>> | undefined;
     if (pickedPeople.length) await addPeople();
     // Groups are written by their own library, after the people: one save at a time.
     if (pickedGroups.length && added.length === pickedPeople.length && active() && !guard.busy())
-      await shareWithGroups();
-    async function shareWithGroups() {
-      const written = message;
-      const shared = await groupSharing.current?.share(
+      grouped = await groupSharing.current?.share(
         pickedGroups.map((group) => addressOf(group.webId)),
         newRole === "editor" ? "editor" : "viewer",
-        groupNotice,
       );
-      if (shared && active()) setMessage((now) => (now === written ? "" : now));
-    }
+    tell();
     async function addPeople() {
       await act(
         "add",
@@ -757,26 +756,25 @@ function SharingContent({
             setSelected((before) => before.filter((entry) => entry.webId !== attempt.webId));
         }
       }
-      tell();
     }
     /** Whoever was given access hears of it, also when the next one failed or the dialog closed. */
     function tell() {
-      if (!added.length || !notify || !tells) return;
+      // Someone given access by name and in a group too hears of it once.
+      const members = (grouped?.members ?? []).filter((member) => !added.includes(member));
+      if (!(added.length || members.length) || !notify || !tells) return;
       const text = message;
       // Written for these people: nobody added later gets it. Those who failed still can.
-      if (added.length === pickedPeople.length) setMessage((now) => (now === text ? "" : now));
-      if (!adapter.notify) {
-        if (session)
-          void tellShared(session, {
-            url,
-            name,
-            role: newRole,
-            people: added,
-            message: text,
-          }).then((missed) => {
+      if (added.length === pickedPeople.length && (!pickedGroups.length || grouped?.complete))
+        setMessage((now) => (now === text ? "" : now));
+      // An app's own notices are for people it lists by name, which a group's members are not.
+      const people = adapter.notify ? members : [...added, ...members];
+      if (people.length && session && canTell(session))
+        void tellShared(session, { url, name, role: newRole, people, message: text }).then(
+          (missed) => {
             if (active()) setUntold((before) => [...new Set([...before, ...missed])]);
-          });
-      } else
+          },
+        );
+      if (adapter.notify && added.length)
         void adapter.notify(url, added, text || undefined).catch(() => {
           if (active())
             setError(
@@ -1159,6 +1157,7 @@ function SharingContent({
               disabled={disabled}
               ref={groupSharing}
               onChoices={onGroups}
+              onUnsupported={() => setGroupsUnsupported(true)}
               hold={guard.acquire}
               onShared={(group) => inside.regained(group.id, group.name)}
               onRemoved={(group, unclear) => {
@@ -1305,7 +1304,7 @@ function SharingContent({
       )}
       {untold.length > 0 && (
         <p role="status" className="text-sm">
-          {`${new Intl.ListFormat("en").format(untold.map((webId) => people.find((person) => person.webId === webId)?.name ?? shortWebId(webId)))} can open this, but couldn't be told. Copy the link and send it to them.`}
+          {`${new Intl.ListFormat("en").format(untold.map((webId) => people.find((person) => person.webId === webId)?.name ?? nameOf(webId) ?? shortWebId(webId)))} can open this, but couldn't be told. Copy the link and send it to them.`}
         </p>
       )}
       <div className={styles.footer}>

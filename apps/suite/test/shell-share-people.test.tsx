@@ -33,18 +33,28 @@ const BOB = "https://bob.example/profile/card#me";
 const DANA = "https://dana.example/profile/card#me";
 const NAMELESS = "https://nameless.example/profile/card#me";
 const TEAM = `${ROOT}groups/team.ttl#this`;
-const { order, share, books, groupChoices } = vi.hoisted(() => ({
-  groupChoices: { report: (_choices: SharingPerson[], _shared: SharingPerson[]) => {} },
+const { order, share, books, groupChoices, tellShared } = vi.hoisted(() => ({
+  groupChoices: {
+    report: (_choices: SharingPerson[], _shared: SharingPerson[]) => {},
+    unsupported: () => {},
+  },
+  tellShared: vi.fn(),
   order: [] as string[],
   share: vi.fn(),
   books: { opened: 0, broken: false },
 }));
 
+vi.mock("../src/lib/shared/tell", async (original) => ({
+  ...(await original<typeof import("../src/lib/shared/tell")>()),
+  tellShared,
+}));
 vi.mock("../src/shell/groups/group-sharing", () => ({
   GroupSharing: function GroupSharing({
     onChoices,
+    onUnsupported,
     ref,
   }: {
+    onUnsupported(): void;
     onChoices(groups: SharingPerson[], shared: SharingPerson[]): void;
     ref: Ref<GroupSharingHandle>;
   }) {
@@ -52,6 +62,9 @@ vi.mock("../src/shell/groups/group-sharing", () => ({
       groupChoices.report = onChoices;
       onChoices([{ webId: TEAM, displayName: "Garden team · 3 members" }], []);
     }, [onChoices]);
+    useEffect(() => {
+      groupChoices.unsupported = onUnsupported;
+    }, [onUnsupported]);
     useImperativeHandle(ref, () => ({ share }));
     return null;
   },
@@ -164,9 +177,10 @@ beforeEach(() => {
   order.length = 0;
   books.opened = 0;
   books.broken = false;
+  tellShared.mockReset().mockResolvedValue([]);
   share.mockReset().mockImplementation(async (ids: string[]) => {
     order.push(...ids);
-    return true;
+    return { complete: true, members: [] };
   });
   vi.stubGlobal(
     "matchMedia",
@@ -294,7 +308,7 @@ it("keeps a picked group a group through every retry, and drops it once it has a
   await waitFor(() => expect(share).toHaveBeenCalledTimes(1));
   add();
   await waitFor(() => expect(share).toHaveBeenCalledTimes(2));
-  expect(share).toHaveBeenLastCalledWith([TEAM], "viewer", false);
+  expect(share).toHaveBeenLastCalledWith([TEAM], "viewer");
   expect(chips()).toContain("Garden team");
   act(() => groupChoices.report([], [{ webId: TEAM, displayName: "Garden team · 3 members" }]));
   expect(screen.queryByRole("list", { name: /selected/i })).toBeNull();
@@ -325,29 +339,84 @@ it("adds people and groups with one role and one button", async () => {
   add();
   await waitFor(() => expect(order).toEqual([DANA, TEAM]));
   expect(setPerson.mock.calls[0]?.[2]).toBe("editor");
-  expect(share).toHaveBeenCalledExactlyOnceWith([TEAM], "editor", false);
+  expect(share).toHaveBeenCalledExactlyOnceWith([TEAM], "editor");
 });
 
-// The note used to say that people in a group aren't told, while each of them was, also with
+const telling = { ...caps, notifyAgents: true };
+/** A pod's adapter has no notices of its own, so the dialog sends them. */
+const podAdapter = () =>
+  Object.defineProperty(new MemorySharingAdapter(state, 0), "notify", { value: undefined });
+const messageBox = () => screen.getByLabelText<HTMLInputElement>("Message");
+const write = (value: string) => fireEvent.change(messageBox(), { target: { value } });
+const told = () => tellShared.mock.calls.map(([, { people, message }]) => ({ people, message }));
+
+// The dialog used to say that people in a group aren't told, while each of them was, also with
 // "Notify people" unticked, and without the item's name or what the sharer wrote.
-it("tells a group's members what the sharer wrote, and nothing when they choose not to", async () => {
-  const { open } = show({ caps: { ...caps, notifyAgents: true } });
+it("tells a group's members what the sharer wrote, once each, and nobody when told not to", async () => {
+  share.mockResolvedValue({ complete: true, members: [DANA, BOB] });
+  const { open } = show({ caps: telling, adapter: podAdapter() });
   open();
+  await pick("dana", /Dana Finch/);
   await pick("garden", /Garden team/);
-  const message = screen.getByLabelText<HTMLInputElement>("Message");
-  fireEvent.change(message, { target: { value: "For Sunday" } });
+  write("For Sunday");
   add();
-  await waitFor(() =>
-    expect(share).toHaveBeenCalledExactlyOnceWith([TEAM], "viewer", {
-      content: "notes.md\nFor Sunday",
-    }),
-  );
+  await waitFor(() => expect(told()).toEqual([{ people: [DANA, BOB], message: "For Sunday" }]));
+  expect(tellShared.mock.calls[0]?.[1]).toMatchObject({ name: "notes.md", role: "viewer" });
   // Written for them: whoever is added next doesn't get it.
-  await waitFor(() => expect(message.value).toBe(""));
+  await waitFor(() => expect(messageBox().value).toBe(""));
+  cleanup();
+  tellShared.mockClear();
   share.mockClear();
+  show({ caps: telling, adapter: podAdapter() }).open();
+  await pick("garden", /Garden team/);
   fireEvent.click(screen.getByRole("checkbox", { name: "Notify people" }));
   add();
-  await waitFor(() => expect(share).toHaveBeenCalledExactlyOnceWith([TEAM], "viewer", false));
+  await waitFor(() => expect(share).toHaveBeenCalledTimes(1));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(tellShared).not.toHaveBeenCalled();
+});
+
+it("keeps the message for a group whose access couldn't be saved", async () => {
+  share.mockResolvedValueOnce({ complete: false, members: [] });
+  const { open } = show({ caps: telling, adapter: podAdapter() });
+  open();
+  await pick("dana", /Dana Finch/);
+  await pick("garden", /Garden team/);
+  write("For Sunday");
+  add();
+  await waitFor(() => expect(told()).toEqual([{ people: [DANA], message: "For Sunday" }]));
+  expect(messageBox().value).toBe("For Sunday");
+  share.mockResolvedValueOnce({ complete: true, members: [BOB] });
+  add();
+  await waitFor(() => expect(told()[1]).toEqual({ people: [BOB], message: "For Sunday" }));
+});
+
+it("names the members who couldn't be told", async () => {
+  share.mockResolvedValue({ complete: true, members: [DANA] });
+  tellShared.mockResolvedValue([DANA]);
+  show({ caps: telling }).open();
+  await pick("garden", /Garden team/);
+  add();
+  expect(await screen.findByText(/^Dana Finch can open this, but couldn't be told\./)).toBeTruthy();
+});
+
+it("leaves the people it lists to an app with notices of its own, and tells the group's members", async () => {
+  share.mockResolvedValue({ complete: true, members: [BOB] });
+  const own = vi.spyOn(MemorySharingAdapter.prototype, "notify").mockResolvedValue();
+  show({ caps: telling }).open();
+  await pick("dana", /Dana Finch/);
+  await pick("garden", /Garden team/);
+  add();
+  await waitFor(() => expect(told()).toEqual([{ people: [BOB], message: "" }]));
+  expect(own).toHaveBeenCalledExactlyOnceWith(`${ROOT}notes.md`, [DANA], undefined);
+  own.mockRestore();
+});
+
+it("doesn't offer groups on a pod that can't share with them", async () => {
+  show().open();
+  expect((await box()).getAttribute("placeholder")).toBe("Name, group or account ID");
+  act(() => groupChoices.unsupported());
+  expect((await box()).getAttribute("placeholder")).toBe("Name or account ID");
 });
 
 it("never grants a wider role than the one shown once a group is picked", async () => {
@@ -359,7 +428,7 @@ it("never grants a wider role than the one shown once a group is picked", async 
   await pick("garden", /Garden team/);
   expect(screen.getByRole("combobox", { name: "New person's role" }).textContent).toBe("Viewer");
   add();
-  await waitFor(() => expect(share).toHaveBeenCalledWith([TEAM], "viewer", false));
+  await waitFor(() => expect(share).toHaveBeenCalledWith([TEAM], "viewer"));
   expect(setPerson.mock.calls[0]?.[2]).toBe("viewer");
 });
 
@@ -426,7 +495,7 @@ it("never saves a group's address as a person while groups are still loading", a
   act(() => groupChoices.report([{ webId: late, displayName: "Book team · 3 members" }], []));
   await type(late);
   add();
-  await waitFor(() => expect(share).toHaveBeenCalledWith([late], "viewer", false));
+  await waitFor(() => expect(share).toHaveBeenCalledWith([late], "viewer"));
   expect(setPerson).not.toHaveBeenCalled();
 });
 

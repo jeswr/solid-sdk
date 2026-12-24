@@ -58,7 +58,11 @@ vi.stubGlobal(
     disconnect() {}
   },
 );
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  shareResults.length = 0;
+});
+const shareResults: { complete: boolean; members: string[] }[] = [];
 /** The share dialog's half of group sharing: one picker, one role and one button drive it. */
 function GroupSharingHost(props: ComponentProps<typeof GroupSharing>) {
   const handle = useRef<GroupSharingHandle>(null);
@@ -92,10 +96,12 @@ function GroupSharingHost(props: ComponentProps<typeof GroupSharing>) {
           type="button"
           disabled={!selected.length}
           onClick={() =>
-            void handle.current?.share(
-              selected.map((group) => group.webId),
-              role,
-            )
+            void handle.current
+              ?.share(
+                selected.map((group) => group.webId),
+                role,
+              )
+              .then((result) => shareResults.push(result))
           }
         >
           Share with group
@@ -648,7 +654,7 @@ it("shares a multi-resource item through one library operation", async () => {
       `${root}groups/family.ttl#this`,
       targets,
       "viewer",
-      { signal: expect.any(AbortSignal) },
+      { signal: expect.any(AbortSignal), notify: false },
     ),
   );
 });
@@ -1020,19 +1026,23 @@ it("lets a group removal in flight finish after the dialog unmounts (M4)", async
   session.fetch.mockReset();
 });
 
-it("shares as Editor and reports members who could not be notified", async () => {
+it("shares as Editor, and leaves telling the members to the dialog", async () => {
   const directory = setup();
-  directory.share.mockResolvedValueOnce([{ delivered: false }] as never);
   render(<GroupSharingHost session={session} url={`${root}drive/file.txt`} />);
   await pickFamily();
   fireEvent.change(screen.getByLabelText("Group role"), { target: { value: "editor" } });
   fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
-  expect(await screen.findByText(/some members couldn't be told\. Copy the link/)).toBeTruthy();
-  expect(directory.share).toHaveBeenCalledWith(
-    `${root}groups/family.ttl#this`,
-    [`${root}drive/file.txt`],
-    "editor",
-    { signal: expect.any(AbortSignal) },
+  await waitFor(() =>
+    expect(directory.share).toHaveBeenCalledWith(
+      `${root}groups/family.ttl#this`,
+      [`${root}drive/file.txt`],
+      "editor",
+      { signal: expect.any(AbortSignal), notify: false },
+    ),
+  );
+  // The members of what was shared, and that all of it was: what the dialog tells them by.
+  await waitFor(() =>
+    expect(shareResults).toEqual([{ complete: true, members: ["https://bob.example/#me"] }]),
   );
 });
 

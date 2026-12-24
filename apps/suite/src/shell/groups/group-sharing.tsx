@@ -3,13 +3,8 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { type RoleGrant, readGrants, removeGrant } from "@jeswr/pod-access/roles";
-import {
-  GROUP_UNSAFE,
-  GROUP_UNSUPPORTED,
-  type GroupNotice,
-  type SharedGroup,
-} from "@jeswr/suite-groups";
-import { Button, type SharingPerson, toast } from "@jeswr/suite-ui";
+import { GROUP_UNSAFE, GROUP_UNSUPPORTED, type SharedGroup } from "@jeswr/suite-groups";
+import { Button, type SharingPerson } from "@jeswr/suite-ui";
 import {
   createContext,
   type Ref,
@@ -38,8 +33,14 @@ export const GroupRemovalContext = createContext<((group: string) => () => void)
 export type GroupRole = "viewer" | "editor";
 /** The dialog's one Add button shares with the groups that were picked through this. */
 export interface GroupSharingHandle {
-  /** Resolves true once every group has access; a failure is shown in the group section. */
-  share(groups: readonly string[], role: GroupRole, notice?: GroupNotice): Promise<boolean>;
+  /**
+   * `complete` once every group has access; a failure is shown in the group section. `members`
+   * are the people in the groups that got access, for the dialog to tell.
+   */
+  share(
+    groups: readonly string[],
+    role: GroupRole,
+  ): Promise<{ complete: boolean; members: string[] }>;
 }
 /**
  * Shared by every suite sharing dialog; group identity stays symbolic in the ACL. Lists the groups
@@ -52,6 +53,7 @@ export function GroupSharing({
   onSaved,
   onRemoved,
   onShared,
+  onUnsupported,
   hold,
   removeOnly = false,
   targets = [url],
@@ -67,6 +69,8 @@ export function GroupSharing({
    * took too long, so it may have been.
    */
   onRemoved?(group: { id: string; name: string }, unclear?: boolean): void;
+  /** AUTHORED-BY Claude Opus 5.6: this pod can't share with groups. */
+  onUnsupported?(): void;
   /** AUTHORED-BY Claude Opus 5.6: a group was given access. */
   onShared?(group: { id: string; name: string }): void;
   /**
@@ -156,6 +160,7 @@ export function GroupSharing({
       // Nothing the person can do about it here: Groups & family in Settings says why.
       if (error instanceof Error && error.message === GROUP_UNSUPPORTED) {
         setUnsupported(true);
+        onUnsupported?.();
         return;
       }
       setMessage(
@@ -192,7 +197,11 @@ export function GroupSharing({
   useEffect(() => onChoices?.(choices, shared), [onChoices, choices, shared]);
   // The dialog checks its own state before calling; `disabled` may be one render behind here.
   useImperativeHandle(ref, () => ({
-    share: (ids, role, notice) => save((signal) => share(signal, ids, role, notice)),
+    share: async (ids, role) => {
+      const members = new Set<string>();
+      const complete = await save((signal) => share(signal, ids, role, members));
+      return { complete, members: [...members] };
+    },
   }));
   /** `removing` is the group that `write` takes access from. */
   async function save(
@@ -247,22 +256,15 @@ export function GroupSharing({
     signal: AbortSignal,
     ids: readonly string[],
     role: GroupRole,
-    notice?: GroupNotice,
+    members: Set<string>,
   ) {
     const directory = await groupDirectory(session);
     for (const id of ids) {
       signal.throwIfAborted();
-      const results = await directory.share(id, targets, role, {
-        signal,
-        ...(notice !== undefined && { notice }),
-      });
-      onShared?.({ id, name: groups.find((group) => group.id === id)?.name ?? id });
-      if (results.some((result) => !result.delivered)) {
-        const message =
-          "Access saved, but some members couldn't be told. Copy the link and send it to them.";
-        setMessage(message);
-        toast.warning(message);
-      }
+      await directory.share(id, targets, role, { signal, notify: false });
+      const group = groups.find((group) => group.id === id);
+      for (const member of group?.members ?? []) if (member !== session.webId) members.add(member);
+      onShared?.({ id, name: group?.name ?? id });
     }
   }
   async function remove(signal: AbortSignal, id: string, onGone: () => void) {

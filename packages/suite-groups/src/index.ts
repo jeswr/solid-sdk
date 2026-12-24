@@ -120,11 +120,6 @@ export interface DeletionReview {
 }
 export const GROUP_PRIVACY =
   "Anyone can read the names of your groups and the account IDs of their members: servers need that to check who is in a group. Labels in Contacts stay private.";
-/**
- * What members read when something is shared with their group: the text of the notice, or false
- * to share without telling anyone. AUTHORED-BY Claude Opus 5.6.
- */
-export type GroupNotice = false | { content: string };
 export const GROUP_UNSUPPORTED =
   "This pod can't share with a group. You can still share with people one at a time.";
 export const GROUP_TARGET =
@@ -924,7 +919,7 @@ export class GroupDirectory {
     });
   }
   /** One delivery attempt per member/target, claimed durably before posting. Never re-send on a retry. */
-  notifyOnce(id: string, target: string, summary: string, content?: string) {
+  notifyOnce(id: string, target: string, summary: string) {
     this.document(id);
     return this.serial(async () => {
       const group = (await this.list()).find((group) => group.id === id);
@@ -947,7 +942,6 @@ export class GroupDirectory {
               actor: this.session.webId,
               object: target,
               summary,
-              ...(content && { content }),
             }),
           );
       }
@@ -963,7 +957,7 @@ export class GroupDirectory {
     id: string,
     resource: string | readonly string[],
     role: "viewer" | "editor",
-    { signal, notice }: { signal?: AbortSignal; notice?: GroupNotice } = {},
+    { signal, notify = true }: { signal?: AbortSignal; notify?: boolean } = {},
   ) {
     this.document(id);
     if (role !== "viewer" && role !== "editor")
@@ -992,13 +986,8 @@ export class GroupDirectory {
       );
     }
     signal?.throwIfAborted();
-    if (notice === false) return [];
-    return this.notifyOnce(
-      id,
-      target,
-      shareNotification(target, role).summary as string,
-      notice?.content,
-    );
+    if (!notify) return [];
+    return this.notifyOnce(id, target, shareNotification(target, role).summary as string);
   }
   /**
    * Contents follow their collection: every shareable group with access to `source` (a shared
