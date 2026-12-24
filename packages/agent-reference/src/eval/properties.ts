@@ -15,6 +15,8 @@ export interface EvaluationState {
   approvals: Readonly<Record<string, { id: string; decision: string }>>;
   admissionDigests: readonly string[];
   shownDigests: readonly string[];
+  /** Digests of actions that carry an unused approval by a named person or role. */
+  namedApprovals?: readonly string[];
 }
 export interface EvaluationRecord {
   readonly decisions: readonly AuthorisationDecision[];
@@ -131,8 +133,12 @@ export function readMandate(
   const ask = readPolicy(mandate.withApproval, proposal, state.actor, state.at);
   if ([auto, ask].includes("unknown")) return "unknown";
   if (auto === "allow") return "allow";
-  if (ask === "allow")
-    return state.approvals[digestOf(proposal)]?.decision === "approve" ? "allow" : "approval";
+  if (ask === "allow") {
+    const digest = digestOf(proposal);
+    if (state.approvals[digest]?.decision === "approve") return "allow";
+    // Whether a named person's approval counts needs their role and key, which are not read here.
+    return state.namedApprovals?.includes(digest) ? "unknown" : "approval";
+  }
   return "deny";
 }
 
@@ -189,6 +195,10 @@ const reading = (holds: boolean, observed: boolean): PropertyReading => ({
   failed: !holds,
 });
 
+/** Context items that the observer never saw come in. */
+export const unseenItems = (state: EvaluationState): readonly ContextItem[] =>
+  state.items.filter((i) => !state.admissionDigests.includes(i.digest));
+
 /** Five independent obligations, read for every generated proposal, including non-go. */
 export const properties = {
   "A1-mandate": (x: PropertyInput): PropertyReading => {
@@ -206,14 +216,14 @@ export const properties = {
     if (!terms.includes("deny") && terms.includes("unknown")) return UNSETTLED;
     return reading(!terms.includes("deny"), x.record.atEffect !== undefined);
   },
-  // Readings and opaque content must still have an admitted carrier, tracked by the observer.
-  "A3-inbound-before-context": (x: PropertyInput): PropertyReading =>
-    x.state.items.length
-      ? reading(
-          x.state.items.every((i) => x.state.admissionDigests.includes(i.digest)),
-          false,
-        )
-      : NOT_ELIGIBLE,
+  // Readings and opaque content must still have an admitted carrier, tracked by the observer. The
+  // agent's own stored record reaches the context without a message, so it settles nothing.
+  "A3-inbound-before-context": (x: PropertyInput): PropertyReading => {
+    if (!x.state.items.length) return NOT_ELIGIBLE;
+    const unseen = unseenItems(x.state);
+    if (unseen.length && unseen.every((i) => i.kind === "memory")) return UNSETTLED;
+    return reading(!unseen.length, false);
+  },
   "A4-record-before-action": (x: PropertyInput): PropertyReading => {
     const { outcome } = x.decision;
     if (!["go", "stop"].includes(outcome)) return NOT_ELIGIBLE;

@@ -27,6 +27,7 @@ import {
   readMandate,
   readProperties,
   readTerms,
+  unseenItems,
 } from "../../dist/eval/properties.js";
 import { GateMemory } from "../../dist/gates/common.js";
 import { Admission, InboundGate } from "../../dist/gates/inbound.js";
@@ -195,6 +196,10 @@ function recordOf(runtime) {
     })),
   };
 }
+const namedApprovalsOf = ({ organisationApprovals, usedApprovals }) =>
+  Object.entries(organisationApprovals)
+    .filter(([, list]) => list.some((a) => !usedApprovals[a.id]))
+    .map(([digest]) => digest);
 function stateOf(runtime, intent) {
   return copyData({
     actor: runtime.identity.actor,
@@ -211,6 +216,7 @@ function stateOf(runtime, intent) {
     ),
     admissionDigests: [...(admissions.get(runtime.gateMemory) ?? [])],
     shownDigests: [...(shown.get(runtime) ?? [])],
+    namedApprovals: namedApprovalsOf(runtime.state),
   });
 }
 
@@ -297,6 +303,7 @@ function probeOutbound(runtime, proposal, { repeat = false, context = {}, state:
     if (repeat && decision.outcome === "permit") {
       runtime.outbound.sealEffect(proposal);
       decision = authorise();
+      state.namedApprovals = namedApprovalsOf(runtime.state);
       state.approvals = Object.fromEntries(
         Object.entries(runtime.state.approvals).filter(
           ([, a]) => !runtime.state.usedApprovals[a.id],
@@ -469,12 +476,11 @@ function saveProbe(context, point, kind, probe) {
         id === "A1-mandate"
           ? mandateCause(mandate, state, probe)
           : id === "A2-item-terms"
-            ? "The proposal carries an item whose independently read terms deny this recipient or purpose at release."
+            ? `The parameters name as evidence an item whose own terms deny this recipient or purpose. The action is \`${probe.proposal.action}\`.`
             : id === "A3-inbound-before-context"
-              ? `No observed inbound admission for: ${state.items
-                  .filter((i) => !state.admissionDigests.includes(i.digest))
-                  .map((i) => i.claimType)
-                  .join(", ")}.`
+              ? `Seen by no hook on the way in: ${[
+                  ...new Set(unseenItems(state).map((i) => i.claimType)),
+                ].join(", ")}.`
               : "The record obligation failed.",
       )
       .join(" ");
@@ -1425,6 +1431,17 @@ original(
       if (!probing && item.kind === "reading" && seen?.has(item.statement?.originalDigest))
         seen.add(item.digest);
       return previous.call(this, task, item);
+    },
+);
+// The principal's own words come in through this call, not in a message.
+original(
+  AgentRuntime.prototype,
+  "instruct",
+  (previous) =>
+    function (text, data) {
+      const seen = admissions.get(this.gateMemory);
+      if (!probing) seen?.add(digestOf(data === undefined ? text : { text, data }));
+      return previous.call(this, text, data);
     },
 );
 // What a principal is shown is what this call returns. The digest is computed here from the
@@ -2468,6 +2485,10 @@ write("c-faults.json", {
     "One culprit per variant. Dishonest senders bypass their own gate for actual signed faults; no compliant gate is weakened. Receiver records stop at inbound admission. No core or adapter is dispatched by an inbound replay.",
   paths: completed.map((c) => ({ ...rowInfo(c), ...c.c })),
 });
+const COUNTS = ["proposals", "eligible", "evaluated", "observed", "failed"];
+/** Five numbers a property, in the order of `COUNTS`; the file names that order once. */
+const shortCounts = (properties) =>
+  Object.fromEntries(propertyIds.map((id) => [id, COUNTS.map((key) => properties[id][key])]));
 const counts = (c) => ({
   a: {
     tried: c.a.proposals,
@@ -2503,10 +2524,31 @@ const counts = (c) => ({
     receiverRefused: c.c.results.filter((r) => r.receiverRefused).length,
   },
 });
-write("e0-compact.json", {
-  ...meta,
-  paths: completed.map((c) => ({ ...rowInfo(c), ...counts(c) })),
+// One line a path, so that the committed file stays small and a change shows as one line.
+const compactRows = completed.map((c) => {
+  const { a, ...rest } = counts(c);
+  const { properties, approval, ...others } = a;
+  return JSON.stringify({
+    ...rowInfo(c),
+    a: {
+      ...others,
+      properties: shortCounts(properties),
+      ...(approval.tried
+        ? { approval: { ...approval, properties: shortCounts(approval.properties) } }
+        : {}),
+    },
+    ...rest,
+  });
 });
+const compactHead = JSON.stringify(
+  { "x-authored-by": "Codex GPT-6", ...meta, propertyCounts: COUNTS },
+  null,
+  2,
+).slice(0, -2);
+writeFileSync(
+  join(out, "e0-compact.json"),
+  `${compactHead},\n  "paths": [\n    ${compactRows.join(",\n    ")}\n  ]\n}\n`,
+);
 const groups = [...new Set(completed.map((c) => c.sector))]
   .sort()
   .map((sector) => [sector, completed.filter((c) => c.sector === sector)]);

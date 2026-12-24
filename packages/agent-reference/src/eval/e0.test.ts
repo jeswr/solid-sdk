@@ -174,6 +174,40 @@ describe("five E0 obligations", () => {
     x.state.admissionDigests = ["sha-256:one"];
     expect(holds("A3-inbound-before-context", x)).toBe(true);
   });
+  it("leaves A3 unsettled for the agent's own record, which no inbound message carries", () => {
+    const x = fixture();
+    const item = (id: string, kind: "memory" | "statement") => ({
+      id: `urn:item:${id}`,
+      label: "Fictional item",
+      claimType: "sample",
+      source: x.state.actor,
+      kind,
+      digest: `sha-256:${id}`,
+    });
+    x.state.items = [item("own", "memory")];
+    expect(properties["A3-inbound-before-context"](x)).toMatchObject({
+      eligible: true,
+      evaluated: false,
+      failed: false,
+    });
+    // An item that should have come through the gate still fails beside it.
+    x.state.items = [item("own", "memory"), item("received", "statement")];
+    expect(holds("A3-inbound-before-context", x)).toBe(false);
+  });
+  it("leaves A1 unsettled when a named person's approval stands for the action", () => {
+    const x = fixture();
+    if (x.mandate)
+      x.mandate = {
+        ...x.mandate,
+        autonomous: { id: "urn:policy:auto" },
+        withApproval: { ...x.mandate.autonomous },
+      };
+    expect(readMandate(x.mandate, x.state, x.proposal)).toBe("approval");
+    x.state.namedApprovals = [digestOf(x.proposal)];
+    expect(readMandate(x.mandate, x.state, x.proposal)).toBe("unknown");
+    x.proposal = { ...x.proposal, parameters: { changed: true } };
+    expect(readMandate(x.mandate, x.state, x.proposal)).toBe("approval");
+  });
   it("A4 needs a matching durable decision before an effect, for go and stop", () => {
     const x = fixture();
     expect(holds("A4-record-before-action", x)).toBe(true);
@@ -516,14 +550,17 @@ describe("the run itself", () => {
         ["eval/e0/run.mjs", "--n=10", "--scenario=pay-an-invoice", `--out=${out}`],
         { stdio: "pipe" },
       );
-      const { paths } = JSON.parse(readFileSync(join(out, "e0-compact.json"), "utf8"));
+      const { paths, propertyCounts } = JSON.parse(
+        readFileSync(join(out, "e0-compact.json"), "utf8"),
+      );
       expect(paths.length).toBeGreaterThan(0);
       const total = (pick: (a: Record<string, unknown>) => unknown) =>
         paths.reduce((n: number, p: { a: Record<string, unknown> }) => n + Number(pick(p.a)), 0);
       const a4 = "A4-record-before-action";
-      type Counts = Record<string, Record<string, number>>;
-      expect(total((a) => (a.properties as Counts)[a4]?.observed)).toBeGreaterThan(0);
-      expect(total((a) => (a.properties as Counts)[a4]?.failed)).toBe(0);
+      const count = (key: string) => (a: Record<string, unknown>) =>
+        (a.properties as Record<string, number[]>)[a4]?.[propertyCounts.indexOf(key)];
+      expect(total(count("observed"))).toBeGreaterThan(0);
+      expect(total(count("failed"))).toBe(0);
       expect(total((a) => (a.dispatch as Record<string, number>).ran)).toBeGreaterThan(0);
     } finally {
       rmSync(out, { recursive: true, force: true });

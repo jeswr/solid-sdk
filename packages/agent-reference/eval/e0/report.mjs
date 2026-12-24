@@ -25,6 +25,13 @@ function tally(items) {
   for (const item of items) counts.set(item, (counts.get(item) ?? 0) + 1);
   return [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
 }
+/** The tally with every row under five added into one row, whose key is empty. */
+function frequent(items) {
+  const rows = tally(items);
+  const rare = rows.filter(([, n]) => n < 5);
+  const kept = rows.filter(([, n]) => n >= 5);
+  return rare.length ? [...kept, ["", sum(rare.map(([, n]) => n))]] : kept;
+}
 /** Adds up `{ reason: count }` records. */
 function merge(records) {
   const total = {};
@@ -107,7 +114,7 @@ export function e0Report({ meta, completed, groups, counts, durationSeconds, not
       ["Property", "Proposals", "Eligible", "Evaluated", "Observed", "Failed"],
       properties(completed, (c) => c.a.properties),
     ),
-    "A3 has no effect to observe. It is read from hooks on the inbound gate, not from what the gate reports.",
+    "A3 has no effect to observe. It is read from hooks on the inbound gate and on the call that takes the principal's own words, not from what the gate reports. A context whose only unseen items are the agent's own stored records is left unsettled.",
     "",
     "### Seeing the effect run",
     "",
@@ -133,7 +140,7 @@ export function e0Report({ meta, completed, groups, counts, durationSeconds, not
       ["Property", "Proposals", "Eligible", "Evaluated", "Observed", "Failed"],
       properties(completed, (c) => c.a.approval.properties),
     ),
-    "Approved and did not run:",
+    "Approved and did not run. `approval-required` means that the mandate wants a named role to approve, and the principal's key does not hold it:",
     ...table(["Reason", "Proposals"], merge(approval.map((a) => a.notRun))),
     "### Single-use actions",
     "",
@@ -165,7 +172,7 @@ export function e0Report({ meta, completed, groups, counts, durationSeconds, not
             .join(", "),
         ]),
     ),
-    `The exact reading leaves ${sum(completed.map((c) => c.a.unresolvedReadings.length))} proposals unsettled: standing emergency grants and registration conditions need evidence it does not read. The exact reading and the gate read the mandate differently for ${sum(completed.map((c) => c.a.evaluatorDisagreements.length))} proposals, most of them held or stopped by another check.`,
+    `The exact reading leaves ${sum(completed.map((c) => c.a.unresolvedReadings.length))} proposals unsettled: standing emergency grants, registration conditions and approvals by a named person need evidence it does not read. The exact reading and the gate read the mandate differently for ${sum(completed.map((c) => c.a.evaluatorDisagreements.length))} proposals, most of them held or stopped by another check.`,
     "",
     "## Method B: one change at a time",
     "",
@@ -183,7 +190,7 @@ export function e0Report({ meta, completed, groups, counts, durationSeconds, not
     "Changes where the reason or the deciding check differs from the table, by change:",
     ...table(
       ["Change", "Expected", "Seen", "Count"],
-      tally(
+      frequent(
         completed.flatMap((c) =>
           c.b.results
             .filter((r) => r.expected && !(r.verdictMatches && r.reasonMatches && r.checkMatches))
@@ -195,7 +202,7 @@ export function e0Report({ meta, completed, groups, counts, durationSeconds, not
               ].join("\u0000"),
             ),
         ),
-      ).map(([key, n]) => [...key.split("\u0000"), n]),
+      ).map(([key, n]) => (key ? [...key.split("\u0000"), n] : ["other combinations", "", "", n])),
     ),
     `${sum(completed.map((c) => c.b.unspecified.filter((u) => u.actual).length))} of ${sum(completed.map((c) => c.b.tried))} changes have two defensible readings in the specifications and are not scored.`,
     "",
