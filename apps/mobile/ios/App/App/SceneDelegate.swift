@@ -17,7 +17,16 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let controller = MainViewController()
         // AUTHORED-BY Claude Opus 5.6: a cold launch from a quick action, before the view loads.
         if let shortcut = connectionOptions.shortcutItem { controller.open(shortcut: shortcut.type) }
-        window?.rootViewController = controller
+        // A link that launched the app, likewise.
+        if let link = connectionOptions.urlContexts.first?.url { controller.open(link: link) }
+        do {
+            try controller.prepare()
+            window?.rootViewController = controller
+        } catch {
+            window?.rootViewController = StartFailureController(
+                prepare: controller.prepare, clear: MainViewController.clearSignIns,
+                started: { [weak self] in self?.window?.rootViewController = controller })
+        }
         #endif
         window?.makeKeyAndVisible()
 
@@ -32,6 +41,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        // AUTHORED-BY Claude Opus 5.6: a link opened while the app is running.
+        if let link = URLContexts.first?.url {
+            (window?.rootViewController as? MainViewController)?.open(link: link)
+        }
         SceneDelegateProxy.shared.scene(scene, openURLContexts: URLContexts)
     }
 

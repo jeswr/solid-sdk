@@ -1018,6 +1018,9 @@ describe("native Solid shell over pod-auth", () => {
           code: "cancelled",
         });
         expect(h.manager.add).toHaveBeenCalledOnce();
+        // The new grant used to stay stored, so the next start opened the account by itself.
+        expect(h.manager.remove).toHaveBeenCalledExactlyOnceWith(alice.webId);
+        expect(await h.backend.restoreAll()).toEqual([]);
       });
 
       it("a WebID sign-in is not cancelled by another account's refusal", async () => {
