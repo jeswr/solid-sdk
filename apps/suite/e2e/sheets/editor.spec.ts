@@ -205,6 +205,9 @@ test("persists a cell comment and its workbook anchor across reload", async ({ p
   await chooseFrom(page, "Insert", "Comment");
   await expect(page.getByLabel("Comment on B3")).toBeFocused();
   await page.getByLabel("Comment on B3").fill("Review this cell");
+  // Asking for a comment again used to wipe what was typed.
+  await chooseFrom(page, "Insert", "Comment");
+  await expect(page.getByLabel("Comment on B3")).toHaveValue("Review this cell");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByText("Comment sent.", { exact: true })).toBeVisible();
   await expect(page.getByText("Review this cell", { exact: true })).toBeVisible();
