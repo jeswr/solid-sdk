@@ -52,7 +52,11 @@ export function StrandedDrafts({ resume }: { resume: (stranded: StrandedDraft) =
         variant="outline"
         onClick={() =>
           downloadMarkdown(
-            stranded.map(({ draft }) => ({ ...draft, created: new Date(draft.created) })),
+            stranded.map(({ draft: { mood, created, ...draft } }) => ({
+              ...draft,
+              created: new Date(created),
+              ...(mood ? { mood } : {}),
+            })),
             "earlier-drafts.md",
           )
         }

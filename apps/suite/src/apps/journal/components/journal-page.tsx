@@ -28,6 +28,7 @@ import {
   Ellipsis,
   FileDown,
   FileUp,
+  Images,
   LockKeyhole,
   MapPin,
   Plus,
@@ -70,6 +71,7 @@ import { ImportDialog } from "./import-dialog";
 import { MoodIcon, moodName } from "./mood";
 import { MoodsView } from "./moods-view";
 import { Photo } from "./photo";
+import { PhotosView } from "./photos-view";
 import { PrintView } from "./print-view";
 import { PrivacyRepair } from "./privacy-repair";
 import { Reader } from "./reader";
@@ -79,6 +81,7 @@ import { downloadMarkdown, UnsavedChanges } from "./unsaved-changes";
 const VIEWS = [
   { key: "timeline", label: "Entries", icon: BookOpen },
   { key: "calendar", label: "Calendar", icon: CalendarDays },
+  { key: "photos", label: "Photos", icon: Images },
   { key: "moods", label: "Moods", icon: Smile },
 ] as const;
 type View = (typeof VIEWS)[number]["key"];
@@ -722,6 +725,13 @@ export function JournalPage() {
             timeZone={timeZone}
             today={today}
             select={(day) => filter({ ...cleared, search: "", day })}
+          />
+        ) : view === "photos" ? (
+          <PhotosView
+            entries={entries}
+            timeZone={timeZone}
+            open={openEntry}
+            write={() => newEntry()}
           />
         ) : view === "moods" ? (
           <MoodsView entries={entries} now={now} timeZone={timeZone} />

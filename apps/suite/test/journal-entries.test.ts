@@ -12,6 +12,7 @@ import {
   moodMonths,
   PROMPTS,
   periodName,
+  photosByMonth,
   promptFor,
   relativeDay,
   timeOfDay,
@@ -158,4 +159,27 @@ it("suggests every prompt in turn, starting from a different one each day", () =
   const seen = PROMPTS.map((_, skip) => promptFor("2026-12-23", skip));
   expect(new Set(seen)).toEqual(new Set(PROMPTS));
   expect(promptFor("2026-12-24", 0)).toBe(promptFor("2026-12-23", 1));
+});
+
+it("lists photos newest first by month, a page at a time, and counts them all", () => {
+  const at = (created: string, images?: string[]) => ({
+    text: "x",
+    created: new Date(created),
+    ...(images ? { images } : {}),
+  });
+  const march = at("2026-03-02T09:00:00Z", ["https://p.example/1", "https://p.example/2"]);
+  // Late on the last of January in UTC is already February in Berlin.
+  const february = at("2026-01-31T23:30:00Z", ["https://p.example/3"]);
+  const entries = [march, at("2026-02-10T09:00:00Z"), february];
+  const { months, total } = photosByMonth(entries, "Europe/Berlin", 10);
+  expect(total).toBe(3);
+  expect(months.map(({ month, photos }) => [month, photos.map(({ number }) => number)])).toEqual([
+    ["2026-03", [1, 2]],
+    ["2026-02", [1]],
+  ]);
+  expect(months[0]?.name).toContain("2026");
+  expect(months[1]?.photos[0]).toMatchObject({ url: "https://p.example/3", entry: february });
+  const first = photosByMonth(entries, "Europe/Berlin", 1);
+  expect(first.total).toBe(3);
+  expect(first.months.flatMap(({ photos }) => photos)).toHaveLength(1);
 });

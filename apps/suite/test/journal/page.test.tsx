@@ -65,6 +65,7 @@ beforeEach(() => {
       disconnect() {}
     },
   );
+  asked.search = "";
   localStorage.clear();
   history.replaceState(null, "", "/journal");
   host = document.createElement("div");
@@ -646,6 +647,7 @@ it("moves between views by links that say which is open", async () => {
   expect(links.map((node) => node.getAttribute("href"))).toEqual([
     "?",
     "?view=calendar",
+    "?view=photos",
     "?view=moods",
   ]);
   await act(async () => links[1]?.click());
@@ -701,4 +703,25 @@ it("offers a draft from the storage the account left, and saves nothing by itsel
   // It is this storage's draft now, without the photo that only the old storage has.
   expect(state.drafts.getSnapshot()).toMatchObject([{ text: "Half a thought", images: [] }]);
   expect(state.controller.save).not.toHaveBeenCalled();
+});
+
+it("shows every photo by month, and opens the entry a photo belongs to", async () => {
+  state.entries = [{ ...entry, images: ["https://pod.example/journal/photos/a.jpg"] }];
+  state.photo = () => new Promise(() => {});
+  asked.search = "view=photos";
+  await render();
+  const wall = host.querySelector('section[aria-label="Photos"]');
+  expect(wall?.textContent).toContain("1 photo");
+  const photo = [...(wall?.querySelectorAll<HTMLButtonElement>(".jn-wall button") ?? [])];
+  expect(photo.map((node) => node.getAttribute("aria-label"))).toEqual([
+    expect.stringMatching(/^Photo 1 from “A good day”, /),
+  ]);
+  await act(async () => photo[0]?.click());
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("My notes");
+});
+
+it("says what the photos page is for when there are none", async () => {
+  asked.search = "view=photos";
+  await render();
+  expect(host.textContent).toContain("Add photos to an entry and they will all be here.");
 });
