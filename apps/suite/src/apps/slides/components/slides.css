@@ -1284,6 +1284,31 @@
 .sld-print-deck[data-ratio="4:3"] {
   width: 10in;
 }
+.sld-print-deck[data-notes] {
+  /* Paper is white, whatever the screen is. */
+  color-scheme: light;
+  width: 7in;
+}
+.sld-print-deck[data-notes] .sld-frame {
+  outline: 1px solid color-mix(in srgb, CanvasText 40%, Canvas);
+  outline-offset: -1px;
+}
+.sld-print-notes {
+  padding-top: 0.2in;
+  color: CanvasText;
+  font-size: 12pt;
+  line-height: 1.5;
+}
+.sld-print-notes p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sld-print-notes p:first-child {
+  padding-bottom: 0.12in;
+  color: color-mix(in srgb, CanvasText 67%, Canvas);
+  font-size: 9pt;
+}
 @media print {
   /* Named: a plain @page would set every app's paper, as styles stay loaded between apps. */
   @page suite-slides {
@@ -1294,11 +1319,18 @@
     size: 10in 7.5in;
     margin: 0;
   }
+  @page suite-slides-notes {
+    size: portrait;
+    margin: 0.6in;
+  }
   body:has(> .sld-print-deck) {
     page: suite-slides;
   }
   body:has(> .sld-print-deck[data-ratio="4:3"]) {
     page: suite-slides-standard;
+  }
+  body:has(> .sld-print-deck[data-notes]) {
+    page: suite-slides-notes;
   }
   body:has(> .sld-print-deck) > :not(.sld-print-deck) {
     display: none !important;
@@ -1312,6 +1344,18 @@
     height: 7.5in;
     overflow: hidden;
     print-color-adjust: exact;
+  }
+  .sld-print-deck[data-notes] {
+    width: auto;
+  }
+  /* Long notes go on to another sheet. */
+  .sld-print-deck[data-notes] .sld-print-page {
+    break-inside: auto;
+    height: auto;
+    overflow: visible;
+  }
+  .sld-print-deck[data-notes] .sld-frame {
+    break-inside: avoid;
   }
   .sld-print-page:last-child {
     break-after: auto;
