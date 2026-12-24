@@ -191,7 +191,7 @@ describe("what a card says beyond its signature", () => {
   });
 });
 const displays = {
-  MALFORMED: ["invalid", "Signature invalid / not from this issuer"],
+  MALFORMED: ["invalid", "Can't confirm that the issuer signed all of this"],
   NO_PROOF: ["invalid", "Signature invalid / not from this issuer"],
   UNKNOWN_CRYPTOSUITE: ["invalid", "Signature invalid / not from this issuer"],
   INVALID_SIGNATURE: ["invalid", "Signature invalid / not from this issuer"],

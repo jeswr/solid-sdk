@@ -105,19 +105,15 @@ export function verificationDisplay(result: VerificationResult, issuer: string):
         "Signature, issuer key control, dates and any supplied revocation status checked. This does not establish that the issuer is a trusted authority.",
     };
   const codes = result.errors.map((error) => error.code);
-  const invalid = [
-    "INVALID_SIGNATURE",
-    "ISSUER_MISMATCH",
-    "MALFORMED",
-    "NO_PROOF",
-    "UNKNOWN_CRYPTOSUITE",
-  ];
+  const invalid = ["INVALID_SIGNATURE", "ISSUER_MISMATCH", "NO_PROOF", "UNKNOWN_CRYPTOSUITE"];
   // A proof made for another purpose or over different related content does not
   // authenticate this credential for this use; it is never merely "could not check".
   const misused = ["PROOF_PURPOSE_MISMATCH", "RELATED_RESOURCE_MISMATCH"];
   const forged = codes.some((code) => invalid.includes(code));
+  // The signature may be good; something on the card isn't in a form that it can cover.
+  const malformed = codes.includes("MALFORMED");
   const state =
-    forged || codes.some((code) => misused.includes(code))
+    forged || malformed || codes.some((code) => misused.includes(code))
       ? "invalid"
       : codes.includes("STATUS_REVOKED")
         ? "revoked"
@@ -139,7 +135,11 @@ export function verificationDisplay(result: VerificationResult, issuer: string):
   return {
     state,
     title:
-      state === "invalid" && !forged ? "Signature invalid / not valid for this use" : titles[state],
+      state !== "invalid" || forged
+        ? titles[state]
+        : malformed
+          ? "Can't confirm that the issuer signed all of this"
+          : "Signature invalid / not valid for this use",
     reason:
       result.errors.map((error) => error.message).join("; ") ||
       "The verifier did not return a complete result.",
