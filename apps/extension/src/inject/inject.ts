@@ -319,6 +319,7 @@ function installSolidInjection(): void {
     const source = snapInit?.body;
     let snapInput = urlLike(input) ? input.href : input;
     let method: string;
+    let cache: RequestCache;
     const headers = new Headers(snapInit?.headers ?? request?.headers);
     let body: string | undefined;
     let bodyBase64: string | undefined;
@@ -365,6 +366,7 @@ function installSolidInjection(): void {
       );
       snapInput = request ? normalized : normalized.url;
       method = normalized.method;
+      cache = normalized.cache;
       if (source != null) {
         if (typeof source === 'string') {
           validateBodyFields(source, undefined);
@@ -427,6 +429,7 @@ function installSolidInjection(): void {
         headers: Object.fromEntries(headers.entries()),
         ...(body !== undefined ? { body } : {}),
         ...(bodyBase64 !== undefined ? { bodyBase64 } : {}),
+        ...(cache && cache !== 'default' ? { cache } : {}),
         autoDivert,
       });
     });

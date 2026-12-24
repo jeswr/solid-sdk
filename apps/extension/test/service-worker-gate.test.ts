@@ -1396,6 +1396,10 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
         sender as CapturedSender,
       );
     const page = { id: EXTENSION_ID, origin: 'https://evil.example', url: 'https://evil.example/' };
+    const usedBefore = async () => {
+      const state = await sendMessage({ type: 'SOLID_GET_STATE' }, PROFILE_OWNER);
+      return (state.recentAccounts as { webId: string }[]).map(({ webId }) => webId);
+    };
     // Even as the only account, it stays marked as the website's.
     expect((await byPage(page)).ok).toBe(true);
     expect((await list()).added).toEqual([theirs.session.webId]);
@@ -1403,6 +1407,7 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     next = mine;
     await profileMessage('SOLID_PROFILE_ADD', { address: mine.session.webId });
     expect((await list()).chosen).toBe(mine.session.webId);
+    expect(await usedBefore()).toEqual([mine.session.webId]);
     next = theirs;
     for (const sender of [page, { ...page, frameId: 7 }, { ...page, origin: 'null' }, {}]) {
       await byPage(sender);
@@ -1414,6 +1419,7 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     // The person signing in to it themselves is a choice.
     await profileMessage('SOLID_LOGIN', { webId: theirs.session.webId });
     expect(await list()).toEqual({ added: [], chosen: theirs.session.webId });
+    expect(await usedBefore()).toEqual([theirs.session.webId, mine.session.webId]);
   });
 
   it('holds an account used before to that account, and lets a typed address be either', async () => {

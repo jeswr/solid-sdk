@@ -437,4 +437,20 @@ describe('the sign-in form', () => {
     await settle();
     expect(signIn).toHaveBeenCalledWith('https://b.example/#me', true);
   });
+  // A profile chooses its own name, so two accounts can look the same.
+  it('shows the full address where two accounts used before have the same name', () => {
+    const { form } = mount({ ok: true });
+    form.setRecent([
+      { webId: 'https://a.example/me#me', name: 'Alex Reed', photoUrl: null },
+      { webId: 'https://b.example/me#me', name: 'alex\u202e \n reed', photoUrl: null },
+      { webId: 'https://c.example/me#me', name: 'Sam', photoUrl: null },
+    ]);
+    expect(
+      [...root.querySelectorAll('#sign-in-recent button')].map((button) => button.textContent),
+    ).toEqual([
+      'Alex Reed https://a.example/me#me',
+      'alex reed https://b.example/me#me',
+      'Sam c.example',
+    ]);
+  });
 });

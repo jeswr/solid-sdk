@@ -30,6 +30,8 @@ export interface FetchRequest {
   readonly body?: string;
   /** Binary request bytes as standard base64 (at most 25 MiB raw), exclusive with body. */
   readonly bodyBase64?: string;
+  /** The page's cache mode, absent when it named none. */
+  readonly cache?: RequestCache;
   /**
    * The page-supplied requesting origin (`window.location.origin`), stamped by the content
    * script. ADVISORY ONLY — the worker cross-checks it against the browser-attested

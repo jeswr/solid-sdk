@@ -24,6 +24,7 @@ interface PageMessage {
   headers?: Record<string, string>;
   body?: string;
   bodyBase64?: string;
+  cache?: RequestCache;
   webId?: string;
   clientId?: string;
   autoDivert?: boolean;
@@ -92,6 +93,7 @@ window.addEventListener('message', (event) => {
           headers: data.headers ?? {},
           ...(data.body !== undefined ? { body: data.body } : {}),
           ...(data.bodyBase64 !== undefined ? { bodyBase64: data.bodyBase64 } : {}),
+          ...(data.cache !== undefined ? { cache: data.cache } : {}),
           // Forward whether this was the best-effort global-fetch patch (autoDivert) vs an
           // explicit window.solid.fetch — drives the SW's native-passthrough-vs-403 choice
           // (High #1). It is a behaviour HINT, never a security input: the SW still runs the

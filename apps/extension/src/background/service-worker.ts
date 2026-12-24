@@ -128,6 +128,7 @@ import {
   loadClientIds,
   loadRecentAccounts,
   loadSaveDefaults,
+  forgetRecentAccount,
   rememberAccount,
   type StoredSession,
   saveClientId,
@@ -791,6 +792,16 @@ async function handleFetch(
   return handleProfileFetch(message, sender, requestingOrigin, null);
 }
 
+const CACHE_MODES: ReadonlySet<unknown> = new Set<RequestCache>([
+  'no-store',
+  'reload',
+  'no-cache',
+  'force-cache',
+]);
+/** The message comes from a page, so any other value counts as not naming a mode. */
+const pageCacheMode = (cache: unknown): RequestCache | undefined =>
+  CACHE_MODES.has(cache) ? (cache as RequestCache) : undefined;
+
 async function handleProfileFetch(
   message: FetchRequest,
   sender: MessageSender | undefined,
@@ -881,6 +892,7 @@ async function handleProfileFetch(
           body,
           nonce: n,
           signal,
+          cache: pageCacheMode(message.cache),
           authorize: async (hopUrl, hopMethod) => {
             const latest = await gate(hopUrl, hopMethod);
             if ('deny' in latest) throw new Error(await latest.deny.text());
@@ -1266,7 +1278,8 @@ function commitLogin(
       // The store applies the limit on accounts again, now that the provider has named this one.
       const profile = await store.login(session, keyPair, { webId, name, photoUrl }, byPage);
       if (makeDefault && !byPage) await store.setDefault(profile.id);
-      await rememberAccount({ webId, name, photoUrl });
+      // "Used before" lists the person's own choices, so an account a page added stays out of it.
+      if (!profile.addedByPage) await rememberAccount({ webId, name, photoUrl });
       void refreshProfile(profile.id, webId);
     };
     if (existing) await withProfileLifecycle(existing.id, commit);
@@ -1274,6 +1287,13 @@ function commitLogin(
   });
   loginCommits = run.catch(() => {});
   return run;
+}
+
+/** Accounts used before, without any that only a page has vouched for. */
+async function chosenRecentAccounts() {
+  const { profiles } = await (await getProfiles()).list();
+  const added = new Set(profiles.filter((p) => p.addedByPage).map((p) => p.webId));
+  return (await loadRecentAccounts()).filter(({ webId }) => !added.has(webId));
 }
 
 /** What to sign in to, from the extension's own form or from a request that names an account. */
@@ -1372,6 +1392,8 @@ async function handleProfiles(
           withProfileLifecycle(message.profileId, async () => {
             try {
               await forgetProfileUse(message.profileId);
+              const { profile } = await store.get(message.profileId);
+              if (profile.addedByPage) await forgetRecentAccount(profile.webId);
               await store.remove(message.profileId);
             } finally {
               await syncOriginGrants();
@@ -1480,7 +1502,7 @@ async function handleGetState(
   const profile = ctx ? (await (await getProfiles()).get(ctx.profileId)).profile : null;
 
   if (isExtensionContext(sender)) {
-    const recentAccounts = await loadRecentAccounts();
+    const recentAccounts = await chosenRecentAccounts();
     const failure = signInError;
     signInError = undefined;
     return {

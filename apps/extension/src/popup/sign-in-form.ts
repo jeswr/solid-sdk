@@ -6,6 +6,7 @@
  */
 import { KNOWN_PROVIDERS } from '@jeswr/pod-auth/directory';
 import type { ActionResult, SessionState, SignInRequest } from '../shared/messages';
+import { plainText } from '../shared/plain-text';
 
 type RecentAccount = SessionState['recentAccounts'][number];
 
@@ -144,8 +145,15 @@ export function mountSignInForm(
     setRecent(accounts) {
       const section = get('sign-in-recent');
       section.hidden = accounts.length === 0;
+      // The name comes from the account's own profile, so it may copy another account's.
+      const shown = accounts.slice(0, 3).map(({ webId, name }) => ({
+        webId,
+        name: plainText(name ?? '', 60),
+      }));
+      const sameName = (name: string) =>
+        shown.filter((other) => other.name.toLowerCase() === name.toLowerCase()).length > 1;
       section.querySelector('ul')!.replaceChildren(
-        ...accounts.slice(0, 3).map((account) => {
+        ...shown.map((account) => {
           const button = doc.createElement('button');
           button.type = 'button';
           button.className = 'choice';
@@ -153,7 +161,7 @@ export function mountSignInForm(
           text.className = 'choice-text';
           const name = doc.createElement('strong');
           const small = doc.createElement('small');
-          small.textContent = host(account.webId);
+          small.textContent = sameName(account.name) ? account.webId : host(account.webId);
           name.textContent = account.name || small.textContent;
           text.append(name);
           if (account.name) text.append(' ', small);
