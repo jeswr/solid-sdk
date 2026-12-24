@@ -23,6 +23,7 @@ import {
 import { appFolderFetch } from "@/lib/app-folder";
 import { demoPublicFetch } from "@/lib/demo-pod/constants";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import {
   ChatClient,
@@ -370,6 +371,7 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
   return <Context value={value}>{children}</Context>;
 }
 export function useChat() {
+  useDateRefresh();
   const value = useContext(Context);
   if (!value) throw new Error("ChatProvider is required");
   return value;
@@ -522,42 +524,57 @@ export function useMessages(url: string, since?: string) {
   const [paging, setPaging] = useState({ url, pages: 1 });
   const pages = paging.url === url ? paging.pages : 1;
   const result = useAsync(
-    useCallback(async () => {
-      let before = new Date();
-      const all: Message[] = [];
-      let next: Date | null = null;
-      for (let page = 0; page < pages; page++) {
-        const result = await client.messages(url, {
-          before,
-          ...(since ? { since: new Date(since) } : {}),
-        });
-        all.push(...result.messages);
-        next = result.next;
-        if (!next) break;
-        before = next;
-        // A room quiet for more than a week opens at its last conversation, not on a blank page.
-        if (!page && !all.length) {
-          const latest = await client
-            .latestMessage(url, { withBlocked: true })
-            .catch(() => undefined);
-          const at = new Date(latest?.published ?? NaN);
-          if (at.getTime() < next.getTime() + 86_400_000) {
-            const week = await client.messages(url, {
-              before: at,
+    useCallback(
+      async (signal: AbortSignal) => {
+        let before = new Date();
+        const all: Message[] = [];
+        let next: Date | null = null;
+        for (let page = 0; page < pages; page++) {
+          const had = all.length;
+          for (;;) {
+            const result = await client.messages(url, {
+              before,
               ...(since ? { since: new Date(since) } : {}),
             });
-            all.push(...week.messages);
-            next = week.next;
-            if (!next) break;
-            before = next;
+            all.push(...result.messages);
+            next = result.next;
+            if (next) before = next;
+            // "Load earlier messages" shows some if there are any: a quiet time is passed over.
+            if (!page || !next || all.length > had) break;
+            const day = await client.dayBefore(url, next, signal).catch(() => undefined);
+            signal.throwIfAborted();
+            if (day === undefined) break;
+            next = day;
+            if (!day) break;
+            before = day;
+          }
+          if (!next) break;
+          // A room quiet for more than a week opens at its last conversation, not on a blank page.
+          if (!page && !all.length) {
+            const latest = await client
+              .latestMessage(url, { withBlocked: true })
+              .catch(() => undefined);
+            const at = new Date(latest?.published ?? NaN);
+            if (at.getTime() < next.getTime() + 86_400_000) {
+              const week = await client.messages(url, {
+                before: at,
+                ...(since ? { since: new Date(since) } : {}),
+              });
+              all.push(...week.messages);
+              next = week.next;
+              if (!next) break;
+              before = next;
+            }
           }
         }
-      }
-      const messages = [...new Map(all.map((message) => [message.id, message])).values()].sort(
-        (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
-      );
-      return { messages, next };
-    }, [client, url, pages, since]),
+        const messages = [...new Map(all.map((message) => [message.id, message])).values()].sort(
+          (a, b) =>
+            (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
+        );
+        return { messages, next };
+      },
+      [client, url, pages, since],
+    ),
     true,
     resource,
   );
