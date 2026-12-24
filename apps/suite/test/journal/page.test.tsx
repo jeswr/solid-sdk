@@ -1,17 +1,43 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import type { JournalEntry } from "@jeswr/solid-journal";
-import { act } from "react";
+import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { JournalPage } from "../../src/apps/journal/components/journal-page";
+import { createJournalDrafts } from "../../src/apps/journal/lib/drafts";
 import type { useJournal } from "../../src/apps/journal/state/journal-context";
 
-vi.mock("../../src/apps/journal/state/journal-context", () => ({ useJournal: () => state }));
+vi.mock("../../src/apps/journal/state/journal-context", () => ({
+  useJournal: () => state,
+  useDrafts: () => useSyncExternalStore(state.drafts.subscribe, state.drafts.getSnapshot),
+}));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/shell/app-frame", () => ({
+  AppFrame: ({ children, sidebar, search }: FrameProps) => (
+    <div>
+      <button type="button" onClick={() => search.onSubmit(searched)}>
+        Search from the header
+      </button>
+      <aside>{sidebar}</aside>
+      <main>{children}</main>
+    </div>
+  ),
   AppHeading: ({ children }: { children: React.ReactNode }) => <h1>{children}</h1>,
 }));
 vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => "online" }));
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { dismiss: vi.fn() }));
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<typeof import("@jeswr/suite-ui")>()),
+  toast,
+}));
+interface FrameProps {
+  children: React.ReactNode;
+  sidebar: React.ReactNode;
+  search: { onSubmit: (words: string) => void };
+}
+let searched = "";
 const entry: JournalEntry = {
   url: "https://pod.example/journal/one.ttl",
   etag: '"1"',
@@ -19,11 +45,23 @@ const entry: JournalEntry = {
   text: "[My notes](https://example.org/notes)",
   created: new Date("2026-11-11T12:00:00Z"),
 };
+const account = { webId: "https://pod.example/#me", storageUrl: "https://pod.example/" };
+const undo = vi.fn();
 let state: ReturnType<typeof useJournal>;
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  localStorage.clear();
+  history.replaceState(null, "", "/journal");
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -32,6 +70,7 @@ beforeEach(() => {
     loading: false,
     error: false,
     saving: 0,
+    removing: 0,
     failed: [],
     skipped: 0,
     needsPrivacy: false,
@@ -40,11 +79,14 @@ beforeEach(() => {
       makePrivate: vi.fn(),
       discardFailed: vi.fn(),
       retryFailed: vi.fn(),
-      remove: vi.fn(),
+      removeWithUndo: vi.fn(() => undo),
+      takeBack: vi.fn(),
+      saveFailedAsNew: vi.fn(),
       save: vi.fn(),
       overwriteFailed: vi.fn(),
     },
-    store: {},
+    store: { photo: vi.fn(() => new Promise(() => {})) },
+    drafts: createJournalDrafts(() => localStorage, account),
   } as unknown as ReturnType<typeof useJournal>;
 });
 afterEach(async () => {
@@ -55,13 +97,32 @@ async function render() {
   await act(async () => root.render(<JournalPage />));
 }
 function button(name: string) {
-  const value = [...document.querySelectorAll("button")].find((node) => node.textContent === name);
+  const value = [...document.querySelectorAll("button")].find(
+    (node) => (node.getAttribute("aria-label") ?? node.textContent) === name,
+  );
   if (!value) throw new Error(`Button missing: ${name}`);
   return value;
 }
 async function click(name: string) {
-  await act(async () => button(name).click());
+  await act(async () => {
+    button(name).click();
+    // The sidebar closes its drawer before it acts.
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
 }
+async function type(field: HTMLTextAreaElement | HTMLInputElement | null, value: string) {
+  if (!field) throw new Error("Missing field");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")?.set?.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+const words = () => document.querySelector("textarea");
+const remount = async () => {
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await render();
+};
 it("explains privacy repair on the page error state and requires confirmation", async () => {
   state = { ...state, error: true, entries: [], needsPrivacy: true };
   await render();
@@ -134,14 +195,21 @@ it("protects editor preview links and the retained draft after closing the edito
   expect(document.querySelector('[role="dialog"] a')?.getAttribute("target")).toBe("_blank");
 });
 
-it("confirms deletion against the version shown when the user chose to delete", async () => {
+it("deletes at once with Undo", async () => {
   await render();
   await click("A good day");
-  await click("Delete entry");
-  state.entries = [{ ...entry, etag: '"2"', text: "An edit from another tab" }];
-  await render();
-  await click("Delete permanently");
-  expect(state.controller.remove).toHaveBeenCalledExactlyOnceWith(entry);
+  await click("Delete");
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(state.controller.removeWithUndo).toHaveBeenCalledExactlyOnceWith(
+    entry,
+    expect.any(Function),
+    expect.any(Function),
+  );
+  expect(toast).toHaveBeenLastCalledWith("Deleted 'A good day'", expect.anything());
+  toast.mock.lastCall?.[1].action.onClick();
+  expect(undo).toHaveBeenCalledOnce();
+  vi.mocked(state.controller.removeWithUndo).mock.lastCall?.[1]();
+  expect(toast.dismiss).toHaveBeenCalledOnce();
 });
 
 it("keeps new draft text and photos while saving an edit to another entry", async () => {
@@ -173,6 +241,8 @@ it("keeps new draft text and photos while saving an edit to another entry", asyn
     expect.objectContaining({ text }),
     undefined,
     [photo],
+    expect.any(Function),
+    expect.objectContaining({ exact: false }),
   );
 });
 
@@ -184,4 +254,396 @@ it("offers a fresh save for a conflicted new draft and shows registration refusa
   expect(host.textContent).toContain("The space reserved for this draft changed");
   await click("Save as new entry");
   expect(state.controller.overwriteFailed).toHaveBeenCalledExactlyOnceWith(7);
+});
+
+it("keeps typed words through a reload and only forgets them once the pod has the entry", async () => {
+  await render();
+  await click("New entry");
+  expect(document.activeElement).toBe(words());
+  await type(words(), "Words that must not be lost");
+  expect(document.body.textContent).toContain("Draft kept in this browser");
+  // The page goes away with no chance to run anything.
+  await remount();
+  expect(host.textContent).toContain("Words that must not be lost");
+  await click("Continue writing");
+  expect(words()?.value).toBe("Words that must not be lost");
+  await click("Save entry");
+  expect(host.querySelector(".jn-draft")).toBeNull();
+  expect(localStorage).toHaveLength(1);
+  const settled = vi.mocked(state.controller.save).mock.lastCall?.[3];
+  await act(async () => settled?.());
+  expect(localStorage).toHaveLength(0);
+});
+
+it("asks before discarding a draft, and forgets one whose words were all deleted", async () => {
+  await render();
+  await click("New entry");
+  await type(words(), "Not this");
+  await click("Close");
+  await click("Discard");
+  await click("Keep draft");
+  expect(localStorage).toHaveLength(1);
+  await click("Discard");
+  await click("Discard for good");
+  expect(localStorage).toHaveLength(0);
+  await click("New entry");
+  expect(words()?.value).toBe("");
+  await type(words(), "a");
+  await type(words(), "");
+  expect(localStorage).toHaveLength(0);
+});
+
+it("resumes unsaved changes to an entry against the version they began from", async () => {
+  await render();
+  await click("A good day");
+  await click("Edit entry");
+  await type(words(), "My edit");
+  state.entries = [{ ...entry, etag: '"2"', text: "Changed on the phone" }];
+  await remount();
+  expect(host.textContent).toContain("Unsaved changes to “A good day”");
+  await click("Continue writing");
+  expect(words()?.value).toBe("My edit");
+  await click("Save entry");
+  expect(state.controller.save).toHaveBeenLastCalledWith(
+    expect.objectContaining({ text: "My edit", created: entry.created }),
+    expect.objectContaining({ url: entry.url, etag: '"1"' }),
+    [],
+    expect.any(Function),
+    // This page may have saved a newer version itself: the pod must still refuse this one.
+    expect.objectContaining({ exact: true }),
+  );
+});
+
+it("drops the draft of an entry that reached the pod just before the page closed", async () => {
+  await render();
+  await click("New entry");
+  await type(words(), "Saved after all");
+  const [draft] = state.drafts.getSnapshot();
+  state.entries = [
+    {
+      url: "https://pod.example/journal/two.ttl",
+      etag: '"1"',
+      text: "Saved after all",
+      created: new Date(draft?.created as string),
+    },
+  ];
+  await remount();
+  expect(localStorage).toHaveLength(0);
+});
+
+it("saves with Ctrl+Enter, including a tag still being typed", async () => {
+  await render();
+  await click("New entry");
+  await type(words(), "Quick note");
+  const tag = document.querySelector<HTMLInputElement>(".suite-tag-query");
+  await act(async () => tag?.focus());
+  await type(tag, "garden");
+  await act(async () => {
+    tag?.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(state.controller.save).toHaveBeenLastCalledWith(
+    expect.objectContaining({ text: "Quick note", tags: ["garden"] }),
+    undefined,
+    [],
+    expect.any(Function),
+    expect.objectContaining({ exact: false }),
+  );
+});
+
+it("filters by mood and tag together and highlights a search", async () => {
+  state.entries = [
+    { ...entry, mood: "good", tags: ["garden"] },
+    { ...entry, url: `${entry.url}2`, title: "Rain", text: "It rained", mood: "good", tags: [] },
+    { ...entry, url: `${entry.url}3`, title: "Lost keys", mood: "bad", tags: ["garden"] },
+  ];
+  await render();
+  const titles = () => [...host.querySelectorAll(".jn-entry h3")].map((node) => node.textContent);
+  await click("Show good days");
+  expect(titles()).toEqual(["A good day", "Rain"]);
+  await click("#garden");
+  expect(titles()).toEqual(["A good day"]);
+  await click("Clear filter: Good");
+  expect(titles()).toEqual(["A good day", "Lost keys"]);
+  await click("Clear filter: #garden");
+  // One search box, the header's, and its words stay out of the address.
+  expect(host.querySelector("input[type=search]")).toBeNull();
+  searched = "rain";
+  await click("Search from the header");
+  expect(location.search).toBe("");
+  expect(titles()).toEqual(["Rain"]);
+  expect(host.querySelector(".jn-excerpt mark")?.textContent).toBe("rain");
+  await click("Clear filter: “rain”");
+  expect(titles()).toHaveLength(3);
+});
+
+it("turns to the earlier and later entry while reading", async () => {
+  state.entries = [
+    entry,
+    { ...entry, url: `${entry.url}2`, title: "The day before", created: new Date("2026-11-10") },
+  ];
+  await render();
+  await click("A good day");
+  const title = () => document.querySelector(".jn-reader-title")?.textContent;
+  await act(async () => {
+    document
+      .querySelector(".jn-reader")
+      ?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+  });
+  expect(title()).toBe("The day before");
+  await click("LaterA good day");
+  expect(title()).toBe("A good day");
+});
+
+it("offers to write about an empty day chosen in the calendar", async () => {
+  await render();
+  await click("Previous month");
+  const day = [...host.querySelectorAll<HTMLElement>(".jn-calendar-day")].find((node) =>
+    node.getAttribute("aria-label")?.endsWith(": 0 entries"),
+  );
+  await act(async () => day?.click());
+  expect(host.textContent).toContain("Nothing written on");
+  await click("Write about this day");
+  expect(document.querySelector(".jn-when")?.textContent).toContain("12:00");
+});
+
+const photo = (name: string) => new File(["photo"], name, { type: "image/png" });
+async function attach(...chosen: File[]) {
+  const input = [...document.querySelectorAll('[role="dialog"] input[type="file"]')].at(-1);
+  if (!input) throw new Error("Missing photo field");
+  await act(async () => {
+    Object.defineProperty(input, "files", { value: chosen, configurable: true });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+const warnsOnLeaving = () => {
+  const leave = new Event("beforeunload", { cancelable: true });
+  dispatchEvent(leave);
+  return leave.defaultPrevented;
+};
+/** Another tab of the same browser writes to the same draft. */
+const fromAnotherTab = (text: string) =>
+  act(async () => {
+    const [mine] = state.drafts.getSnapshot();
+    if (!mine) throw new Error("Missing draft");
+    const other = createJournalDrafts(() => localStorage, account);
+    other.put({ ...mine, text, updated: mine.updated + 1000 });
+    dispatchEvent(new Event("storage"));
+  });
+
+it("continues with what another tab wrote, not with this tab's older words", async () => {
+  await render();
+  await click("New entry");
+  await type(words(), "A");
+  await click("Close");
+  await fromAnotherTab("A, and two more paragraphs");
+  await click("Continue writing");
+  expect(words()?.value).toBe("A, and two more paragraphs");
+  await type(words(), "A, and two more paragraphs. Done.");
+  expect(state.drafts.getSnapshot()).toMatchObject([{ text: "A, and two more paragraphs. Done." }]);
+});
+
+it("splits a draft that two tabs write at once, so neither overwrites the other", async () => {
+  await render();
+  await click("New entry");
+  await type(words(), "Shared start");
+  await fromAnotherTab("Shared start, their end");
+  await type(words(), "Shared start, my end");
+  expect(document.body.textContent).toContain("now a separate draft");
+  await type(words(), "Shared start, my better end");
+  expect(state.drafts.getSnapshot().map((draft) => draft.text)).toEqual(
+    expect.arrayContaining(["Shared start, their end", "Shared start, my better end"]),
+  );
+  expect(state.drafts.getSnapshot()).toHaveLength(2);
+  await click("Save entry");
+  const settled = vi.mocked(state.controller.save).mock.lastCall?.[3];
+  await act(async () => settled?.());
+  expect(state.drafts.getSnapshot()).toMatchObject([{ text: "Shared start, their end" }]);
+});
+
+it("edits the version that failed to save, with its photos, instead of the old entry", async () => {
+  await render();
+  await click("A good day");
+  await click("Edit entry");
+  await type(words(), "A long rewrite");
+  await click("Save entry");
+  const [data, existing, , settled, options] = vi.mocked(state.controller.save).mock.lastCall ?? [];
+  if (!data || !existing) throw new Error("Missing save");
+  const kept = photo("kept.png");
+  state.failed = [
+    { id: 7, key: entry.url, data, existing, photos: [kept], settled, conflict: false, ...options },
+  ];
+  await render();
+  expect(host.textContent).toContain("Your words are kept in this browser until you sign out");
+  expect(warnsOnLeaving()).toBe(true);
+  await click("A good day");
+  await click("Edit entry");
+  expect(words()?.value).toBe("A long rewrite");
+  expect(state.controller.takeBack).toHaveBeenCalledExactlyOnceWith(7);
+  state.failed = [];
+  await render();
+  await type(words(), "A long rewrite, corrected");
+  await click("Save entry");
+  expect(state.controller.save).toHaveBeenLastCalledWith(
+    expect.objectContaining({ text: "A long rewrite, corrected" }),
+    entry,
+    [kept],
+    expect.any(Function),
+    expect.objectContaining({ draft: options?.draft }),
+  );
+});
+
+it("gives failed words a draft of their own when another tab carried on with theirs", async () => {
+  await render();
+  await click("New entry");
+  await type(words(), "Mine");
+  await click("Save entry");
+  const [data, , , settled, options] = vi.mocked(state.controller.save).mock.lastCall ?? [];
+  if (!data || !options?.draft) throw new Error("Missing save");
+  const sent = state.drafts.stored(options.draft);
+  if (!sent) throw new Error("Missing draft");
+  createJournalDrafts(() => localStorage, account).put({
+    ...sent,
+    text: "Theirs",
+    updated: sent.updated + 1000,
+  });
+  const existing = { ...entry, mood: "good" as const };
+  state.failed = [
+    {
+      id: 7,
+      key: "draft:x",
+      data: { text: "Mine", created: data.created, mood: "good" },
+      existing,
+      conflict: false,
+      settled,
+      ...options,
+    },
+  ];
+  await render();
+  await click("Edit");
+  state.failed = [];
+  await render();
+  expect(words()?.value).toBe("Mine");
+  await type(words(), "Mine, longer");
+  expect(state.drafts.getSnapshot().map((draft) => draft.text)).toEqual(
+    expect.arrayContaining(["Theirs", "Mine, longer"]),
+  );
+  expect(state.drafts.getSnapshot()).toHaveLength(2);
+});
+
+it("lets a new entry that failed be written further", async () => {
+  state.failed = [{ id: 3, key: "draft:x", data: { ...entry, text: "Refused" }, conflict: false }];
+  await render();
+  expect(host.textContent).toContain("This browser can't store your words");
+  await click("Edit");
+  expect(words()?.value).toBe("Refused");
+});
+
+it("offers a new entry for words whose entry was deleted elsewhere", async () => {
+  const existing = { ...entry, url: `${entry.url}-gone` };
+  state.failed = [{ id: 4, key: existing.url, data: entry, existing, conflict: true }];
+  await render();
+  expect(host.textContent).toContain("This entry was deleted somewhere else");
+  expect(host.textContent).not.toContain("Overwrite");
+  await click("Save as new entry");
+  expect(state.controller.saveFailedAsNew).toHaveBeenCalledExactlyOnceWith(4);
+});
+
+it("keeps new photos of every unfinished entry until the page closes, and warns first", async () => {
+  await render();
+  await click("New entry");
+  await type(words(), "With a photo");
+  await attach(photo("one.png"));
+  await click("Close");
+  // An edit whose only change is a photo is unfinished too.
+  await click("A good day");
+  await click("Edit entry");
+  await attach(photo("two.png"));
+  await click("Close");
+  expect(host.textContent).toContain("Unsaved changes to “A good day”");
+  // Writing about another day must not replace the first editor.
+  await click("Previous month");
+  const day = [...host.querySelectorAll<HTMLElement>(".jn-calendar-day")].find((node) =>
+    node.getAttribute("aria-label")?.endsWith(": 0 entries"),
+  );
+  await act(async () => day?.click());
+  await click("Write about this day");
+  await type(words(), "Another day");
+  await click("Close");
+  expect(warnsOnLeaving()).toBe(true);
+  const banner = [...host.querySelectorAll(".jn-draft")].find((node) =>
+    node.textContent?.includes("With a photo"),
+  );
+  expect(banner?.textContent).toContain("New photos are kept until you close this tab");
+  await act(async () => banner?.querySelector("button")?.click());
+  expect(document.querySelector('[role="dialog"] [aria-label="Remove one.png"]')).not.toBeNull();
+  await click("Close");
+  await act(async () =>
+    host.querySelector<HTMLElement>('button[aria-label^="Clear filter: "]')?.click(),
+  );
+  await click("A good day");
+  await click("Edit entry");
+  expect(document.querySelector('[role="dialog"] [aria-label="Remove two.png"]')).not.toBeNull();
+});
+
+it("keeps words and warns when the browser cannot store them", async () => {
+  state.drafts = createJournalDrafts(() => {
+    throw new Error("blocked");
+  }, account);
+  await render();
+  expect(warnsOnLeaving()).toBe(false);
+  await click("A good day");
+  await click("Edit entry");
+  await type(words(), "Only in this page");
+  expect(document.body.textContent).toContain("This browser can't keep a draft");
+  await click("Close");
+  expect(warnsOnLeaving()).toBe(true);
+  expect(host.textContent).toContain("Kept only until you close this tab.");
+  await click("Continue writing");
+  expect(words()?.value).toBe("Only in this page");
+  await click("Close");
+  await click("Discard");
+  await click("Discard for good");
+  expect(warnsOnLeaving()).toBe(false);
+});
+
+it("keeps an old entry's date while the date field is being typed into", async () => {
+  await render();
+  await click("A good day");
+  await click("Edit entry");
+  await act(async () => document.querySelector<HTMLElement>(".jn-when button")?.click());
+  await type(document.querySelector('[aria-label="Date and time"]'), "");
+  await type(words(), "Same day, new words");
+  expect(state.drafts.getSnapshot()).toMatchObject([{ created: entry.created.toISOString() }]);
+});
+
+it("warns while a save or deletion would be cut off by closing the page", async () => {
+  state.saving = 1;
+  await render();
+  expect(warnsOnLeaving()).toBe(true);
+  state = { ...state, saving: 0, removing: 1 };
+  await render();
+  expect(warnsOnLeaving()).toBe(true);
+  state = { ...state, removing: 0 };
+  await render();
+  expect(warnsOnLeaving()).toBe(false);
+});
+
+it("moves between views by links that say which is open", async () => {
+  await render();
+  const links = [...host.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Journal views"] a')];
+  expect(links.map((node) => node.getAttribute("href"))).toEqual([
+    "?",
+    "?view=calendar",
+    "?view=moods",
+  ]);
+  await act(async () => links[1]?.click());
+  expect(location.search).toBe("?view=calendar");
+  expect(links[1]?.getAttribute("aria-current")).toBe("page");
 });

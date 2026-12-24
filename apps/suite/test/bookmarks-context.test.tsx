@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
+import { type BookmarkData, buildBookmark, parseBookmark } from "@jeswr/solid-bookmark";
 import type { BookmarkRepository } from "@jeswr/solid-bookmark/pod";
 import { BookmarkPrivacyError, createBookmarkRepository } from "@jeswr/solid-bookmark/pod";
 import { createPodClient, StorageError } from "@jeswr/storage-client";
@@ -14,7 +15,9 @@ import {
   useBookmarkSnapshot,
   useBookmarks,
 } from "../src/apps/bookmarks/state/bookmarks-context";
+import { undoHovered } from "../src/apps/bookmarks/state/undo-window";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { AccountsContext } from "../src/shell/session/accounts-context";
 
 vi.mock("@jeswr/storage-client", async (original) => ({
   ...(await original<typeof import("@jeswr/storage-client")>()),
@@ -261,7 +264,8 @@ it.each([
   ["unauthenticated", "sign in again"],
   ["forbidden", "Check your permissions"],
   ["rate-limited", "Wait before retrying"],
-  ["network", "rolled back"],
+  ["precondition-failed", "The latest version is shown"],
+  ["network", "Couldn't save your change"],
 ] as const)("explains a %s storage write failure", async (code, message) => {
   const f = fixture();
   vi.mocked(f.repo.update).mockRejectedValueOnce(
@@ -277,6 +281,150 @@ it.each([
     );
     await act(async () => f.host.querySelector("button")?.click());
     expect(notify).toHaveBeenCalledWith(expect.stringContaining(message));
+  } finally {
+    await f.close();
+  }
+});
+it("reads one bookmark's current version for a pod that gives none, and treats a missing one as gone", async () => {
+  const f = fixture();
+  const url = "https://pod.example/one.ttl";
+  const readRdf = vi.fn();
+  vi.mocked(createPodClient).mockResolvedValueOnce({ storage: { readRdf } } as never);
+  const dataset = buildBookmark(url, { url: "https://example.org/" });
+  const data = parseBookmark(url, dataset) as BookmarkData;
+  const version = (etag: string | null) => ({ url, etag, data });
+  vi.mocked(f.repo.list).mockResolvedValue({ items: [version(null)], skipped: [] });
+  readRdf
+    .mockResolvedValueOnce({ dataset, etag: '"read"' })
+    .mockRejectedValue(new StorageError("not-found", { url, method: "GET" }));
+  vi.mocked(f.repo.update).mockResolvedValueOnce(version(null));
+  try {
+    await act(async () =>
+      f.root.render(
+        <BookmarksProvider session={f.session}>
+          <Probe />
+        </BookmarksProvider>,
+      ),
+    );
+    await act(async () => f.host.querySelector("button")?.click());
+    expect(vi.mocked(f.repo.update).mock.calls[0]?.[0].etag).toBe('"read"');
+    expect(notify).not.toHaveBeenCalled();
+    // Deleted elsewhere since: the row goes instead of refusing every retry.
+    await act(async () => f.host.querySelector("button")?.click());
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining("changed somewhere else"));
+    expect(f.host.textContent).toContain("ready:0");
+  } finally {
+    await f.close();
+  }
+});
+it("keeps a bookmark on screen when its newer version cannot be read", async () => {
+  const f = fixture();
+  const readRdf = vi.fn().mockRejectedValue(new Error("offline"));
+  vi.mocked(createPodClient).mockResolvedValueOnce({ storage: { readRdf } } as never);
+  vi.mocked(f.repo.update).mockRejectedValueOnce(
+    new StorageError("precondition-failed", { url: f.session.storageUrl, method: "PUT" }),
+  );
+  try {
+    await act(async () =>
+      f.root.render(
+        <BookmarksProvider session={f.session}>
+          <Probe />
+        </BookmarksProvider>,
+      ),
+    );
+    await act(async () => f.host.querySelector("button")?.click());
+    expect(readRdf).toHaveBeenCalledOnce();
+    expect(f.host.textContent).toContain("ready:1");
+  } finally {
+    await f.close();
+  }
+});
+it("says when an edit fails after leaving Bookmarks, unless the account changed", async () => {
+  // The failure went unreported, so the typed words were gone without a sign.
+  const writeText = vi.fn();
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const isActiveAccount = vi.fn(() => true);
+  const accounts = { active: { id: "alice" }, sessionVersion: 4, isActiveAccount };
+  const leaveMidSave = async (typed: string, shell: unknown) => {
+    const f = fixture();
+    let refuse!: (error: Error) => void;
+    vi.mocked(f.repo.update).mockReturnValueOnce(new Promise((_, no) => (refuse = no)));
+    const Edit = () => {
+      const store = useBookmarks();
+      const patch = typed ? { notes: typed } : { archived: true };
+      const edit = () => void store?.edit(["https://pod.example/one.ttl"], patch);
+      return <button type="button" onClick={edit} />;
+    };
+    await act(async () =>
+      f.root.render(
+        <AccountsContext value={shell as never}>
+          <BookmarksProvider session={{ ...f.session, active: () => false }}>
+            <Edit />
+          </BookmarksProvider>
+        </AccountsContext>,
+      ),
+    );
+    await act(async () => f.host.querySelector("button")?.click());
+    await f.close();
+    await act(async () => refuse(new Error("offline")));
+  };
+  await leaveMidSave("Read chapter two", accounts);
+  expect(isActiveAccount).toHaveBeenCalledWith("alice", 4);
+  const [message, options] = notify.mock.lastCall ?? [];
+  expect(message).toBe("Bookmarks: Couldn't save your change. Try again.");
+  expect(options.id).toMatch(/^bookmarks\.unsaved:https:\/\/pod\.example\/profile#me:./);
+  options.action.onClick();
+  expect(writeText).toHaveBeenCalledExactlyOnceWith("Read chapter two");
+  // Someone else may be at this browser by the time the button is pressed.
+  isActiveAccount.mockReturnValueOnce(false);
+  options.action.onClick();
+  expect(writeText).toHaveBeenCalledOnce();
+  await leaveMidSave("", null);
+  expect(notify.mock.lastCall?.[1]).toEqual({
+    id: expect.any(String),
+    duration: Number.POSITIVE_INFINITY,
+  });
+  notify.mockClear();
+  isActiveAccount.mockReturnValue(false);
+  await leaveMidSave("Private", accounts);
+  expect(notify).not.toHaveBeenCalled();
+});
+it("says how many bookmarks a partly failed change left", async () => {
+  const f = fixture();
+  const items = ["one", "two", "three"].map((id) => ({
+    url: `https://pod.example/${id}.ttl`,
+    etag: '"1"',
+    data: { url: `https://example.org/${id}`, tags: ["old"] },
+  }));
+  vi.mocked(f.repo.list).mockResolvedValue({ items, skipped: [] });
+  vi.mocked(f.repo.update)
+    .mockImplementationOnce(async (record, patch) => ({
+      ...record,
+      data: { ...record.data, ...patch },
+    }))
+    .mockRejectedValueOnce(
+      new StorageError("rate-limited", { url: f.session.storageUrl, method: "PUT" }),
+    );
+  function Rename() {
+    const store = useBookmarks();
+    return (
+      <button type="button" onClick={() => void store?.retag("old", "new")}>
+        Rename
+      </button>
+    );
+  }
+  try {
+    await act(async () =>
+      f.root.render(
+        <BookmarksProvider session={f.session}>
+          <Rename />
+        </BookmarksProvider>,
+      ),
+    );
+    await act(async () => f.host.querySelector("button")?.click());
+    expect(notify).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("2 of 3 bookmarks were left as they were"),
+    );
   } finally {
     await f.close();
   }
@@ -396,4 +544,8 @@ it("ignores initialisation that completes after teardown", async () => {
   await f.close();
   await act(async () => finish());
   expect(f.repo.list).not.toHaveBeenCalled();
+});
+
+it("knows whether Undo is under the pointer", () => {
+  expect(undoHovered()).toBe(false);
 });

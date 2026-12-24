@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+import { boundLinks, detachDeleted, followMoved, withLabels } from "./connect.js";
 import { elementCentre, localBounds, rotatePoint } from "./geometry.js";
+import { pruneFiles } from "./images.js";
 import { validateScene } from "./parse.js";
 import {
   DEFAULT_STYLE,
@@ -74,7 +76,8 @@ export function createElement(
       : {}),
     ...(type === "freedraw" ? { pressures: [], simulatePressure: true } : {}),
     ...(type === "image" ? { fileId: null, status: "saved", scale: [1, 1] } : {}),
-    ...options,
+    // Copied, so two shapes made with the same options never share an object.
+    ...structuredClone(options),
   };
   validateScene({ type: "excalidraw", version: 2, elements: [element], appState: {}, files: {} });
   return element;
@@ -144,7 +147,12 @@ export function text(x: number, y: number, value: string, style: Partial<SceneEl
 }
 export const imageReference = (x: number, y: number, w: number, h: number, fileId: string) =>
   createElement("image", x, y, w, h, { fileId });
-function changed(e: SceneElement, patch: Partial<SceneElement>, revision: Revision): SceneElement {
+/** A revised copy: the version always advances, and identity never changes. */
+export function changed(
+  e: SceneElement,
+  patch: Partial<SceneElement>,
+  revision: Revision,
+): SceneElement {
   return {
     ...e,
     ...patch,
@@ -155,8 +163,23 @@ function changed(e: SceneElement, patch: Partial<SceneElement>, revision: Revisi
     updated: revision.now ?? Date.now(),
   };
 }
+/** Whether the scene has no room for this many more shapes. Deleted ones take none. */
+export function isFull(scene: Scene, more = 1): boolean {
+  return dropDeleted(scene).elements.length + more > LIMITS.elements;
+}
+/**
+ * The scene without shapes already deleted, as Excalidraw writes its files: they would count
+ * towards the limit, and their text could still be read. Element types this package does not know
+ * are left alone.
+ */
+export function dropDeleted(scene: Scene): Scene {
+  const elements = scene.elements.filter(
+    (e) => !(e.isDeleted === true && (ELEMENT_TYPES as readonly string[]).includes(e.type)),
+  );
+  return elements.length === scene.elements.length ? scene : { ...scene, elements };
+}
 export function addElement(scene: Scene, element: SceneElement, revision: Revision = {}): Scene {
-  if (scene.elements.length >= LIMITS.elements) throw new TypeError("Too many elements");
+  if (isFull(scene)) throw new TypeError("Too many elements");
   const next = { ...scene, elements: [...scene.elements, element] };
   if (!revision.preview) validateScene(next);
   return next;
@@ -177,16 +200,38 @@ export function updateElements(
   if (!revision.preview) validateScene(next);
   return next;
 }
-export const deleteElements = (scene: Scene, ids: readonly string[], revision?: Revision) =>
-  updateElements(scene, ids, { isDeleted: true }, revision);
+/** Deletes shapes with their labels, and releases arrows and picture data that relied on them. */
+export function deleteElements(scene: Scene, ids: readonly string[], revision: Revision = {}) {
+  const next = updateElements(scene, withLabels(scene, ids), { isDeleted: true }, revision);
+  return pruneFiles(detachDeleted(next, revision));
+}
+/** Moves shapes with their labels. Arrows attached to them follow; an arrow moved alone lets go. */
 export function moveElements(
   scene: Scene,
   ids: readonly string[],
   dx: number,
   dy: number,
-  revision?: Revision,
+  revision: Revision = {},
 ) {
-  return updateElements(scene, ids, (e) => ({ x: e.x + dx, y: e.y + dy }), revision);
+  return shiftElements(scene, new Map(ids.map((id) => [id, [dx, dy]])), revision);
+}
+/** Moves each shape by its own amount, in one step however many there are. */
+export function shiftElements(
+  scene: Scene,
+  by: ReadonlyMap<string, Point>,
+  revision: Revision = {},
+) {
+  const all = withLabels(scene, [...by.keys()]);
+  const next = updateElements(
+    scene,
+    all,
+    (e) => {
+      const [dx, dy] = (by.get(e.id) ?? by.get(e.containerId as string)) as Point;
+      return { x: e.x + dx, y: e.y + dy };
+    },
+    revision,
+  );
+  return followMoved(next, all, revision);
 }
 function checkSize(width: number, height: number) {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width < 0 || height < 0)
@@ -241,7 +286,7 @@ export function reorderElements(
   direction: "front" | "back",
   revision: Revision = {},
 ): Scene {
-  const selected = new Set(ids);
+  const selected = new Set(withLabels(scene, ids));
   const rest = scene.elements.filter((e) => !selected.has(e.id));
   const chosen = scene.elements
     .filter((e) => selected.has(e.id))
@@ -261,7 +306,7 @@ export function groupElements(
 ) {
   return updateElements(
     scene,
-    ids,
+    withLabels(scene, ids),
     (e) => ({ groupIds: groupId === null ? [] : [...e.groupIds, groupId] }),
     revision,
   );
@@ -269,13 +314,14 @@ export function groupElements(
 export function duplicateElements(
   scene: Scene,
   ids: readonly string[],
-  offset = 24,
+  offset: number | Point = 24,
   revision: Revision = {},
   destination: Scene = scene,
 ): { scene: Scene; ids: string[] } {
-  const chosen = scene.elements.filter((e) => ids.includes(e.id) && !e.isDeleted);
-  if (destination.elements.length + chosen.length > LIMITS.elements)
-    throw new TypeError("Too many elements");
+  const [dx, dy] = typeof offset === "number" ? [offset, offset] : offset;
+  const selected = new Set(withLabels(scene, ids));
+  const chosen = scene.elements.filter((e) => selected.has(e.id) && !e.isDeleted);
+  if (isFull(destination, chosen.length)) throw new TypeError("Too many elements");
   const mapping = new Map(chosen.map((e) => [e.id, newId()]));
   const groups = new Map(chosen.flatMap((e) => e.groupIds ?? []).map((g) => [g, newId()]));
   const copies = chosen.map((e) => {
@@ -290,9 +336,9 @@ export function duplicateElements(
           : null;
     }
     copy.boundElements = Array.isArray(copy.boundElements)
-      ? copy.boundElements
-          .filter((b: { id: string }) => mapping.has(b.id))
-          .map((b: { id: string }) => ({ ...b, id: mapping.get(b.id) }))
+      ? boundLinks(copy)
+          .filter((b) => mapping.has(b.id))
+          .map((b) => ({ ...b, id: mapping.get(b.id) }))
       : null;
     copy.containerId =
       typeof copy.containerId === "string" ? (mapping.get(copy.containerId) ?? null) : null;
@@ -300,8 +346,8 @@ export function duplicateElements(
       ...changed(
         copy,
         {
-          x: e.x + offset,
-          y: e.y + offset,
+          x: e.x + dx,
+          y: e.y + dy,
           groupIds: e.groupIds.map((g) => groups.get(g) as string),
           index: null,
         },
@@ -316,23 +362,34 @@ export function duplicateElements(
   return { scene: next, ids: copies.map((e) => e.id) };
 }
 
-/** Resize around the opposite rotated handle, using point bounds for linear elements. */
+/**
+ * Resize around the opposite rotated handle, using point bounds for linear elements.
+ * `ratio` keeps the shape's proportions.
+ */
 export function resizeFromHandle(
   scene: Scene,
   id: string,
   handle: string,
   point: Point,
-  revision: Revision = {},
+  revision: Revision & { ratio?: boolean } = {},
 ): Scene {
   const e = scene.elements.find((e) => e.id === id);
   if (!e) return scene;
   const b = localBounds(e),
     centre = elementCentre(e);
-  const p = rotatePoint(point, centre, -e.angle);
+  let p = rotatePoint(point, centre, -e.angle);
   const anchor: Point = [
     e.x + b.x + (handle.includes("w") ? b.width : 0),
     e.y + b.y + (handle.includes("n") ? b.height : 0),
   ];
+  if (revision.ratio && b.width && b.height) {
+    const [dx, dy] = [p[0] - anchor[0], p[1] - anchor[1]];
+    const scale = Math.max(Math.abs(dx) / b.width, Math.abs(dy) / b.height);
+    p = [
+      anchor[0] + (dx < 0 ? -1 : 1) * scale * b.width,
+      anchor[1] + (dy < 0 ? -1 : 1) * scale * b.height,
+    ];
+  }
   const width = Math.abs(p[0] - anchor[0]),
     height = Math.abs(p[1] - anchor[1]);
   checkSize(width, height);

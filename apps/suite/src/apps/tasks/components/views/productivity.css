@@ -1,7 +1,7 @@
 /* AUTHORED-BY Claude Opus 5.5 */
 .tsk-stat-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 12px;
   margin: 0 0 24px;
   padding: 0;
@@ -24,6 +24,16 @@
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
+.tsk-stat-tile dd > small {
+  display: block;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+.tsk-stat-none {
+  color: var(--foreground-muted);
+  font-weight: 400;
+}
 .tsk-stat-heading {
   margin: 24px 0 8px;
   color: var(--foreground);
@@ -32,26 +42,31 @@
 }
 .tsk-stat-bars {
   display: grid;
-  gap: 6px;
+  /* One set of columns for the whole list, so every bar starts and ends at the same place. */
+  grid-template-columns: fit-content(40%) 1fr minmax(3ch, auto);
+  gap: 6px 12px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .tsk-stat-bar {
   display: grid;
-  grid-template-columns: minmax(88px, auto) 1fr 3ch;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 12px;
   font-size: var(--text-sm);
 }
 .tsk-stat-bar > span:first-child {
+  overflow: hidden;
+  color: var(--foreground-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tsk-stat-bar[data-none] {
   color: var(--foreground-muted);
 }
 .tsk-stat-track {
-  height: 8px;
-  border-radius: var(--radius-full);
-  background: var(--surface-2);
-  overflow: hidden;
+  height: 12px;
 }
 .tsk-stat-fill {
   display: block;

@@ -14,13 +14,31 @@ import {
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
 import type { PodSession } from "@/lib/session/pod-session";
+import { ACCOUNTS_KEY, parseAccounts } from "@/shell/lib/accounts-store";
 import { ensureSample } from "../demo/sample";
 import { openJournalData } from "../lib/data/store";
+import { createJournalDrafts, type JournalDrafts } from "../lib/drafts";
 import { JournalController } from "./journal-controller";
 
 interface JournalContextValue {
   controller: JournalController;
   store: JournalStore;
+  drafts: JournalDrafts;
+}
+/** Whether this browser still lists the account: the other tab that signed it out removed it. */
+function listed({ webId, storageUrl }: PodSession): boolean {
+  try {
+    const accounts = localStorage.getItem(ACCOUNTS_KEY);
+    return (
+      accounts === null ||
+      parseAccounts(accounts).accounts.some(
+        (account) => account.webId === webId && account.storageUrl === storageUrl,
+      )
+    );
+  } catch {
+    // Blocked storage holds no drafts either.
+    return true;
+  }
 }
 const Context = createContext<JournalContextValue | null>(null);
 export function JournalProvider({
@@ -51,6 +69,7 @@ export function JournalProvider({
     setPrivacyMessage(undefined);
     let stop: (() => void) | undefined;
     let opening: JournalStore | undefined;
+    let removals: JournalController | undefined;
     void (async () => {
       const journal = await openJournalData(session);
       const { store, take } = lendFirstLoad(journal, "list");
@@ -61,12 +80,19 @@ export function JournalProvider({
       const controller = new JournalController(journal, () =>
         toast.error("Couldn't save your journal. Your words are kept here for retry."),
       );
-      setValue({ controller, store: journal });
+      removals = controller;
+      const drafts = createJournalDrafts(
+        () => localStorage,
+        session,
+        () => session.active?.() !== false,
+        () => listed(session),
+      );
+      setValue({ controller, store: journal, drafts });
       // Registering only helps other apps find the journal, so it never holds up the entries.
       void journal.register().then(
         () => {
           // Show the warning registration may have left on the store.
-          if (live && journal.registrationWarning) setValue({ controller, store: journal });
+          if (live && journal.registrationWarning) setValue({ controller, store: journal, drafts });
         },
         () => {
           if (live) warnRegistrationFailed("Journal entries");
@@ -98,6 +124,7 @@ export function JournalProvider({
     return () => {
       live = false;
       stop?.();
+      removals?.dispose();
     };
   }, [session, attempt]);
   return value ? (
@@ -122,6 +149,10 @@ export function JournalProvider({
       privacyMessage,
     )
   );
+}
+export function useDrafts() {
+  const { drafts } = useJournal();
+  return useSyncExternalStore(drafts.subscribe, drafts.getSnapshot, drafts.getSnapshot);
 }
 export function useJournal() {
   const context = useContext(Context);

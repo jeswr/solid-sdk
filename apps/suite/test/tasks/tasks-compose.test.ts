@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import "./en-gb-reader";
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import { needsConfirm, splitPaste } from "../../src/apps/tasks/lib/compose/paste";
 import {

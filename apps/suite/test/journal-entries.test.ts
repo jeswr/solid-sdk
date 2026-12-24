@@ -1,0 +1,121 @@
+// AUTHORED-BY Claude Opus 5.6
+import type { EntryData } from "@jeswr/solid-journal";
+import { expect, it } from "vitest";
+import {
+  dayName,
+  entryHeading,
+  entryMoods,
+  entryPlaces,
+  entryTags,
+  filterEntries,
+  moodHistory,
+  moodMonths,
+  PROMPTS,
+  promptFor,
+  relativeDay,
+  timeOfDay,
+} from "../src/apps/journal/lib/entries";
+
+const entry = (day: string, rest: Partial<EntryData> = {}): EntryData => ({
+  created: new Date(`${day}T12:00:00Z`),
+  text: "Some words",
+  ...rest,
+});
+it("names an entry by its title or its opening words", () => {
+  expect(entryHeading({ title: " A day ", text: "x" })).toBe("A day");
+  expect(entryHeading({ text: "\n\n## **Rain** again\nMore" })).toBe("Rain again");
+  expect(entryHeading({ title: " ", text: "---" })).toBe("Untitled entry");
+});
+it("writes days and times as people say them", () => {
+  expect(dayName("2026-12-23", "2026-12-24", "en-GB")).toBe("Wednesday 23 December");
+  expect(dayName("2025-12-23", "2026-12-24", "en-GB")).toMatch(/^Tuesday,? 23 December 2025$/);
+  // The reader's own format, not always the British one.
+  expect(dayName("2026-12-23", "2026-12-24", "en-US")).toBe("Wednesday, December 23");
+  expect(timeOfDay(new Date("2026-12-23T17:47:05Z"), "en-US")).toMatch(/^5:47\sPM$/);
+  expect(relativeDay("2026-12-24", "2026-12-24")).toBe("Today");
+  expect(relativeDay("2026-12-31", "2027-01-01")).toBe("Yesterday");
+  expect(relativeDay("2026-12-20", "2026-12-24")).toBeUndefined();
+  expect(timeOfDay(new Date("2026-12-23T17:47:05Z"), "en-GB")).toBe("17:47");
+});
+it("combines day, mood, tag and every searched word", () => {
+  const garden = entry("2026-12-01", { mood: "good", tags: ["garden"], location: "Merewick" });
+  const work = entry("2026-12-01", { mood: "bad", tags: ["work"], title: "Too many tabs" });
+  const later = entry("2026-12-02", { mood: "good" });
+  const all = [garden, work, later];
+  const find = (filters: Partial<Parameters<typeof filterEntries>[1]>) =>
+    filterEntries(all, { search: "", ...filters }, "UTC");
+  expect(find({})).toEqual(all);
+  expect(find({ day: "2026-12-01" })).toEqual([garden, work]);
+  expect(find({ day: "2026-12-01", mood: "good" })).toEqual([garden]);
+  expect(find({ tag: "work" })).toEqual([work]);
+  expect(find({ tag: "garden", mood: "bad" })).toEqual([]);
+  expect(find({ search: "MEREWICK words" })).toEqual([garden]);
+});
+it("counts tags, places and moods", () => {
+  const all = [
+    entry("2026-12-01", { tags: ["b", "b", "a"], location: "Ghent", mood: "good" }),
+    entry("2026-12-02", { tags: ["b"], location: "Merewick", mood: "great" }),
+    entry("2026-12-03", { tags: ["c"], location: "Merewick", mood: "good" }),
+    entry("2026-12-04"),
+  ];
+  expect(entryTags(all)).toEqual([
+    ["b", 2],
+    ["a", 1],
+    ["c", 1],
+  ]);
+  expect(entryPlaces(all)).toEqual(["Merewick", "Ghent"]);
+  expect(entryMoods(all)).toEqual([
+    ["great", 1],
+    ["good", 2],
+  ]);
+});
+it("places moods in a period with an average for each week counted back from now", () => {
+  const now = new Date("2026-12-29T12:00:00Z");
+  const { points, averages } = moodHistory(
+    [
+      entry("2026-12-28", { mood: "great" }),
+      entry("2026-12-27", { mood: "okay" }),
+      entry("2026-12-15", { mood: "awful" }),
+      entry("2026-12-14"),
+      entry("2026-01-01", { mood: "bad" }),
+      entry("2026-12-30", { mood: "bad" }),
+    ],
+    now,
+    28,
+  );
+  expect(points.map((point) => [Math.round(point.at * 28), point.level])).toEqual([
+    [14, 1],
+    [26, 3],
+    [27, 5],
+  ]);
+  expect(averages.map((point) => point.level)).toEqual([1, 4]);
+});
+it("tables moods by month, newest first", () => {
+  expect(
+    moodMonths(
+      [
+        entry("2026-11-01", { mood: "good" }),
+        entry("2026-12-01", { mood: "good" }),
+        entry("2026-12-02", { mood: "good" }),
+        entry("2026-12-03"),
+      ],
+      "UTC",
+    ),
+  ).toEqual([
+    {
+      month: "2026-12",
+      name: "December 2026",
+      counts: { awful: 0, bad: 0, okay: 0, good: 2, great: 0 },
+    },
+    {
+      month: "2026-11",
+      name: "November 2026",
+      counts: { awful: 0, bad: 0, okay: 0, good: 1, great: 0 },
+    },
+  ]);
+});
+it("suggests every prompt in turn, starting from a different one each day", () => {
+  const seen = PROMPTS.map((_, skip) => promptFor("2026-12-23", skip));
+  expect(new Set(seen)).toEqual(new Set(PROMPTS));
+  expect(promptFor("2026-12-24", 0)).toBe(promptFor("2026-12-23", 1));
+});

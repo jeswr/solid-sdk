@@ -3,7 +3,8 @@
    serves light and dark themes (the tokens flip with the theme). */
 [data-note-colour] {
   --note-tint: var(--surface);
-  --note-bg: color-mix(in oklch, var(--note-tint) 22%, var(--surface));
+  /* oklab keeps the tint's own hue; oklch would turn yellow teal on the dark surface. */
+  --note-bg: color-mix(in oklab, var(--note-tint) 22%, var(--surface));
   --note-fg: var(--foreground);
   background: var(--note-bg);
   color: var(--note-fg);
@@ -48,13 +49,23 @@
 .notes-sidebar {
   padding: 24px 12px;
 }
-.notes-sidebar h2 {
+/* On phones the round button on the page makes a new note. */
+.notes-sidebar .notes-sidebar-new {
+  width: 100%;
+  justify-content: flex-start;
+  margin-bottom: 16px;
+}
+.notes-sidebar-heading {
   display: flex;
-  gap: 12px;
   align-items: center;
-  padding: 0 12px;
-  margin: 0 0 28px;
-  font-size: 22px;
+  justify-content: space-between;
+  margin-top: 16px;
+  padding-inline: 14px 2px;
+}
+.notes-sidebar-heading h2 {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
   font-weight: 600;
 }
 .notes-sidebar nav {
@@ -74,9 +85,12 @@
   min-height: 44px;
   overflow-wrap: anywhere;
 }
-.notes-sidebar :where(nav) > a[aria-current] {
-  background: var(--accent);
-  font-weight: 600;
+.notes-sidebar :where(nav) > button {
+  font-weight: 400;
+}
+.notes-sidebar-heading svg {
+  width: 16px;
+  height: 16px;
 }
 .notes-sidebar hr {
   margin: 12px 0;
@@ -94,6 +108,7 @@
   display: flex;
   align-items: baseline;
   gap: 20px;
+  min-height: 44px;
   margin-bottom: 24px;
 }
 .notes-page-heading h1 {
@@ -101,6 +116,12 @@
   font-weight: 600;
   letter-spacing: -0.035em;
   margin: 0;
+}
+.notes-page-actions {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  margin-inline-start: auto;
 }
 .notes-page-heading p {
   color: var(--muted-foreground);
@@ -164,20 +185,26 @@
 }
 .notes-capture {
   max-width: 600px;
-  margin: 0 auto 40px;
+  margin: 0 auto 32px;
   border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: var(--shadow-1);
-  padding: 8px 12px;
+  padding: 6px 12px;
+}
+.notes-capture[data-expanded] {
+  box-shadow: var(--shadow-2);
+}
+.notes-capture[data-drop] {
+  outline: 2px dashed var(--ring);
+  outline-offset: 2px;
 }
 .notes-capture-collapsed {
   display: flex;
-  gap: 8px;
+  gap: 4px;
   align-items: center;
 }
 .notes-capture input:not([type="checkbox"]),
-.notes-capture textarea,
-.notes-dialog :where(.notes-title-input) {
+.notes-capture textarea {
   border: 0;
   box-shadow: none;
   background: transparent;
@@ -185,61 +212,145 @@
 }
 .notes-capture input::placeholder,
 .notes-capture textarea::placeholder,
-.notes-dialog input::placeholder {
+.notes-title-input::placeholder {
   color: inherit;
   opacity: 0.7;
 }
-.notes-capture input:focus-visible,
-.notes-capture textarea:focus-visible {
-  outline: 2px solid var(--ring);
+/* The box itself shows that it is being written in; its fields need no frames of their own. */
+.notes-capture[data-expanded]:focus-within {
+  border-color: var(--ring);
+}
+.notes-capture :is(input:not([type="checkbox"]), textarea):focus-visible {
+  outline: none;
 }
 .notes-title-input {
+  display: block;
+  width: 100%;
+  flex: none;
+  min-height: 40px;
+  padding: 6px 4px;
+  resize: none;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-size: 20px;
   font-weight: 600;
-  min-height: 44px;
-  width: 100%;
+  line-height: 1.4;
+}
+.notes-dialog .notes-title-input:focus-visible {
+  outline: none;
+  box-shadow: inset 0 -2px var(--ring);
 }
 .notes-capture-body {
   display: block;
   width: 100%;
-  min-height: 96px;
-  padding: 12px;
-  resize: vertical;
+  min-height: 72px;
+  max-height: 50vh;
+  padding: 6px 4px;
+  resize: none;
   font: inherit;
+  line-height: 1.6;
 }
 .notes-capture-footer,
 .notes-dialog-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px;
 }
 .notes-capture-footer {
-  margin-top: 10px;
+  margin-top: 4px;
 }
 .notes-close-capture {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
-.notes-capture-list > div {
+.notes-capture-list {
+  position: relative;
+}
+.notes-capture-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: relative;
+}
+.notes-capture-row .notes-task-handle {
+  inset-inline-start: -14px;
+  width: 14px;
+  height: 100%;
+}
+.notes-capture-row:is(:hover, :focus-within) > .notes-task-handle {
+  opacity: 0.65;
+}
+.notes-capture-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  flex: none;
+}
+.notes-capture-row input:not([type="checkbox"]) {
+  min-width: 0;
+  flex: 1;
+  padding-inline: 4px;
+}
+.notes-capture-row[data-checked="true"] input:not([type="checkbox"]) {
+  text-decoration: line-through;
+}
+.notes-capture-row[data-moving="true"] {
+  opacity: 0.5;
+}
+.notes-capture-images {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.notes-capture-images li {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding-left: 8px;
+}
+.notes-capture-images .notes-card-cover {
+  margin: 0;
+  aspect-ratio: 1;
+  width: 72px;
+  height: 72px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 8px;
+}
+.notes-capture-images input {
+  min-width: 0;
+  flex: 1;
+}
+.notes-capture [role="alert"] {
+  margin: 4px;
+}
+.notes-fab[data-slot] {
+  display: none;
 }
 .notes-section-heading {
   margin: 24px 0 14px;
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
+  font-size: 13px;
   font-weight: 600;
   color: var(--muted-foreground);
 }
 .notes-grid {
-  /* Row-major grid so reading order matches pinned-then-recent order (CSS columns fill top to bottom). */
+  /* Before the script packs the cards (notes-board.tsx), and in the list view, plain rows. */
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
   align-items: start;
   gap: 16px;
+}
+.notes-grid[data-packed] {
+  display: block;
+  position: relative;
+}
+.notes-grid[data-packed] > .notes-card {
+  position: absolute;
+  width: var(--notes-column);
 }
 .notes-card {
   position: relative;
@@ -252,10 +363,31 @@
 .notes-card[data-selected="true"] {
   outline: 2px solid var(--ring);
 }
+.notes-card[data-dragging="true"] {
+  z-index: 3;
+  cursor: grabbing;
+  opacity: 0.9;
+  pointer-events: none;
+  box-shadow: var(--shadow-3, var(--shadow-2));
+}
+.notes-card[data-drop]::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ring);
+}
+.notes-card[data-drop="before"]::before {
+  inset-block-start: -10px;
+}
+.notes-card[data-drop="after"]::before {
+  inset-block-end: -10px;
+}
 .notes-card-select {
   position: absolute;
-  inset-block-start: -12px;
-  inset-inline-start: -10px;
+  inset-block-start: -20px;
+  inset-inline-start: -20px;
   z-index: 1;
   width: 44px;
   height: 44px;
@@ -289,37 +421,67 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
-.notes-selection-heading,
 .notes-bulk-failure {
   margin-bottom: 24px;
 }
+/*
+ * As tall as the page heading it replaces: if the cards moved when the first note is selected, a
+ * finger still holding a card would end up on something else.
+ */
+.notes-selection-heading {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 20px;
+  min-height: 44px;
+  margin-bottom: 24px;
+  background: var(--background);
+}
 .notes-selection-heading h1 {
+  margin: 0;
   font-size: 24px;
-  margin-bottom: 12px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+.notes-selection-heading > h1 + * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.notes-selection-heading p {
+  flex-basis: 100%;
+  margin: 0;
 }
 .notes-bulk-picker form {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
 }
-/* Always shown on touch, so it sits in its own corner instead of over the title. */
-@media not all and (hover: hover) and (pointer: fine) and (min-width: 640px) {
-  .notes-card-select {
-    inset-block-start: 0;
-    inset-inline: auto 0;
-  }
-  .notes-card h3 {
-    padding-inline-end: 32px;
+/*
+ * The ticks wait until they are wanted: on hover or focus with a mouse, and once anything is being
+ * selected. Until then a touch screen selects with press and hold; the checkbox itself is only out
+ * of sight there, so screen readers and switch controls still reach it.
+ */
+.notes-workspace:not([data-selecting]) .notes-card-select:not(:focus-within) {
+  opacity: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  .notes-card:hover > .notes-card-select.notes-card-select {
+    opacity: 1;
   }
 }
-@media (hover: hover) and (pointer: fine) and (min-width: 640px) {
-  .notes-card-select {
-    opacity: 0;
+@media (hover: none) {
+  .notes-workspace:not([data-selecting]) .notes-card-select:not(:focus-within) {
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
-  .notes-card:hover .notes-card-select,
-  .notes-card:focus-within .notes-card-select,
-  .notes-card[data-selected="true"] .notes-card-select {
-    opacity: 1;
+  .notes-card-body {
+    -webkit-touch-callout: none;
+    user-select: none;
   }
 }
 .notes-card:hover,
@@ -333,7 +495,8 @@
   background: transparent;
   color: inherit;
   text-align: left;
-  padding: 18px 16px 12px;
+  padding: 14px 16px 12px;
+  min-height: 0;
   cursor: pointer;
 }
 .notes-card-body:focus-visible {
@@ -341,21 +504,24 @@
   border-radius: 12px;
 }
 .notes-card h3 {
-  margin: 0 0 8px;
+  margin: 0;
   font-size: 16px;
   line-height: 1.4;
   font-weight: 600;
   white-space: pre-wrap;
 }
+.notes-card h3:not(.sr-only) + .notes-excerpt {
+  margin-top: 6px;
+}
 .notes-excerpt {
   margin: 0;
-  line-height: 1.65;
+  line-height: 1.55;
   white-space: pre-wrap;
   font-size: 14px;
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 6;
-  line-clamp: 6;
+  -webkit-line-clamp: 8;
+  line-clamp: 8;
   overflow: hidden;
 }
 .notes-checklist-preview {
@@ -364,11 +530,14 @@
   list-style: none;
 }
 .notes-checklist-preview li {
-  margin: 4px 0;
+  margin: 3px 0;
+}
+.notes-checklist-preview li[data-indent] {
+  padding-inline-start: 20px;
 }
 .notes-checklist-preview label {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   font-size: 14px;
   line-height: 1.5;
@@ -380,17 +549,49 @@
 .notes-more-items {
   font-size: 12px;
   padding-left: 24px;
+  opacity: 0.8;
 }
+/*
+ * The actions float over the card's lower edge and hang below it. A card is only as tall as what it
+ * says, and its last items and labels stay in reach.
+ */
 .notes-card-actions {
+  position: absolute;
+  inset-block-end: -26px;
+  inset-inline-end: 8px;
+  z-index: 1;
   display: flex;
-  flex-wrap: wrap;
-  gap: 0;
-  padding: 4px 8px 8px;
+  max-width: calc(100% - 16px);
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--note-bg);
+  box-shadow: var(--shadow-2);
+  opacity: 0;
+  pointer-events: none;
+}
+.notes-card:is(:hover, :focus-within, :has(.notes-card-actions [data-state="open"])) {
+  z-index: 2;
+}
+.notes-card:is(:hover, :focus-within) > .notes-card-actions,
+.notes-card-actions:has([data-state="open"]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* An action's tooltip sits over its card, so clicks go through it to the note. */
+body:has(.notes-workspace) [data-radix-popper-content-wrapper]:has(> [data-slot="tooltip-content"]),
+body:has(.notes-workspace) [data-slot="tooltip-content"] {
+  pointer-events: none;
+}
+.notes-card[data-dragging="true"] > .notes-card-actions {
+  display: none;
 }
 .notes-card-actions [data-slot="button"] {
+  flex: 0 1 32px;
   width: 32px;
-  min-width: 28px;
+  min-width: 24px;
   height: 32px;
+  padding: 0;
 }
 .notes-card button,
 .notes-dialog button:where([data-variant="ghost"], [data-variant="outline"], [data-variant="link"]),
@@ -402,8 +603,18 @@
   flex-wrap: wrap;
   gap: 5px;
 }
-.notes-card > .notes-labels {
-  padding: 0 14px 8px;
+.notes-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 16px 10px;
+}
+.notes-card-meta:not(:has(> :not(.notes-labels:empty))) {
+  display: none;
+}
+.notes-card-meta .notes-labels {
+  display: contents;
 }
 .notes-chip {
   display: inline-flex;
@@ -413,13 +624,21 @@
   background: color-mix(in srgb, currentColor 8%, transparent);
   color: inherit;
   text-decoration: none;
-  font-size: 11px;
+  position: relative;
+  font-size: 12px;
+  min-height: 0;
   padding: 3px 8px;
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.notes-chip:hover {
+.notes-chip:is(a):hover {
   text-decoration: underline;
+}
+/* A small chip with a full-size target. */
+.notes-chip:is(a)::after {
+  content: "";
+  position: absolute;
+  inset: -10px 0;
 }
 .notes-availability {
   border: 1px solid var(--border);
@@ -508,7 +727,9 @@
   display: flex;
   flex-direction: column;
   padding: 8px;
-  width: 200px;
+  width: 248px;
+  max-height: min(70vh, 480px);
+  overflow-y: auto;
 }
 .notes-more-menu button {
   justify-content: flex-start;
@@ -584,29 +805,88 @@
   justify-content: flex-end;
   gap: 8px;
 }
-.notes-dialog {
+.notes-dialog[data-note-colour] {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  width: min(640px, calc(100vw - 32px));
-  max-width: 640px;
-  max-height: calc(100dvh - 64px);
-  padding: 24px;
+  gap: 8px;
+  width: min(680px, calc(100vw - 32px));
+  max-width: 680px;
+  max-height: calc(100dvh - 48px);
+  padding: 12px 20px 10px;
+  background: var(--note-bg);
+  color: var(--note-fg);
+}
+.notes-dialog-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  margin-inline-end: -8px;
+}
+.notes-dialog-status {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  min-width: 0;
+  margin: 0;
+  padding-inline-start: 4px;
+  font-size: 13px;
+}
+.notes-dialog-edited {
+  opacity: 0.8;
+}
+.notes-toolbar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  margin-inline: -6px;
+  padding-block: 2px;
+  border-block: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+}
+.notes-toolbar-gap {
+  width: 1px;
+  height: 20px;
+  margin-inline: 6px;
+  background: color-mix(in srgb, currentColor 20%, transparent);
+}
+.notes-dialog :is(.notes-toolbar, .notes-dialog-bar) button[aria-pressed="true"] {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.notes-dialog
+  :is(.notes-toolbar, .notes-dialog-bar, .notes-dialog-actions)
+  button[data-variant="ghost"]:hover {
+  background: color-mix(in srgb, currentColor 9%, transparent);
 }
 .notes-editor {
-  min-height: 140px;
+  /* Room for the drag handles beside checklist items. */
+  margin-inline-start: -20px;
+  padding-inline-start: 20px;
+  min-height: 160px;
   overflow-y: auto;
   flex: 1 1 auto;
 }
+.notes-editor > div:has(> .tiptap) {
+  position: relative;
+}
+.notes-dialog-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 4px;
+}
+.notes-dialog-meta .notes-labels {
+  display: contents;
+}
 .notes-editor .tiptap {
   outline: none;
-  min-height: 140px;
+  min-height: 120px;
   padding: 8px 4px;
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
 .notes-editor .tiptap:focus-visible {
-  box-shadow: inset 2px 0 var(--ring);
+  outline: none;
 }
 .notes-editor p {
   margin: 0 0 10px;
@@ -662,24 +942,11 @@
   color: inherit;
   text-decoration: underline;
 }
-.notes-dialog-footer {
-  border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
-  padding-top: 12px;
-  flex: 0 0 auto;
-}
 .notes-dialog-actions {
-  margin-top: 8px;
-}
-.notes-dialog-status {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  justify-content: space-between;
-  font-size: 12px;
-  margin-top: 12px;
-}
-.notes-dialog-status [role="status"] {
-  min-width: 50px;
+  flex: none;
+  margin-inline: -6px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
 }
 .notes-conflict {
   border: 1px solid currentColor;
@@ -692,48 +959,79 @@
 .notes-conflict button {
   margin-right: 8px;
 }
-@media (hover: hover) and (pointer: fine) {
+/* A touch screen has no hover to reveal these: the open note and a selection offer them all. */
+@media (hover: none), (pointer: coarse) {
   .notes-card-actions {
-    opacity: 0;
+    display: none;
   }
-  .notes-card:hover .notes-card-actions,
-  .notes-card:focus-within .notes-card-actions {
-    opacity: 1;
+}
+/* Where the shell shows its phone layout. */
+@media (max-width: 767px) {
+  .notes-workspace {
+    padding-block-end: 88px;
+  }
+  .notes-sidebar .notes-sidebar-new {
+    display: none;
+  }
+  .notes-fab[data-slot] {
+    position: fixed;
+    inset-inline-end: 16px;
+    inset-block-end: calc(56px + env(safe-area-inset-bottom) + 16px);
+    z-index: 5;
+    display: inline-grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    padding: 0;
+    border-radius: 50%;
+    box-shadow: var(--shadow-3, var(--shadow-2));
+  }
+  /* The box it opens is on screen, and a selection has its own actions. */
+  .notes-workspace:has(> .notes-capture[data-expanded]) > .notes-fab[data-slot],
+  .notes-workspace[data-selecting] > .notes-fab[data-slot] {
+    display: none;
   }
 }
 @media (max-width: 639px) {
   .notes-workspace {
-    padding: 20px 12px 40px;
+    padding: 12px 12px 88px;
   }
-  .notes-page-heading {
-    margin-bottom: 20px;
+  .notes-page-heading,
+  .notes-selection-heading {
+    margin-bottom: 12px;
+  }
+  /* In reach of the thumb, where the button for a new note was. */
+  .notes-selection-heading > h1 + * {
+    position: fixed;
+    inset-inline: 8px;
+    inset-block-end: calc(56px + env(safe-area-inset-bottom) + 8px);
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--card);
+    box-shadow: var(--shadow-3, var(--shadow-2));
   }
   .notes-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
   }
   .notes-card-body {
-    padding: 14px 12px 8px;
-  }
-  .notes-card-actions {
-    padding: 4px;
-  }
-  .notes-card-actions [data-slot="button"] {
-    width: 28px;
+    padding: 12px 12px 8px;
   }
   .notes-card h3 {
     font-size: 15px;
   }
-  .notes-checklist-preview {
-    padding: 0 10px;
+  .notes-checklist-preview,
+  .notes-card-meta {
+    padding-inline: 12px;
   }
   .notes-capture {
-    margin-bottom: 28px;
+    margin-bottom: 20px;
   }
   .notes-trash-banner {
     align-items: flex-start;
   }
-  .notes-dialog {
+  .notes-dialog[data-note-colour] {
     top: 0;
     left: 0;
     transform: none;
@@ -742,24 +1040,16 @@
     max-width: none;
     height: 100dvh;
     max-height: 100dvh;
+    border: 0;
     border-radius: 0;
-    padding: 20px 16px;
-    gap: 12px;
+    padding: 6px 16px max(6px, env(safe-area-inset-bottom));
   }
-  .notes-dialog-status {
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .notes-dialog .suite-toolbar-wrap {
-    flex-shrink: 0;
+  .notes-toolbar,
+  .notes-dialog-actions {
+    justify-content: space-between;
   }
   .notes-label-row {
     flex-wrap: wrap;
-  }
-}
-@media (max-width: 359px) {
-  .notes-grid {
-    grid-template-columns: 1fr;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -776,6 +1066,9 @@
   min-height: 0;
   margin: 0;
   flex: none;
+}
+.notes-checklist-preview input[type="checkbox"] {
+  margin-top: 2.5px;
 }
 .notes-editor ul[data-type="taskList"] > li > label {
   display: flex;
@@ -795,7 +1088,25 @@
 .notes-reminder-picker form {
   display: flex;
   flex-direction: column;
+  gap: 0.25rem;
+}
+.notes-reminder-picker form {
   gap: 0.5rem;
+}
+.notes-reminder-picker p {
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+}
+.notes-reminder-picker > button {
+  justify-content: flex-start;
+}
+.notes-reminder-time {
+  margin-inline-start: auto;
+  padding-inline-start: 24px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
 }
 
 /* AUTHORED-BY Codex GPT-6.1-Sol */
@@ -931,4 +1242,145 @@
   margin: 0 12px 8px;
   font-size: 12px;
   color: var(--muted-foreground);
+}
+
+/* AUTHORED-BY Claude Opus 5.6 */
+/* Checklists in the open note. The handle is drawn beside the item it moves. */
+.notes-editor ul[data-type="taskList"] > li {
+  position: relative;
+}
+.notes-editor ul[data-type="taskList"] ul[data-type="taskList"] {
+  margin-inline-start: 0;
+}
+.notes-task-handle {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: -22px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 1.7em;
+  cursor: grab;
+  opacity: 0;
+  touch-action: none;
+  user-select: none;
+}
+.notes-task-handle::before {
+  content: "";
+  width: 8px;
+  height: 13px;
+  background: radial-gradient(circle, currentColor 1.2px, transparent 1.5px) 0 0 / 4px 4.33px;
+}
+.notes-editor .tiptap[contenteditable="false"] .notes-task-handle {
+  display: none;
+}
+.notes-editor li:hover > .notes-task-handle,
+.notes-task-handle:hover {
+  opacity: 0.65;
+}
+.notes-editor li[data-moving="true"] {
+  opacity: 0.45;
+}
+.notes-task-drop {
+  position: absolute;
+  inset-inline-end: 0;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ring);
+  pointer-events: none;
+}
+.notes-editor .tiptap[data-ticked="folded"] li[data-folded] {
+  display: none;
+}
+.notes-ticked-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  margin: 0 0 8px;
+  padding: 0 8px 0 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 14px;
+  cursor: pointer;
+}
+.notes-ticked-toggle::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin: 0 5px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+.notes-ticked-toggle[aria-expanded="true"]::before {
+  transform: rotate(45deg);
+}
+.notes-ticked-toggle:hover {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+/* Links to other things in the pod read as part of the sentence they are in. */
+:is(.notes-editor, .notes-version-preview, .notes-shared-view) .suite-chip {
+  position: relative;
+  display: inline;
+  min-height: 0;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  color: inherit;
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  box-decoration-break: clone;
+}
+:is(.notes-editor, .notes-version-preview, .notes-shared-view) .suite-chip > svg {
+  display: inline;
+  margin-inline-end: 4px;
+  vertical-align: -2px;
+}
+@media (pointer: coarse) {
+  :is(.notes-editor, .notes-version-preview, .notes-shared-view) .suite-chip::after {
+    content: "";
+    position: absolute;
+    inset: -10px -2px;
+  }
+  .notes-editor ul[data-type="taskList"] > li {
+    padding-block: 7px;
+  }
+  .notes-editor ul[data-type="taskList"] > li > label {
+    position: relative;
+  }
+  .notes-editor ul[data-type="taskList"] > li > label::after {
+    content: "";
+    position: absolute;
+    inset: -8px -10px -8px -16px;
+  }
+  .notes-task-handle {
+    inset-inline: auto 0;
+    inset-block-start: 0;
+    width: 40px;
+    height: 44px;
+    opacity: 0.45;
+  }
+  .notes-editor ul[data-type="taskList"] > li > div {
+    padding-inline-end: 40px;
+  }
+  .notes-editor ul[data-type="taskList"] ul[data-type="taskList"] {
+    margin-inline-end: -40px;
+  }
+  .notes-ticked-toggle {
+    min-height: 44px;
+  }
+  .notes-swatch {
+    width: 44px;
+    height: 44px;
+  }
+  .notes-checklist-preview li {
+    margin: 0;
+  }
+  .notes-checklist-preview label {
+    padding-block: 6px;
+  }
 }
