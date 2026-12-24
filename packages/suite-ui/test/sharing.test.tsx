@@ -827,6 +827,12 @@ describe("consent", () => {
 });
 
 describe("permission rows", () => {
+  it("leaves the date out when it is unknown", () => {
+    const { rerender } = render(<PermissionRow {...permission} since="3 May 2026" />);
+    expect(document.body.textContent).toContain("Access since 3 May 2026");
+    rerender(<PermissionRow {...permission} since="" />);
+    expect(document.body.textContent).not.toMatch(/Access since|unknown/i);
+  });
   it.each([
     true,
     false,

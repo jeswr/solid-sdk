@@ -8,6 +8,7 @@ import type { TypedViewData } from "@jeswr/suite-ui";
 import type { DatasetCore } from "@rdfjs/types";
 import { Store } from "n3";
 import { useEffect, useSyncExternalStore } from "react";
+import { dateLocale } from "@/lib/dates";
 import { isDemoAddress } from "@/lib/demo-pod/constants";
 import { typedViewData } from "../../../components/typed-view-data";
 import type { PodSession } from "../../../lib/session/pod-session";
@@ -327,6 +328,7 @@ function createDomainStore(session: HomeSession) {
           ]),
         );
         const items = sortItems(capped.items);
+        const locale = dateLocale();
         const views = new Map(
           await Promise.all(
             items.map(
@@ -338,6 +340,8 @@ function createDomainStore(session: HomeSession) {
                     await typedViewData(item.dataset, item.subject, {
                       storage: session.storageUrl,
                       includeRawData: false,
+                      ...(locale ? { locale } : {}),
+                      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
                     }),
                   ),
                 ] as const,

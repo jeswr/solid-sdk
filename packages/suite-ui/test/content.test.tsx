@@ -375,3 +375,10 @@ test("content retries wait again for a new error with the same delay", async () 
   unmount();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+test("shows a record with no details as its title alone", () => {
+  const { container } = render(
+    <TypedView data={{ types: [], title: "Library", properties: [] }} />,
+  );
+  expect(container.textContent).toBe("Library");
+});

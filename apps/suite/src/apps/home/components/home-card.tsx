@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import {
@@ -133,16 +134,14 @@ function Card({
             <footer className="hm-card-footer">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 {demo ? <DemoDataBadge /> : null}
-                {!onlyDemo &&
-                  (provenance.kind === "you" ? (
-                    <span className="hm-you">Added by you</span>
-                  ) : (
-                    // The label is cut off with an ellipsis when the card is narrow: the tooltip
-                    // keeps the whole of it reachable.
-                    <span className="hm-provenance-wrap" title={`Provided by ${provenance.label}`}>
-                      <ProvenanceBadge className="hm-provenance" source={provenance.label} />
-                    </span>
-                  ))}
+                {/* Most records are the owner's own, so only another source is worth naming. */}
+                {!onlyDemo && provenance.kind !== "you" ? (
+                  // The label is cut off with an ellipsis when the card is narrow: the tooltip
+                  // keeps the whole of it reachable.
+                  <span className="hm-provenance-wrap" title={`Provided by ${provenance.label}`}>
+                    <ProvenanceBadge className="hm-provenance" source={provenance.label} />
+                  </span>
+                ) : null}
               </div>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>

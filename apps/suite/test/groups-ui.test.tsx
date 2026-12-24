@@ -48,6 +48,15 @@ vi.mock("@jeswr/pod-access/roles", () => ({
   removeGrant: vi.fn(),
   removeCopiedGrants: vi.fn(),
 }));
+// jsdom has none, and the options menu measures its button.
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+);
 afterEach(cleanup);
 /** The share dialog's half of group sharing: one picker, one role and one button drive it. */
 function GroupSharingHost(props: ComponentProps<typeof GroupSharing>) {

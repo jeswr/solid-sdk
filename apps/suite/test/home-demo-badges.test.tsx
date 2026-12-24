@@ -300,9 +300,12 @@ describe.each(["card", "detail"] as const)("Home %s attribution styling", (surfa
           })
         : h(ItemPage, { domain: "media", itemRef: encodeRef(item.url) }),
     );
-    await vi.waitFor(() =>
-      expect(view.host.querySelector(".hm-you")?.textContent).toBe("Added by you"),
-    );
+    // The item's own page says so; a card names its source only when that is someone else.
+    if (surface === "card") expect(view.host.textContent).not.toContain("Added by you");
+    else
+      await vi.waitFor(() =>
+        expect(view.host.querySelector(".hm-you")?.textContent).toBe("Added by you"),
+      );
     expect(view.host.querySelector(".hm-provenance")).toBeNull();
     await view.unmount();
   });
