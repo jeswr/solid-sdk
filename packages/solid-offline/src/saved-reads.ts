@@ -2,12 +2,12 @@
 /**
  * What an app reads to open, kept so that it can open without a network.
  *
- * The shared cache answers ordinary reads. Apps also ask for things it never keeps: HEADs, reads
- * that insist on a fresh answer (who can open this folder?), and the storage's own description.
- * Without those an app cannot open at all. This keeps the last answer to each of them, and hands
- * them out only while `savedOnly()` holds: then every read is answered from the device and
- * nothing is sent, so no change can be decided on an old answer. While the network is there, a
- * read that insists on a fresh answer always gets one.
+ * The shared cache answers ordinary reads. Apps also ask for things it never keeps: HEADs and
+ * OPTIONS, reads that insist on a fresh answer (who can open this folder?), and the storage's own
+ * description. Without those an app cannot open at all. This keeps the last answer to each of
+ * them, and hands them out only while `savedOnly()` holds: then every read is answered from the
+ * device and nothing is sent, so no change can be decided on an old answer. While the network is
+ * there, a read that insists on a fresh answer always gets one.
  */
 import { IGNORE_VARY, resLike, storedHeaders } from './cache-coherence.js';
 import {
@@ -35,6 +35,9 @@ export const READ_BACK_MS = 2_000;
 
 const keyOf = (method: string, url: string, accept: string) => `${method} ${url} ${accept}`;
 const parentOf = (url: string) => new URL(url.endsWith('/') ? '..' : '.', url).href;
+/** What a storage at the root of its server shares that root with. */
+const ENDPOINT =
+  /^(?:\.|(?:oidc|token|authorize|auth|login|logout|register|credentials|subscription|notifications)(?:\/|$))/i;
 /** Statuses that say something lasting about a resource. Others are failures of the moment. */
 const lasting = (status: number) =>
   (status >= 200 && status < 300 && status !== 206) || [403, 404, 410].includes(status);
@@ -53,17 +56,29 @@ export function createSavedReads(options: SavedReadsOptions) {
     !request.headers.get('range') &&
     !request.headers.get('upgrade') &&
     (options.isWithinStorage(request.url) || isDescription(request.url));
-  /** Whether this answer may stay on the device. The shared rules decide, except that a
-   * description is not an endpoint, and `private` allows a person's own device. */
+  /** The shared rules refuse sign-in endpoints by any part of their address. Within the storage
+   * that would refuse a note about authors, or the wallet's `credentials/`: only the first part
+   * can be an endpoint there. */
+  const judged = (request: Request) => {
+    const { origin, pathname, search } = new URL(request.url);
+    let own = isDescription(request.url);
+    try {
+      const within = pathname.slice(new URL(options.storageRoot).pathname.length);
+      own ||= !ENDPOINT.test(decodeURIComponent(within));
+    } catch {
+      // Not readable as an address: the shared rules refuse it.
+    }
+    return {
+      url: own ? `${origin}/${search}` : request.url,
+      // The rules know GET and HEAD. What a server allows is as harmless to keep as a HEAD.
+      method: request.method === 'OPTIONS' ? 'HEAD' : request.method,
+      headers: request.headers,
+    };
+  };
+  /** Whether this answer may stay on the device. The shared rules decide, except that `private`
+   * allows a person's own device. */
   const keepable = (request: Request, response: Response) => {
-    const { reason } = classifyResponse(
-      {
-        url: isDescription(request.url) ? options.storageRoot : request.url,
-        method: request.method,
-        headers: request.headers,
-      },
-      resLike(response),
-    );
+    const { reason } = classifyResponse(judged(request), resLike(response));
     return (
       ['cacheable', 'cacheable-negative', 'private'].includes(reason) ||
       (reason === 'error-status' && response.status === 410)
@@ -122,13 +137,16 @@ export function createSavedReads(options: SavedReadsOptions) {
     /** Keep a live answer that the shared cache does not. Never delays or fails the read. */
     remember(request: Request, response: Response): void {
       if (!eligible(request) || response.redirected || !lasting(response.status)) return;
-      if (response.status >= 400) void forget(request.url).catch(() => {});
+      if (response.status >= 400 && request.method !== 'OPTIONS')
+        void forget(request.url).catch(() => {});
       const fresh = request.cache === 'no-store' || requestCacheDirective(request) === 'no-store';
       if (
         request.method === 'GET' &&
         !fresh &&
         !isDescription(request.url) &&
-        classifyResponse(request, resLike(response)).reason !== 'private'
+        !['private', 'never-cache-endpoint'].includes(
+          classifyResponse(request, resLike(response)).reason,
+        )
       )
         return;
       void save(request, response.clone()).catch(() => {});
@@ -153,22 +171,26 @@ export function createSavedReads(options: SavedReadsOptions) {
       const store = await options.open();
       const accept = canonicalAccept(request.headers.get('accept'));
       const head = request.method === 'HEAD';
+      /** What the server allows there, which no other answer says. */
+      const asked = request.method === 'OPTIONS';
       // What a GET would answer describes the resource as well as its last HEAD did, and an app
       // that compares the two must see them agree.
       let found = (await store.getReads(request.url))
         .filter((row) =>
           head
-            ? row.method === 'HEAD' || row.accept === accept
-            : row.method === 'GET' && row.accept === accept,
+            ? row.method === 'HEAD' || (row.method === 'GET' && row.accept === accept)
+            : row.method === request.method && row.accept === accept,
         )
         .reduce<SavedRead | undefined>(
           (best, row) => (best && best.savedAt >= row.savedAt ? best : row),
           undefined,
         );
-      const record = await lookupRecord(
-        { url: request.url, method: 'GET', headers: request.headers },
-        { meta: store },
-      );
+      const record = asked
+        ? undefined
+        : await lookupRecord(
+            { url: request.url, method: 'GET', headers: request.headers },
+            { meta: store },
+          );
       let response: Response | undefined;
       if (record && record.fetchedAt >= (found?.savedAt ?? 0)) {
         response = await store.bytes.match(keyRequest(record.url, record.varyKey), IGNORE_VARY);

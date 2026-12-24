@@ -18,7 +18,7 @@ import type { CacheMetadata } from './types.js';
 export interface SavedRead {
   /** Method, address and what was asked for: one row for each. */
   key: string;
-  method: 'GET' | 'HEAD';
+  method: 'GET' | 'HEAD' | 'OPTIONS';
   url: string;
   accept: string;
   status: number;

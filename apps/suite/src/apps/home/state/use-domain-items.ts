@@ -10,6 +10,7 @@ import { Store } from "n3";
 import { useEffect, useSyncExternalStore } from "react";
 import { dateLocale } from "@/lib/dates";
 import { isDemoAddress } from "@/lib/demo-pod/constants";
+import { nativeTarget } from "../../../components/native-offline-notice";
 import { typedViewData } from "../../../components/typed-view-data";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { type AppSummary, readAppSummaries } from "../lib/model/app-summaries";
@@ -166,8 +167,10 @@ function createDomainStore(session: HomeSession) {
       return pending;
     }
     // Every session, the in-browser demo pod included, is unreachable offline: keep
-    // what this tab already read, otherwise settle on the offline state.
-    if (typeof navigator !== "undefined" && !navigator.onLine) {
+    // what this tab already read, otherwise settle on the offline state. The phone app
+    // answers reads with what it saved, so there a first look is worth taking.
+    const offline = typeof navigator !== "undefined" && !navigator.onLine;
+    if (offline && (snapshot.items.length || !nativeTarget())) {
       publish({
         ...snapshot,
         status: snapshot.items.length ? "ready" : "offline",
@@ -351,7 +354,11 @@ function createDomainStore(session: HomeSession) {
         knownIndexes = freshIndexes;
         publish({
           status:
-            failures.length && !items.length && !apps.some(({ text }) => text) ? "error" : "ready",
+            failures.length && !items.length && !apps.some(({ text }) => text)
+              ? offline
+                ? "offline"
+                : "error"
+              : "ready",
           items,
           views,
           failures,
@@ -363,7 +370,8 @@ function createDomainStore(session: HomeSession) {
           used: snapshot.used,
           measuring: true,
           updated: background ? snapshot.updated + 1 : snapshot.updated,
-          loadedAt: Date.now(),
+          // Saved copies are older than this read of them, by an unknown amount.
+          ...(offline ? {} : { loadedAt: Date.now() }),
         });
         // Counting every folder takes longer than finding the cards, so it reports afterwards.
         finish();
@@ -378,7 +386,7 @@ function createDomainStore(session: HomeSession) {
           : snapshot.items;
         publish({
           ...snapshot,
-          status: items.length ? "ready" : "error",
+          status: items.length ? "ready" : offline ? "offline" : "error",
           items,
           views: new Map([...snapshot.views].filter(([item]) => items.includes(item))),
           counts: countItems(items),

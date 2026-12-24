@@ -9,6 +9,7 @@ import {
 import { createPodClient } from '@jeswr/storage-client';
 import { createSolidBackend } from '@jeswr/storage-client/solid';
 import { isPodCacheRequest, withCacheProvenance } from './cache-policy.js';
+import { createDiscoveryMemo } from './discovery-memo.js';
 import { handleNotification, resyncSweep } from './invalidation.js';
 import { type PurgeResult, purgeForWebId } from './logout.js';
 import { MetadataStore } from './metadata-store.js';
@@ -51,6 +52,10 @@ export interface PageCache {
 
 /** A change notice arrived while this resource was being read, so what was read may be older. */
 class ChangedDuringRead extends Error {}
+/** Access rules and descriptions change with their resource, and servers refuse to watch them. */
+const UNWATCHED = /\.(acl|acr|meta)$/;
+/** An app opened again this soon does not ask about everything it keeps once more. */
+export const CHECKED_MS = 10 * 60_000;
 /** Reads through the cache before a resource that keeps changing is read past it. */
 const READ_ATTEMPTS = 3;
 
@@ -73,19 +78,25 @@ export function createPageCache(options: PageCacheOptions): PageCache {
   const controller = new AbortController();
   const isOnline = options.isOnline ?? (() => globalThis.navigator?.onLine !== false);
   const now = options.now ?? Date.now;
-  const wire = (opened: Subscription) => {
+  /** `live` runs each time the subscription connects, `resync` also after a gap in it. */
+  const wire = (
+    opened: Subscription,
+    live: () => Promise<void>,
+    resync: () => Promise<void> = live,
+  ) => {
     opened.on('change', (frame) => {
       void adapter.notify(frame).catch(() => {});
     });
     opened.on('resync', () => {
-      void adapter.resync().catch(() => {});
+      void resync().catch(() => {});
     });
     opened.on('state', (state) => {
-      if (state === 'live') void adapter.resync().catch(() => {});
+      if (state === 'live') void live().catch(() => {});
     });
   };
   const watch = async (url: string) => {
     if (!notificationClient || watched.has(url) || watched.size >= 49 || !isOnline()) return;
+    if (UNWATCHED.test(new URL(url).pathname)) return;
     watched.add(url);
     try {
       const opened = await notificationClient.subscribe([url], {
@@ -97,8 +108,11 @@ export function createPageCache(options: PageCacheOptions): PageCache {
         return;
       }
       resources.add(opened);
-      wire(opened);
-      await adapter.resync().catch(() => {});
+      // It may have changed between its read and now. Only it: the storage's own
+      // subscription checks everything.
+      wire(opened, async () => {
+        await resyncSweep(await invalidationDeps(), new Set([url]));
+      });
     } catch {
       watched.delete(url);
     }
@@ -117,6 +131,7 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     check();
     return response;
   };
+  const discovery = createDiscoveryMemo(transport, now, controller.signal);
   const boundary = createSolidBackend({ root: options.storageRoot, fetch: transport });
   const meta = async () => {
     check();
@@ -145,17 +160,29 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     },
   };
   const storage = () =>
-    createPolicyStorage(
-      async (fetch) =>
-        (await createPodClient({ storage: options.storageRoot, fetch, signal: controller.signal }))
-          .storage,
-      transport,
-    );
+    createPolicyStorage(async (fetch) => {
+      let finding = true;
+      const client = await createPodClient({
+        storage: options.storageRoot,
+        // A check of a resource always asks; only finding the services is shared.
+        fetch: (input, init) => (finding ? discovery : fetch)(input, init),
+        signal: controller.signal,
+      });
+      finding = false;
+      return client.storage;
+    }, transport);
   const invalidationDeps = async () => {
     const store = (await meta()).withFence(check);
     const client = await storage();
     check();
     return { cache: store.bytes, meta: store, storage: client, broadcast, now, beforeChange };
+  };
+  /** Check what is kept and was not confirmed lately. */
+  const checkOlder = async () => {
+    const before = now() - CHECKED_MS;
+    const rows = await (await meta()).getAll();
+    const older = rows.filter((row) => row.fetchedAt <= before).map((row) => row.url);
+    if (older.length) await resyncSweep(await invalidationDeps(), new Set(older));
   };
   const readThrough = async (request: Request): Promise<Response> => {
     const revision = revisions.get(request.url) ?? { value: 0, readers: 0 };
@@ -243,10 +270,20 @@ export function createPageCache(options: PageCacheOptions): PageCache {
       check();
       const request = new Request(input, init);
       request.signal.throwIfAborted();
-      const reads = request.method === 'GET' || request.method === 'HEAD';
+      const reads = ['GET', 'HEAD', 'OPTIONS'].includes(request.method);
       if (options.savedOnly?.()) {
-        // As fetch words it, so that apps treat it as the lost connection it is.
-        if (!reads) throw new TypeError('Failed to fetch');
+        if (!reads) {
+          // "Make this folder unless it exists" is how some apps open. It exists.
+          if (request.headers.get('if-none-match') === '*') {
+            const known = await saved
+              .answer(new Request(request.url, { method: 'HEAD' }))
+              .catch(() => undefined);
+            check();
+            if (known?.ok) return new Response(null, { status: 412 });
+          }
+          // As fetch words it, so that apps treat it as the lost connection it is.
+          throw new TypeError('Failed to fetch');
+        }
         const answer = await saved.answer(request).catch(() => undefined);
         check();
         request.signal.throwIfAborted();
@@ -257,7 +294,8 @@ export function createPageCache(options: PageCacheOptions): PageCache {
         if (response.ok) saved.wrote(request.url);
         return response;
       }
-      const response = await readLive(request);
+      const response =
+        request.method === 'OPTIONS' ? await transport(request) : await readLive(request);
       saved.remember(request, response);
       return response;
     },
@@ -304,7 +342,7 @@ export function createPageCache(options: PageCacheOptions): PageCache {
           options.notificationsClient ??
           createNotifications({
             storage: await storage(),
-            fetch: transport,
+            fetch: discovery,
           });
         check();
         notificationClient = client;
@@ -317,9 +355,10 @@ export function createPageCache(options: PageCacheOptions): PageCache {
           return;
         }
         subscription = opened;
-        wire(opened);
+        wire(opened, checkOlder, () => adapter.resync());
+        // The app is reading what it opens with: let that go first, one check at a time.
+        await checkOlder().catch(() => {});
         for (const row of await (await meta()).getAll()) void watch(row.url);
-        await adapter.resync().catch(() => {});
       })().catch(() => {
         starting = undefined;
       });

@@ -171,6 +171,25 @@ export async function openPhone(browser, options = {}) {
         canGoBack,
       );
     },
+    /**
+     * Connects the phone, or takes its network away. A page Playwright opens offline still says
+     * it is online, and hears of no change; a phone's web view does both.
+     */
+    network: async (connected) => {
+      await context.setOffline(!connected);
+      const tell = (value) => {
+        Object.defineProperty(Navigator.prototype, "onLine", {
+          configurable: true,
+          get: () => value,
+        });
+      };
+      await context.addInitScript(tell, connected);
+      await page.evaluate(tell, connected);
+      await page.evaluate(
+        (name) => window.dispatchEvent(new Event(name)),
+        connected ? "online" : "offline",
+      );
+    },
     signIn: async (webId) => {
       await page.getByRole("textbox", { name: "WebID" }).fill(webId);
       await page.keyboard.press("Enter");

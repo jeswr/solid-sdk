@@ -206,13 +206,17 @@ it('reads back the folder above a deleted folder, and nothing after closing', as
   });
   // A change of the storage itself has no folder above it.
   await cache.fetch(root, { method: 'PUT', body: 'x' });
-  const answer = Promise.withResolvers<Response>();
-  h.fetch.mockReturnValueOnce(answer.promise);
+  let answer!: (response: Response) => void;
+  h.fetch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
   const late = cache.fetch(root, { method: 'PUT', body: 'y' });
   await vi.waitFor(() => expect(h.fetch).toHaveBeenCalled());
   cache.close();
   h.fetch.mockClear();
-  answer.resolve(new Response(null, { status: 201 }));
+  answer(new Response(null, { status: 201 }));
   await expect(late).rejects.toThrow('Sign in');
   await cache.notify({ type: 'Update', object: root }).catch(() => {});
   await vi.advanceTimersByTimeAsync(READ_BACK_MS);
@@ -348,4 +352,56 @@ it('forgets everything at sign-out', async () => {
   await cache.logout();
   await expect(cache.fetch(url)).rejects.toThrow('Sign in');
   await expect(h.away().fetch(url)).rejects.toThrow('Load failed');
+});
+
+it('keeps what a person named like a sign-in address, and never a sign-in address itself', async () => {
+  const h = phone();
+  const own = [`${root}wallet/credentials/`, `${root}notes/authors`, `${root}notes/login`];
+  for (const address of own) h.pod.set(address, { body: address });
+  const never = [`${root}login`, `${root}%6Cogin/x`, `${root}.account/x`, `${root}notes/%ZZ`];
+  for (const address of never) h.pod.set(address, { body: address });
+  h.pod.set(`${root}notes/one?token=x`, { body: 'token' });
+  const cache = h.open();
+  for (const address of [...own, ...never, `${root}notes/one?token=x`])
+    await cache.fetch(address, fresh);
+  await cache.fetch(own[1] as string);
+  await h.kept(own.length);
+  const away = h.away();
+  for (const address of own) expect(await (await away.fetch(address)).text()).toBe(address);
+  for (const address of never) await expect(away.fetch(address)).rejects.toThrow('Load failed');
+});
+
+it('tells an app that makes its folder on opening that the folder is there', async () => {
+  const h = phone();
+  h.pod.set(`${root}forms/`, { body: 'forms' });
+  const cache = h.open();
+  await cache.fetch(`${root}forms/`, { method: 'HEAD' });
+  await cache.fetch(`${root}gone/`, { method: 'HEAD' });
+  await h.kept(2);
+  const away = h.away();
+  const make = { method: 'PUT', headers: { 'if-none-match': '*' }, body: '' };
+  expect((await away.fetch(`${root}forms/`, make)).status).toBe(412);
+  await expect(away.fetch(`${root}gone/`, make)).rejects.toThrow(TypeError);
+  await expect(away.fetch(`${root}unknown/`, make)).rejects.toThrow(TypeError);
+  expect(h.fetch).not.toHaveBeenCalled();
+});
+
+it('knows what the server allows, which an app asks before anything else', async () => {
+  const h = phone();
+  h.pod.set(root, { body: 'root', headers: { allow: 'GET, PUT', etag: '"root"' } });
+  const cache = h.open();
+  await cache.fetch(root);
+  await cache.fetch(root, { method: 'OPTIONS' });
+  // An address that cannot be asked says nothing about reading it.
+  h.pod.set(url, { body: 'note' });
+  await cache.fetch(url, fresh);
+  h.pod.set(url, { body: '', status: 404 });
+  await cache.fetch(url, { method: 'OPTIONS' });
+  await h.kept(3);
+  const away = h.away();
+  const answer = await away.fetch(root, { method: 'OPTIONS' });
+  expect([answer.status, answer.headers.get('allow')]).toEqual([200, 'GET, PUT']);
+  expect(await (await away.fetch(url)).text()).toBe('note');
+  expect((await away.fetch(url, { method: 'HEAD' })).status).toBe(200);
+  expect(h.fetch).not.toHaveBeenCalled();
 });

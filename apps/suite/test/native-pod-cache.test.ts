@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { createPageCache, purgeForWebId } from "@jeswr/suite-sdk/offline";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openNativePodCache, purgeNativePodCache } from "../src/lib/session/native-pod-cache";
@@ -144,6 +145,73 @@ it("relays adapter updates to the session subscribers, and keeps Strict Mode cle
   stop();
   options?.onEvent?.({ event: "updated", url });
   expect(listener).toHaveBeenCalledOnce();
+});
+
+it("opens without a network on what was read before, sends no change, and reads again once online", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get");
+  const value = accounts();
+  const first = await mount(tree(value));
+  const check = { cache: "no-store" } as const;
+  await session().fetch(url, check);
+  await session().fetch(url, { method: "HEAD" });
+  // Kept in the background, so that saving never delays a read.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await first.unmount();
+
+  online.mockReturnValue(false);
+  vi.mocked(value.fetch).mockClear().mockRejectedValue(new TypeError("Offline"));
+  await mount(tree(value));
+  const pod = session();
+  const listener = vi.fn();
+  const stop = pod.subscribe(listener);
+  expect(await (await pod.fetch(url, check)).text()).toBe("private body");
+  expect((await pod.fetch(url, { method: "HEAD" })).headers.get("etag")).toBe("v1");
+  await expect(pod.fetch(url, { method: "PUT", body: "new" })).rejects.toThrow(TypeError);
+  expect(value.fetch).not.toHaveBeenCalled();
+
+  online.mockReturnValue(true);
+  vi.mocked(value.fetch).mockImplementation(async () => new Response("new body"));
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+  });
+  // The same session goes on, so an app keeps what was being typed.
+  expect(session()).toBe(pod);
+  expect(listener).toHaveBeenCalledWith(alice.storageUrl);
+  expect(await (await pod.fetch(url, check)).text()).toBe("new body");
+  expect((await pod.fetch(url, { method: "PUT", body: "new" })).ok).toBe(true);
+
+  // Losing the network later never brings the old answers back: a change could rest on them.
+  online.mockReturnValue(false);
+  vi.mocked(value.fetch).mockRejectedValue(new TypeError("Offline"));
+  await expect(pod.fetch(url, check)).rejects.toThrow("Offline");
+  listener.mockClear();
+  online.mockReturnValue(true);
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(listener).not.toHaveBeenCalled();
+  stop();
+});
+
+it("shows only saved reads for an account whose sign-in could not be checked yet", async () => {
+  const value = accounts();
+  const first = await mount(tree(value));
+  await session().fetch(url);
+  await first.unmount();
+  let signedIn = false;
+  value.isSignedInAccount = () => signedIn;
+  vi.mocked(value.fetch).mockClear();
+  await mount(tree(value));
+  expect(await (await session().fetch(url, { cache: "no-store" })).text()).toBe("private body");
+  await expect(session().fetch(url, { method: "DELETE" })).rejects.toThrow(TypeError);
+  expect(value.fetch).not.toHaveBeenCalled();
+  signedIn = true;
+  await session().fetch(url, { method: "DELETE" });
+  expect(value.fetch).toHaveBeenCalledOnce();
+  // A sign-in that ends later is the account's to report: old answers do not hide it.
+  signedIn = false;
+  vi.mocked(value.fetch).mockRejectedValue(new Error("Session ended"));
+  await expect(session().fetch(url, { cache: "no-store" })).rejects.toThrow("Session ended");
 });
 
 it.each([

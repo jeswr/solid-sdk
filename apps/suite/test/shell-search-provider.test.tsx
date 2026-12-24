@@ -13,6 +13,7 @@ import { NS } from "@jeswr/suite-vocab";
 import { DataFactory, Writer } from "n3";
 import { useContext, useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { openNativePodCache } from "../src/lib/session/native-pod-cache";
 import type { SearchResponse, SearchSource } from "../src/shell/lib/search-results";
 import { ShellSearchProvider, useShellSearchSource } from "../src/shell/search/search-context";
 import { AccountsContext } from "../src/shell/session/accounts-context";
@@ -390,4 +391,25 @@ it("follows what the apps write, create and delete through their own requests", 
   await appFetch(url, { method: "DELETE" });
   expect(await titles("daffodils")).toEqual([]);
   expect(vi.mocked(pod.list)).toHaveBeenCalledTimes(1);
+});
+
+it("reads through the phone's saved copies while an app of the same storage is open", async () => {
+  const saved = vi.fn<typeof fetch>(
+    async () => new Response("saved", { headers: { etag: "v1", "content-type": "text/turtle" } }),
+  );
+  const open = (storageRoot: string) =>
+    openNativePodCache({ webId: alice.webId, storageRoot, fetch: saved, usable: () => true });
+  // The same person's other storage is not this one.
+  const elsewhere = open("https://pod.example/other/");
+  const app = open(alice.storageUrl);
+  render(tree());
+  await source.search("plan", { signal: signal() });
+  const send = vi.mocked(createPodClient).mock.calls[0]?.[0].fetch as typeof fetch;
+  expect(await (await send(`${alice.storageUrl}plan.ttl`)).text()).toBe("saved");
+  expect(accounts.current.fetch).not.toHaveBeenCalled();
+  app.close();
+  documents = { [`${alice.storageUrl}plan.ttl`]: "Plan" };
+  await send(`${alice.storageUrl}plan.ttl`);
+  expect(accounts.current.fetch).toHaveBeenCalledOnce();
+  elsewhere.close();
 });

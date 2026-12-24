@@ -46,6 +46,9 @@ those decisions in apps. The default worker delivery remains SWR for compatibili
 Create/start only after commit. `usable()` must include the live account and session
 version, not just rendered state. Check around every await and never fallback from
 session errors, aborts, HTTP failures or explicit freshness to cached success.
+The one exception is `savedOnly()`, for a session opened without a network: reads are answered
+from the device (HEADs and `no-store` reads included) and every change is refused unsent. It
+must end for good when the network is first seen, so no write rests on an old answer.
 `start()` owns root and bounded hot-resource subscriptions; invoke again on reconnect
 if setup failed. `notify(frame)`/`resync()` also accept externally owned notifications.
 Relay `updated` events to session subscribers. `close()` fences permanently and retains

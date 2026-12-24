@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 
 import type { NotificationsClient, Subscription } from '@jeswr/pod-notifications';
+import { createPodClient } from '@jeswr/storage-client';
 import { createSolidBackend } from '@jeswr/storage-client/solid';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +16,7 @@ import {
   keyRequest,
 } from '../src/cache-policy.js';
 import { MetadataStore } from '../src/metadata-store.js';
-import { createPageCache, type PageCache } from '../src/page-cache.js';
+import { CHECKED_MS, createPageCache, type PageCache } from '../src/page-cache.js';
 import { dbNameForWebId, scopeHash } from '../src/scope.js';
 import type { OfflineEvent } from '../src/types.js';
 
@@ -334,7 +335,8 @@ it('closes late subscriptions and wires change/resync callbacks without another 
   listeners.get('resync')?.(new Date() as never);
   listeners.get('state')?.('live' as never);
   expect(notify).toHaveBeenCalledOnce();
-  expect(resync).toHaveBeenCalledTimes(2);
+  // Going live checks what is older; only a gap asks about everything.
+  expect(resync).toHaveBeenCalledOnce();
   cache.close();
   expect(closed).toHaveBeenCalledOnce();
   const late = deferred<Subscription>();
@@ -876,4 +878,97 @@ it('bounds actual cached bytes even when Content-Length is absent or dishonest',
   expect(await store.getAll()).toEqual([]);
   store.close();
   await response.arrayBuffer();
+});
+
+it('finds out how the storage works once for many checks, and asks each time about a resource', async () => {
+  const h = fixture();
+  for (const name of ['a', 'b', 'c']) await h.cache.fetch(`${root}${name}`);
+  const description = 'https://pod.example/.well-known/solid';
+  vi.mocked(createPodClient).mockImplementation((async (options: {
+    storage: string;
+    fetch: typeof globalThis.fetch;
+  }) => {
+    await options.fetch(description);
+    await options.fetch(root, { method: 'HEAD' });
+    return { storage: createSolidBackend({ root: options.storage, fetch: options.fetch }) };
+  }) as never);
+  h.fetch.mockClear();
+  // Two that overlap are one.
+  await Promise.all([h.cache.resync(), h.cache.resync()]);
+  await h.cache.resync();
+  const asked = h.fetch.mock.calls.map(([input, init]) => new Request(input, init).url);
+  expect(asked.filter((address) => [description, root].includes(address))).toHaveLength(2);
+  expect(asked.filter((address) => address === `${root}a`)).toHaveLength(2);
+});
+
+it('watches no access rules, and checks only the resource whose watch went live', async () => {
+  const h = fixture();
+  const states = new Map<string, (state: string) => void>();
+  const subscribe = vi.fn(
+    async ([topic]: readonly string[]) =>
+      ({
+        on: (event: string, callback: (state: string) => void) => {
+          if (event === 'state') states.set(topic as string, callback);
+          return () => {};
+        },
+        close: async () => {},
+      }) as unknown as Subscription,
+  );
+  const cache = createPageCache({
+    webId,
+    storageRoot: root,
+    fetch: h.fetch,
+    usable: () => true,
+    indexedDB: h.idb,
+    notificationsClient: { subscribe } as unknown as NotificationsClient,
+  });
+  cleanups.push(cache);
+  await cache.start();
+  for (const address of [url, `${root}other`, `${url}.acl`, `${root}.acr`, `${url}.meta`])
+    await cache.fetch(address);
+  await vi.waitFor(() => expect(states.size).toBe(3));
+  expect([...states.keys()].sort()).toEqual([root, url, `${root}other`].sort());
+  h.fetch.mockClear();
+  states.get(url)?.('degraded');
+  states.get(url)?.('live');
+  await vi.waitFor(() => expect(h.fetch).toHaveBeenCalled());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const asked = h.fetch.mock.calls.map(([input, init]) => new Request(input, init).url);
+  expect(asked).toContain(url);
+  expect(asked).not.toContain(`${root}other`);
+});
+
+it('asks again about what it keeps when opened later, not when opened again at once', async () => {
+  const idb = new IDBFactory();
+  let at = Date.now();
+  const fetch = vi.fn<typeof globalThis.fetch>(
+    async () => new Response('body', { headers: { etag: 'v1' } }),
+  );
+  const subscription = { on: () => () => {}, close: async () => {} } as unknown as Subscription;
+  const open = () => {
+    const cache = createPageCache({
+      webId,
+      storageRoot: root,
+      fetch,
+      usable: () => true,
+      indexedDB: idb,
+      now: () => at,
+      notificationsClient: {
+        subscribe: async () => subscription,
+      } as unknown as NotificationsClient,
+    });
+    cleanups.push(cache);
+    return cache;
+  };
+  const first = open();
+  await first.fetch(url);
+  first.close();
+  fetch.mockClear();
+  const again = open();
+  await again.start();
+  again.close();
+  expect(fetch).not.toHaveBeenCalled();
+  at += CHECKED_MS;
+  await open().start();
+  expect(fetch).toHaveBeenCalled();
 });

@@ -251,13 +251,19 @@ export function ShellPodSessionProvider({
       if (navigator.onLine) openedOffline.current = false;
       return openedOffline.current;
     };
+    let signedIn = false;
+    /** The sign-in has not been confirmed since this opened. One that ends later is not this. */
+    const unconfirmed = () => {
+      signedIn ||= latest.current.isSignedInAccount?.(account.id) !== false;
+      return !signedIn;
+    };
     const opened = openNativePodCache({
       webId: account.webId,
       storageRoot: account.storageUrl,
       usable,
       fetch: accountFetch(latest, account),
       // What was read here before is all there is: show it, and send nothing.
-      savedOnly: () => stillOffline() || latest.current.isSignedInAccount?.(account.id) === false,
+      savedOnly: () => stillOffline() || unconfirmed(),
       onEvent: (event) => {
         if (event.event === "updated" && usable())
           for (const listener of nativeListeners.current) listener(event.url);

@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { nativePodFetch } from "../../lib/session/native-pod-cache";
 import type { SearchSource } from "../lib/search-results";
 import { AccountsContext } from "../session/accounts-context";
 import { type AccountsContextValue, useAccounts } from "../session/accounts-provider";
@@ -71,7 +72,8 @@ export function ShellSearchProvider({ children }: { children: ReactNode }) {
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const usable = () => latest.current.active === active && latest.current.status === "ready";
     if (!usable()) throw new Error("Sign in to search");
-    const response = await latest.current.fetch(input, init);
+    const send = (active && nativePodFetch(active)) || latest.current.fetch;
+    const response = await send(input, init);
     if (!usable()) throw new Error("Sign in to search");
     return response;
   };

@@ -116,6 +116,23 @@ describe("domain discovery", () => {
       typeIndex: [{ forClass, container }],
     });
     expect(unreadable.failures.map((failure) => failure.url)).toEqual([`${container}film`]);
+    // Asked for linked data, Community Solid Server answers 501 for a drawing, others 406. Home
+    // used to say that some data couldn't be loaded for as long as someone kept a whiteboard.
+    for (const [status, name, failures] of [
+      [501, "board.excalidraw", 0],
+      [406, "board.excalidraw", 0],
+      [501, "film.ttl", 1],
+    ] as const) {
+      const refused = await discoverDomainItems("media", {
+        storage: STORAGE,
+        fetch: fixtureFetch({
+          [container]: `<> a ldp:BasicContainer; ldp:contains <${container}${name}>.`,
+          [`${container}${name}`]: status,
+        }),
+        typeIndex: [{ forClass, container }],
+      });
+      expect(refused.failures).toHaveLength(failures);
+    }
     // A registration that points straight at the file is a broken promise worth reporting.
     const registered = await discoverDomainItems("media", {
       ...options,

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { createPodClient, type PodClient } from "@jeswr/storage-client";
 import { createChangeNormalizer } from "../normalise.js";
 import { isOnline, platform, runCleanups, systemTimers } from "../runtime.js";
@@ -25,6 +26,10 @@ export interface PushChannelOptions extends NotificationsDependencies {
 }
 
 class PushUnavailable extends Error {}
+/** The server answered that it does not offer this for the topic, as for an access document. */
+class SubscriptionUnsupported extends PushUnavailable {}
+/** Asking again soon would only repeat that answer. */
+const UNSUPPORTED_RETRY_MS = 15 * 60_000;
 
 /** Full jitter with the ADR's one-second floor; the exponential ceiling saturates at 60 s. */
 export function reconnectDelay(attempt: number, random: () => number): number {
@@ -139,11 +144,11 @@ export function createPushChannel(
       return connect();
     }, delay);
   };
-  const fail = () => {
+  const fail = (delay?: number) => {
     disconnect();
     interrupted = true;
     subscription.transition("degraded", "reconnecting");
-    if (isOnline()) schedule(reconnectDelay(attempt++, random));
+    if (isOnline()) schedule(delay ?? reconnectDelay(attempt++, random));
   };
   const connect = async () => {
     if (stopped || !isOnline()) return;
@@ -274,7 +279,7 @@ export function createPushChannel(
             },
             body: JSON.stringify(body),
           });
-          if ([404, 405, 410, 501].includes(response.status)) throw new PushUnavailable();
+          if ([404, 405, 410, 501].includes(response.status)) throw new SubscriptionUnsupported();
           if (!response.ok) throw new Error("Notification subscription failed");
           const channel: unknown = await response.json();
           if (typeof channel !== "object" || channel === null || Array.isArray(channel))
@@ -462,7 +467,7 @@ export function createPushChannel(
     } catch (error) {
       if (current()) {
         if (error instanceof PushUnavailable && options.onUnavailable) options.onUnavailable();
-        else fail();
+        else fail(error instanceof SubscriptionUnsupported ? UNSUPPORTED_RETRY_MS : undefined);
       }
     }
   };
