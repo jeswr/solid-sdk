@@ -625,7 +625,16 @@
 .fm-sidebar nav a {
   display: flex;
   align-items: center;
+  gap: var(--space-3);
   min-height: var(--control-h);
   padding-inline: var(--space-3);
   border-radius: var(--radius-md);
+}
+.fm-sidebar nav svg {
+  flex: none;
+}
+.fm-sidebar nav a > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

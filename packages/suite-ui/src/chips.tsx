@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
+  type ChipKind,
   type ChipRef,
   chipIri,
   chipQuery,
@@ -46,20 +48,47 @@ const icons = {
   link: Link,
   lock: Lock,
 };
+const kindNames: Record<ChipKind, string> = {
+  person: "Person",
+  file: "File",
+  doc: "Document",
+  sheet: "Spreadsheet",
+  note: "Note",
+  event: "Event",
+  task: "Task",
+  place: "Place",
+  link: "Link",
+};
 
 export function Chip({
   reference,
   resolve,
   href = reference.iri,
   resolveOnMount = false,
+  selected = false,
+  onSelect,
 }: {
   reference: ChipRef;
   resolve?: ((ref: ChipRef) => Promise<ResolvedChip>) | undefined;
   href?: string;
   resolveOnMount?: boolean;
+  /** Whether the surrounding editor has this item selected. Its card closes when that ends. */
+  selected?: boolean;
+  /**
+   * For a chip inside an editor. While the text can be edited, select the item, focus the editor
+   * and return true: a click then shows the card, whose link opens the item. Return false while
+   * the text is only read, and a click opens the item. Also gives focus back from the card.
+   */
+  onSelect?: (() => boolean) | undefined;
 }) {
   const [live, setLive] = useState<ResolvedChip>();
   const [open, setOpen] = useState(false);
+  const chip = useRef<HTMLAnchorElement>(null);
+  const cardLink = useRef<HTMLAnchorElement>(null);
+  const focusCard = useRef(false);
+  /** Closed by a key: a pointer already resting on the item must not bring the card back. */
+  const dismissed = useRef(false);
+  useEffect(() => (selected ? () => setOpen(false) : undefined), [selected]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Clear metadata when the resource or session resolver changes.
   useEffect(() => {
     setLive(undefined);
@@ -82,19 +111,47 @@ export function Chip({
   const Icon = icons[live?.icon ?? reference.kind] ?? icons.link;
   if (!chipIri(reference.iri)) return <span>{label}</span>;
   const target = live?.readable === false ? reference.iri : href;
+  const dialog = onSelect && chip.current?.closest<HTMLElement>('[role="dialog"]');
   return (
-    <HoverCard open={open} onOpenChange={setOpen} openDelay={250} closeDelay={200}>
+    <HoverCard
+      open={open}
+      onOpenChange={(next) => {
+        if (!next || !dismissed.current) setOpen(next);
+      }}
+      openDelay={250}
+      closeDelay={200}
+    >
       <HoverCardTrigger asChild>
         <a
+          ref={chip}
           className="suite-chip"
           data-unreadable={live?.readable === false ? "true" : undefined}
           href={target}
           data-chip=""
           data-chip-kind={reference.kind}
           data-chip-label={reference.label}
+          data-selected={selected ? "" : undefined}
           rel="noopener noreferrer"
-          onFocus={() => setOpen(true)}
+          onPointerEnter={() => {
+            dismissed.current = false;
+          }}
+          onClick={(event) => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            if (!onSelect?.()) return;
+            event.preventDefault();
+            setOpen(true);
+            // No pointer was used: take the keyboard to the card's link, now or once it is drawn.
+            if (event.detail !== 0) return;
+            if (cardLink.current) cardLink.current.focus();
+            else focusCard.current = true;
+          }}
+          // Focus decides at once here; the hover card's own timers would undo it a moment later.
+          onFocus={(event) => {
+            event.preventDefault();
+            setOpen(true);
+          }}
           onBlur={(event) => {
+            event.preventDefault();
             if (
               !(event.relatedTarget instanceof Element) ||
               !event.relatedTarget.closest(".suite-chip-card")
@@ -109,13 +166,44 @@ export function Chip({
           {label}
         </a>
       </HoverCardTrigger>
-      <HoverCardContent className="suite-chip-card" onFocusCapture={() => setOpen(true)}>
+      <HoverCardContent
+        className="suite-chip-card"
+        // A dialog keeps focus inside itself, so the card of an item in one has to be there too,
+        // clear of the edges where the dialog would cut it off.
+        container={dialog}
+        collisionBoundary={dialog ?? []}
+        collisionPadding={8}
+        onFocusCapture={() => setOpen(true)}
+        onEscapeKeyDown={(event) => {
+          // Escape closes the card and nothing else: editors have their own use for it.
+          event.stopPropagation();
+          dismissed.current = true;
+          if (document.activeElement === cardLink.current) onSelect?.();
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "Tab" || !onSelect?.()) return;
+          event.preventDefault();
+          dismissed.current = true;
+          setOpen(false);
+        }}
+      >
         <strong>{label}</strong>
         <p>
-          {live?.readable === false ? "Private or unavailable" : (live?.kind ?? reference.kind)}
+          {live?.readable === false
+            ? "Private or unavailable"
+            : kindNames[live?.kind ?? reference.kind]}
         </p>
-        <p>Owner: {live?.owner ?? "Unknown"}</p>
-        <a href={target} rel="noopener noreferrer">
+        {live?.owner && <p>Owner: {live.owner}</p>}
+        <a
+          ref={(node) => {
+            cardLink.current = node;
+            if (!node || !focusCard.current) return;
+            focusCard.current = false;
+            node.focus({ preventScroll: true });
+          }}
+          href={target}
+          rel="noopener noreferrer"
+        >
           Open {label}
         </a>
       </HoverCardContent>
@@ -234,13 +322,18 @@ export function ChipPicker({
 
 /** Shared portal positioning for text and rich-text composers. */
 export function ChipPickerAnchor({ children }: { children: ReactNode }) {
+  // A dialog keeps focus and clicks inside itself, so a picker for its text has to be there too.
+  const [host] = useState(
+    () => document.activeElement?.closest<HTMLElement>('[role="dialog"]') ?? document.body,
+  );
   return createPortal(
     <div
+      className="suite-chip-picker-anchor"
       style={{ position: "fixed", bottom: "var(--space-4)", left: "var(--space-4)", zIndex: 100 }}
     >
       {children}
     </div>,
-    document.body,
+    host,
   );
 }
 

@@ -93,6 +93,14 @@ test("words typed just before leaving are kept", async ({ page }) => {
   await expect(
     page.getByRole("link", { name: "Typed and left", exact: true }).last(),
   ).toBeVisible();
+  if ((page.viewportSize()?.width ?? 0) >= 1024)
+    for (const name of ["All forms", "Typed and left"])
+      await expect(
+        page
+          .getByRole("navigation", { name: "Forms", exact: true })
+          .getByRole("link", { name, exact: true })
+          .locator("svg"),
+      ).toBeVisible();
   await page.reload();
   await expect(
     page.getByRole("link", { name: "Typed and left", exact: true }).last(),

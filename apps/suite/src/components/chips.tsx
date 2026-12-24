@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   type ChipRef,
@@ -21,8 +22,9 @@ import {
   type NodeViewProps,
   NodeViewWrapper,
   ReactNodeViewRenderer,
+  useEditorState,
 } from "@tiptap/react";
-import { type ComponentProps, useMemo } from "react";
+import { type ComponentProps, useCallback, useMemo } from "react";
 import { ContactsModel } from "@/apps/contacts/lib/model";
 import { isDemoAddress } from "@/lib/demo-pod/constants";
 import { suitePageFor } from "@/lib/pod-links";
@@ -31,12 +33,16 @@ import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
 import { useOptionalShellSearchSource } from "@/shell/search/search-context";
 
 export const chipHref = (ref: ChipRef) => sdkChipHref(ref, encodeRef);
-export function SuiteChip({ reference }: { reference: ChipRef }) {
+export function SuiteChip({
+  reference,
+  ...editing
+}: { reference: ChipRef } & Pick<ComponentProps<typeof Chip>, "selected" | "onSelect">) {
   const state = usePodSessionState();
   const session = state.status === "ready" ? state.session : undefined;
   const authenticatedFetch = session?.fetch;
   const storageUrl = session?.storageUrl;
   const demo = session?.mode === "demo";
+  const webId = session?.webId;
   const transport = useMemo(() => {
     if (!authenticatedFetch || !storageUrl) return undefined;
     const scoped = podScopedFetch(authenticatedFetch, storageUrl);
@@ -51,13 +57,20 @@ export function SuiteChip({ reference }: { reference: ChipRef }) {
   const resolve = useMemo(
     () =>
       transport
-        ? (ref: ChipRef) =>
-            resolveChip(ref.iri, { fetch: transport, label: ref.label, kind: ref.kind })
+        ? async (ref: ChipRef) => {
+            const live = await resolveChip(ref.iri, {
+              fetch: transport,
+              label: ref.label,
+              kind: ref.kind,
+            });
+            return live.owner && live.owner === webId ? { ...live, owner: "You" } : live;
+          }
         : undefined,
-    [transport],
+    [transport, webId],
   );
   return (
     <Chip
+      {...editing}
       reference={reference}
       resolve={resolve}
       href={(storageUrl && suitePageFor(reference, storageUrl)) || chipHref(reference)}
@@ -66,12 +79,27 @@ export function SuiteChip({ reference }: { reference: ChipRef }) {
   );
 }
 
-function ChipNode({ node }: NodeViewProps) {
+function ChipNode({ node, editor, getPos }: NodeViewProps) {
   const { iri, kind, label } = node.attrs;
   const reference = useMemo(() => ({ iri, kind, label }) as ChipRef, [iri, kind, label]);
+  // The browser can turn the selected node into a text selection around it, which is the same here.
+  const selected = useEditorState({
+    editor,
+    selector: ({ editor }) => {
+      const { from, to } = editor.state.selection;
+      return to - from === 1 && getPos() === from;
+    },
+  });
+  // Asked at the time of the click: an editor can turn read-only without drawing its nodes again.
+  const select = useCallback(() => {
+    const position = getPos();
+    if (!editor.isEditable || position === undefined) return false;
+    editor.view.focus();
+    return editor.commands.setNodeSelection(position);
+  }, [editor, getPos]);
   return (
     <NodeViewWrapper as="span" contentEditable={false}>
-      <SuiteChip reference={reference} />
+      <SuiteChip reference={reference} selected={selected} onSelect={select} />
     </NodeViewWrapper>
   );
 }
@@ -79,6 +107,20 @@ export function suiteChipExtension() {
   return createChipExtension().extend({
     addNodeView() {
       return ReactNodeViewRenderer(ChipNode);
+    },
+    addKeyboardShortcuts() {
+      return {
+        // An item selected with the arrow keys shows its card, with the card's link focused.
+        Enter: ({ editor }) => {
+          const { $from, from, to } = editor.state.selection;
+          if (to - from !== 1 || $from.nodeAfter?.type.name !== this.name) return false;
+          const item = editor.view.nodeDOM(from);
+          const link = item instanceof HTMLElement && item.querySelector("a");
+          if (!link) return false;
+          link.click();
+          return true;
+        },
+      };
     },
   });
 }

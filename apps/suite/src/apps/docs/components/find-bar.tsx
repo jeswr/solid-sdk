@@ -4,7 +4,7 @@
 import { Button, IconButton, Input } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
-import { type Ref, useEffect, useState } from "react";
+import { type Ref, useEffect, useId, useState } from "react";
 import { findKey } from "../editor/find-plugin";
 import { focusDocument } from "../editor/focus";
 import { useDocumentChanges } from "../hooks/use-editor-changes";
@@ -18,6 +18,7 @@ export function FindBar({
   close: () => void;
   inputRef?: Ref<HTMLInputElement>;
 }) {
+  const noteId = useId();
   const revision = useDocumentChanges(editor);
   // Finding starts from the selected words, as people expect of Ctrl+F.
   const [query, setQuery] = useState(() => {
@@ -31,6 +32,7 @@ export function FindBar({
   const [replaced, setReplaced] = useState<number>();
   const matches = findMatches(editor.state.doc, query, matchCase);
   const selected = Math.min(active.index, Math.max(0, matches.length - 1));
+  const replaceable = matches.filter(({ linked }) => !linked).length;
   const match = matches[selected];
   const from = match?.from;
   const to = match?.to;
@@ -63,11 +65,17 @@ export function FindBar({
     if (matches[index]) setActive({ index });
   };
   const replace = (all: boolean) => {
-    if (!editor.isEditable || !match) return;
+    if (!editor.isEditable || !match || !replaceable) return;
+    setReplaced(undefined);
+    if (!all && match.linked) {
+      // A linked item stays as it is: go on to the next words that can be replaced.
+      setActive({ index: nextMatch(matches, match.to) });
+      return;
+    }
     editor.view.dispatch(
       replaceMatches(editor.state.tr, all ? matches : [match], replacement).scrollIntoView(),
     );
-    if (all) setReplaced(matches.length);
+    if (all) setReplaced(replaceable);
     // Carry on after the new text, which may itself contain the search text.
     else
       setActive({
@@ -137,12 +145,25 @@ export function FindBar({
             value={replacement}
             onChange={(event) => setReplacement(event.target.value)}
           />
-          <Button variant="outline" onClick={() => replace(false)}>
+          <Button
+            variant="outline"
+            aria-describedby={replaceable < matches.length ? noteId : undefined}
+            onClick={() => replace(false)}
+          >
             Replace
           </Button>
-          <Button variant="outline" onClick={() => replace(true)}>
+          <Button
+            variant="outline"
+            aria-describedby={replaceable < matches.length ? noteId : undefined}
+            onClick={() => replace(true)}
+          >
             Replace all
           </Button>
+          {replaceable < matches.length && (
+            <span id={noteId} className="docs-find-note">
+              Linked items won't be replaced.
+            </span>
+          )}
         </>
       )}
       <IconButton

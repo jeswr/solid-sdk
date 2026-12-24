@@ -52,6 +52,9 @@ it("replaces the right text after smart chips, breaks and images", () => {
   const state = EditorState.create({ doc: before });
   const matches = findMatches(before, "LAUNCH");
   expect(matches.map(({ from, to }) => before.textBetween(from, to))).toEqual([
+    // Both linked items are found by their names, which are not text.
+    "",
+    "",
     "launch",
     "launch",
     "launch",
@@ -74,6 +77,7 @@ it("finds literal text, honours case and never joins text across an atom", () =>
   const found = (query: string, matchCase = false) =>
     findMatches(source, query, matchCase).map(({ from, to }) => source.textBetween(from, to));
   expect(found("a.b")).toEqual(["A.B", "a.b", "a.b"]);
+  expect(found("a.Launch")).toEqual([]);
   expect(found("a.b", true)).toEqual(["a.b", "a.b"]);
   expect(found("😀")).toEqual(["😀"]);
   expect(found("")).toEqual([]);
@@ -83,6 +87,31 @@ it("finds literal text, honours case and never joins text across an atom", () =>
   expect(found("\ufffc")).toEqual([]);
   // The same document and query answer from the cache, a new query does not.
   expect(findMatches(source, "a.b")).toBe(findMatches(source, "a.b"));
+});
+
+it("finds a linked item by its name once, in reading order, and never replaces it", () => {
+  const source = doc(
+    paragraph(text("The launch: "), chip(), text(" for launch")),
+    paragraph(chip()),
+  );
+  const matches = findMatches(source, "launch");
+  expect(matches).toEqual([
+    { from: 5, to: 11 },
+    { from: 13, to: 14, linked: true },
+    { from: 19, to: 25 },
+    { from: 27, to: 28, linked: true },
+  ]);
+  expect(source.nodeAt(13)?.type.name).toBe("chip");
+  expect(findMatches(source, "launch", true)).toHaveLength(2);
+  expect(findMatches(source, "Launch b", true)).toHaveLength(2);
+  const state = EditorState.create({ doc: source });
+  const after = state.apply(replaceMatches(state.tr, matches, "start")).doc;
+  expect(after.textContent).toBe("The start:  for start");
+  expect(findMatches(after, "launch")).toHaveLength(2);
+  // Going on to the next replaceable words passes over linked items, also when wrapping.
+  expect(nextMatch(matches, 11)).toBe(2);
+  expect(nextMatch(matches, 25)).toBe(0);
+  expect(nextMatch(findMatches(after, "launch"), 0)).toBe(0);
 });
 
 it("deletes matches with an empty replacement and moves on past text that matches itself", () => {

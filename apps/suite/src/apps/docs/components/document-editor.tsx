@@ -16,6 +16,8 @@ import {
 } from "@jeswr/suite-ui";
 import { useCapabilities } from "@jeswr/suite-ui/sync";
 import type { Slice } from "@tiptap/pm/model";
+import { TextSelection } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import { useEditor } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
@@ -91,6 +93,15 @@ const smallScreen = () => !!window.matchMedia?.("(max-width: 767px)").matches;
 // The menu dispatches a transaction whenever these change identity, so they never do.
 const BUBBLE_ABOVE = { placement: "top" } as const;
 const BUBBLE_BELOW = { placement: "bottom" } as const;
+/** Formatting is offered for selected words and images. A linked item alone shows its own card. */
+function offerFormatting({ view, element }: { view: EditorView; element: HTMLElement }) {
+  const { doc, selection } = view.state;
+  const { from, to, $from, empty } = selection;
+  if (empty || !view.editable) return false;
+  if (!view.hasFocus() && !element.contains(document.activeElement)) return false;
+  if (to - from === 1 && $from.nodeAfter?.type.name === "chip") return false;
+  return !(selection instanceof TextSelection) || doc.textBetween(from, to).length > 0;
+}
 /** Page-level shortcuts stand down for handled keys and keys typed in a dialog or menu. */
 export function behindOverlay(event: KeyboardEvent): boolean {
   if (event.defaultPrevented) return true;
@@ -940,6 +951,7 @@ function HydratedEditor({
             editor={editor}
             updateDelay={160}
             className="docs-bubble"
+            shouldShow={offerFormatting}
             options={smallScreen() ? BUBBLE_BELOW : BUBBLE_ABOVE}
           >
             <div role="toolbar" aria-label="Selection formatting">

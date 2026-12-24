@@ -1750,7 +1750,18 @@ a.suite-chip {
   color: var(--popover-foreground);
   box-shadow: var(--shadow-md);
 }
+/* Never taller than the page, or than the dialog it is in. */
+.suite-chip-picker-anchor {
+  display: flex;
+  max-height: calc(100% - 2 * var(--space-4));
+}
+.suite-chip-picker-anchor > .suite-chip-picker {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
 .suite-chip-picker [role="listbox"] {
+  min-height: 0;
   max-height: min(18rem, 40vh);
   overflow: auto;
 }
