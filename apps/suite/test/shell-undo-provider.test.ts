@@ -433,7 +433,7 @@ describe("messages that offer Undo without filing it", () => {
     const item = message("Deleted 'a'", 1, older);
     const undone = vi.fn();
     act(() => {
-      actions.push({ id: "newer", label: "Moved", undo: undone, redo: vi.fn() });
+      actions.push({ label: "Moved", undo: undone, redo: vi.fn() });
     });
     expect(item.dataset.undoOlder).toBe("");
     await keyboard(document.body, { key: "z", ctrlKey: true });
