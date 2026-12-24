@@ -29,14 +29,15 @@ function split(text: string, cut: RegExp): string[] {
   return [...parts, text.slice(from)];
 }
 
-function listIn(sentence: string): AnswerBlock | undefined {
-  const colon = /^([^“”:]{2,120}): (?=“)/u.exec(sentence);
-  if (!colon) return undefined;
+function listIn(sentence: string): { lead: string; items: string[] } | undefined {
+  // "Due today: “A” and “B”", or "The latest are “A” from Bob; and “B” from Ann".
+  const lead = /^(?:([^“”:]{2,120}): |((?:The latest|They) are) )(?=“)/u.exec(sentence);
+  if (!lead) return undefined;
   const items = split(
-    sentence.slice(colon[0].length).replace(/\.$/u, ""),
-    /, (?=“)| and (?=“|\d+ more$)/uy,
-  );
-  return items.length < LISTED ? undefined : { lead: colon[1] as string, items };
+    sentence.slice(lead[0].length).replace(/\.$/u, ""),
+    lead[1] ? /, (?=“)| and (?=“|\d+ more$)/uy : /(?<=;) (?:and )?(?=“)/uy,
+  ).map((item) => (lead[1] ? item : item.replace(/;$/u, "")));
+  return { lead: lead[1] ?? (lead[2] as string), items };
 }
 
 /** The same words in the same order as `text`, with each long enumeration as a list. */
@@ -48,9 +49,14 @@ export function answerBlocks(text: string): AnswerBlock[] {
     running = [];
   };
   // A sentence ends in front of the space, so look back from it.
-  for (const sentence of split(text, /(?<=[.!?”]) (?=[\p{Lu}“])/uy)) {
-    const list = listIn(sentence);
-    if (list) {
+  const sentences = split(text, /(?<=[.!?”]) (?=[\p{Lu}“])/uy).map((sentence) => ({
+    sentence,
+    list: listIn(sentence),
+  }));
+  // "Overdue: “A”. Due today: “B”. Due tomorrow: “C”." is one list in groups, however short each is.
+  const grouped = sentences.filter(({ list }) => list).length >= LISTED;
+  for (const { sentence, list } of sentences) {
+    if (list && (grouped || list.items.length >= LISTED)) {
       flush();
       blocks.push(list);
     } else running.push(sentence);

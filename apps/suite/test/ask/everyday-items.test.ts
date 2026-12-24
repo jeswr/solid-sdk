@@ -215,6 +215,7 @@ describe("the owner's profile", () => {
       profile(`<#me> v:title "Baker"; foaf:homepage "not a link"; v:hasEmail <javascript:x>.`),
     );
     expect(facts(me)).toEqual({ type: "profile", role: "Baker", webid: ALICE });
+    expect(await read([], profile(`<#me> foaf:name "Alice".`))).toEqual([]);
   });
 });
 

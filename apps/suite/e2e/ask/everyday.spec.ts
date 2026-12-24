@@ -37,6 +37,10 @@ for (const [device, viewport] of [
       const rows = answer(page).getByRole("listitem");
       await expect(rows.first()).toBeVisible();
       expect(await rows.count()).toBeGreaterThan(2);
+      await ask(page, "What should I do first?");
+      await expect(answer(page).getByText("Overdue", { exact: true })).toBeVisible();
+      await ask(page, "Any new emails?");
+      await expect(answer(page).getByText("The latest are", { exact: true })).toBeVisible();
       await expect(box(page)).toBeInViewport();
       await accessible(page);
     });
@@ -46,7 +50,9 @@ for (const [device, viewport] of [
       await page.goto("/ask");
       await expect(box(page)).toBeVisible({ timeout: 45_000 });
       await ask(page, "Remind me to call Bob");
-      await expect(answer(page)).toContainText("I can only answer questions");
+      await expect(answer(page)).toContainText(
+        "I only answer questions, and I never change anything",
+      );
       const open = answer(page).getByRole("link", { name: "Open Tasks", exact: true });
       await expect(open).toBeInViewport();
       await accessible(page);

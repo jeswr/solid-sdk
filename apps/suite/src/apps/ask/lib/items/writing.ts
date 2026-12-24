@@ -205,12 +205,12 @@ const WEEK = [
   "saturday",
   "sunday",
 ] as const;
-/** One item for each day that has a recipe. Recipes calls a week by the date of its Monday. */
+/** One item for each day that has a recipe. */
 export const mealPlan: ItemReader = async ({ url, dataset, modified }, source) => {
   const plan = await parseMealPlan(url, await serialize([...dataset]));
-  // The day that the week starts on; plans of before that was kept have it as their name.
-  const monday = plan?.startDate?.getTime() ?? Date.parse(plan?.name ?? "");
-  if (!plan || Number.isNaN(monday)) return [];
+  // The reader takes it from the name of a plan that was made before the day was kept.
+  if (!plan?.startDate) return [];
+  const monday = plan.startDate.getTime();
   const planned: PodItem[] = [];
   for (const [index, day] of WEEK.entries()) {
     const recipe = plan[day];

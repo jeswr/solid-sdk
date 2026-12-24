@@ -342,8 +342,11 @@
     font-size: var(--text-2xl);
     margin-bottom: var(--space-4);
   }
+  /* An iPhone zooms the page into a box whose text is smaller than this. */
   .ask-question textarea {
-    font-size: var(--text-base);
+    padding-block: 10px;
+    font-size: 16px;
+    line-height: 24px;
   }
   .ask-text {
     font-size: var(--text-xl);

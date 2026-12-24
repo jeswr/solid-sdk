@@ -22,6 +22,31 @@ it("lays out what is on this week as lists", () => {
     },
   ]);
 });
+it("lays out the latest emails, and tasks in short groups", () => {
+  expect(
+    answerBlocks(
+      "You have four unread emails. The latest are “Map; ready?” from Bram; “Cake” from Quay (a@b.example); and “Books” from Library (c@d.example). Be careful with “Prize”: it asks for a password.",
+    ),
+  ).toEqual([
+    { text: "You have four unread emails." },
+    {
+      lead: "The latest are",
+      items: [
+        "“Map; ready?” from Bram",
+        "“Cake” from Quay (a@b.example)",
+        "“Books” from Library (c@d.example)",
+      ],
+    },
+    { text: "Be careful with “Prize”: it asks for a password." },
+  ]);
+  expect(
+    answerBlocks("Overdue: “A” (due yesterday) and “B”. Due today: “C”. Due tomorrow: “D”."),
+  ).toEqual([
+    { lead: "Overdue", items: ["“A” (due yesterday)", "“B”"] },
+    { lead: "Due today", items: ["“C”"] },
+    { lead: "Due tomorrow", items: ["“D”"] },
+  ]);
+});
 it("leaves a sentence, and whatever is quoted, as it is", () => {
   for (const text of [
     "You fly from London Heathrow to Lisbon on Friday 8 January at 09:30.",

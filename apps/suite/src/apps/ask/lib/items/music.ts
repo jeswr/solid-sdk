@@ -37,8 +37,10 @@ export function music(source: PodSource): PodItem[] {
 
   const known = new Map(tracks.map((track) => [track.value, track]));
   const by = (track: Track | undefined, heard: readonly Playback[]) =>
-    track?.artists.flatMap(({ name }) => name ?? []).join(", ") ||
-    heard.find(({ artist }) => artist)?.artist;
+    track?.artists
+      .map(({ name }) => name)
+      .filter(Boolean)
+      .join(", ") || heard.find(({ artist }) => artist)?.artist;
   const songs = [...new Set([...known.keys(), ...played.keys()])].flatMap((iri) => {
     const track = known.get(iri);
     const heard = played.get(iri) ?? [];

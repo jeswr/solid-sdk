@@ -226,40 +226,38 @@ function diary(source: PodSource): PodItem[] {
   return source.kept(["health"]).flatMap(({ url, dataset, modified }) => {
     if (!dataset || !source.path(url).startsWith("health/diary/")) return [];
     const compatible = packageDataset(dataset);
+    const base = (at: Date) =>
+      ({
+        url: `${url}#it`,
+        kind: "other",
+        app: "health",
+        href: `/health/diary?date=${dayOf(at.getTime())}`,
+        date: isoOf(at),
+        modified,
+      }) as const;
     const meal = parseMeal(url, compatible);
-    const symptom = meal ? undefined : parseSymptom(url, compatible);
-    const at = meal?.startTime ?? symptom?.onset;
-    if (!at) return [];
-    const base = {
-      url: `${url}#it`,
-      kind: "other",
-      app: "health",
-      href: `/health/diary?date=${dayOf(at.getTime())}`,
-      date: isoOf(at),
-      modified,
-    } as const;
     if (meal)
       return [
         item({
-          ...base,
-          title: meal.items.flatMap(({ name }) => name ?? []).join(", ") || "Meal",
+          ...base(meal.startTime),
+          title: meal.items.map(({ name }) => name).join(", "),
           text: meal.note,
-          group: mealAt(at, timeZone),
+          group: mealAt(meal.startTime, timeZone),
           facts: fact("type", "food diary"),
         }),
       ];
-    const name = (symptom?.symptomType ?? "").replaceAll("-", " ");
+    const symptom = parseSymptom(url, compatible);
+    if (!symptom) return [];
+    const { onset, note, severity } = symptom;
+    const name = symptom.symptomType.replaceAll("-", " ");
     return [
       item({
-        ...base,
+        ...base(onset),
         title: `${name.slice(0, 1).toUpperCase()}${name.slice(1)}`,
-        text: symptom?.note,
+        text: note,
         facts: [
           ...fact("type", "symptom"),
-          ...fact(
-            "severity",
-            symptom?.severity === undefined ? undefined : `${symptom.severity} out of 10`,
-          ),
+          ...fact("severity", severity === undefined ? undefined : `${severity} out of 10`),
         ],
       }),
     ];

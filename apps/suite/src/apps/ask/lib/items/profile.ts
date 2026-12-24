@@ -20,56 +20,53 @@ class Owner extends Contact {
   }
 }
 /** A value that is written in a way nobody expects leaves out only itself. */
-function attempt<T>(read: () => T): T | undefined {
+function attempt<T>(read: () => T, otherwise: T): T {
   try {
     return read();
   } catch {
-    return undefined;
+    return otherwise;
   }
 }
 
 export function ownProfile({ owner }: PodSource): PodItem[] {
   if (!owner.profile) return [];
   const card = new Owner(owner.webId, owner.profile, DataFactory);
-  const own = item({
-    url: owner.webId,
-    kind: "other",
-    app: "home",
-    href: "/settings/account",
-    title: owner.name,
-    facts: [
-      ...fact("type", "profile"),
-      ...(attempt(() => card.emails) ?? []).flatMap((email) =>
-        fact("email", schemeless(email), "email"),
-      ),
-      ...(attempt(() => card.phones) ?? []).flatMap((phone) =>
-        fact("phone", schemeless(phone), "phone"),
-      ),
-      ...fact(
-        "address",
-        attempt(() => postal({ addresses: card.addresses })),
-      ),
-      ...fact(
-        "birthday",
-        attempt(() => card.birthday),
-        "date",
-      ),
-      ...fact(
-        "organisation",
-        attempt(() => card.organization),
-      ),
-      ...fact(
-        "role",
-        attempt(() => card.role),
-      ),
-      ...fact(
-        "website",
-        attempt(() => card.homepage),
-      ),
-    ],
-  });
+  const maybe = <T>(read: () => T | undefined) => attempt(read, undefined);
+  const said = [
+    ...attempt(() => card.emails, []).flatMap((email) => fact("email", schemeless(email), "email")),
+    ...attempt(() => card.phones, []).flatMap((phone) => fact("phone", schemeless(phone), "phone")),
+    ...fact(
+      "address",
+      maybe(() => postal({ addresses: card.addresses })),
+    ),
+    ...fact(
+      "birthday",
+      maybe(() => card.birthday),
+      "date",
+    ),
+    ...fact(
+      "organisation",
+      maybe(() => card.organization),
+    ),
+    ...fact(
+      "role",
+      maybe(() => card.role),
+    ),
+    ...fact(
+      "website",
+      maybe(() => card.homepage),
+    ),
+  ];
   // An account that says nothing about its owner is not something in the pod.
-  return own.facts?.length === 1
-    ? []
-    : [{ ...own, facts: [...(own.facts ?? []), ...fact("webid", owner.webId)] }];
+  if (!said.length) return [];
+  return [
+    item({
+      url: owner.webId,
+      kind: "other",
+      app: "home",
+      href: "/settings/account",
+      title: owner.name,
+      facts: [...fact("type", "profile"), ...said, ...fact("webid", owner.webId)],
+    }),
+  ];
 }
