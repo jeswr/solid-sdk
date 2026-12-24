@@ -31,12 +31,16 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import {
+  Archive,
   ArrowLeft,
+  Bell,
+  BellOff,
   CloudOff,
   Info,
   Link2,
   LogOut,
   MoreHorizontal,
+  Pin,
   Search,
   Unplug,
   UserPlus,
@@ -50,7 +54,7 @@ import { AppHeading, useAppShell } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { RequiresOnline } from "@/shell/sync/requires-online";
 import { classifyChatError, type Message, remoteRoom } from "../lib/client";
-import { messageResource, roomContainer } from "../lib/model";
+import { messageResource, roomContainer, roomSettings } from "../lib/model";
 import { messagePreview, personLabel } from "../lib/text";
 import { threadRoots } from "../lib/timeline";
 import {
@@ -65,6 +69,7 @@ import {
   useSend,
 } from "../state/chat-context";
 import { unreachable } from "../state/remembered";
+import { useChangeSettings, useChatPreferences } from "../state/settings";
 import { AddPeopleDialog } from "./add-people";
 import { ChatAvatar, directPartner, RoomAvatar } from "./avatar";
 import { ChatFailure, PersonName, RoomName, useProfile } from "./chat-app";
@@ -293,6 +298,8 @@ export function RoomView({
   // line does not vanish as soon as the room is marked read. A room joined from here was already
   // on screen, so it gets no such line.
   const preferences = useReadPreferences();
+  const settings = roomSettings(useChatPreferences()?.settings, url);
+  const { changeRoom } = useChangeSettings();
   const [opened, setOpened] = useState<{ lastRead: number | null | undefined }>();
   useEffect(() => {
     if (opened || joined.status === "loading" || preferences.status === "loading") return;
@@ -668,6 +675,45 @@ export function RoomView({
                   Search in this conversation
                 </Link>
               </DropdownMenuItem>
+            )}
+            {isJoined && (
+              <>
+                {(
+                  [
+                    [
+                      "pinned",
+                      Pin,
+                      settings.pinned ? "Unpin" : "Pin to the top",
+                      settings.pinned ? "Unpinned" : "Pinned to the top",
+                    ],
+                    [
+                      "muted",
+                      settings.muted ? Bell : BellOff,
+                      settings.muted ? "Unmute" : "Mute",
+                      settings.muted ? "Unmuted" : "Muted",
+                    ],
+                    [
+                      "archived",
+                      Archive,
+                      settings.archived ? "Move out of archive" : "Archive",
+                      settings.archived ? "Moved out of the archive" : "Archived",
+                    ],
+                  ] as const
+                ).map(([setting, Icon, label, done]) => (
+                  <DropdownMenuItem
+                    key={setting}
+                    disabled={offline}
+                    onSelect={() =>
+                      void changeRoom(url, setting, !settings[setting]).then(
+                        (saved) => saved && toast(done),
+                      )
+                    }
+                  >
+                    <Icon size={16} aria-hidden="true" />
+                    {label}
+                  </DropdownMenuItem>
+                ))}
+              </>
             )}
             <DropdownMenuItem onSelect={() => copyRoomLink(client, url)}>
               <Link2 size={16} aria-hidden="true" />

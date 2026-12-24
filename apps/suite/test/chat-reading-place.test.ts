@@ -234,7 +234,7 @@ it("opens at the latest message when everything new fits, or nothing is new", as
 
 it("counts replies in a thread as read once the latest message is in view", async () => {
   const messages = range(0, 60);
-  const reply = { ...message(70), inReplyTo: messages[59]?.id };
+  const reply = { ...message(70), inReplyTo: message(59).id };
   const seen = vi.fn();
   await mount(list({ messages: [...messages, reply], onRendered: seen }));
   expect(seen).toHaveBeenLastCalledWith(START + 70 * 60_000);

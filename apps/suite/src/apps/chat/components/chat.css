@@ -184,6 +184,39 @@
   color: var(--foreground);
   font-weight: var(--weight-lg);
 }
+.chat-room-mark {
+  flex-shrink: 0;
+  color: var(--foreground-muted);
+}
+.chat-archived summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-h);
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-md);
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.chat-archived[open] summary svg {
+  rotate: 90deg;
+}
+.chat-archived summary:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.chat-alerts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding-inline: var(--space-2);
+}
+.chat-alerts .chat-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+}
 /* The conversation list as a page, where there is no sidebar (below the shell's 1024px). */
 .chat-list-page {
   height: 100%;

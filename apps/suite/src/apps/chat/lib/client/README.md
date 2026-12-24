@@ -182,6 +182,9 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   expose failures as a small inline retry. A creation's delivery-failure toast is dropped when
   the shell account or session changed while it ran. The demo inbox e2e seeds an Offer at
   fixture level; two-user delivery belongs to sst-rn91.
+- `chat.settings`, in the same file, holds what follows a person between devices: whether they
+  want desktop alerts, and which rooms are pinned, muted or archived. `changeSettings(update)`
+  and `markRead` each keep the other's part. Entries that can't be read are left out.
 - `chat.lastRead` lives in `settings/chat-preferences.json`, with schema validation,
   conditional writes and one conflict merge using monotonic markers. Unread counts cover
   the newest seven-day page, excluding own messages, deletions and edit revisions. Rooms

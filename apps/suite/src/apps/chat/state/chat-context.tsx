@@ -294,7 +294,13 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
         ? undefined
         : setInterval(
             () => {
-              if (!session.subscribe || document.visibilityState === "visible") invalidate();
+              if (
+                !session.subscribe ||
+                document.visibilityState === "visible" ||
+                // Out of sight is when somebody who asked for alerts needs them.
+                client.preferences.snapshot()?.settings.alerts
+              )
+                invalidate();
             },
             session.subscribe ? LIST_POLL_MS : 30_000,
           );
@@ -303,7 +309,7 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       clearTimeout(timer);
       clearInterval(poll);
     };
-  }, [session, invalidate, rereadBlocked]);
+  }, [client, session, invalidate, rereadBlocked]);
   useEffect(() => {
     const disconnect = queue.connect();
     const online = () => {

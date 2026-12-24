@@ -17,6 +17,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { encodeRef } from "@/lib/refs";
+import { useRoutePathname } from "@/lib/route-params";
 import { AppFrame, AppHeading, useAppShell } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
 import {
@@ -26,6 +27,7 @@ import {
   type Room,
   roomTitle,
 } from "../lib/client";
+import { roomSettings } from "../lib/model";
 import { personLabel } from "../lib/text";
 import {
   ChatProvider,
@@ -36,9 +38,10 @@ import {
   useRooms,
 } from "../state/chat-context";
 import { unreachable } from "../state/remembered";
+import { useChatPreferences } from "../state/settings";
 import { FileRow } from "./attachments";
 import { ChatAvatar } from "./avatar";
-import { ConversationsNav, ConversationsPage } from "./conversation-list";
+import { BackgroundWatch, ConversationsNav, ConversationsPage } from "./conversation-list";
 import { canRemoveMember, DeleteFile, RemoveMember } from "./members";
 import { PersonMenu } from "./person-menu";
 import { RemoteFailure, roomHost } from "./remote-room";
@@ -222,6 +225,9 @@ function Chrome({ children }: { children: ReactNode }) {
       ? currentRoom
       : undefined;
   const inShell = useAppShell();
+  // Below that width the list, which listens for new messages, is a page of its own.
+  const narrow = useNarrow();
+  const pathname = useRoutePathname();
   useAccountToasts(session.webId, session.storageUrl);
   return (
     <AppFrame
@@ -242,6 +248,7 @@ function Chrome({ children }: { children: ReactNode }) {
     >
       <ChatShortcuts />
       <SafetyDialogs />
+      {narrow && pathname !== "/chat" && <BackgroundWatch />}
       {children}
     </AppFrame>
   );
@@ -280,6 +287,7 @@ export function ChatLanding() {
 function OpenLatestRoom() {
   const rooms = useRooms();
   const preferences = useReadPreferences();
+  const settings = useChatPreferences()?.settings;
   const router = useRouter();
   const hidden = useHiddenRoom();
   // While the pod can't be reached, what is known of the conversations is enough to open one.
@@ -290,7 +298,12 @@ function OpenLatestRoom() {
   const all = rooms.data ?? [];
   // Chat opens at a conversation it can show, not at a question about another pod.
   const readable = all.filter((room) => !("error" in room) && !hidden(room));
-  const joined = readable.length ? readable : all.filter((room) => !hidden(room));
+  const active = readable.filter((room) => !roomSettings(settings, room.url).archived);
+  const joined = active.length
+    ? active
+    : readable.length
+      ? readable
+      : all.filter((room) => !hidden(room));
   const mostRecent = [...(preferences.data ?? [])]
     .filter((marker) => joined.some((room) => room.url === marker.roomId))
     .sort((a, b) => (b.lastRead ?? -Infinity) - (a.lastRead ?? -Infinity))[0]?.roomId;

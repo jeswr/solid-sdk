@@ -1,12 +1,22 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, CountBadge, EmptyState, LoadingSkeleton, renderAsync } from "@jeswr/suite-ui";
-import { MessageSquare, Plus } from "lucide-react";
+import {
+  Button,
+  CountBadge,
+  EmptyState,
+  Label,
+  LoadingSkeleton,
+  renderAsync,
+  Switch,
+} from "@jeswr/suite-ui";
+import { BellOff, ChevronRight, MessageSquare, Pin, Plus } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { AppHeading } from "@/shell/app-frame";
+import { desktopPermission, requestDesktopPermission } from "@/shell/notifications/desktop";
+import { useNeedsConnection } from "@/shell/sync/requires-online";
 import {
   classifyChatError,
   isClosedRoom,
@@ -15,9 +25,13 @@ import {
   type RoomSummary,
   type UnreadableRoom,
 } from "../lib/client";
+import { type RoomSettings, roomSettings } from "../lib/model";
 import { messagePreview, shortWhen } from "../lib/text";
+import { useDesktopAlerts } from "../state/alerts";
 import { useChat, useRoomSummaries, useRooms, useSolidOsChats } from "../state/chat-context";
 import { unreachable } from "../state/remembered";
+import { useChangeSettings, useChatPreferences } from "../state/settings";
+import { useUnreadTitle } from "../state/unread-title";
 import { ChatAvatar, RoomAvatar } from "./avatar";
 import { ChatFailure, PersonName, RoomName } from "./chat-app";
 import { Invitations } from "./invitations";
@@ -60,11 +74,13 @@ function ConversationRow({
   room,
   unread = 0,
   latest,
+  settings,
   now,
 }: {
   room: Room;
   unread?: number;
   latest?: Latest | undefined;
+  settings?: RoomSettings | undefined;
   now: Date;
 }) {
   const path = `/chat/r/${encodeRef(room.url)}`;
@@ -75,7 +91,7 @@ function ConversationRow({
         href={path}
         aria-current={pathname === path || pathname.startsWith(`${path}/`) ? "page" : undefined}
         className="chat-room-link"
-        data-unread={unread > 0 ? "" : undefined}
+        data-unread={unread > 0 && !settings?.muted ? "" : undefined}
       >
         <RoomAvatar room={room} />
         <span className="chat-room-text">
@@ -83,6 +99,8 @@ function ConversationRow({
             <span className="chat-room-label">
               <RoomName room={room} />
             </span>
+            {settings?.pinned && <Pin className="chat-room-mark" size={14} aria-label="Pinned" />}
+            {settings?.muted && <BellOff className="chat-room-mark" size={14} aria-label="Muted" />}
             {latest && (
               <time className="chat-room-time" dateTime={latest.published}>
                 {shortWhen(new Date(latest.published), now)}
@@ -147,6 +165,75 @@ function UnreadableRow({ room }: { room: UnreadableRoom }) {
     </li>
   );
 }
+/** Unread messages that ask for attention: not those of a muted or archived conversation. */
+function useRoomSignals(
+  rooms: readonly Room[],
+  summaries: Record<string, RoomSummary> | undefined,
+) {
+  const settings = useChatPreferences()?.settings;
+  useDesktopAlerts(rooms, summaries);
+  useUnreadTitle(
+    rooms.reduce((total, { url }) => {
+      const { muted, archived } = roomSettings(settings, url);
+      return muted || archived ? total : total + (summaries?.[url]?.unread ?? 0);
+    }, 0),
+  );
+}
+/** The rooms the list can show. */
+function useListedRooms() {
+  const rooms = useRooms();
+  const hidden = useHiddenRoom();
+  const joined = useMemo(
+    () => (rooms.data ?? []).filter((room): room is Room => !("error" in room) && !hidden(room)),
+    [rooms.data, hidden],
+  );
+  return { rooms, hidden, joined };
+}
+function Watch() {
+  const { rooms, joined } = useListedRooms();
+  useRoomSignals(joined, useRoomSummaries(rooms.data).data);
+  return null;
+}
+/** Listens for new messages where the list is not on screen to do it, for whoever wants alerts. */
+export function BackgroundWatch() {
+  const wanted = useChatPreferences()?.settings.alerts;
+  return wanted && desktopPermission() === "granted" ? <Watch /> : null;
+}
+/** Asks the browser only when it is switched on here. */
+function AlertsSwitch() {
+  const id = useId();
+  const settings = useChatPreferences()?.settings;
+  const { change } = useChangeSettings();
+  const needsConnection = useNeedsConnection();
+  const [permission, setPermission] = useState(desktopPermission);
+  const [busy, setBusy] = useState(false);
+  if (permission === "unsupported" || !settings) return null;
+  const set = async (on: boolean) => {
+    const allowed = on ? await requestDesktopPermission() : permission;
+    setPermission(allowed);
+    if (!on || allowed === "granted") await change((now) => ({ ...now, alerts: on }));
+  };
+  return (
+    <div className="chat-alerts">
+      <Switch
+        id={id}
+        checked={settings.alerts && permission === "granted"}
+        disabled={busy || permission === "denied" || needsConnection.disabled}
+        aria-describedby={`${id}-hint`}
+        onCheckedChange={(on) => {
+          setBusy(true);
+          void set(on).finally(() => setBusy(false));
+        }}
+      />
+      <Label htmlFor={id}>Desktop alerts</Label>
+      <p className="chat-hint" id={`${id}-hint`}>
+        {permission === "denied"
+          ? "Your browser blocks alerts from this site. Allow them in its settings first."
+          : "For new messages, while Chat is open in the background."}
+      </p>
+    </div>
+  );
+}
 /** Newest conversation first; one with no known message sorts by when it was made. */
 export function sortConversations(
   rooms: readonly Room[],
@@ -182,14 +269,11 @@ function SolidOsChats({ joined, now }: { joined: readonly JoinedRoom[] | undefin
 }
 function Conversations({ page }: { page: boolean }) {
   const { outbox } = useChat();
-  const rooms = useRooms();
-  const hidden = useHiddenRoom();
+  const { rooms, hidden, joined } = useListedRooms();
   const summaries = useRoomSummaries(rooms.data);
+  const settings = useChatPreferences()?.settings;
+  useRoomSignals(joined, summaries.data);
   const now = useMinute();
-  const joined = useMemo(
-    () => (rooms.data ?? []).filter((room): room is Room => !("error" in room) && !hidden(room)),
-    [rooms.data, hidden],
-  );
   const sorted = useMemo(() => {
     const newest = new Map<string, Latest>();
     const offer = (room: string, message: Latest) => {
@@ -216,8 +300,14 @@ function Conversations({ page }: { page: boolean }) {
       room,
       latest: newest.get(room.url),
       unread: (summaries.data?.[room.url] as RoomSummary | undefined)?.unread ?? 0,
+      settings: roomSettings(settings, room.url),
     }));
-  }, [joined, summaries.data, outbox]);
+  }, [joined, summaries.data, outbox, settings]);
+  const row = (entry: (typeof sorted)[number]) => (
+    <ConversationRow key={entry.room.url} {...entry} now={now} />
+  );
+  const listed = sorted.filter((entry) => !entry.settings.archived);
+  const archived = sorted.filter((entry) => entry.settings.archived);
   const unreadable = (rooms.data ?? []).filter(
     (room): room is UnreadableRoom => "error" in room && !hidden(room),
   );
@@ -254,15 +344,8 @@ function Conversations({ page }: { page: boolean }) {
               )
             ) : (
               <ul>
-                {sorted.map(({ room, latest, unread }) => (
-                  <ConversationRow
-                    key={room.url}
-                    room={room}
-                    latest={latest}
-                    unread={unread}
-                    now={now}
-                  />
-                ))}
+                {listed.filter((entry) => entry.settings.pinned).map(row)}
+                {listed.filter((entry) => !entry.settings.pinned).map(row)}
                 {broken.map((room) => (
                   <UnreadableRow key={room.url} room={room} />
                 ))}
@@ -271,6 +354,15 @@ function Conversations({ page }: { page: boolean }) {
           </section>
         ),
       })}
+      {archived.length > 0 && (
+        <details className="chat-archived">
+          <summary>
+            <ChevronRight size={16} aria-hidden="true" />
+            Archived ({archived.length})
+          </summary>
+          <ul>{archived.map(row)}</ul>
+        </details>
+      )}
       {closed.length > 0 && (
         <section className="chat-closed-rooms">
           <h2>In other pods</h2>
@@ -302,6 +394,7 @@ function Conversations({ page }: { page: boolean }) {
         )
       )}
       <BlockedPeopleEntry />
+      {joined.length > 0 && <AlertsSwitch />}
     </>
   );
 }
