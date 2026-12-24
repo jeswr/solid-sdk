@@ -351,6 +351,65 @@ describe("files", () => {
     expect(Object.keys(await shown("inbox")).sort()).toEqual(["one", "two"]);
     expect(await add(files)).toMatchObject({ messages: 0, already: 2, failed: 0 });
   });
+  it("keeps mail that differs only in its files or its day, and knows each again", async () => {
+    const { add, client } = setup();
+    const scan = (name: string, date: string, more: string[] = []) =>
+      file(
+        [
+          ...more,
+          ...headers("scan", [date, 'Content-Type: multipart/mixed; boundary="b"']),
+          "",
+          "--b",
+          "Content-Type: text/plain",
+          "",
+          "See attached",
+          "--b",
+          "Content-Type: application/pdf",
+          `Content-Disposition: attachment; filename="${name}"`,
+          "",
+          "pdf",
+          "--b--",
+          "",
+        ].join("\n"),
+        `${name}.eml`,
+      );
+    const files = [
+      scan("1.pdf", DATE),
+      scan("2.pdf", DATE),
+      scan("1.pdf", DATE.replace("01", "02")),
+    ];
+    expect(await add(files)).toMatchObject({ messages: 3, already: 0, failed: 0 });
+    // Reading it changed a line of the next export, not the message.
+    const read = [scan("2.pdf", DATE, ["X-Mozilla-Status: 0001"])];
+    expect(await add(read)).toMatchObject({ messages: 0, already: 1, failed: 0 });
+    expect(await client.search(account, "in:inbox")).toHaveLength(3);
+  });
+  it("keeps a reply in its conversation when another message has its name", async () => {
+    const { add, client } = setup();
+    await add([file(mbox(headers("reply", [DATE])))]);
+    const answer = (id: string, to: string) =>
+      headers(id, [DATE, `In-Reply-To: <${to}@example.org>`]);
+    const other = answer("reply", "middle").map((line) =>
+      line.replace(/^Subject: .*/, "Subject: Re"),
+    );
+    const box = mbox(headers("start", [DATE]), answer("middle", "start"), other);
+    expect(await add([file(box)])).toMatchObject({ messages: 3, failed: 0 });
+    const rows = await client.search(account, "in:inbox");
+    const count = async (iri: string) => (await client.filed(iri)).length;
+    expect((await Promise.all(rows.map((row) => count(row.iri)))).sort()).toEqual([1, 3]);
+    expect(await add([file(box)])).toMatchObject({ messages: 0, already: 3 });
+  });
+  it("ends quietly when the person stops the import of a single file", async () => {
+    const { client } = setup();
+    const stop = new AbortController();
+    async function* chunks() {
+      stop.abort();
+      yield new TextEncoder().encode("From: a@example.org\n\nHello");
+    }
+    const source: MailSource[] = [{ name: "a.eml", kind: "message", chunks: chunks() }];
+    const result = client.importMailbox(account, source, { signal: stop.signal });
+    expect(await result).toMatchObject({ messages: 0, failed: 0, aborted: true });
+  });
   it("counts nothing as failed that was not read because the person stopped", async () => {
     const { client } = setup();
     const stop = new AbortController();

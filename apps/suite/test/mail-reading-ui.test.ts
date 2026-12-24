@@ -310,6 +310,17 @@ it("opens a long conversation at the first unread message, with the read ones fo
   expect(open()).toEqual(["false", "false", "false", "true"]);
   expect(scrolled[1]).toContain("Body 3");
 });
+it("marks mail opened without a connection as read once there is one", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  mocks.params.set("t", encodeRef(thread("A")));
+  messages = [message({ read: false })];
+  await mount(page());
+  expect(mocks.actions.markRead).not.toHaveBeenCalled();
+  online.mockReturnValue(true);
+  await act(() => window.dispatchEvent(new Event("online")));
+  expect(mocks.actions.markRead).toHaveBeenCalledOnce();
+  online.mockRestore();
+});
 it("goes straight to writing from Drafts", async () => {
   messages = [message(), message({ draft: true, iri: `${thread("draft")}` })];
   mocks.params = new URLSearchParams({ t: encodeRef(thread("A")) });
@@ -461,6 +472,7 @@ it.each([
   "<div class=gmail_quote>Only this</div>",
   "<blockquote type=cite>Old</blockquote><p>Answer below</p>",
   "<p>Below</p><div class=moz-cite-prefix>Rae wrote:</div><blockquote type=cite>When?</blockquote>At seven<blockquote type=cite>Bring?</blockquote>The deeds",
+  "<p>Below</p><div class=gmail_quote>Rae wrote:<blockquote>When?</blockquote>At seven<blockquote>Bring?</blockquote>The deeds</div>",
   "<p>See:</p><div class=gmail_quote>---------- Forwarded message ---------<br>News</div>",
   "<p>Yes</p><blockquote>A poem</blockquote>",
 ])("leaves %s as it is", (html) => {
@@ -491,6 +503,9 @@ it("says where a link goes when its words name another place", () => {
       link("v2.10"),
       link("me@bank.example"),
       link("bank.example", "mailto:me@shop.example"),
+      link("\u200bhttps://bank.exam\u00adple"),
+      link("Sign in at (bank.example), today"),
+      link("Go:https://bank.example/a"),
     ].join(""),
   );
   showLinkHosts(doc);
@@ -502,7 +517,12 @@ it("says where a link goes when its words name another place", () => {
     "v2.10",
     "me@bank.example",
     "bank.example",
+    "\u200bhttps://bank.exam\u00adple (opens shop.example)",
+    "Sign in at (bank.example), today (opens shop.example)",
+    "Go:https://bank.example/a (opens shop.example)",
   ]);
+  // The sender's styles for a link don't reach what Mail says about it.
+  expect(doc.querySelector("a [data-goes-to]")).toBeNull();
 });
 it("fills in images that may be shown and describes the others", () => {
   const doc = parsed(

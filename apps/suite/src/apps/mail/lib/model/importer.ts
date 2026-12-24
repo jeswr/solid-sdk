@@ -280,7 +280,11 @@ export async function parseEmail(
     attachments,
     deliveredTo,
     ...(hints.opened ? { opened: true as const } : {}),
-    renamed: () => parseEmail(raw, storage, account, fallbackId, { ...hints, renamed: true }),
+    renamed: async () =>
+      parseEmail(raw, storage, account, await contentName(message, mailbox), {
+        ...hints,
+        renamed: true,
+      }),
   };
 }
 /** A file to import: a mailbox, or one message saved by itself (`.eml`). */
@@ -392,6 +396,15 @@ export async function* importMbox(
       }
     }
     message.partOfThread = item.thread;
+    if (parent !== undefined || item.references.length > 0) {
+      const { renamed } = item;
+      item.renamed = async () => {
+        const { thread, mergedThreads } = item;
+        const other = Object.assign(await renamed(), { thread, mergedThreads });
+        other.mailbox.message(other.message).partOfThread = thread;
+        return other;
+      };
+    }
     if (parent !== undefined) threads.set(parent, item.thread);
     threads.set(item.message, item.thread);
     yield item;
@@ -423,14 +436,40 @@ export class OtherMessageError extends MailError {
     super("conflict", 409);
   }
 }
-/** Exports add lines and change labels, so what counts is who wrote what, under which subject. */
-function sameMessage(one: Message, other: Message): boolean {
+/**
+ * What makes a message the one it is: who wrote what, under which subject, with which files.
+ * Exports add lines and change labels, so those don't count.
+ */
+function identity(message: Message, mailbox: MailboxDataset): string {
   const words = (value: string | undefined) => (value ?? "").replace(/\s+/g, " ").trim();
-  return (
-    words(one.sender).toLowerCase() === words(other.sender).toLowerCase() &&
-    words(one.subjectLine) === words(other.subjectLine) &&
-    words(one.body) === words(other.body)
-  );
+  const files = [...message.attachments].map((iri) => {
+    const { name, size } = new Attachment(iri, mailbox, DataFactory);
+    return `${size} ${name}`;
+  });
+  return JSON.stringify([
+    words(message.sender).toLowerCase(),
+    words(message.subjectLine),
+    words(message.body),
+    files.sort(),
+  ]);
+}
+function sameMessage(
+  one: Message,
+  other: Message,
+  oneMailbox: MailboxDataset,
+  otherMailbox: MailboxDataset,
+): boolean {
+  const [sent, otherSent] = [one.dateSent, other.dateSent];
+  // A message without a date of its own has the one its export gave it, or none.
+  if (sent && otherSent && sent.getTime() !== otherSent.getTime()) return false;
+  return identity(one, oneMailbox) === identity(other, otherMailbox);
+}
+/** A name that every export of the same message gives. */
+async function contentName(message: Message, mailbox: MailboxDataset): Promise<string> {
+  const said = [message.identifier, message.dateSent?.toISOString(), identity(message, mailbox)];
+  const bytes = new TextEncoder().encode(JSON.stringify(said));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 /** Lists a message in its conversation and folders, where it isn't yet. */
 async function listImported(
@@ -498,7 +537,7 @@ export async function persistImportedMail(store: MailStore, item: ImportedMail):
     const { mailbox } = await store.recall(url, true);
     const stored = mailbox.findMessage(item.message);
     if (stored) {
-      if (!sameMessage(stored, message)) throw new OtherMessageError();
+      if (!sameMessage(stored, message, mailbox, item.mailbox)) throw new OtherMessageError();
       const folders = item.folders.filter(({ iri }) => stored.folderIris.has(iri));
       await listImported(store, item, stored.partOfThread, folders);
       throw new AlreadyImportedError();

@@ -528,3 +528,29 @@ it("never shows the empty mailbox of a guessed account before the real one is kn
   expect(new Set(counts)).toEqual(new Set([1]));
   await view.unmount();
 });
+it("shows the mail after a retry when the accounts could not be read at first", async () => {
+  localStorage.clear();
+  const pod = createDemoPod({ root: "https://mail.example/" });
+  await new MailClient(pod.fetch, pod.root).importMailbox("work", mailboxChunks(1));
+  let connected = false;
+  const session: PodSession = {
+    mode: "demo",
+    webId: `${pod.root}profile/card#me`,
+    displayName: "Reader",
+    storageUrl: pod.root,
+    fetch: async (...request) => {
+      if (!connected) throw new TypeError("Failed to fetch");
+      return pod.fetch(...request);
+    },
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  };
+  const view = await mount(h(MailProvider, { session, children: h(Probe) }));
+  await settle(() => threads.status === "error");
+  connected = true;
+  await act(() => threads.retry());
+  await settle(() => threads.status === "ready");
+  expect(context.account).toBe("work");
+  expect(threads.data?.items).toHaveLength(1);
+  await view.unmount();
+});

@@ -302,6 +302,7 @@ export function ThreadView({
   const beside = params.has("t");
   const section = useRef<HTMLElement>(null);
   const opened = useRef<string | undefined>(undefined);
+  const markedRead = useRef<string | undefined>(undefined);
   const [expandAll, setExpandAll] = useState<boolean | undefined>(undefined);
   const unread = state.data?.messages.filter((m) => !m.read).map((m) => m.iri);
   const markRead = actions.markRead;
@@ -316,10 +317,14 @@ export function ThreadView({
     if (editing) router.replace(`/mail/compose?draft=${encodeRef(editing)}`);
   }, [editing, router]);
   useEffect(() => {
+    // Offline nothing can be saved, so it waits for the connection.
+    if (!state.data || editing || !online || markedRead.current === iri) return;
+    markedRead.current = iri;
+    if (unread?.length) void markRead(unread, true, iri);
+  }, [iri, state.data, unread, markRead, editing, online]);
+  useEffect(() => {
     if (!state.data || editing || opened.current === iri) return;
     opened.current = iri;
-    // Offline nothing can be saved, and nobody asked for this.
-    if (unread?.length && online) void markRead(unread, true, iri);
     // A long conversation opens where the reading goes on: the first unread message, or the last.
     const view = section.current;
     view?.closest(".mail-reading-panel")?.scrollTo?.({ top: 0 });
@@ -327,7 +332,7 @@ export function ThreadView({
     const card = [...(view?.querySelectorAll(".mail-message") ?? [])].at(firstUnread);
     if (card && card.getBoundingClientRect().top > window.innerHeight / 2)
       card.scrollIntoView({ block: "start" });
-  }, [iri, state.data, unread, markRead, editing, online]);
+  }, [iri, state.data, editing]);
   const show = (next: string) => {
     setComing(next);
     const query = new URLSearchParams(params);

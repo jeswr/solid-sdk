@@ -189,6 +189,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
   }, [session.webId, session.storageUrl]);
   const settledAccount = useCallback(async () => {
     if (settled.current !== undefined) return settled.current;
+    const choice = accountChoice.current;
     const names = await client.accounts();
     let saved: string | null = null;
     try {
@@ -204,24 +205,20 @@ export function MailProvider({ session, children }: { session: PodSession; child
     } catch {
       /* Use the first account. */
     }
-    return saved && names.includes(saved) ? saved : (names[0] ?? "imported");
+    const name = saved && names.includes(saved) ? saved : (names[0] ?? "imported");
+    // The person may have chosen one meanwhile, or this may be another person's session by now.
+    if (accountChoice.current !== choice) return settled.current ?? name;
+    settled.current = name;
+    choose(name);
+    return name;
   }, [client, accountKey, accountId, session.webId]);
   useEffect(() => {
-    let live = true;
-    const choice = accountChoice.current;
-    settled.current = undefined;
-    void settledAccount().then(
-      (name) => {
-        if (!live || accountChoice.current !== choice) return;
-        settled.current = name;
-        choose(name);
-      },
-      () => {
-        /* useAccounts exposes a retryable error in the sidebar. */
-      },
-    );
+    void settledAccount().catch(() => {
+      /* useAccounts exposes a retryable error in the sidebar; the retried read settles it. */
+    });
     return () => {
-      live = false;
+      accountChoice.current++;
+      settled.current = undefined;
     };
   }, [settledAccount]);
   useEffect(() => {

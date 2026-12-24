@@ -6,13 +6,17 @@ function readingOrder(doc: Document) {
   const places = new Map<Node, number>();
   let first = Number.POSITIVE_INFINITY;
   let last = -1;
+  /** For each place, the last one with words up to it. */
+  const latest: number[] = [];
   const nodes = doc.createTreeWalker(doc.body, 5 /* elements and text */);
   for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
     const place = places.size;
     places.set(node, place);
-    if (node.nodeName !== "IMG" && !(node.nodeType === 3 && node.nodeValue?.trim())) continue;
-    first = Math.min(first, place);
-    last = place;
+    if (node.nodeName === "IMG" || (node.nodeType === 3 && node.nodeValue?.trim())) {
+      first = Math.min(first, place);
+      last = place;
+    }
+    latest.push(last);
   }
   const placeOf = (node: Node) => places.get(node) as number;
   const endOf = (node: Node) => {
@@ -23,12 +27,14 @@ function readingOrder(doc: Document) {
   return {
     wordsBefore: (node: Node) => first < placeOf(node),
     wordsAfter: (node: Node) => last > endOf(node),
+    /** Whether `outer` goes on after `inner`, which it holds. */
+    wordsBetween: (inner: Node, outer: Node) => (latest[endOf(outer)] as number) > endOf(inner),
   };
 }
 
 /** Folds the history at the end of a reply, as in plain-text mail. */
 export function foldQuotes(doc: Document): void {
-  const { wordsBefore, wordsAfter } = readingOrder(doc);
+  const { wordsBefore, wordsAfter, wordsBetween } = readingOrder(doc);
   for (const mark of doc.querySelectorAll<HTMLElement>("[data-quoted]")) {
     const parent = mark.parentElement;
     if (!parent || parent.closest("[data-quoted], details")) continue;
@@ -40,10 +46,13 @@ export function foldQuotes(doc: Document): void {
         : next?.localName === "blockquote"
           ? next
           : (parent.lastChild as ChildNode);
+    // Gmail holds the quotes and the answers between them in one element.
+    const quote = mark.localName === "blockquote" ? null : mark.querySelector("blockquote");
     // Answers written between or under the quotes need them, and a forwarded message is the mail.
     if (
       !wordsBefore(mark) ||
       wordsAfter(last) ||
+      (quote && wordsBetween(quote, mark)) ||
       /^\s*-{2,}\s*Forwarded message/i.test(mark.textContent ?? "")
     )
       continue;
@@ -66,19 +75,33 @@ const hostOf = (address: string): string | undefined => {
     return undefined;
   }
 };
-/** Says where a link goes when its words are the address of somewhere else. */
+/** Characters that take no room, so that a reader can't see them. */
+const UNSEEN = /[\p{Cf}\u115f\u1160\u3164\uffa0]|\u034f/gu;
+const ADDRESS = /^((?:[^\s/?#:@.]+\.)+[^\s/?#:@.\d]{2,})(?:[/?#:]\S*)?$/;
+/** The sites that a link's words name. */
+function hostsNamed(words: string): string[] {
+  const hosts: string[] = [];
+  for (const word of words.replace(UNSEEN, "").split(/\s+/)) {
+    const start = word.lastIndexOf("://");
+    const bare = (start < 0 ? word : word.slice(start + 3))
+      .slice(0, 2048)
+      .replace(/^[^\p{L}\p{N}]+/u, "")
+      .replace(/[.,;:!?'"’”»)\]>]{1,8}$/, "");
+    const host = ADDRESS.exec(bare)?.[1];
+    if (host) hosts.push(hostOf(`https://${host}`) ?? host);
+  }
+  return hosts;
+}
+/** Says where a link goes when its words name somewhere else. */
 export function showLinkHosts(doc: Document): void {
   for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[href^="http"]')) {
-    const words = (link.textContent ?? "").trim();
-    const address = /^(?:https?:\/\/)?((?:[^\s/?#:@.]+\.)+[^\s/?#:@.\d]{2,})(?:[/?#:]\S*)?$/i.exec(
-      words,
-    );
     const goesTo = hostOf(link.href);
-    if (!address || !goesTo || hostOf(`https://${address[1]}`) === goesTo) continue;
+    if (!goesTo || hostsNamed(link.textContent ?? "").every((host) => host === goesTo)) continue;
     const note = doc.createElement("span");
     note.setAttribute("data-goes-to", "");
     note.textContent = ` (opens ${goesTo})`;
-    link.append(note);
+    // Beside the link, where the sender's styles for the link don't reach it.
+    link.after(note);
   }
 }
 

@@ -854,7 +854,15 @@ export class MailClient {
         },
       },
     );
-    for await (const item of items) {
+    async function* untilStopped() {
+      try {
+        yield* items;
+      } catch (error) {
+        // A file left half read when the person stopped is no fault of the file.
+        if (!options.signal?.aborted) throw error;
+      }
+    }
+    for await (const item of untilStopped()) {
       if (options.signal?.aborted) break;
       try {
         await persistImportedMail(this.store, item).catch(async (error: unknown) => {
