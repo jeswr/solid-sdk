@@ -12,7 +12,7 @@ import { DataFactory } from "n3";
 import { Attachment } from "./attachment";
 import type { MailStore } from "./io";
 import type { Message } from "./message";
-import { documentOf } from "./paths";
+import { documentOf } from "./operations";
 import { SCHEMA, SOLID } from "./vocab";
 
 /** Profile pointers stay in the model, including preference-document discovery. */

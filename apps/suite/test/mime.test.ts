@@ -2,12 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import {
-  MimeParseError,
-  parseMimeMessage,
-  readMessageHtml,
-  sanitizeMessageHtml,
-} from "../src/apps/mail/lib/mime";
+import { MimeParseError, parseMimeMessage, sanitizeMessageHtml } from "../src/apps/mail/lib/mime";
 
 const fixture = (name: string) => readFile(new URL(`./fixtures/mime/${name}.eml`, import.meta.url));
 
@@ -644,7 +639,7 @@ describe("safe reading HTML", () => {
         '<img src="CID:logo@example.org" alt="Logo" title="Local"><img data-inline-cid="forged" src="https://example.org/pixel"><img src="cid:"><img>',
       ),
     ).toBe(
-      '<img alt="Logo" title="Local" data-inline-cid="logo@example.org" /><img alt="" data-web-image="0" /><img alt="" /><img alt="" />',
+      '<img alt="Logo" title="Local" data-inline-cid="logo@example.org" /><img alt="" /><img alt="" /><img alt="" />',
     );
   });
 
@@ -658,22 +653,8 @@ describe("safe reading HTML", () => {
     expect(sanitizeMessageHtml(html)).toBe("<a>Link</a>");
   });
 
-  it("keeps the address of an image on the web apart from the markup", () => {
-    expect(
-      readMessageHtml(
-        '<img src="https://example.org/pixel" srcset="https://example.org/2x 2x" onerror="evil()">',
-      ),
-    ).toEqual({
-      html: '<img alt="" data-web-image="0" />',
-      webImages: ["https://example.org/pixel"],
-    });
-  });
-
   it.each([
-    '<img src="http://example.org/pixel">',
-    '<img src="https://reader:secret@example.org/pixel">',
-    '<img src="https://">',
-    '<img data-web-image="https://example.org/pixel">',
+    '<img src="https://example.org/pixel" srcset="https://example.org/2x 2x" onerror="evil()">',
     '<img src="data:image/svg+xml,evil" style="background:url(https://example.org/pixel)">',
     '<img src="/local" background="https://example.org/pixel">',
     '<img src="blob:https://example.org/id">',
@@ -684,7 +665,7 @@ describe("safe reading HTML", () => {
 
   it("removes scripts, styles, embedded documents, foreign content and active attributes", () => {
     const html =
-      '<script>bad()</script><style>bad()</style><iframe srcdoc="bad">bad</iframe><object>bad</object><svg><script>bad()</script></svg><math><mi>bad</mi></math><template>bad</template><video poster="https://example.org/pixel"><source src="https://example.org/video"></video><p onclick="bad()" id="location" class="bad" style="position:fixed">Safe</p>';
+      '<script>bad()</script><style>bad()</style><iframe srcdoc="bad">bad</iframe><object>bad</object><svg><script>bad()</script></svg><math><mi>bad</mi></math><template>bad</template><video poster="https://example.org/pixel"><source src="https://example.org/video"></video><p onclick="bad()" id="location" class="bad" style="color:red">Safe</p>';
     expect(sanitizeMessageHtml(html)).toBe("<p>Safe</p>");
     expect(sanitizeMessageHtml(sanitizeMessageHtml(html))).toBe("<p>Safe</p>");
   });

@@ -1,5 +1,4 @@
 // AUTHORED-BY Claude Opus 5.6
-import { AddressSet } from "@/lib/chat-blocked";
 import type { PodSession } from "@/lib/session/pod-session";
 import { loadBlocked } from "../lib/model/blocked";
 import { ChatLocalState } from "./local-state";
@@ -18,5 +17,5 @@ export async function loadBlockedWebIds(
     ({ people }) => people.map((person) => person.webId),
     () => local.blocked(storageUrl),
   );
-  return new AddressSet([...stored, ...local.blockedHere(storageUrl)]);
+  return new Set([...stored, ...local.blockedHere(storageUrl)]);
 }

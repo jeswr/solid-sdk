@@ -125,8 +125,9 @@ export async function requestAs(options: {
   return refused;
 }
 
-/** The server's account API, asked from a page on the server's own origin. */
-function accountApi(page: Page) {
+/** Creates an account through the server's account API, from a page on the server's own origin. */
+export async function register(page: Page, { email, password }: Person) {
+  await page.goto(`${POD_ORIGIN}/.account/login/password/register/`);
   const call = (url: string, body?: unknown) =>
     page.evaluate(
       async ({ url, body }: { url: string; body?: unknown }) => {
@@ -149,37 +150,6 @@ function accountApi(page: Page) {
     if (!ok) throw new Error(`Account API ${status}`);
     return answer;
   };
-  return { call, must };
-}
-
-/** Sends requests as `person`, outside the suite; answers which of them were refused. */
-export async function requestsAs(
-  browser: Browser,
-  person: Person,
-  requests: { method: string; url: string; body?: string }[],
-): Promise<string[]> {
-  const context = await newContext(browser);
-  try {
-    const page = await context.newPage();
-    await page.goto(`${POD_ORIGIN}/.account/login/password/`);
-    const { must } = accountApi(page);
-    await must("/.account/login/password/", { email: person.email, password: person.password });
-    const { controls } = await must("/.account/");
-    const { id, secret } = await must(controls.account.clientCredentials, {
-      name: "outside",
-      webId: person.webId,
-    });
-    const endpoint = `${POD_ORIGIN}/.oidc/token`;
-    return await page.evaluate(requestAs, { id, secret, endpoint, requests });
-  } finally {
-    await context.close();
-  }
-}
-
-/** Creates an account through the server's account API, from a page on the server's own origin. */
-export async function register(page: Page, { email, password }: Person) {
-  await page.goto(`${POD_ORIGIN}/.account/login/password/register/`);
-  const { call, must } = accountApi(page);
   await must("/.account/account/", {});
   const { controls } = await must("/.account/");
   await must(controls.password.create, { email, password });

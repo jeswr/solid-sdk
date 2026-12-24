@@ -18,7 +18,7 @@ import {
   type SharingPerson,
   toast,
 } from "@jeswr/suite-ui";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { nameList } from "@/apps/events/lib/format";
 import { encodeRef } from "@/lib/refs";
@@ -33,9 +33,7 @@ import { ConversationsPage } from "./conversation-list";
 import { emailInstead } from "./email-instead";
 import { keepPickerFocus } from "./picker-focus";
 import { RoomView } from "./room";
-import { openRoom } from "./room-link";
 import { copyRoomLink, OtherPodNote } from "./share-link";
-import { isFolderShared, SharedFolderNotice, useSharedFolder } from "./who-else";
 
 /** The person a `?with=` link names, or undefined when it names nobody one can write to. */
 export function linkedPerson(value: string | null, webId: string): string | undefined {
@@ -64,22 +62,11 @@ function PeopleNames({ webIds }: { webIds: readonly string[] }) {
     </span>
   ));
 }
-/** The most people a link can put in the form: enough for a group, and a page still quick to load. */
-const LINKED_PEOPLE = 50;
-/**
- * `/chat/new`; `?with=<account>` opens the direct message with that person, or offers to start it.
- * Given several times, it offers a room with those people.
- */
+/** `/chat/new`; `?with=<account>` opens the direct message with that person, or offers to start it. */
 export function NewRoomPage() {
   const { client, session } = useChat();
-  const linked = [
-    ...new Set(
-      useSearchParams()
-        .getAll("with")
-        .flatMap((value) => linkedPerson(value, session.webId) ?? []),
-    ),
-  ].slice(0, LINKED_PEOPLE);
-  const partner = linked.length === 1 ? linked[0] : undefined;
+  const partner = linkedPerson(useSearchParams().get("with"), session.webId);
+  const router = useRouter();
   const rooms = useRooms();
   // Once the form is up it stays: the direct message it creates joins the list too, and must not
   // replace the step that shows the link to send.
@@ -94,25 +81,17 @@ export function NewRoomPage() {
         : room.isDirect && room.members.includes(partner) && room.members.includes(client.webId),
     )?.url;
   useEffect(() => {
-    if (existing) openRoom(`/chat/r/${encodeRef(existing)}`, { replace: true });
-  }, [existing]);
+    if (existing) router.replace(`/chat/r/${encodeRef(existing)}`);
+  }, [existing, router]);
   // Wait for the list rather than show a form for a conversation that may already exist.
   if (existing || (partner && !rooms.data && rooms.status === "loading"))
-    return (
-      <div className="chat-state">
-        <LoadingSkeleton preset="list" label="Opening conversation" />
-      </div>
-    );
-  return (
-    <NewConversation key={linked.join(" ")} linked={linked} partner={partner} onShown={setForm} />
-  );
+    return <LoadingSkeleton preset="list" label="Opening conversation" />;
+  return <NewConversation key={partner} partner={partner} onShown={setForm} />;
 }
 function NewConversation({
-  linked,
   partner,
   onShown,
 }: {
-  linked: readonly string[];
   partner: string | undefined;
   onShown: (partner: string | undefined) => void;
 }) {
@@ -121,6 +100,7 @@ function NewConversation({
   const narrow = useNarrow();
   const contacts = useContactPeople();
   const accounts = useOptionalAccounts();
+  const router = useRouter();
   const preferences = useReadPreferences();
   const rooms = useRooms();
   // Only a room that can be shown: one in another pod may not have been opened yet.
@@ -137,7 +117,7 @@ function NewConversation({
   // also start with nobody or one person, for others to join later.
   const [asRoom, setAsRoom] = useState(false);
   const [name, setName] = useState("");
-  const [people, setPeople] = useState<SharingPerson[]>(() => linked.map((webId) => ({ webId })));
+  const [people, setPeople] = useState<SharingPerson[]>(partner ? [{ webId: partner }] : []);
   const [query, setQuery] = useState("");
   const group = people.length > 1;
   const isRoom = group || asRoom;
@@ -166,9 +146,6 @@ function NewConversation({
   }, [client, group, people]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  // Others could read what is about to be started: the person decides before anything is made.
-  const [shared, setShared] = useState<{ failure: unknown; again: boolean }>();
-  const closeFolder = useSharedFolder(shared?.failure)?.close;
   const [created, setCreated] = useState<CreatedRoom>();
   const id = useId();
   const mounted = useRef(true);
@@ -181,8 +158,8 @@ function NewConversation({
   const close = () => {
     // Below the sidebar's width the list is the page this form was opened from.
     const room = created?.url ?? (narrow ? undefined : backgroundRoom);
-    if (room) openRoom(`/chat/r/${encodeRef(room)}`, { replace: true });
-    else openRoom("/chat", { replace: true });
+    if (room) router.replace(`/chat/r/${encodeRef(room)}`);
+    else router.replace("/chat");
   };
   const notified = created?.invitations.filter((item) => item.delivered).length ?? 0;
   const unreached = (created?.invitations ?? []).filter((item) => !item.delivered);
@@ -258,15 +235,14 @@ function NewConversation({
                   !accounts || (!!account && accounts.isActiveAccount(account, sessionVersion));
                 // Not cancelled: a creation finishes after unmount, and busy blocks a second
                 // submit, so its invitations are never left marked "aborted" (sst-ndcw F17).
-                const start = () =>
+                void (
                   isRoom
                     ? client.createRoom({
                         name: name.trim() || usualName,
                         members: people.map((person) => person.webId),
                       })
-                    : client.createDirect(people[0]?.webId as string);
-                const asked = closeFolder !== undefined;
-                void (closeFolder ? closeFolder().then(start) : start())
+                    : client.createDirect(people[0]?.webId as string)
+                )
                   .then(
                     (room) => {
                       const failedInvitations = room.invitations.filter(
@@ -305,16 +281,14 @@ function NewConversation({
                       ) {
                         if (delivered)
                           toast.success(delivered === 1 ? "Invitation sent" : "Invitations sent");
-                        openRoom(`/chat/r/${encodeRef(room.url)}`, { replace: true });
+                        router.replace(`/chat/r/${encodeRef(room.url)}`);
                       } else setCreated(room);
                     },
-                    (failure: unknown) => {
-                      if (!mounted.current) return;
-                      if (isFolderShared(failure)) return setShared({ failure, again: asked });
-                      setShared(undefined);
-                      setError(
-                        "Couldn't create this conversation. Check the details and try again.",
-                      );
+                    () => {
+                      if (mounted.current)
+                        setError(
+                          "Couldn't create this conversation. Check the details and try again.",
+                        );
                     },
                   )
                   .finally(() => {
@@ -333,10 +307,7 @@ function NewConversation({
                   }}
                   instead={emailInstead}
                   value={people}
-                  onChange={(chosen) => {
-                    setPeople(chosen);
-                    setShared(undefined);
-                  }}
+                  onChange={setPeople}
                   query={query}
                   onQueryChange={setQuery}
                   useProfile={useKnownProfile}
@@ -369,7 +340,6 @@ function NewConversation({
                 </Button>
               )}
               <OtherPodNote people={people.map((person) => person.webId)} />
-              {shared && <SharedFolderNotice {...shared} />}
               {error && <p role="alert">{error}</p>}
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={close} disabled={busy}>
@@ -383,13 +353,7 @@ function NewConversation({
                     (isRoom ? !group && !name.trim() : people.length !== 1)
                   }
                 >
-                  {busy
-                    ? "Creating…"
-                    : closeFolder
-                      ? `Make private and ${isRoom ? "create" : "start"}`
-                      : isRoom
-                        ? "Create room"
-                        : "Start direct message"}
+                  {busy ? "Creating…" : isRoom ? "Create room" : "Start direct message"}
                 </Button>
               </DialogFooter>
             </form>

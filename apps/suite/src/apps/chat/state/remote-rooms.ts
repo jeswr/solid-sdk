@@ -1,6 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { AddressSet } from "@/lib/chat-blocked";
 import {
   type ChatClient,
   type JoinedRoom,
@@ -143,9 +142,8 @@ export class RemoteRooms {
    * that person is blocked, the account stops being used in all of them.
    */
   directWith(webId: string): string[] {
-    const them = new AddressSet([webId]);
     return [...this.entries].flatMap(([url, { room }]) =>
-      room?.claimedPartner !== undefined && them.has(room.claimedPartner) ? [url] : [],
+      room?.claimedPartner === webId ? [url] : [],
     );
   }
   summaries(): Record<string, RoomSummary> {

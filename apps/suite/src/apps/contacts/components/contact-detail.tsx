@@ -45,7 +45,6 @@ import {
   composeHref,
   displayAddress,
   displayPhone,
-  encodeContactRef,
   homeCountry,
   messageHref,
   projectContact,
@@ -120,9 +119,8 @@ export function ContactDetail({
     back.current?.focus();
   }, [contactRef]);
   // The contact being deleted stays on its card until the card has closed.
-  const [leaving, setLeaving] = useState<typeof state.contact>();
-  const going = leaving && encodeContactRef(state.bookUrl, leaving.url) === contactRef;
-  const person = state.contact ?? (going ? leaving : undefined);
+  const [leaving, setLeaving] = useState<{ ref: string; person: typeof state.contact }>();
+  const person = state.contact ?? (leaving?.ref === contactRef ? leaving.person : undefined);
   // One in the person's own storage asks nobody else, so it shows at once.
   const photo = useHoldsPhoto(person?.data.photo) ? undefined : person?.data.photo;
   const webId = safeHttpIri(person?.data.webId);
@@ -183,7 +181,7 @@ export function ContactDetail({
                 <DropdownMenuItem
                   variant="destructive"
                   onSelect={() => {
-                    setLeaving(person);
+                    setLeaving({ ref: contactRef, person });
                     onDeleted();
                     void mutations.delete(`${person.url}#this`).catch(() => {});
                   }}

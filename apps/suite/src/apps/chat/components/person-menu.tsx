@@ -20,7 +20,7 @@ export const messageHref = (webId: string) =>
 
 /** `open` mounts only with the menu, so the address book is read when it is needed. */
 function ContactItem({ webId, name }: { webId: string; name: string }) {
-  const listed = useInContacts(webId, name);
+  const listed = useInContacts(name, true);
   if (listed === undefined)
     return (
       <DropdownMenuItem disabled>
@@ -30,7 +30,7 @@ function ContactItem({ webId, name }: { webId: string; name: string }) {
   return (
     <DropdownMenuItem asChild>
       {listed ? (
-        <Link href={`/contacts?${new URLSearchParams({ q: listed }).toString()}`}>
+        <Link href={`/contacts?${new URLSearchParams({ q: name }).toString()}`}>
           <UserRound size={16} aria-hidden="true" /> Open in Contacts
         </Link>
       ) : (

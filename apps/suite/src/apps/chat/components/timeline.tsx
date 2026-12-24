@@ -7,9 +7,12 @@ import {
   Button,
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuPortal,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
   IconButton,
   toast,
@@ -40,8 +43,7 @@ import {
 import { type Outgoing, useChat, useChatActions } from "../state/chat-context";
 import { ChatAvatar } from "./avatar";
 import { useProfile } from "./chat-app";
-import { EmojiChoices, emojiKeys, REACTION_EMOJI } from "./emoji";
-import { fragment, messageElement } from "./message-focus";
+import { EmojiChoices, REACTION_EMOJI } from "./emoji";
 import { MessageText } from "./message-text";
 import { PersonMenu } from "./person-menu";
 
@@ -60,31 +62,13 @@ function dayLabel(day: string) {
   now.setDate(now.getDate() - 1);
   return day === key(now)
     ? "Yesterday"
-    : new Date(`${day}T12:00:00`).toLocaleDateString(dateLocale(), {
-        weekday: "long",
-        day: "numeric",
-        month: "long",
-        ...(day.slice(0, 4) === String(now.getFullYear()) ? {} : { year: "numeric" }),
-      });
+    : new Date(`${day}T12:00:00`).toLocaleDateString(dateLocale(), { dateStyle: "long" });
 }
-/** Pages read without being asked for, to fill the screen when a room opens. */
-const MAX_FILLS = 4;
-/** The message being read, and how far down the list its top edge is. */
-interface Place {
-  id: string;
-  top: number;
-}
-const articles = (list: HTMLElement) => [
-  ...list.querySelectorAll<HTMLElement>("[data-message-id]"),
-];
-/** The first message at least partly in view. */
-function placeIn(list: HTMLElement): Place | null {
-  const edge = list.getBoundingClientRect().top;
-  const first = articles(list).find((row) => row.getBoundingClientRect().bottom > edge);
-  return first
-    ? { id: first.dataset.messageId as string, top: first.getBoundingClientRect().top - edge }
-    : null;
-}
+/** The article of a message, wherever a refresh has put it. */
+const messageElement = (id: string) =>
+  [...document.querySelectorAll<HTMLElement>("[data-message-id]")].find(
+    (node) => node.dataset.messageId === id,
+  );
 function MessageArticle({
   url,
   message,
@@ -104,7 +88,6 @@ function MessageArticle({
   thread,
   onThread,
   room,
-  onQuote,
 }: {
   url: string;
   message: TimelineMessage;
@@ -129,7 +112,6 @@ function MessageArticle({
   onThread?: ((root: string) => void) | undefined;
   /** The conversation, for a report to say where it was written and who runs it. */
   room?: Room | undefined;
-  onQuote?: ((message: Message) => void) | undefined;
 }) {
   const { session, blocked, askSafety } = useChat();
   const actions = useChatActions();
@@ -143,8 +125,6 @@ function MessageArticle({
   const chips = useRef<HTMLFieldSetElement>(null);
   const addReaction = useRef<HTMLButtonElement>(null);
   const refocus = useRef(false);
-  /** What the menu does once it has let go of the focus: it starts something in the composer. */
-  const afterMenu = useRef<(() => void) | undefined>(undefined);
   const react = (emoji: string) => {
     if (busy.current) return;
     busy.current = true;
@@ -333,7 +313,6 @@ function MessageArticle({
                 <IconButton
                   ref={addReaction}
                   label="Add reaction"
-                  className="chat-message-react"
                   size="icon-sm"
                   variant="ghost"
                   disabled={reacting}
@@ -345,7 +324,6 @@ function MessageArticle({
                 align="end"
                 className="chat-reaction-picker"
                 aria-label="Add reaction"
-                onKeyDownCapture={emojiKeys}
               >
                 <EmojiChoices emoji={REACTION_EMOJI} verb="React with" onPick={react} />
               </DropdownMenuContent>
@@ -362,45 +340,23 @@ function MessageArticle({
                 <MoreHorizontal size={18} aria-hidden="true" />
               </IconButton>
             </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              className="chat-message-actions"
-              onCloseAutoFocus={(event) => {
-                const next = afterMenu.current;
-                if (!next) return;
-                afterMenu.current = undefined;
-                // On to the message field, not back to the menu's button.
-                event.preventDefault();
-                next();
-              }}
-            >
-              {onQuote && (
-                <DropdownMenuItem
-                  onSelect={() => {
-                    afterMenu.current = () => onQuote(message);
-                  }}
-                >
-                  Reply with a quote
-                </DropdownMenuItem>
-              )}
+            <DropdownMenuContent align="end" className="chat-message-actions">
               {!readOnly && (
-                <DropdownMenuGroup
-                  className="chat-reaction-picker"
-                  aria-label="Add reaction"
-                  onKeyDownCapture={emojiKeys}
-                >
-                  <EmojiChoices emoji={REACTION_EMOJI} verb="React with" onPick={react} />
-                </DropdownMenuGroup>
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger disabled={reacting}>Add reaction</DropdownMenuSubTrigger>
+                  <DropdownMenuPortal>
+                    <DropdownMenuSubContent
+                      className="chat-reaction-picker"
+                      aria-label="Add reaction"
+                    >
+                      <EmojiChoices emoji={REACTION_EMOJI} verb="React with" onPick={react} />
+                    </DropdownMenuSubContent>
+                  </DropdownMenuPortal>
+                </DropdownMenuSub>
               )}
               {message.author === session.webId && canRewrite && (
                 <>
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      afterMenu.current = () => onEdit(message);
-                    }}
-                  >
-                    Edit
-                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => onEdit(message)}>Edit</DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => onDelete(message)}>Delete</DropdownMenuItem>
                 </>
               )}
@@ -440,7 +396,7 @@ function MessageArticle({
                       room,
                       message,
                       name,
-                      returnTo: () => messageElement(message.id, onThread === undefined),
+                      returnTo: () => messageElement(message.id),
                     })
                   }
                 >
@@ -454,7 +410,7 @@ function MessageArticle({
                       kind: "block",
                       webId: message.author as string,
                       name,
-                      returnTo: () => messageElement(message.id, onThread === undefined),
+                      returnTo: () => messageElement(message.id),
                     })
                   }
                 >
@@ -491,8 +447,6 @@ export function Timeline({
   onThread,
   lastRead,
   room,
-  blank,
-  onQuote,
 }: {
   url: string;
   messages: Message[];
@@ -525,22 +479,13 @@ export function Timeline({
   lastRead?: number | null | undefined;
   /** The conversation the messages are from; without it, none can be reported. */
   room?: Room | undefined;
-  /** What an empty list says instead of being the beginning of the conversation. */
-  blank?: string | undefined;
-  /** Starts a message that quotes this one; absent where there is nowhere to write it. */
-  onQuote?: ((message: Message) => void) | undefined;
 }) {
   const { session, blocked } = useChat();
   const blockedIds = blocked.ids;
   const isBlocked = (message: Message) =>
     message.author !== undefined && blockedIds.has(message.author);
   const scroll = useRef<HTMLDivElement>(null);
-  /** Where the reader is, unless they are following the latest message. */
-  const place = useRef<Place | null>(null);
-  /** The messages on screen when older ones were last asked for. */
-  const askedFrom = useRef<Message[] | undefined>(undefined);
-  /** Whether the room has been opened at its "New messages" line, or needs no such line. */
-  const opened = useRef(false);
+  const anchor = useRef<{ id: string; top: number } | null>(null);
   const known = useRef<Set<string> | null>(null);
   const nearBottom = useRef(true);
   const lastTop = useRef(0);
@@ -552,11 +497,6 @@ export function Timeline({
     )
       return;
     node.scrollTop = node.scrollHeight;
-    lastTop.current = node.scrollTop;
-  }, []);
-  /** Keeps the reader at what is in view now, whatever the list does next. */
-  const stayHere = useCallback((node: HTMLElement) => {
-    place.current = placeIn(node);
     lastTop.current = node.scrollTop;
   }, []);
   // How the "Jump to latest" button reads: shown while scrolled up, counting what has arrived.
@@ -612,25 +552,17 @@ export function Timeline({
       });
     });
   }, [all, url]);
-  const isOthers = ({ message }: { message: TimelineMessage }) =>
-    message.author !== session.webId && !isBlocked(message) && !message.status && !message.deleted;
-  // Writing here means having read what came before, on this device or another.
-  const answered = rows.reduce(
-    (at, { message }) =>
-      message.author === session.webId && !message.status && message.published
-        ? Math.max(at, Date.parse(message.published))
-        : at,
-    Number.NEGATIVE_INFINITY,
-  );
-  const readUntil = Math.max(answered, lastRead ?? Number.NEGATIVE_INFINITY);
   const firstUnread =
     lastRead === undefined
       ? undefined
       : rows.find(
-          (row) =>
-            isOthers(row) &&
-            row.message.published !== undefined &&
-            Date.parse(row.message.published) > readUntil,
+          ({ message }) =>
+            message.author !== session.webId &&
+            !isBlocked(message) &&
+            !message.status &&
+            !message.deleted &&
+            message.published !== undefined &&
+            (lastRead === null || Date.parse(message.published) > lastRead),
         )?.message.id;
   const virtual = rows.length > 200;
   const start = virtual ? Math.max(0, Math.min(windowStart, rows.length - 200)) : 0;
@@ -640,43 +572,19 @@ export function Timeline({
   // would close. Only a repeated author and fragment falls back to the whole address.
   const usedKeys = new Set<string>();
   const rowKey = ({ author, id }: TimelineMessage) => {
-    const short = `${author ?? ""} ${fragment(id)}`;
+    const short = `${author ?? ""} ${id.slice(id.indexOf("#"))}`;
     const key = usedKeys.has(short) ? id : short;
     usedKeys.add(key);
     return key;
   };
-  const rowIndex = (id: string | undefined) => {
-    const exact = rows.findIndex(({ message }) => message.id === id);
-    if (exact >= 0 || id === undefined) return exact;
-    return rows.findIndex(({ message }) => fragment(message.id) === fragment(id));
-  };
-  /** How many rows from the start of the list have come into view: up to the lower edge. */
-  const seenRows = () => {
-    const node = scroll.current;
-    if (!node) return 0;
-    const edge = node.getBoundingClientRect().bottom;
-    const seen = articles(node).findLast((row) => row.getBoundingClientRect().top <= edge);
-    return seen ? rowIndex(seen.dataset.messageId) + 1 : 0;
-  };
-  /** Messages from others still below what is in view. */
-  const newBelow = () => rows.slice(seenRows()).filter(isOthers).length;
-  /** Say how far the reader has got. Following the latest message also covers its threads. */
-  const report = () => {
-    if (!onRendered) return;
-    const all = nearBottom.current && thread === undefined && start + 200 >= rows.length;
-    const seen: readonly TimelineMessage[] = all
-      ? [...rendered.map(({ message }) => message), ...messages]
-      : rows.slice(start, seenRows()).map(({ message }) => message);
-    onRendered(
-      seen.reduce(
-        (at, message) =>
-          !message.status && message.published ? Math.max(at, Date.parse(message.published)) : at,
-        0,
-      ),
-    );
-  };
-  // biome-ignore lint/correctness/useExhaustiveDependencies: what is on screen is the trigger
-  useEffect(report, [rows, start, onRendered, firstUnread]);
+  const newestRendered = rendered.reduce(
+    (at, { message }) =>
+      !message.status && message.published ? Math.max(at, Date.parse(message.published)) : at,
+    0,
+  );
+  useEffect(() => {
+    onRendered?.(newestRendered);
+  }, [newestRendered, onRendered]);
   const heightOf = (id: string) => heights.current.get(id) ?? 80;
   const topHeight = rows.slice(0, start).reduce((sum, row) => sum + heightOf(row.message.id), 0);
   const bottomHeight = rows
@@ -692,7 +600,7 @@ export function Timeline({
           !(message.author !== undefined && blockedIds.has(message.author)) &&
           !message.deleted,
       );
-      // A page of older messages is never announced.
+      // Backwards pages are explicitly anchored, and never announce history.
       if (!historyRequest.current && added.length)
         setAnnouncement(
           `${added.length} new ${added.length === 1 ? "message" : "messages"}. ${added.map((message) => messagePlainText(message.content, url)).join(" ")}`,
@@ -714,26 +622,15 @@ export function Timeline({
     const ids = new Set(
       outgoing
         .filter((message) => (message.inReplyTo === undefined) === (thread === undefined))
-        .map((message) => fragment(message.id)),
+        .map((message) => message.id),
     );
-    // Not one being delivered, which only changes its address, nor one from another tab, which
-    // arrives here already in the queue.
-    if (
-      sent.current &&
-      outgoing.some(
-        (message) =>
-          !message.queueId &&
-          ids.has(fragment(message.id)) &&
-          !sent.current?.has(fragment(message.id)),
-      )
-    ) {
+    if (sent.current && [...ids].some((id) => !sent.current?.has(id))) {
       nearBottom.current = true;
       lastTop.current = 0;
-      place.current = null;
+      anchor.current = null;
     }
     sent.current = ids;
   }, [outgoing, thread]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: rowIndex and newBelow only read `rows`
   useLayoutEffect(() => {
     const node = scroll.current;
     if (!node) return;
@@ -745,59 +642,29 @@ export function Timeline({
       jumpedTo.current !== messageId &&
       rows.some((row) => row.message.id === messageId)
     ) {
-      opened.current = true;
       nearBottom.current = false;
-      place.current = null;
+      anchor.current = null;
       return;
     }
-    if (!opened.current && lastRead !== undefined && rows.length) {
-      const index = nearBottom.current && !messageId ? rowIndex(firstUnread) : -1;
+    if (anchor.current && !loading) {
+      const mark = anchor.current;
+      const index = rows.findIndex((row) => row.message.id === mark.id);
       if (virtual && index >= 0 && (index < start || index >= start + 200)) {
-        setWindowStart(Math.max(0, Math.min(rows.length - 200, index - 30)));
+        setWindowStart(Math.max(0, index - 30));
         return;
       }
-      opened.current = true;
-      const line = index < 0 ? null : node.querySelector<HTMLElement>(".chat-unread-line");
-      if (line) {
-        // With the day it was written, where that starts here too.
-        const start = line.previousElementSibling ?? line;
-        const top = start.getBoundingClientRect().top - node.getBoundingClientRect().top;
-        // Everything new fits: the latest message is the better place to be.
-        if (node.scrollHeight - (node.scrollTop + top) > node.clientHeight) {
-          node.scrollTop += top;
-          nearBottom.current = false;
-          stayHere(node);
-          setAway(true);
-          setMissed(newBelow());
-          return;
-        }
+      const target = [...node.querySelectorAll<HTMLElement>("[data-message-id]")].find(
+        (row) => row.dataset.messageId === mark.id,
+      );
+      if (target) {
+        node.scrollTop += target.getBoundingClientRect().top - mark.top;
+        anchor.current = null;
       }
-    }
-    if (nearBottom.current) {
+    } else if (nearBottom.current && !anchor.current) {
       if (virtual && start !== rows.length - 200) setWindowStart(rows.length - 200);
       else stayAtBottom(node);
-      return;
     }
-    // Whatever was added, changed or taken away, what is being read stays where it is.
-    const mark = place.current;
-    const index = mark ? rowIndex(mark.id) : -1;
-    if (!mark || index < 0) {
-      stayHere(node);
-      return;
-    }
-    if (virtual && (index < start || index >= start + 200)) {
-      setWindowStart(Math.max(0, Math.min(rows.length - 200, index - 30)));
-      return;
-    }
-    const id = rows[index]?.message.id as string;
-    const target = articles(node).find((row) => row.dataset.messageId === id);
-    if (!target) return;
-    // A scroll the page has not been told about yet is the reader's own: it is kept.
-    const scrolled = node.scrollTop - lastTop.current;
-    node.scrollTop +=
-      target.getBoundingClientRect().top - node.getBoundingClientRect().top - (mark.top - scrolled);
-    stayHere(node);
-  }, [messageId, rows, start, virtual, stayAtBottom, stayHere, firstUnread, lastRead]);
+  }, [messageId, rows, start, virtual, loading, stayAtBottom]);
   useLayoutEffect(() => {
     if (!messageId) {
       jumpedTo.current = undefined;
@@ -807,7 +674,7 @@ export function Timeline({
     const index = rows.findIndex((row) => row.message.id === messageId);
     if (index < 0) return;
     nearBottom.current = false;
-    place.current = null;
+    anchor.current = null;
     target.current = messageId;
     setFocused(messageId);
     if (virtual && (index < start || index >= start + 200)) {
@@ -820,7 +687,6 @@ export function Timeline({
     if (!article) return;
     jumpedTo.current = messageId;
     article.scrollIntoView?.({ block: "center", behavior: "auto" });
-    if (scroll.current) stayHere(scroll.current);
     if (
       !(
         document.activeElement instanceof Element &&
@@ -831,7 +697,7 @@ export function Timeline({
     )
       article.focus({ preventScroll: true });
     setHighlighted(messageId);
-  }, [messageId, rows, start, virtual, stayHere]);
+  }, [messageId, rows, start, virtual]);
   useEffect(() => {
     if (!highlighted) return;
     const timer = setTimeout(() => setHighlighted(undefined), 3000);
@@ -842,7 +708,7 @@ export function Timeline({
     const node = scroll.current;
     if (!node || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      if (nearBottom.current) stayAtBottom(node);
+      if (nearBottom.current && !anchor.current) stayAtBottom(node);
     });
     observer.observe(node);
     return () => observer.disconnect();
@@ -850,13 +716,12 @@ export function Timeline({
   const settle = () => {
     setAway(!nearBottom.current);
     if (nearBottom.current) setMissed(0);
-    else if (missed) setMissed((count) => Math.min(count, newBelow()));
   };
   const jumpToLatest = () => {
     const node = scroll.current;
     if (!node) return;
     nearBottom.current = true;
-    place.current = null;
+    anchor.current = null;
     if (virtual) setWindowStart(rows.length - 200);
     node.scrollTop = node.scrollHeight;
     lastTop.current = node.scrollTop;
@@ -864,44 +729,21 @@ export function Timeline({
     // The button is about to go: keep the keyboard in the messages.
     node.focus({ preventScroll: true });
   };
-  const older = (filling = false) => {
+  const older = () => {
     if (loading || !hasOlder) return;
-    askedFrom.current = messages;
-    // Filling the screen keeps the latest message in view; anyone else stays where they are.
-    if (!filling || !nearBottom.current) {
-      if (scroll.current && !place.current) stayHere(scroll.current);
-      nearBottom.current = false;
-    }
+    const node = scroll.current;
+    const first = [...(node?.querySelectorAll<HTMLElement>("[data-message-id]") ?? [])].find(
+      (row) => row.getBoundingClientRect().bottom > (node?.getBoundingClientRect().top ?? 0),
+    );
+    if (first)
+      anchor.current = {
+        id: first.dataset.messageId as string,
+        top: first.getBoundingClientRect().top,
+      };
+    nearBottom.current = false;
     historyRequest.current = true;
     loadOlder();
   };
-  // Read ahead, so that scrolling up does not stop at every page. After a page that failed, wait
-  // for the reader to reach the top and ask again.
-  const fills = useRef(0);
-  const failedAt = useRef<Message[] | undefined>(undefined);
-  const nearTop = (node: HTMLElement) =>
-    node.scrollTop <= (failedAt.current === messages ? 2 : node.clientHeight);
-  // Still near the top once a page has arrived, because it held nothing for this list, or the
-  // room opened with less than fills the screen: go on. A page that failed brings no new
-  // messages, and is asked for again only by the reader.
-  const askOlder = useRef(older);
-  askOlder.current = older;
-  useEffect(() => {
-    if (loading) return;
-    const asked = askedFrom.current;
-    askedFrom.current = undefined;
-    if (asked === messages) {
-      failedAt.current = messages;
-      return;
-    }
-    const node = scroll.current;
-    if (!node?.clientHeight || failedAt.current === messages) return;
-    // A few pages at most: a quiet room is no reason to read all of its history.
-    const short = node.scrollHeight <= node.clientHeight && fills.current < MAX_FILLS;
-    if (short) fills.current++;
-    if (short || (asked && !nearBottom.current && node.scrollTop <= node.clientHeight))
-      askOlder.current(short);
-  }, [loading, messages]);
   const focusIndex = (index: number) => {
     const row = rows[Math.max(0, Math.min(rows.length - 1, index))];
     if (!row) return;
@@ -909,8 +751,6 @@ export function Timeline({
     target.current = row.message.id;
     if (virtual) setWindowStart(Math.max(0, Math.min(rows.length - 200, index - 30)));
     nearBottom.current = false;
-    // The message about to have the focus is the place now.
-    place.current = null;
     const article = () =>
       [...(scroll.current?.querySelectorAll<HTMLElement>("[data-message-id]") ?? [])].find(
         (node) => node.dataset.messageId === row.message.id,
@@ -980,10 +820,8 @@ export function Timeline({
         if (!node) return;
         nearBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60;
         lastTop.current = node.scrollTop;
-        place.current = nearBottom.current ? null : placeIn(node);
         settle();
-        report();
-        if (virtual) {
+        if (virtual && !anchor.current) {
           let cumulative = 0;
           let index = 0;
           while (index < rows.length && cumulative < node.scrollTop) {
@@ -991,21 +829,25 @@ export function Timeline({
             index++;
           }
           const nextStart = Math.max(0, Math.min(rows.length - 200, index - 30));
-          if (nextStart !== start) setWindowStart(nextStart);
+          if (nextStart !== start) {
+            const first = [...node.querySelectorAll<HTMLElement>("[data-message-id]")].find(
+              (row) => row.getBoundingClientRect().bottom > node.getBoundingClientRect().top,
+            );
+            if (first)
+              anchor.current = {
+                id: first.dataset.messageId as string,
+                top: first.getBoundingClientRect().top,
+              };
+            setWindowStart(nextStart);
+          }
         }
-        if (nearTop(node) && node.scrollHeight > node.clientHeight) older(nearBottom.current);
-      }}
-      // At the very top there is nothing left to scroll, so no scroll says more is wanted.
-      onWheel={(event) => {
-        // A picture's dialog is outside the list on the page, but its wheel arrives here too.
-        const node = event.currentTarget;
-        if (event.deltaY < 0 && node.scrollTop <= 2 && node.contains(event.target as Node)) older();
+        if (node.scrollTop <= 2 && node.scrollHeight > node.clientHeight) older();
       }}
     >
       <div aria-live="off">
         <div className="chat-history-action">
           {hasOlder && (
-            <Button variant="ghost" size="sm" onClick={() => older()} disabled={loading}>
+            <Button variant="ghost" size="sm" onClick={older} disabled={loading}>
               {loading ? "Loading earlier messages…" : "Load earlier messages"}
             </Button>
           )}
@@ -1043,15 +885,11 @@ export function Timeline({
               thread={summaries?.get(message.id)}
               onThread={thread === undefined ? onThread : undefined}
               room={room}
-              onQuote={onQuote}
             />
           </div>
         ))}
         {virtual && <div style={{ height: bottomHeight }} aria-hidden="true" />}
-        {!all.length && !loading && blank !== undefined && (
-          <p className="chat-first-message">{blank}</p>
-        )}
-        {!all.length && !loading && !hasOlder && blank === undefined && (
+        {!all.length && !loading && (
           <p className="chat-first-message">
             This is the beginning of your conversation. Say hello.
           </p>

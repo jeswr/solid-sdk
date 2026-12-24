@@ -148,16 +148,9 @@ it("shows the conversation list as the page on narrow screens", async () => {
   const view = await mount(h(ChatApp, { children: h(ChatLanding) }));
   const main = view.host.querySelector("main") as HTMLElement;
   expect(main.querySelector("h1")?.textContent).toBe("Chat");
-  // The styles show one of the two: the round button on a phone, the wide one on a tablet.
-  const [wide, round] = main.querySelectorAll('a[href="/chat/new"]');
-  expect(wide?.textContent).toBe("New conversation");
-  expect(wide?.classList.contains("chat-new-room-page")).toBe(true);
-  expect(round?.classList.contains("create-button-phone")).toBe(true);
-  expect(round?.getAttribute("aria-label")).toBe("New conversation");
+  expect(main.querySelector('a[href="/chat/new"]')?.textContent).toBe("New conversation");
   expect(main.textContent).toContain("No conversations yet");
   expect(main.querySelector("input")).toBeNull();
-  // Where only the wide one is there, the drawer's own button stays as it is.
-  wide?.remove();
   await accessible(main);
 });
 

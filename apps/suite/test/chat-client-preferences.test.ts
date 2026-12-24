@@ -3,13 +3,7 @@
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { expect, it, vi } from "vitest";
 import { classifyChatError, PreferencesStore } from "../src/apps/chat/lib/client";
-import {
-  ChatIoError,
-  changeRoomSetting,
-  parseChatSettings,
-  type RoomSetting,
-  roomSettings,
-} from "../src/apps/chat/lib/model";
+import { ChatIoError } from "../src/apps/chat/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const ROOT = "https://alice.demo.pod/";
@@ -100,90 +94,4 @@ it("classifies transport errors once for the shared async surfaces without expos
   );
   for (const error of [null, undefined, "unknown", {}, new SyntaxError("JSON"), { status: "503" }])
     expect(classifyChatError(error)).toBe("unknown");
-});
-
-const OTHER = `${ROOT}chat/rooms/two/`;
-const setting = (roomId: string, on: Partial<Record<RoomSetting, boolean>>) => ({
-  roomId,
-  pinned: false,
-  muted: false,
-  archived: false,
-  ...on,
-});
-it("keeps settings and read positions beside each other in one file", async () => {
-  const pod = createDemoPod({ root: ROOT });
-  const store = new PreferencesStore(pod.fetch, ROOT);
-  expect(store.snapshot()).toBeUndefined();
-  const heard = vi.fn();
-  const stop = store.subscribe(heard);
-  await store.changeSettings((now) => changeRoomSetting(now, ROOM, "muted", true));
-  await store.markRead(ROOM, new Date(10));
-  await store.changeSettings((now) => ({ ...now, alerts: true }));
-  const saved = {
-    read: [{ roomId: ROOM, lastRead: 10 }],
-    settings: { alerts: true, rooms: [setting(ROOM, { muted: true })] },
-  };
-  expect(store.snapshot()).toEqual(saved);
-  // Another device reads the same, and is told only when something changed.
-  const device = new PreferencesStore(pod.fetch, ROOT);
-  expect((await device.read()).data).toEqual(saved.read);
-  expect(device.snapshot()).toEqual(saved);
-  heard.mockClear();
-  await store.read();
-  expect(heard).not.toHaveBeenCalled();
-  await device.markRead(ROOM, new Date(20));
-  await store.read();
-  expect(heard).toHaveBeenCalledTimes(1);
-  stop();
-  await store.markRead(ROOM, new Date(30));
-  expect(heard).toHaveBeenCalledTimes(1);
-  expect(store.snapshot()?.settings).toEqual(saved.settings);
-});
-it("does not let an earlier read undo what was just saved", async () => {
-  const pod = createDemoPod({ root: ROOT });
-  let hold: Promise<void> | undefined;
-  const store = new PreferencesStore(async (input, init) => {
-    const held = hold;
-    const response = await pod.fetch(input, init);
-    await held;
-    return response;
-  }, ROOT);
-  await store.markRead(ROOM, new Date(10));
-  let release = () => {};
-  hold = new Promise((resolve) => {
-    release = resolve;
-  });
-  const early = store.read();
-  hold = undefined;
-  await store.changeSettings((now) => changeRoomSetting(now, ROOM, "pinned", true));
-  release();
-  await early;
-  expect(store.snapshot()?.settings.rooms).toEqual([setting(ROOM, { pinned: true })]);
-});
-it("reads what it can of saved settings, and never writes over a file it can't read", async () => {
-  expect(parseChatSettings(undefined)).toEqual({ alerts: false, rooms: [] });
-  expect(parseChatSettings({ alerts: "yes", rooms: "none" })).toEqual({ alerts: false, rooms: [] });
-  expect(
-    parseChatSettings({
-      alerts: true,
-      rooms: [{ roomId: ROOM, muted: true, pinned: 1 }, { roomId: "javascript:x" }, null],
-    }),
-  ).toEqual({ alerts: true, rooms: [setting(ROOM, { muted: true })] });
-  const fetch = vi.fn<typeof globalThis.fetch>(
-    async () => new Response("{}", { headers: { etag: '"one"' } }),
-  );
-  await expect(new PreferencesStore(fetch, ROOT).changeSettings((now) => now)).rejects.toThrow();
-  expect(fetch).toHaveBeenCalledTimes(1);
-});
-it("holds a conversation either pinned or archived, and forgets one with neither", () => {
-  let now = changeRoomSetting({ alerts: false, rooms: [] }, OTHER, "pinned", true);
-  now = changeRoomSetting(now, ROOM, "muted", true);
-  expect(now.rooms.map(({ roomId }) => roomId)).toEqual([ROOM, OTHER]);
-  now = changeRoomSetting(now, OTHER, "archived", true);
-  expect(roomSettings(now, OTHER)).toEqual(setting(OTHER, { archived: true }));
-  now = changeRoomSetting(now, OTHER, "pinned", true);
-  expect(roomSettings(now, OTHER)).toEqual(setting(OTHER, { pinned: true }));
-  now = changeRoomSetting(now, OTHER, "pinned", false);
-  expect(now.rooms.map(({ roomId }) => roomId)).toEqual([ROOM]);
-  expect(roomSettings(undefined, OTHER)).toEqual(setting(OTHER, {}));
 });

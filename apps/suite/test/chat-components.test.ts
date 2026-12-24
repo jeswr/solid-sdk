@@ -507,7 +507,11 @@ it("adds reactions from the compact picker and restores focus on Escape", async 
   const actions = view.host.querySelector('[aria-label="Message actions"]') as HTMLButtonElement;
   await act(() => actions.focus());
   await key(actions, "ArrowDown");
-  // The same reactions are the first thing in the message's menu, in one step.
+  const add = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+    item.textContent?.startsWith("Add reaction"),
+  ) as HTMLElement;
+  await act(() => add.focus());
+  await key(add, "ArrowRight");
   const heart = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
     (choice) => choice.getAttribute("aria-label") === "React with ❤️",
   ) as HTMLElement;
@@ -820,16 +824,10 @@ it("keeps the editor and room drafts through transient refresh errors, recovery 
     await act(() => chat.invalidate());
     expect(view.host.querySelector("textarea")).toBe(field);
     expect(field.value).toBe("My unsent draft");
-    // One line says so; the conversation and its field stay.
-    expect(view.host.querySelector(".chat-away")?.textContent).toContain(
-      "Can't reach your storage. Messages you write are kept and sent later.",
-    );
-    expect(view.host.querySelector('[role="alert"]')).toBeNull();
-    expect(field.disabled).toBe(false);
+    expect(view.host.querySelector('[role="alert"]')).not.toBeNull();
   }
   fail = undefined;
   await act(() => chat.invalidate());
-  expect(view.host.querySelector(".chat-away")).toBeNull();
   expect(view.host.querySelector("textarea")).toBe(field);
   await view.unmount();
   const reopened = await mount(h(ChatProvider, { session: activeSession, children: h(Probe) }));
@@ -1012,8 +1010,9 @@ it("opens a room with no invitees immediately instead of showing the invite step
   const input = document.querySelector('input[placeholder="e.g. Book club"]') as HTMLInputElement;
   await fill(input, "Just me");
   await click(document.querySelector('button[type="submit"]') as HTMLButtonElement);
-  // Opened without asking for a page, so it works offline too.
-  expect(window.location.pathname).toBe(`/chat/r/${encodeRef(`${ROOT}chat/rooms/just-me/`)}`);
+  expect(routing.replace).toHaveBeenCalledWith(
+    `/chat/r/${encodeRef(`${ROOT}chat/rooms/just-me/`)}`,
+  );
   expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain("Invite link");
 });
 

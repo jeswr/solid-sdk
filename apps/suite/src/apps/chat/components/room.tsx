@@ -30,34 +30,20 @@ import {
   LoadingSkeleton,
   toast,
 } from "@jeswr/suite-ui";
-import {
-  Archive,
-  ArrowLeft,
-  Bell,
-  BellOff,
-  CloudOff,
-  Info,
-  Link2,
-  LogOut,
-  MoreHorizontal,
-  Pin,
-  Search,
-  Unplug,
-  UserPlus,
-} from "lucide-react";
+import { ArrowLeft, Info, Link2, LogOut, MoreHorizontal, Unplug, UserPlus } from "lucide-react";
 import Link from "next/link";
-import { notFound, usePathname, useSearchParams } from "next/navigation";
-import { type ReactNode, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
+import { notFound, usePathname, useRouter, useSearchParams } from "next/navigation";
+import { type ReactNode, Suspense, useEffect, useId, useRef, useState } from "react";
 import { decodeIdentifierRef, decodeRef, encodeIdentifierRef, encodeRef } from "@/lib/refs";
-import { matchRouteParams } from "@/lib/route-params";
+import { useRouteParams } from "@/lib/route-params";
 import { AppHeading, useAppShell } from "@/shell/app-frame";
-import { useConnectionState } from "@/shell/sync/connection-state";
 import { RequiresOnline } from "@/shell/sync/requires-online";
-import { classifyChatError, type Message, remoteRoom } from "../lib/client";
-import { messageResource, roomContainer, roomSettings } from "../lib/model";
+import { type Message, remoteRoom } from "../lib/client";
+import { messageResource, roomContainer } from "../lib/model";
 import { messagePreview, personLabel } from "../lib/text";
 import { threadRoots } from "../lib/timeline";
 import {
+  useAccessUnchecked,
   useChat,
   useChatActions,
   useMessages,
@@ -67,35 +53,23 @@ import {
   useRoomUpdates,
   useSend,
 } from "../state/chat-context";
-import { unreachable } from "../state/remembered";
-import { useChangeSettings, useChatPreferences } from "../state/settings";
 import { AddPeopleDialog } from "./add-people";
 import { ChatAvatar, directPartner, RoomAvatar } from "./avatar";
 import { ChatFailure, PersonName, RoomName, useProfile } from "./chat-app";
 import { Composer } from "./composer";
-import { focusMessage } from "./message-focus";
 import { PersonMenu } from "./person-menu";
 import { RemoteFailure, RoomGate, roomHost } from "./remote-room";
-import { openRoom, RoomLink } from "./room-link";
 import { UnblockButton } from "./safety";
-import { roomSearchHref } from "./search";
 import { copyRoomLink } from "./share-link";
 import { ThreadPane } from "./thread";
 import { Timeline } from "./timeline";
-import { AccessCheck } from "./who-else";
 
-const MESSAGE_ACTIONS = '[aria-label="Message actions"]';
-/** A message somebody is doing something with, and whether they chose it in the thread pane. */
-interface Chosen {
-  message: Message;
-  inThread: boolean;
-}
 function TaskDialog({
   message,
-  inThread,
   url,
   onClose,
-}: Chosen & {
+}: {
+  message: Message;
   url: string;
   onClose: () => void;
 }) {
@@ -111,7 +85,12 @@ function TaskDialog({
         className="chat-dialog"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          focusMessage(message.id, { inThread, part: MESSAGE_ACTIONS });
+          const article = [...document.querySelectorAll<HTMLElement>("[data-message-id]")].find(
+            (node) => node.dataset.messageId === message.id,
+          );
+          (
+            article?.querySelector<HTMLButtonElement>('[aria-label="Message actions"]') ?? article
+          )?.focus();
         }}
       >
         <DialogHeader>
@@ -191,31 +170,6 @@ function DirectAvatar({ webId, children }: { webId: string; children: ReactNode 
     </PersonMenu>
   );
 }
-/** One line for a conversation shown as it was last read. What is written meanwhile is queued. */
-function AwayNote({
-  offline,
-  writes,
-  retry,
-}: {
-  offline: boolean;
-  writes: boolean;
-  retry: () => void;
-}) {
-  return (
-    <div className="chat-away" role="status">
-      <CloudOff size={14} aria-hidden="true" />
-      <span>
-        {offline ? "Offline" : "Can't reach your storage"}
-        {writes && ". Messages you write are kept and sent later."}
-      </span>
-      {!offline && (
-        <Button variant="link" size="sm" onClick={retry}>
-          Try again
-        </Button>
-      )}
-    </div>
-  );
-}
 /** Days of a room's history a thread loads from the day it started. */
 const THREAD_HISTORY_DAYS = 7;
 /** Weeks a thread opened from a reply may read while following it to its first message. */
@@ -228,8 +182,6 @@ export function roomHref(url: string, thread?: string): string {
   return thread === undefined ? room : `${room}/t/${encodeIdentifierRef(thread)}`;
 }
 const DAY_MS = 86400000;
-/** The least time between two writes of how far a room has been read. */
-export const READ_SAVE_MS = 3_000;
 /**
  * Whether days lie unread between the weeks read for a thread (`[from, to)` in UTC days) and the
  * room history loaded so far. `next` is the paging cursor: the newest day not loaded yet, or
@@ -266,29 +218,26 @@ export function RoomView({
   /** The open thread's first message; null when the thread link was not valid. */
   thread?: string | null | undefined;
 }) {
+  const router = useRouter();
   const room = useRoom(url);
   const joined = useRooms();
   const messages = useMessages(url, room.data?.created);
   useRoomUpdates(url, messages.data?.messages);
   const send = useSend(url);
   const actions = useChatActions();
-  const { session, client, local, blocked, details, setDetails, setCurrentRoom } = useChat();
+  const { session, client, blocked, details, setDetails, setCurrentRoom } = useChat();
   const inShell = useAppShell();
-  const composer = useRef<() => void>(null);
   const [editing, setEditing] = useState<Message>();
-  const [deleting, setDeleting] = useState<Chosen>();
-  /** The message the question was about, while the question goes away. */
-  const asked = useRef<Chosen & { deleted?: boolean }>(undefined);
-  const [said, setSaid] = useState("");
+  const [deleting, setDeleting] = useState<Message>();
   const [deleteModeration, setDeleteModeration] = useState(false);
-  const [task, setTask] = useState<Chosen>();
+  const [task, setTask] = useState<Message>();
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   // Adding people here started and was never confirmed: the creator is asked to check access.
+  const accessUnchecked = useAccessUnchecked(url);
+  const [checking, setChecking] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const read = useRef(0);
-  const readSaved = useRef(0);
-  const saveRead = useRef<() => void>(undefined);
   const [renderedAt, setRenderedAt] = useState(0);
   const [messageNotice, setMessageNotice] = useState("");
   const historyRequest = useRef(false);
@@ -296,38 +245,17 @@ export function RoomView({
   const seek = messageId ?? thread ?? undefined;
   const jump = useRef({ seek, pages: 0, cursor: "" });
   const [exhausted, setExhausted] = useState<string>();
-  const isJoined = joined.data?.some((room) => room.url === url);
   // The read position when the room opened, kept while it stays open so the "New messages"
-  // line does not vanish as soon as the room is marked read. A room joined from here was already
-  // on screen, so it gets no such line.
+  // line does not vanish as soon as the room is marked read.
   const preferences = useReadPreferences();
-  const settings = roomSettings(useChatPreferences()?.settings, url);
-  const { changeRoom } = useChangeSettings();
-  const [opened, setOpened] = useState<{ lastRead: number | null | undefined }>();
+  const [openedRead, setOpenedRead] = useState<number | null>();
   useEffect(() => {
-    if (opened || joined.status === "loading" || preferences.status === "loading") return;
-    const marker = preferences.data?.find((marker) => marker.roomId === url);
-    setOpened({
-      lastRead: isJoined && preferences.data ? (marker?.lastRead ?? null) : undefined,
-    });
-  }, [opened, joined.status, isJoined, preferences.status, preferences.data, url]);
-  // Until it is known where to open the room, nothing on screen counts as read.
-  const onRendered = useCallback(
-    (at: number) => {
-      if (opened) setRenderedAt((known) => Math.max(known, at));
-    },
-    [opened],
-  );
-  const offline = useConnectionState() !== "online";
-  const [cutOff, setCutOff] = useState(false);
-  const failed = [room, messages, joined].some(unreachable);
-  // Stays while the next attempt is on its way, so the note does not come and go with each one.
-  useEffect(() => {
-    if (failed) setCutOff(true);
-    else if ([room, messages, joined].every(({ status }) => status !== "loading")) setCutOff(false);
-  }, [failed, room, messages, joined]);
-  const away = offline || failed || cutOff;
+    if (openedRead === undefined && preferences.data)
+      setOpenedRead(preferences.data.find((marker) => marker.roomId === url)?.lastRead ?? null);
+  }, [openedRead, preferences.data, url]);
+  const readKnown = openedRead !== undefined || preferences.status === "error";
   const member = room.data?.members.includes(session.webId);
+  const isJoined = joined.data?.some((room) => room.url === url);
   useEffect(() => {
     setCurrentRoom(url);
     // Leaving the room (to search or a new chat) drops its details toggle (#620 F5).
@@ -362,9 +290,8 @@ export function RoomView({
     thread === undefined &&
     messages.data?.messages.find((message) => message.id === messageId)?.inReplyTo !== undefined;
   useEffect(() => {
-    if (linkedReply && messageId !== undefined)
-      openRoom(roomHref(url, messageId), { replace: true });
-  }, [linkedReply, messageId, url]);
+    if (linkedReply && messageId !== undefined) router.replace(roomHref(url, messageId));
+  }, [linkedReply, messageId, router, url]);
   // A thread that started before the loaded history loads the week it started in itself, so an
   // old thread opens with its first message and its first replies.
   const [threadHistory, setThreadHistory] = useState<{
@@ -384,15 +311,6 @@ export function RoomView({
       ? refreshed?.messages.find(({ id }) => id === thread)?.inReplyTo
       : undefined;
   const [threadReload, setThreadReload] = useState(0);
-  // Closing a thread leaves the reader at the message it started from.
-  const openThread = useRef<string>(undefined);
-  useEffect(() => {
-    const root = openThread.current;
-    if (thread !== undefined || root === undefined) return;
-    openThread.current = undefined;
-    if (document.activeElement && document.activeElement !== document.body) return;
-    focusMessage(root, { part: ".chat-thread-summary" });
-  }, [thread]);
   // The thread's own weeks are read when the thread opens. A timeline refresh (every send,
   // notification or poll) reads them again when the last read failed, or is over a minute old,
   // so an edit, delete or reaction on an old message still shows.
@@ -449,46 +367,32 @@ export function RoomView({
   // Only mark the visible snapshot read while this tab has the user's attention.
   // A monotonic local fence prevents preference notifications causing a write loop.
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    const mark = (now = false) => {
-      clearTimeout(timer);
+    const mark = () => {
       if (
         document.visibilityState !== "visible" ||
         !document.hasFocus() ||
         !isJoined ||
         !messages.data ||
         !room.data ||
-        offline
+        !readKnown
       )
         return;
       const at = renderedAt;
       if (at <= read.current) return;
-      // Reading down a long list moves this with every scroll: one write covers a few seconds.
-      const wait = readSaved.current + READ_SAVE_MS - Date.now();
-      if (wait > 0 && !now) {
-        timer = setTimeout(mark, wait);
-        return;
-      }
       read.current = at;
-      readSaved.current = Date.now();
-      void actions.markRead(url, new Date(at)).catch((error: unknown) => {
+      void actions.markRead(url, new Date(at)).catch(() => {
         read.current = 0;
-        if (classifyChatError(error) !== "unreachable")
-          toast.error("Couldn't save your read position");
+        toast.error("Couldn't save your read position");
       });
     };
-    const again = () => mark();
-    saveRead.current = () => mark(true);
     mark();
-    addEventListener("focus", again);
-    document.addEventListener("visibilitychange", again);
+    addEventListener("focus", mark);
+    document.addEventListener("visibilitychange", mark);
     return () => {
-      clearTimeout(timer);
-      removeEventListener("focus", again);
-      document.removeEventListener("visibilitychange", again);
+      removeEventListener("focus", mark);
+      document.removeEventListener("visibilitychange", mark);
     };
-  }, [actions, url, isJoined, messages.data, room.data, renderedAt, offline]);
-  useEffect(() => () => saveRead.current?.(), []);
+  }, [actions, url, isJoined, messages.data, room.data, renderedAt, readKnown]);
   const leave = (direct: boolean) => {
     setBusy(true);
     void actions
@@ -506,7 +410,7 @@ export function RoomView({
             },
           });
           // Leaving a room in another pod also closes it, so there is nothing here to stay on.
-          if (!client.canOpen(url)) openRoom("/chat", { replace: true });
+          if (!client.canOpen(url)) router.replace("/chat");
         },
         () => toast.error(direct ? "Couldn't remove it" : "Couldn't leave this room"),
       )
@@ -559,18 +463,6 @@ export function RoomView({
   const canModerate = runs && data.memberContainers !== undefined;
   const partner = data.isDirect ? directPartner(data, session.webId) : undefined;
   const blockedPartner = partner && blocked.ids.has(partner) ? partner : undefined;
-  // The list of rooms can't be read just now: a room open here is taken to be in it.
-  const inList = isJoined || (away && !joined.data);
-  const canWrite = !data.solidOs && inList && !!member && !blockedPartner;
-  /** Messages are there and may not be read, as opposed to a pod that doesn't answer. */
-  const unread = messages.status === "error" && !offline && !unreachable(messages);
-  /** The note says it already; a pod elsewhere that doesn't answer has its own message. */
-  const noted = (result: Parameters<typeof unreachable>[0]) =>
-    offline || (!data.remote && unreachable(result));
-  const retryAll = () => {
-    for (const result of [room, messages, joined, preferences])
-      if (result.status === "error") result.retry();
-  };
   const canRewrite =
     !data.solidOs &&
     (data.creator === session.webId ||
@@ -593,21 +485,10 @@ export function RoomView({
     .at(-1);
   const attach = (file: File) => client.attach(url, file);
   const detach = (address: string) => client.deleteAttachment(url, address);
-  /** Between two people a quoted line is enough of a reply, with no thread to open. */
-  const quote = (message: Message) => {
-    setEditing(undefined);
-    local.setDraft(
-      url,
-      `> ${messagePreview(message.content, url)}\n\n${local.draft(url).trimStart()}`,
-    );
-    composer.current?.();
-  };
-  const confirmDelete = (message: Message, inThread = false) => {
+  const confirmDelete = (message: Message) => {
     setDeleteError("");
-    setSaid("");
     setDeleteModeration(message.author !== session.webId);
-    asked.current = { message, inThread };
-    setDeleting(asked.current);
+    setDeleting(message);
   };
   // The thread pane also sees the thread's own week; the room's timeline stays continuous.
   const own = threadHistory && threadHistory.thread === thread ? threadHistory.messages : undefined;
@@ -619,7 +500,6 @@ export function RoomView({
   const threadRoot =
     typeof thread === "string" ? (threadRoots(threadList).get(thread) ?? thread) : undefined;
   const rootMessage = threadList.find((message) => message.id === threadRoot);
-  if (threadRoot !== undefined) openThread.current = threadRoot;
   const threadState =
     thread === null
       ? "invalid"
@@ -632,9 +512,9 @@ export function RoomView({
     <div className="chat-room">
       <header className="chat-room-header">
         {/* Shown where the conversation list is a page of its own rather than a sidebar. */}
-        <RoomLink href="/chat" className="chat-back" aria-label="Back to conversations">
+        <Link href="/chat" className="chat-back" aria-label="Back to conversations">
           <ArrowLeft size={20} aria-hidden="true" />
-        </RoomLink>
+        </Link>
         {data.isDirect ? (
           <DirectAvatar webId={directPartner(data, session.webId)}>
             <RoomAvatar room={data} />
@@ -684,65 +564,6 @@ export function RoomView({
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" aria-label="Conversation options">
-            {inList && !data.solidOs && (
-              <DropdownMenuItem asChild>
-                <Link href={roomSearchHref(url)}>
-                  <Search size={16} aria-hidden="true" />
-                  Search in this conversation
-                </Link>
-              </DropdownMenuItem>
-            )}
-            {isJoined && (
-              <>
-                {(
-                  [
-                    [
-                      "pinned",
-                      Pin,
-                      settings.pinned ? "Unpin" : "Pin to the top",
-                      settings.pinned ? "Unpinned" : "Pinned to the top",
-                    ],
-                    [
-                      "muted",
-                      settings.muted ? Bell : BellOff,
-                      settings.muted ? "Unmute" : "Mute",
-                      settings.muted ? "Unmuted" : "Muted",
-                    ],
-                    [
-                      "archived",
-                      Archive,
-                      settings.archived ? "Move out of archive" : "Archive",
-                      settings.archived ? "Moved out of the archive" : "Archived",
-                    ],
-                  ] as const
-                ).map(([setting, Icon, label, done]) => (
-                  <DropdownMenuItem
-                    key={setting}
-                    disabled={offline}
-                    onSelect={() =>
-                      void changeRoom(url, setting, !settings[setting]).then(
-                        (saved) =>
-                          saved &&
-                          toast(
-                            done,
-                            setting === "archived" && !settings.archived
-                              ? {
-                                  action: {
-                                    label: "Undo",
-                                    onClick: () => void changeRoom(url, setting, false),
-                                  },
-                                }
-                              : undefined,
-                          ),
-                      )
-                    }
-                  >
-                    <Icon size={16} aria-hidden="true" />
-                    {label}
-                  </DropdownMenuItem>
-                ))}
-              </>
-            )}
             <DropdownMenuItem onSelect={() => copyRoomLink(client, url)}>
               <Link2 size={16} aria-hidden="true" />
               {data.isDirect || data.solidOs ? "Copy link" : "Copy invite link"}
@@ -762,20 +583,37 @@ export function RoomView({
           </DropdownMenuContent>
         </DropdownMenu>
       </header>
-      {!adding && runs && data.memberContainers !== undefined && <AccessCheck url={url} />}
-      {(offline || (away && !data.remote)) && (
-        <AwayNote writes={canWrite} offline={offline} retry={retryAll} />
+      {accessUnchecked && !adding && runs && data.memberContainers !== undefined && (
+        <div className="chat-access-check">
+          <p role="status">Couldn't confirm who has access to this room.</p>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={checking}
+            onClick={() => {
+              setChecking(true);
+              void actions
+                .repairAccess(url)
+                .then(
+                  () => toast.success("Access now matches the member list"),
+                  () => toast.error("Couldn't confirm access. Try again."),
+                )
+                .finally(() => setChecking(false));
+            }}
+          >
+            {checking ? "Checking…" : "Check access"}
+          </Button>
+        </div>
       )}
-      {room.status === "error" && !noted(room) && failure(room.error, room.retry)}
+      {room.status === "error" && failure(room.error, room.retry)}
       {messages.status === "error" &&
-        !noted(messages) &&
         // One pod that doesn't answer is one problem, not two.
         (!data.remote || room.status !== "error") &&
         failure(messages.error, messages.retry)}
       {notice}
-      {!messages.data && messages.status === "error" && !away ? (
+      {!messages.data && messages.status === "error" ? (
         <div className="chat-timeline" />
-      ) : !messages.data && !away ? (
+      ) : !messages.data ? (
         <LoadingSkeleton preset="list" label="Loading messages" />
       ) : (
         <Timeline
@@ -785,33 +623,27 @@ export function RoomView({
           messageId={messageId}
           historyLoading={historyRequest}
           outgoing={send.data}
-          loading={messages.status === "loading" && !!messages.data}
-          hasOlder={!!messages.data?.next}
-          blank={
-            messages.data
-              ? undefined
-              : "Messages show here once Chat can reach this conversation again."
-          }
+          loading={messages.status === "loading"}
+          hasOlder={!!messages.data.next}
           canRewrite={canRewrite}
           canModerate={canModerate}
           readOnly={!!data.solidOs}
           direct={data.isDirect}
-          onRendered={onRendered}
+          onRendered={setRenderedAt}
           loadOlder={messages.loadOlder}
           onEdit={setEditing}
           onDelete={confirmDelete}
-          onTask={(message) => setTask({ message, inThread: false })}
+          onTask={setTask}
           retry={send.retry}
           discard={send.discard}
-          onThread={data.solidOs ? undefined : (root) => openRoom(roomHref(url, root))}
-          onQuote={data.isDirect && canWrite && !unread ? quote : undefined}
-          lastRead={opened?.lastRead}
+          onThread={data.solidOs ? undefined : (root) => router.push(roomHref(url, root))}
+          lastRead={isJoined ? openedRead : undefined}
         />
       )}
-      {joined.status === "error" && joined.data && !noted(joined) && (
+      {joined.status === "error" && joined.data && (
         <ChatFailure error={joined.error} retry={joined.retry} />
       )}
-      {joined.status === "error" && !joined.data && !away ? (
+      {joined.status === "error" && !joined.data ? (
         <ChatFailure error={joined.error} retry={joined.retry} />
       ) : data.solidOs ? (
         <div className="chat-join">
@@ -833,7 +665,7 @@ export function RoomView({
             </Button>
           )}
         </div>
-      ) : !inList || !member ? (
+      ) : !isJoined || !member ? (
         <div className="chat-join">
           <p>
             {!member
@@ -867,13 +699,7 @@ export function RoomView({
       ) : (
         <Composer
           url={url}
-          room={data}
-          focus={composer}
-          send={(text) => {
-            // Whoever answers has read what was new.
-            setOpened({ lastRead: undefined });
-            send.send(text);
-          }}
+          send={send.send}
           attach={attach}
           detach={detach}
           editing={editing}
@@ -882,34 +708,17 @@ export function RoomView({
           disabledReason={
             !member
               ? "You aren't a member of this room. Ask its creator for posting access."
-              : unread
+              : messages.status === "error"
                 ? "Messages couldn't be loaded. Retry to send a message."
                 : undefined
           }
         />
       )}
-      <p className="sr-only" role="status">
-        {said}
-      </p>
       <AlertDialog
         open={!!deleting}
         onOpenChange={(open) => !open && !busy && setDeleting(undefined)}
       >
-        <AlertDialogContent
-          className="chat-dialog"
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            const { message, inThread, deleted } = asked.current ?? {};
-            // A deleted message stays in its place, without the button that led here.
-            if (message)
-              focusMessage(message.id, {
-                inThread: !!inThread,
-                ...(deleted ? {} : { part: MESSAGE_ACTIONS }),
-              });
-            // Said once the question is gone: until then the page behind it is not read.
-            if (deleted) setSaid("Message deleted");
-          }}
-        >
+        <AlertDialogContent className="chat-dialog">
           <AlertDialogHeader>
             <AlertDialogTitle>
               {deleteModeration ? "Remove message?" : "Delete message?"}
@@ -928,15 +737,12 @@ export function RoomView({
                 if (!deleting) return;
                 setBusy(true);
                 void (
-                  deleting.message.author === session.webId
-                    ? actions.remove(url, deleting.message.id)
-                    : actions.moderate(url, deleting.message.id)
+                  deleting.author === session.webId
+                    ? actions.remove(url, deleting.id)
+                    : actions.moderate(url, deleting.id)
                 )
                   .then(
-                    () => {
-                      asked.current = { ...deleting, deleted: true };
-                      setDeleting(undefined);
-                    },
+                    () => setDeleting(undefined),
                     () => setDeleteError("Couldn't delete the message. Try again."),
                   )
                   .finally(() => setBusy(false));
@@ -947,7 +753,7 @@ export function RoomView({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      {task && <TaskDialog {...task} url={url} onClose={() => setTask(undefined)} />}
+      {task && <TaskDialog message={task} url={url} onClose={() => setTask(undefined)} />}
       {adding && (
         <AddPeopleDialog
           room={data}
@@ -980,37 +786,35 @@ export function RoomView({
         disabledReason={
           data.solidOs
             ? "Chat shows this SolidOS chat read-only."
-            : !inList || !member
+            : !isJoined || !member
               ? "Join this room to reply."
               : blockedPartner
                 ? "You blocked this person. Unblock them to reply."
-                : unread
+                : messages.status === "error"
                   ? "Messages couldn't be loaded. Retry to send a message."
                   : undefined
         }
         send={send.send}
         attach={attach}
         detach={detach}
-        onDelete={(message) => confirmDelete(message, true)}
-        onTask={(message) => setTask({ message, inThread: true })}
+        onDelete={confirmDelete}
+        onTask={setTask}
         retry={send.retry}
         discard={send.discard}
-        onClose={() => openRoom(roomHref(url))}
+        onClose={() => router.push(roomHref(url))}
       />
     ),
   );
 }
 /**
  * Reads the room (and thread) refs on the client so the native export's placeholder pages work
- * too. Chat's own layout renders it, so opening or closing a thread keeps the room mounted.
+ * too. It renders in the room's layout, so opening or closing a thread keeps the room mounted.
  */
 export function RoomPageRoute() {
+  const threadParams = useRouteParams<{ ref: string; msgRef?: string }>("/chat/r/[ref]/t/[msgRef]");
+  const roomParams = useRouteParams<{ ref: string; msgRef?: string }>("/chat/r/[ref]");
   const pathname = usePathname();
-  // Not the router's own parameters: `openRoom` changes the address without it.
-  const params = (matchRouteParams("/chat/r/[ref]/t/[msgRef]", pathname ?? "") ??
-    matchRouteParams("/chat/r/[ref]", pathname ?? "")) as
-    | { ref: string; msgRef?: string }
-    | undefined;
+  const params = threadParams?.msgRef !== undefined ? threadParams : roomParams;
   if (!params) {
     if (!pathname || pathname.split("/").includes("__"))
       return (
@@ -1057,7 +861,7 @@ function RoomRouteContent({
       <div className="chat-state" role="alert">
         <AppHeading>This room link isn't valid</AppHeading>
         <p>Ask the sender to copy the invite link again.</p>
-        <RoomLink href="/chat">Back to Chat</RoomLink>
+        <Link href="/chat">Back to Chat</Link>
       </div>
     );
   }

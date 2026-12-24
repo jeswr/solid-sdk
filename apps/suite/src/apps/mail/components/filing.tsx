@@ -73,7 +73,7 @@ export function LabelMenu({
   onLabel,
 }: {
   folders: readonly FolderView[];
-  onLabel: (iri: string, name: string) => void;
+  onLabel: (iri: string) => void;
 }) {
   const labels = folders.filter((folder) => !folder.system);
   if (!labels.length) return null;
@@ -86,7 +86,7 @@ export function LabelMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent>
         {labels.map((folder) => (
-          <DropdownMenuItem key={folder.iri} onSelect={() => onLabel(folder.iri, folder.title)}>
+          <DropdownMenuItem key={folder.iri} onSelect={() => onLabel(folder.iri)}>
             {folder.title}
           </DropdownMenuItem>
         ))}

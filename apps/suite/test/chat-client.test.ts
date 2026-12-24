@@ -291,7 +291,7 @@ it("resolves slug collisions, folds to ASCII, caps the slug and propagates nonco
 });
 it("counts the live newest page, excludes tombstones, and advances read markers monotonically", async () => {
   const room = await client.createRoom({ name: "Unread", members: [BOB] });
-  await client.send(room.url, "My own message", { at: new Date(NOW.getTime() - 1) });
+  await client.send(room.url, "My own message");
   expect(await client.unreadCounts([room])).toEqual({ [room.url]: 0 });
   const other = new ChatClient(pod.fetch, ROOT, BOB);
   const first = await other.send(room.url, "one");

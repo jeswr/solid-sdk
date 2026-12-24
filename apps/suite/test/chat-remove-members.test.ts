@@ -293,8 +293,7 @@ it("rechecks access when the member-list write fails with an unknown outcome", a
   });
   expect((await pod.as(CAROL)(roomIndex(ROOM))).status).toBe(200);
   pod.fail(undefined);
-  // When the list can't be read again after the recheck, nobody knows which it was: the room
-  // has to be checked, so that a second try can't pass for a removal that was never looked at.
+  // When the list can't be read again after the recheck, the failure stands too.
   for (const reread of [
     () => new Response(null, { status: 500 }),
     () =>
@@ -315,8 +314,7 @@ it("rechecks access when the member-list write fails with an unknown outcome", a
       return alice(target, init);
     };
     await expect(removeRoomMembers(unread, ROOT, ROOM, ALICE, [CAROL])).rejects.toMatchObject({
-      code: "access-unverified",
-      cause: { status: 502 },
+      status: 502,
     });
   }
   // When that recheck fails too, the outcome is reported as unconfirmed, with the cause.

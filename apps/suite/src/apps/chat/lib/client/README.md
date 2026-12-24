@@ -96,9 +96,7 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   rewritten). After any ACL was touched, access is rechecked against the member list on the pod;
   when that cannot be confirmed the call rejects with `access-unverified`, and
   `repairAccess(room)` runs the recheck again (the Add people dialog offers it as "Check
-  access"). It rejects with `access-elsewhere` while the owner's own rules, or on ACP a folder
-  above, let in somebody who is not a member; that leaves a mark of its own (`elsewhere`), which
-  does not stand in the way of adding people. A failed add removes the empty folder it made. The recheck manages only the folders
+  access"). A failed add removes the empty folder it made. The recheck manages only the folders
   under `members/` that carry a member-container name (32 hex digits), and writes an ACL only
   at an address inside the room or member folder it governs. The room is marked "access needs
   checking" in local state (per account and room, in localStorage) before an add or a recheck
@@ -184,9 +182,6 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   expose failures as a small inline retry. A creation's delivery-failure toast is dropped when
   the shell account or session changed while it ran. The demo inbox e2e seeds an Offer at
   fixture level; two-user delivery belongs to sst-rn91.
-- `chat.settings`, in the same file, holds what follows a person between devices: whether they
-  want desktop alerts, and which rooms are pinned, muted or archived. `changeSettings(update)`
-  and `markRead` each keep the other's part. Entries that can't be read are left out.
 - `chat.lastRead` lives in `settings/chat-preferences.json`, with schema validation,
   conditional writes and one conflict merge using monotonic markers. Unread counts cover
   the newest seven-day page, excluding own messages, deletions and edit revisions. Rooms
@@ -322,7 +317,7 @@ on failure), and the list every minute. A demo pod reports its own changes and i
   out of unread counts, previews, reactions and search. Their messages stay in `messages()`; the
   timeline collapses them. A direct conversation with them, a room elsewhere that claims to be one,
   and invitations that name them alone, are not listed. The person is not told and keeps whatever
-  access they have. Addresses are compared however they are spelled (`AddressSet`).
+  access they have.
   The name they had when blocked is kept on this device, so the list does not ask their server.
 - Anything outside Chat that shows what people send calls `loadBlockedWebIds(session)`
   (`state/blocked-list.ts`) and leaves out senders in the set. It adds this device's blocks to the

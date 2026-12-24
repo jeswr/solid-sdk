@@ -115,9 +115,8 @@ it("reads and writes an opened room, both sides seeing it, and stops the moment 
   const seen = (await alice.messages(room.url)).messages;
   expect(seen.map(({ content }) => content)).toEqual(["Hello Bob", "Hello again", "In a thread"]);
   expect(seen[0]?.reactions).toEqual([{ emoji: "👍", count: 1, reactedByMe: false }]);
-  // Bob has answered in the room since.
   expect(await bob.roomSummaries([opened])).toMatchObject({
-    [room.url]: { unread: 0, latest: { content: "In a thread" } },
+    [room.url]: { unread: 1, latest: { content: "In a thread" } },
   });
   expect((await bob.search("again", { timeZone: "UTC" })).results).toHaveLength(1);
   const file = await bob.attach(

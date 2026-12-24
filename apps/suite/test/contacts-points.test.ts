@@ -139,6 +139,20 @@ describe("sorting by last name", () => {
   });
 });
 
+describe("a plain link beside what the older version wrote", () => {
+  const before = { ...old, phones: [TEL], phoneTypes: { [TEL]: [] }, emails: [MAIL] };
+  it("doesn't bring back a label that nobody chose", () => {
+    expect(pointTypes(before, "emails", MAIL)).toEqual([]);
+  });
+  it("still shows one that is chosen", () => {
+    const { emailTypes } = firstTypes(before, { emailTypes: { [MAIL]: ["home"] } });
+    expect(emailTypes?.[MAIL]).toHaveLength(2);
+    expect(pointTypes({ ...before, emailTypes: emailTypes ?? {} }, "emails", MAIL)).toContain(
+      "home",
+    );
+  });
+});
+
 describe("names that are hard to sort", () => {
   // These used to give an empty last name, which stopped the whole list from opening.
   it.each([

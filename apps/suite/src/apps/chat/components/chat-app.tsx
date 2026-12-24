@@ -13,52 +13,33 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { MessageSquare, X } from "lucide-react";
-import { useSearchParams } from "next/navigation";
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import { useSearchFocus } from "@/apps/mail/state/search-focus";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { encodeRef } from "@/lib/refs";
-import { useRoutePathname } from "@/lib/route-params";
 import { AppFrame, AppHeading, useAppShell } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
-import type { LocalSearchItem } from "@/shell/search/local-source";
-import { useAppSearchItems } from "@/shell/search/search-context";
 import {
-  type ChatClient,
   classifyChatError,
   formerAttachment,
   ownAttachment,
   type Room,
   roomTitle,
 } from "../lib/client";
-import { roomSettings } from "../lib/model";
 import { personLabel } from "../lib/text";
 import {
   ChatProvider,
   useAsync,
   useChat,
   useReadPreferences,
-  useRoom,
   useRooms,
 } from "../state/chat-context";
-import { unreachable } from "../state/remembered";
-import { searchItems } from "../state/search-items";
-import { useChatPreferences } from "../state/settings";
 import { FileRow } from "./attachments";
 import { ChatAvatar } from "./avatar";
-import { BackgroundWatch, ConversationsNav, ConversationsPage } from "./conversation-list";
+import { ConversationsNav, ConversationsPage } from "./conversation-list";
 import { canRemoveMember, DeleteFile, RemoveMember } from "./members";
 import { PersonMenu } from "./person-menu";
 import { RemoteFailure, roomHost } from "./remote-room";
-import { RoomPageRoute } from "./room";
-import { openRoom, RoomLink } from "./room-link";
 import { SafetyDialogs, useHiddenRoom } from "./safety";
 import { ChatShortcuts } from "./shortcuts";
 
@@ -150,27 +131,17 @@ export function ChatEmpty() {
         icon={<MessageSquare aria-hidden="true" />}
         primaryAction={
           <Button asChild>
-            <RoomLink href="/chat/new">Start a conversation</RoomLink>
+            <Link href="/chat/new">Start a conversation</Link>
           </Button>
         }
       />
     </div>
   );
 }
-const focusDetailsToggle = () =>
-  document.querySelector<HTMLElement>('button[aria-label="Toggle details pane"]')?.focus();
 function Details({ url }: { url: string }) {
   const { client, setDetails, session } = useChat();
-  const narrow = useNarrow();
-  const pane = useRef<HTMLDivElement>(null);
-  // Closing the pane takes the keyboard back to the button that opens it.
-  useLayoutEffect(() => {
-    const node = pane.current;
-    return () => {
-      if (node?.contains(document.activeElement)) focusDetailsToggle();
-    };
-  }, []);
-  const room = useRoom(url);
+  const inShell = useAppShell();
+  const room = useAsync(useCallback(() => client.room(url), [client, url]));
   const files = useAsync(useCallback(() => client.files(url), [client, url]));
   const failure = (error: unknown, retry: () => void) =>
     client.canOpen(url) ? (
@@ -179,29 +150,22 @@ function Details({ url }: { url: string }) {
       <RemoteFailure url={url} error={error} retry={retry} />
     );
   return (
-    <div ref={pane} className="chat-details">
-      <div className="chat-details-heading">
-        {/* On a phone the pane is a dialog, which already has this as its name and heading. */}
-        {narrow ? <p aria-hidden="true">Conversation details</p> : <h2>Conversation details</h2>}
-        <IconButton
-          label="Close details"
-          variant="ghost"
-          onClick={() => {
-            // Not every browser focuses a button that is clicked.
-            focusDetailsToggle();
-            setDetails(false);
-          }}
-        >
-          <X size={18} aria-hidden="true" />
-        </IconButton>
-      </div>
+    <div className="chat-details">
+      {!inShell && (
+        <div className="chat-details-heading">
+          <h2>Conversation details</h2>
+          <IconButton label="Close details" variant="ghost" onClick={() => setDetails(false)}>
+            <X size={18} aria-hidden="true" />
+          </IconButton>
+        </div>
+      )}
       {room.data?.remote && (
         <p className="chat-hint">
           Kept at {roomHost(url)}. Whoever runs that pod can read and change everything in it.
         </p>
       )}
       <h3>Members</h3>
-      {room.status === "error" && !room.data ? (
+      {room.status === "error" ? (
         failure(room.error, room.retry)
       ) : (
         <ul>
@@ -211,9 +175,9 @@ function Details({ url }: { url: string }) {
         </ul>
       )}
       <h3>Files</h3>
-      {files.status === "error" && files.data === undefined ? (
+      {files.status === "error" ? (
         // The same pod not answering is said once, above.
-        !(room.status === "error" && !room.data) && failure(files.error, files.retry)
+        room.status !== "error" && failure(files.error, files.retry)
       ) : files.status === "loading" && !files.data ? (
         <LoadingSkeleton preset="list" count={2} />
       ) : files.data?.length ? (
@@ -248,19 +212,6 @@ export function useAccountToasts(webId: string, storageUrl: string) {
     toastAccount = identity;
   }, [webId, storageUrl]);
 }
-/** Lets the header's box list matching conversations, people and messages while someone types. */
-function HeaderSearch() {
-  const { client, session, remote, blocked } = useChat();
-  const hidden = useHiddenRoom();
-  const [found, setFound] = useState<{ client: ChatClient; items: LocalSearchItem[] }>();
-  useSearchFocus(() => {
-    const items = searchItems(client, remote, hidden, blocked.ids);
-    if (items) setFound({ client, items });
-    return !!items;
-  });
-  useAppSearchItems(session.webId, "chat", found?.client === client ? found.items : undefined);
-  return null;
-}
 function Chrome({ children }: { children: ReactNode }) {
   const { client, details, setDetails, currentRoom, session } = useChat();
   // A room in another pod shows nothing beside it until it is open.
@@ -269,20 +220,15 @@ function Chrome({ children }: { children: ReactNode }) {
       ? currentRoom
       : undefined;
   const inShell = useAppShell();
-  // Below that width the list, which listens for new messages, is a page of its own.
-  const narrow = useNarrow();
-  const pathname = useRoutePathname();
   useAccountToasts(session.webId, session.storageUrl);
   return (
     <AppFrame
       app="chat"
-      flush
       search={{
         placeholder: "Search messages",
         action: "/chat/search",
         scopeLabel: "in Chat",
         query: useSearchParams().get("q") ?? "",
-        suggest: true,
       }}
       context={!inShell && <span className="chat-app-title">Chat</span>}
       sidebar={<ConversationsNav />}
@@ -292,12 +238,9 @@ function Chrome({ children }: { children: ReactNode }) {
       onDetailsOpenChange={setDetails}
       onDetailsClose={() => setDetails(false)}
     >
-      <HeaderSearch />
       <ChatShortcuts />
       <SafetyDialogs />
-      {narrow && pathname !== "/chat" && <BackgroundWatch />}
-      {/* A conversation is shown by its address alone, whichever page it was opened from. */}
-      {pathname.startsWith("/chat/r/") ? <RoomPageRoute /> : children}
+      {children}
     </AppFrame>
   );
 }
@@ -335,38 +278,26 @@ export function ChatLanding() {
 function OpenLatestRoom() {
   const rooms = useRooms();
   const preferences = useReadPreferences();
-  const settings = useChatPreferences()?.settings;
+  const router = useRouter();
   const hidden = useHiddenRoom();
-  // While the pod can't be reached, what is known of the conversations is enough to open one.
-  const known = unreachable(rooms) && !!rooms.data;
-  const ready =
-    (rooms.status === "ready" || known) &&
-    (preferences.status === "ready" || unreachable(preferences));
+  const ready = rooms.status === "ready" && preferences.status === "ready";
   const all = rooms.data ?? [];
   // Chat opens at a conversation it can show, not at a question about another pod.
   const readable = all.filter((room) => !("error" in room) && !hidden(room));
-  const active = readable.filter((room) => !roomSettings(settings, room.url).archived);
-  const joined = active.length
-    ? active
-    : readable.length
-      ? readable
-      : all.filter((room) => !hidden(room));
+  const joined = readable.length ? readable : all.filter((room) => !hidden(room));
   const mostRecent = [...(preferences.data ?? [])]
     .filter((marker) => joined.some((room) => room.url === marker.roomId))
     .sort((a, b) => (b.lastRead ?? -Infinity) - (a.lastRead ?? -Infinity))[0]?.roomId;
   const target = mostRecent ?? joined[0]?.url;
   useEffect(() => {
-    if (ready && target) openRoom(`/chat/r/${encodeRef(target)}`, { replace: true });
-  }, [ready, target]);
-  if (rooms.status === "error" && !known)
-    return <ChatFailure error={rooms.error} retry={rooms.retry} />;
-  if (preferences.status === "error" && !ready)
+    if (ready && target) router.replace(`/chat/r/${encodeRef(target)}`);
+  }, [router, ready, target]);
+  if (rooms.status === "error") return <ChatFailure error={rooms.error} retry={rooms.retry} />;
+  if (preferences.status === "error")
     return <ChatFailure error={preferences.error} retry={preferences.retry} />;
   return ready && !target ? (
     <ChatEmpty />
   ) : (
-    <div className="chat-state">
-      <LoadingSkeleton preset="list" label="Loading conversations" />
-    </div>
+    <LoadingSkeleton preset="list" label="Loading conversations" />
   );
 }

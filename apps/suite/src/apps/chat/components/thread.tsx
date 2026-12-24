@@ -153,7 +153,6 @@ export function ThreadPane({
           {!replies.length && <p className="chat-hint chat-thread-empty">No replies yet.</p>}
           <Composer
             url={url}
-            room={room}
             draftKey={root}
             label="Reply"
             send={(text) => send(text, root)}

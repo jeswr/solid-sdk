@@ -23,6 +23,7 @@ vi.mock("../src/apps/chat/components/chat-app", () => ({
 }));
 const routing = vi.hoisted(() => ({
   replace: vi.fn(),
+  push: vi.fn(),
   params: new URLSearchParams(),
   route: {} as Record<string, string>,
   pathname: "/chat",
@@ -119,12 +120,8 @@ async function settle() {
   for (let index = 0; index < 5; index++)
     await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 }
-// Moving between conversations and threads changes the address without asking for a page.
-const push = vi.spyOn(window.history, "pushState");
-const replace = vi.spyOn(window.history, "replaceState");
 beforeEach(() => {
-  push.mockClear();
-  replace.mockClear();
+  routing.push.mockClear();
   routing.params = new URLSearchParams();
   routing.route = {};
   routing.pathname = "/chat";
@@ -229,13 +226,13 @@ it("shows a thread beside the room, sends replies into it and closes with the bu
   const sent = messages.find((message) => message.content === "See you there");
   expect(sent?.inReplyTo).toBe(parent.id);
   await key(field, "Escape");
-  expect(push).toHaveBeenLastCalledWith(null, "", roomHref(room.url));
-  push.mockClear();
+  expect(routing.push).toHaveBeenLastCalledWith(roomHref(room.url));
+  routing.push.mockClear();
   await click(pane.querySelector('button[aria-label="Close thread"]') as HTMLElement);
-  expect(push).toHaveBeenCalledWith(null, "", roomHref(room.url));
+  expect(routing.push).toHaveBeenCalledWith(roomHref(room.url));
   // Opening a thread from the main timeline navigates to its route.
   await click(main.querySelector(".chat-thread-summary") as HTMLElement);
-  expect(push).toHaveBeenLastCalledWith(null, "", roomHref(room.url, parent.id));
+  expect(routing.push).toHaveBeenLastCalledWith(roomHref(room.url, parent.id));
   expect(roomHref(room.url, parent.id)).toBe(
     `/chat/r/${encodeRef(room.url)}/t/${encodeIdentifierRef(parent.id)}`,
   );
@@ -258,7 +255,7 @@ it("edits own replies inside the thread and leaves Escape to the edit", async ()
   expect(field.value).toBe("Yes please");
   expect(pane.textContent).toContain("Editing message");
   await key(field, "Escape");
-  expect(push).not.toHaveBeenCalled();
+  expect(routing.push).not.toHaveBeenCalled();
   expect(pane.textContent).not.toContain("Editing message");
   // Escape inside an open message menu closes the menu, not the thread.
   await key(pane.querySelector("article") as HTMLElement, "Enter");
@@ -267,7 +264,7 @@ it("edits own replies inside the thread and leaves Escape to the edit", async ()
     [...menu.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent),
   ).not.toContain("Reply in thread");
   await key(menu, "Escape");
-  expect(push).not.toHaveBeenCalled();
+  expect(routing.push).not.toHaveBeenCalled();
 });
 
 it("says when a thread link is not valid or its message cannot be found", async () => {
@@ -296,7 +293,7 @@ it("says when a thread link is not valid or its message cannot be found", async 
 
 it("opens the thread when a message link names a reply", async () => {
   const { pod, room, parent, reply } = await setup();
-  replace.mockClear();
+  routing.replace.mockClear();
   const tree = (messageId: string, thread?: string) =>
     h(ChatProvider, {
       session: session(pod),
@@ -305,15 +302,15 @@ it("opens the thread when a message link names a reply", async () => {
   // A link to a first message stays in the room.
   const view = await mount(tree(parent.id));
   await settle();
-  expect(replace).not.toHaveBeenCalled();
+  expect(routing.replace).not.toHaveBeenCalled();
   await view.render(tree(reply.id));
   await settle();
-  expect(replace).toHaveBeenCalledWith(null, "", roomHref(room.url, reply.id));
+  expect(routing.replace).toHaveBeenCalledWith(roomHref(room.url, reply.id));
   // An open thread is left alone.
-  replace.mockClear();
+  routing.replace.mockClear();
   await view.render(tree(reply.id, parent.id));
   await settle();
-  expect(replace).not.toHaveBeenCalled();
+  expect(routing.replace).not.toHaveBeenCalled();
 });
 
 it("loads the week a thread started in when it is older than the loaded history", async () => {
@@ -483,12 +480,12 @@ it("marks the first unread message from someone else with a New messages line", 
       .querySelector(".chat-unread-line")
       ?.parentElement?.querySelector("article")
       ?.getAttribute("data-message-id");
-  const tree = (lastRead: number | null | undefined, messages = [old, mine, gone, fresh]) =>
+  const tree = (lastRead: number | null | undefined) =>
     h(ChatProvider, {
       session: session(createDemoPod({ root: ROOT })),
       children: h(Timeline, {
         ...timelineProps,
-        messages,
+        messages: [old, mine, gone, fresh],
         outgoing: [pending as never],
         lastRead,
       }),
@@ -496,11 +493,8 @@ it("marks the first unread message from someone else with a New messages line", 
   const view = await mount(tree(Date.parse(old.published as string)));
   expect(view.host.querySelector(".chat-unread-line")?.textContent).toBe("New messages");
   expect(lineBefore(view.host)).toBe(fresh.id);
-  await view.render(tree(null, [old, gone, fresh]));
-  expect(lineBefore(view.host)).toBe(old.id);
-  // Having written there means having read what came before.
   await view.render(tree(null));
-  expect(lineBefore(view.host)).toBe(fresh.id);
+  expect(lineBefore(view.host)).toBe(old.id);
   await view.render(tree(undefined));
   expect(view.host.querySelector(".chat-unread-line")).toBeNull();
   await view.render(tree(Date.parse(fresh.published as string)));

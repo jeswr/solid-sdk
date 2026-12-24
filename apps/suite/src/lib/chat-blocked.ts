@@ -25,22 +25,6 @@ export function addressKey(address: string): string {
   }
 }
 
-/** Addresses, found again however they are spelled (see `addressKey`). */
-export class AddressSet extends Set<string> {
-  private readonly spellings = new Set<string>();
-  constructor(addresses: Iterable<string>) {
-    super();
-    for (const address of addresses) this.add(address);
-  }
-  override add(address: string): this {
-    this.spellings.add(addressKey(address));
-    return super.add(address);
-  }
-  override has(address: string): boolean {
-    return super.has(address) || (this.size > 0 && this.spellings.has(addressKey(address)));
-  }
-}
-
 /** Tells this window that the list on this device was written. */
 export function blockedListWritten(): void {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(BLOCKED_CHANGED));

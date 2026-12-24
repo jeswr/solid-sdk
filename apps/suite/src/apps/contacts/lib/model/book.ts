@@ -15,7 +15,6 @@ import {
 } from "@jeswr/solid-task-model/contacts";
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
-import { newTypes } from "../points";
 import {
   applyContact,
   ContactsDataset,
@@ -192,9 +191,8 @@ export class ContactsModel {
   personDocument(book: Snapshot<AddressBookData>, data: ContactData, url: string) {
     validateContact(data);
     const doc = this.transport.url(url);
-    const person = { ...data, ...newTypes(data) };
-    const dataset = buildPerson(doc, { ...person, inAddressBook: `${book.url}#this` });
-    applyContact(new Contact(`${doc}#this`, dataset, DataFactory), person);
+    const dataset = buildPerson(doc, { ...data, inAddressBook: `${book.url}#this` });
+    applyContact(new Contact(`${doc}#this`, dataset, DataFactory), data);
     return { url: doc, dataset, etag: null };
   }
 

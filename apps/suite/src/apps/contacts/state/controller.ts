@@ -49,6 +49,7 @@ import {
   trashDocument,
   trashedPerson,
 } from "../lib/model/trash";
+import { newTypes } from "../lib/points";
 import {
   applyContactPatch,
   type ContactPatch,
@@ -1506,10 +1507,11 @@ export class ContactsController {
   }
   /** Resolves with the new contact's identifier, which `named` gives unless the address book moved. */
   create(
-    data: ContactData,
+    given: ContactData,
     named = new URL(`people/${crypto.randomUUID()}.ttl`, this.bookUrl).href,
   ): Promise<string> {
-    if (this.needsBook() && !this.queues()) return this.withBook(() => this.create(data, named));
+    if (this.needsBook() && !this.queues()) return this.withBook(() => this.create(given, named));
+    const data = { ...given, ...newTypes(given) };
     const url = this.inBook(named);
     if (this.queues())
       return this.enqueue((outbox) => {
@@ -1543,7 +1545,8 @@ export class ContactsController {
     withoutPhoto?: number[];
   }> {
     const failed: { index: number; reason: string }[] = [];
-    const items = contacts.flatMap((data, index) => {
+    const items = contacts.flatMap((contact, index) => {
+      const data = { ...contact, ...newTypes(contact) };
       try {
         validateContact(data);
       } catch (error) {

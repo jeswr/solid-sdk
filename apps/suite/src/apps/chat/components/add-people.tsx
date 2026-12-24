@@ -17,19 +17,12 @@ import {
 import { useState } from "react";
 import type { Room } from "../lib/client";
 import { ChatModelError, MAX_PEOPLE_PER_ADD } from "../lib/model";
-import { useAccessMark, useChat, useChatActions } from "../state/chat-context";
+import { useAccessUnchecked, useChat, useChatActions } from "../state/chat-context";
 import { matchingPeople, useContactPeople } from "../state/contacts";
 import { emailInstead } from "./email-instead";
 import { useKnownProfile } from "./new-room";
 import { keepPickerFocus } from "./picker-focus";
 import { copyRoomLink, OtherPodNote } from "./share-link";
-import {
-  checkFailure,
-  isFolderShared,
-  SharedFolderNotice,
-  useSharedFolder,
-  useWhoElse,
-} from "./who-else";
 
 const UNVERIFIED =
   "Couldn't confirm who has access to this room. Check access to match it to the member list.";
@@ -37,8 +30,7 @@ const UNVERIFIED =
 /**
  * The room's Share dialog: its creator adds people, who can then read and post. While the room's
  * access still has to be checked against its member list, it offers only that check; people
- * already chosen are kept and can be added once the check confirms. When someone else still gets in
- * by a folder's rules, it says so and people can be added all the same.
+ * already chosen are kept and can be added once the check confirms.
  */
 export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => void }) {
   const { client } = useChat();
@@ -49,29 +41,11 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
   const [query, setQuery] = useState("");
   const [running, setRunning] = useState<"add" | "check">();
   const [error, setError] = useState("");
-  const [shared, setShared] = useState<{ failure: unknown; again: boolean }>();
-  const close = useSharedFolder(shared?.failure)?.close;
-  const whoElse = useWhoElse();
-  const mark = useAccessMark(room.url);
+  const marked = useAccessUnchecked(room.url);
   const busy = running !== undefined;
   // An add in progress marks the room itself; the mode it started in holds until it ends.
-  const check = busy ? running === "check" : mark === "unchecked";
+  const check = busy ? running === "check" : marked;
   const fresh = people.filter((person) => !room.members.includes(person.webId));
-  const runCheck = () => {
-    setError("");
-    setRunning("check");
-    void actions
-      .repairAccess(room.url)
-      .then(
-        () => {
-          toast.success("Access now matches the member list");
-          // People chosen before the check stay, ready to be added.
-          if (!people.length) onClose();
-        },
-        (failure: unknown) => setError(checkFailure(failure, whoElse)),
-      )
-      .finally(() => setRunning(undefined));
-  };
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="chat-dialog">
@@ -85,19 +59,31 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
           onSubmit={(event) => {
             event.preventDefault();
             setError("");
-            if (check) return runCheck();
+            if (check) {
+              setRunning("check");
+              void actions
+                .repairAccess(room.url)
+                .then(
+                  () => {
+                    toast.success("Access now matches the member list");
+                    // People chosen before the check stay, ready to be added.
+                    if (!people.length) onClose();
+                  },
+                  () => setError(UNVERIFIED),
+                )
+                .finally(() => setRunning(undefined));
+              return;
+            }
             if (query.trim()) {
               setError("Choose “Add person” for the account you typed, or clear it.");
               return;
             }
             setRunning("add");
-            const add = () =>
-              actions.addMembers(
+            void actions
+              .addMembers(
                 room.url,
                 fresh.map((person) => person.webId),
-              );
-            const asked = close !== undefined;
-            void (close ? close().then(add) : add())
+              )
               .then(
                 (updated) => {
                   const failed = updated.invitations.filter((item) => !item.delivered).length;
@@ -120,8 +106,6 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
                   onClose();
                 },
                 (failure: unknown) => {
-                  if (isFolderShared(failure)) return setShared({ failure, again: asked });
-                  setShared(undefined);
                   const code = failure instanceof ChatModelError ? failure.code : "";
                   setError(
                     code === "access-unverified"
@@ -142,8 +126,6 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
             onPointerDownCapture={keepPickerFocus}
           >
             <PeoplePicker
-              // The list would open over what is said below the field, and its buttons.
-              openOnFocus={false}
               contacts={{
                 people: matchingPeople(contacts, query),
                 withoutAccount,
@@ -151,10 +133,7 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
               }}
               instead={emailInstead}
               value={people}
-              onChange={(chosen) => {
-                setPeople(chosen);
-                setShared(undefined);
-              }}
+              onChange={setPeople}
               query={query}
               onQueryChange={setQuery}
               useProfile={useKnownProfile}
@@ -165,30 +144,13 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
           )}
           <OtherPodNote people={fresh.map((person) => person.webId)} />
           {check && !error && <p className="chat-hint">{UNVERIFIED}</p>}
-          {!busy && mark === "elsewhere" && !shared && (
-            <p className="chat-hint">
-              {!error && "Someone who isn't a member may still be able to open this room. "}
-              <Button type="button" variant="ghost" size="sm" onClick={runCheck}>
-                Check access
-              </Button>
-            </p>
-          )}
-          {shared && <SharedFolderNotice {...shared} />}
           {error && <p role="alert">{error}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
               Cancel
             </Button>
             <Button type="submit" disabled={busy || (!check && !fresh.length)}>
-              {check
-                ? busy
-                  ? "Checking…"
-                  : "Check access"
-                : busy
-                  ? "Adding…"
-                  : close
-                    ? "Make private and add"
-                    : "Add people"}
+              {check ? (busy ? "Checking…" : "Check access") : busy ? "Adding…" : "Add people"}
             </Button>
           </DialogFooter>
         </form>

@@ -4,6 +4,7 @@ import { Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import type { ContactData } from "../src/apps/contacts/lib/model";
 import { ContactsWriteError, PartialWriteError } from "../src/apps/contacts/lib/model/transport";
+import { pointTypes } from "../src/apps/contacts/lib/points";
 import {
   ContactsController,
   ContactsOfflineError,
@@ -1161,6 +1162,24 @@ describe("Contacts outbox storage", () => {
 });
 
 // AUTHORED-BY Claude Opus 5.5
+describe("a label chosen for a contact added offline", () => {
+  const Mira = { name: "Mira", phones: ["tel:+12025550123"] };
+  const mobile = { ...Mira, phoneTypes: { "tel:+12025550123": ["mobile" as const] } };
+  it("doesn't make the contact look changed elsewhere, and is there afterwards", async () => {
+    const { controller, pod, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    const kept = await controller.create(mobile);
+    const dropped = await controller.create({ ...mobile, name: "Nia" });
+    await controller.delete(dropped);
+    await reconnect();
+    expect(errors).not.toHaveBeenCalled();
+    expect(controller.queuedItems()).toEqual([]);
+    expect(pod.files.has(dropped.replace(/#this$/, ""))).toBe(false);
+    const data = person(controller, kept.replace(/#this$/, "")) as ContactData;
+    expect(pointTypes(data, "phones", "tel:+12025550123")).toContain("mobile");
+  });
+});
+
 describe("Contacts offline delete", () => {
   const trash = `${ROOT}contacts/.trash/`;
   const trashed = (pod: { files: Map<string, { body: string }> }) =>

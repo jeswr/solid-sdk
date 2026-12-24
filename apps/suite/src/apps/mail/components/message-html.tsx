@@ -1,114 +1,34 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button } from "@jeswr/suite-ui";
-import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { composeHref } from "../lib/client";
-import { inlineImages } from "../lib/mime";
-import { useMail } from "../state/mail-context";
-import { foldQuotes, placeImages } from "./message-frame";
 
-// `break-word` splits a long word only when nothing else fits: a table keeps whole words, and one
-// that is too wide scrolls inside the frame.
-const STYLE = `html{overflow-x:auto}body{margin:0;font:15px/1.6 system-ui,sans-serif;overflow-wrap:break-word}
-img{max-width:100%;height:auto}img:not([src]){display:none}[data-alt]{font-style:italic}
-pre{white-space:pre-wrap}table{max-width:100%}
-blockquote{margin:8px 0;padding-inline-start:12px;border-inline-start:2px solid GrayText}
-summary{cursor:pointer;padding:8px 0;font-size:12px}`;
+const STYLE = `html{background:transparent}body{margin:0;font:15px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}
+img{max-width:100%}pre{white-space:pre-wrap}table{max-width:100%}
+blockquote{margin:8px 0;padding-inline-start:12px;border-inline-start:2px solid GrayText}`;
 /** Longer mail scrolls inside its frame. */
 const MAX_HEIGHT = 20_000;
-const NONE: ReadonlyMap<string, string> = new Map();
-
-/** The images the message brought along, read from its original only when it shows any. */
-function useInlineImages(html: string, original: string | undefined) {
-  const { client } = useMail();
-  const wanted = html.includes("data-inline-cid=");
-  const [state, setState] = useState<{ urls: ReadonlyMap<string, string>; failed: boolean }>({
-    urls: NONE,
-    failed: false,
-  });
-  useEffect(() => {
-    if (!wanted) return;
-    let live = true;
-    let urls: Map<string, string> | undefined;
-    const read = async () => {
-      if (!original) throw new Error("The message has no original");
-      const response = await client.binaryFetch(original);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const images = await inlineImages(await response.arrayBuffer());
-      if (!live) return;
-      urls = new Map([...images].map(([id, blob]) => [id, rasterBlobUrl(blob)]));
-      setState({ urls, failed: false });
-    };
-    read().catch(() => live && setState({ urls: NONE, failed: true }));
-    return () => {
-      live = false;
-      for (const url of urls?.values() ?? []) URL.revokeObjectURL(url);
-    };
-  }, [client, original, wanted]);
-  return state;
-}
 
 /**
  * A formatted message. The markup is already sanitised (`sanitizeMessageHtml`) and nothing in the
- * frame can run: the sandbox never allows scripts. The policy blocks every request; it admits
- * images the message carries itself, and images from the web only while the reader asks for them.
- * The frame shares this page's origin only so that its height can be measured, its quotes folded
- * and its images filled in from here; that is safe because without `allow-scripts` no code of
- * the message exists to use it.
+ * frame can run or load: the sandbox never allows scripts, and the policy blocks every request.
+ * The frame shares this page's origin only so that its height can be measured; that is safe
+ * because without `allow-scripts` no code of the message exists to use it.
  */
-export function MessageHtml({
-  html,
-  title,
-  original,
-  webImages = [],
-  showImages = false,
-  onShowImages,
-}: {
-  html: string;
-  title: string;
-  /** Where the message is kept as it arrived, which holds its own images. */
-  original?: string | undefined;
-  /** The addresses of its images on the web. */
-  webImages?: readonly string[] | undefined;
-  showImages?: boolean;
-  onShowImages?: () => void;
-}) {
+export function MessageHtml({ html, title }: { html: string; title: string }) {
   const router = useRouter();
-  const dark = useTheme().resolvedTheme === "dark";
-  // Mail that brings its own colours expects white paper under them.
-  const paper = dark && /\bbgcolor="|\bstyle="(?:[^"]*;)?(?:background-)?color:/.test(html);
-  const scheme = dark && !paper ? "dark" : "light";
+  const scheme = useTheme().resolvedTheme === "dark" ? "dark" : "light";
   const [height, setHeight] = useState(120);
-  const inline = useInlineImages(html, original);
-  const images = useRef({ urls: inline.urls, web: showImages ? webImages : [] });
-  images.current = { urls: inline.urls, web: showImages ? webImages : [] };
-  const frame = useRef<HTMLIFrameElement>(null);
   const release = useRef<(() => void) | undefined>(undefined);
   useEffect(() => () => release.current?.(), []);
-  const fill = useCallback(() => {
-    const doc = frame.current?.contentDocument;
-    if (doc?.body) placeImages(doc, images.current.urls, images.current.web);
-  }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: images that arrive later are filled in then
-  useEffect(fill, [fill, inline.urls]);
   const loaded = useCallback(
-    (element: HTMLIFrameElement) => {
+    (frame: HTMLIFrameElement) => {
       release.current?.();
-      const doc = element.contentDocument;
+      const doc = frame.contentDocument;
       if (!doc?.body) return;
-      foldQuotes(doc);
-      fill();
-      // "Show images" goes when it is pressed, so the reading goes on in the message.
-      if (showImages && document.activeElement === document.body) element.focus();
-      const measure = () => {
-        const page = doc.documentElement;
-        // Room for the bar under mail that is wider than its frame.
-        const bar = page.scrollWidth > page.clientWidth ? 20 : 4;
-        setHeight(Math.min(MAX_HEIGHT, page.offsetHeight + bar));
-      };
+      const measure = () => setHeight(Math.min(MAX_HEIGHT, doc.documentElement.offsetHeight + 4));
       const click = (event: Event) => {
         const link = (event.target as Element | null)?.closest?.("a[href]");
         const href = link && composeHref(link.getAttribute("href") as string);
@@ -116,61 +36,29 @@ export function MessageHtml({
         event.preventDefault();
         router.push(href);
       };
-      // Mail's own keys also work after a click into the message.
-      const keydown = (event: KeyboardEvent) => {
-        if (event.key.length > 1 && event.key !== "Escape" && event.key !== "Delete") return;
-        if (event.key === " ") return;
-        const { key, shiftKey, ctrlKey, metaKey, altKey, repeat } = event;
-        const copy = { key, shiftKey, ctrlKey, metaKey, altKey, repeat };
-        const taken = !element.dispatchEvent(
-          new KeyboardEvent("keydown", { ...copy, bubbles: true, cancelable: true }),
-        );
-        if (taken) event.preventDefault();
-      };
       measure();
       const watcher =
         typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
       watcher?.observe(doc.body);
       doc.addEventListener("click", click);
-      doc.addEventListener("keydown", keydown);
       release.current = () => {
         watcher?.disconnect();
         doc.removeEventListener("click", click);
-        doc.removeEventListener("keydown", keydown);
       };
     },
-    [router, fill, showImages],
+    [router],
   );
-  const sources = [
-    ...(html.includes("data-inline-cid=") ? ["blob:"] : []),
-    ...(showImages ? ["https:"] : []),
-  ];
   return (
     <>
-      {!showImages && webImages.length > 0 && (
-        <div className="mail-images-note">
-          <span>Images from the web aren't shown.</span>
-          <Button variant="ghost" size="sm" onClick={onShowImages}>
-            Show images
-          </Button>
-        </div>
-      )}
-      {inline.failed && (
-        <p className="mail-muted">Couldn't load the images that came with this message.</p>
-      )}
+      {/<img\b/i.test(html) && <p className="mail-muted">Images in this message aren't shown.</p>}
       <iframe
-        // The policy of a page can't change, so another one is another page.
-        key={String(showImages)}
-        ref={frame}
         title={title}
         className="mail-html"
         style={{ height, colorScheme: scheme }}
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
         referrerPolicy="no-referrer"
-        // Requests from the frame carry no cookies, where the browser knows how to promise that.
-        {...(showImages ? { credentialless: "" } : {})}
         onLoad={(event) => loaded(event.currentTarget)}
-        srcDoc={`<!doctype html><html lang="en"><head><title>Mail message</title><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${sources.join(" ") || "'none'"}; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"><meta name="color-scheme" content="${scheme}"><meta name="referrer" content="no-referrer"><base target="_blank"><style>${STYLE}${paper ? "body{background:#fff;padding:12px}" : "html{background:transparent}"}</style></head><body>${html}</body></html>`}
+        srcDoc={`<!doctype html><html lang="en"><head><title>Mail message</title><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"><meta name="color-scheme" content="${scheme}"><meta name="referrer" content="no-referrer"><base target="_blank"><style>${STYLE}</style></head><body>${html}</body></html>`}
       />
     </>
   );

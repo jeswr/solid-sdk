@@ -23,6 +23,21 @@ const card = (name: string, fields = "") =>
 const previewVcards = (...args: Parameters<typeof previewFile>) => previewFile(...args).rows;
 
 describe("vCard preview and export", () => {
+  it.each([
+    "01632 960001 / 01632 960002",
+    "020 7946 0000 #5",
+  ])("never makes one wrong number of %s, and keeps it in the note", (written) => {
+    const [row] = previewVcards(card("Mira", `TEL:${written}\r\n`), []);
+    expect(row?.data.phones ?? []).toEqual([]);
+    expect(row?.data.note).toContain(written);
+  });
+  it("finds a namesake however many others share the number", () => {
+    const tel = "TEL:+442079460018\r\n";
+    const people = Array.from({ length: 500 }, (_, n) => card(`Person N${n}`, tel)).join("");
+    const rows = previewVcards(people + card("Person N499", tel), []);
+    expect(rows.at(-1)).toMatchObject({ duplicates: ["Person N499"], include: false });
+    expect(rows.filter(({ include }) => include)).toHaveLength(500);
+  });
   it("keeps a code such as *100#, a website's own name and a second job title", () => {
     const [row] = previewVcards(
       card(

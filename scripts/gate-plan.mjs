@@ -162,7 +162,7 @@ export function deliveryJobs({ full, suite, relay, migrator, changed }) {
         name: "suite-live-acp",
         config: live,
         access: "acp",
-        specs: "e2e/live/accounts.spec.ts e2e/live/chat-access.spec.ts",
+        specs: "e2e/live/accounts.spec.ts",
       },
     );
   }

@@ -14,7 +14,7 @@ import {
 } from "./form-schema";
 import type { ContactAddress, ContactData } from "./model";
 import { MAX_ADDRESSES } from "./model/data";
-import { formatPhoneNumber, type PhoneRegion } from "./phone";
+import { formatPhoneNumber, keepPhone, type PhoneRegion } from "./phone";
 import { type PointField, pointTypes } from "./points";
 import {
   channelName,
@@ -118,6 +118,9 @@ function sameName(left: string, right: string): boolean {
 }
 const bare = (value: string) => value.replace(/^(?:mailto|tel):/i, "");
 
+/** How many contacts with one email or phone are compared, so that a switchboard's number is quick. */
+const MOST_ALIKE = 50;
+
 /** The contacts met so far, found by email, phone or name without going through all of them. */
 class KnownContacts {
   private found = new Map<string, ContactData[]>();
@@ -126,13 +129,17 @@ class KnownContacts {
     const emails = [...keysOf(data, "emails")].map((value) => `email ${value}`);
     // Someone with only a name is known by it.
     const alone = !data.phones?.length && !data.emails?.length;
-    return { phones, emails: alone ? [`name ${[...nameWords(data.name)].join(" ")}`] : emails };
+    const name = `name ${[...nameWords(data.name)].join(" ")}`;
+    // Someone of the same name is found however many others share the number.
+    const both = phones.map((phone) => `${phone} ${name}`);
+    return { phones: [...both, ...phones], emails: alone ? [name] : emails };
   }
   add(data: ContactData) {
     const { phones, emails } = this.keys(data);
     for (const value of [...phones, ...emails]) {
       const people = this.found.get(value);
-      if (people) people.push(data);
+      if (people && people.length < MOST_ALIKE) people.push(data);
+      else if (people) continue;
       else this.found.set(value, [data]);
     }
   }
@@ -249,7 +256,12 @@ function importedContact(card: ReadVCard, region: PhoneRegion | undefined) {
     const phone = bare(value.trim());
     if (!phone) continue;
     const name = channelName("phone", parameters.TYPE ?? [], labelOf(group));
-    const stored = phoneToStore(phone.replace(/%23/g, "#"), { region });
+    // A number, or a code such as *100#. Two numbers in one, or half of one, are for the note.
+    const dialled = phone.replace(/%23/g, "#");
+    const stored =
+      keepPhone(dialled, region) || /^[*#][\d*#]{1,19}$/.test(dialled)
+        ? phoneToStore(dialled, { region })
+        : undefined;
     if (!stored) {
       keep("phone", name ?? "Phone", phone);
       continue;

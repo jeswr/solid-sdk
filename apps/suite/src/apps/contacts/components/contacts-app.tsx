@@ -131,7 +131,8 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     const write = (event: Event) => {
       if (
         event instanceof KeyboardEvent &&
-        (!["Enter", "Escape", " "].includes(event.key) || event.target instanceof HTMLInputElement)
+        event.key !== "Escape" &&
+        event.target instanceof HTMLInputElement
       )
         return;
       const run = unwritten.current;
@@ -155,6 +156,8 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     forget();
     setTyped(undefined);
   }, [sought, forget]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Another page is the trigger.
+  useEffect(forget, [pathname]);
   const restoreFocus = useRef(false);
   const listHost = useRef<HTMLDivElement>(null);
   /** The best match of the search in the list, once it is shown. */

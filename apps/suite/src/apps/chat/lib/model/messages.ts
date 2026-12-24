@@ -150,9 +150,6 @@ export function readMessages(
       const published =
         readDate(graph, id, `${NS.AS}published`) ?? readDate(graph, id, `${NS.DCT}created`);
       const deletedAt = readDate(graph, id, `${NS.AS}deleted`);
-      // A deleted reply keeps its place in its thread.
-      const inReplyTo = readRefs(graph, id, `${NS.AS}inReplyTo`)[0];
-      if (inReplyTo !== undefined) message.inReplyTo = inReplyTo;
       if (author !== undefined) message.author = author;
       if (published !== undefined) message.published = published;
       if (deletedAt !== undefined) message.deletedAt = deletedAt;

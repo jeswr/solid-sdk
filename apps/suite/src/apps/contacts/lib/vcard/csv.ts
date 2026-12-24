@@ -137,7 +137,11 @@ export function readCsvContacts(text: string, daysFirst?: boolean): CsvContacts 
     row.filter((_, index) => isDate(columns[index] ?? "")).map((value) => value.trim()),
   );
   const first = dayFirst(dates, daysFirst);
+  const places = new Map<string, number>();
+  for (const [index, column] of columns.entries())
+    if (!places.has(column)) places.set(column, index);
   const cards = rows.map((row): ReadVCard => {
+    let labels = 0;
     const card: ReadVCard = {
       version: "3.0",
       fn: "",
@@ -154,13 +158,13 @@ export function readCsvContacts(text: string, daysFirst?: boolean): CsvContacts 
     >;
     const addresses = new Map<string, VCardField<VCardAddress>>();
     const organization: string[] = [];
-    const cellOf = (column: string) => row[columns.indexOf(column)]?.trim() ?? "";
+    const cellOf = (column: string) => row[places.get(column) ?? -1]?.trim() ?? "";
     /** The type or name that Google keeps in a column of its own: "* Work" is the main one. */
     const labelled = (key: string) =>
       (cellOf(`${key} - label`) || cellOf(`${key} - type`)).replace(/^\* ?/, "");
     const field = <T>(value: T, label: string): VCardField<T> => {
       if (!label) return { value, parameters: {} };
-      const group = `column${Object.keys(card.details.labels).length}`;
+      const group = `column${labels++}`;
       card.details.labels[group] = label;
       return { value, group, parameters: { TYPE: [label.toLowerCase()] } };
     };

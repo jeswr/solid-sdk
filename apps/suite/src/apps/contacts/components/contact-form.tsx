@@ -43,7 +43,7 @@ import { duplicateContacts } from "../lib/import-export";
 import type { ContactData, Snapshot } from "../lib/model";
 import { isStoredPhoto } from "../lib/model/photo";
 import type { PhoneRegion } from "../lib/phone";
-import { firstTypes, type PointField } from "../lib/points";
+import { firstTypes, newTypes, type PointField } from "../lib/points";
 import { useContact, useContactMutations } from "../state/contacts-context";
 import { EditConflictError } from "../state/controller";
 import {
@@ -379,6 +379,7 @@ function ContactDraft({
         const { addresses: given, ...rest } = data;
         const created = applyContactPatch({ name: data.name }, rest);
         if (given.length) created.addresses = given;
+        Object.assign(created, newTypes(created));
         contactId = await mutations.create(created, url);
         // Somewhere else only when the address book was found there meanwhile.
         setUrl(contactId.replace(/#this$/, ""));

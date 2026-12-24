@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { dateLocale, formatTime } from "../../../../lib/dates";
+import { dateLocale } from "../../../../lib/dates";
 
 /** Calendar days between two instants in the viewer's own time zone. */
 function daysApart(from: Date, to: Date): number {
@@ -14,7 +14,7 @@ function daysApart(from: Date, to: Date): number {
 export function shortWhen(at: Date, now: Date, locale = dateLocale()): string {
   const days = daysApart(at, now);
   // A clock slightly ahead of this one still reads as today.
-  if (days <= 0) return formatTime(at, { locale });
+  if (days <= 0) return at.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
   if (days === 1) return "Yesterday";
   if (days < 7) return at.toLocaleDateString(locale, { weekday: "short" });
   return at.toLocaleDateString(

@@ -6,29 +6,15 @@
 import { notifySavedText } from "@jeswr/suite-sdk/chips";
 import { Button, FileTypeIcon, IconButton, toast } from "@jeswr/suite-ui";
 import { Paperclip, Send, X } from "lucide-react";
-import {
-  type Ref,
-  useEffect,
-  useId,
-  useImperativeHandle,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { ChipTextarea } from "@/components/chips";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { RequiresOnline, useNeedsConnection } from "@/shell/sync/requires-online";
-import type { Message, Room } from "../lib/client";
+import type { Message } from "../lib/client";
 import { ChatModelError } from "../lib/model";
-import {
-  attachmentLabel,
-  editDraft,
-  joinAttachments,
-  shownDraft,
-  splitAttachments,
-} from "../lib/text";
+import { attachmentLabel, joinAttachments, splitAttachments } from "../lib/text";
 import { useChat, useChatActions, useDraft } from "../state/chat-context";
 import { EmojiButton } from "./emoji";
-import { MentionField } from "./mention-field";
 
 /** Files taken from one choice, paste or drop. */
 export const MAX_FILES_AT_ONCE = 10;
@@ -47,8 +33,6 @@ export function Composer({
   label = "Message",
   attach,
   detach,
-  room,
-  focus,
 }: {
   url: string;
   send: (text: string) => void;
@@ -64,25 +48,20 @@ export function Composer({
   attach?: ((file: File) => Promise<string>) | undefined;
   /** Deletes a file this composer just uploaded and that was taken out before sending. */
   detach?: ((address: string) => Promise<void>) | undefined;
-  /** The conversation, whose members are the first to be suggested after an @. */
-  room?: Room | undefined;
-  /** Given a function that moves to the end of the message field. */
-  focus?: Ref<() => void> | undefined;
 }) {
   const { local } = useChat();
   const needsConnection = useNeedsConnection();
   const actions = useChatActions();
   const sessionState = usePodSessionState();
   const [storedDraft, setStoredDraft] = useDraft(draftKey);
-  const [edited, setEdited] = useState("");
-  const whole = editing ? edited : storedDraft;
-  const setWhole = editing ? setEdited : setStoredDraft;
+  const [editDraft, setEditDraft] = useState("");
+  const whole = editing ? editDraft : storedDraft;
+  const setWhole = editing ? setEditDraft : setStoredDraft;
   // Attached files are part of the draft (and so survive leaving the room), but are shown as
   // files below the words rather than as addresses among them.
   const { text: draft, files } = splitAttachments(whole, url);
   const setDraft = (text: string) => setWhole(joinAttachments(text, files));
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -90,15 +69,6 @@ export function Composer({
   const [dropping, setDropping] = useState(false);
   const uploaded = useRef(new Set<string>());
   const caret = useRef<number | null>(null);
-  useImperativeHandle(
-    focus,
-    () => () => {
-      // The draft may just have changed: the field moves its caret once it shows it.
-      caret.current = shownDraft(splitAttachments(local.draft(draftKey), url).text).length;
-      field.current?.focus();
-    },
-    [local, draftKey, url],
-  );
   const canAttach = !!attach && !disabledReason && !editing && !uploading;
   const addFiles = async (chosen: File[]) => {
     if (!attach || !canAttach || !chosen.length) return;
@@ -140,12 +110,10 @@ export function Composer({
   };
   const insert = (emoji: string) => {
     const node = field.current;
-    const shown = shownDraft(draft);
-    const start = node?.selectionStart ?? shown.length;
+    const start = node?.selectionStart ?? draft.length;
     const end = node?.selectionEnd ?? start;
-    const at = start + emoji.length;
-    setDraft(editDraft(draft, `${shown.slice(0, start)}${emoji}${shown.slice(end)}`, at).draft);
-    caret.current = at;
+    setDraft(`${draft.slice(0, start)}${emoji}${draft.slice(end)}`);
+    caret.current = start + emoji.length;
   };
   // Files can be dropped anywhere on the conversation, not only on the message field.
   const accept = useRef(addFiles);
@@ -188,10 +156,8 @@ export function Composer({
   }, [canAttach]);
   const id = useId();
   useEffect(() => {
-    setEdited(editing?.content ?? "");
-    if (!editing) return;
-    setSaved(false);
-    field.current?.focus();
+    setEditDraft(editing?.content ?? "");
+    if (editing) field.current?.focus();
   }, [editing]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: resizing follows the draft text
   useLayoutEffect(() => {
@@ -204,11 +170,6 @@ export function Composer({
     node.style.height = `${Math.min(node.scrollHeight, 192)}px`;
     if (box) box.style.minHeight = "";
   }, [draft]);
-  const cancelEdit = () => {
-    if (saving) return;
-    onEdit(undefined);
-    field.current?.focus();
-  };
   const content = joinAttachments(draft.trimEnd(), files);
   const submit = async () => {
     if (!content.trim() || disabledReason || saving || uploading) return;
@@ -226,9 +187,6 @@ export function Composer({
           ).catch(() => {});
         onEdit(undefined);
         setWhole("");
-        setSaved(true);
-        // The button that saved it is off now, with nothing left to send.
-        field.current?.focus();
       } catch {
         toast.error("Couldn't save your edit. Your draft is still here.");
       } finally {
@@ -253,7 +211,7 @@ export function Composer({
       {editing && (
         <div className="chat-editing">
           <span>Editing message</span>
-          <IconButton label="Cancel edit" variant="ghost" onClick={cancelEdit}>
+          <IconButton label="Cancel edit" variant="ghost" onClick={() => onEdit(undefined)}>
             <X size={16} aria-hidden="true" />
           </IconButton>
         </div>
@@ -294,25 +252,20 @@ export function Composer({
           disabled={!!disabledReason || saving}
           onPick={insert}
           onClosed={() => {
-            const at = caret.current ?? shownDraft(draft).length;
-            caret.current = null;
+            const at = caret.current ?? draft.length;
             field.current?.focus();
             field.current?.setSelectionRange(at, at);
           }}
         />
-        <MentionField
+        <ChipTextarea
           id={id}
-          field={field}
-          room={room}
+          ref={field}
           rows={2}
           placeholder={label === "Message" ? "Write a message…" : `${label}…`}
-          draft={draft}
-          onDraft={setDraft}
-          caret={caret}
-          disabled={!!disabledReason}
-          // Not disabled while an edit is saved: that would take the focus away.
-          readOnly={saving}
+          value={draft}
+          disabled={!!disabledReason || saving}
           aria-describedby={`${id}-hint`}
+          onChange={(event) => setDraft(event.target.value)}
           onPaste={(event) => {
             // Text copied with a picture of itself (from a document or a sheet) stays text.
             const { files: pasted, types } = event.clipboardData;
@@ -328,7 +281,7 @@ export function Composer({
             }
             if (event.key === "Escape" && editing) {
               event.preventDefault();
-              cancelEdit();
+              onEdit(undefined);
             }
             if (event.key === "ArrowUp" && !whole && lastOwn && !editing) {
               event.preventDefault();
@@ -367,9 +320,6 @@ export function Composer({
       <p className="chat-hint" role="status">
         {uploading && `Uploading ${uploading}…`}
       </p>
-      <p className="sr-only" role="status">
-        {saved && "Message edited"}
-      </p>
       {disabledReason ? (
         <p className="chat-hint" id={`${id}-hint`}>
           {disabledReason}
@@ -377,8 +327,8 @@ export function Composer({
       ) : (
         // Seen while typing on a device with a keyboard; it takes no room of its own.
         <p className="chat-hint chat-compose-hint" id={`${id}-hint`}>
-          **bold** *italic* `code` · @ to mention someone or link something · Enter to send ·
-          Shift+Enter for a new line
+          **bold** *italic* `code` · @ to link something · Enter to send · Shift+Enter for a new
+          line
         </p>
       )}
       {dropping && (

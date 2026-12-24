@@ -35,20 +35,6 @@
   overflow-y: auto;
   overflow-wrap: anywhere;
 }
-.chat-search-form,
-.chat-search-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-}
-.chat-search-form {
-  flex-wrap: nowrap;
-  gap: var(--space-2);
-  max-width: 32rem;
-}
-.chat-search-older {
-  align-self: flex-start;
-}
 .chat-search-results {
   list-style: none;
   margin: 0;
@@ -184,39 +170,6 @@
   color: var(--foreground);
   font-weight: var(--weight-lg);
 }
-.chat-room-mark {
-  flex-shrink: 0;
-  color: var(--foreground-muted);
-}
-.chat-archived summary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--control-h);
-  padding-inline: var(--space-2);
-  border-radius: var(--radius-md);
-  color: var(--foreground-muted);
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-.chat-archived[open] summary svg {
-  rotate: 90deg;
-}
-.chat-archived summary:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
-.chat-alerts {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-  padding-inline: var(--space-2);
-}
-.chat-alerts .chat-hint {
-  grid-column: 1 / -1;
-  margin: 0;
-}
 /* The conversation list as a page, where there is no sidebar (below the shell's 1024px). */
 .chat-list-page {
   height: 100%;
@@ -225,15 +178,6 @@
 .chat-list-page .chat-sidebar {
   max-width: 44rem;
   margin-inline: auto;
-}
-@media (max-width: 767px) {
-  .chat-sidebar a.chat-new-room-page {
-    display: none;
-  }
-  /* The last row can be read and tapped beside the round button. */
-  .chat-list-page .chat-sidebar {
-    padding-bottom: 88px;
-  }
 }
 .chat-room-link:hover {
   background: var(--surface-2);
@@ -383,7 +327,6 @@
   height: 100%;
   min-height: 0;
   min-width: 0;
-  container: chat-pane / inline-size;
   /* Not hidden: focusing something near the edge would scroll the header away. */
   overflow: clip;
   background: var(--surface);
@@ -433,27 +376,6 @@
   min-width: 0;
   align-items: center;
 }
-/* One's own avatar is not a button: without this it sits on the line of text, lower than the rest. */
-.chat-members li {
-  display: flex;
-}
-/* What is known stays on screen; this says it may not be the latest. */
-.chat-away {
-  display: flex;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
-  padding: var(--space-1) var(--space-6);
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-2);
-  color: var(--foreground-muted);
-  font-size: var(--text-xs);
-}
-.chat-away button {
-  height: auto;
-  padding: 0;
-}
 .chat-timeline-frame {
   position: relative;
   display: flex;
@@ -471,10 +393,7 @@
   background: var(--surface);
   box-shadow: var(--shadow-md);
 }
-/* A few messages sit by the message field, as in a room full of them. */
 .chat-timeline {
-  display: flex;
-  flex-direction: column;
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -483,11 +402,6 @@
   padding: var(--space-3) 0;
   overscroll-behavior: contain;
   overflow-anchor: none;
-}
-.chat-timeline > :first-child {
-  flex-shrink: 0;
-  min-width: 0;
-  margin-block-start: auto;
 }
 .chat-history-action {
   display: flex;
@@ -660,13 +574,6 @@
   margin-block: var(--space-1);
   white-space: normal;
 }
-/* The page's reset takes the markers off every list. */
-.chat-message-text ul {
-  list-style: disc;
-}
-.chat-message-text ol {
-  list-style: decimal;
-}
 .chat-deleted {
   color: var(--foreground-muted);
   font-style: italic;
@@ -773,21 +680,6 @@
   font-weight: var(--weight-lg);
   pointer-events: none;
 }
-.chat-mention-field {
-  position: relative;
-  display: flex;
-  flex: 1;
-  min-width: 0;
-}
-/* Above the line being written, in the conversation rather than the corner of the page. */
-.suite-chip-picker-anchor.chat-mention-picker {
-  position: absolute;
-  z-index: 3;
-  width: min(22rem, 100%);
-}
-.chat-mention-picker > .suite-chip-picker {
-  width: 100%;
-}
 .chat-compose-row textarea {
   flex: 1;
   min-width: 0;
@@ -840,11 +732,9 @@
   align-items: center;
   justify-content: space-between;
 }
-.chat-details h2,
-.chat-details-heading p {
+.chat-details h2 {
   margin: 0;
   font-size: var(--text-base);
-  font-weight: 600;
 }
 .chat-details h3 {
   font-size: var(--text-sm);
@@ -907,23 +797,10 @@
 }
 .chat-as-room {
   align-self: flex-start;
-  /* Its words line up with the field above. */
-  margin-inline-start: calc(-1 * var(--space-3));
-  color: var(--primary);
 }
 .chat-invite p {
   font-size: var(--text-sm);
   color: var(--foreground-muted);
-}
-.chat-invite > label,
-.chat-dialog form label + input {
-  margin-block-start: var(--space-1);
-}
-/* A narrow room or thread keeps the width for the words. */
-@container chat-pane (max-width: 34rem) {
-  .chat-send-label {
-    display: none;
-  }
 }
 /* Thread pane (/chat/r/[ref]/t/[msgRef]): beside the room, or in its place on narrow screens. */
 .chat-room-split {
@@ -944,7 +821,6 @@
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  container: chat-pane / inline-size;
   /* Not hidden: focusing something near the edge would scroll the header away. */
   overflow: clip;
   border-inline-start: 1px solid var(--border);
@@ -974,7 +850,6 @@
   border-bottom: 1px solid var(--border);
 }
 .chat-thread-header h2 {
-  margin: 0;
   font-size: var(--text-base);
   font-weight: var(--weight-lg);
 }
@@ -1013,30 +888,21 @@
     padding: var(--space-3);
   }
   .chat-room-header {
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-3);
     gap: var(--space-2);
-  }
-  .chat-room-heading :is(h1, h2) {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  /* "Add reaction" is the first thing in the message's menu, and the words need the room. */
-  .chat-message-tools .chat-message-react {
-    display: none;
   }
   .chat-composer {
     padding: var(--space-3);
-  }
-  .chat-away {
-    padding-inline: var(--space-3);
   }
   .chat-message {
     padding-inline: var(--space-3);
     gap: var(--space-2);
   }
   .chat-message-body {
-    padding-inline-end: var(--space-10);
+    padding-inline-end: calc(3 * var(--space-6));
+  }
+  .chat-send-label {
+    display: none;
   }
   .chat-day {
     padding-inline: var(--space-3);
@@ -1044,32 +910,6 @@
   .chat-message-tools {
     opacity: 1;
     inset-inline-end: var(--space-1);
-  }
-}
-/*
- * A finger needs 44px, but a name, an initial or a chip as tall as that would push the lines of a
- * message apart: these take the touch around them instead.
- */
-@media (pointer: coarse) {
-  .chat-person,
-  .chat-member,
-  .chat-reactions .chat-reaction,
-  .chat-message-text a.suite-chip {
-    position: relative;
-    min-height: 0;
-  }
-  .chat-reactions .chat-reaction {
-    height: var(--space-8);
-  }
-  :is(.chat-person, .chat-member, .chat-reaction, a.suite-chip)::after {
-    content: "";
-    position: absolute;
-    inset: 50% 0 auto;
-    height: 44px;
-    translate: 0 -50%;
-  }
-  .chat-message-text a:not(.suite-chip) {
-    min-height: 0;
   }
 }
 .chat-files {

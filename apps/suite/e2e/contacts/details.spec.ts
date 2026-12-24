@@ -170,6 +170,15 @@ test("going somewhere right after typing in the search stays there", async ({ pa
   await page.waitForTimeout(700);
   await expect(card(page)).toHaveCount(0);
   await expect(contactCount(page)).toHaveText("1 contact matching “bob”");
+  // Escape closes the suggestions, then the card.
+  await contactRow(page, "Bob Meadow").click();
+  await expect(card(page)).toBeVisible();
+  await search.fill("bo");
+  await search.press("Escape");
+  await search.press("Escape");
+  await expect(card(page)).toHaveCount(0);
+  await page.waitForTimeout(700);
+  await expect(card(page)).toHaveCount(0);
   // Another search: Enter keeps to its matches, even for words that were searched before.
   await search.press("Enter");
   await search.fill("");

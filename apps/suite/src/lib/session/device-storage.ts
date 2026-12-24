@@ -130,8 +130,6 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "solid-suite:chat:v1:room:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "solid-suite:chat:v1:blocked:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "solid-suite:chat:v1:blocked-name:", owns: byJson, shared: true, atSignOut: "delete" },
-  // Rooms whose access was put right; without the note it is checked once more.
-  { prefix: "solid-suite:chat:v1:mended:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "suite.recent.v1.", owns: byId, atSignOut: "delete", copy: true },
   { prefix: "suite.recentSearches.v1.", owns: byId, atSignOut: "delete" },
   { prefix: "suite.docs.starred.v1.", owns: byId, atSignOut: "delete" },
@@ -154,13 +152,6 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   },
   {
     prefix: CONTACTS_CACHE_PREFIX,
-    owns: byWebId,
-    shared: true,
-    atSignOut: "delete",
-    copy: true,
-  },
-  {
-    prefix: "suite.mail.cache.v1.",
     owns: byWebId,
     shared: true,
     atSignOut: "delete",
@@ -371,7 +362,6 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.places.map-images.v1:", byEncodedWebId, "whether the map may load images"],
       ["suite.shared.hidden:", byEncodedWebId, "shared items hidden from lists"],
       ["solid-suite:contacts:starred:", byWebId, "stars not yet saved to the address book"],
-      ["suite.mail.signature.v1.", byWebId, "a Mail setting"],
       ["solid-suite:contacts:not-duplicates:", byWebId, "duplicate suggestions turned down"],
       ["solid-suite:contacts:sort:", byWebId, "whether contacts are sorted by last name"],
       ["solid-suite:contacts:usage:", byWebId, "the order of frequent contacts"],

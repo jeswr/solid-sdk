@@ -4,12 +4,7 @@
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  ChatClient,
-  type ChatSearchResult,
-  type Message,
-  type Room,
-} from "../src/apps/chat/lib/client";
+import { ChatClient, type ChatSearchResult, type Message } from "../src/apps/chat/lib/client";
 import { SearchError } from "../src/apps/chat/lib/search";
 import { ChatProvider, type ChatSession } from "../src/apps/chat/state/chat-context";
 import { formatDateTime } from "../src/lib/dates";
@@ -94,8 +89,8 @@ async function accessible(host: Element) {
     ).violations,
   ).toEqual([]);
 }
-const tree = (query: string, room?: string) =>
-  h(ChatProvider, { session, children: h(ChatSearchPage, { query, room }) });
+const tree = (query: string) =>
+  h(ChatProvider, { session, children: h(ChatSearchPage, { query }) });
 afterEach(() => {
   vi.restoreAllMocks();
   routing.push.mockClear();
@@ -129,65 +124,6 @@ it.each([
   expect(view.host.querySelector("input")).toBeNull();
   expect(view.host.textContent).toContain("from:name, in:room, on:YYYY-MM-DD or has:link");
   await accessible(view.host);
-});
-it("looks further back when asked, for that search only", async () => {
-  const search = vi.spyOn(ChatClient.prototype, "search").mockResolvedValue(response);
-  const older = (host: Element) =>
-    [...host.querySelectorAll("button")].find((el) => el.textContent === "Search older messages");
-  const view = await mount(tree("garden"));
-  expect(search.mock.lastCall?.[1]).not.toHaveProperty("days");
-  search.mockResolvedValue({ ...response, searchedDays: 366 });
-  await click(older(view.host) as Element);
-  expect(search).toHaveBeenLastCalledWith("garden", expect.objectContaining({ days: 366 }));
-  const status = view.host.querySelector('[role="status"]');
-  expect(status?.textContent).toContain("Searched the last 366 days; older history remains");
-  // The button has gone: the reader is at what the search found instead of nowhere.
-  expect(document.activeElement).toBe(status);
-  expect(older(view.host)).toBeUndefined();
-  search.mockResolvedValue(response);
-  await view.render(tree("beans"));
-  expect(search.mock.lastCall?.[1]).not.toHaveProperty("days");
-  expect(older(view.host)).toBeDefined();
-  // Everything there is was searched.
-  search.mockResolvedValue({ ...response, truncationReasons: [] });
-  await view.render(tree("peas"));
-  expect(older(view.host)).toBeUndefined();
-});
-it("searches in one conversation, from its own box", async () => {
-  const search = vi.spyOn(ChatClient.prototype, "search").mockResolvedValue(response);
-  vi.spyOn(ChatClient.prototype, "joinedRooms").mockResolvedValue([
-    {
-      url: ROOM,
-      name: "Garden club",
-      isDirect: false,
-      members: [ME],
-      creator: ME,
-      created: undefined,
-      memberContainers: undefined,
-    } as unknown as Room,
-  ]);
-  routing.params = new URLSearchParams({ in: encodeRef(ROOM) });
-  const route = () => h(ChatProvider, { session, children: h(ChatSearchRoute) });
-  const view = await mount(route());
-  await act(async () => {});
-  expect(view.host.querySelector("h1")?.textContent).toBe("Search in Garden club");
-  const box = view.host.querySelector("input") as HTMLInputElement;
-  expect(document.activeElement).toBe(box);
-  expect(search).not.toHaveBeenCalled();
-  await accessible(view.host);
-  box.value = " garden ";
-  await act(() =>
-    box.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
-  );
-  const address = `/chat/search?${new URLSearchParams({ q: "garden", in: encodeRef(ROOM) })}`;
-  expect(routing.push).toHaveBeenCalledWith(address);
-  routing.params = new URLSearchParams({ q: "garden", in: encodeRef(ROOM) });
-  await view.render(route());
-  expect(search).toHaveBeenLastCalledWith(`garden in:"${ROOM}"`, expect.anything());
-  expect(
-    [...view.host.querySelectorAll(".chat-search-links a")].map((el) => el.getAttribute("href")),
-  ).toEqual([`/chat/r/${encodeRef(ROOM)}`, "/chat/search?q=garden"]);
-  routing.params = new URLSearchParams();
 });
 it("shows initial, loading, empty and skipped-room states with retry", async () => {
   const pending = deferred<ChatSearchResult>();
@@ -325,18 +261,15 @@ it("falls back to the room link when a result identifier cannot be encoded", asy
 });
 
 it("keeps server pages independent of search params for native static export", async () => {
-  const [search, room, chat] = await Promise.all([
+  const [search, room] = await Promise.all([
     readFile(new URL("../src/app/(suite)/chat/search/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../src/app/(suite)/chat/r/[ref]/layout.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../src/apps/chat/components/chat-app.tsx", import.meta.url), "utf8"),
   ]);
   expect(search).not.toContain("searchParams");
   expect(search).toContain("<Suspense>");
   expect(search).toContain("<ChatSearchRoute />");
   expect(room).not.toContain("searchParams");
-  // The room is drawn by Chat's own layout, from the address alone.
-  expect(room).not.toContain("RoomPageRoute");
-  expect(chat).toContain("<RoomPageRoute />");
+  expect(room).toContain("<RoomPageRoute />");
 });
 
 it("names a direct message result after the other person, like the sidebar", async () => {

@@ -180,28 +180,6 @@ it("hides a blocked person's invitations, offers to block from one, and says the
   await vi.waitFor(() => expect(host.textContent).not.toContain("Room invitation"));
 });
 
-it("knows a blocked person however an invitation or a message spells their address", async () => {
-  const person = "https://bob.example/%7Ebob/card#me";
-  const room = "https://bob.example/chat/rooms/club/";
-  const list = vi.spyOn(ChatClient.prototype, "invitations");
-  const own = await me.createRoom({ name: "Mine", members: [] });
-  await me.saveBlocked(person, true);
-  for (const actor of [
-    "https://BOB.example/%7Ebob/card#me",
-    "https://bob.example:443/%7Ebob/card#me",
-    "https://bob.example/~bob/card#me",
-  ]) {
-    list.mockResolvedValue({
-      invitations: [{ room, actor, verified: false }],
-      truncated: false,
-    } as never);
-    const { host, unmount } = await open(own.url);
-    await vi.waitFor(() => expect(host.textContent).toContain("Blocked people"));
-    expect(host.textContent).not.toContain("Room invitation");
-    await unmount();
-  }
-});
-
 it("puts the list back when a block could not be saved", async () => {
   const room = await me.createRoom({ name: "Club", members: [BOB] });
   const sent = await bob.send(room.url, "Hello there");
@@ -521,18 +499,17 @@ it("moves people blocked on this device to the pod with the next block it can ke
 
 it("gives other apps the blocked list, from the pod and this device, and never fails", async () => {
   const session = { fetch: pod.fetch, storageUrl: ROOT, webId: ME };
-  const ids = async (from: typeof session) => new Set([...(await loadBlockedWebIds(from))]);
-  expect(await ids(session)).toEqual(new Set());
+  expect(await loadBlockedWebIds(session)).toEqual(new Set());
   await me.saveBlocked(BOB, true);
   new ChatLocalState(ME).setBlockedHere(ROOT, [CAROL]);
-  expect(await ids(session)).toEqual(new Set([BOB, CAROL]));
+  expect(await loadBlockedWebIds(session)).toEqual(new Set([BOB, CAROL]));
   // Nothing readable: what this device last knew.
   const down = { ...session, fetch: async () => new Response(null, { status: 503 }) };
-  expect(await ids(down)).toEqual(new Set([CAROL]));
+  expect(await loadBlockedWebIds(down)).toEqual(new Set([CAROL]));
   new ChatLocalState(ME).setBlocked(ROOT, [BOB]);
-  expect(await ids(down)).toEqual(new Set([BOB, CAROL]));
+  expect(await loadBlockedWebIds(down)).toEqual(new Set([BOB, CAROL]));
   // Another account's list is its own.
-  expect(await ids({ ...session, webId: CAROL })).toEqual(new Set());
+  expect(await loadBlockedWebIds({ ...session, webId: CAROL })).toEqual(new Set());
 });
 
 it("forgets the kept name when someone is unblocked from beside a message", async () => {
@@ -562,19 +539,4 @@ it("opens a quiet room at its last conversation, though someone blocked spoke la
   await vi.waitFor(() =>
     expect(article(host, rude.id)?.textContent).toContain("Message from someone you blocked"),
   );
-});
-
-it("unblocks somebody from beside their message, however the list spells their address", async () => {
-  const room = await me.createRoom({ name: "Club", members: [BOB] });
-  const sent = await bob.send(room.url, "Hello there");
-  await me.saveBlocked("https://alice.example:443/people/bob#me", true);
-  const { host } = await open(room.url);
-  await vi.waitFor(() => button(article(host, sent.id), "Show"));
-  await click(button(article(host, sent.id), "Show"));
-  await key(button(article(host, sent.id), "Bob Fennick"), "Enter");
-  await key(
-    await vi.waitFor(() => button(document.querySelector('[role="menu"]') as Element, "Unblock")),
-    "Enter",
-  );
-  await vi.waitFor(async () => expect((await me.blockedPeople()).people).toEqual([]));
 });

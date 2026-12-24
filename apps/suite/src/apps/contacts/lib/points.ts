@@ -14,7 +14,11 @@ const USUAL = { phones: "mobile", emails: "home" } as const;
 const CHOSEN_SINCE = Date.UTC(2027, 0, 1);
 
 function nobodyChose({ created, phoneTypes, emailTypes }: ContactData): boolean {
-  return !phoneTypes && !emailTypes && created !== undefined && created.getTime() < CHOSEN_SINCE;
+  // A plain link, which another app may write, has no types: that isn't a choice either.
+  const said = [phoneTypes, emailTypes].some((types) =>
+    Object.values(types ?? {}).some((list) => list.length),
+  );
+  return !said && created !== undefined && created.getTime() < CHOSEN_SINCE;
 }
 /** The types of one of a contact's phones or emails, as far as anyone chose them. */
 export function pointTypes(data: ContactData, field: PointField, value: string) {
@@ -39,18 +43,16 @@ export function firstTypes(before: ContactData, change: Partial<ContactData>) {
       types[TYPES_OF[field]] =
         change[TYPES_OF[field]] ?? Object.fromEntries(values.map((value) => [value, []]));
   }
-  if (!types.phoneTypes && !types.emailTypes) return types;
-  if (
-    chosenTypes("phones", types.phoneTypes ?? {}) ||
-    chosenTypes("emails", types.emailTypes ?? {})
-  )
-    return types;
-  const field = types.phoneTypes ? "phones" : "emails";
-  const [value] = after[field] as [string];
-  types[TYPES_OF[field]] = {
-    ...types[TYPES_OF[field]],
-    [value]: [USUAL[field], ON_PURPOSE[field]],
-  };
+  const lists = (["phones", "emails"] as const).flatMap((field) =>
+    Object.entries(types[TYPES_OF[field]] ?? {}).map(([value, list]) => ({ field, value, list })),
+  );
+  if (lists.some(({ field, list }) => list.length && !isUsual(field, list))) return types;
+  const usual = lists.find(({ field, list }) => isUsual(field, list));
+  if (usual)
+    types[TYPES_OF[usual.field]] = {
+      ...types[TYPES_OF[usual.field]],
+      [usual.value]: [USUAL[usual.field], ON_PURPOSE[usual.field]],
+    };
   return types;
 }
 
