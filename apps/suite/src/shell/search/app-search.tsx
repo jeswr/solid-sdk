@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
+  type AppSlug,
   IconButton,
   Sheet,
   SheetContent,
@@ -9,10 +10,15 @@ import {
   SheetTrigger,
 } from "@jeswr/suite-ui";
 import { Search } from "lucide-react";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SearchBox, type SuiteFrameProps } from "@/components/interim-shell/suite-frame";
-import { ShellLink } from "../shell-link";
+import { searchPageHref } from "../lib/search-results";
+import { runSearch, type SearchOutcome } from "../lib/search-run";
+import { ShellLink, useShellNavigate } from "../shell-link";
+import { SearchResultRow } from "./result-row";
+import { ScopeChip } from "./scope-chip";
 import styles from "./search.module.css";
+import { useOptionalShellSearchSource } from "./search-context";
 
 const phoneQuery = "(max-width: 767px)";
 const subscribe = (listener: () => void) => {
@@ -21,20 +27,54 @@ const subscribe = (listener: () => void) => {
   return () => media.removeEventListener("change", listener);
 };
 
-/** The app's search box, with a way on to the rest of the suite once something is typed. */
-function SearchBoxWithSuite({
-  search,
-  onLeave,
-}: {
+type AppSearchProps = {
+  app: AppSlug;
   search: NonNullable<SuiteFrameProps["search"]>;
-  onLeave?: () => void;
-}) {
+};
+/** The app's own matches listed under its box. */
+const SUGGESTIONS = 6;
+
+/** What this app has that matches, while someone types. */
+function useSuggestions(app: AppSlug, query: string) {
+  const source = useOptionalShellSearchSource();
+  const [found, setFound] = useState<{ query: string; outcome: SearchOutcome }>();
+  useEffect(() => {
+    if (!source || !query) return;
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () =>
+        void runSearch(source, query, { scope: app, signal: controller.signal }, (outcome) =>
+          setFound({ query, outcome }),
+        ),
+      250,
+    );
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [source, app, query]);
+  // Earlier matches stay in view while the next ones are found.
+  return query && found?.outcome.kind === "results"
+    ? found.outcome.results.slice(0, SUGGESTIONS)
+    : [];
+}
+
+/** The app's search box, with a way on to the rest of the suite once something is typed. */
+function SearchBoxWithSuite({ app, search, onLeave }: AppSearchProps & { onLeave?: () => void }) {
   const [typed, setTyped] = useState("");
-  const link = useRef<HTMLAnchorElement>(null);
+  const [everywhere, setEverywhere] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const navigate = useShellNavigate();
   const query = typed.trim();
+  const suggestions = useSuggestions(app, search.suggest && !everywhere ? query : "");
+  const label = search.scopeLabel.replace(/^in /, "");
+  const input = () => root.current?.querySelector("input");
+  const leave = () => {
+    setTyped("");
+    onLeave?.();
+  };
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: listens for the keys of the box and link inside it
+    // biome-ignore lint/a11y/noStaticElementInteractions: listens for the keys of the box and links inside it
     <div
       ref={root}
       className={styles.appSearch}
@@ -48,32 +88,66 @@ function SearchBoxWithSuite({
       }}
       onKeyDown={(event) => {
         if (!query) return;
-        if (event.key === "ArrowDown") {
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
-          link.current?.focus();
-        } else if (event.key === "ArrowUp") {
-          event.preventDefault();
-          root.current?.querySelector("input")?.focus();
+          const stops = [
+            input(),
+            ...(root.current as HTMLDivElement).querySelectorAll<HTMLElement>("a"),
+          ];
+          const at = stops.indexOf(document.activeElement as HTMLInputElement);
+          const next = event.key === "ArrowDown" ? at + 1 : Math.max(at - 1, 0);
+          stops[Math.min(next, stops.length - 1)]?.focus();
         } else if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
-          root.current?.querySelector("input")?.focus();
+          input()?.focus();
           setTyped("");
         }
       }}
     >
-      <SearchBox search={search} />
+      <SearchBox
+        search={
+          everywhere
+            ? {
+                ...search,
+                placeholder: "Search everywhere",
+                onSubmit: (q) => q && navigate(searchPageHref(q)),
+              }
+            : search
+        }
+        scope={
+          <ScopeChip
+            label={label}
+            enabled={!everywhere}
+            onToggle={() => {
+              setEverywhere(!everywhere);
+              input()?.focus();
+            }}
+          />
+        }
+      />
       {query && (
         <div className={styles.everywhere}>
+          {suggestions.length > 0 && (
+            <ul aria-label={`Matches in ${label}`}>
+              {suggestions.map((result) => (
+                <li key={result.id}>
+                  <ShellLink
+                    href={result.href}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={leave}
+                  >
+                    <SearchResultRow result={result} />
+                  </ShellLink>
+                </li>
+              ))}
+            </ul>
+          )}
           <ShellLink
-            ref={link}
-            href={`/search?${new URLSearchParams({ q: query })}`}
+            href={searchPageHref(query)}
             // Keeps the row there until the click: a pressed link takes no focus in Safari.
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => {
-              setTyped("");
-              onLeave?.();
-            }}
+            onClick={leave}
           >
             Search all of Solid Suite for “{query}”
           </ShellLink>
@@ -84,7 +158,7 @@ function SearchBoxWithSuite({
 }
 
 /** An app's own search: the pill in the header, or a search button and sheet on phones. */
-export function AppSearch({ search }: { search: NonNullable<SuiteFrameProps["search"]> }) {
+export function AppSearch({ app, search }: AppSearchProps) {
   const phone = useSyncExternalStore(
     subscribe,
     () => window.matchMedia(phoneQuery).matches,
@@ -92,7 +166,7 @@ export function AppSearch({ search }: { search: NonNullable<SuiteFrameProps["sea
   );
   const [open, setOpen] = useState(false);
   const content = useRef<HTMLDivElement>(null);
-  if (!phone) return <SearchBoxWithSuite search={search} />;
+  if (!phone) return <SearchBoxWithSuite app={app} search={search} />;
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
@@ -112,7 +186,7 @@ export function AppSearch({ search }: { search: NonNullable<SuiteFrameProps["sea
       >
         <SheetTitle>{search.placeholder}</SheetTitle>
         <SheetDescription className="sr-only">Type a word, then press Enter.</SheetDescription>
-        <SearchBoxWithSuite search={search} onLeave={() => setOpen(false)} />
+        <SearchBoxWithSuite app={app} search={search} onLeave={() => setOpen(false)} />
       </SheetContent>
     </Sheet>
   );

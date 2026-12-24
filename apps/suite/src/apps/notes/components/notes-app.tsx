@@ -141,6 +141,7 @@ function NotesChrome({ children }: { children: ReactNode }) {
         action: "/notes/search",
         scopeLabel: "in Notes",
         query: filters.q,
+        suggest: true,
         onSubmit: (q) => router.push(noteSearchHref({ ...filters, q })),
       }}
     >

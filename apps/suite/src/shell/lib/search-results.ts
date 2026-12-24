@@ -12,6 +12,8 @@ export interface SearchResult {
   /** A line of the item's own text, around the match when the text has one. */
   detail?: string;
   modified?: Date;
+  /** When a task is due. */
+  due?: Date;
   app: AppSlug;
   /** Optional ownership metadata; unknown ownership is excluded by the Me filter. */
   owner?: string;
@@ -42,6 +44,11 @@ export function searchCoverageNote({ indexing, partial }: SearchCoverage): strin
 export interface SearchSource {
   search(query: string, options: { scope?: AppSlug; signal: AbortSignal }): Promise<SearchResponse>;
 }
+/** The page with all results: the app's own where it has one, else the suite's. */
+export const searchPageHref = (query: string, scope?: AppSlug) =>
+  scope === "tasks"
+    ? `/tasks/search?${new URLSearchParams({ q: query })}`
+    : `/search?${new URLSearchParams({ q: query, ...(scope ? { scope } : {}) })}`;
 export const searchGroups = [
   ["file", "Files"],
   ["document", "Documents"],
@@ -54,7 +61,7 @@ export const recentSearchesKey = "suite.recentSearches.v1";
 export const recentSearchesKeyFor = (accountId: string | undefined) =>
   accountId ? `${recentSearchesKey}.${accountId}` : recentSearchesKey;
 
-/** Preserve the source's relevance order within each group, independent of request timing. */
+/** Keeps the source's order within each group, and puts the group of the best match first. */
 export function groupSearchResults(results: readonly SearchResult[], cap = 5) {
   return searchGroups
     .map(([type, label]) => ({
@@ -62,7 +69,12 @@ export function groupSearchResults(results: readonly SearchResult[], cap = 5) {
       label,
       results: results.filter((result) => result.type === type).slice(0, Math.max(0, cap)),
     }))
-    .filter((group) => group.results.length > 0);
+    .filter((group) => group.results.length > 0)
+    .sort(
+      (a, b) =>
+        results.indexOf(a.results[0] as SearchResult) -
+        results.indexOf(b.results[0] as SearchResult),
+    );
 }
 /**
  * Forget recent searches on sign-out: one account's list, or every account's (and the retired

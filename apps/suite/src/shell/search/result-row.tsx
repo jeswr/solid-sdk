@@ -22,6 +22,7 @@ export function SearchResultRow({ result }: { result: SearchResult }) {
   const { locale } = useDateFormat();
   // Settings › Advanced › "Show technical details" reveals where the result is stored.
   const address = useDisplayPreferences().technicalDetails ? technicalAddress(result) : undefined;
+  const date = result.due ?? result.modified;
   const app = suiteApps.find(({ slug }) => slug === result.app)?.name;
   const context = [app, result.parent ?? result.detail].filter(Boolean).join(" · ");
   return (
@@ -36,12 +37,11 @@ export function SearchResultRow({ result }: { result: SearchResult }) {
         <span className="truncate text-xs text-muted-foreground">{context}</span>
         {address && <code className="search-technical">{address}</code>}
       </span>
-      {result.modified && (
-        <time
-          className="shrink-0 text-xs text-muted-foreground"
-          dateTime={result.modified.toISOString()}
-        >
-          {shortDate(result.modified, locale)}
+      {date && (
+        <time className="shrink-0 text-xs text-muted-foreground" dateTime={date.toISOString()}>
+          {/* A bare date beside a task would read as the day it is due. */}
+          {result.due ? "Due " : result.type === "task" ? "Changed " : ""}
+          {shortDate(date, locale)}
         </time>
       )}
     </span>
