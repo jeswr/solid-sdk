@@ -9,6 +9,7 @@ import {
   mediaImportDuplicate,
   mediaImportIndex,
   mediaImportKey,
+  mediaImportRevisions,
   parseGoodreadsCsv,
   parseLetterboxdCsv,
   parseMediaCsv,
@@ -477,4 +478,32 @@ it("keeps a watched date, rating or review that only one row has, whatever the o
   );
   expect(one.entries).toMatchObject([{ finished: "2025-03-01", rating: 4 }]);
   expect(one.issues).toEqual([{ row: 2, message: "Duplicate item" }]);
+});
+
+it("tells earlier versions of logs on the shelf from rereads and other works", () => {
+  const log = (data: Partial<MediaEntry>): MediaEntry => ({
+    title: "Winter Kitchen",
+    kind: "book",
+    status: "finished",
+    ...data,
+  });
+  const first = log({ finished: "2024-01-01", rating: 3 });
+  const second = log({ finished: "2025-01-01" });
+  const again = log({ status: "in-progress" });
+  const wanted = log({ title: "The Copper Shore", status: "want" });
+  const other = log({ title: "Letters" });
+  const file = [first, second, again, wanted, other];
+  // Nothing was changed, so what is left over is new.
+  expect(mediaImportRevisions(file, [first, second])).toEqual(new Set());
+  expect(mediaImportRevisions(file, [])).toEqual(new Set());
+  // A new rating, and something finished since the export.
+  const shelf = [
+    { ...first, rating: 5 },
+    second,
+    { ...wanted, status: "finished" as const, finished: "2026-02-02" },
+  ];
+  expect([...mediaImportRevisions(file, shelf)]).toEqual([first, wanted]);
+  // Another date is another reading, and one log is an earlier version of one entry only.
+  expect(mediaImportRevisions([first], [{ ...second, rating: 4 }]).size).toBe(0);
+  expect([...mediaImportRevisions([again, first], [{ ...first, rating: 5 }])]).toEqual([first]);
 });

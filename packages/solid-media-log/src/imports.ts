@@ -122,6 +122,43 @@ export function mediaImportIndex(entries: Iterable<MediaEntry> = []): MediaImpor
 export function mediaImportDuplicate(entry: MediaEntry, existing: readonly MediaEntry[]): boolean {
   return mediaImportIndex(existing).has(entry);
 }
+/**
+ * The entries of this package's own export that look like earlier versions of logs on the shelf: the
+ * same work and finish date, or the same work where either is undated, with other details changed
+ * since. Each log on the shelf stands for one entry at most, so a reread is not taken for one.
+ */
+export function mediaImportRevisions(
+  entries: Iterable<MediaEntry>,
+  shelf: Iterable<MediaEntry>,
+): Set<MediaEntry> {
+  const incoming = [...entries];
+  const contents = new Set(incoming.map(mediaContents));
+  const shelved = new Set<string>();
+  /** Logs that no entry equals in every field, by work. */
+  const changed = new Map<string, MediaEntry[]>();
+  for (const log of shelf) {
+    const held = mediaContents(log);
+    shelved.add(held);
+    if (contents.has(held)) continue;
+    const key = mediaImportKey(log);
+    changed.set(key, [...(changed.get(key) ?? []), log]);
+  }
+  const waiting = incoming.filter((entry) => !shelved.has(mediaContents(entry)));
+  const revisions = new Set<MediaEntry>();
+  const match = (same: (entry: MediaEntry, log: MediaEntry) => boolean) => {
+    for (const entry of waiting) {
+      if (revisions.has(entry)) continue;
+      const logs = changed.get(mediaImportKey(entry)) ?? [];
+      const at = logs.findIndex((log) => same(entry, log));
+      if (at < 0) continue;
+      logs.splice(at, 1);
+      revisions.add(entry);
+    }
+  };
+  match((entry, log) => entry.finished === log.finished);
+  match((entry, log) => !entry.finished || !log.finished);
+  return revisions;
+}
 /** Decode legacy exports without silently replacing invalid UTF-8 characters. */
 export function decodeMediaCsv(bytes: Uint8Array): { text: string; legacyEncoding: boolean } {
   if (bytes.byteLength > MAX_IMPORT_CHARS) throw new TypeError("Choose a CSV smaller than 4 MiB");
