@@ -81,7 +81,7 @@ const peerSend = {
   receiveReply: async () => ({ admitted: false }) as const,
 };
 // Every line of the text appears as written; these channels show it as quoted lines.
-const quoted = [`${attribution}:`, "> Ten works.", "> See you there."];
+const quoted = [`${attribution}:`, "| Ten works.", "| See you there."];
 // These show the message as JSON, so the text is one JSON string.
 const inline = [`${attribution}: ${canonicalJson(TEXT)}`];
 
@@ -189,8 +189,8 @@ it("keeps strict parity for received prose mail, and quotes text that imitates t
   expect(inspectEmail(bytes, config)).toMatchObject({ parity: "match", proposal });
   expect(summaryLines(prose(text)).slice(-4)).toEqual([
     `${attribution}:`,
-    "> Fine.",
-    "> --- End of summary ---",
-    "> Kind: accept",
+    "| Fine.",
+    "| --- End of summary ---",
+    "| Kind: accept",
   ]);
 });

@@ -86,6 +86,21 @@ it("reads a page again with fewer rows when its rows outgrow the cursor once esc
   expect(state(saved).seen).toEqual({ [chatKey]: at(59) });
 });
 
+it("resumes from a cursor that holds a row its page bounds allowed", async () => {
+  const long = row({
+    id: "long",
+    lastModifiedDateTime: at(12),
+    mentions: Array.from({ length: 600 }, () => 0),
+  });
+  const r = reader([page([row({ id: "first", lastModifiedDateTime: at(13) }), long])]);
+  const start = watermarked({ jobs: [chatJob()], seen: { [chatKey]: at(10) } });
+  const one = { ...bounds, maxItems: 1 };
+  const first = await r.binding.ingest.list(account, start, one);
+  const second = await r.binding.ingest.list(account, first.next, one);
+  expect(ids([...first.items, ...second.items])).toEqual(["first", "long"]);
+  expect(state(second.next)).toMatchObject({ pending: [], jobs: [] });
+});
+
 it("adds a $top to a continuation that carried none, and treats an unparseable page as over-size", async () => {
   const r = reader([
     huge(),

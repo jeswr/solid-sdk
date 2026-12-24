@@ -157,8 +157,14 @@ export function createGraphMailReader(options: GraphMailReaderOptions): ChannelB
               tokens,
               "read",
             );
-            // Deleted after it was listed: skip it like a tombstone, so later mail still arrives.
+            // Deleted after it was listed: there is nothing left to read. Record that, and go on
+            // to later mail.
             if (await deletedMessage(response)) {
+              refusals.push({
+                id,
+                digest: digestOf(["graph-mail", ref.id, id]),
+                reason: "malformed",
+              });
               state.pending.shift();
               continue;
             }

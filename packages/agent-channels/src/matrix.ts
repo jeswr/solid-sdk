@@ -491,11 +491,18 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
           }
           const bridge = state.bridges?.[event.event_id as string];
           if (bridge !== undefined) {
-            native = JSON.stringify({
-              bridge,
-              event: typeof native === "string" ? json(native, MATRIX_CONTENT.maxBytes) : native,
-            });
-            json(native as string);
+            try {
+              const wrapped = JSON.stringify({
+                bridge,
+                event: typeof native === "string" ? json(native, MATRIX_CONTENT.maxBytes) : native,
+              });
+              json(wrapped);
+              native = wrapped;
+            } catch {
+              // Too large or deep to carry its hint: `parse` refuses this event alone. Without
+              // the hint it could pass for a native Matrix message.
+              native = JSON.stringify({ bridge: UNRESOLVED_BRIDGE });
+            }
             delete state.bridges?.[event.event_id as string];
           }
           items.push({ id: event.event_id as string, raw, native });

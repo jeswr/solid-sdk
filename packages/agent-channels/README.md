@@ -36,8 +36,8 @@ and the human text, so the owner approves everything that is sent, not only the 
 Human text containing any preview heading (including the destination heading) refuses,
 so it can't imitate a section; this also applies to footer-only channels.
 A prose reply (one attributed text part on a `deliver`, the only content `validateMessage`
-accepts) shows its text in full after `Text written by a model on behalf of <party>`: as `> `
-quoted lines in email, Teams, Discord and Matrix, and as one JSON string in Slack. The
+accepts) shows its text in full after `Text written by a model on behalf of <party>`: on lines
+that start with `| ` in email, Teams, Discord and Matrix, and as one JSON string in Slack. The
 256-byte carriages (Mastodon, Bluesky, Telegram, iMessage and SMS) are too short for one and
 refuse it.
 Any preview longer than the proposal record's 16384-character `renderedPreview` limit
@@ -324,8 +324,9 @@ then reads `/v1.0/me/mailFolders/inbox/messages/delta?$select=id`, follows valid
 `/v1.0/me/messages/{id}/$value`. The same injected email parser enforces parity.
 Requests use immutable Graph IDs. Cursors bind the account and preserve pending
 IDs until the item/byte limits are drained. Duplicate IDs within a page and deleted
-tombstones are skipped, and so is a listed message whose MIME fetch answers 410, or 404
-with the code `ErrorItemNotFound`. Any other non-2xx MIME fetch preserves the cursor for
+tombstones are skipped. A listed message whose MIME fetch answers 410, or 404 with the
+code `ErrorItemNotFound`, no longer exists: it returns a `malformed` refusal, whose digest
+is derived from the binding, account and ID, and paging continues. Any other non-2xx MIME fetch preserves the cursor for
 retry, including a 404 that concerns the whole mailbox.
 A successful fetch of oversized MIME returns a `bounds-exceeded` refusal and
 paging continues. The refusal carries the message ID and a digest of the MIME
@@ -782,8 +783,9 @@ MXIDs (`@signal_<id>:server`, `@whatsapp_<id>:server`, also with a leading under
 and `m.bridge` / legacy `uk.half-shot.bridge` room state with `content.protocol.id`
 `signal` or `whatsapp`. These are unverified routing hints. Sender handles remain
 Matrix MXIDs, room IDs remain thread keys, and raw event bytes remain the provenance
-anchor. Double-puppeted senders are classified using room state. Conflicting,
-malformed or unsupported bridge state refuses the room and retains the checkpoint.
+anchor. Double-puppeted senders are classified using room state. Conflicting
+or unsupported bridge state refuses the events it leaves unattributed; a malformed state
+event refuses the room and retains the checkpoint.
 
 Sync requests include bridge state and `full_state=true`, so incremental polls do
 not depend on a process-local state cache. Timeline state changes apply in order;

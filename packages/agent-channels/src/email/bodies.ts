@@ -28,15 +28,15 @@ function isTimeSlot(value: Json): value is { start: string; end: string } {
 }
 
 /**
- * A prose reply's text in full, marked as a model's (UNS-13). Every line is quoted, so the text
- * cannot pass for a line of the summary.
+ * A prose reply's text in full, marked as a model's (UNS-13). Every line starts with a bar, so the
+ * text cannot pass for a line of the summary. Mail readers drop lines that start with `>`.
  */
 function proseLines(m: AnyMessage): string[] {
   const text = proseText(m);
   if (text === undefined) return [];
   return [
     `Text written by a model on behalf of ${m.from.onBehalfOf}:`,
-    ...text.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/).map((line) => `> ${line}`),
+    ...text.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/).map((line) => `| ${line}`),
   ];
 }
 

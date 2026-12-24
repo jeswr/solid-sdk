@@ -111,7 +111,8 @@ function saved(cursor: string, account: string): State {
     const row = record(item);
     if (typeof row.id === "string") {
       if (typeof row.raw === "string") {
-        json(row.raw, PAGE_LIMITS);
+        // The bounds of the page it came from: `parse` refuses a stricter excess, one row at a time.
+        json(row.raw, MESSAGE_PAGE_LIMITS);
         return pendingMessage(row.id, row.raw);
       }
       if (
