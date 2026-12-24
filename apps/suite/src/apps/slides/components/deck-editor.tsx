@@ -207,7 +207,7 @@ export function DeckEditor({
   const [selected, setSelected] = useState(deck.slides[0]?.id);
   const [presenting, setPresenting] = useState<string>();
   const [dialog, setDialog] = useState<"share" | "markdown" | "picture-address">();
-  const [printing, setPrinting] = useState<"ask" | "browser">();
+  const [printing, setPrinting] = useState<"ask" | "notes" | "browser">();
   const [exporting, setExporting] = useState(false);
   const exportingNow = useRef(false);
   const [adding, setAdding] = useState(0);
@@ -581,6 +581,9 @@ export function DeckEditor({
                 Print or save as PDF
                 <DropdownMenuShortcut>{shortcutKeys("Ctrl P")}</DropdownMenuShortcut>
               </DropdownMenuItem>
+              <DropdownMenuItem onSelect={choose(() => setPrinting("notes"))}>
+                Print with speaker notes
+              </DropdownMenuItem>
               {url.startsWith(repository.container) && (
                 <>
                   <DropdownMenuSeparator />
@@ -757,7 +760,12 @@ export function DeckEditor({
         />
       </div>
       {printing && (
-        <DeckPrint deck={deck} print={printing === "ask"} onDone={() => setPrinting(undefined)} />
+        <DeckPrint
+          deck={deck}
+          print={printing !== "browser"}
+          notes={printing === "notes"}
+          onDone={() => setPrinting(undefined)}
+        />
       )}
       {presenting && (
         <Presenter

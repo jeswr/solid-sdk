@@ -4,6 +4,7 @@ import type { Deck, DeckRepository, StoredDeck } from "@jeswr/solid-slides";
 import { createConcurrentMapper } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
 import { connectSlides } from "../data/connect";
+import { croppedPicture } from "./crop";
 import { ImportFileError, importProblem, type Skipped, skip } from "./files";
 import { tooLarge } from "./package";
 import { type ImportedPicture, readPptx } from "./pptx-read";
@@ -31,6 +32,7 @@ export async function importPptx(
   const { deck, pictures, skipped } = readPptx(new Uint8Array(await file.arrayBuffer()), file.name);
   let item: StoredDeck | undefined;
   const saved = new Map<ImportedPicture, string>();
+  const uncut = new Set<ImportedPicture>();
   try {
     const created = await repository.create(deck);
     item = created;
@@ -39,7 +41,10 @@ export async function importPptx(
     await createConcurrentMapper(3)(wanted, async (picture) => {
       progress(done, wanted.length);
       try {
-        saved.set(picture, await repository.uploadImage(picture.file, picture.name, created.url));
+        const { crop, file, name } = picture;
+        const cut = crop && (await croppedPicture(file, crop));
+        if (crop && !cut) uncut.add(picture);
+        saved.set(picture, await repository.uploadImage(cut ?? file, name, created.url));
       } catch {
         // Counted below: the rest of the presentation is still worth having.
       }
@@ -55,7 +60,9 @@ export async function importPptx(
   }
   for (const { id, position } of deck.slides) {
     const picture = pictures.get(id);
-    if (picture && !saved.has(picture)) skip(skipped, "unsavedPicture", position + 1);
+    if (!picture) continue;
+    if (!saved.has(picture)) skip(skipped, "unsavedPicture", position + 1);
+    else if (uncut.has(picture)) skip(skipped, "crop", position + 1);
   }
   return { item, skipped };
 }

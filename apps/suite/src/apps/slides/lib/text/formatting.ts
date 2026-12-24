@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 /** What the toolbar can do to the text being typed, and what applies at the cursor. */
 
-import { AllSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
+import type { NodeType, Node as TextDocument } from "@tiptap/pm/model";
+import { AllSelection, type EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
 import { isSlideLink } from "./markdown";
 
@@ -76,3 +77,39 @@ export function setLink(editor: Editor, href: string, label = href) {
     .unsetMark("link")
     .run();
 }
+
+/** Adds a table of three rows and columns under the line being typed, or in place of an empty one. */
+export function insertTable(editor: Editor) {
+  const { doc, schema, selection, tr } = editor.state;
+  const type = (name: string) => schema.nodes[name] as NodeType;
+  const row = (cell: string) =>
+    type("tableRow").create(
+      null,
+      Array.from({ length: 3 }, () => type(cell).createAndFill() as TextDocument),
+    );
+  const table = type("table").create(null, [
+    row("tableHeader"),
+    row("tableCell"),
+    row("tableCell"),
+  ]);
+  // Before anyone has clicked in the text, the table goes under all of it.
+  const { $to } = editor.isFocused ? selection : TextSelection.atEnd(doc);
+  const line = $to.depth ? $to.node(1) : undefined;
+  const empty = line?.type.name === "paragraph" && !line.childCount;
+  const end = line ? $to.after(1) : doc.content.size;
+  const start = empty ? $to.before(1) : end;
+  tr.replaceWith(start, end, table);
+  // Past the opening of the table, its first row, the cell and that cell's line.
+  editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, start + 4)).scrollIntoView());
+  editor.view.focus();
+}
+/** What can be done to the table around the cursor, in the words Docs uses. */
+export const TABLE_ACTIONS: readonly [label: string, run: (editor: Editor) => void][] = [
+  ["Add row above", (editor) => editor.chain().focus().addRowBefore().run()],
+  ["Add row below", (editor) => editor.chain().focus().addRowAfter().run()],
+  ["Add column left", (editor) => editor.chain().focus().addColumnBefore().run()],
+  ["Add column right", (editor) => editor.chain().focus().addColumnAfter().run()],
+  ["Delete row", (editor) => editor.chain().focus().deleteRow().run()],
+  ["Delete column", (editor) => editor.chain().focus().deleteColumn().run()],
+  ["Delete table", (editor) => editor.chain().focus().deleteTable().run()],
+];
