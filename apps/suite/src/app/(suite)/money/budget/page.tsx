@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { LoadingSkeleton } from "@jeswr/suite-ui";
+
 import { Suspense } from "react";
 import { BudgetScreen } from "@/apps/money/components/budget";
+import { LoadingSkeleton } from "@/components/page-skeleton";
 export default function Page() {
   return (
     <Suspense

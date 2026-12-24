@@ -54,6 +54,7 @@ export function mergeNodeShapes(shapes: NodeShapeModel[]): NodeShapeModel[] {
         }
         const fail = (reason: string): never =>
           conflict(owner, shape.iri, `${c.pathIri}: ${reason}`);
+        if (prior.either || c.either) fail("a link-or-text property has one property shape");
         // A missing parameter is unconstrained; two different explicit parameters
         // cannot silently select the first source's kind, class, or child shape.
         for (const key of [
@@ -151,8 +152,10 @@ export function mergeNodeShapes(shapes: NodeShapeModel[]): NodeShapeModel[] {
         ]);
       }
     }
+    const fieldRules = group.flatMap((s) => s.fieldRules ?? []).sort(compareStrings);
     return {
       ...first,
+      ...(fieldRules.length ? { fieldRules } : {}),
       shapeIris: group.map((s) => s.iri),
       properties: [...properties.values()].sort((a, b) => compareStrings(a.pathIri, b.pathIri)),
     };

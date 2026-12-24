@@ -23,6 +23,7 @@
  * @packageDocumentation
  */
 
+export { compareTerms, type OrderKind, orderKind } from "./compare.js";
 export {
   compareExactDecimals,
   type DatatypeMapper,
@@ -60,13 +61,20 @@ export {
   tryRead,
 } from "./guards.js";
 export {
+  COMPARISON_RELATIONS,
+  type ComparisonRelation,
   type ConstraintSeverity,
   type ConstraintTerm,
+  comparisonProblem,
   constraintTerm,
   type EntityInvariant,
   type HasValueConstraint,
   type InvariantExpression,
+  LIST_OPERATORS,
+  MAX_FIELD_ATOMS,
+  type ValueTest,
   validateConstraintTerm,
+  validateValueTest,
 } from "./invariants.js";
 export {
   type AnyManifestEntity,
@@ -94,6 +102,7 @@ export {
   type EntityWrapper,
   type EntityWrapperConstructor,
   hasDatasetClassForSchema as hasDatasetClass,
+  type LinkOrText,
   MigrationError,
   type Model,
   type ModelEntity,

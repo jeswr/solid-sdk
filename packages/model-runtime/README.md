@@ -463,6 +463,25 @@ entity, and that field may not carry read aliases. A qualified expression change
 its linked entity; its path is a composite link or an IRI set, and `targetClass` names the
 entity whose fields the inner paths use.
 
+Rules between fields use three more operators:
+
+- `xone` (`expressions`, two or more): exactly one holds.
+- `values` (`path`, `where`, `every`, `min`, `max`): how many values a field has. `where` counts only
+  those that are one of some `terms`, equal to one of some `numbers`, or of a `datatype`, `hasClass`
+  or `nodeKind`; `every: true` asks it of all of them.
+- `compare` (`path`, `relation`, `other`): `lessThan` and `lessThanOrEquals` hold between every value
+  of one field and every value of the other, and fail when two values have no order. `equals` and
+  `disjoint` compare the two sets of RDF terms. A field without values never breaks an order.
+
+They can't read ordered fields. A broken invariant's `TypeError` has `cause: { shape, message }`.
+Setters check one change at a time: to move a start and an end past each other, build the record
+afresh or keep the rule true in between.
+
+A field of kind `either` holds a link or text, as `{ iri: string }` or `{ text: string }`. It takes the
+guards `iriScheme`, `iriPattern`, `nonBlank` and `minLength`, each for the kind of value it is about.
+Sets compare these values by what they say. Text means `xsd:string`: a number, or text in a language,
+is dropped like any other value that doesn't fit.
+
 Atoms are evaluated with SHACL semantics over the RAW data graph, not over parsed values.
 `hasValue` holds iff the exact term is among the focus node's raw objects of the path
 predicate; nothing is dropped by maxCount, datatype, guards or ambiguity. `qualified` counts
