@@ -321,9 +321,9 @@ describe("the question before stored items are replaced", () => {
     const question = replacementCopy({ ...loss, sample: true, items: 2, names: ["One"] }, "Steam");
     expect(question.heading).toBe("Remove the invented examples first?");
     expect(question.details[0]).toContain("such as “One”");
-    expect(replacementCopy({ ...loss, sample: true, names: [] }, "Steam").details[0]).toBe(
-      "Your pod has sample data for Steam in it. None of it is about you.",
-    );
+    expect(
+      replacementCopy({ ...loss, sample: true, items: 2, names: [] }, "Steam").details[0],
+    ).toBe("Your pod has sample data for Steam in it. None of it is about you.");
     expect(question.details[0]).toBe(
       "Your pod has sample data for Steam in it, such as “One”. None of it is about you.",
     );
