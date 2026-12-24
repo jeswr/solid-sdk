@@ -361,14 +361,37 @@ it("deletes a shared playlist only after asking, and its shared copies with it",
   const folder = await share(pod, pod.playlist.id);
   await run(pod.http, pod.playlist.id);
   mocks.audience = "Shared with 1 person";
-  await open(playlistPage(pod), pod.http);
+  let refuse = true;
+  await open(playlistPage(pod), async (input, init) =>
+    refuse && init?.method === "DELETE" && String(input).startsWith(folder)
+      ? new Response(null, { status: 500 })
+      : pod.http(input, init),
+  );
   await until(() => expect(document.querySelector('section[aria-label="Sharing"]')).not.toBeNull());
   await choose("More actions for Evening", "Delete");
   const asking = document.querySelector('[role="dialog"], [role="alertdialog"]') as HTMLElement;
   expect(asking.textContent).toContain("The people you shared it with can’t open it any more");
   await click(named("Delete", asking));
+  type Said = [string, { action: { label: string; onClick(): void } }];
+  await until(() => expect(mocks.toast.error).toHaveBeenCalled());
+  const [problem, { action: again }] = mocks.toast.error.mock.calls[0] as Said;
+  expect(problem).toMatch(/^People may still be able to open “Evening”/u);
+  expect(again.label).toBe("Try again");
+  refuse = false;
+  await act(async () => again.onClick());
   await until(async () => expect((await pod.http(folder)).status).toBe(404));
   expect(listPlaylists(await loadLibrary(pod.http, storage))).toEqual([]);
+
+  // Undo brings back the playlist, says that nobody else has it, and offers to share it again.
+  const [label, { action: undo }] = mocks.toast.mock.calls[0] as Said;
+  expect([label, undo.label]).toEqual(["Deleted “Evening”", "Undo"]);
+  await act(async () => undo.onClick());
+  await until(() => expect(mocks.toast).toHaveBeenCalledTimes(2));
+  const [back, { action: shareAgain }] = mocks.toast.mock.calls[1] as Said;
+  expect(back).toBe("“Evening” is back, but it’s no longer shared");
+  expect(listPlaylists(await loadLibrary(pod.http, storage))).toHaveLength(1);
+  await act(async () => shareAgain.onClick());
+  await until(() => expect(mocks.dialog?.name).toBe("Evening"));
 });
 
 const friendsList = `${FRIENDS_ROOT}music/shared/songs-for-the-road/`;

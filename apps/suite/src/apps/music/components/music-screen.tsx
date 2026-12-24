@@ -635,7 +635,6 @@ function PlaylistMenu({
   tracks: readonly MusicTrack[];
 }) {
   const remove = useDeletePlaylist();
-  const { keeper } = useSharing();
   const share: ShareTarget = { id: playlist.id, name: playlist.name, kind: "playlist" };
   const { folder } = useShared(playlist.id);
   return (
@@ -647,15 +646,7 @@ function PlaylistMenu({
       remove={folder ? "ask" : () => void remove.playlist(playlist)}
       dialogs={(open, props) =>
         open === "remove" ? (
-          <DeleteShared
-            target={share}
-            remove={() =>
-              void remove.playlist(playlist).then((deleted) => {
-                if (deleted) return keeper.end(share.id);
-              })
-            }
-            {...props}
-          />
+          <DeleteShared target={share} remove={() => void remove.playlist(playlist)} {...props} />
         ) : (
           <EditPlaylistDetails playlist={playlist} {...props} />
         )
