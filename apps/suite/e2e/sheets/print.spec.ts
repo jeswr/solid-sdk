@@ -16,6 +16,9 @@ declare global {
 }
 
 const hex = (digits: string) => `#${digits}`;
+// A reader in Britain, whose paper is A4.
+test.use({ locale: "en-GB" });
+
 const dialog = (page: Page) => page.getByRole("dialog", { name: "Print" });
 const paper = (page: Page, number = 1) =>
   dialog(page).getByRole("article", { name: new RegExp(`^Page ${number} of `) });
@@ -119,7 +122,7 @@ test("prints the sheet as it looks, from the File menu to a PDF with real text",
   // The conditional format colours 60 and 95, and leaves 10 as it is.
   await expect(print.getByText("60", { exact: true })).toHaveCSS("color", `rgb${"("}122, 16, 32)`);
   await expect(print.getByText("10", { exact: true })).toHaveCSS("color", `rgb${"("}0, 0, 0)`);
-  await expect(print.locator(`rect[fill="${hex("f8d7da")}"]`)).toHaveCount(2);
+  await expect(print.locator(`rect[fill="${hex("f8d7da")}"]`)).toHaveAttribute("height", "48");
   await expect(page.getByRole("banner")).toHaveCount(0);
   await expect(dialog(page)).toHaveCount(0);
 });
@@ -150,7 +153,7 @@ test("repeats the frozen row on every page, and numbers and names the pages", as
 });
 
 test("the choices change the pages in the preview and in the print", async ({ page }) => {
-  await start(page, longBook(60, 12));
+  await start(page, longBook(58, 12));
   await openPrint(page);
   // Too wide and too long for one page.
   await expect(status(page)).toHaveText("4 pages");
@@ -319,6 +322,11 @@ test("a spreadsheet to view, or offline, prints, and nothing is written", async 
   const [only] = await printed(page);
   expect(only?.text).toContain("Readme");
   await page.keyboard.press("Escape");
+  await page.evaluate(() => {
+    sessionStorage.removeItem("sheets-offline");
+    dispatchEvent(new Event("online"));
+  });
+  await waitForEngine(page, false);
   expect(await stored()).toEqual(before);
 });
 

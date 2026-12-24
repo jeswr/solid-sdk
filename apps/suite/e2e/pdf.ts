@@ -59,18 +59,20 @@ export function readPdf(file: Buffer): PdfPage[] {
   const drawn = ({ dictionary, stream }: Part): string => {
     const resources = `${dictionary} ${part(reference(dictionary, "Resources")).dictionary}`;
     let font = new Map<string, string>();
+    let code = /.{4}/g;
     let text = "";
     for (const [, name, shown, form] of stream.matchAll(
       /\/(\S+) [\d.-]+ Tf|((?:<[\dA-Fa-f]*>|\[[^\]]*\]))\s*TJ?|\/(\S+) Do/g,
     )) {
-      if (name)
-        font = letters(
-          part(reference(part(reference(resources, name)).dictionary, "ToUnicode")).stream,
-        );
-      else if (form) text += drawn(part(reference(resources, form)));
+      if (name) {
+        const { dictionary: face } = part(reference(resources, name));
+        font = letters(part(reference(face, "ToUnicode")).stream);
+        // Fonts of drawn letters count them in one byte, and all others in two.
+        code = /\/Subtype\s*\/Type3/.test(face) ? /.{2}/g : /.{4}/g;
+      } else if (form) text += drawn(part(reference(resources, form)));
       else
         for (const [, hex = ""] of (shown ?? "").matchAll(/<([\dA-Fa-f]+)>/g))
-          for (const [code] of hex.toUpperCase().matchAll(/.{4}/g)) text += font.get(code) ?? "";
+          for (const [letter] of hex.toUpperCase().matchAll(code)) text += font.get(letter) ?? "";
     }
     return text.replace(/\s/g, "");
   };
