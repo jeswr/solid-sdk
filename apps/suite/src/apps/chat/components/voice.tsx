@@ -5,7 +5,12 @@ import { Mic, Pause, Send, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { RequiresOnline } from "@/shell/sync/requires-online";
 import { clock } from "../lib/text";
-import { canRecordVoice, useVoiceRecorder, type VoiceRecorder } from "../state/recorder";
+import {
+  canRecordVoice,
+  dropRecording,
+  useVoiceRecorder,
+  type VoiceRecorder,
+} from "../state/recorder";
 import { pausePlaying } from "./player";
 
 const never = () => () => {};
@@ -32,7 +37,12 @@ export function VoiceButton({
   const { recorder, state } = useVoiceRecorder(
     room,
     onRecorded,
-    (message) => toast.error(message),
+    (message, elsewhere) => {
+      // The other one's conversation may be one that can no longer be opened.
+      if (elsewhere)
+        toast.error(message, { action: { label: "Discard it", onClick: dropRecording } });
+      else toast.error(message);
+    },
     () => toast("Your voice message is kept. Go back to its conversation to send it."),
   );
   const { phase, note } = state;

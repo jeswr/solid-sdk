@@ -340,12 +340,16 @@ function remoteResult(room: Room, reader: string): Room {
   };
 }
 /** The newest messages of a page from another pod that belong to the room, each bounded. */
-function remoteMessages(room: string, messages: readonly ChatMessage[]): ChatMessage[] {
+function remoteMessages(
+  room: string,
+  messages: readonly ChatMessage[],
+  time: (message: ChatMessage) => string | undefined,
+): ChatMessage[] {
   return messages
     .filter((message) => isWithinPodScope(roomContainer(room), message.id))
     .slice(-MAX_REMOTE_MESSAGES)
-    .map(({ published, ...message }) => {
-      const at = withinDay(message.id, published);
+    .map(({ published: _claimed, ...message }, index, kept) => {
+      const at = time(kept[index] as ChatMessage);
       return {
         ...message,
         content: message.content.slice(0, MAX_REMOTE_TEXT),
@@ -356,18 +360,6 @@ function remoteMessages(room: string, messages: readonly ChatMessage[]): ChatMes
 }
 const byTime = (a: ChatMessage, b: ChatMessage) =>
   (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id);
-/** A member's clock may be wrong too: a message still to come would hide all after it as read. */
-function notAhead(messages: readonly ChatMessage[], now = Date.now()): ChatMessage[] {
-  const ahead = ({ published }: ChatMessage) => !!published && Date.parse(published) > now;
-  if (!messages.some(ahead)) return [...messages];
-  return messages
-    .map((message) =>
-      ahead(message)
-        ? { ...message, published: withinDay(message.id, message.published, now) as string }
-        : message,
-    )
-    .sort(byTime);
-}
 /** When a room was created, or undefined when its claim is not a usable day before `now`. */
 function roomStart(claim: string | undefined, now: Date): Date | undefined {
   const created = new Date(claim ?? NaN);
@@ -773,6 +765,34 @@ export class ChatClient {
       return result;
     });
   }
+  /** When a message that claims to come from later than now was first read. */
+  private readonly firstRead = new Map<string, string>();
+  /**
+   * The time a message goes by. A member's clock may be wrong: one still to come would hide all
+   * after it as read. It gets the time it was first read, and keeps that, or it would be new again
+   * at every read.
+   */
+  private readonly timeOf = (message: ChatMessage): string | undefined => {
+    const { id, published } = message;
+    const first = this.firstRead.get(id);
+    if (first !== undefined || published === undefined) return first;
+    const at = withinDay(id, published);
+    if (at !== undefined && Date.parse(published) > Date.parse(at)) this.firstRead.set(id, at);
+    return at;
+  };
+  /** Messages as they were read, each with a time that can be relied on. */
+  private dated(url: string, messages: ChatMessage[], remote: boolean): ChatMessage[] {
+    if (remote) return remoteMessages(url, messages, this.timeOf);
+    const now = Date.now();
+    const wrong = ({ id, published }: ChatMessage) =>
+      this.firstRead.has(id) || (!!published && Date.parse(published) > now);
+    if (!messages.some(wrong)) return messages;
+    return messages
+      .map((message) =>
+        wrong(message) ? { ...message, published: this.timeOf(message) as string } : message,
+      )
+      .sort(byTime);
+  }
   async messages(
     url: string,
     {
@@ -795,7 +815,7 @@ export class ChatClient {
       reader: this.webId,
       map: background ? at.map : at.urgent,
     });
-    const messages = at.remote ? remoteMessages(url, page.messages) : notAhead(page.messages);
+    const messages = this.dated(url, page.messages, at.remote);
     const reactions = new Map<string, Reaction[]>();
     const known = new Set(messages.map((message) => message.id));
     const marks = background ? this.marks.list : this.marks.room;
@@ -1660,8 +1680,7 @@ export class ChatClient {
   private async newest(url: string): Promise<Message | undefined> {
     const at = this.at(url, { requests: 1 + 4 * MAX_LATEST_FOLDERS });
     const found = await loadLatestMessage(at.fetch, url, { reader: this.webId, map: at.map });
-    const message =
-      found && at.remote ? remoteMessages(url, [found])[0] : found && notAhead([found])[0];
+    const message = found && this.dated(url, [found], at.remote)[0];
     if (!message) return undefined;
     this.hear(url, [message]);
     return displayMessage(message);

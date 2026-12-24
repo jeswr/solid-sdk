@@ -364,6 +364,10 @@ it("takes no message to be from later than now, whatever its writer's clock says
     ["early", "2026-11-01T10:00:00.000Z"],
     ["ahead", NOW.toISOString()],
   ]);
+  // And that stays its time: read again later, it would otherwise be new again.
+  vi.setSystemTime(NOW.getTime() + 1_000);
+  const [, again] = (await client.messages(room)).messages;
+  expect(again?.published).toBe(NOW.toISOString());
 });
 it("encodes share links and caches parsed profile names, including vcard and the plain fallback", async () => {
   const room = await client.createRoom({ name: "Links", members: [] });

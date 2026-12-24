@@ -68,6 +68,8 @@ export interface RecorderState {
 interface Run {
   chunks: Blob[];
   size: number;
+  /** The browser has handed over everything. */
+  whole?: boolean;
   started: Date;
   /** Recorded before the current stretch, in ms. */
   before: number;
@@ -90,7 +92,7 @@ export class VoiceRecorder {
   constructor(
     /** Set again by the composer that shows this: it may be another one by the time of sending. */
     public recorded: (file: File) => void,
-    public problem: (message: string) => void,
+    public problem: (message: string, elsewhere?: boolean) => void,
     readonly room = "",
   ) {}
   snapshot = () => this.state;
@@ -127,7 +129,7 @@ export class VoiceRecorder {
   start = async (): Promise<void> => {
     if (this.run) return;
     if (active) {
-      this.problem("Send or cancel your other voice message first.");
+      this.problem("Send or cancel your other voice message first.", true);
       return;
     }
     active = this;
@@ -154,6 +156,7 @@ export class VoiceRecorder {
           this.end("That is the longest a voice message can be.");
       });
       recorder.addEventListener("stop", () => {
+        run.whole = true;
         if (this.run !== run) return;
         if (this.state.phase === "sending") this.deliver(run);
         // Unplugged, or no longer allowed: what was said until then is kept.
@@ -216,8 +219,12 @@ export class VoiceRecorder {
     this.go(this.run);
   };
   private end(note: string) {
-    this.pause();
+    const { run } = this;
+    if (!run) return;
+    if (run.since !== undefined) this.hold(run);
     this.set({ phase: "ended", note });
+    if (run.recorder && run.recorder.state !== "inactive") run.recorder.stop();
+    this.silence(run);
   }
   send = (): void => {
     const { run } = this;
@@ -225,12 +232,13 @@ export class VoiceRecorder {
     if (!run?.recorder || (phase !== "recording" && phase !== "paused" && phase !== "ended"))
       return;
     this.hold(run);
-    if (run.recorder.state === "inactive") {
+    if (run.whole) {
       this.deliver(run);
       return;
     }
+    // The last of it comes with the recorder's stop.
     this.set({ phase: "sending" });
-    run.recorder.stop();
+    if (run.recorder.state !== "inactive") run.recorder.stop();
   };
   /**
    * Its conversation is no longer on screen. What was said is kept for when the person is back, and
@@ -244,15 +252,8 @@ export class VoiceRecorder {
       return false;
     }
     if (phase === "sending") return false;
-    if (phase !== "ended") {
-      this.hold(run);
-      this.set({
-        phase: "ended",
-        note: "Recording stopped when you left this conversation. What you said is kept.",
-      });
-      if (run.recorder.state !== "inactive") run.recorder.stop();
-      this.silence(run);
-    }
+    if (phase !== "ended")
+      this.end("Recording stopped when you left this conversation. What you said is kept.");
     return true;
   };
   cancel = (): void => {
@@ -298,7 +299,7 @@ export function dropRecording(): void {
 export function useVoiceRecorder(
   room: string,
   recorded: (file: File) => void,
-  problem: (message: string) => void,
+  problem: (message: string, elsewhere?: boolean) => void,
   /** The room was left with a recording in it. */
   left: () => void = () => {},
 ) {

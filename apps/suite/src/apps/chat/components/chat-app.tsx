@@ -169,7 +169,11 @@ function Details({ url }: { url: string }) {
     return () => {
       if (node?.contains(document.activeElement)) focusDetailsToggle();
       // On a phone the pane is a dialog, which keeps the focus until it is gone.
-      if (narrow) setTimeout(focusDetailsToggle);
+      if (narrow)
+        setTimeout(() => {
+          const at = document.activeElement;
+          if (!at || at === document.body || at.closest('[role="dialog"]')) focusDetailsToggle();
+        });
     };
   }, [narrow]);
   const room = useRoom(url);

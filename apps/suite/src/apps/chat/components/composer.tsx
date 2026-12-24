@@ -97,6 +97,8 @@ export function Composer({
     },
     [local, draftKey, url],
   );
+  /** The bar stays until it is sent or cancelled, whatever a quote or an edit puts in the box. */
+  const [recording, setRecording] = useState(false);
   const canAttach = !!attach && !disabledReason && !editing && !uploading;
   const addFiles = async (chosen: File[]) => {
     if (!attach || !canAttach || !chosen.length) return;
@@ -351,8 +353,9 @@ export function Composer({
             }
           }}
         />
-        {attach && !editing && !content.trim() && (
+        {attach && ((!editing && !content.trim()) || recording) && (
           <VoiceButton
+            onActive={setRecording}
             room={draftKey}
             disabled={!canAttach}
             onRecorded={(file) => void sendRecording(file)}

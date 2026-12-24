@@ -209,7 +209,9 @@ it("keeps the recording while another room is open, with the microphone off", as
   // One at a time: the other one is named rather than lost.
   const error = vi.spyOn(toast, "error");
   await record();
-  expect(error).toHaveBeenCalledWith(expect.stringContaining("your other voice message"));
+  expect(error).toHaveBeenCalledWith(expect.stringContaining("your other voice message"), {
+    action: { label: "Discard it", onClick: dropRecording },
+  });
   const back = vi.fn();
   await view.render(chat({ onRecorded: back })());
   expect(document.querySelector('.chat-voice [role="status"]')?.textContent).toContain(
@@ -284,6 +286,8 @@ it("ends at the longest length and keeps what was said, counting no pauses", asy
   expect(made.snapshot().phase).toBe("recording");
   vi.advanceTimersByTime(1);
   expect(made.snapshot()).toMatchObject({ phase: "ended", note: expect.stringContaining("15") });
+  // Nothing more is recorded, so nothing listens.
+  expect(track.stop).toHaveBeenCalled();
   made.resume();
   expect(made.snapshot().phase).toBe("ended");
   made.send();
@@ -320,7 +324,7 @@ it("listens for one message at a time", async () => {
   const two = recorder();
   await one.made.start();
   await two.made.start();
-  expect(two.problem).toHaveBeenCalledWith("Send or cancel your other voice message first.");
+  expect(two.problem).toHaveBeenCalledWith("Send or cancel your other voice message first.", true);
   expect(two.made.snapshot().phase).toBe("idle");
   one.made.cancel();
   await two.made.start();
