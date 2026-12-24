@@ -13,7 +13,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
@@ -31,7 +30,7 @@ import {
   TabsTrigger,
   toast,
 } from "@jeswr/suite-ui";
-import { ChevronDown, FileDown, MoreVertical, Plus, Presentation } from "lucide-react";
+import { FileDown, MoreHorizontal, Plus, Presentation } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import {
@@ -49,6 +48,7 @@ import { ImportDialog } from "./import-dialog";
 import { SaveState } from "./save-state";
 import { ShareDeck } from "./share-deck";
 import { SlideCanvas } from "./slide-canvas";
+import { useCopyDeck } from "./use-copy-deck";
 
 const nameOf = (deck: Pick<Deck, "name">) => deck.name.trim() || UNTITLED;
 const slideCount = (deck: Deck) =>
@@ -116,7 +116,8 @@ function DeckCard({
   onRename: () => void;
   onShare: () => void;
 }) {
-  const { store } = useSlides();
+  const { store, repository } = useSlides();
+  const { copying, copy } = useCopyDeck();
   const { url, deck } = item;
   const name = nameOf(deck);
   const cover = deck.slides[0];
@@ -148,7 +149,7 @@ function DeckCard({
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <IconButton ref={trigger} label={`Options for ${name}`} variant="ghost" size="icon-sm">
-            <MoreVertical aria-hidden="true" size={18} />
+            <MoreHorizontal aria-hidden="true" size={18} />
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent
@@ -170,13 +171,7 @@ function DeckCard({
           >
             Rename
           </DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={() => {
-              const now = new Date();
-              store.add({ ...deck, name: `${name} (copy)`, created: now, modified: now });
-              toast.success(`Copied “${name}”`);
-            }}
-          >
+          <DropdownMenuItem disabled={copying} onSelect={() => void copy(url, deck)}>
             Make a copy
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -187,67 +182,26 @@ function DeckCard({
           >
             Share
           </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            variant="destructive"
-            onSelect={() => {
-              store.remove(url);
-              toast.success(`Deleted “${name}”`, {
-                action: { label: "Undo", onClick: () => store.undo(url) },
-                duration: 6000,
-              });
-            }}
-          >
-            Delete
-          </DropdownMenuItem>
+          {url.startsWith(repository.container) && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => {
+                  store.remove(url);
+                  toast.success(`Deleted “${name}”`, {
+                    action: { label: "Undo", onClick: () => store.undo(url) },
+                    duration: 6000,
+                  });
+                }}
+              >
+                Delete
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </article>
-  );
-}
-function NewDeck({
-  onTemplate,
-  onImport,
-}: {
-  onTemplate: (template?: DeckTemplate) => void;
-  onImport: () => void;
-}) {
-  const later = useRef<(() => void) | undefined>(undefined);
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button>
-          <Plus aria-hidden="true" size={18} />
-          New
-          <ChevronDown aria-hidden="true" size={16} />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        onCloseAutoFocus={() => {
-          later.current?.();
-          later.current = undefined;
-        }}
-      >
-        <DropdownMenuItem onSelect={() => onTemplate()}>Blank presentation</DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>From a template</DropdownMenuLabel>
-        {TEMPLATES.map((template) => (
-          <DropdownMenuItem key={template.id} onSelect={() => onTemplate(template)}>
-            {template.name}
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onSelect={() => {
-            later.current = onImport;
-          }}
-        >
-          <FileDown aria-hidden="true" />
-          Import from Markdown
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }
 function SharedList({
@@ -275,7 +229,8 @@ function SharedList({
                 {name || UNTITLED}
               </button>
               <p>
-                {owner ?? new URL(url).host} · opened {whenChanged(new Date(opened), now)}
+                {owner ? `${owner} (${new URL(url).host})` : new URL(url).host} · opened{" "}
+                {whenChanged(new Date(opened), now)}
               </p>
             </div>
             <Button variant="ghost" size="sm" onClick={() => onForget(url)}>
@@ -288,27 +243,36 @@ function SharedList({
   );
 }
 
-export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
-  const { decks, broken, store, repository, sharedKey } = useSlides();
+export function DeckLibrary({
+  query,
+  onOpen,
+  onClear,
+}: {
+  /** What the header's search asks for. */
+  query: string;
+  onOpen: (url: string) => void;
+  onClear: () => void;
+}) {
+  const { decks, broken, store, repository, sharedKey, device } = useSlides();
   const now = useNow();
-  const search = useId();
-  const [query, setQuery] = useState("");
+  const id = useId();
   const [sort, setSort] = useState<"recent" | "name">("recent");
   const [importing, setImporting] = useState(false);
   const [dialog, setDialog] = useState<{ kind: "rename" | "share"; url: string }>();
   const [shared, setShared] = useState<SharedDeck[]>([]);
-  useEffect(() => setShared(readSharedDecks(() => localStorage, sharedKey)), [sharedKey]);
+  useEffect(() => setShared(readSharedDecks(device, sharedKey)), [device, sharedKey]);
   const own = decks.filter((entry) => repository.isOwn(entry.url));
-  const wanted = query.trim().toLocaleLowerCase("en-GB");
+  const wanted = query.toLocaleLowerCase();
   const found = own
     .filter(({ deck }) =>
-      `${nameOf(deck)} ${deckOutline(deck).join(" ")}`.toLocaleLowerCase("en-GB").includes(wanted),
+      `${nameOf(deck)} ${deckOutline(deck).join(" ")}`.toLocaleLowerCase().includes(wanted),
     )
     .sort((a, b) =>
       sort === "name"
-        ? nameOf(a.deck).localeCompare(nameOf(b.deck), "en-GB", { numeric: true })
+        ? nameOf(a.deck).localeCompare(nameOf(b.deck), undefined, { numeric: true })
         : b.deck.modified.getTime() - a.deck.modified.getTime(),
     );
+  const sharedFound = shared.filter(({ name }) => name.toLocaleLowerCase().includes(wanted));
   const create = (template?: DeckTemplate) =>
     onOpen(store.add(template ? deckFromTemplate(template) : blankDeck()));
   const chosen = dialog && own.find((entry) => entry.url === store.resolveUrl(dialog.url));
@@ -324,16 +288,6 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
       )}
       {own.length > 0 && (
         <div className="sld-find">
-          <Label htmlFor={search} className="sr-only">
-            Search presentations
-          </Label>
-          <Input
-            id={search}
-            type="search"
-            placeholder="Search names and slide titles"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
           <Select value={sort} onValueChange={(value) => setSort(value as typeof sort)}>
             <SelectTrigger aria-label="Sort by">
               <SelectValue />
@@ -362,8 +316,7 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
         <EmptyState
           variant="no-results"
           title="No matching presentations"
-          body="Try another name, or clear your search."
-          primaryAction={<Button onClick={() => setQuery("")}>Clear search</Button>}
+          body="Try part of a presentation's name or of a slide's title."
         />
       ) : (
         <EmptyState
@@ -379,10 +332,25 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
       <header>
         <AppHeading>Presentations</AppHeading>
         <SaveState quiet />
-        <NewDeck onTemplate={create} onImport={() => setImporting(true)} />
+        <Button variant="outline" onClick={() => setImporting(true)}>
+          <FileDown aria-hidden="true" size={18} />
+          Import
+        </Button>
+        <Button className="sld-new" onClick={() => create()}>
+          <Plus aria-hidden="true" size={18} />
+          New presentation
+        </Button>
       </header>
-      <section aria-labelledby={`${search}-start`}>
-        <h2 id={`${search}-start`}>Start a new presentation</h2>
+      {query && (
+        <div className="sld-query">
+          <p role="status">Presentations matching “{query}”</p>
+          <Button variant="outline" size="sm" onClick={onClear}>
+            Clear search
+          </Button>
+        </div>
+      )}
+      <section aria-labelledby={`${id}-start`} hidden={!!query}>
+        <h2 id={`${id}-start`}>Start a new presentation</h2>
         <ul className="sld-templates">
           <li>
             <button type="button" onClick={() => create()}>
@@ -417,16 +385,19 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
           <TabsContent value="yours">{mine}</TabsContent>
           <TabsContent value="shared">
             <SharedList
-              decks={shared}
+              decks={sharedFound}
               now={now}
               onOpen={onOpen}
-              onForget={(url) => setShared(forgetSharedDeck(() => localStorage, sharedKey, url))}
+              onForget={(url) => setShared(forgetSharedDeck(device, sharedKey, url))}
             />
           </TabsContent>
         </Tabs>
       ) : (
         <section aria-label="Your presentations">{mine}</section>
       )}
+      <IconButton label="New presentation" size="icon" className="sld-fab" onClick={() => create()}>
+        <Plus aria-hidden="true" size={24} />
+      </IconButton>
       {importing && (
         <ImportDialog
           onClose={() => setImporting(false)}

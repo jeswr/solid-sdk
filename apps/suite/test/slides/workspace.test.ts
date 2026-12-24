@@ -23,11 +23,21 @@ vi.mock("@/shell/app-frame", () => ({
     children,
     context,
     actions,
+    search,
   }: {
     children: ReactNode;
     context?: ReactNode;
     actions?: ReactNode;
-  }) => h("div", null, context, actions, children),
+    search?: { placeholder: string };
+  }) =>
+    h(
+      "div",
+      null,
+      h("input", { type: "search", placeholder: search?.placeholder }),
+      context,
+      actions,
+      children,
+    ),
   AppHeading: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("next/navigation", async () => {
@@ -123,7 +133,11 @@ import type { EditorToolbar } from "../../src/apps/slides/components/editor-tool
 import type { UpdateSlide } from "../../src/apps/slides/components/slide-stage";
 import { SlidesWorkspace } from "../../src/apps/slides/components/slides-workspace";
 import { blankDeck } from "../../src/apps/slides/lib/templates";
-import { SlidesContext, useSlides } from "../../src/apps/slides/state/slides-context";
+import {
+  SlidesContext,
+  type SlidesOpening,
+  useSlides,
+} from "../../src/apps/slides/state/slides-context";
 import { SlidesStore } from "../../src/apps/slides/state/slides-store";
 
 type EditorToolbarProps = ComponentProps<typeof EditorToolbar>;
@@ -143,12 +157,13 @@ function stored(): StoredDeck {
     },
   };
 }
-async function open(search = `?deck=${encodeURIComponent(url)}`) {
+async function open(search = `?deck=${encodeURIComponent(url)}`, elsewhere?: StoredDeck) {
   window.history.replaceState(null, "", `/slides${search}`);
   const repository = {
     container,
     isOwn: (address: string) => address.startsWith("https://pod.example/"),
     read: vi.fn(async () => {
+      if (elsewhere) return elsewhere;
       throw Object.assign(new Error("gone"), { status: 404 });
     }),
     create: vi.fn(async (deck) => ({ url: `${container}created.ttl`, etag: '"2"', deck })),
@@ -160,7 +175,15 @@ async function open(search = `?deck=${encodeURIComponent(url)}`) {
   const view = await mount(
     h(
       SlidesContext,
-      { value: { store, repository, session, sharedKey: "shared" } as never },
+      {
+        value: {
+          store,
+          repository,
+          session,
+          sharedKey: "shared",
+          device: () => localStorage,
+        } as never,
+      },
       h(SlidesWorkspace),
     ),
   );
@@ -217,6 +240,36 @@ it("opens the linked deck with undo and redo disabled until something changes", 
   expect(off("Redo")).toBe(true);
   store.dispose();
   await view.unmount();
+});
+// The search field was replaced as the presentations arrived, and took the typed words with it.
+it("keeps the header's search while presentations load", async () => {
+  window.history.replaceState(null, "", "/slides");
+  const store = new SlidesStore({ container } as never, [], vi.fn());
+  const value = { store, repository: { container }, session: {}, sharedKey: "shared" } as never;
+  const page = (opening?: SlidesOpening) =>
+    h(SlidesContext, { value }, h(SlidesWorkspace, { opening }));
+  const view = await mount(page({ error: false, retry: () => {} }));
+  const search = view.host.querySelector("input[type='search']");
+  expect(search).toBeTruthy();
+  await view.render(page());
+  expect(view.host.textContent).toContain("Blank");
+  expect(view.host.querySelector("input[type='search']")).toBe(search);
+  store.dispose();
+  await view.unmount();
+});
+// Slides only deletes from its own folder, so elsewhere Delete did nothing.
+it("offers Delete only for presentations in the slides folder", async () => {
+  const kept = await open();
+  expect(kept.button("Delete presentation")).toBeDefined();
+  kept.store.dispose();
+  await kept.view.unmount();
+  const address = "https://pod.example/projects/plan.ttl";
+  const other = await open(`?deck=${encodeURIComponent(address)}`, { ...stored(), url: address });
+  expect(other.field("name").value).toBe("Deck");
+  expect(other.button("Delete presentation")).toBeUndefined();
+  expect(other.button("Make a copy")).toBeDefined();
+  other.store.dispose();
+  await other.view.unmount();
 });
 it("undoes typing as one step from the toolbar, then redoes it", async () => {
   const { view, labelled, off, field, type, titles, store } = await open();

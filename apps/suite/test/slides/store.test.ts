@@ -7,6 +7,7 @@ import {
   type DeckRepository,
   DeckVersionError,
   newDeck,
+  newSlide,
   type StoredDeck,
 } from "@jeswr/solid-slides";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -708,6 +709,55 @@ describe("unsaved creations", () => {
     last.store.dispose();
   });
 });
+it("saves the other presentations in this pod when one of them can't be saved", async () => {
+  const { store, repo } = setup([item(), other()]);
+  vi.mocked(repo.save).mockImplementation(async (current, deck) => {
+    if (current.url === item().url) throw new DeckVersionError();
+    return { ...current, deck };
+  });
+  store.edit(item().url, newDeck("Stuck"));
+  store.edit(other().url, newDeck("Fine"));
+  await store.flush();
+  expect(store.getSnapshot().pending).toBe(1);
+  expect(repo.save).toHaveBeenCalledTimes(2);
+  await store.dispose();
+});
+it("waits for a presentation to have its address, and says when it still has none", async () => {
+  const { store, repo } = setup([]);
+  vi.mocked(repo.create).mockRejectedValueOnce(new Error("offline"));
+  vi.mocked(repo.create).mockRejectedValueOnce(new Error("offline"));
+  const url = store.add(newDeck("New"));
+  await expect(store.whenSaved(url)).resolves.toBeUndefined();
+  await expect(store.whenSaved(url)).resolves.toBe(`${container}created.ttl`);
+  await expect(store.whenSaved(url)).resolves.toBe(`${container}created.ttl`);
+  await store.dispose();
+});
+it("swaps a presentation's pictures for its own copies without adding an undo step", async () => {
+  const { store } = setup([
+    {
+      ...item(),
+      deck: {
+        ...newDeck("A"),
+        slides: [
+          { ...newSlide("a"), image: "https://a.example/1.png" },
+          { ...newSlide("b"), image: "https://a.example/2.png" },
+          newSlide("c"),
+        ],
+      },
+    },
+  ]);
+  store.replacePictures(item().url, new Map([["https://a.example/1.png", `${container}own.png`]]));
+  expect(store.getSnapshot().decks[0]?.deck.slides.map((slide) => slide.image)).toEqual([
+    `${container}own.png`,
+    "https://a.example/2.png",
+    undefined,
+  ]);
+  expect(store.getSnapshot().pending).toBe(1);
+  expect(store.canUndoEdit(item().url)).toBe(false);
+  store.replacePictures("https://pod.example/slides/gone.ttl", new Map());
+  expect(store.getSnapshot().pending).toBe(1);
+  await store.dispose();
+});
 describe("edit history", () => {
   const url = item().url;
   const named = (store: SlidesStore) => store.getSnapshot().decks[0]?.deck.name;
@@ -990,6 +1040,35 @@ describe("presentations outside the collection", () => {
     expect(repo.save).toHaveBeenCalledTimes(2);
     expect(report).toHaveBeenCalledTimes(1);
     expect(store.getSnapshot().pending).toBe(1);
+    await store.dispose();
+  });
+  // The save that was turned away used to end the round, and what was typed meanwhile waited for
+  // the next edit.
+  it("goes on saving other presentations while one is refused", async () => {
+    const { store, repo } = setup();
+    const first = Promise.withResolvers<StoredDeck>();
+    vi.mocked(repo.save).mockImplementation(async (current, deck) => {
+      if (current.url === url) throw refusal("forbidden");
+      return deck.name === "Hello" ? first.promise : { ...current, deck };
+    });
+    store.adopt(theirs());
+    store.edit(url, newDeck("Theirs"));
+    store.edit(item().url, newDeck("Hello"));
+    await vi.advanceTimersByTimeAsync(650);
+    store.edit(item().url, newDeck("Hello world"));
+    await vi.advanceTimersByTimeAsync(650);
+    first.resolve({ ...item(), deck: newDeck("Hello") });
+    await vi.advanceTimersByTimeAsync(650);
+    expect(repo.save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ url: item().url }),
+      expect.objectContaining({ name: "Hello world" }),
+      false,
+    );
+    expect(store.getSnapshot()).toMatchObject({ refused: [url], pending: 1 });
+    // The refused one alone is not sent again and again.
+    const sent = vi.mocked(repo.save).mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(repo.save).toHaveBeenCalledTimes(sent);
     await store.dispose();
   });
   it("restores a conflict about one, and refuses stored addresses that aren't web addresses", () => {

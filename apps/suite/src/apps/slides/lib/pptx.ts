@@ -12,6 +12,7 @@
  */
 import { type Deck, EXTRA_ACCENTS, type Slide } from "@jeswr/solid-slides";
 import { strToU8, zipSync } from "fflate";
+import { createConcurrentMapper } from "@/lib/parallel";
 import {
   BODY_SIZE,
   type Box,
@@ -450,6 +451,8 @@ export function deckToPptx(
   return zipSync({ ...files, ...mediaFiles }, { level: 6 });
 }
 
+/** The most picture data put into one file; what is over it is left out and counted. */
+export const PPTX_IMAGE_BYTES = 200 * 1024 * 1024;
 /**
  * Loads the pictures an export needs: one read per distinct image on an image-layout slide.
  * Images that fail to load or are in a format PowerPoint cannot embed are counted in `skipped`.
@@ -462,18 +465,21 @@ export async function collectPptxImages(
     deck.slides.flatMap((slide) => (slide.layout === "image" && slide.image ? [slide.image] : [])),
   );
   const images = new Map<string, PptxImage>();
-  await Promise.all(
-    [...urls].map(async (url) => {
-      try {
-        const blob = await read(url);
-        const image = { bytes: new Uint8Array(await blob.arrayBuffer()), type: blob.type };
-        if (isPptxImageType(image.type) && imageSize(image as PptxImage))
-          images.set(url, image as PptxImage);
-      } catch {
-        // Counted below: the export goes ahead without this picture.
-      }
-    }),
-  );
+  let bytes = 0;
+  // A few at a time, so that reading stops once there is enough.
+  await createConcurrentMapper(4)([...urls], async (url) => {
+    try {
+      if (bytes > PPTX_IMAGE_BYTES) return;
+      const blob = await read(url);
+      bytes += blob.size;
+      if (bytes > PPTX_IMAGE_BYTES) return;
+      const image = { bytes: new Uint8Array(await blob.arrayBuffer()), type: blob.type };
+      if (isPptxImageType(image.type) && imageSize(image as PptxImage))
+        images.set(url, image as PptxImage);
+    } catch {
+      // Counted below: the export goes ahead without this picture.
+    }
+  });
   return { images, skipped: urls.size - images.size };
 }
 /**

@@ -29,8 +29,8 @@ export function shareNotice(
       {elsewhere.length + drawings.length > 0 && (
         <>
           <p>
-            These are kept elsewhere in your pod, so sharing the presentation doesn't share them.
-            Share them from Drive if people should see them:
+            These weren't uploaded to this presentation, so sharing it doesn't share them. Share
+            them from Drive if people should see them:
           </p>
           <ul aria-label="Shared separately">
             {elsewhere.map((url) => (
@@ -54,10 +54,13 @@ export function ShareDeck({
   deck: Deck;
   onClose: () => void;
 }) {
-  const { session } = useSlides();
+  const { session, repository } = useSlides();
   // The dialog keeps the pictures it opened with; a change made meanwhile needs it opened again.
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above.
-  const adapter = useMemo(() => new DeckSharingAdapter(session, url, deck), [session, url]);
+  const adapter = useMemo(
+    () => new DeckSharingAdapter(session, url, deck, () => repository.pictures(url)),
+    [session, url, repository],
+  );
   const { pictures } = adapter;
   const elsewhere = deckImages(deck, session.storageUrl).filter(
     (image) => !pictures.includes(image),

@@ -48,7 +48,7 @@ for (const width of [375, 768, 1280]) {
         page.getByRole("button", { name: "A greener neighbourhood", exact: true }),
       ).toBeVisible();
       await accessible(page);
-      await choose(page, "New", "Import from Markdown");
+      await page.getByRole("button", { name: "Import", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Import from Markdown" });
       await dialog
         .getByLabel("Or paste Markdown", { exact: true })
@@ -329,12 +329,35 @@ test("Back returns to the library, which sorts, finds, renames and copies", asyn
   await page.keyboard.press("Enter");
   await expect(rename).toBeHidden();
   await choose(page, "Options for Alder road crossing", "Make a copy");
-  await page.getByRole("searchbox", { name: "Search presentations" }).fill("alder road");
-  await expect(cards).toHaveText(["Alder road crossing", "Alder road crossing (copy)"]);
+  await expect(cards).toContainText(["Alder road crossing (copy)"]);
   await page.goForward();
   await expect(page.getByLabel("Presentation name", { exact: true })).toHaveValue(
     "Alder road crossing",
   );
+  await page.goBack();
+  const search = page.getByRole("searchbox", { name: "Search presentations" });
+  await search.fill("alder road");
+  await search.press("Enter");
+  await expect(page.getByText("Presentations matching “alder road”")).toBeVisible();
+  await expect(cards).toHaveCount(2);
+  await page.getByRole("button", { name: "Clear search", exact: true }).click();
+  await expect(cards).not.toHaveCount(2);
+});
+test("a phone makes a presentation from the round button, with a one-row header", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "New presentation", exact: true }).click();
+  await expect(title(page)).toBeVisible();
+  const tops = await page
+    .getByRole("button", { name: /^(Share|Present|File)$/ })
+    .evaluateAll((all) => all.map((button) => button.getBoundingClientRect().top));
+  expect(tops).toHaveLength(3);
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(8);
+  await page.getByRole("button", { name: "New slide", exact: true }).click();
+  await expect(strip(page).getByRole("button", { name: /^Slide 2/ })).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".sld-stage .sld-slide")).toBeInViewport({ ratio: 1 });
 });
 
 /** A presentation in Bea's pod, on a server that knows nothing of the reader. */

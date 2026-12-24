@@ -14,6 +14,9 @@ vi.mock("@jeswr/suite-ui", () => ({
   LoadingSkeleton: ({ label }: { label: string }) => label,
   Toaster: () => null,
 }));
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
 vi.mock("@/lib/session/pod-session", () => ({
   PodSessionProvider: ({ children }: { children: ReactNode }) => children,
   usePodSessionState: () => fixtures.state,

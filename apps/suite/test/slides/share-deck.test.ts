@@ -36,7 +36,7 @@ vi.mock("../../src/apps/slides/state/slides-context", () => ({
 import { ShareDeck } from "../../src/apps/slides/components/share-deck";
 
 const url = "https://pod.example/slides/one.ttl";
-const upload = "https://pod.example/slides/3f0c1f9e-8a0b-4c6d-9e2f-0123456789ab-plot.png";
+const upload = "https://pod.example/slides/3f0c1f9e-8a0b-4c6d-9e2f-0123456789ab-one.ttl-plot.png";
 const deckWith = (...patches: Partial<Slide>[]): Deck => ({
   ...newDeck("Deck"),
   slides: patches.map((patch, position) => ({ ...newSlide(`${position}`), position, ...patch })),
@@ -44,6 +44,7 @@ const deckWith = (...patches: Partial<Slide>[]): Deck => ({
 async function open(deck: Deck, onClose = vi.fn()) {
   fixtures.slides = {
     session: { storageUrl: "https://pod.example/", webId: "https://pod.example/me" },
+    repository: { pictures: async () => [upload] },
   };
   const ui = await mount(h(ShareDeck, { url, deck, onClose }));
   await act(async () => {});
@@ -93,7 +94,7 @@ it("names the pictures and drawings kept elsewhere, which are not shared (review
       { image: "https://elsewhere.example/x.png" },
     ),
   );
-  expect(notice).toContain("kept elsewhere in your pod");
+  expect(notice).toContain("weren&#x27;t uploaded to this presentation");
   expect(notice).toContain("<li>my plot.png</li>");
   expect(notice).toContain("<li>board.ttl (drawing)</li>");
   expect(notice).not.toContain("elsewhere.example");

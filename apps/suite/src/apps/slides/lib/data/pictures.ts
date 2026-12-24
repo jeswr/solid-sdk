@@ -2,6 +2,7 @@
 /** Loading the pictures and drawings a slide shows, wherever they are stored. */
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { readSlideImage } from "@jeswr/solid-slides";
+import { type ConcurrentMapper, createConcurrentMapper } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
 import { loadSlideDrawing, type SlideDrawing } from "./drawing";
 import { slideImageFetch } from "./image-transport";
@@ -50,6 +51,16 @@ export function onChosen(listener: () => void) {
 
 /** Pictures remembered per session: the stage, thumbnails and presenting share one read. */
 export const PICTURE_CACHE_LIMIT = 40;
+/** Pictures read from one site at once. Each site has its own queue, so a slow one only delays itself. */
+export const PICTURE_READS = 6;
+const queues = new Map<string, ConcurrentMapper>();
+async function readImage(transport: typeof fetch, url: string): Promise<SlideDrawing> {
+  const { origin } = new URL(url);
+  const queue = queues.get(origin) ?? createConcurrentMapper(PICTURE_READS);
+  queues.set(origin, queue);
+  const [picture] = await queue([url], () => readSlideImage(transport, url));
+  return { picture: picture as Blob };
+}
 const images = new WeakMap<PodSession, Map<string, Promise<SlideDrawing>>>();
 function loadImage(session: PodSession, url: string, transport: typeof fetch) {
   let entries = images.get(session);
@@ -60,7 +71,7 @@ function loadImage(session: PodSession, url: string, transport: typeof fetch) {
   const known = entries;
   let image = known.get(url);
   if (!image) {
-    image = readSlideImage(transport, url).then((picture) => ({ picture }));
+    image = readImage(transport, url);
     known.set(url, image);
     // A failed read is forgotten, so the next picture to ask tries again.
     const asked = image;

@@ -292,6 +292,10 @@
 .sld-title-edit textarea {
   overflow: hidden;
   resize: none;
+}
+/* The outline around the whole region shows the focus; the page's own would be a second one. */
+.sld-title-edit textarea:focus-visible,
+.sld-text-edit .sld-markdown:focus-visible {
   outline: none;
 }
 .sld-title-edit textarea::placeholder,
@@ -324,7 +328,6 @@
   content: none;
 }
 .sld-text-edit .sld-markdown {
-  outline: none;
   cursor: text;
 }
 .sld-text-edit .sld-markdown p:empty::after {
@@ -803,14 +806,20 @@
   background: var(--surface);
   color: var(--primary);
 }
+.sld-query {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 1.25rem;
+}
+.sld-fab[data-slot] {
+  display: none;
+}
 .sld-find {
   display: flex;
   gap: 0.75rem;
   margin-bottom: 1.25rem;
-}
-.sld-find > input {
-  flex: 1;
-  max-width: 26rem;
 }
 .sld-find > button {
   margin-inline-start: auto;
@@ -1135,9 +1144,7 @@
     min-width: 0;
     field-sizing: fixed;
   }
-  .sld-save[data-state="saved"] p span,
-  .sld-save[data-state="saving"] p span,
-  .sld-save[data-state="offline"] p span {
+  .sld-name .sld-save p span {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1147,12 +1154,61 @@
   .sld-wide[data-slot] {
     display: none;
   }
-  /* The actions have a row of their own here, with Present at the end of it. */
-  .sld-actions {
-    flex: 1;
+  /* One header row: back, name, save tick, menu, Share, Present. The bell is one tap away on
+     every other page; here the name needs the room. */
+  .suite-shell:has(.sld-actions) .suite-topbar {
+    flex-wrap: nowrap;
+    padding-inline: 4px 8px;
   }
-  .sld-actions > :last-child {
-    margin-inline-start: auto;
+  .suite-shell:has(.sld-actions) .suite-topbar > .suite-topbar-actions {
+    order: 0;
+    flex: none;
+    align-items: center;
+    padding: 0;
+    overflow: visible;
+  }
+  .suite-shell:has(.sld-actions) .suite-topbar-actions ~ span:has(> .suite-shell-icon-button) {
+    display: none;
+  }
+  .sld-actions {
+    gap: 0;
+  }
+  .sld-actions [data-slot="button"],
+  .sld-actions [data-slot="dropdown-menu-trigger"] {
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+  }
+  .sld-action-label,
+  .sld-file > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .sld-file svg {
+    display: block;
+  }
+  .sld-new[data-slot] {
+    display: none;
+  }
+  .sld-fab[data-slot] {
+    position: fixed;
+    right: 16px;
+    bottom: calc(72px + var(--phone-bottom, 0px));
+    z-index: 10;
+    display: inline-flex;
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    box-shadow: var(--shadow-2);
+  }
+  html[data-phone-keyboard] .sld-fab[data-slot] {
+    display: none;
+  }
+  .sld-library {
+    padding-bottom: 7rem;
   }
   .sld-library > header {
     margin-bottom: 1rem;

@@ -13,6 +13,7 @@ import {
   wacUserAllow,
 } from "@jeswr/storage-client";
 import { type Deck, renumber } from "./deck.js";
+import { isUploadedTo, uploadName } from "./image.js";
 import { PRESENTATION_CLASS, parseDeck, prepareDeck, serializeDeck } from "./model.js";
 
 export interface StoredDeck {
@@ -372,16 +373,24 @@ export function createDeckRepository(
         ifMatch: await strongVersion(current.url, current.etag || null),
       });
     },
-    async uploadImage(file: Blob, name: string): Promise<string> {
+    /** `deck` is the saved presentation the picture is for: `pictures` finds it again by that. */
+    async uploadImage(file: Blob, name: string, deck?: string): Promise<string> {
       if (!IMAGE_TYPES.includes(file.type))
         throw new TypeError("Choose a PNG, JPEG, WebP or GIF image");
       if (file.size > 10 * 1024 * 1024) throw new RangeError("Choose an image smaller than 10 MB");
       return (
         await storage.create(container, file, {
-          name: `${crypto.randomUUID()}-${name.replace(/[^a-zA-Z0-9.-]/g, "_")}`,
+          name: uploadName(name, deck?.startsWith(container) ? deck : undefined),
           contentType: file.type,
         })
       ).url;
+    },
+    /** Every picture uploaded to a presentation, whether or not a slide still shows it. */
+    async pictures(deck: string): Promise<string[]> {
+      const found: string[] = [];
+      for await (const item of storage.listAll(container, { maxBytes: 4 * 1024 * 1024 }))
+        if (item.kind !== "container" && isUploadedTo(deck, item.url)) found.push(item.url);
+      return found;
     },
   };
 }

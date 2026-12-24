@@ -8,6 +8,7 @@ import {
   loadPicture,
   onChosen,
   PICTURE_CACHE_LIMIT,
+  PICTURE_READS,
   picturePlace,
   privatePicture,
 } from "../../src/apps/slides/lib/data/pictures";
@@ -101,6 +102,25 @@ it("tries a picture again after a failure, and forgets the oldest beyond a limit
   expect(reads.image).toHaveBeenCalledTimes(PICTURE_CACHE_LIMIT + 2);
   await loadPicture(session, "own", "image", url(0));
   expect(reads.image).toHaveBeenCalledTimes(PICTURE_CACHE_LIMIT + 3);
+});
+it("reads a few pictures at a time from each site", async () => {
+  const session = signIn();
+  const waiting: (() => void)[] = [];
+  reads.image.mockImplementation(
+    () => new Promise((resolve) => waiting.push(() => resolve(new Blob(["x"])))),
+  );
+  const all = Array.from({ length: PICTURE_READS + 3 }, (_, at) =>
+    loadPicture(session, "beside", "image", `https://slow.example/slides/${at}.png`),
+  );
+  await vi.waitFor(() => expect(reads.image).toHaveBeenCalledTimes(PICTURE_READS));
+  // A slow site doesn't hold up the reader's own pictures.
+  const own = loadPicture(session, "own", "image", "https://bob.example/quick.png");
+  await vi.waitFor(() => expect(reads.image).toHaveBeenCalledTimes(PICTURE_READS + 1));
+  while (reads.image.mock.calls.length < PICTURE_READS + 4 || waiting.length) {
+    for (const finish of waiting.splice(0)) finish();
+    await Promise.resolve();
+  }
+  await Promise.all([...all, own]);
 });
 it("reads someone else's drawing from their site only, and none from anywhere else", async () => {
   const session = signIn();

@@ -6,6 +6,7 @@ import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
 import { newDeck, newSlide } from "../src/deck.js";
+import { isUploadedTo } from "../src/image.js";
 import { serializeDeck } from "../src/model.js";
 import {
   createDeckRepository,
@@ -76,6 +77,26 @@ it("validates image types and size and uses returned upload URLs", async () => {
       "big.png",
     ),
   ).rejects.toThrow(RangeError);
+});
+it("finds the pictures uploaded to one presentation, and no other's", async () => {
+  const { repo, storage } = setup();
+  await repo.initialise();
+  const png = () => new Blob(["image"], { type: "image/png" });
+  const garden = await repo.create(newDeck("Garden"), "garden.ttl");
+  const other = await repo.create(newDeck("Other"), "garden-party.ttl");
+  const mine = await repo.uploadImage(png(), "plot.png", garden.url);
+  const theirs = await repo.uploadImage(png(), "cake.png", other.url);
+  const loose = await repo.uploadImage(png(), `${"long".repeat(60)}.png`);
+  await storage.create(repo.container, null, { name: "folder", kind: "container" });
+  expect(await repo.pictures(garden.url)).toEqual([mine]);
+  expect(await repo.pictures(other.url)).toEqual([theirs]);
+  expect(isUploadedTo(garden.url, mine)).toBe(true);
+  for (const url of [theirs, loose, `${mine}/deep.png`, mine.replace("/slides/", "/photos/")])
+    expect(isUploadedTo(garden.url, url)).toBe(false);
+  expect(loose.endsWith(".png")).toBe(true);
+  // A presentation kept elsewhere can have the same file name, so its uploads are not marked.
+  const elsewhere = await repo.uploadImage(png(), "x.png", `${root}work/garden.ttl`);
+  expect(isUploadedTo(garden.url, elsewhere)).toBe(false);
 });
 it("does not swallow access errors or invalid records", async () => {
   const { repo, storage } = setup();

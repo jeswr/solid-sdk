@@ -319,6 +319,25 @@ export class SlidesStore {
   isSaved(url: string): boolean {
     return !this.unsaved.has(this.resolveUrl(url));
   }
+  /** Saves a new presentation now and gives its address on the pod, or nothing if that failed. */
+  async whenSaved(url: string): Promise<string | undefined> {
+    // The first round may join a save that started before this presentation was added.
+    for (let round = 0; round < 2 && !this.isSaved(url); round++) await this.flush();
+    return this.isSaved(url) ? this.resolveUrl(url) : undefined;
+  }
+  /** Points slides at copies of the same pictures. Nothing changes to look at, so no undo step. */
+  replacePictures(url: string, copies: ReadonlyMap<string, string>) {
+    url = this.resolveUrl(url);
+    const deck = this.state.decks.find((entry) => entry.url === url)?.deck;
+    if (!deck || !copies.size) return;
+    this.apply(url, {
+      ...deck,
+      slides: deck.slides.map((slide) => ({
+        ...slide,
+        ...(slide.image ? { image: copies.get(slide.image) ?? slide.image } : {}),
+      })),
+    });
+  }
   canUndoEdit(url: string): boolean {
     return this.history.get(this.resolveUrl(url))?.canUndo ?? false;
   }
@@ -397,18 +416,16 @@ export class SlidesStore {
     return false;
   }
   private async saveDirty(keepalive: boolean, updatesOnly = false) {
-    let stopped = false;
+    const failed = new Set<string>();
     for (const [url, version] of [...this.dirty]) {
       const item = this.state.decks.find((entry) => entry.url === url);
       if (!item) continue;
       if (updatesOnly && this.unsaved.has(url)) continue;
-      if (await this.saveOne(url, item, version, keepalive)) continue;
-      // One person's pod being unreachable must not hold up saves to another's.
-      if (this.inCollection(url)) return;
-      stopped = true;
+      if (!(await this.saveOne(url, item, version, keepalive))) failed.add(url);
     }
-    if (stopped) return;
-    if (this.dirty.size && !updatesOnly) this.schedule();
+    // One presentation that can't be saved waits for the next edit or a retry; it must not hold
+    // up what was typed in the others meanwhile.
+    if (!updatesOnly && [...this.dirty.keys()].some((url) => !failed.has(url))) this.schedule();
   }
   private async saveOne(
     url: string,

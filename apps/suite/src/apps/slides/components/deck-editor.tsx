@@ -44,7 +44,7 @@ import { type ReactNode, useCallback, useContext, useEffect, useId, useRef, useS
 import { flushSync } from "react-dom";
 import { AppFrame } from "@/shell/app-frame";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
-import { choosePicture, loadPicture, picturePlace } from "../lib/data/pictures";
+import { choosePicture } from "../lib/data/pictures";
 import { LAYOUT_LABELS } from "../lib/design";
 import { downloadMarkdown, downloadPptx } from "../lib/export";
 import { PICTURE_TYPES, pictureProblem } from "../lib/picture-files";
@@ -60,6 +60,7 @@ import { ShareDeck } from "./share-deck";
 import { shortcutKeys } from "./shortcut-keys";
 import { SlideSessionContext } from "./slide-picture";
 import { type SlideField, SlideStage, type UpdateSlide, ViewedSlide } from "./slide-stage";
+import { useCopyDeck } from "./use-copy-deck";
 
 /** Marks a field whose text is the deck itself; see `historyShortcut` for what that changes. */
 const deckField = { [DECK_FIELD]: "" };
@@ -199,6 +200,7 @@ export function DeckEditor({
   const { store, session, repository } = useSlides();
   const { url, deck } = item;
   const own = repository.isOwn(url);
+  const { copying, copy } = useCopyDeck();
   const readOnly = item.canWrite === false;
   const sessionForPictures = useContext(SlideSessionContext);
   const [selected, setSelected] = useState(deck.slides[0]?.id);
@@ -277,15 +279,19 @@ export function DeckEditor({
     announce(`Added slide ${at + 1}, ${LAYOUT_LABELS[added.layout].toLowerCase()}`);
     return added.id;
   };
-  const focusTitle = () =>
-    requestAnimationFrame(() =>
-      root.current?.querySelector<HTMLElement>(".sld-editing textarea")?.focus(),
-    );
+  // On a phone the page may have scrolled past the slide, and focusing its title alone would
+  // bring only that line back.
+  const showSlide = (focusTitle: boolean) =>
+    requestAnimationFrame(() => {
+      const stage = root.current?.querySelector<HTMLElement>(".sld-editing");
+      if (focusTitle) stage?.querySelector("textarea")?.focus({ preventScroll: true });
+      stage?.scrollIntoView?.({ block: "nearest" });
+    });
   const actions: SlideActions = {
     select: setSelected,
     add: (after) => {
       add(after);
-      focusTitle();
+      showSlide(true);
     },
     duplicate: (id) => {
       const copy = crypto.randomUUID();
@@ -344,14 +350,20 @@ export function DeckEditor({
     setAdding((count) => count + 1);
     let after = target?.id;
     try {
+      // A picture's file is named after its presentation, so that needs its own address first.
+      const saved = await store.whenSaved(url);
+      if (!saved) throw new Error("The presentation is not saved yet");
       for (const [index, file] of good.entries()) {
-        const image = await repository.uploadImage(file, file.name);
+        const image = await repository.uploadImage(file, file.name, saved);
         const placed = latest()?.deck.slides.find((entry) => entry.id === after);
         // The slide being edited takes the first picture when its layout has room for one.
         const roomy =
           index === 0 && placed && ["image", "title-and-body", "blank"].includes(placed.layout);
         if (roomy) changeSlide(placed.id, { image, imageAlt: "", layout: "image" });
-        else after = add(after, "image", { image });
+        else {
+          after = add(after, "image", { image });
+          showSlide(false);
+        }
         announce("Picture added. You can describe it below the slide.");
       }
     } catch {
@@ -368,7 +380,7 @@ export function DeckEditor({
     idle: !presenting && !dialog,
     newSlide: () => {
       add(slide?.id);
-      focusTitle();
+      showSlide(true);
     },
     print,
   };
@@ -454,47 +466,17 @@ export function DeckEditor({
         setExporting(false);
       });
   };
-  const copy = async () => {
-    const now = new Date();
-    let left = 0;
-    let { slides } = deck;
-    if (!own) {
-      // The pictures stay in their owner's pod, where access can end: bring them along.
-      const copies = new Map<string, Promise<string>>();
-      slides = await Promise.all(
-        slides.map(async (entry) => {
-          const { image } = entry;
-          if (!image || picturePlace(session, url, "image", image) !== "beside") return entry;
-          let copied = copies.get(image);
-          if (!copied) {
-            copied = loadPicture(session, "beside", "image", image).then(({ picture }) =>
-              repository.uploadImage(picture, `picture.${picture.type.split("/")[1]}`),
-            );
-            copies.set(image, copied);
-          }
-          try {
-            return { ...entry, image: await copied };
-          } catch {
-            left++;
-            return entry;
-          }
-        }),
-      );
-    }
-    onOpen(
-      store.add({
-        ...deck,
-        slides,
-        name: `${deck.name.trim() || UNTITLED} (copy)`,
-        created: now,
-        modified: now,
-      }),
-    );
-    if (left)
-      toast.warning(
-        `${left === 1 ? "1 picture" : `${left} pictures`} couldn't be copied and may stop showing.`,
-      );
-    else toast.success("Copied to your presentations");
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  const openCopy = async () => {
+    const copied = await copy(url, deck);
+    // Copying pictures takes a while: don't take someone away from where they went meanwhile.
+    if (copied && here.current) onOpen(copied);
   };
   // A menu gives the focus back to its button before a dialog or field takes it.
   const later = useRef<(() => void) | undefined>(undefined);
@@ -564,7 +546,9 @@ export function DeckEditor({
               <DropdownMenuItem onSelect={() => onOpen(store.add(blankDeck()))}>
                 New presentation
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void copy()}>Make a copy</DropdownMenuItem>
+              <DropdownMenuItem disabled={copying} onSelect={() => void openCopy()}>
+                Make a copy
+              </DropdownMenuItem>
               {!readOnly && (
                 <DropdownMenuItem
                   onSelect={choose(() => {
@@ -596,7 +580,7 @@ export function DeckEditor({
                 Print or save as PDF
                 <DropdownMenuShortcut>{shortcutKeys("Ctrl P")}</DropdownMenuShortcut>
               </DropdownMenuItem>
-              {own && (
+              {url.startsWith(repository.container) && (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
@@ -620,7 +604,7 @@ export function DeckEditor({
           {own && (
             <Button variant="outline" size="sm" onClick={share}>
               <Share2 aria-hidden="true" size={16} />
-              Share
+              <span className="sld-action-label">Share</span>
             </Button>
           )}
           <IconButton
@@ -634,7 +618,7 @@ export function DeckEditor({
           </IconButton>
           <Button size="sm" onClick={() => present(false)}>
             <Play aria-hidden="true" size={16} />
-            Present
+            <span className="sld-action-label">Present</span>
           </Button>
         </div>
       }
@@ -653,7 +637,7 @@ export function DeckEditor({
             onStep={step}
             onNewSlide={(layout) => {
               add(slide?.id, layout);
-              focusTitle();
+              showSlide(true);
             }}
             onLayout={(layout) => update({ layout })}
             onTheme={(theme) => edit(() => ({ theme }))}

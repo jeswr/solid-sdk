@@ -12,6 +12,7 @@ import { accessRequestProps } from "../../../shell/share/request-props";
 import { resolveItemOwner } from "../../drive/lib/client/ownership";
 import { foreignSecondaryFetch } from "../../drive/lib/preview/foreign";
 import { forgetPictures } from "../lib/data/pictures";
+import { mayOpenDeck } from "../lib/deck-link";
 import { rememberSharedDeck } from "../state/shared-decks";
 import { useSlides } from "../state/slides-context";
 import { DeckEditor } from "./deck-editor";
@@ -57,16 +58,24 @@ export function Opening() {
 const status = (error: unknown) =>
   error instanceof Error && "status" in error ? error.status : undefined;
 
-/** Who a presentation belongs to: their name when their pod gives it, otherwise its address. */
-function useOwner(url: string): string {
+/** The most addresses asked to find out whose presentation this is. */
+const OWNER_READS = 12;
+/** The name a presentation's pod gives its owner, if any. The pod can claim any name it likes. */
+function useOwner(url: string, ask: boolean): string | undefined {
   const { session } = useSlides();
   const [owner, setOwner] = useState<{ url: string; label: string }>();
   useEffect(() => {
+    if (!ask) return;
     let live = true;
+    let reads = 0;
+    const read = foreignSecondaryFetch({ storageUrl: session.storageUrl }, url);
     void resolveItemOwner(url, {
       storageUrl: session.storageUrl,
       webId: session.webId,
-      fetch: foreignSecondaryFetch({ storageUrl: session.storageUrl }, url),
+      fetch: async (input, init) => {
+        if (++reads > OWNER_READS) throw new Error("Too many addresses");
+        return read(input, init);
+      },
     }).then(
       (found) => live && found && setOwner({ url, label: found.label }),
       () => {},
@@ -74,8 +83,8 @@ function useOwner(url: string): string {
     return () => {
       live = false;
     };
-  }, [url, session]);
-  return owner?.url === url ? owner.label : new URL(url).host;
+  }, [url, session, ask]);
+  return owner?.url === url && owner.label !== new URL(url).host ? owner.label : undefined;
 }
 export function OpenDeck({
   url,
@@ -86,9 +95,10 @@ export function OpenDeck({
   onBack: () => void;
   onOpen: (url: string) => void;
 }) {
-  const { store, repository, session, decks, refused, sharedKey } = useSlides();
+  const { store, repository, session, decks, refused, sharedKey, device } = useSlides();
   const item = decks.find((entry) => entry.url === url);
   const foreign = !repository.isOwn(url);
+  const allowedAddress = mayOpenDeck(session, url);
   const [attempt, setAttempt] = useState(0);
   /** Whether the reader agreed to open this address with their account. */
   const [consented, setConsented] = useState(false);
@@ -99,6 +109,7 @@ export function OpenDeck({
   const [asking, setAsking] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt asks again.
   useEffect(() => {
+    if (!allowedAddress) return;
     const controller = new AbortController();
     setFailure(undefined);
     repository.read(url, controller.signal).then(
@@ -115,24 +126,23 @@ export function OpenDeck({
       },
     );
     return () => controller.abort();
-  }, [url, attempt, consented, repository, store, foreign]);
+  }, [url, attempt, consented, repository, store, foreign, allowedAddress]);
   const agreed = () => {
     setAsking(false);
     setConsented(true);
     setAttempt((count) => count + 1);
   };
-  const owner = useOwner(url);
-  const known = foreign && owner !== new URL(url).host ? owner : undefined;
+  const owner = useOwner(url, allowedAddress);
   const name = item?.deck.name;
   useEffect(() => {
     if (!foreign || name === undefined) return;
-    rememberSharedDeck(() => localStorage, sharedKey, {
+    rememberSharedDeck(device, sharedKey, {
       url,
       name,
-      ...(known ? { owner: known } : {}),
+      ...(owner ? { owner } : {}),
       opened: Date.now(),
     });
-  }, [foreign, name, known, url, sharedKey]);
+  }, [foreign, name, owner, url, sharedKey, device]);
   const onPrivate = useCallback(
     (address: string) =>
       setHidden((before) => (before.includes(address) ? before : [...before, address])),
@@ -147,6 +157,14 @@ export function OpenDeck({
     () => accessRequestProps(session, url, capabilities),
     [session, url, capabilities],
   );
+  if (!allowedAddress)
+    return (
+      <Page
+        title="This link can't be opened"
+        body="Presentations from other people open from a public address that starts with https://. Ask for a new link."
+        onBack={onBack}
+      />
+    );
   if (!item) {
     if (failure === undefined) return <Opening />;
     const grant = sharedLinkGrant(session, url, failure);
@@ -204,7 +222,8 @@ export function OpenDeck({
   const notice = foreign && (
     <div className="sld-shared-notice">
       <p>
-        <strong>{owner}</strong> shared this presentation.{" "}
+        <strong>{owner ?? new URL(url).host}</strong>
+        {owner && ` (${new URL(url).host})`} shared this presentation.{" "}
         {turnedAway
           ? "Your changes can't be saved to it any more. They are kept on this device."
           : readOnly

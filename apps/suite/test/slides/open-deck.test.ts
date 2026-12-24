@@ -34,7 +34,7 @@ const failed = (status: number) => Object.assign(new Error("no"), { status });
 const read = vi.fn<(url: string) => Promise<StoredDeck>>();
 const grant = vi.fn(async (_address: string) => ({ revoke: vi.fn() }));
 let store: SlidesStore;
-async function open(mode = "solid") {
+async function open(mode = "solid", url = "https://alice.example/slides/plan.ttl") {
   const repository = {
     container: "https://bob.example/slides/",
     isOwn: (address: string) => address.startsWith("https://bob.example/"),
@@ -52,7 +52,15 @@ async function open(mode = "solid") {
   const view = await mount(
     h(
       SlidesContext,
-      { value: { store, repository, session, sharedKey: "shared" } as never },
+      {
+        value: {
+          store,
+          repository,
+          session,
+          sharedKey: "shared",
+          device: () => localStorage,
+        } as never,
+      },
       h(OpenDeck, { url, onBack: vi.fn(), onOpen: vi.fn() }),
     ),
   );
@@ -86,7 +94,7 @@ it("asks before a private presentation learns who the reader is", async () => {
   await press("Open with your account");
   expect(grant.mock.calls).toEqual([[url]]);
   expect(canWrite()).toBe("false");
-  expect(view.host.textContent).toContain("Alice Wilder shared this presentation.");
+  expect(view.host.textContent).toContain("Alice Wilder (alice.example) shared this presentation.");
   expect(readSharedDecks(() => localStorage, "shared")[0]).toMatchObject({
     url,
     name: "Plan",
@@ -126,6 +134,12 @@ it("asks for private pictures by exact address, and for nothing where consent is
   const demo = await open("demo");
   expect(demo.button("Can you edit this? Open it with your account")).toBeUndefined();
   await demo.view.unmount();
+});
+it("asks nothing of an address that isn't public", async () => {
+  const { view } = await open("solid", "http://192.168.0.1/slides/plan.ttl");
+  expect(view.host.textContent).toContain("This link can't be opened");
+  expect(read).not.toHaveBeenCalled();
+  await view.unmount();
 });
 it("explains a presentation that can't be opened", async () => {
   for (const [status, words] of [

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+
 import { newDeck, newSlide, type Slide } from "@jeswr/solid-slides";
 import { afterEach, expect, it, vi } from "vitest";
 import { choosePicture } from "../../src/apps/slides/lib/data/pictures";
@@ -26,6 +27,7 @@ import {
   UNTITLED,
 } from "../../src/apps/slides/lib/templates";
 import { whenChanged } from "../../src/apps/slides/lib/when";
+import { formatDay } from "../../src/lib/dates";
 import "../drive-ui-dom";
 
 afterEach(() => {
@@ -118,8 +120,8 @@ it("says when something changed the way people do", () => {
   expect(at(2026, 2, 11, 1, 0)).toBe("8 hours ago");
   expect(at(2026, 2, 10, 23, 0)).toBe("yesterday");
   expect(at(2026, 2, 8, 9, 0)).toBe("3 days ago");
-  expect(at(2026, 2, 4, 9, 0)).toBe("4 March");
-  expect(at(2025, 2, 4, 9, 0)).toBe("4 March 2025");
+  expect(at(2026, 2, 4, 9, 0)).toBe(formatDay("2026-03-04"));
+  expect(at(2025, 2, 4, 9, 0)).toBe(formatDay("2025-03-04"));
 });
 
 it("accepts pictures dropped or pasted, and says why another file can't be added", () => {

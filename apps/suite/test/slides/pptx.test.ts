@@ -3,12 +3,13 @@
 // AUTHORED-BY Claude Opus 5.6
 import { type Deck, newDeck, newSlide, type Slide } from "@jeswr/solid-slides";
 import { strFromU8, unzipSync } from "fflate";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   collectPptxImages,
   deckToPptx,
   imageSize,
   isPptxImageType,
+  PPTX_IMAGE_BYTES,
   type PptxImage,
   pptxExportWarning,
   xmlText,
@@ -419,6 +420,20 @@ it("collects each needed picture once and counts the ones it has to skip", async
   expect(imageSize(result.images.get(image) as PptxImage)).toEqual({ width: 8, height: 4 });
   expect(result.skipped).toBe(3);
   expect(await collectPptxImages(deck([]), read)).toEqual({ images: new Map(), skipped: 0 });
+});
+it("stops reading pictures once a file would be too large", async () => {
+  const read = vi.fn(async () => {
+    const blob = new Blob([png(8, 4).bytes as BlobPart], { type: "image/png" });
+    Object.defineProperty(blob, "size", { value: PPTX_IMAGE_BYTES });
+    return blob;
+  });
+  const many = Array.from({ length: 40 }, (_, at) =>
+    slide(`s${at}`, at, { layout: "image", image: `https://pod.example/${at}.png` }),
+  );
+  const { images, skipped } = await collectPptxImages(deck(many), read);
+  expect(images.size).toBe(1);
+  expect(skipped).toBe(39);
+  expect(read.mock.calls.length).toBeLessThan(10);
 });
 it("warns about skipped images and drawings the export leaves out (review L3)", () => {
   const board = "https://pod.example/whiteboard/board.ttl";
