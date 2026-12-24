@@ -2,6 +2,7 @@
 interface Holder {
   unsaved(): boolean;
   within: string | undefined;
+  save: (() => Promise<boolean>) | undefined;
 }
 const holders = new Map<object, Holder>();
 
@@ -22,11 +23,32 @@ const EXPECT_MS = 1_000;
 const historyEntries = () => (window as { navigation?: HistoryEntries }).navigation;
 const pageOf = (url: string | null) => url?.split("#")[0];
 const isWithin = (path: string, app: string) => path === app || path.startsWith(`${app}/`);
-/** Whether a move to `path` would lose something. */
-const wouldLose = (path: string) =>
-  [...holders.values()].some(
+/** What a move to `path` would lose. */
+const lostBy = (path: string) =>
+  [...holders.values()].filter(
     ({ unsaved, within }) => !(within && isWithin(path, within)) && unsaved(),
   );
+const unsavedHolders = () => [...holders.values()].filter(({ unsaved }) => unsaved());
+
+/** How long a move waits for the work to be saved before it asks after all. */
+export const SAVE_WAIT_MS = 10_000;
+/** Saves the work of all of them, or undefined when one of them can't. Resolves whether it worked. */
+function saveAll(losing: Holder[]): Promise<boolean> | undefined {
+  const saves = losing.flatMap(({ save }) => (save ? [save] : []));
+  if (saves.length < losing.length) return undefined;
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, SAVE_WAIT_MS, false);
+    void Promise.all(saves.map((save) => save()))
+      .then(
+        (saved) => saved.every(Boolean),
+        () => false,
+      )
+      .then((saved) => {
+        clearTimeout(timer);
+        resolve(saved);
+      });
+  });
+}
 
 /** The entry that the last move left, noted while something could be lost. */
 let left: HistoryEntry | undefined;
@@ -74,7 +96,14 @@ function returnTo(entry: HistoryEntry, entries: HistoryEntries) {
   finished.catch(() => {});
 }
 
+/** Back has moved the address and waits for the work to be saved; the page is still there. */
+let saving = false;
+
 function back(event: Event) {
+  if (saving) {
+    event.stopImmediatePropagation();
+    return;
+  }
   const from = left;
   left = undefined;
   if (restoring.take()) {
@@ -84,14 +113,35 @@ function back(event: Event) {
     if (stayOn && entries && entries.currentEntry?.key !== stayOn.key) returnTo(stayOn, entries);
     return;
   }
-  if (agreed.take() || !wouldLose(window.location.pathname)) return;
+  const losing = agreed.take() ? [] : lostBy(window.location.pathname);
+  if (!losing.length) return;
   const entries = historyEntries();
   const to = entries?.currentEntry;
   // A link to a heading is the same page: nothing is lost.
   if (from && to ? pageOf(from.url) === pageOf(to.url) : held === pageOf(window.location.href))
     return;
+  const saved = saveAll(losing);
+  if (saved) {
+    event.stopImmediatePropagation();
+    saving = true;
+    void saved.then((worked) => {
+      saving = false;
+      if (!worked && !window.confirm(LEAVE_QUESTION)) {
+        stay(from, entries);
+        return;
+      }
+      // The router has not heard of the move yet.
+      agreed.start();
+      window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
+    });
+    return;
+  }
   if (window.confirm(LEAVE_QUESTION)) return;
   event.stopImmediatePropagation();
+  stay(from, entries);
+}
+
+function stay(from: HistoryEntry | undefined, entries: HistoryEntries | undefined) {
   stayOn = from;
   if (from && entries) {
     returnTo(from, entries);
@@ -122,10 +172,13 @@ export function watchHistory(): void {
  *
  * `within` is the path of an app that keeps the work going while its own pages change, such as
  * "/photos": Back and Forward between those pages lose nothing, so they don't ask.
+ *
+ * `save` keeps the work and resolves whether that worked. With it, a move inside the suite saves
+ * and goes, and asks only when saving failed. Closing the page still asks: it can't wait.
  */
 export function warnBeforeLeaving(
   unsaved: () => boolean = () => true,
-  { within }: { within?: string } = {},
+  { within, save }: { within?: string; save?: () => Promise<boolean> } = {},
 ): () => void {
   const warn = (event: BeforeUnloadEvent) => {
     if (!holders.has(warn) || !unsaved()) return;
@@ -137,7 +190,7 @@ export function warnBeforeLeaving(
     held = pageOf(window.location.href);
     historyEntries()?.addEventListener("currententrychange", moved);
   }
-  holders.set(warn, { unsaved, within });
+  holders.set(warn, { unsaved, within, save });
   window.addEventListener("beforeunload", warn);
   return () => {
     holders.delete(warn);
@@ -148,7 +201,7 @@ export function warnBeforeLeaving(
   };
 }
 
-export const leavingNeedsWarning = () => [...holders.values()].some(({ unsaved }) => unsaved());
+export const leavingNeedsWarning = () => unsavedHolders().length > 0;
 
 /**
  * Everything unsaved has been given up, so the next close of the page asks nothing. Some apps
@@ -169,11 +222,31 @@ export function answerLeaving(question: (go: () => void) => void): () => void {
   };
 }
 
-/** Moves within the app: at once, after the app's own question, or by a load that asks. */
+/** The last move that waits for a save; an earlier one is no longer wanted. */
+let waiting: object | undefined;
+
+/** Moves within the app: at once, once saved, after the app's own question, or by a load that asks. */
 export function leaveBy(go: () => void, load: () => void): void {
-  if (!leavingNeedsWarning()) go();
-  else if (ask) ask(go);
-  else load();
+  waiting = undefined;
+  const losing = unsavedHolders();
+  if (!losing.length) {
+    go();
+    return;
+  }
+  const question = () => (ask ? ask(go) : load());
+  const saved = saveAll(losing);
+  if (!saved) {
+    question();
+    return;
+  }
+  const move = {};
+  waiting = move;
+  void saved.then((worked) => {
+    if (waiting !== move) return;
+    waiting = undefined;
+    if (worked) go();
+    else question();
+  });
 }
 
 /** Back, for the phone's own button. An answer to the app's question is not asked for again. */
