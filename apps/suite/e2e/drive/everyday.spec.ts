@@ -225,7 +225,7 @@ test("documents from other apps are listed by title, and the whole pod can be br
   await page.goto("/drive/search?q=harbour");
   await expect(row(page, "Harbour Map brief")).toBeVisible();
   await expect(
-    page.getByRole("link", { name: "Search inside files and other apps" }),
+    page.getByRole("link", { name: "Search all your apps" }),
   ).toBeVisible();
 });
 

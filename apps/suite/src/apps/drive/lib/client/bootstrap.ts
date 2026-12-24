@@ -68,7 +68,14 @@ export function driveBootstrapFetch(transport: typeof fetch, storageUrl: string)
       response: async (response) => response,
     });
     if (response.ok) {
-      capture(url, response);
+      const etag = response.headers.get("etag");
+      // Community Solid Server's answer to a PUT doesn't name the access document. Taking that as
+      // "has none" would refuse the next write, so ask while it is still the version just made.
+      const named =
+        etag && access.endpointCapture(url, response.headers).endpoint === null
+          ? await http(url, { method: "HEAD", cache: "no-store" })
+          : response;
+      capture(url, named.headers.get("etag") === etag ? named : response);
       approved.set(url, response.headers.get("etag"));
     }
     return response;
