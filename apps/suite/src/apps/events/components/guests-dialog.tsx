@@ -27,6 +27,7 @@ import { count } from "../lib/format";
 import { inviteesFrom } from "../lib/forms";
 import { useEvents } from "../state/events-context";
 import { GuestPicker } from "./guest-picker";
+import { InviteInstead } from "./invite-instead";
 import { sendInvitations } from "./send-invitations";
 
 export const guestName = (guest: InviteeData) => guest.displayName ?? shortWebId(guest.webId);
@@ -107,6 +108,7 @@ export function GuestsDialog({
           value={people}
           onChange={setPeople}
           exclude={invitees.map(({ webId }) => webId)}
+          instead={(person) => <InviteInstead person={person} event={event} />}
         />
         {!draft && (
           <Label className="ev-check">

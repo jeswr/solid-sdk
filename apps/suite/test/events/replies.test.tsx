@@ -2,7 +2,7 @@
 import { type Reply, type ReplyList, RSVP_RESPONSE, readReplies } from "@jeswr/solid-events";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ContactsModel } from "../../src/apps/contacts/lib/model/book";
-import { type Contacts, useContacts } from "../../src/apps/events/state/contacts";
+import { type Contacts, emailsOf, useContacts } from "../../src/apps/events/state/contacts";
 import { allRead, useReplies } from "../../src/apps/events/state/replies";
 import type { PodSession } from "../../src/lib/session/pod-session";
 import { act, deferred, h, mount } from "../drive-ui-dom";
@@ -132,6 +132,16 @@ it("offers contacts who have a WebID by name, read once per session from this po
     await model.createContact(await model.loadAddressBook(model.bookUrl), {
       name,
       webId: `https://${name.slice(0, 3).toLowerCase()}.example/me`,
+      emails: name === "Ann First" ? ["ann@example.org", "other@example.org"] : [],
+    });
+  await model.createContact(await model.loadAddressBook(model.bookUrl), {
+    name: "Myself",
+    webId: mine.webId,
+  });
+  for (const name of ["Paper Two", "Paper One"])
+    await model.createContact(await model.loadAddressBook(model.bookUrl), {
+      name,
+      emails: [`${name.slice(-3).toLowerCase()}@example.org`],
     });
   counted.reset();
   const view = await mount(h(People, { session: mine, on: false }));
@@ -145,6 +155,11 @@ it("offers contacts who have a WebID by name, read once per session from this po
   expect(names).toEqual(expect.arrayContaining(["Ann First", "Zed Last"]));
   expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
   expect(contacts.people.some(({ webId }) => webId === mine.webId)).toBe(false);
+  // Somebody without an account can't be a guest, but is known, so that this can be said.
+  expect(contacts.withoutAccount.filter(({ displayName }) => /^Paper/.test(displayName))).toEqual([
+    { displayName: "Paper One", emails: ["one@example.org"] },
+    { displayName: "Paper Two", emails: ["two@example.org"] },
+  ]);
   await view.unmount();
   const trips = counted.trips.length;
   await mount(h(People, { session: mine, on: true }));
@@ -152,7 +167,12 @@ it("offers contacts who have a WebID by name, read once per session from this po
     await act(async () => {});
     expect(contacts.status).toBe("ready");
   });
+  expect(
+    await emailsOf(mine, ["https://ann.example/me", "https://zed.example/me", undefined]),
+  ).toEqual(["ann@example.org"]);
   expect(counted.trips).toHaveLength(trips);
+  const unreadable = { ...mine, fetch: async () => new Response(null, { status: 500 }) };
+  expect(await emailsOf(unreadable as PodSession, ["https://ann.example/me"])).toEqual([]);
 });
 it("says when contacts cannot be read, tries again next time, and ignores a late answer", async () => {
   const { session } = await countedPod();

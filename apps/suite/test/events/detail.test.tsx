@@ -88,6 +88,11 @@ vi.mock("@/shell/app-frame", () => ({
 vi.mock("@/apps/calendar/components/add-to-calendar", () => ({
   AddToCalendar: () => h("button", { type: "button" }, "Add to calendar"),
 }));
+const after = vi.hoisted(() => ({ cancelling: vi.fn() }));
+vi.mock("../../src/apps/events/components/send-invitations", async (original) => ({
+  ...(await original<typeof import("../../src/apps/events/components/send-invitations")>()),
+  afterCancelling: after.cancelling,
+}));
 const context = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock("../../src/apps/events/state/events-context", () => ({ useEvents: () => context.value }));
 
@@ -131,6 +136,7 @@ const press = async (host: ParentNode, label: string) => {
 beforeEach(() => {
   vi.mocked(readReplies).mockReset().mockResolvedValue(page);
   read.invitation.mockReset();
+  after.cancelling.mockReset();
   for (const notice of Object.values(notices)) notice.mockReset();
   localStorage.clear();
 });
@@ -468,6 +474,51 @@ it("asks before it cancels, and deletes only a draft or a cancelled event", asyn
     await press(view.host.querySelector('[role="dialog"]') as Element, "Delete");
     expect(onDeleted).toHaveBeenCalledTimes(expected);
   }
+});
+it("tells guests about a cancellation only when that is ticked, and only once it is saved", async () => {
+  const controller = organise({}, [guest("cleo", "Cleo"), guest("maya", "Maya")]);
+  vi.mocked(readReplies).mockResolvedValue({
+    ...page,
+    total: 1,
+    replies: [reply("Tavi")],
+  });
+  const view = await mount(detail({ ...event, visibility: "link" }));
+  const dialog = () => view.host.querySelector('[role="dialog"]') as Element;
+  const tick = () => dialog().querySelector('input[type="checkbox"]') as HTMLInputElement;
+  await press(view.host, "Cancel event");
+  expect(tick().checked).toBe(false);
+  expect(tick().parentElement?.textContent).toBe("Tell 2 guests in their Solid inboxes");
+  // Not saved: nothing is said to anybody.
+  await click(tick());
+  await press(dialog(), "Cancel event");
+  expect(after.cancelling).not.toHaveBeenCalled();
+  const saved = { ...event, eventStatus: EVENT_STATUS.cancelled };
+  controller.saved.mockReturnValue(saved);
+  await press(view.host, "Cancel event");
+  // Never still ticked from the last time.
+  expect(tick().checked).toBe(false);
+  await click(tick());
+  await press(dialog(), "Cancel event");
+  expect(after.cancelling).toHaveBeenCalledWith(expect.anything(), saved, {
+    guests: [expect.objectContaining({ displayName: "Cleo" }), expect.anything()],
+    tell: true,
+    rest: "Anyone else who replied through the link hasn't been told.",
+  });
+});
+it("offers to tell nobody when no guest has an inbox to write to", async () => {
+  const controller = organise();
+  controller.saved.mockReturnValue({ ...event, eventStatus: EVENT_STATUS.cancelled });
+  const view = await mount(detail());
+  await press(view.host, "Cancel event");
+  const dialog = view.host.querySelector('[role="dialog"]') as Element;
+  expect(dialog.querySelector("input")).toBeNull();
+  expect(dialog.textContent).toContain("Guests aren't told automatically");
+  await press(dialog, "Cancel event");
+  expect(after.cancelling).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
+    guests: [],
+    tell: false,
+    rest: undefined,
+  });
 });
 it("publishes a draft after asking, then tells the guests and names anyone it could not reach", async () => {
   const guests = [guest("cleo", "Cleo"), guest("maya", "Maya")];
