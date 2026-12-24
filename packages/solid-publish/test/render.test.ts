@@ -260,6 +260,17 @@ describe("a site of pages, without a post", () => {
     const shown = { ...about, image: undefined, body: "x" };
     expect(renderIndex(site, [shown])).not.toContain('class="cover"');
   });
+  it("does not show a cover twice, and describes the site with the page's own summary", () => {
+    const inText = { ...about, summary: "Who we are", body: `![Hut](${about.image})` };
+    const html = renderIndex({ ...site, description: "" }, [inText], [inText]);
+    expect(html).not.toContain('class="cover"');
+    expect(html.match(/<img /g)).toHaveLength(1);
+    expect(html).toContain('<meta name="description" content="Who we are">');
+    // With nothing to go on, it says nothing.
+    expect(renderIndex({ ...site, description: "" }, [])).toContain(
+      'name="description" content=""',
+    );
+  });
 });
 it("lines up the columns of a table, and keeps nothing else of a cell", () => {
   const html = renderMarkdown(
