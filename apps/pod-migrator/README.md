@@ -10,7 +10,9 @@ Two independent `@jeswr/pod-auth` sessions use `@jeswr/app-session` for restore,
 remembered accounts and explicit issuer choice. Source pod and Destination pod each render the
 shared two-step SignInCard; the destination's form appears once the source is connected. Each page-lifetime core has its own popup callback
 (`<base>callback/source/` or `<base>callback/target/`) and its own credential namespace, derived
-by pod-auth from the client ID and redirect URI. Only one popup login can run at a time.
+by pod-auth from the client ID and redirect URI. The app starts one
+sign-in at a time. A session that expires during a run opens its own sign-in window, so both
+sessions keep their sign-in elements on the page after the cards are hidden.
 Signing out of one account leaves the other signed in. Storage comes from the authenticated
 WebID subject’s `pim:storage`, with a required choice when several roots exist. A profile that
 names none falls back to the storage pod-auth found to hold the WebID document. Swapping

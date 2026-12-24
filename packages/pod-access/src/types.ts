@@ -46,6 +46,8 @@ export interface ReportItem {
   kind: ReportKind;
   severity: "info" | "needs-decision";
   resourceUrl: string;
+  /** The group this item is about, with its current members when they could be read. */
+  group?: { url: string; members?: readonly string[] };
   title: string;
   explanation: string;
   sourceRuleTurtle?: string;

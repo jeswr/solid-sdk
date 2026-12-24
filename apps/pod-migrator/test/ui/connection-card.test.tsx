@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ConnectionState } from "../../src/auth/connections.js";
 import { ConnectionCard } from "../../src/ui/ConnectionCard.js";
@@ -95,6 +95,24 @@ describe("server identity on connection cards", () => {
     view.rerender(card(false));
     await waitFor(() => expect(screen.getByRole("textbox", { name: "WebID" })).toBeVisible());
     expect(screen.queryByText(/in the next step/)).not.toBeInTheDocument();
+  });
+
+  it("says when signing out failed, also before this account's step", async () => {
+    const auth = fakeAuth();
+    auth.logout.mockRejectedValue(new Error("offline"));
+    const connection = connectionFor("target", auth);
+    render(
+      <ConnectionCard
+        connection={connection}
+        state={{ ...connected, status: "signed-out", root: null, roots: [], webId: null }}
+        side="target"
+        disabled={false}
+        later
+      />,
+    );
+    await waitFor(() => expect(auth.restore).toHaveBeenCalled());
+    await act(async () => connection.logout().catch(() => {}));
+    expect(await screen.findByRole("alert")).toBeVisible();
   });
 
   it("keeps an unknown-target plan actionable and offers no writable resolution", () => {

@@ -6,6 +6,7 @@ import {
   MigrationAborted,
   planMigration,
 } from "../../src/engine/index.js";
+import { ownerPolicy } from "../../src/engine/policy.js";
 import { acl, grant, pods, policy, resolve, stranger } from "./helpers.js";
 
 describe("migration with an independently enforcing LDP server", () => {
@@ -150,6 +151,86 @@ describe("migration with an independently enforcing LDP server", () => {
     });
     expect(updated.failed).toEqual([]);
     expect(new TextDecoder().decode(target.data.get(`${target.root}existing`)?.bytes)).toBe("new");
+  });
+
+  describe("a folder the destination already has", () => {
+    async function existing(system: "wac" | "acp") {
+      const { source, target } = await pods("wac", system);
+      for (const pod of [source, target]) pod.store(`${pod.root}notes/`, "", "text/turtle");
+      source.store(`${source.root}notes/a`, "first");
+      source.store(`${source.root}notes/deep/`, "", "text/turtle");
+      source.store(`${source.root}notes/deep/b`, "second");
+      const own = ownerPolicy(target.owner, true);
+      target.setAcl(`${target.root}notes/`, await acl(target, `${target.root}notes/`, own));
+      return { source, target, sides: { source: source.side(), target: target.side() } };
+    }
+
+    it.each([
+      "wac",
+      "acp",
+    ] as const)("keeps it untouched and copies into it (%s)", async (system) => {
+      const { target, sides } = await existing(system);
+      const before = structuredClone(target.access.get(target.acl(`${target.root}notes/`)));
+      const plan = await planMigration(sides);
+      const item = plan.report.find((entry) => entry.kind === "target-exists");
+      expect(item?.options.map((option) => option.id)).toEqual(["per-resource", "skip", "abort"]);
+      const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+      expect(result.failed).toEqual([]);
+      expect(result.verified).toBe(true);
+      expect(result.copied.sort()).toEqual([`${target.root}notes/a`, `${target.root}notes/deep/b`]);
+      expect(result.skipped).toContainEqual({
+        url: item?.resourceUrl,
+        reason: "Already at the destination; kept as it is",
+      });
+      expect(target.access.get(target.acl(`${target.root}notes/`))).toEqual(before);
+      expect(result.aclWritten).not.toContain(target.acl(`${target.root}notes/`));
+      expect((await target.permissions(`${target.root}notes/a`)).size).toBe(0);
+    });
+
+    it("leaves out everything inside only when asked to", async () => {
+      const { sides } = await existing("wac");
+      const plan = await planMigration(sides);
+      const result = await executeMigration(
+        finalizePlan(plan, resolve(plan, { "target-exists": "skip" })),
+        sides,
+      );
+      expect(result.copied).toEqual([]);
+    });
+
+    it("refuses before any write when the folder is open to more people than its new files", async () => {
+      const { target, sides } = await existing("wac");
+      const folder = `${target.root}notes/`;
+      const open = policy(grant(undefined, { appliesTo: "both" }));
+      target.setAcl(folder, await acl(target, folder, open));
+      const plan = await planMigration(sides);
+      expect(() => finalizePlan(plan, resolve(plan))).toThrow("widens");
+      expect(target.requests.some((request) => request.method === "PUT")).toBe(false);
+    });
+
+    it("refuses when the folder is opened up between the review and the run", async () => {
+      const { target, sides } = await existing("wac");
+      const folder = `${target.root}notes/`;
+      const plan = await planMigration(sides);
+      const executable = finalizePlan(plan, resolve(plan));
+      target.setAcl(
+        folder,
+        await acl(target, folder, policy(grant(undefined, { appliesTo: "both" }))),
+      );
+      const result = await executeMigration(executable, sides);
+      expect(result.verified).toBe(false);
+      expect(result.copied).toEqual([]);
+      expect(target.requests.some((request) => request.method === "PUT")).toBe(false);
+    });
+
+    it("copies a whole pod into an empty folder made for it", async () => {
+      const { source, target } = await pods("wac", "wac");
+      source.store(`${source.root}a`, "first");
+      target.store(`${target.root}new/`, "", "text/turtle");
+      const sides = { source: source.side(), target: target.side() };
+      const plan = await planMigration({ ...sides, targetContainer: `${target.root}new/` });
+      const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+      expect(result.copied).toEqual([`${target.root}new/a`]);
+    });
   });
 
   it("refuses unsafe inherited target access before any write", async () => {

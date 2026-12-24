@@ -13,6 +13,7 @@ export function ConnectionCard({
   side,
   disabled,
   later = false,
+  hidden = false,
 }: {
   connection: PodConnection;
   state: ConnectionState;
@@ -20,6 +21,8 @@ export function ConnectionCard({
   disabled: boolean;
   /** This account is for the next step, so its sign-in form is not shown yet. */
   later?: boolean;
+  /** Hides the card but keeps its sign-in window, which a long run may need again. */
+  hidden?: boolean;
 }) {
   return (
     // One grid cell: the session provider also renders its sign-in window element.
@@ -36,6 +39,7 @@ export function ConnectionCard({
           side={side}
           disabled={disabled}
           later={later}
+          hidden={hidden}
         />
       </SessionProvider>
     </div>
@@ -48,6 +52,7 @@ function ConnectionContent({
   side,
   disabled,
   later = false,
+  hidden = false,
 }: {
   connection: PodConnection;
   state: ConnectionState;
@@ -55,6 +60,8 @@ function ConnectionContent({
   disabled: boolean;
   /** This account is for the next step, so its sign-in form is not shown yet. */
   later?: boolean;
+  /** Hides the card but keeps its sign-in window, which a long run may need again. */
+  hidden?: boolean;
 }) {
   const session = useSession();
   useEffect(() => {
@@ -66,6 +73,7 @@ function ConnectionContent({
     <section
       className={`connection-card ${state.root ? "is-connected" : ""}`}
       aria-label={`${side} connection`}
+      hidden={hidden}
     >
       <div className="card-top">
         <span className="eyebrow">{title}</span>
@@ -153,6 +161,11 @@ function ConnectionContent({
       )}
       {!state.webId && later && !pending && (
         <p className="muted">You’ll sign in to this account in the next step.</p>
+      )}
+      {!state.webId && later && session.error && (
+        <p className="notice error" role="alert">
+          {session.error}
+        </p>
       )}
       {!state.webId && !later && (session.ready || session.startupFailed) && (
         <fieldset className="connection-sign-in" disabled={disabled}>

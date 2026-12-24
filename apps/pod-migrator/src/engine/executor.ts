@@ -104,7 +104,10 @@ export async function executeMigration(
   for (const entry of resources.filter((entry) => entry.skipped))
     result.skipped.push({
       url: entry.state.resource.sourceUrl,
-      reason: "Skipped by review decision",
+      reason:
+        entry.decision === "per-resource"
+          ? "Already at the destination; kept as it is"
+          : "Skipped by review decision",
     });
   const context = {
     sourceOwner: state.source.ownerWebId,

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
-// The built app and two real Community Solid Servers, each on its own HTTPS hostname as on a
+// The built app and two real Community Solid Servers, the old one with Access Control Policies and
+// the new one with Web Access Control, each on its own HTTPS hostname as on a
 // deployment. The servers dereference the app's Client Identifier Document, and the browser runs
 // real sign-in, DPoP and access control against them. Nothing is stubbed.
 import { execFileSync, fork } from "node:child_process";
@@ -124,7 +125,10 @@ export async function startStack(): Promise<Stack> {
         mkdirSync(data);
         const child = fork(
           join(root, "test/css/server-process.mjs"),
-          ["@css:config/file.json", `${podPort}`, data, `${origin}/`],
+          [
+            `@css:config/${origin === OLD_ORIGIN ? "file-acp" : "file"}.json`,
+            ...[`${podPort}`, data, `${origin}/`],
+          ],
           {
             stdio: ["ignore", "inherit", "inherit", "ipc"],
             // Sends the server's own requests for .test names to the terminator above.

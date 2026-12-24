@@ -9,9 +9,14 @@ const PAGE = 100;
 const grouped = (items: readonly Item[], key: (item: Item) => string) => [
   ...Map.groupBy(items, key).values(),
 ];
+const isFolder = (item: Item) => item.kind === "target-exists" && item.resourceUrl.endsWith("/");
 /** Items about the same thing that offer the same options are one question. */
 const questionKey = (item: Item) =>
-  JSON.stringify([item.kind, item.recommended, item.options.map((option) => option.id)]);
+  JSON.stringify([
+    ...[item.kind, item.recommended, item.options.map((option) => option.id), isFolder(item)],
+    // Who gets access must never hide behind another group's name.
+    ...[item.group?.url, item.group?.members],
+  ]);
 
 function places(items: readonly Item[], root: string): string {
   const paths = [...new Set(items.map((item) => podPath(item.resourceUrl, root)))];
@@ -40,7 +45,7 @@ function ItemList({
       <summary>{label}</summary>
       {open && (
         <ul className="report-list">
-          {items.slice(0, limit).map((item) => {
+          {items.slice(0, limit).map((item, index) => {
             const path = podPath(item.resourceUrl, root);
             return (
               <li key={item.id}>
@@ -57,7 +62,7 @@ function ItemList({
                 )}
                 {onChange && (
                   <select
-                    aria-label={`Choice for ${path}`}
+                    aria-label={`Choice ${index + 1}: ${path}`}
                     value={resolutions[item.id] ?? ""}
                     onChange={(event) =>
                       onChange({ ...resolutions, [item.id]: event.target.value as OptionId })
@@ -68,7 +73,7 @@ function ItemList({
                     </option>
                     {item.options.map((option) => (
                       <option key={option.id} value={option.id}>
-                        {optionWords(item.kind, option.id).label}
+                        {optionWords(item.kind, option.id, isFolder(item)).label}
                       </option>
                     ))}
                   </select>
@@ -109,12 +114,21 @@ function Question({
         <span className="report-path">{where}</span>
         {waiting > 0 && <span className="badge attention">Your choice needed</span>}
       </div>
+      {first.group && (
+        <p className="report-group-members">
+          Group: {first.group.url}
+          <br />
+          {first.group.members
+            ? `Members today: ${first.group.members.join(", ") || "none"}`
+            : "Its members could not be read."}
+        </p>
+      )}
       <fieldset className="report-options">
         <legend>
           {title}: {where}
         </legend>
         {first.options.map((option) => {
-          const { label, effect } = optionWords(first.kind, option.id);
+          const { label, effect } = optionWords(first.kind, option.id, isFolder(first));
           return (
             <label className="radio-option" key={option.id}>
               <input
@@ -171,13 +185,15 @@ export function PlanReport({
   const notes = plan.report.filter((item) => item.severity === "info");
   return (
     <div className="report-groups">
-      {plan.targetSystem === "unknown" && (
-        <p className="notice" role="alert">
-          The destination’s permission system or server type could not be confirmed, so this
-          migration cannot run safely. Go back to options to reconnect or choose another target. For
-          an ACP pod, ask your provider to expose the X-Powered-By response header through CORS.
-        </p>
-      )}
+      {plan.targetSystem === "unknown" &&
+        !plan.report.some((item) => item.kind === "resource-unreadable") && (
+          <p className="notice" role="alert">
+            The destination’s permission system or server type could not be confirmed, so this
+            migration cannot run safely. Go back to options to reconnect or choose another target.
+            For an ACP pod, ask your provider to expose the X-Powered-By response header through
+            CORS.
+          </p>
+        )}
       {grouped(questions, (item) => item.kind).map((ofKind) => {
         const { kind } = ofKind[0] as Item;
         const { title, about } = kindWords[kind];

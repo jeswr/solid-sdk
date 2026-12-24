@@ -13,6 +13,11 @@ interface KindWords {
   options?: Partial<Record<OptionId, Words>>;
 }
 
+const leaveOutFolder: Words = {
+  label: "Leave out everything in it",
+  effect: "Nothing inside is copied, whatever you choose for those files.",
+};
+
 const leaveOutAccess: Words = {
   label: "Leave out this access",
   effect: "The people in the rule lose it. No one gains access.",
@@ -20,7 +25,7 @@ const leaveOutAccess: Words = {
 const unreadable: KindWords["options"] = {
   skip: {
     label: "Don’t copy it",
-    effect: "For a folder, nothing inside it is copied either.",
+    effect: "For a folder inside the pod, nothing in it is copied either.",
   },
   "owner-only": {
     label: "Copy it, private to you",
@@ -66,8 +71,11 @@ export const kindWords: Record<ReportKind, KindWords> = {
     options: {
       skip: {
         label: "Keep what is already there",
-        effect:
-          "The old pod’s version is not copied. For a folder, nothing inside it is copied either. To copy everything, go back and choose an empty target folder.",
+        effect: "The old pod’s version is not copied.",
+      },
+      "per-resource": {
+        label: "Copy into the folder that is there",
+        effect: "The folder keeps its own permissions. Each copied file gets its own.",
       },
     },
   },
@@ -121,7 +129,8 @@ export const kindWords: Record<ReportKind, KindWords> = {
   },
   "resource-unreadable": {
     title: "A file that can’t be read",
-    about: "The plan stopped here. Check that you can open this file in the old pod, then retry.",
+    about:
+      "The plan stopped here. Check that the account for its pod can open it, then create the plan again.",
   },
   "acl-system-unknown": {
     title: "Unrecognized permission system",
@@ -132,16 +141,19 @@ export const kindWords: Record<ReportKind, KindWords> = {
     about: "Access the old pod gave to its owner goes to your new account.",
   },
   "source-owner-kept": {
-    title: "Your old account can still open the copies",
-    about: "Remove its access after the move if you no longer use it.",
+    title: "Your old account keeps its access to the copies",
+    about:
+      "It can do there what it can do in the old pod, which may include editing. Remove its access after the move if you no longer use it.",
   },
   "metadata-skipped": {
-    title: "Server settings files are not copied",
-    about: "Permissions are set up separately in the new pod.",
+    title: "Server settings and descriptions are not copied",
+    about:
+      "Permissions are set up separately in the new pod. Descriptions the old server kept beside a file are left behind.",
   },
 };
 
-export function optionWords(kind: ReportKind, option: OptionId): Words {
+export function optionWords(kind: ReportKind, option: OptionId, folder = false): Words {
+  if (folder && kind === "target-exists" && option === "skip") return leaveOutFolder;
   return kindWords[kind].options?.[option] ?? options[option];
 }
 

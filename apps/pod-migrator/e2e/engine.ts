@@ -25,18 +25,22 @@ export async function planMigration({ onProgress }: { onProgress?: (progress: un
       ),
       ...["contacts/", "profile/", "settings/"].map((path) =>
         reportItem("target-exists", root + path, "This target path already exists.", [
+          "per-resource",
           "skip",
           "abort",
         ]),
       ),
-      reportItem(
-        "group-unsupported",
-        `${root}shared/`,
-        "ACP has no WAC groups. Publicly readable current members: https://bob.example/#me.",
-        ["skip", "expand", "abort"],
-        "0",
-        "@prefix acl: <http://www.w3.org/ns/auth/acl#>. <#friends> acl:mode acl:Read.",
-      ),
+      {
+        ...reportItem(
+          "group-unsupported",
+          `${root}shared/`,
+          "ACP has no WAC groups. Publicly readable current members: https://bob.example/#me.",
+          ["skip", "expand", "abort"],
+          "0",
+          "@prefix acl: <http://www.w3.org/ns/auth/acl#>. <#friends> acl:mode acl:Read.",
+        ),
+        group: { url: `${root}groups#friends`, members: ["https://bob.example/#me"] },
+      },
       ...Array.from({ length: 128 }, (_, index) =>
         reportItem(
           "source-owner-kept",

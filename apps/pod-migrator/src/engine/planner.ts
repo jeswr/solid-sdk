@@ -366,10 +366,14 @@ async function buildPlan(opts: {
         reportItem(
           "target-exists",
           resource.sourceUrl,
-          "This target path already exists. Overwrite retains its current permissions and requires a safety proof and ETag.",
-          resource.kind === "resource" && !targetUnreadable
-            ? ["skip", "overwrite", "abort"]
-            : ["skip", "abort"],
+          resource.kind === "container"
+            ? "This target container already exists. It and its permissions stay as they are; its contents can be copied into it with their own explicit controls, subject to the safety proof."
+            : "This target path already exists. Overwrite retains its current permissions and requires a safety proof and ETag.",
+          targetUnreadable
+            ? ["skip", "abort"]
+            : resource.kind === "container"
+              ? ["per-resource", "skip", "abort"]
+              : ["skip", "overwrite", "abort"],
         ),
       );
     if (targetUnreadable)
@@ -503,7 +507,11 @@ export function finalizePlan(plan: MigrationPlan, resolutions: Resolutions): Exe
       "protected-target",
     );
     const existingDecision = decisionFor(plan, resolutions, resource.sourceUrl, "target-exists");
+    // An existing container is never written, like the skipped root: only its contents are active.
+    // Unlike "skip" this does not cascade; every descendant is still proven against its policies.
+    const keptContainer = existingDecision === "per-resource";
     const skip =
+      keptContainer ||
       state.resources.some(
         (ancestor) =>
           ancestor.resource.kind === "container" &&

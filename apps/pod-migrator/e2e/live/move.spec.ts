@@ -10,6 +10,7 @@ let stack: Stack;
 let oldPod: CssAccount;
 let newPod: CssAccount;
 let friend: CssAccount;
+let newProfile: string;
 let context: BrowserContext;
 
 const photo = Buffer.from(Uint8Array.from({ length: 4096 }, (_, index) => (index * 73) % 256));
@@ -27,7 +28,15 @@ test.beforeAll(async () => {
   oldPod = await createAccount(`${OLD_ORIGIN}/`, origins, stack.fetch);
   // This profile does not say where its pod is, as when the box on the server's form is unticked.
   newPod = await createAccount(`${NEW_ORIGIN}/`, origins, stack.fetch, false);
+  newProfile = await (await stack.fetch(newPod.webId)).text();
   friend = await createAccount(`${OLD_ORIGIN}/`, origins, stack.fetch);
+  // The new pod already has a folder with something in it.
+  const there = await newPod.fetch(`${newPod.podRoot}photos/new.txt`, {
+    method: "PUT",
+    headers: { "content-type": "text/plain" },
+    body: "Already here.",
+  });
+  expect(there.status).toBe(201);
   for (const [path, body, type] of files) {
     const made = await oldPod.fetch(`${oldPod.podRoot}${path}`, {
       method: "PUT",
@@ -36,7 +45,7 @@ test.beforeAll(async () => {
     });
     expect(made.status, path).toBe(201);
   }
-  await setAccess(oldPod.side, "wac", `${oldPod.podRoot}shared/`, [
+  await setAccess(oldPod.side, "acp", `${oldPod.podRoot}shared/`, [
     ownerRule(oldPod.webId, true),
     { agent: friend.webId, allow: ["read"], scope: "both" },
   ]);
@@ -107,11 +116,14 @@ test("moves a pod from one provider to another", async () => {
     expect((await friend.fetch(url)).status, `${path} for the friend`).toBe(
       path.startsWith("shared/") ? 200 : 403,
     );
+    const change = { method: "PUT", headers: { "content-type": "text/plain" }, body: "changed" };
+    expect((await friend.fetch(url, change)).status, `${path} changed by the friend`).toBe(403);
     // The source stays as it was.
-    expect((await oldPod.fetch(`${oldPod.podRoot}${path}`)).status, path).toBe(200);
+    const old = await oldPod.fetch(`${oldPod.podRoot}${path}`);
+    expect(Buffer.from(await old.arrayBuffer()).equals(Buffer.from(body)), path).toBe(true);
   }
-  // The new account still signs in with its own profile.
-  const profile = await (await stack.fetch(newPod.webId)).text();
-  expect(profile).toContain(NEW_ORIGIN);
+  // The new account keeps its own profile, so it can still sign in.
+  const profile = await stack.fetch(newPod.webId);
+  expect(await profile.text()).toBe(newProfile);
   expect(errors).toEqual([]);
 });

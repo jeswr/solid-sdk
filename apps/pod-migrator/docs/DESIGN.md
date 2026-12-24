@@ -74,7 +74,7 @@ Data crosses from source to target only as bytes plus a content type. No header,
    target inventory stops planning because exclusivity cannot be established.
 4. **Review** (UI). Show the plan: resource counts, bytes, and every report item with its
    options. Nothing has been written yet. The user resolves each item or aborts. Resolutions can
-   be applied in bulk per item kind.
+   be applied in bulk to items of one kind that offer the same options; groups stay separate.
 5. **Execute** (writes, target only). Four phases, in order:
    - *Validate.* Before any destination mutation, recheck source and target access, then
      fetch, validate and retain every selected file body (including any requested IRI rewrite).
@@ -412,7 +412,7 @@ controls the target pod.
 | Unreadable, ambiguous or shared target ACL/ACR | — | — | `acl-unreadable`: **skip the resource** / **abort**. Owner-only cannot remove unproven existing restrictions or additive ancestor grants |
 | Unknown source access-control system | — | — | `acl-system-unknown`: **owner-only for everything** / **abort** |
 | Unknown target access-control system or unestablished ACP implementation | — | — | `acl-system-unknown`: **abort** |
-| Target path already exists | — | — | `target-exists`: **skip** / **overwrite content, keep target permissions** / **abort** |
+| Target path already exists | — | — | file `target-exists`: **skip** / **overwrite content, keep target permissions** / **abort**. Folder `target-exists`: **per-resource** (keep the folder and its permissions; copy its contents with their own explicit controls, each proven no wider than its source, including while still empty) / **skip the folder and subtree** / **abort** |
 | Target WebID profile document, target root ACL/ACR | never overwritten | never overwritten | `protected-target`: **skip** / **merge grants** (root only, when the existing controls are readable, exclusive and proven safe: add translated root grants while keeping owner Control) / **abort** |
 | Source `.meta` / description resources | not copied | not copied | info item |
 

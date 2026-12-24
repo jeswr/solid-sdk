@@ -282,6 +282,11 @@ abbr {
   align-items: start;
   margin: 1.75rem 0;
 }
+/* The cards leave after step 3; the sign-in windows they own can still be needed. */
+.connections-grid.is-away {
+  display: block;
+  margin: 0;
+}
 .connection-slot {
   display: grid;
   min-width: 0;
@@ -521,6 +526,11 @@ summary {
   font-weight: 550;
   overflow-wrap: anywhere;
 }
+.report-item .report-group-members {
+  margin: 0.4rem 0 0;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
 .report-item > details {
   margin-top: 1rem;
   font-size: 0.85rem;
@@ -644,7 +654,7 @@ progress {
 .previous-run > .result-view {
   padding-top: 1.5rem;
 }
-footer {
+.app-shell > footer {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -762,7 +772,7 @@ footer {
   .actions > button {
     flex-grow: 1;
   }
-  footer {
+  .app-shell > footer {
     margin-top: 3rem;
   }
 }

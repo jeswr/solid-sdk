@@ -63,9 +63,9 @@ export function localUrl(value: string, origin?: string): string {
   // The browser journey (e2e/live) publishes its servers at reserved .test names over HTTPS.
   const local =
     (url.protocol === "http:" && url.hostname === "localhost") ||
-    (url.protocol === "https:" && url.hostname.endsWith(".test"));
+    (url.protocol === "https:" && /^(?:old|new)-pods\.test$/.test(url.hostname));
   if (!local || url.username || url.password || (origin !== undefined && url.origin !== origin))
-    throw new Error("Harness credentials must stay on the expected loopback origin");
+    throw new Error("Harness credentials must stay on the expected loopback or journey origin");
   return url.href;
 }
 

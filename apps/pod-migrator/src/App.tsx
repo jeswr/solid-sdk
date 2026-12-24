@@ -166,14 +166,18 @@ function ResultView({ report }: { report: RunReport }) {
             ? "Migration cancelled"
             : result.failed.length
               ? "Migration finished with failures"
-              : "Migration finished"}
+              : result.copied.length
+                ? "Migration finished"
+                : "No files were copied"}
       </h2>
       <p>
         {!result
           ? "The last request may have completed. Files may already exist at the destination. Review the log and create a fresh plan before trying again."
           : result.cancelled
             ? "The run has stopped. Files already copied remain at the destination. Review the report before starting again."
-            : "Your source files remain in place. Here is what happened at the destination."}
+            : result.copied.length || result.failed.length
+              ? "Your source files remain in place. Here is what happened at the destination."
+              : "Everything was left out by your choices, or the old pod has no files. Do not delete the old pod."}
       </p>
       {result && (
         <>
@@ -289,6 +293,9 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
   const [report, setReport] = useState<RunReport | null>(null);
   const [previous, setPrevious] = useState(readPreviousRun);
   const [accepted, setAccepted] = useState(false);
+  // A run that an account change ended, until its last request has settled.
+  const [stopping, setStopping] = useState(false);
+  const running = useRef(false);
   const [storageWarning, setStorageWarning] = useState(false);
   const operation = useRef<AbortController | null>(null);
   const generation = useRef(0);
@@ -307,11 +314,11 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
 
   // Leaving stops a run after the current request, so the browser asks first.
   useEffect(() => {
-    if (busy !== "running") return;
+    if (busy !== "running" && !stopping) return;
     const confirmLeave = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", confirmLeave);
     return () => window.removeEventListener("beforeunload", confirmLeave);
-  }, [busy]);
+  }, [busy, stopping]);
 
   const source = useMemo<PodSide | null>(
     () =>
@@ -356,7 +363,12 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     setPlan(null);
     setResolutions({});
     setAccepted(false);
-    setError(null);
+    setStopping(running.current);
+    setError(
+      running.current
+        ? "The migration stopped because an account signed out or changed. Files already copied stay in the new pod. The report is at the bottom of this page."
+        : null,
+    );
     setBusy(null);
     setCancelling(false);
     setTargetContainer(target?.root ?? "");
@@ -400,7 +412,15 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     ).length ?? 0;
   const aborted = plan?.report.some((item) => resolutions[item.id] === "abort") ?? false;
   const ready = Boolean(
-    plan && source && target && destination && !unresolved && !aborted && !busy && accepted,
+    plan &&
+      source &&
+      target &&
+      destination &&
+      !unresolved &&
+      !aborted &&
+      !busy &&
+      !stopping &&
+      accepted,
   );
 
   function invalidateOptions(): void {
@@ -474,13 +494,14 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       executable = finalizePlan(plan, resolutions);
     } catch {
       setError(
-        "This plan cannot run safely with the current choices. Review the decisions or create a new plan.",
+        "This plan cannot run safely with these choices, so nothing was written. A folder that is already in the new pod may be open to more people than your files are: leave that folder out, or go back and choose a new target folder.",
       );
       return;
     }
     const controller = new AbortController();
     const current = ++generation.current;
     operation.current = controller;
+    running.current = true;
     setBusy("running");
     setStep(4);
     setProgress(null);
@@ -535,6 +556,8 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     } finally {
       // Keep the record even when an account change ended the run: it lists what was written.
       persist();
+      running.current = false;
+      setStopping(false);
       if (generation.current !== current) setPrevious(journal);
       else {
         setReport(journal);
@@ -630,7 +653,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
               {error}
             </p>
           )}
-          <div hidden={step >= 3}>
+          {step < 3 && (
             <p className="section-description">
               {step === 0
                 ? "Start with the account that holds the files you want to copy."
@@ -638,26 +661,28 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                   ? "Sign in to the account that will receive your files. You can use a different provider."
                   : "Choose where your files will go and how links should be handled."}
             </p>
-            <div className="connections-grid">
-              <ConnectionCard
-                key={sourceConnection.id}
-                connection={sourceConnection}
-                state={sourceState}
-                side="source"
-                disabled={Boolean(busy) || !!targetState.signingIn}
-              />
-              <div key="direction" className="direction" aria-hidden="true">
-                →
-              </div>
-              <ConnectionCard
-                key={targetConnection.id}
-                connection={targetConnection}
-                state={targetState}
-                side="target"
-                later={step === 0}
-                disabled={Boolean(busy) || !!sourceState.signingIn}
-              />
+          )}
+          <div className={step < 3 ? "connections-grid" : "connections-grid is-away"}>
+            <ConnectionCard
+              key={sourceConnection.id}
+              connection={sourceConnection}
+              state={sourceState}
+              side="source"
+              disabled={Boolean(busy) || stopping || !!targetState.signingIn}
+              hidden={step >= 3}
+            />
+            <div key="direction" className="direction" aria-hidden="true" hidden={step >= 3}>
+              →
             </div>
+            <ConnectionCard
+              key={targetConnection.id}
+              connection={targetConnection}
+              state={targetState}
+              side="target"
+              later={step === 0}
+              disabled={Boolean(busy) || stopping || !!sourceState.signingIn}
+              hidden={step >= 3}
+            />
           </div>
           {step === 0 && (
             <div className="actions">
@@ -702,7 +727,8 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                   />
                 </label>
                 <p className="muted" id="destination-help">
-                  Defaults to your target storage root. A folder URL must end in /.
+                  Defaults to the top of your new pod. To keep everything together, add a new folder
+                  name ending in /, and it will be created.
                 </p>
                 {destinationError && (
                   <p className="notice error" role="alert">
@@ -815,8 +841,8 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                   <div aria-live="polite" className={`notice ${aborted ? "error" : ""}`}>
                     {aborted ? (
                       <>
-                        <strong>Migration will not run.</strong> An abort choice is selected. Change
-                        it to a safe option or go back.
+                        <strong>Migration will not run.</strong> You chose to stop it. Change that
+                        choice, or go back.
                       </>
                     ) : unresolved ? (
                       `${unresolved.toLocaleString()} ${unresolved === 1 ? "item still needs" : "items still need"} your choice.`
@@ -908,7 +934,11 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
           <details className="previous-run">
             <summary>
               Report from your previous run{" "}
-              {previous.status === "interrupted" ? "(interrupted)" : ""}
+              {previous.result?.cancelled
+                ? "(cancelled)"
+                : previous.status === "interrupted"
+                  ? "(interrupted)"
+                  : ""}
             </summary>
             <ResultView report={previous} />
             <button

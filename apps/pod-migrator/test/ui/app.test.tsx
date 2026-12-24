@@ -150,7 +150,7 @@ describe("review gating", () => {
   it("needs every choice, then a confirmation that a changed choice clears", async () => {
     await review();
     const good = within(screen.getByRole("region", { name: "Good to know" }));
-    expect(good.getByText("Your old account can still open the copies")).toBeVisible();
+    expect(good.getByText("Your old account keeps its access to the copies")).toBeVisible();
     const choice = screen.getByRole("radio", { name: /Leave out the group/ });
     const start = screen.getByRole("button", { name: "Start migration" });
     const confirm = screen.getByRole("checkbox", { name: /I have reviewed/ });
@@ -184,11 +184,11 @@ describe("review gating", () => {
     expect(screen.getAllByRole("radio", { name: /Leave out the group/ })).toHaveLength(1);
     expect(screen.getByText("friends/, colleagues/")).toBeVisible();
     fireEvent.click(screen.getByText("Choose one by one (2)"));
-    const one = await screen.findByRole("combobox", { name: "Choice for colleagues/" });
+    const one = await screen.findByRole("combobox", { name: "Choice 2: colleagues/" });
     fireEvent.change(one, { target: { value: "skip" } });
     expect(screen.getByRole("radio", { name: /Leave out the group/ })).not.toBeChecked();
     expect(screen.getByText("1 item still needs your choice.")).toBeVisible();
-    fireEvent.change(screen.getByRole("combobox", { name: "Choice for friends/" }), {
+    fireEvent.change(screen.getByRole("combobox", { name: "Choice 1: friends/" }), {
       target: { value: "abort" },
     });
     expect(screen.getByText("Migration will not run.")).toBeVisible();
@@ -275,6 +275,23 @@ describe("review gating", () => {
 });
 
 describe("running and results", () => {
+  it("does not call a run that copied nothing a success", async () => {
+    vi.mocked(executeMigration).mockResolvedValue({ ...result, copied: [] });
+    await review();
+    chooseAll();
+    accept();
+    fireEvent.click(screen.getByRole("button", { name: "Start migration" }));
+    await screen.findByRole("heading", { name: "No files were copied" });
+    expect(screen.getByText(/Do not delete the old pod/)).toBeVisible();
+  });
+
+  it("keeps the sign-in windows usable while the cards are away", async () => {
+    await review();
+    expect(screen.queryByRole("region", { name: "source connection" })).not.toBeInTheDocument();
+    for (const flow of screen.getAllByTestId("solid-auth-flow"))
+      expect(flow.closest("[hidden]")).toBeNull();
+  });
+
   it("asks before leaving only while a migration runs", async () => {
     let finish: (value: typeof result) => void = () => {};
     vi.mocked(executeMigration).mockImplementation(
@@ -312,12 +329,19 @@ describe("running and results", () => {
     accept();
     fireEvent.click(screen.getByRole("button", { name: "Start migration" }));
     await act(async () => connections[1].logout());
+    expect(screen.getByRole("alert")).toHaveTextContent(/stopped because an account signed out/);
+    // The last request is still out: leaving asks, and no other run can write over its record.
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(true);
+    expect(screen.queryByText("(cancelled)", { exact: false })).not.toBeInTheDocument();
     expect(vi.mocked(executeMigration).mock.calls[0]?.[1].signal?.aborted).toBe(true);
     await act(async () => finish({ ...result, cancelled: true, verified: false }));
     expect(
       JSON.parse(sessionStorage.getItem("pod-migrator:run-report:v1") ?? "null"),
     ).toMatchObject({ status: "finished", result: { cancelled: true, copied: result.copied } });
     expect(screen.getByText("Migration cancelled")).toBeInTheDocument();
+    expect(screen.getByText(/previous run \(cancelled\)/)).toBeVisible();
   });
 
   it("starts another migration with fresh options for the same connections", async () => {
