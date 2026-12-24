@@ -63,3 +63,27 @@ describe("! for priority", () => {
     expect(parseQuickAdd("Pay rent tomorrow 9am !1 hour before", ctx).priority).toBe(4);
   });
 });
+
+describe("a month before its day, in British English", () => {
+  const read = (text: string) => {
+    const { due, title } = compose(text, {
+      now: new Date("2026-12-24T12:00:00Z"),
+      tz: "Europe/London",
+      locale: "en-GB",
+      projects: [],
+      labels: [],
+    });
+    return [title, due?.allDay ?? due?.date.toISOString()];
+  };
+  // "Dec 27" was taken for December 2027, so the time after it was set for today.
+  it.each([
+    ["Call Sam Dec 27 5pm", "Call Sam", "2026-12-27T17:00:00.000Z"],
+    ["Call Sam December 27", "Call Sam", "2026-12-27"],
+    ["Call Sam Jan 31", "Call Sam", "2027-01-31"],
+    ["Call Sam Dec 27 2027", "Call Sam", "2027-12-27"],
+    ["Call Sam Feb 30", "Call Sam Feb 30", undefined],
+    ["Call Sam Dec 27-29", "Call Sam Dec 27-29", undefined],
+  ])("reads %s", (text, title, due) => {
+    expect(read(text)).toEqual([title, due]);
+  });
+});

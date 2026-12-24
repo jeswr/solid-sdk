@@ -7,6 +7,24 @@ import { parseRecurrence, recurrencePattern, recurrenceStart } from "./recurrenc
 import { localCalendar, toInstant } from "./time";
 import type { Due, QuickAddContext, QuickAddResult, QuickAddSpan, RecurrenceRule } from "./types";
 
+const MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+/**
+ * Chrono's British parser takes "Dec 27" for December 2027, so "Dec 27 5pm" became 5pm today. A
+ * month with no day is not a due date here, which leaves the day as the only useful reading.
+ */
+const british = en.GB.clone();
+british.parsers.unshift({
+  pattern: () =>
+    new RegExp(
+      `\\b(${MONTHS.join("|")})(?:uary|ruary|ch|il|e|y|ust|t|tember|ober|ember)?\\.?\\s+(2[0-9]|3[01])(?!\\d|:\\d|st|nd|rd|th|\\s*[ap]m\\b)`,
+      "i",
+    ),
+  extract: (_, match) => ({
+    month: MONTHS.indexOf(String(match[1]).toLowerCase()) + 1,
+    day: Number(match[2]),
+  }),
+});
+
 const reminderTime =
   "(?:\\d{1,2}(?::\\d{2}(?::\\d{2})?)?\\s*[ap]m|\\d{1,2}:\\d{2}(?::\\d{2})?|noon|midnight|now)\\b";
 const reminderPrefix = new RegExp(
@@ -16,7 +34,7 @@ const reminderPrefix = new RegExp(
 
 /** Bound a reminder phrase, including an `on` qualifier, before a separate deadline. */
 export function reminderPhrase(remaining: string, ctx: QuickAddContext): string | undefined {
-  const parser = ctx.locale === "en-US" ? en.casual : en.GB;
+  const parser = ctx.locale === "en-US" ? en.casual : british;
   // Every phrase starts with a word, a number or a sign: "!!!" is only emphasis.
   if (!/^[\p{L}\p{N}+-]/u.test(remaining)) return undefined;
   const opening = boundDates(phraseWindow(remaining));
@@ -49,7 +67,7 @@ export function reminderPhrase(remaining: string, ctx: QuickAddContext): string 
 export function parseQuickAdd(text: string, ctx: QuickAddContext): QuickAddResult {
   if (!Number.isFinite(ctx.now.getTime())) throw new RangeError("Invalid quick-add clock");
   const today = localCalendar(ctx.now, ctx.tz);
-  const parser = ctx.locale === "en-US" ? en.casual : en.GB;
+  const parser = ctx.locale === "en-US" ? en.casual : british;
   const spans: QuickAddSpan[] = [];
   let working = text;
   const mask = (start: number, length: number) => {
