@@ -6,7 +6,15 @@
 import { notifySavedText } from "@jeswr/suite-sdk/chips";
 import { Button, FileTypeIcon, IconButton, toast } from "@jeswr/suite-ui";
 import { Paperclip, Send, X } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type Ref,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { RequiresOnline, useNeedsConnection } from "@/shell/sync/requires-online";
 import type { Message, Room } from "../lib/client";
@@ -40,6 +48,7 @@ export function Composer({
   attach,
   detach,
   room,
+  focus,
 }: {
   url: string;
   send: (text: string) => void;
@@ -57,6 +66,8 @@ export function Composer({
   detach?: ((address: string) => Promise<void>) | undefined;
   /** The conversation, whose members are the first to be suggested after an @. */
   room?: Room | undefined;
+  /** Given a function that moves to the end of the message field. */
+  focus?: Ref<() => void> | undefined;
 }) {
   const { local } = useChat();
   const needsConnection = useNeedsConnection();
@@ -78,6 +89,15 @@ export function Composer({
   const [dropping, setDropping] = useState(false);
   const uploaded = useRef(new Set<string>());
   const caret = useRef<number | null>(null);
+  useImperativeHandle(
+    focus,
+    () => () => {
+      // The draft may just have changed: the field moves its caret once it shows it.
+      caret.current = shownDraft(splitAttachments(local.draft(draftKey), url).text).length;
+      field.current?.focus();
+    },
+    [local, draftKey, url],
+  );
   const canAttach = !!attach && !disabledReason && !editing && !uploading;
   const addFiles = async (chosen: File[]) => {
     if (!attach || !canAttach || !chosen.length) return;

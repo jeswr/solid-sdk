@@ -365,16 +365,17 @@ function MessageArticle({
               align="end"
               className="chat-message-actions"
               onCloseAutoFocus={(event) => {
-                // Quoting moves to the message field, and stays there.
-                if (quoting.current) event.preventDefault();
+                if (!quoting.current) return;
                 quoting.current = false;
+                // On to the message field, once the menu has let go of the focus.
+                event.preventDefault();
+                onQuote?.(message);
               }}
             >
               {onQuote && (
                 <DropdownMenuItem
                   onSelect={() => {
                     quoting.current = true;
-                    onQuote(message);
                   }}
                 >
                   Reply with a quote

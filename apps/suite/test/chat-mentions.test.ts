@@ -133,3 +133,29 @@ it("writes a mention as a name and sends it as the link it stands for", async ()
   const { messages } = await client.messages(room.url);
   expect(messages.at(-1)?.content).toBe(`Ask ${chipText(bob)} about it today`);
 });
+
+it("starts a reply to one person with the words it answers", async () => {
+  const direct = await client.createDirect(BOB);
+  await client.send(direct.url, "Shall we meet at **ten**?");
+  await client.send(room.url, "Beans are up");
+  const menu = (host: Element) =>
+    key(host.querySelector('[aria-label="Message actions"]') as HTMLElement, "Enter");
+  const item = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (node) => node.textContent === "Reply with a quote",
+    );
+  const group = await open();
+  await menu(group.host);
+  expect(document.querySelector('[role="menuitem"]')).not.toBeNull();
+  expect(item()).toBeUndefined();
+  await group.unmount();
+  room = direct;
+  const view = await open();
+  await view.write("Yes");
+  await menu(view.host);
+  await click(item() as HTMLElement);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(view.field.value).toBe("> Shall we meet at ten?\n\nYes");
+  expect(document.activeElement).toBe(view.field);
+  expect(view.field.selectionStart).toBe(view.field.value.length);
+});

@@ -37,6 +37,7 @@ import {
   Link2,
   LogOut,
   MoreHorizontal,
+  Search,
   Unplug,
   UserPlus,
 } from "lucide-react";
@@ -71,6 +72,7 @@ import { Composer } from "./composer";
 import { PersonMenu } from "./person-menu";
 import { RemoteFailure, RoomGate, roomHost } from "./remote-room";
 import { UnblockButton } from "./safety";
+import { roomSearchHref } from "./search";
 import { copyRoomLink } from "./share-link";
 import { ThreadPane } from "./thread";
 import { Timeline } from "./timeline";
@@ -263,8 +265,9 @@ export function RoomView({
   useRoomUpdates(url, messages.data?.messages);
   const send = useSend(url);
   const actions = useChatActions();
-  const { session, client, blocked, details, setDetails, setCurrentRoom } = useChat();
+  const { session, client, local, blocked, details, setDetails, setCurrentRoom } = useChat();
   const inShell = useAppShell();
+  const composer = useRef<() => void>(null);
   const [editing, setEditing] = useState<Message>();
   const [deleting, setDeleting] = useState<Message>();
   const [deleteModeration, setDeleteModeration] = useState(false);
@@ -570,6 +573,15 @@ export function RoomView({
     .at(-1);
   const attach = (file: File) => client.attach(url, file);
   const detach = (address: string) => client.deleteAttachment(url, address);
+  /** Between two people a quoted line is enough of a reply, with no thread to open. */
+  const quote = (message: Message) => {
+    setEditing(undefined);
+    local.setDraft(
+      url,
+      `> ${messagePreview(message.content, url)}\n\n${local.draft(url).trimStart()}`,
+    );
+    composer.current?.();
+  };
   const confirmDelete = (message: Message) => {
     setDeleteError("");
     setDeleteModeration(message.author !== session.webId);
@@ -649,6 +661,14 @@ export function RoomView({
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" aria-label="Conversation options">
+            {inList && !data.solidOs && (
+              <DropdownMenuItem asChild>
+                <Link href={roomSearchHref(url)}>
+                  <Search size={16} aria-hidden="true" />
+                  Search in this conversation
+                </Link>
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onSelect={() => copyRoomLink(client, url)}>
               <Link2 size={16} aria-hidden="true" />
               {data.isDirect || data.solidOs ? "Copy link" : "Copy invite link"}
@@ -731,6 +751,7 @@ export function RoomView({
           retry={send.retry}
           discard={send.discard}
           onThread={data.solidOs ? undefined : (root) => router.push(roomHref(url, root))}
+          onQuote={data.isDirect && canWrite && !unread ? quote : undefined}
           lastRead={opened?.lastRead}
         />
       )}
@@ -794,6 +815,7 @@ export function RoomView({
         <Composer
           url={url}
           room={data}
+          focus={composer}
           send={send.send}
           attach={attach}
           detach={detach}
