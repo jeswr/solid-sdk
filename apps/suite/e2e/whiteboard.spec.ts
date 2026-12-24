@@ -709,7 +709,7 @@ test("a right click offers what can be done there", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(shape(page, /rectangle “Dock”/)).toHaveCount(1);
   await page.mouse.click(x, y, { button: "right" });
-  await page.getByRole("menuitem", { name: /^Copy Ctrl/ }).click();
+  await page.getByRole("menuitem", { name: /^Copy(?! style)/ }).click();
   await page.mouse.click(x + 90, y + 160, { button: "right" });
   await page.getByRole("menuitem", { name: /^Paste here/ }).click();
   await expect(shape(page, /rectangle “Dock”/)).toHaveCount(2);
