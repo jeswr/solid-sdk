@@ -744,6 +744,17 @@ test("orders by the server's date, so a sender's future or forged date gains not
   ]);
 });
 
+test("goes by the claimed dates among children the server recorded at one moment", async () => {
+  const same = '"2026-01-01T00:00:00Z"';
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+    if (url === inbox) return dated({ a: same, b: same, c: same, d: same });
+    if (url === `${inbox}a`) return note();
+    return claims("x", url === `${inbox}c` ? "2025-12-31T00:00:00Z" : "2025-12-01T00:00:00Z");
+  });
+  const items = await createInboxReader({ fetch }).list(inbox);
+  expect(items.map((item) => item.url.slice(-1))).toEqual(["c", "b", "d", "a"]);
+});
+
 test("without a server date, a date in the future counts as now", async () => {
   const now = Date.parse("2026-06-01T00:00:00Z");
   expect(inboxNotificationDate({ published: "2099-01-01T00:00:00Z" }, now)).toBe(

@@ -238,26 +238,33 @@ export function memberDates(
  * by dating it in the future. Undefined when there is neither.
  */
 export function inboxNotificationDate(
-  notification: Pick<InboxNotification, "published" | "received">,
+  notification: { published?: string | undefined; received?: string | undefined },
   now: number = Date.now(),
 ): string | undefined {
   const date = serverDate(notification.received) ?? serverDate(notification.published);
   return date && Date.parse(date) > now ? new Date(now).toISOString() : date;
 }
 
-/** Order newest first, with undated items last and URL ties deterministic. */
+/**
+ * Order newest first, undated items last. Items the server recorded at the same moment go by the
+ * dates their senders claim, and then by URL.
+ */
 export function sortInboxNotifications(
   notifications: InboxNotification[],
   now: number = Date.now(),
 ): InboxNotification[] {
   // ISO-8601 UTC strings are lexicographically ordered, so plain relational compare.
-  const dates = new Map(
-    notifications.map((item) => [item, inboxNotificationDate(item, now) ?? ""] as const),
+  const keys = new Map(
+    notifications.map((item) => {
+      const claimed = inboxNotificationDate({ published: item.published }, now) ?? "";
+      return [item, [inboxNotificationDate(item, now) ?? "", claimed]] as const;
+    }),
   );
   return notifications.sort((a, b) => {
-    const da = dates.get(a) as string;
-    const db = dates.get(b) as string;
+    const [da, ca] = keys.get(a) as [string, string];
+    const [db, cb] = keys.get(b) as [string, string];
     if (da !== db) return da < db ? 1 : -1; // descending (newest first)
+    if (ca !== cb) return ca < cb ? 1 : -1;
     return a.url < b.url ? -1 : a.url > b.url ? 1 : 0;
   });
 }
