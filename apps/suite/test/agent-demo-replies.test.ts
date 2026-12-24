@@ -367,6 +367,11 @@ describe("things to change, and things to send", () => {
     expect(reply.text).toContain("I can't change what is already in your apps in this demo");
     expect(reply.draft).toBeUndefined();
   });
+  it("offers a task for the shopping list, and says that it can't open the list", async () => {
+    expect((await say("Add milk to my shopping list")).text).toBe(
+      "I can't open your shopping list in this demo, so here is a task instead. Check it, then press Add to Tasks.",
+    );
+  });
   it.each([
     "Check whether the poster is done",
     "Check my calendar and see if the design is finished",

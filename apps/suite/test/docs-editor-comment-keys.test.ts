@@ -64,6 +64,7 @@ async function mount(storedUrl?: string) {
     webId: "https://pod.test/profile#me",
     storageUrl: "https://pod.test/",
     fetch: vi.fn(async () => new Response(null, { status: 404 })),
+    subscribe: () => () => {},
   } as unknown as PodSession;
   const doc = new Doc();
   mocks.runtime = {
@@ -145,7 +146,7 @@ it("claims Mod+Alt+N and Mod+Alt+P for comment navigation and leaves the header 
     expect((await press(view.body, { code: "KeyN", key: "n" })).defaultPrevented).toBe(false);
     expect(view.host.querySelector(".docs-collab")).toBeNull();
     expect(view.host.querySelector(".docs-save")?.getAttribute("title")).toContain(
-      "Other people's changes are merged in",
+      "Other people's changes appear within a few seconds",
     );
   } finally {
     await view.close();

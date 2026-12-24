@@ -33,7 +33,8 @@ the selected cells, where it extends the selection.
 The toolbar puts number formats and the filter in front and leaves out what the menus say better
 (`lib/engine/toolbar.ts`). It offers no protection of cells: whoever may edit the file may edit all
 of it. Its currency button uses the money of the reader's region, and typing a formula suggests the
-commonest functions first. Phones have Undo and Redo in the header row and the totals of the
+commonest functions first. Tab and Enter take the suggestion at once, also before the engine has
+drawn its list (`lib/engine/complete.ts`). Phones have Undo and Redo in the header row and the totals of the
 selected cells under the sheet, as wide screens do.
 
 Data → Summarise makes a sheet of totals from the table around the selected cell

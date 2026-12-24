@@ -8,6 +8,7 @@ import { toast } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChipSearch } from "@/components/chips";
+import { oneAtATime } from "@/lib/one-at-a-time";
 import { watchLive } from "@/lib/session/watch-live";
 import { useSuiteEnvironment } from "@/shell/environment";
 import type { Unsaved } from "@/shell/lib/unsaved";
@@ -105,6 +106,8 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
   const origin = useRef<HTMLElement | null>(null);
   const pending = useRef(false);
   const request = useRef(0);
+  /** The newest request that has been shown, or given up. An older answer never replaces it. */
+  const settled = useRef(0);
   const reason =
     runtime.trashed ||
     (runtime.readOnly && runtime.store && resource?.startsWith(runtime.store.legacyContainer))
@@ -149,12 +152,16 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
           ? resolveCommentAnchor(editor.state, comment.anchor, comment.url)?.from
           : undefined,
       );
-      if (sequence === request.current) {
+      if (sequence > settled.current) {
+        settled.current = sequence;
         setThreads(rows);
         setLoadError(undefined);
       }
     } catch (cause) {
-      if (sequence === request.current) setLoadError(commentsLoadError(cause));
+      if (sequence > settled.current) {
+        settled.current = sequence;
+        setLoadError(commentsLoadError(cause));
+      }
     }
   }, [store, editor]);
   useEffect(() => {
@@ -163,7 +170,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     setActive(undefined);
     void refresh();
     return () => {
-      request.current++;
+      settled.current = ++request.current;
     };
   }, [refresh]);
   useEffect(() => {
@@ -177,13 +184,19 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     return () => {
       window.removeEventListener("focus", focus);
       window.clearInterval(timer);
-      request.current++;
     };
   }, [open, refresh]);
   // Others' comments, as they are posted, whether or not the list is open.
   useEffect(() => {
     if (!resource || runtime.session.mode === "demo") return;
-    return watchLive(runtime.session, docContainerUrls(resource).comments, () => void refresh());
+    let ended = false;
+    // Reading many comments can take longer than the time between two changes.
+    const look = oneAtATime(() => (ended ? undefined : refresh()));
+    const stop = watchLive(runtime.session, docContainerUrls(resource).comments, () => void look());
+    return () => {
+      ended = true;
+      stop();
+    };
   }, [resource, runtime.session, refresh]);
   const writable =
     !!editor && !editor.isDestroyed && editor.isEditable && !runtime.readOnly && !reason;

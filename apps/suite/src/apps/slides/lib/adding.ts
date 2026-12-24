@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Where things go when they are added to a slide. */
 import type { Deck, Slide, SlideObject } from "@jeswr/solid-slides";
+import { imageBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { BODY_SIZE, type Box, regions, SLIDE_WIDTH, slideHeight } from "./design";
 import {
   fitted,
@@ -23,9 +24,10 @@ export interface AddedPicture {
 /** What a picture is taken to measure when its file doesn't say. */
 export const UNKNOWN_SIZE = { width: 480, height: 360 } as const;
 export async function pictureSize(picture: Blob): Promise<{ width: number; height: number }> {
+  const address = await imageBlobUrl(picture).catch(() => undefined);
+  if (!address) return UNKNOWN_SIZE;
   // An image element shows some slightly damaged files that other ways of reading them refuse.
   const image = new Image();
-  const address = URL.createObjectURL(picture);
   return new Promise((resolve) => {
     const done = () => {
       URL.revokeObjectURL(address);

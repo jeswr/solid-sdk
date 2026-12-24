@@ -355,6 +355,18 @@ describe("store creation and scope", () => {
       status: 507,
     });
   });
+  // Community Solid Server answers 409 for a folder that is there already. A 409 for anything
+  // else must not look like a name that is taken, or creating would try new names for ever.
+  it("reports a conflict that isn't a folder already there", async () => {
+    const s = await server();
+    const f: typeof fetch = async (url, init) =>
+      String(url).endsWith("/updates/")
+        ? new Response(null, { status: init?.method === "PUT" ? 409 : 404 })
+        : s.fetchImpl(url, init);
+    await expect(new DocsStore(POD, WEBID, f).create({ title: "Fail" })).rejects.toMatchObject({
+      status: 409,
+    });
+  });
   it("permits legacy reads but rejects writes and foreign resources before fetch", async () => {
     const s = await server();
     const legacy = `${POD}pod-docs/old.ttl`;
@@ -418,6 +430,28 @@ describe("listing", () => {
       ["Plan", false, false],
     ]);
     expect(s.calls.some((c) => c.url.includes("evil.example"))).toBe(false);
+  });
+  // The whole list failed on Community Solid Server, which writes the size of a file as text.
+  it.each([
+    "1236",
+    '"1236"',
+  ])("lists documents whose folder gives their size as %s, and reads one again when it changed", async (size) => {
+    const s = await server();
+    const folder = (bytes: string) =>
+      s.resources.set(`${POD}docs/`, {
+        body: `${listing([DOC])} <${DOC}> <http://www.w3.org/ns/posix/stat#size> ${bytes}; <http://purl.org/dc/terms/modified> "2026-10-25T12:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>.`,
+        etag: '"c"',
+        contentType: "text/turtle",
+      });
+    const reads = () => s.calls.filter(({ url }) => url === DOC).length;
+    folder(size);
+    const listed = await s.store.list();
+    expect(listed.map(({ title }) => title)).toEqual(["Plan"]);
+    expect(await s.store.list(listed)).toEqual(listed);
+    expect(reads()).toBe(1);
+    folder("7");
+    await s.store.list(listed);
+    expect(reads()).toBe(2);
   });
   it("ignores unregistered legacy containers and absent canonical locations", async () => {
     for (const status of [404]) {

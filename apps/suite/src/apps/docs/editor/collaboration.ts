@@ -70,6 +70,7 @@ function guardLog(
   verify: () => Promise<void>,
   allowEmpty: boolean,
   instanceId?: string,
+  written?: Set<string>,
 ) {
   const check = async () => {
     stop.throwIfAborted();
@@ -123,6 +124,7 @@ function guardLog(
     store[op] = async (bytes, signal) => {
       await check();
       const url = await write(bytes, signal);
+      written?.add(url);
       try {
         await check();
       } catch (error) {
@@ -214,7 +216,7 @@ export class CollaborativeProvider {
       }),
     });
     this.provider = provider;
-    guardLog(provider, this.stop.signal, check, allowEmpty, instanceId);
+    guardLog(provider, this.stop.signal, check, allowEmpty, instanceId, store.written);
     this.replica.on("update", (update: Uint8Array, origin: unknown) => {
       if (origin === this || this.destroyed) return;
       try {
@@ -314,7 +316,7 @@ export class CollaborativeProvider {
     const close = () => void reader.destroy({ flush: false });
     this.stop.signal.addEventListener("abort", close, { once: true });
     try {
-      guardLog(reader, this.stop.signal, this.check, false, this.instanceId);
+      guardLog(reader, this.stop.signal, this.check, false, this.instanceId, this.store.written);
       return await reader.compact();
     } finally {
       this.stop.signal.removeEventListener("abort", close);

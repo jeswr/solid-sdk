@@ -22,6 +22,7 @@ export function Composer({
   about,
   clearAbout,
   send,
+  recall,
   stop,
 }: {
   text: string;
@@ -31,6 +32,8 @@ export function Composer({
   about?: string | undefined;
   clearAbout(): void;
   send(): void;
+  /** Bring the last message sent back into the empty box. */
+  recall(): void;
   stop(): void;
 }) {
   const id = useId();
@@ -150,6 +153,11 @@ export function Composer({
                 pick((matches[selected] as (typeof COMMANDS)[number])[0]);
                 return;
               }
+            }
+            if (event.key === "ArrowUp" && !text) {
+              event.preventDefault();
+              recall();
+              return;
             }
             if (event.key === "Enter" && !event.shiftKey && !touchKeyboard()) {
               event.preventDefault();

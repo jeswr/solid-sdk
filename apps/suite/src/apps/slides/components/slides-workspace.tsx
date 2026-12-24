@@ -24,6 +24,7 @@ import { type SlidesOpening, useSlides } from "../state/slides-context";
 import { DeckEditor } from "./deck-editor";
 import { DeckLibrary } from "./deck-library";
 import { OpenDeck, Opening } from "./open-deck";
+import { copyDeckPictures } from "./use-copy-deck";
 
 const open = (url: string) => history.pushState(null, "", deckHref(url));
 const close = () => history.pushState(null, "", "/slides");
@@ -90,7 +91,8 @@ function LibraryOpening({ error, retry }: SlidesOpening) {
   );
 }
 function ConflictDialog() {
-  const { store, conflict, conflicts } = useSlides();
+  const slides = useSlides();
+  const { store, conflict, conflicts } = slides;
   return (
     <Dialog open={Boolean(conflict)} onOpenChange={() => {}}>
       <DialogContent showCloseButton={false}>
@@ -111,7 +113,9 @@ function ConflictDialog() {
           <Button
             onClick={() => {
               const kept = store.resolveConflict(true);
-              if (kept) open(kept);
+              if (!kept || !conflict) return;
+              open(kept);
+              void copyDeckPictures(slides, conflict.url, kept, conflict.local);
             }}
           >
             Keep mine as a copy
