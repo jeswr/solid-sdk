@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { addGrant } from "@jeswr/pod-access/roles";
+import { FOLLOWED_FULL } from "@jeswr/suite-groups";
 import type { PodSession } from "@/lib/session/pod-session";
 import { groupDirectory } from "../../../../shell/groups/client";
 import type { PhotoStorage } from "../model";
@@ -67,6 +68,8 @@ export interface JobResult {
   readonly partly?: number;
   /** Photos that came back open to everyone who could open them. */
   readonly open?: number;
+  /** Groups were given nothing more: no more of their access can be kept track of. */
+  readonly full?: boolean;
 }
 /** An album whose photos or people can't be read, so nothing that depends on it is decided. */
 export class UnreadableAlbumError extends Error {
@@ -163,6 +166,40 @@ async function closeFile(session: PodSession, file: string, who: readonly Princi
     who.filter((one) => has(open, one)),
   );
 }
+/**
+ * Drops the records of access that groups had through an album, once the server has confirmed
+ * that it is gone. A record that stays changes nobody's access, so a failure here is no failure.
+ */
+async function forgetGroups(
+  session: PodSession,
+  match: (group: string, url: string) => boolean,
+  any: boolean,
+) {
+  if (any)
+    await groupDirectory(session)
+      .then((directory) => directory.forget(match))
+      .catch(() => {});
+}
+/** Photos that are gone for good need no record of the groups that could open them. */
+export async function forgetPurged(
+  { session, io }: Pick<JobContext, "session" | "io">,
+  items: readonly string[],
+): Promise<void> {
+  const files = new Set(
+    items.flatMap((item) => {
+      const id =
+        photoFiles(io.root, item, { contentUrl: "" }).length && fileName(item).slice(0, -4);
+      return id
+        ? ["items", "originals", "thumbs"].map((folder) => `${io.root}${folder}/${id}.`)
+        : [];
+    }),
+  );
+  await forgetGroups(
+    session,
+    (_group, url) => files.has(url.slice(0, url.lastIndexOf(".") + 1)),
+    files.size > 0,
+  );
+}
 async function close(
   job: Extract<AccessJob, { op: "close" }>,
   context: JobContext,
@@ -219,11 +256,16 @@ async function close(
     const files = closing.flatMap(({ ref, who: leaving }) =>
       filesOf(documentOf(ref)).map((file) => ({ file, who: leaving })),
     );
+    const closed = new Set<string>();
     failed = await work(
       files,
       (done) => context.progress(done, files.length),
-      ({ file, who: leaving }) => closeFile(session, file, leaving),
+      async ({ file, who: leaving }) => {
+        await closeFile(session, file, leaving);
+        for (const one of leaving) if (one.type === "group") closed.add(`${one.id} ${file}`);
+      },
     );
+    await forgetGroups(session, (group, url) => closed.has(`${group} ${url}`), closed.size > 0);
     for (const { ref, who: leaving } of closing) {
       const before = context.sealed.get(ref);
       if (before?.length)
@@ -318,6 +360,7 @@ async function open(
   const people = who.filter(({ type }) => type !== "group");
   if (people.length)
     failed += await grant(context, files, people, (done) => context.progress(done, files.length));
+  let full = false;
   if (people.length < who.length) {
     const readable = new Set(failures.map(({ url }) => url));
     const shared = refs.filter((ref) => !readable.has(documentOf(ref)));
@@ -325,13 +368,14 @@ async function open(
     for (let at = 0; at < shared.length; at += GROUP_BATCH) {
       try {
         await shareAddedPhotos(directory, io, job.target, shared.slice(at, at + GROUP_BATCH));
-      } catch {
+      } catch (error) {
         failed += 1;
+        full ||= error instanceof Error && error.message === FOLLOWED_FULL;
       }
       context.progress(Math.min(shared.length, at + GROUP_BATCH), shared.length);
     }
   }
-  return { ...DONE, failed };
+  return { ...DONE, failed, ...(full ? { full } : {}) };
 }
 async function seal(refs: readonly string[], context: JobContext): Promise<JobResult> {
   const { session, io } = context;

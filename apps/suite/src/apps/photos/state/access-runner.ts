@@ -267,7 +267,7 @@ export class AccessRunner {
       }
       // Photos was opened again meanwhile: its new session can finish what the old one couldn't.
       if (this.opened !== opened) continue;
-      this.report(job, reason);
+      this.report(job, reason, result?.full);
       return result;
     }
   }
@@ -286,11 +286,15 @@ export class AccessRunner {
       progress: (done, total) => this.show({ done, total }),
     };
   }
-  private report(job: AccessJob, reason: unknown) {
+  private report(job: AccessJob, reason: unknown, full = false) {
     this.notices.set(job.id, job);
     // Duck-typed: the class arrives with the work itself, which may be what failed to load.
     const album = (reason as Partial<UnreadableAlbumError> | undefined)?.album;
-    const why = album ? ` This has to wait, because the album “${album}” couldn't be read.` : "";
+    const why = album
+      ? ` This has to wait, because the album “${album}” couldn't be read.`
+      : full
+        ? " Photos can't keep track of more photos that groups can open. Stop sharing an album that you no longer need with a group first."
+        : "";
     toast.error(`${FAILED[job.op]}${why}${this.open ? "" : " Open Photos to finish."}`, {
       id: noticeId(job),
       duration: Number.POSITIVE_INFINITY,

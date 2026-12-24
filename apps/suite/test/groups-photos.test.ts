@@ -7,7 +7,7 @@ import { GroupDirectory } from "@jeswr/suite-groups";
 import { toast } from "@jeswr/suite-ui";
 import { expect, it, vi } from "vitest";
 import { sharedWith } from "../src/apps/photos/lib/data/access";
-import { runJob } from "../src/apps/photos/lib/data/access-jobs";
+import { forgetPurged, runJob } from "../src/apps/photos/lib/data/access-jobs";
 import { photoResources, shareAddedPhotos } from "../src/apps/photos/lib/data/album-groups";
 import { changeMembers, createAlbumWriter } from "../src/apps/photos/lib/data/albums";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
@@ -375,4 +375,71 @@ it("opens photos to an album's groups alone when only a group was added, and cou
   expect(result.failed).toBe(1);
   expect(await sharedWith(session, good)).toEqual([{ type: "group", id: group.id }]);
   expect(await sharedWith(session, unreadable)).toEqual([]);
+});
+
+it("leaves no record of access that Photos closed, for a removed photo, group or album", async () => {
+  // Photos closed the access itself and left the records, which filled up over the years.
+  const { pod, session, storage, directory, io, upload } = await setup();
+  const { createAlbum } = await import("../src/apps/photos/lib/data/albums");
+  const group = await directory.create("Family", [bob]);
+  const [first, second] = [await upload(), await upload()];
+  const album = await createAlbum(io, "Trip", NOW, [first, second]);
+  await directory.share(group.id, album.url, "viewer");
+  await shareAddedPhotos(directory, io, album.url, [first, second]);
+  const settings = `${DEMO_ROOT}settings/group-sharing/state.json`;
+  const records = async () =>
+    JSON.parse(await (await storage.read(settings)).text()).extended as Record<string, string[]>;
+  expect(Object.values(await records()).flat()).toHaveLength(6);
+  const context = {
+    session,
+    io,
+    sealed: { get: () => undefined, set: () => {} },
+    progress: () => {},
+  };
+  const who = [{ type: "group" as const, id: group.id }];
+  const close = (refs: string[]) =>
+    runJob({ op: "close", target: album.url, refs, who, id: "close" }, context);
+  await createAlbumWriter(io).edit(album.url, (value) => changeMembers(value, [first], false));
+  expect((await close([first])).failed).toBe(0);
+  expect(Object.values(await records()).flat()).toHaveLength(3);
+  expect(Object.values(await records()).flat()[0]).toContain("family-photo-2");
+  await pod.fetch(album.url, { method: "DELETE" });
+  expect((await close([second])).failed).toBe(0);
+  expect(await records()).toEqual({});
+  expect(await groupGrant(pod.fetch, second.split("#")[0] as string)).toEqual([]);
+});
+
+it("drops the records of photos that are gone for good, and says when no more can be kept", async () => {
+  const { session, storage, directory, io, upload } = await setup();
+  const { createAlbum } = await import("../src/apps/photos/lib/data/albums");
+  const group = await directory.create("Family", [bob]);
+  const [first, second] = [await upload(), await upload()];
+  const album = await createAlbum(io, "Trip", NOW, [first, second]);
+  await directory.share(group.id, album.url, "viewer");
+  await shareAddedPhotos(directory, io, album.url, [first, second]);
+  const settings = `${DEMO_ROOT}settings/group-sharing/state.json`;
+  const read = async () => JSON.parse(await (await storage.read(settings)).text());
+  await forgetPurged({ session, io }, [first.split("#")[0] as string, "https://other.example/x"]);
+  // A record that can't be dropped gives nobody access, so it is no failure.
+  vi.spyOn(GroupDirectory.prototype, "forget").mockRejectedValueOnce(new Error("Offline"));
+  await forgetPurged({ session, io }, [second.split("#")[0] as string]);
+  const { extended } = await read();
+  const [key] = Object.keys(extended) as [string];
+  expect(extended[key]).toHaveLength(3);
+  expect(extended[key][0]).toContain("family-photo-2");
+  await storage.write(
+    settings,
+    JSON.stringify({
+      ...(await read()),
+      extended: { [key]: Array.from({ length: 10_000 }, (_, n) => `${io.root}items/old-${n}.ttl`) },
+    }),
+    { contentType: "application/json", ifMatch: (await storage.head(settings)).etag as string },
+  );
+  const third = await upload();
+  await createAlbumWriter(io).edit(album.url, (value) => changeMembers(value, [third], true));
+  const result = await runJob(
+    { op: "open", target: album.url, refs: [third], id: "open" },
+    { session, io, sealed: { get: () => undefined, set: () => {} }, progress: () => {} },
+  );
+  expect(result).toMatchObject({ failed: 1, full: true });
 });

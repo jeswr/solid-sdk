@@ -666,12 +666,19 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
             .filter((item) => purged.includes(item.url))
             .map(({ record }) => `${record.originalUrl}#it`),
         );
+        const items = baseline.current.trash
+          .filter((item) => purged.includes(item.url))
+          .map(({ record }) => record.originalUrl);
+        if (items.length)
+          void import("../lib/data/access-jobs").then(({ forgetPurged }) =>
+            forgetPurged({ session, io }, items),
+          );
         if (failures.length) throw failures[0]?.error;
         announce("Photos permanently deleted");
         return patch;
       });
     },
-    [io, run, access, counting],
+    [io, run, access, counting, session],
   );
   const resume = useCallback(
     (urls: string[]) =>

@@ -128,8 +128,10 @@ export const GROUP_TARGET =
 export const NOTICE_LIMIT = 2000;
 /** The private settings document is read with this byte cap (C-24); larger settings fail closed. */
 export const SETTINGS_MAX_BYTES = 4 * 1024 * 1024;
-/** Resources recorded as following collections; access past this is given but not recorded. */
+/** Resources recorded as following collections; past this, `extend` gives no more access. */
 export const FOLLOWED_LIMIT = 10_000;
+export const FOLLOWED_FULL =
+  "Too many shared items are being kept track of, so these weren't opened to the group. Stop sharing a collection you no longer need, then try again.";
 /** Resources `retract` works on at once: each takes several requests in turn. */
 const RETRACT_CONCURRENCY = 4;
 /** Unverified documents read for the owner's preview, per folder. */
@@ -995,6 +997,8 @@ export class GroupDirectory {
    * `within` is the application space (e.g. the Photos library) that must contain the source
    * and every resource, so a collection never extends access outside its own space. The access
    * given is recorded for `retract`; access a group already had is the owner's and is not.
+   * At `FOLLOWED_LIMIT` the records of deleted groups and collections are dropped first. If that
+   * is not enough nothing is given (`FOLLOWED_FULL`): access never goes without its record.
    */
   async extend(
     source: string,
@@ -1017,7 +1021,7 @@ export class GroupDirectory {
     const already = new Map<string, string[]>();
     for (const url of targets) already.set(url, await this.holders(url));
     await this.serial(async () => {
-      const recorded = Object.entries((await this.settings()).data.extended);
+      let recorded = Object.entries((await this.settings()).data.extended);
       const follows = (id: string, url: string) =>
         recorded.some(([key, urls]) => receipt(key)[0] === id && urls.includes(url));
       const added = granted.flatMap((id) => {
@@ -1029,12 +1033,16 @@ export class GroupDirectory {
           )
           .map((url) => ({ key, url }));
       });
-      const room = FOLLOWED_LIMIT - recorded.reduce((sum, [, urls]) => sum + urls.length, 0);
-      const kept = added.slice(0, Math.max(0, room));
+      const full = () =>
+        recorded.reduce((sum, [, urls]) => sum + urls.length, added.length) > FOLLOWED_LIMIT;
+      const gone = added.length && full() ? await this.goneKeys(recorded) : new Set<string>();
+      recorded = recorded.filter(([key]) => !gone.has(key));
+      if (added.length && full()) throw new Error(FOLLOWED_FULL);
       // Recorded before it is given, so a grant is never left without its record.
-      if (kept.length)
+      if (added.length)
         await this.updateSettings((data) => {
-          for (const { key, url } of kept)
+          unfollow(data, (key) => gone.has(key));
+          for (const { key, url } of added)
             data.extended[key] = [...(data.extended[key] ?? []), url];
         });
     });
@@ -1048,6 +1056,38 @@ export class GroupDirectory {
           ),
         );
     return granted;
+  }
+  /** The records whose group or collection no longer exists. Unreadable is not gone. */
+  private async goneKeys(recorded: readonly [string, string[]][]): Promise<Set<string>> {
+    const groups = new Set((await this.list()).map((group) => group.id));
+    const there = new Map<string, Promise<boolean>>();
+    const gone = new Set<string>();
+    for (const [key] of recorded) {
+      const [group, collection] = receipt(key);
+      if (typeof group !== "string" || typeof collection !== "string" || !groups.has(group)) {
+        gone.add(key);
+        continue;
+      }
+      const exists = there.get(collection) ?? this.exists(collection).catch(() => true);
+      there.set(collection, exists);
+      if (!(await exists)) gone.add(key);
+    }
+    return gone;
+  }
+  /**
+   * Drop the records of access that an application has itself confirmed to be gone. It changes no
+   * access; `retract` is for access that is still there.
+   */
+  forget(match: (group: string, url: string) => boolean): Promise<void> {
+    return this.serial(async () => {
+      const matches = (key: string, url: string) => {
+        const group = receipt(key)[0];
+        return typeof group === "string" && match(group, url);
+      };
+      const { extended } = (await this.settings()).data;
+      if (Object.entries(extended).some(([key, urls]) => urls.some((url) => matches(key, url))))
+        await this.updateSettings((data) => unfollow(data, matches));
+    });
   }
   /** The groups with access to `url`, inherited access included. */
   async holders(url: string): Promise<string[]> {

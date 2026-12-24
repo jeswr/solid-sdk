@@ -163,6 +163,11 @@ The access it gives is recorded in the private settings (`extended`, at most `FO
 resources); access a group already had is the owner's own and is not recorded, and `share` on a
 recorded resource makes it the owner's own too.
 
+At `FOLLOWED_LIMIT` records, `extend` drops those of deleted groups and collections. If there is
+still no room it gives nothing and throws `FOLLOWED_FULL`: no access is given without its record.
+`forget(match)` drops the records of access that an application has itself confirmed to be gone.
+It changes no access.
+
 `retract(source, { group, resource, holds })` takes that access back: for resources that left the
 collection (`resource` picks them), for a deleted collection, or for one `group` taken off it. A
 resource recorded under another collection the group can still open keeps its access, unless
