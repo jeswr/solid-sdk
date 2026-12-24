@@ -211,9 +211,8 @@ test("client identity and callback bridge are served", async ({ page, request, b
   expect(await callback.text()).toContain("Signing you in…");
   await page.goto("/auth/callback.html?code=example&state=test");
   await expect(page).toHaveURL(/\/signin\?callback=1$/);
-  expect(await page.evaluate(() => sessionStorage.getItem("suite.auth.callback"))).toBe(
-    `${baseURL}/auth/callback.html?code=example&state=test`,
-  );
+  // Nothing reads the address again, so it is not stored.
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain("code=example");
   await accessible(page);
 });
 

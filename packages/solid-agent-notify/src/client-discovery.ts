@@ -99,7 +99,11 @@ export function inboxDiscovery(options: InboxDiscoveryOptions): Discover {
     clocks.set(clock, policies);
   }
   // DNS seam calls do not share discovery with other resolver functions.
-  const policyKey = JSON.stringify([options.devLoopback, options.ownStorageRoots, options.webId]);
+  const policyKey = JSON.stringify([
+    options.devLoopback,
+    options.ownStorageRoots ?? [],
+    options.webId,
+  ]);
   const cacheable = shared && options.dnsLookup === undefined;
   const existing = cacheable ? policies.get(policyKey) : undefined;
   if (existing) return existing;

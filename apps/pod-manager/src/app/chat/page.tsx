@@ -141,7 +141,7 @@ function ChatView({ containerUrl }: { containerUrl: string }) {
 }
 
 function StartChat() {
-  const { webId, activeStorage, podFetch } = useSession();
+  const { webId, activeStorage, profile, podFetch } = useSession();
   const router = useRouter();
   const [name, setName] = useState("");
   const [contacts, setContacts] = useState<string[]>([]);
@@ -166,6 +166,7 @@ function StartChat() {
         sendNotification({
           recipientWebId: recipient,
           actorWebId: webId,
+          ownStorageRoots: profile?.storages ?? [activeStorage],
           type: "Invite",
           summary: `${name.trim()} — chat invite`,
           object: container,

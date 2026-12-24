@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5 (L2 S1)
+// AUTHORED-BY Claude Opus 5.6
 import {
+  type Account,
   type ActionProposal,
   type ConversationTurn,
   canonicalJson,
@@ -429,12 +431,31 @@ export class PodWorkspace {
     resource.iri(`${AGENT}describes`, agent);
     await this.put(resource.value, await turtle(store));
   }
-  async heartbeat(at: Date, state: "running" | "paused" | "stopped" = "running"): Promise<void> {
+  /**
+   * The owner's account record at its own URL under accounts/, for the executor's
+   * `accountRecord` lookup. Undefined when there is none; an unreadable record is an error.
+   */
+  async account(url: string): Promise<Account | undefined> {
+    if (!isExactChildUrl(this.url("accounts/"), url) || url.endsWith("/"))
+      throw new Error("Invalid account URL");
+    const current = await this.document(url);
+    if (current.missing) return undefined;
+    const record = fromRdf(current.store, url);
+    if (record.type !== "account") throw new Error("Invalid account record");
+    return record;
+  }
+  /** `applied`: the newest account control the agent has read for each account. */
+  async heartbeat(
+    at: Date,
+    state: "running" | "paused" | "stopped" = "running",
+    applied: readonly string[] = [],
+  ): Promise<void> {
     const store = new Store();
     const resource = node(store, this.url(HEARTBEAT));
     resource.iri(`${RDF}type`, `${AGENT}Heartbeat`);
     resource.text("http://www.w3.org/ns/prov#generatedAtTime", at.toISOString());
     resource.text(`${AGENT}state`, state);
+    for (const control of applied) resource.iris(`${AGENT}appliedControl`).add(control);
     await this.put(resource.value, await turtle(store));
   }
   private async register(reserved: ReadonlySet<string>) {

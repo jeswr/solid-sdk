@@ -15,7 +15,6 @@
       return;
     }
   } catch { /* A cross-origin opener must use the redirect fallback. */ }
-  try { sessionStorage.setItem("suite.auth.callback", location.href); } catch { /* Sign-in can explain unavailable storage. */ }
   location.replace("/signin?callback=1");
 })();
 </script></body></html>

@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { describe, expect, it, vi } from "vitest";
-import { ModelError } from "../../src/apps/tasks/lib/model/errors";
+import { ModelError, ProjectFolderError } from "../../src/apps/tasks/lib/model/errors";
 import { frameCache } from "./tasks-frame-fixtures";
 
 async function setup() {
@@ -33,10 +33,10 @@ describe("detail move recovery and hierarchy", () => {
       "Invalid task identifier",
     );
     const container = target.tracker.stateStore;
-    for (const invalid of [undefined, "https://pod.test/without-slash"]) {
+    for (const invalid of [undefined, "https://pod.test/without-slash", inbox.tracker.stateStore]) {
       target.tracker.stateStore = invalid;
       expect(() => store.prepareTaskMove(parent, inbox, target, "moved")).toThrow(
-        "Expected a stateStore container",
+        ProjectFolderError,
       );
     }
     expect(pod.mutations()).toHaveLength(before);

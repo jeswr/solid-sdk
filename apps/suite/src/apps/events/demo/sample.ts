@@ -181,6 +181,7 @@ async function seed(session: PodSession, now: Date) {
   const notify = createNotify({
     fetch: session.fetch,
     webId: PEOPLE.alex.webId,
+    ownStorageRoots: [new URL("/", PEOPLE.alex.webId).href],
     clock: () => +now - 2 * 86400000,
   });
   await notify(session.webId, {

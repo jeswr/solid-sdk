@@ -11,12 +11,15 @@ export const issuesContainer = (url: string) => new URL("issues/", documentUrl(u
  * An Issues tracker: one with the standalone app's `#Priority` category, one in a folder named
  * `issue-tracker` (the conventional location; only the tracker's own folder counts, not any
  * ancestor), or one without a `wf:stateStore`, which a Tasks project always has (int10 581-F11).
+ * A tracker in the Tasks app's own `tasks/projects/` folder is always a Tasks project, whatever
+ * its editors write in it.
  */
 export function isIssuesProject(project: StoredProject): boolean {
-  const folder = new URL("./", project.url).pathname.split("/").filter(Boolean).at(-1);
+  const [parent, folder] = new URL("./", project.url).pathname.split("/").filter(Boolean).slice(-2);
+  if (parent === "tasks" && folder === "projects") return false;
   return (
     project.tracker.categories.has(`${project.url}#Priority`) ||
-    folder === "issue-tracker" ||
+    (folder ?? parent) === "issue-tracker" ||
     !node(project.tracker.id, project.dataset).iri(`${NS.WF}stateStore`)
   );
 }

@@ -21,6 +21,7 @@ import {
   canonicalJson,
   digestBytes,
   recordFromTurtle,
+  shownProposalDigest,
 } from "@jeswr/agent-model";
 import { createGateway } from "@jeswr/agent-model-gateway";
 import { fakeFetch } from "@jeswr/agent-model-gateway/testing";
@@ -373,6 +374,7 @@ it("D-2: hostile email/A2A can propose; Transfer and cumulative spending remain 
               id: `${id}#approval`,
               approves: id,
               termsDigest: entry.proposal.intent.termsDigest,
+              shownDigest: shownProposalDigest(entry.proposal),
               expires: UNTIL,
               decision: "approve",
             },

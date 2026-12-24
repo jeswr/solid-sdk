@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { Account, ChannelCapability } from "@jeswr/agent-model";
 import {
@@ -27,13 +28,17 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   type AccountPatch,
   AccountSettingsQueue,
+  type AccountView,
   accountBinding,
   accountDescriptor,
   accountDescriptorConflict,
   accountLoginCommand,
+  ClockAheadError,
+  type PersistOptions,
   persistAccountPatch,
   providerName,
   readAccountSettings,
+  settingsReceived,
 } from "../lib/accounts";
 import { isLoaded } from "../lib/client";
 import { collection, metadataOf } from "../lib/collections";
@@ -44,6 +49,7 @@ import { resourceSlug } from "../lib/paths";
 import { loadedRecords, readDescriptors } from "../lib/readers";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
 import { DetailScreen, QueryRows, Screen } from "./states";
+import { useDaemonStatus } from "./status-pill";
 import { useAgentClock } from "./use-agent-clock";
 
 const LABELS = {
@@ -54,6 +60,22 @@ const LABELS = {
   disabled: "Disabled",
 };
 const SEND_TIP = "Your permissions don't let the agent send on this account yet";
+const RECEIVED = {
+  received: "Your agent's computer has received your latest change.",
+  waiting:
+    "Your agent's computer hasn't confirmed your latest change yet. Until it does, the agent may still use this account as before.",
+  demo: "This demo has no agent computer, so nothing confirms your changes.",
+};
+/** How long before a permission runs out its Renew button appears. */
+const RENEW_WINDOW_MS = 60 * 86_400_000;
+const day = (at: number) => new Date(at).toLocaleDateString(undefined, { dateStyle: "long" });
+/** Which of the owner's permissions run out, for a sentence that starts with them. */
+function lapsing({ bindingState, restrictions }: AccountPatch) {
+  if (bindingState) return "This account turns off";
+  const names = Object.keys(restrictions ?? {}).map((n) => n.charAt(0).toUpperCase() + n.slice(1));
+  return `${new Intl.ListFormat("en").format(names)} ${names.length === 1 ? "turns" : "turn"} off`;
+}
+const OFF_TIP = "Reconnect this account to change what the agent can do";
 const LOGOS: Record<string, string> = {
   google: "google",
   google_workspace: "google",
@@ -131,18 +153,25 @@ function AccountCard({
   descriptorConflict = false,
   detail,
   sendAllowed,
+  received,
+  now,
 }: {
-  account: Account;
+  account: AccountView;
   descriptor?: ChannelCapability | undefined;
   descriptorConflict?: boolean;
   detail: boolean;
   sendAllowed: boolean;
+  /** What the agent's computer has confirmed about the newest change, or undefined if unknown. */
+  received?: "received" | "waiting" | "demo" | undefined;
+  now: number;
 }) {
   const { client, session } = useAgentWorkspace();
   const device = useApprovalDevice();
   const [, render] = useState(0);
   const [connect, setConnect] = useState(false);
   const [disconnect, setDisconnect] = useState(false);
+  /** A change that waits for the owner's word on an earlier one dated in the future. */
+  const [blocked, setBlocked] = useState<{ patch: AccountPatch; until: number }>();
   const [mobile, setMobile] = useState(false);
   const [save, setSave] = useState("");
   const connectButton = useRef<HTMLButtonElement>(null);
@@ -155,7 +184,8 @@ function AccountCard({
     () =>
       new AccountSettingsQueue(
         { bindingState: account.bindingState, restrictions: account.restrictions },
-        (patch) => persistAccountPatch(client, session, account.id, patch),
+        (patch, options) =>
+          persistAccountPatch(client, session, account.id, patch, undefined, options),
         () => render((n) => n + 1),
       ),
     [account.id, binding, client, session],
@@ -176,19 +206,24 @@ function AccountCard({
     const timer = setTimeout(() => setSave(""), 1500);
     return () => clearTimeout(timer);
   }, [save]);
-  const change = (patch: AccountPatch) =>
+  const change = (patch: AccountPatch, options?: PersistOptions & { renew?: boolean }) =>
     void device.requireKey(() => {
       setSave("Saving…");
-      void queue.change(patch).then(
+      void queue.change(patch, options).then(
         () => setSave("Saved"),
-        () => {
-          const message = "Couldn't save this change. Your previous settings have been restored.";
+        (error) => {
+          const message =
+            error instanceof ClockAheadError
+              ? error.message
+              : "Couldn't save this change. Your previous settings have been restored.";
           setSave(message);
-          toast.error(message);
+          if (error instanceof ClockAheadError) setBlocked({ patch, until: error.until });
+          else toast.error(message);
         },
       );
     });
   const current = queue.value;
+  const off = current.bindingState === "disabled";
   const command = accountLoginCommand(account);
   const label = account.label ?? `${providerName(account.provider)} account`;
   return (
@@ -221,12 +256,13 @@ function AccountCard({
       <div className="agent-restrictions">
         {(["read", "triage", "draft", "send"] as const).map((name) => {
           const text = name.charAt(0).toUpperCase() + name.slice(1);
-          const disabled = name === "send" && !sendAllowed;
+          const tip = off ? OFF_TIP : name === "send" && !sendAllowed ? SEND_TIP : undefined;
+          const disabled = tip !== undefined;
           const toggle = (
             <Switch
               id={`${labels}-${name}`}
               aria-label={`${text} for ${label}`}
-              checked={current.restrictions[name]}
+              checked={!off && current.restrictions[name]}
               disabled={disabled}
               onCheckedChange={(value) => change({ restrictions: { [name]: value } })}
             />
@@ -239,11 +275,11 @@ function AccountCard({
                   <Tooltip>
                     <TooltipTrigger asChild>
                       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users can reveal the disabled switch explanation */}
-                      <span className="agent-disabled" tabIndex={0} title={SEND_TIP}>
+                      <span className="agent-disabled" tabIndex={0} title={tip}>
                         {toggle}
                       </span>
                     </TooltipTrigger>
-                    <TooltipContent>{SEND_TIP}</TooltipContent>
+                    <TooltipContent>{tip}</TooltipContent>
                   </Tooltip>
                 </TooltipProvider>
               ) : (
@@ -260,6 +296,21 @@ function AccountCard({
       <div role="status" aria-live="polite">
         {queue.busy ? "Saving…" : save}
       </div>
+      {received && !queue.busy && <p>{RECEIVED[received]}</p>}
+      {account.lapse && !off && !queue.busy && (
+        <p>
+          {lapsing(account.lapse.patch)} on {day(account.lapse.at)} unless you renew it.
+        </p>
+      )}
+      {account.lapse && !off && account.lapse.at - now <= RENEW_WINDOW_MS && (
+        <Button
+          variant="outline"
+          disabled={queue.busy}
+          onClick={() => account.lapse && change(account.lapse.patch, { renew: true })}
+        >
+          Renew for a year
+        </Button>
+      )}
       <Button ref={connectButton} variant="outline" onClick={() => setConnect(true)}>
         Connect…
       </Button>
@@ -296,12 +347,12 @@ function AccountCard({
             ref={disconnectButton}
             variant="outline"
             onClick={() => {
+              if (off) return change({ bindingState: "connected" });
               disconnectConfirmed.current = false;
               setDisconnect(true);
             }}
-            disabled={current.bindingState === "disabled"}
           >
-            Disconnect
+            {off ? "Reconnect" : "Disconnect"}
           </Button>
         </>
       ) : (
@@ -347,8 +398,8 @@ function AccountCard({
         >
           <AlertDialogTitle>Disconnect {label}?</AlertDialogTitle>
           <AlertDialogDescription>
-            Your agent will stop using this account. It will disconnect on the agent's computer and
-            confirm in Activity.
+            Your agent stops using this account when its computer receives this change. This page
+            shows when it has. The account stays disconnected until you reconnect it.
           </AlertDialogDescription>
           <div className="agent-row">
             <AlertDialogCancel>Cancel</AlertDialogCancel>
@@ -364,6 +415,28 @@ function AccountCard({
           </div>
         </AlertDialogContent>
       </AlertDialog>
+      <AlertDialog open={!!blocked} onOpenChange={(open) => !open && setBlocked(undefined)}>
+        <AlertDialogContent className="agent-app">
+          <AlertDialogTitle>Replace the later change?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {label} was last changed on a device whose clock is ahead: that change is dated{" "}
+            {blocked && new Date(blocked.until).toLocaleString()}. Nothing can be turned on here
+            before then. If that date is wrong, you can replace the change. Everything else that is
+            off for this account stays off.
+          </AlertDialogDescription>
+          <div className="agent-row">
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <Button
+              onClick={() => {
+                setBlocked(undefined);
+                if (blocked) change(blocked.patch, { replaceAhead: true });
+              }}
+            >
+              Replace it
+            </Button>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
     </article>
   );
 }
@@ -373,6 +446,19 @@ export function AccountsScreen({ id }: { id?: string }) {
   const query = useAgentQuery(client.workspace, (c) => readAccountSettings(c, session));
   const descriptors = useAgentQuery(client.paths.descriptors, readDescriptors);
   const mandate = useAgentQuery(client.workspace, (c) => loadVerifiedMandate(c, session));
+  const status = useDaemonStatus();
+  const receipts = status.query.status === "ready" ? status.query.data : undefined;
+  const receivedFor = (account: Account) => {
+    if (!receipts?.controls.complete) return undefined;
+    const received = settingsReceived(
+      account,
+      loadedRecords(receipts.controls),
+      loadedRecords(receipts.heartbeat)[0],
+      session.webId,
+    );
+    if (received === undefined) return undefined;
+    return received ? "received" : status.demo ? "demo" : "waiting";
+  };
   const policy = mandate.status === "ready" ? mandate.data : undefined;
   const boundaries = useMemo(() => mandateBoundaries(policy), [policy]);
   const now = useAgentClock(boundaries);
@@ -438,6 +524,8 @@ export function AccountsScreen({ id }: { id?: string }) {
                       descriptor={descriptor}
                       descriptorConflict={accountDescriptorConflict(row, recorded)}
                       detail={!!id}
+                      received={receivedFor(row)}
+                      now={now}
                       sendAllowed={
                         evaluated?.policy === policy &&
                         evaluated?.accounts === accountRows &&

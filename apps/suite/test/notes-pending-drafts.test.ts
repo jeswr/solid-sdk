@@ -203,3 +203,34 @@ it("keeps a restore's preserve flag for one save only, even when edits arrive me
   ]);
   expect(pending.get(note.url)).toBeUndefined();
 });
+
+it("forgets every draft when the person discards them, also one being saved", async () => {
+  const { pending, persist } = fixture();
+  const other = { ...note, url: "https://pod.example/notes/b.ttl" };
+  const saving = deferred<StoredNote>();
+  pending.change(note, draft, () => saving.promise);
+  pending.change(other, draft, vi.fn());
+  const flushed = pending.flush(note, () => saving.promise);
+  pending.forget();
+  expect(pending.all()).toEqual([]);
+  expect(persist).toHaveBeenLastCalledWith([]);
+  const saved = { ...note, etag: '"v2"' };
+  saving.resolve(saved);
+  expect(await flushed).toBe(saved);
+  expect(pending.all()).toEqual([]);
+});
+
+it("does not bring back a discarded draft whose save then fails", async () => {
+  const { pending } = fixture();
+  const saving = deferred<void>();
+  const save = async () => {
+    await saving.promise;
+    throw new Error("offline");
+  };
+  pending.change(note, draft, save);
+  const flushed = pending.flush(note, save);
+  pending.forget();
+  saving.resolve();
+  await expect(flushed).rejects.toThrow("offline");
+  expect(pending.all()).toEqual([]);
+});

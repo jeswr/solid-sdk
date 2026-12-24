@@ -42,6 +42,7 @@ async function fixture() {
   const options = {
     fetch,
     webId: owner,
+    storageUrl: root,
     trackerUrl: project.url,
     folderUrl: folder,
     projectsContainer: store.projects,
@@ -193,7 +194,12 @@ describe("Tasks sharing pending marker: narrowing and retries", () => {
     expect((await f.load()).pendingAccess).toBe(true);
     expect(await role(f, f.folder, bob)).toBeUndefined();
     expect((await delayed.commit?.())?.ok).toBe(true);
-    expect((await f.load()).pendingAccess).toBe(false);
+    const settled = await f.load();
+    expect(settled.pendingAccess).toBe(false);
+    // The folder follows only when the owner asks: loading never widens access.
+    expect(settled.behind?.people).toEqual([bob]);
+    expect(await role(f, f.folder, bob)).toBeUndefined();
+    await f.adapter.matchAccess(f.project.url, [bob]);
     expect((await role(f, f.folder, bob))?.modes).toContain(`${_ACL}Write`);
   });
 
@@ -259,5 +265,32 @@ describe("Tasks sharing pending marker: narrowing and retries", () => {
     expect(committed).toBe(true);
     expect(reads).toBeGreaterThanOrEqual(2);
     expect(trackerPuts).toBe(0);
+  });
+
+  it("gives the folder nothing while a grant is unconfirmed, or once the owner lost Control", async () => {
+    const f = await fixture();
+    await f.load();
+    const delayed = delays(f);
+    await expect(f.adapter.setPerson(f.project.url, bob, "editor")).rejects.toBeDefined();
+    f.intercept(undefined);
+    await expect(f.adapter.matchAccess(f.project.url, [bob])).rejects.toMatchObject({
+      code: "network",
+    });
+    expect((await delayed.commit?.())?.ok).toBe(true);
+    const aclUrl = `${f.project.url}.acl`;
+    const put = await f.pod.fetch(aclUrl, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "text/turtle",
+        "If-Match": (await f.pod.fetch(aclUrl)).headers.get("etag") as string,
+      },
+      body: `@prefix acl: <${_ACL}>.
+<#owner> a acl:Authorization; acl:agent <${owner}>; acl:accessTo <${f.project.url}>; acl:mode acl:Read, acl:Write.`,
+    });
+    expect(put.ok).toBe(true);
+    await expect(f.adapter.matchAccess(f.project.url, [bob])).rejects.toMatchObject({
+      code: "forbidden",
+    });
+    expect(await role(f, f.folder, bob)).toBeUndefined();
   });
 });

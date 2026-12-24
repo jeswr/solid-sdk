@@ -85,9 +85,11 @@ constraint does not list (`isAllOf` alone accepts any superset). Targets and act
 executor must canonicalise target IRIs before evaluation.
 Typed float values also require confirmation whenever binary32 rounding changes their value.
 
-`issueApproval({ id, approves, termsDigest, expires, decision }, p256Key, now)` produces
+`issueApproval({ id, approves, termsDigest, shownDigest, expires, decision }, p256Key, now)` produces
 TriG (`application/trig`) with a Data Integrity `ecdsa-rdfc-2019` proof. It accepts a
-non-extractable WebCrypto P-256 private key without exporting it.
+non-extractable WebCrypto P-256 private key without exporting it. `shownDigest` is
+`shownProposalDigest(proposal)` from `@jeswr/agent-model`, taken from the proposal that the
+owner saw; agent-executor sends nothing on an approval without it.
 `verifyApproval(trig, { id, ownerWebId, proposal, termsDigest, webIdKeyResolver, now })`
 checks suite/purpose, the owner's authoritative
 WebID assertionMethod, the canonical graph signature, proposal, digest, expiry and decision,
@@ -117,7 +119,10 @@ and typed date-time literals). The record's `type` discriminator is implicit in 
 webIdKeyResolver, now })` checks the suite/purpose, authoritative P-256 assertion key,
 complete graph signature, exact owner attribution and expiry, and returns either
 `{ valid: true, statement }` or `{ valid: false, reason }`. Failures are `proof-type`,
-`key`, `signature`, `attribution`, `expired` or `malformed`. SetBindingState requires
+`key`, `signature`, `attribution`, `expired` or `malformed`.
+With `lapsedLimits: true`, a SetBindingState past its expiry still verifies when it limits an
+account, and only its limiting fields are returned; readers that enforce or show account settings
+must set it. SetBindingState requires
 target, binding, and either bindingState or restrictions. Restriction-only changes omit
 bindingState so a concurrent disconnect remains effective. Restrictions carry one or more optional typed booleans
 (read, triage, draft and send); only supplied fields change, and are forbidden for every other control kind. DispatchNow, RevokeMandate, Forget and Archive require a target.

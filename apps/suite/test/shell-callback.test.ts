@@ -8,7 +8,7 @@ const html = readFileSync(new URL("../public/auth/callback.html", import.meta.ur
 const script = html.match(/<script>([\s\S]+)<\/script>/u)?.[1];
 const origin = "https://suite.example.org";
 const callback = `${origin}/auth/callback.html?code=example&state=test`;
-function bridge(opener: unknown, blockedStorage = false) {
+function bridge(opener: unknown) {
   const postMessage = vi.fn();
   const context = {
     window: {
@@ -17,9 +17,7 @@ function bridge(opener: unknown, blockedStorage = false) {
     },
     location: { origin, href: callback, replace: vi.fn() },
     sessionStorage: {
-      setItem: vi.fn(() => {
-        if (blockedStorage) throw new Error("Blocked storage");
-      }),
+      setItem: vi.fn(),
     },
   };
   if (!script) throw new Error("Missing callback script");
@@ -42,9 +40,9 @@ describe("static authentication callback bridge", () => {
     expect(result.sessionStorage.setItem).not.toHaveBeenCalled();
     expect(result.location.replace).not.toHaveBeenCalled();
   });
-  it("keeps a full-page callback in session storage and returns to sign-in", () => {
+  it("returns a full-page callback to sign-in without storing it", () => {
     const result = bridge(null);
-    expect(result.sessionStorage.setItem).toHaveBeenCalledWith("suite.auth.callback", callback);
+    expect(result.sessionStorage.setItem).not.toHaveBeenCalled();
     expect(result.location.replace).toHaveBeenCalledWith("/signin?callback=1");
     expect(result.window.close).not.toHaveBeenCalled();
   });
@@ -61,8 +59,5 @@ describe("static authentication callback bridge", () => {
     });
     expect(postMessage).not.toHaveBeenCalled();
     expect(inaccessible.location.replace).toHaveBeenCalledWith("/signin?callback=1");
-  });
-  it("still returns to sign-in when session storage is unavailable", () => {
-    expect(bridge(null, true).location.replace).toHaveBeenCalledWith("/signin?callback=1");
   });
 });

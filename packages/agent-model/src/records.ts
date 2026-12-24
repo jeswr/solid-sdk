@@ -186,6 +186,7 @@ const approval = z.strictObject({
   id: iri,
   approves: iri,
   termsDigest: nonempty,
+  shownDigest: nonempty.optional(),
   expires: instant,
   decision: z.enum(["approve", "deny"]),
   attributedTo: iri,

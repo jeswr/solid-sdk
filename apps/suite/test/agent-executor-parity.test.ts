@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 /**
  * Parity between the approvals screen and the real executor. The e2e specs drive a daemon double;
  * here the Suite's own signer writes approvals and controls to the demo pod, and the real
@@ -218,6 +219,11 @@ async function parity(slug: string) {
     mandates: { load: async () => mandate },
     policy: solidOdrlEngine,
     controls,
+    // The host maps its one account to the owner's record, as `awp` hosts do.
+    accountRecord: async () => ({
+      ...(await stores.accountRecord({ id: "gmail" }, binding.id)),
+      id: client.paths.resolveSlug("accounts", "gmail"),
+    }),
     clock: stores.clock,
     tokens: { send: async () => ({ access: "send" as const, accessToken: "synthetic-send-only" }) },
     bindings: { [binding.id]: binding },
@@ -275,6 +281,25 @@ describe("UI-signed decisions through the real executor", () => {
     expect(h.binding.send.transmit).toHaveBeenCalledTimes(1);
   });
 
+  it("does not let an approval of another text send, although the terms digest is the same", async () => {
+    const { h, entry, shown, signer, executor } = await parity("parity-text");
+    const proposal = await shown();
+    const other = { ...proposal, renderedPreview: "To: a friend\n\nSee you at eight." };
+    const approval = await signer.signApproval(other, "approve");
+    expect(approval.termsDigest).toBe(proposal.intent.termsDigest);
+    expect(await executor.transmit(entry.proposal.id)).toEqual({
+      status: "awaiting-approval",
+      reason: "approval-of-other-text",
+    });
+    expect(h.binding.send.transmit).not.toHaveBeenCalled();
+    // A denial counts whatever the text said.
+    await signer.signApproval(other, "deny");
+    expect(await executor.transmit(entry.proposal.id)).toEqual({
+      status: "refused",
+      reason: "approval-denied",
+    });
+  });
+
   it("refuses a denied proposal without transmitting", async () => {
     const { h, entry, shown, signer, executor } = await parity("parity-deny");
     await signer.signApproval(await shown(), "deny");
@@ -296,5 +321,24 @@ describe("UI-signed decisions through the real executor", () => {
     });
     expect(h.binding.send.transmit).not.toHaveBeenCalled();
     expect(h.records.get(entry.proposal.id)).toBeUndefined();
+  });
+
+  it("sends nothing from an account the owner disconnected, a day and a month later", async () => {
+    const { h, entry, shown, signer, executor, client } = await parity("parity-disconnect");
+    await signer.signApproval(await shown(), "approve");
+    const disconnect = await signer.signControl("SetBindingState", {
+      target: client.paths.resolveSlug("accounts", "gmail"),
+      binding: h.binding.id,
+      bindingState: "disabled",
+    });
+    for (const days of [0, 1, 31]) {
+      h.state.at = new Date(Date.parse(NOW) + days * 86_400_000).toISOString();
+      expect(await executor.transmit(entry.proposal.id)).toEqual({
+        status: "refused",
+        reason: "account-send-off",
+      });
+    }
+    expect(h.binding.send.transmit).not.toHaveBeenCalled();
+    expect(await executor.appliedControls()).toEqual([disconnect.id]);
   });
 });

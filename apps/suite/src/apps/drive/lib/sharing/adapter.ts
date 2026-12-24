@@ -97,7 +97,7 @@ export class SharingIncompleteError extends Error {
 }
 
 export const CONTENTS_DIFFER =
-  "Items inside that have their own sharing won't change. Open an item's sharing to change it.";
+  "Items inside that have their own sharing aren't shared with people you add here. Access given directly on an item stays. Open an item's sharing to change it.";
 const PARTIAL_SCOPE =
   "This folder has different sharing for the folder and its contents. Use a sharing tool that supports separate folder and contents permissions.";
 const NOT_SAVED = "Permissions were not saved.";

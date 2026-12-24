@@ -185,6 +185,9 @@ export function documentUrl(value: string): string {
   return url.href;
 }
 
+/** The task folder named after a tracker: `home.ttl` keeps its tasks in `home/`. */
+export const projectFolder = (trackerUrl: string) => trackerUrl.replace(/\.ttl$/, "/");
+
 /** A tracker may only govern its conventional sibling task folder. */
 export function requireProjectFolder(
   trackerUrl: string,
@@ -193,7 +196,7 @@ export function requireProjectFolder(
 ): string {
   try {
     const url = new URL(requireHttp(trackerUrl));
-    const folder = trackerUrl.replace(/\.ttl$/, "/");
+    const folder = projectFolder(trackerUrl);
     const slug = decodeURIComponent(url.pathname.slice(url.pathname.lastIndexOf("/") + 1));
     if (
       url.href !== trackerUrl ||
@@ -215,7 +218,7 @@ export function requireProjectFolder(
 /** Shared links require TLS; HTTP loopback is confined to explicit development fixtures. */
 export function isSharedTrackerUrl(value: string): boolean {
   try {
-    requireProjectFolder(value, value.replace(/\.ttl$/, "/"));
+    requireProjectFolder(value, projectFolder(value));
     const url = new URL(value);
     return (
       url.protocol === "https:" ||

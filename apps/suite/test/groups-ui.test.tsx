@@ -38,7 +38,11 @@ vi.mock("../src/apps/contacts/lib/model/discovery", () => ({
     throw new Error("Unavailable");
   },
 }));
-vi.mock("@jeswr/pod-access/roles", () => ({ readGrants: vi.fn(), removeGrant: vi.fn() }));
+vi.mock("@jeswr/pod-access/roles", () => ({
+  readGrants: vi.fn(),
+  removeGrant: vi.fn(),
+  removeCopiedGrants: vi.fn(),
+}));
 afterEach(cleanup);
 /** The share dialog's half of group sharing: one picker, one role and one button drive it. */
 function GroupSharingHost(props: ComponentProps<typeof GroupSharing>) {
@@ -120,6 +124,7 @@ function setup() {
       async (_group: string, _targets: string[], _role: string, _options?: object) =>
         [] as { delivered: boolean }[],
     ),
+    retract: vi.fn(async () => ({ removed: [], kept: [], failed: [] })),
     setupFamily: vi.fn(async () => []),
     addMember: vi.fn(),
     removeMember: vi.fn(),
@@ -618,7 +623,7 @@ it("refreshes group grants after a failed sharing write and reports the partial 
 });
 
 it("removes group access data-first and keeps listing a group any target still holds", async () => {
-  setup();
+  const { retract } = setup();
   const tracker = `${root}tracker.ttl`;
   const folder = `${root}tasks/`;
   const family = `${root}groups/family.ttl#this`;
@@ -678,6 +683,8 @@ it("removes group access data-first and keeps listing a group any target still h
   await waitFor(() =>
     expect(order).toEqual([...failed, `removing ${family}`, folder, tracker, "settled"]),
   );
+  // The host follows removals, so it also takes back what the item contains.
+  expect(retract).not.toHaveBeenCalled();
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "Remove group access" })).toBeNull(),
   );

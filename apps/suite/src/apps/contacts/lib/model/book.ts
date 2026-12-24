@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import {
   type AddressBookData,
   buildAddressBook,
@@ -45,6 +46,18 @@ function removeSubject(dataset: Store, id: string): void {
 }
 
 /**
+ * The book keeps an index outside its own folder. Everyone who may edit the book can change that,
+ * and an index lists every contact's name, so it is not followed. `repair` points the book back at
+ * the indexes in its folder, over the revision that was read.
+ */
+export class AddressBookIndexError extends Error {
+  constructor(readonly repair: () => Promise<void>) {
+    super("This address book keeps a list of contacts outside its own folder.");
+    this.name = "AddressBookIndexError";
+  }
+}
+
+/**
  * Hook-free SolidOS operations. The caller provisions owner-private contacts/, people/ and
  * groups/ containers. Mutations never change access controls or retry stale snapshots.
  */
@@ -79,13 +92,35 @@ export class ContactsModel {
     return this.transport.read(doc, (dataset) => requireData(parseGroup(doc, dataset)));
   }
 
-  loadPeople(book: Snapshot<AddressBookData>) {
-    const url = book.data.nameEmailIndex ?? new URL("people.ttl", book.url).href;
+  private indexUrl(
+    book: Snapshot<AddressBookData>,
+    index: "nameEmailIndex" | "groupIndex",
+    fallback: string,
+  ): string {
+    const url = book.data[index] ?? new URL(fallback, book.url).href;
+    if (!isWithinPodScope(new URL("./", book.url).href, url))
+      throw new AddressBookIndexError(() => this.resetIndexes(book));
+    return url;
+  }
+
+  private async resetIndexes(book: Snapshot<AddressBookData>): Promise<void> {
+    const dataset = new Store([...book.dataset]);
+    const inside = (url: string | undefined) =>
+      url !== undefined && isWithinPodScope(new URL("./", book.url).href, url) ? url : undefined;
+    new ContactBook(`${book.url}#this`, dataset, DataFactory).setIndexes(
+      inside(book.data.nameEmailIndex),
+      inside(book.data.groupIndex),
+    );
+    await this.transport.commit([replacement(book, dataset)]);
+  }
+
+  async loadPeople(book: Snapshot<AddressBookData>) {
+    const url = this.indexUrl(book, "nameEmailIndex", "people.ttl");
     return this.transport.read(url, (dataset) => readPeopleIndex(`${book.url}#this`, dataset));
   }
 
-  loadGroups(book: Snapshot<AddressBookData>) {
-    const url = book.data.groupIndex ?? new URL("groups.ttl", book.url).href;
+  async loadGroups(book: Snapshot<AddressBookData>) {
+    const url = this.indexUrl(book, "groupIndex", "groups.ttl");
     return this.transport.read(url, (dataset) => readGroupsIndex(`${book.url}#this`, dataset));
   }
 

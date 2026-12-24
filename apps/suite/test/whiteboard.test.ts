@@ -17,13 +17,7 @@ import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sampleScenes, seedSamples } from "../src/apps/whiteboard/demo/sample";
-import {
-  activateDraftOwner,
-  BoardDrafts,
-  type DraftStorage,
-  draftOwners,
-  purgeDraftOwner,
-} from "../src/apps/whiteboard/lib/drafts";
+import { BoardDrafts, type DraftStorage } from "../src/apps/whiteboard/lib/drafts";
 import { downloadBoard, pngSize, scenePng } from "../src/apps/whiteboard/lib/export";
 import {
   type Board,
@@ -844,7 +838,7 @@ describe("review regressions", () => {
       expect(hex).toMatch(/^#[\da-f]{6}$|^transparent$/);
     expect(FILLS.map(({ hex }) => hex)).toContain(NOTE_FILL);
   });
-  it("preserves other signed-in drafts and fences late writes", async () => {
+  it("keeps every account's drafts on switch and sign-out, and fences late writes", async () => {
     const { activateDraftOwner } = await import("../src/apps/whiteboard/lib/drafts");
     const map = new Map<string, string>();
     const storage = {
@@ -873,8 +867,22 @@ describe("review regressions", () => {
     activateDraftOwner(storage, null);
     expect(writeDrafts(storage, "bob", root, [b])).toBe("fenced");
     expect(readDrafts(storage, "alice", root)).toEqual([b]);
+    // Unsaved boards outlive the session; the sign-out notice offers to discard them.
+    expect(readDrafts(storage, "bob", root)).toEqual([b]);
+    // One of two saves that finishes after its account left clears its own draft only.
+    const other = await repository.create("Other", scene());
+    const mine = new BoardDrafts(storage, "bob", root);
+    activateDraftOwner(storage, "bob");
+    mine.read();
+    mine.write(b);
+    mine.write(other);
     activateDraftOwner(storage, null);
-    expect([...map.values()].join()).not.toContain("Private");
+    expect(mine.write({ ...other, title: "Later" })).toBe("fenced");
+    mine.remove(b.id);
+    expect(readDrafts(storage, "bob", root)).toEqual([other]);
+    activateDraftOwner(storage, null);
+    mine.remove(other.id);
+    expect(readDrafts(storage, "bob", root)).toEqual([]);
   });
 });
 
@@ -1052,41 +1060,6 @@ it.each([
   expect(html).not.toContain(background);
 });
 
-it("collects all of a signed-out owner's draft keys before removing any", async () => {
-  const { activateDraftOwner, purgeDraftOwner } = await import("../src/apps/whiteboard/lib/drafts");
-  const map = new Map<string, string>();
-  let removing = false;
-  const storage = {
-    get length() {
-      return map.size;
-    },
-    key(i: number) {
-      expect(removing).toBe(false);
-      return [...map.keys()][i] ?? null;
-    },
-    getItem: (k: string) => map.get(k) ?? null,
-    setItem(k: string, v: string) {
-      map.set(k, v);
-    },
-    removeItem(k: string) {
-      removing = true;
-      map.delete(k);
-    },
-  };
-  const { repository } = await fixture();
-  const b = await repository.create("Retained");
-  activateDraftOwner(storage, "alice");
-  writeDrafts(storage, "alice", root, [b]);
-  writeDrafts(storage, "alice", `${root}other/`, [b]);
-  activateDraftOwner(storage, "bob");
-  writeDrafts(storage, "bob", root, [b]);
-  purgeDraftOwner(storage, "alice");
-  removing = false;
-  expect(readDrafts(storage, "alice", root)).toEqual([]);
-  expect(readDrafts(storage, "alice", `${root}other/`)).toEqual([]);
-  expect(readDrafts(storage, "bob", root)).toEqual([b]);
-});
-
 it("uses no-store at the authenticated fetch seam, including ETag certification reads", async () => {
   const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) });
   const fetch = vi.fn(pod.fetch);
@@ -1256,26 +1229,6 @@ describe("whiteboard edge cases", () => {
     expect(editText(legacy, "missing", "x")).toBe(legacy);
   });
 
-  it("fences a purged owner even when draft storage cannot enumerate its keys", async () => {
-    const map = new Map<string, string>();
-    const storage = {
-      getItem: (k: string) => map.get(k) ?? null,
-      setItem: (k: string, v: string) => {
-        map.set(k, v);
-      },
-      removeItem: (k: string) => {
-        map.delete(k);
-      },
-    };
-    const { repository } = await fixture();
-    const b = await repository.create("Unlisted", scene());
-    activateDraftOwner(storage, "alice");
-    expect(writeDrafts(storage, "alice", root, [b])).toBe(true);
-    expect(draftOwners(storage)).toEqual([]);
-    purgeDraftOwner(storage, "alice");
-    expect(writeDrafts(storage, "alice", root, [b])).toBe("fenced");
-  });
-
   it("rejects stale renames and deletes of legacy drafts without touching the pod", async () => {
     const { repository, storage } = await fixture();
     const b = await repository.create("Legacy", scene());
@@ -1381,4 +1334,117 @@ describe("whiteboard edge cases", () => {
     expect(saveNatively).toHaveBeenCalledWith(blob, "whiteboard.png", "image/png");
     expect(objectUrl).not.toHaveBeenCalled();
   });
+});
+
+// AUTHORED-BY Claude Opus 5.6
+it.each([
+  "solid",
+  "lws",
+] as const)("never saves to or deletes the canvas of another board on %s", async (protocol) => {
+  const { repository, storage } = await fixture(protocol);
+  const first = await repository.create("First", scene());
+  const second = await repository.create("Second", emptyScene());
+  const { etag } = await storage.head(first.descriptor);
+  await storage.write(
+    first.descriptor,
+    await descriptor(first.descriptor, { ...first.metadata, sceneDocument: second.blob }),
+    { contentType: "text/turtle", ifMatch: etag as string },
+  );
+  const opened = await repository.read(first.descriptor);
+  await expect(repository.save(opened, scene())).rejects.toThrow("may belong to another board");
+  await repository.remove(opened);
+  await expect(repository.read(first.descriptor)).rejects.toThrow();
+  const kept = await repository.read(second.descriptor);
+  expect(kept.scene.elements).toEqual([]);
+  // The other board is unaffected.
+  await repository.save(kept, scene());
+});
+
+/** Storage that ignores the names it is asked for. */
+async function namingFixture() {
+  const pod = await fixture("lws");
+  const create = pod.storage.create.bind(pod.storage);
+  let next = 0;
+  vi.spyOn(pod.storage, "create").mockImplementation((container, body, options) =>
+    create(container, body, {
+      ...options,
+      name: `${++next}${options?.contentType === "text/turtle" ? ".ttl" : ""}`,
+    }),
+  );
+  return pod;
+}
+/** A board as it was made before canvases recorded their board. */
+async function earlierBoard(
+  { repository, storage }: Awaited<ReturnType<typeof fixture>>,
+  title: string,
+) {
+  const board = await repository.create(title, scene());
+  const { etag } = await storage.head(board.blob);
+  await storage.write(board.blob, serializeScene(scene()), {
+    contentType: "application/json",
+    ifMatch: etag as string,
+  });
+  return board;
+}
+it("keeps earlier boards editable where the storage chose the names", async () => {
+  const pod = await namingFixture();
+  const first = await earlierBoard(pod, "First");
+  await earlierBoard(pod, "Second");
+  const again = new WhiteboardRepository(pod.storage, pod.repository.container);
+  await again.save(await again.read(first.descriptor), emptyScene());
+  // The canvas now records its board, so later saves need no search.
+  const list = vi.spyOn(pod.storage, "listAll");
+  const later = new WhiteboardRepository(pod.storage, pod.repository.container);
+  await later.save(await later.read(first.descriptor), scene());
+  expect(list).not.toHaveBeenCalled();
+});
+it("doesn't take an earlier board's canvas that another board names", async () => {
+  const pod = await namingFixture();
+  const { repository, storage } = pod;
+  const first = await earlierBoard(pod, "First");
+  const second = await earlierBoard(pod, "Second");
+  const { etag } = await storage.head(first.descriptor);
+  await storage.write(
+    first.descriptor,
+    await descriptor(first.descriptor, { ...first.metadata, sceneDocument: second.blob }),
+    { contentType: "text/turtle", ifMatch: etag as string },
+  );
+  const again = new WhiteboardRepository(storage, repository.container);
+  const opened = await again.read(first.descriptor);
+  await expect(again.save(opened, emptyScene())).rejects.toThrow("may belong to another board");
+  // Nor when the other board can't be read to tell.
+  const read = storage.read.bind(storage);
+  vi.spyOn(storage, "read").mockImplementation(async (url, options) => {
+    if (url === second.descriptor) throw new StorageError("network", { method: "GET", url });
+    return read(url, options);
+  });
+  await expect(again.save(opened, emptyScene())).rejects.toMatchObject({ code: "network" });
+  vi.mocked(storage.read).mockRestore();
+  await again.remove(opened);
+  expect((await again.read(second.descriptor)).scene.elements).toHaveLength(1);
+});
+
+it("doesn't claim an earlier board's canvas it can't place, and passes over boards that are gone", async () => {
+  const pod = await namingFixture();
+  const { repository, storage } = pod;
+  const first = await earlierBoard(pod, "First");
+  const second = await earlierBoard(pod, "Second");
+  const again = new WhiteboardRepository(storage, repository.container);
+  const opened = await again.read(first.descriptor);
+  const listing = async function* (urls: string[]) {
+    for (const url of urls) yield { url, kind: "resource" as const, name: url };
+  };
+  const list = vi.spyOn(storage, "listAll");
+  // The canvas is not in the boards folder.
+  list.mockImplementation(() => listing([first.descriptor, second.descriptor]) as never);
+  await expect(again.save(opened, emptyScene())).rejects.toThrow("may belong to another board");
+  // Too many boards to tell.
+  const many = Array.from({ length: 501 }, (_, i) => `${repository.container}other-${i}.ttl`);
+  list.mockImplementation(() => listing([first.blob, ...many]) as never);
+  await expect(again.save(opened, emptyScene())).rejects.toThrow("may belong to another board");
+  // A board deleted meanwhile names no canvas.
+  list.mockImplementation(
+    () => listing([first.blob, `${repository.container}gone.ttl`, second.descriptor]) as never,
+  );
+  await again.save(opened, emptyScene());
 });

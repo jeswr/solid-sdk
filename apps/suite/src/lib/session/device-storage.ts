@@ -1,0 +1,515 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * What the suite keeps on this device for one account, in one list: which browser-storage keys and
+ * IndexedDB databases, how to tell whose they are, and what signing out does with them. Sign-out,
+ * "Sign out of all accounts", an account that ended elsewhere and Settings → "Clear saved copies"
+ * all use it. A test fails when the source names an account in a storage key that is not here.
+ *
+ * `atSignOut`:
+ * - "delete": goes with the account.
+ * - "unsaved": the only copy of work that has not reached the pod. It stays for that account, and
+ *   is counted in the sign-out notice, which offers Discard.
+ * - "kept": a setting or record that holds none of the account's documents; `why` says what for.
+ */
+import { CALENDAR_CACHE_PREFIX } from "@/apps/calendar/state/offline-cache";
+import { CONTACTS_CACHE_PREFIX, CONTACTS_OUTBOX_PREFIX } from "@/apps/contacts/state/offline-cache";
+import {
+  CAPTURE_QUEUE_PREFIX,
+  CHANGE_QUEUE_PREFIX,
+  NOTES_SNAPSHOT_PREFIX,
+} from "@/apps/notes/lib/offline/keys";
+import { forgetSavedPeople, PHOTO_ACCESS_PREFIX } from "@/apps/photos/state/access-saved";
+import {
+  purgeCacheKey,
+  CACHE_PREFIX as TASKS_CACHE_PREFIX,
+} from "@/apps/tasks/state/offline-cache-key";
+import type { SuiteAccount } from "@/shell/session/types";
+
+export type DeviceAccount = Pick<SuiteAccount, "id" | "webId" | "storageUrl" | "kind">;
+export type DeviceStorage = Pick<Storage, "length" | "key" | "getItem" | "setItem" | "removeItem">;
+
+/** The kinds of unsaved work counted from this list (see `KeptChanges`). */
+export type UnsavedKind =
+  | "noteDrafts"
+  | "calendar"
+  | "contacts"
+  | "deletions"
+  | "boards"
+  | "presentations"
+  | "pages";
+export type UnsavedCount = Partial<Record<UnsavedKind, number>>;
+
+/** Whether the rest of a key (after the entry's prefix) names this account. */
+type Owns = (rest: string, account: DeviceAccount, value: () => string | null) => boolean;
+interface Base {
+  prefix: string;
+  owns: Owns;
+  /** Whether it was written while no one was signed in, so no sign-out removes it. */
+  signedOut?: (rest: string) => boolean;
+  /** Keyed by the WebID alone, so another listed account of that WebID still uses it. */
+  shared?: true;
+}
+interface Deleted extends Base {
+  atSignOut: "delete";
+  /** A copy of what the pod holds, which "Clear saved copies" removes as well. */
+  copy?: true;
+  /** For keys of which a part must outlive the copy. */
+  remove?: (storage: DeviceStorage, key: string) => void;
+}
+interface Unsaved extends Base {
+  atSignOut: "unsaved";
+  /** Counted by the app's own code when absent. */
+  counts?: UnsavedKind;
+  /** What one key holds, as names that are equal for the same piece of work. */
+  items?: (rest: string, value: string | null) => string[];
+}
+interface Kept extends Base {
+  atSignOut: "kept";
+  why: string;
+}
+export type DeviceEntry = Deleted | Unsaved | Kept;
+
+const parsed = (text: string | null): unknown => {
+  try {
+    return JSON.parse(text ?? "null");
+  } catch {
+    return undefined;
+  }
+};
+const byId: Owns = (rest, { id }) => rest === id;
+/** `<webId>`, alone or followed by one of the separators the apps use. */
+const byWebId: Owns = (rest, { webId }) =>
+  rest === webId || [":", ".", "\u0000"].some((mark) => rest.startsWith(`${webId}${mark}`));
+const byEncodedWebId: Owns = (rest, { webId }) =>
+  rest === encodeURIComponent(webId) || rest.startsWith(`${encodeURIComponent(webId)}:`);
+/** `[webId, …]` */
+const byJson: Owns = (rest, { webId }) => {
+  const parts = parsed(rest);
+  return Array.isArray(parts) && parts[0] === webId;
+};
+/** `[webId, storageUrl]` */
+const byJsonAccount: Owns = (rest, { webId, storageUrl }) =>
+  rest === JSON.stringify([webId, storageUrl]);
+/** Slides: `<kind>:<webId>:<storage>` */
+const byKindAndWebId: Owns = (rest, account, value) =>
+  byWebId(rest.slice(rest.indexOf(":") + 1), account, value);
+/** Publish: `[webId, "<kind>:<storage>", …]` */
+const byJsonStorage: Owns = (rest, account) =>
+  byJson(rest, account, () => null) &&
+  (parsed(rest) as unknown[])[1] === `${account.kind}:${account.storageUrl}`;
+
+/** The length of a stored list, or one for a single record. */
+const listItems = (rest: string, value: string | null, field?: string): string[] => {
+  const stored = parsed(value);
+  const list = field ? (stored as Record<string, unknown> | null | undefined)?.[field] : stored;
+  return Array.isArray(list) ? list.map((_, index) => `${rest}\u0000${index}`) : [];
+};
+
+/** The addresses of the presentations in a Slides record (`slides/state/draft-storage.ts`). */
+const presentations = (value: string | null): string[] => {
+  const stored = parsed(value) as { windows?: Record<string, { value?: string }> } | null;
+  const records = stored?.windows
+    ? Object.values(stored.windows).map((entry) => parsed(entry?.value ?? null))
+    : [stored];
+  return records.flatMap((record) => {
+    const { drafts, conflicts, conflict, trash } = (
+      Array.isArray(record) ? { drafts: record } : (record ?? {})
+    ) as Record<string, unknown>;
+    return [drafts, conflicts, trash, conflict ? [conflict] : []].flatMap((entries) =>
+      Array.isArray(entries) ? entries.map((entry) => String(entry?.url)) : [],
+    );
+  });
+};
+
+/** Longest prefix first where one begins another: the first match decides. */
+export const DEVICE_KEYS: readonly DeviceEntry[] = [
+  { prefix: "suite.recent.v1.", owns: byId, atSignOut: "delete", copy: true },
+  { prefix: "suite.recentSearches.v1.", owns: byId, atSignOut: "delete" },
+  { prefix: "suite.docs.starred.v1.", owns: byId, atSignOut: "delete" },
+  { prefix: "suite.mail.account.v1.", owns: byId, atSignOut: "delete" },
+  { prefix: "suite.mail.account:", owns: byJson, shared: true, atSignOut: "delete" },
+  { prefix: "suite.notification-digest.v1.", owns: byId, atSignOut: "delete" },
+  { prefix: "suite.notification-demo-clock.v1.", owns: byId, atSignOut: "delete" },
+  {
+    prefix: "suite.feedback.draft.v2:",
+    owns: (rest, { id }) => rest === `account:${id}`,
+    signedOut: (rest) => !rest.startsWith("account:"),
+    atSignOut: "delete",
+  },
+  {
+    prefix: NOTES_SNAPSHOT_PREFIX,
+    owns: byWebId,
+    shared: true,
+    atSignOut: "delete",
+    copy: true,
+  },
+  {
+    prefix: CONTACTS_CACHE_PREFIX,
+    owns: byWebId,
+    shared: true,
+    atSignOut: "delete",
+    copy: true,
+  },
+  {
+    prefix: CALENDAR_CACHE_PREFIX,
+    owns: byWebId,
+    shared: true,
+    atSignOut: "delete",
+    copy: true,
+  },
+  {
+    prefix: TASKS_CACHE_PREFIX,
+    owns: byWebId,
+    shared: true,
+    atSignOut: "delete",
+    copy: true,
+    // Queued changes need their replay state after the next sign-in (sst-3j3j).
+    remove: purgeCacheKey,
+  },
+  { prefix: "suite.notes.labels.", owns: byWebId, shared: true, atSignOut: "delete" },
+  { prefix: "suite.notes.purged.", owns: byWebId, shared: true, atSignOut: "delete" },
+  {
+    prefix: "suite.drive.upload-job.",
+    owns: (rest, { webId, storageUrl }) =>
+      rest.startsWith(`${JSON.stringify([storageUrl, webId])}.`),
+    atSignOut: "delete",
+  },
+  { prefix: "music:queue:1:", owns: byJsonAccount, atSignOut: "delete" },
+  // Only announces a sign-out to other tabs, and is removed at once.
+  {
+    prefix: "music:signed-out:",
+    owns: (rest, { webId }) => rest === JSON.stringify(webId),
+    shared: true,
+    atSignOut: "delete",
+  },
+  {
+    prefix: PHOTO_ACCESS_PREFIX,
+    owns: (rest, { kind, webId, storageUrl }) => rest === JSON.stringify([kind, webId, storageUrl]),
+    atSignOut: "delete",
+    // Changes to who can open photos must still be finished after the next sign-in.
+    remove: forgetSavedPeople,
+  },
+  { prefix: "publish:outdated:1:", owns: byJsonStorage, atSignOut: "delete" },
+  // A diary's half-written entries never outlive the session (`journal/lib/drafts.ts`).
+  {
+    prefix: "journal:draft:1:",
+    owns: (rest, account, value) =>
+      byJson(rest, account, value) && (parsed(rest) as unknown[])[1] === account.storageUrl,
+    atSignOut: "delete",
+  },
+  // Shopping ticks, cooking progress, timers and choices (`recipes/state/device.ts`).
+  { prefix: "recipes:device:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Text being typed in this tab, in its session storage.
+  { prefix: "suite.tasks.draft.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
+  {
+    prefix: "events:reply:",
+    owns: byWebId,
+    signedOut: (rest) => rest.startsWith("anonymous:"),
+    atSignOut: "delete",
+  },
+
+  {
+    prefix: "whiteboard.drafts.v1:",
+    owns: byEncodedWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "boards",
+    // One board may have a copy from each of several tabs, and one under the older shared key.
+    items: (_rest, value) => {
+      const { boards } = (parsed(value) ?? {}) as { boards?: unknown };
+      return Array.isArray(boards) ? boards.map((board) => String(board?.id)) : [];
+    },
+  },
+  {
+    prefix: "solid-slides:drafts:",
+    owns: byKindAndWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "presentations",
+    items: (_rest, value) => presentations(value),
+  },
+  {
+    prefix: "publish:editor:1:",
+    owns: byJson,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "pages",
+    items: (rest, value) =>
+      (parsed(value) as { draft?: unknown } | null | undefined)?.draft ? [rest] : [],
+  },
+  { prefix: CAPTURE_QUEUE_PREFIX, owns: byWebId, shared: true, atSignOut: "unsaved" },
+  { prefix: CHANGE_QUEUE_PREFIX, owns: byWebId, shared: true, atSignOut: "unsaved" },
+  { prefix: CONTACTS_OUTBOX_PREFIX, owns: byWebId, shared: true, atSignOut: "unsaved" },
+  { prefix: "solid-suite:chat:v1:outbox:", owns: byJson, shared: true, atSignOut: "unsaved" },
+  { prefix: "solid-suite:chat:v1:draft:", owns: byJson, shared: true, atSignOut: "unsaved" },
+  {
+    prefix: "suite.notes.pending-drafts.",
+    owns: byWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "noteDrafts",
+    // One note may have a draft from each of several tabs.
+    items: (rest, value) => {
+      const record = parsed(value) as {
+        snapshot?: { note?: { url?: unknown } };
+        drafts?: { note?: { url?: unknown } }[];
+      } | null;
+      const entries = Array.isArray(record?.drafts) ? record.drafts : [record?.snapshot];
+      return entries.map((entry) => String(entry?.note?.url ?? rest));
+    },
+  },
+  {
+    prefix: "notes-capture-draft",
+    owns: (_rest, { webId }, value) =>
+      (parsed(value()) as { webId?: unknown } | null | undefined)?.webId === webId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "noteDrafts",
+    items: (rest, value) => {
+      const draft = parsed(value) as { title?: unknown; body?: unknown; items?: unknown } | null;
+      const typed = [draft?.title, draft?.body].some(
+        (text) => typeof text === "string" && text.trim() !== "",
+      );
+      return typed || (Array.isArray(draft?.items) && draft.items.length) ? [`capture${rest}`] : [];
+    },
+  },
+  {
+    prefix: "suite:calendar:outbox:",
+    owns: byWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "calendar",
+    items: (rest, value) => listItems(rest, value, "writes"),
+  },
+  {
+    prefix: "suite:calendar:intents:",
+    owns: byWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "calendar",
+    items: (rest, value) => listItems(rest, value, "intents"),
+  },
+  {
+    prefix: "solid-suite:calendar:intent:",
+    owns: byEncodedWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "calendar",
+    items: (rest) => [rest],
+  },
+  {
+    prefix: "solid-suite:contacts:intent:",
+    owns: byEncodedWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "contacts",
+    items: (rest) => [rest],
+  },
+  {
+    prefix: "suite.home.pending-deletes:",
+    owns: byWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "deletions",
+    items: (rest, value) => listItems(rest, value),
+  },
+
+  ...(
+    [
+      ["suite.prefs.v1.", byId, "appearance, language and shell settings"],
+      ["suite.prefs.pod.v1.", byId, "which of those settings the pod already has"],
+      ["suite.outbox.v1.", byId, "the demo's sample queue"],
+      ["suite:notification-reads:", byId, "notifications already read, so they stay read"],
+      ["suite:notification-dismissals:", byId, "notifications cleared, so they stay cleared"],
+      ["suite.notes.prefs.", byWebId, "Notes view settings"],
+      ["suite.notes.reminders.prompted.", byWebId, "whether Notes asked about reminders"],
+      ["suite.notes.docs-reservations.", byJson, "unfinished copies to Docs to tidy up later"],
+      ["suite.drive.prefs.saved.", byJson, "pinned files, which `purgeDrivePins` removes"],
+      ["suite.drive.prefs.", byWebId, "Drive view settings"],
+      ["suite.tasks.favourites:", byEncodedWebId, "favourite projects"],
+      ["suite.tasks.shared:", byEncodedWebId, "projects opened from a link"],
+      ["suite.places.map-images.v1:", byEncodedWebId, "whether the map may load images"],
+      ["suite.shared.hidden:", byEncodedWebId, "shared items hidden from lists"],
+      ["solid-suite:contacts:starred:", byWebId, "starred contacts, kept only on this device"],
+      ["solid-suite:contacts:not-duplicates:", byWebId, "duplicate suggestions turned down"],
+      ["solid-suite:contacts:usage:", byWebId, "the order of frequent contacts"],
+      ["solid-suite:chat:v1:invitation-dismissals:", byJson, "invitations dismissed"],
+      ["solid-suite:chat:v1:access:", byJson, "rooms whose access is still to be checked"],
+      ["suite:calendar:last:", byWebId, "the calendar last used for a new event"],
+      ["suite:calendar:fired:", byWebId, "reminders already shown, so they show once"],
+      ["suite:calendar:default-reminder:", byWebId, "a Calendar setting"],
+      ["suite:calendar:second-zone:", byWebId, "a Calendar setting"],
+      ["suite:calendar:show-tasks:", byWebId, "a Calendar setting"],
+      ["suite:calendar:", byWebId, "Calendar view settings"],
+      ["suite.connectors.v2:", byJson, "what was imported, so an import never repeats it"],
+      ["suite.app-folder.kept:", byJson, "folders the person chose to keep sharing"],
+      ["suite.private-container.seal-pending:", byJson, "folders still to be made private"],
+      ["agent.lastRead:", byWebId, "how far each conversation was read"],
+      ["agent.archived:", byWebId, "messages archived"],
+    ] as const
+  ).map(([prefix, owns, why]) => ({ prefix, owns, why, atSignOut: "kept" as const })),
+];
+
+export const entryFor = (key: string): DeviceEntry | undefined =>
+  DEVICE_KEYS.find(({ prefix }) => key.startsWith(prefix));
+
+const keysOf = (storage: Pick<Storage, "length" | "key">): string[] =>
+  Array.from({ length: storage.length }, (_, index) => storage.key(index)).filter(
+    (key) => key !== null,
+  );
+
+/** Every key of `storage` that `select` picks, with its entry. Never throws. */
+function eachKey(
+  storage: DeviceStorage | undefined,
+  select: (entry: DeviceEntry) => boolean,
+  run: (entry: DeviceEntry, key: string, rest: string) => void,
+): void {
+  let keys: string[] = [];
+  try {
+    if (storage) keys = keysOf(storage);
+  } catch {
+    /* Browser storage may be blocked. */
+  }
+  for (const key of keys) {
+    const entry = entryFor(key);
+    if (!entry || !select(entry)) continue;
+    try {
+      run(entry, key, key.slice(entry.prefix.length));
+    } catch {
+      /* One unreadable record must not stop the others. */
+    }
+  }
+}
+
+function browserStorages(): DeviceStorage[] {
+  const found: DeviceStorage[] = [];
+  for (const read of [() => localStorage, () => sessionStorage])
+    try {
+      found.push(read());
+    } catch {
+      /* Browser storage may be blocked. */
+    }
+  return found;
+}
+
+/**
+ * Remove what goes with `account`, or, without one, with every account. `listed` are the accounts
+ * still signed in: what is keyed by a WebID alone stays while one of them has that WebID.
+ */
+export function purgeDeviceKeys(
+  account?: DeviceAccount,
+  listed: readonly Pick<DeviceAccount, "webId">[] = [],
+  storages: readonly DeviceStorage[] = browserStorages(),
+): void {
+  const inUse = listed.some(({ webId }) => webId === account?.webId);
+  for (const storage of storages) {
+    eachKey(
+      storage,
+      (entry) => entry.atSignOut === "delete" && !(entry.shared && inUse),
+      (entry, key, rest) => {
+        const mine = account
+          ? entry.owns(rest, account, () => storage.getItem(key))
+          : !entry.signedOut?.(rest);
+        if (!mine) return;
+        const { remove } = entry as Deleted;
+        if (remove) remove(storage, key);
+        else storage.removeItem(key);
+      },
+    );
+    try {
+      // Whiteboard writes drafts for the owner named here only, and this names a person.
+      const owner = storage.getItem("whiteboard.drafts.owner");
+      if (owner && !inUse && (!account || owner === account.webId))
+        storage.setItem("whiteboard.drafts.owner", "");
+    } catch {
+      /* Browser storage may be blocked. */
+    }
+  }
+}
+
+/** Remove the saved copies of what these WebIDs' pods hold, and nothing that is unsaved. */
+export function clearCopiedKeys(
+  webIds: readonly string[],
+  storage: DeviceStorage | undefined = browserStorages()[0],
+): void {
+  for (const webId of new Set(webIds))
+    eachKey(
+      storage,
+      (entry) => entry.atSignOut === "delete" && !!entry.copy,
+      (entry, key, rest) => {
+        const account = { id: "", webId, storageUrl: "", kind: "solid" } as const;
+        if (!entry.owns(rest, account, () => storage?.getItem(key) ?? null)) return;
+        const { remove } = entry as Deleted;
+        if (remove && storage) remove(storage, key);
+        else storage?.removeItem(key);
+      },
+    );
+}
+
+/** The unsaved work of these WebIDs that this list counts, by kind. Kinds with none are absent. */
+export function countUnsavedKeys(
+  webIds: readonly string[],
+  storage: DeviceStorage | undefined = browserStorages()[0],
+): UnsavedCount {
+  const found = new Map<UnsavedKind, Set<string>>();
+  for (const webId of new Set(webIds))
+    eachKey(
+      storage,
+      (entry) => entry.atSignOut === "unsaved" && !!entry.counts,
+      (entry, key, rest) => {
+        const { counts, items } = entry as Required<Unsaved>;
+        const value = storage?.getItem(key) ?? null;
+        const account = { id: "", webId, storageUrl: "", kind: "solid" } as const;
+        if (!entry.owns(rest, account, () => value)) return;
+        const names = found.get(counts) ?? new Set<string>();
+        for (const name of items(rest, value)) names.add(`${webId}\u0000${entry.prefix}${name}`);
+        found.set(counts, names);
+      },
+    );
+  return Object.fromEntries(
+    [...found].filter(([, names]) => names.size).map(([kind, names]) => [kind, names.size]),
+  );
+}
+
+/** Someone who discarded their unsaved work must not get it back from an app's memory. */
+const discardListeners = new Set<(webId: string) => void>();
+export function onDiscardUnsaved(listener: (webId: string) => void): () => void {
+  discardListeners.add(listener);
+  return () => void discardListeners.delete(listener);
+}
+
+/**
+ * Delete a WebID's unsaved work from browser storage. Chat's goes with its queue
+ * (`discardUnsentChat`), which knows the storage each message was written for.
+ */
+export function discardUnsavedKeys(
+  webId: string,
+  storage: DeviceStorage | undefined = browserStorages()[0],
+): void {
+  eachKey(
+    storage,
+    (entry) =>
+      entry.atSignOut === "unsaved"
+        ? !entry.prefix.startsWith("solid-suite:chat:")
+        : // What a copy left behind for changes that are discarded with the rest.
+          entry.atSignOut === "delete" && !!entry.copy && !!entry.remove,
+    (entry, key, rest) => {
+      const account = { id: "", webId, storageUrl: "", kind: "solid" } as const;
+      if (entry.owns(rest, account, () => storage?.getItem(key) ?? null)) storage?.removeItem(key);
+    },
+  );
+  discarded.add(webId);
+  for (const listener of [...discardListeners]) listener(webId);
+}
+
+/* ---------------------------------------------------------------- writes that finish late */
+
+const discarded = new Set<string>();
+/**
+ * Whether this WebID's unsaved work was discarded since it last signed in: a save that fails
+ * afterwards must not put a draft back. Signing in again allows drafts.
+ */
+export const deviceWritesEnded = ({ webId }: Pick<DeviceAccount, "webId">): boolean =>
+  discarded.has(webId);
+export const allowDeviceWrites = ({ webId }: Pick<DeviceAccount, "webId">): void =>
+  void discarded.delete(webId);

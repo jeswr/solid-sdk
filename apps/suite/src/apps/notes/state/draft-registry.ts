@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { z } from "zod";
+import { onDiscardUnsaved } from "@/lib/session/device-storage";
 import type { NotesStore, StoredNote } from "../lib/model/store";
 import { noteDraftSchema, storedNoteSchema } from "../lib/offline/stored-note";
 import { createPendingDrafts, type PendingDraft } from "./pending-drafts";
@@ -292,6 +293,7 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
 }
 export type DraftRegistry = ReturnType<typeof createDraftRegistry>;
 const registries = new Map<string, DraftRegistry>();
+onDiscardUnsaved((webId) => registries.get(webId)?.forget());
 
 /** One registry per browser document; storage survives reload even if its PUT is cancelled. */
 export function getPendingDrafts(webId: string): DraftRegistry {

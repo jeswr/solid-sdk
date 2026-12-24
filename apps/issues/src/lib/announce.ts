@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Fable 5
 /** Issues notification policy: transition dedupe, self skipping and best-effort feedback. */
 import {
+  type CreateNotifyOptions,
   createNotify,
   issueAnnounce,
   type NotificationDraft,
@@ -18,7 +19,9 @@ export interface AnnounceContent {
 }
 export type AnnounceNetworkOptions = Partial<
   Pick<NotifyOptions, "fetch" | "pinningFetch" | "devLoopback">
->;
+> &
+  /** The acting user's storage: an inbox inside it is refused, whoever's profile names it. */
+  Pick<CreateNotifyOptions, "ownStorageRoots">;
 export type SendResult =
   | { status: "sent"; inbox: string }
   | { status: "no-inbox" }
@@ -27,7 +30,7 @@ export type SendResult =
 /** Delivery and its recipient cache belong to the SDK's authenticated transport. */
 export async function sendAnnounce(
   content: AnnounceContent,
-  options: AnnounceNetworkOptions = {},
+  options: AnnounceNetworkOptions,
 ): Promise<SendResult> {
   const draft: NotificationDraft = issueAnnounce(
     content.objectIri,
@@ -170,6 +173,7 @@ export class Announcer {
         fetch: this.opts.fetch,
         pinningFetch: this.opts.pinningFetch,
         devLoopback: this.opts.devLoopback,
+        ownStorageRoots: this.opts.ownStorageRoots,
       },
     );
 

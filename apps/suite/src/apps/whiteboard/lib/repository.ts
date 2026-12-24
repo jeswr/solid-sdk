@@ -7,11 +7,12 @@
 import { createTypeIndex, findTolerant, type TypeIndex } from "@jeswr/pod-type-index";
 import { DRAW_SCENE_IRI } from "@jeswr/solid-drawing";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
+import { appFolderFetch } from "@/lib/app-folder";
 import { mapConcurrent } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
 import { drawingDemoTransport } from "../demo/transport";
 import type { Board } from "./drawing-io";
-import { DrawingIO } from "./drawing-io";
+import { DrawingIO, isBoardEntry } from "./drawing-io";
 
 export type { Board } from "./drawing-io";
 /**
@@ -37,11 +38,7 @@ export class WhiteboardRepository extends DrawingIO {
     this.unreadable.length = 0;
     this.truncated = false;
     for await (const entry of this.storage.listAll(this.container, { maxBytes: 2 * 1024 * 1024 })) {
-      if (
-        entry.kind !== "resource" ||
-        !(entry.url.endsWith(".ttl") || entry.types.includes(DRAW_SCENE_IRI))
-      )
-        continue;
+      if (!isBoardEntry(entry)) continue;
       if (urls.length === 100) {
         this.truncated = true;
         break;
@@ -135,7 +132,7 @@ export async function openWhiteboards(session: PodSession) {
   const fetch =
     session.mode === "demo"
       ? drawingDemoTransport(session.fetch, session.storageUrl)
-      : session.fetch;
+      : appFolderFetch(session, "whiteboard");
   // Read-back certification must bypass the browser HTTP cache.
   const freshFetch: typeof globalThis.fetch = (input, init) =>
     fetch(input, { ...init, cache: "no-store" });

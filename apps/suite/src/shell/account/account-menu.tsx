@@ -61,7 +61,7 @@ export function AccountMenu() {
     }
   };
   const askToSignOut = (all: boolean) => {
-    const what = unsavedDrafts(all ? accounts : [active]);
+    const what = unsavedDrafts(all ? undefined : [active]);
     if (!what) return void signout(all);
     nextDialog.current = () => setLosing({ all, what });
     setOpen(false);

@@ -6,6 +6,7 @@ const ACTOR = "https://8.8.8.8/profile/card#me";
 const TARGET = "https://8.8.4.4/profile/card#me";
 const TARGET_INBOX = "https://8.8.4.4/inbox/";
 const ISSUE = "https://8.8.8.8/issue-tracker/issues/42.ttl";
+const OWN = ["https://8.8.8.8/"];
 
 /** A fake pod: serves Turtle profiles on GET, records/answers inbox POSTs. */
 function fakePod(opts: {
@@ -76,7 +77,7 @@ describe("sendAnnounce → discriminated end-to-end result", () => {
         targetWebId: TARGET,
         summary: "s",
       },
-      { fetch: fetchImpl },
+      { fetch: fetchImpl, ownStorageRoots: OWN },
     );
     expect(result.status).toBe("sent");
     // A real AS2 Announce body was posted (round-trippable turtle).
@@ -89,7 +90,7 @@ describe("sendAnnounce → discriminated end-to-end result", () => {
     const fetchImpl = fakePod({ profiles: { [TARGET]: profile(TARGET, null) }, onPost });
     const result = await sendAnnounce(
       { kind: "mention", actorWebId: ACTOR, objectIri: ISSUE, targetWebId: TARGET, summary: "s" },
-      { fetch: fetchImpl },
+      { fetch: fetchImpl, ownStorageRoots: OWN },
     );
     expect(result.status).toBe("no-inbox");
     expect(onPost).not.toHaveBeenCalled();
@@ -109,9 +110,22 @@ describe("sendAnnounce → discriminated end-to-end result", () => {
         targetWebId: TARGET,
         summary: "s",
       },
-      { fetch: fetchImpl },
+      { fetch: fetchImpl, ownStorageRoots: OWN },
     );
     expect(result).toMatchObject({ status: "error", stage: "post" });
+    expect(onPost).not.toHaveBeenCalled();
+  });
+
+  it("never posts to a collaborator's inbox inside the actor's own storage", async () => {
+    const onPost = vi.fn();
+    const fetchImpl = fakePod({
+      profiles: { [TARGET]: profile(TARGET, "https://8.8.8.8/issue-tracker/") },
+      onPost,
+    });
+    const onError = vi.fn();
+    const a = new Announcer({ actorWebId: ACTOR, ownStorageRoots: OWN, fetch: fetchImpl, onError });
+    a.announceAssignment({ issueUrl: ISSUE, assignee: TARGET });
+    await vi.waitFor(() => expect(onError).toHaveBeenCalled());
     expect(onPost).not.toHaveBeenCalled();
   });
 
@@ -129,7 +143,7 @@ describe("sendAnnounce → discriminated end-to-end result", () => {
         targetWebId: TARGET,
         summary: "s",
       },
-      { fetch: fetchImpl },
+      { fetch: fetchImpl, ownStorageRoots: OWN },
     );
     expect(result).toMatchObject({ status: "error", stage: "post" });
   });
@@ -140,6 +154,7 @@ describe("Announcer → non-blocking, self-skipping, transition-gated, idempoten
     const sent: string[] = [];
     const a = new Announcer({
       actorWebId: ACTOR,
+      ownStorageRoots: OWN,
       fetch: fetchImpl,
       onSent: (target) => sent.push(target),
       onError: extra.onError,
@@ -282,7 +297,7 @@ describe("Announcer → non-blocking, self-skipping, transition-gated, idempoten
       }
       return fetchImpl(input, init);
     }) as typeof fetch;
-    const a = new Announcer({ actorWebId: ACTOR, fetch: dynamic, onError });
+    const a = new Announcer({ actorWebId: ACTOR, ownStorageRoots: OWN, fetch: dynamic, onError });
     a.announceAssignment({ issueUrl: ISSUE, assignee: TARGET });
     await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
     expect(posts.length).toBe(1);
@@ -326,9 +341,9 @@ it("local development announcements require an explicit loopback opt-in and carr
     objectIri: "http://localhost:3000/alice/issue",
     summary: "Assigned",
   };
-  expect(await sendAnnounce(content, { fetch })).toMatchObject({ status: "error" });
+  expect(await sendAnnounce(content, { fetch, ownStorageRoots: OWN })).toMatchObject({ status: "error" });
   expect(posted).toBe("");
-  expect(await sendAnnounce(content, { fetch, devLoopback: true })).toMatchObject({
+  expect(await sendAnnounce(content, { fetch, devLoopback: true, ownStorageRoots: OWN })).toMatchObject({
     status: "sent",
   });
   const ds = await parseRdf(posted, "text/turtle");

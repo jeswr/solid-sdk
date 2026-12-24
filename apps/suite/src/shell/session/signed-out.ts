@@ -36,3 +36,26 @@ export function markSignedOut(accounts: readonly SuiteAccount[], signedOut: bool
     /* Blocked storage: the backend's own record is all there is. */
   }
 }
+
+const lockName = (id: string) => `suite-sign-out:${id}`;
+/** Say, until the returned function is called, that this tab still uses these accounts' sessions. */
+export function holdSignOut(accounts: readonly SuiteAccount[]): () => void {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  for (const { id } of accounts)
+    void navigator.locks?.request(lockName(id), () => held).catch(() => {});
+  return release;
+}
+/**
+ * Run `work` once no tab that signs this account out still needs its session, to save open
+ * documents. A tab that closes lets go. Without Web Locks it runs at once.
+ */
+export async function afterSignOut<T>(
+  { id }: SuiteAccount,
+  work: () => T | Promise<T>,
+): Promise<T> {
+  if (!navigator.locks) return await work();
+  return (await navigator.locks.request(lockName(id), work)) as T;
+}

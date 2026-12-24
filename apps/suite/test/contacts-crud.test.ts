@@ -2,6 +2,7 @@
 import { DataFactory } from "n3";
 import { describe, expect, test } from "vitest";
 import {
+  AddressBookIndexError,
   Contact,
   ContactsModel,
   ContactsWriteError,
@@ -439,4 +440,32 @@ test("migrates a minimal flat contact and a canonical creation time without disc
     name: "Minimal",
     created: new Date("2026-01-01T00:00:00Z"),
   });
+});
+
+// AUTHORED-BY Claude Opus 5.6
+test.each([
+  ["nameEmailIndex", "loadPeople"],
+  ["groupIndex", "loadGroups"],
+] as const)("keeps contact names inside the address book's own folder (%s)", async (index, load) => {
+  const { model, pod } = await setup();
+  const elsewhere = `${ROOT}public/list.ttl`;
+  pod.seed(elsewhere, "");
+  const name = index === "nameEmailIndex" ? "people.ttl" : "groups.ttl";
+  const original = pod.files.get(BOOK)?.body ?? "";
+  pod.seed(BOOK, original.replace(`<${name}>`, `<${elsewhere}>`));
+  const book = await model.loadAddressBook();
+  expect(book.data[index]).toBe(elsewhere);
+  pod.requests.length = 0;
+  const failure = await model[load](book).catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(AddressBookIndexError);
+  await expect(
+    index === "nameEmailIndex"
+      ? model.createContact(book, { name: "Private" })
+      : model.createGroup(book, { name: "Private" }),
+  ).rejects.toThrow(AddressBookIndexError);
+  expect(pod.requests).toEqual([]);
+  await (failure as AddressBookIndexError).repair();
+  expect((await model.loadAddressBook()).data[index]).toBe(`${ROOT}contacts/${name}`);
+  expect(await model[load](await model.loadAddressBook())).toBeDefined();
+  expect(pod.files.get(elsewhere)?.body).toBe("");
 });

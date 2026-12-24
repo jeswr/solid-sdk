@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { afterEach, expect, it, vi } from 'vitest';
+import { MAX_PURPOSE_LENGTH, normaliseAccessRequest } from '../src/background/core/class-request';
 import type { PendingConsentView } from '../src/shared/messages';
 import { PIM_STORAGE_CLASS } from '../src/shared/storage-class';
 import { expectAccessible } from './permission-a11y';
@@ -87,15 +88,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('shows the purpose headline, readable data cards, exact scope and the worker-fixed duration', async () => {
+it('shows the site, its stated purpose and the account address, readable data cards, exact scope and the worker-fixed duration', async () => {
   const { document, approve } = await mount();
   expect(document.querySelector('h1')?.textContent).toBe(
-    'To build your address book, https://app.example requests access to:',
+    'https://app.example requests access to your data',
+  );
+  expect(document.querySelector('#purpose')?.textContent).toBe(
+    'The site says this is for: build your address book',
   );
   expect(document.querySelector('#webid')?.textContent).toBe('Personal');
-  expect(document.body.textContent).not.toMatch(
-    /WebID|https:\/\/schema.org|https:\/\/pod.example\/1#me/,
+  // An account chooses its own name, so its address is shown beside it, and its site in the picker.
+  expect(document.querySelector('#account-address')?.textContent).toBe(
+    '(https://pod.example/1#me)',
   );
+  expect([...document.querySelectorAll('#profile option')].map((o) => o.textContent)).toEqual([
+    'Personal (pod.example)',
+    'Work (pod.example)',
+  ]);
+  expect(document.body.textContent).not.toMatch(/WebID|https:\/\/schema.org/);
   const card = document.querySelector('article.class-item')!;
   const box = card.querySelector('input')!;
   expect(card.querySelector('.class-title')?.textContent).toBe('Contacts');
@@ -235,6 +245,35 @@ it('keeps storage without any roots unchecked and sharing disabled', async () =>
   expect(send).toHaveBeenCalledOnce();
 });
 
+it('keeps the site first and whole whatever its purpose and the account name contain', async () => {
+  const long = 'x'.repeat(5000);
+  const spec = normaliseAccessRequest(
+    {
+      classes: ['https://schema.org/Person'],
+      modes: ['read'],
+      purpose: `\u202Eelpmaxe.knab//:sptth\n\n\u2066${long}`,
+      duration: 'P1D',
+    },
+    0,
+  );
+  if ('error' in spec) throw new Error(spec.error);
+  const initial = view();
+  const { document } = await mount({
+    ...initial,
+    profiles: [{ ...initial.profiles[0], label: `\u202E${long}` }],
+    classes: [{ ...initial.classes[0], purpose: spec.purpose }],
+  });
+  expect(document.querySelector('h1')?.firstElementChild?.id).toBe('origin');
+  expect(document.querySelector('h1')?.textContent).toBe(
+    'https://app.example requests access to your data',
+  );
+  const purpose = document.querySelector('#purpose-text')!;
+  expect(purpose.tagName).toBe('BDI');
+  expect(purpose.textContent).toHaveLength(MAX_PURPOSE_LENGTH);
+  expect(document.querySelector('#webid')?.textContent).toHaveLength(60);
+  expect(document.querySelector('main')?.textContent).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/);
+});
+
 it.each([
   'light',
   'dark',
@@ -254,7 +293,10 @@ it('falls back without a purpose and keeps untrusted labels, purposes and target
     ...initial,
     classes: [{ ...initial.classes[0], purpose: null }],
   });
-  expect(document.querySelector('h1')?.textContent).toBe('https://app.example requests access to:');
+  expect(document.querySelector('h1')?.textContent).toBe(
+    'https://app.example requests access to your data',
+  );
+  expect(document.querySelector<HTMLElement>('#purpose')?.hidden).toBe(true);
   send.mockResolvedValueOnce({
     ...view('2'),
     profiles: [{ ...initial.profiles[1], label: '<img src=x onerror=alert(1)>' }],
@@ -272,7 +314,9 @@ it('falls back without a purpose and keeps untrusted labels, purposes and target
   picker.dispatchEvent(new dom.window.Event('change'));
   await vi.waitFor(() => expect(document.querySelector('.targets')?.textContent).toContain('<img'));
   expect(document.querySelector('#webid')?.textContent).toContain('<img');
-  expect(document.querySelector('h1')?.textContent).toContain('<script>page input</script>');
+  expect(document.querySelector('#purpose-text')?.textContent).toContain(
+    '<script>page input</script>',
+  );
   expect(document.querySelector('.class-title')?.textContent).toContain('<svg');
   expect(document.querySelector('.targets')?.textContent).toContain('folder and its contents');
   expect(document.querySelectorAll('main script, main img, main svg')).toHaveLength(0);
@@ -598,4 +642,16 @@ it('lists whole-pod storage roots without source headings or unconfirmed hints',
   expect(document.querySelector('.target-group')).toBeNull();
   expect(document.querySelector('.target-hint')).toBeNull();
   expect(document.querySelectorAll('[data-target-id]')).toHaveLength(2);
+});
+
+it('gives accounts with the same name on one site their whole address in the picker', async () => {
+  const initial = view();
+  await mount({
+    ...initial,
+    profiles: initial.profiles.map((profile) => ({ ...profile, label: 'Personal' })),
+  });
+  expect([...document.querySelectorAll('#profile option')].map((o) => o.textContent)).toEqual([
+    'Personal (https://pod.example/1#me)',
+    'Personal (https://pod.example/2#me)',
+  ]);
 });

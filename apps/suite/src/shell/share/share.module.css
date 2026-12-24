@@ -104,3 +104,14 @@
     width: 100%;
   }
 }
+
+/* An account that couldn't be found: full addresses, which wrap on a phone. */
+.unknown {
+  display: grid;
+  gap: 0.25rem;
+  color: var(--destructive);
+  overflow-wrap: anywhere;
+}
+.unknown li {
+  font-weight: 600;
+}

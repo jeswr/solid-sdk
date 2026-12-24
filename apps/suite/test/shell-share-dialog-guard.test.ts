@@ -250,3 +250,18 @@ it("shows an actor's Account ID in the notifications tray only when the preferen
   view.rerender(tree());
   expect(document.body.textContent).toContain(`Rowan Vale, Account ID: ${ROWAN}`);
 });
+
+// AUTHORED-BY Claude Opus 5.6
+it("names people whose related access is behind, and gives it back only when asked", async () => {
+  const adapter = new MemorySharingAdapter(
+    { ...initial, behind: { people: [ASH], resource: "the project's tasks" } },
+    0,
+  );
+  const matchAccess = vi.fn(async () => {});
+  render(h(ShareDialog, defaults(Object.assign(adapter, { matchAccess }))));
+  await loaded();
+  screen.getByText(/^Ash Reed has less access to the project's tasks than shown here\./);
+  expect(matchAccess).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Give the access shown" }));
+  await waitFor(() => expect(matchAccess).toHaveBeenCalledExactlyOnceWith(url, [ASH]));
+});

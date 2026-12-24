@@ -7,10 +7,10 @@ import type {
   AccessJob,
   JobContext,
   JobResult,
-  Sealed,
   UnreadableAlbumError,
 } from "../lib/data/access-jobs";
 import type { PhotoStorage } from "../lib/model";
+import { PHOTO_ACCESS_PREFIX, type Saved, type SavedJob, withoutPeople } from "./access-saved";
 
 export type NewJob = AccessJob extends infer Job
   ? Job extends AccessJob
@@ -21,20 +21,10 @@ export interface AccessProgress {
   readonly done: number;
   readonly total: number;
 }
-/**
- * `prepared`: when it was kept for a write that has not settled yet. Until then only the tab that
- * makes the write may run it, for as long as that tab lives.
- */
-type SavedJob = AccessJob & { readonly prepared?: number };
-interface Saved {
-  jobs: SavedJob[];
-  sealed: Record<string, Sealed>;
-}
 interface Opened {
   readonly session: PodSession;
   readonly io: PhotoStorage;
 }
-const PREFIX = "suite.photos.access.v1:";
 /** Without tab locks nobody can tell that a tab is gone. No write is under way for this long. */
 const ABANDONED_MS = 24 * 60 * 60 * 1000;
 /** Longer than the server can take to finish a request whose tab has closed. */
@@ -205,16 +195,9 @@ export class AccessRunner {
       for (const ref of refs) delete saved.sealed[ref];
     });
   }
-  /**
-   * Signing out: whom photos in the trash were shared with is dropped. That one was shared
-   * directly stays known, so that restoring it can say why it comes back private.
-   */
+  /** Signing out: see `withoutPeople`. */
   forgetPeople() {
-    this.save((saved) => {
-      for (const [ref, who] of Object.entries(saved.sealed))
-        if (who.length && !who.some(({ direct }) => direct)) delete saved.sealed[ref];
-        else saved.sealed[ref] = [];
-    });
+    this.save(withoutPeople);
   }
 
   /** A newer change of the same photos settles an older failure: its notice goes, it runs again. */
@@ -412,7 +395,7 @@ const locks = () => (typeof navigator === "undefined" ? undefined : navigator.lo
 const noticeId = ({ id }: AccessJob) => `photos-access:${id}`;
 
 const keyFor = (mode: string, webId: string, storageUrl: string) =>
-  `${PREFIX}${JSON.stringify([mode, webId, storageUrl])}`;
+  `${PHOTO_ACCESS_PREFIX}${JSON.stringify([mode, webId, storageUrl])}`;
 const runners = new Map<string, AccessRunner>();
 /** Signing out keeps only unfinished changes, which would otherwise leave photos open. */
 let cleaning = false;

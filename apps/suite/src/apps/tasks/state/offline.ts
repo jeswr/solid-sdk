@@ -575,6 +575,8 @@ export class TasksOffline {
     if (tracker?.isTracker && base && after !== null) {
       // Replay merges only the fields it knows; never queue a change it would silently drop.
       const from = new TaskTracker(`${url}#this`, await parse(url, base.body), DataFactory);
+      if (from.isTracker && from.stateStore !== tracker.stateStore)
+        throw new OfflineRefusal("Reconnect to repair this project");
       if (
         from.isTracker &&
         (!equal(from.parent, tracker.parent) || !equal(from.savedViews, tracker.savedViews))

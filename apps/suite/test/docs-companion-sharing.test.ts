@@ -873,7 +873,11 @@ it("creates a private annotation ACL for the manager, reduces other editors to r
   expect(await afterCommentPosted(session, DOC, annotation, true, factory)).toContain(
     "couldn't be delivered",
   );
-  expect(factory).toHaveBeenCalledWith({ webId: ALICE, fetch: publicFetch });
+  expect(factory).toHaveBeenCalledWith({
+    webId: ALICE,
+    fetch: publicFetch,
+    ownStorageRoots: [env.session.storageUrl],
+  });
   expect(notify).toHaveBeenCalledExactlyOnceWith(BOB, {
     actor: ALICE,
     type: "Create",

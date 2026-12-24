@@ -456,6 +456,7 @@ function RecordDetail({ entry, entries }: { entry: AuditEntry; entries: AuditEnt
 function AuditorShare({ onClose }: { onClose: () => void }) {
   const { client, session } = useAgentWorkspace();
   const adapter = useMemo(() => auditSharingAdapter(session, client.paths), [session, client]);
+  const targets = useMemo(() => adapter.targets.map((target) => target.url), [adapter]);
   return (
     <ShareDialog
       open
@@ -468,6 +469,9 @@ function AuditorShare({ onClose }: { onClose: () => void }) {
       adapter={adapter}
       caps={auditShareCapabilities}
       roles={AUDIT_SHARE_ROLES}
+      groupSession={session}
+      groupTargets={targets}
+      groupsRemoveOnly
       suiteHref={adapter.url}
       selfWebId={session.webId}
       notice={
@@ -559,10 +563,11 @@ export function ActivityScreen({ seq }: { seq?: string }) {
     setCheck({ rows: query.status === "ready" ? query.data : undefined, result });
   };
   const exportRange = () => {
-    const blob = new Blob([JSON.stringify(auditJsonLd(entries, client.paths.audit), null, 2)], {
-      type: "application/ld+json",
-    });
-    const url = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(auditJsonLd(entries, client.paths.audit), null, 2)], {
+        type: "application/ld+json",
+      }),
+    );
     const a = document.createElement("a");
     a.href = url;
     a.download = "agent-audit.jsonld";
