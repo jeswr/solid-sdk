@@ -226,6 +226,15 @@
   max-width: 44rem;
   margin-inline: auto;
 }
+@media (max-width: 767px) {
+  .chat-sidebar a.chat-new-room-page {
+    display: none;
+  }
+  /* The last row can be read and tapped beside the round button. */
+  .chat-list-page .chat-sidebar {
+    padding-bottom: 88px;
+  }
+}
 .chat-room-link:hover {
   background: var(--surface-2);
 }

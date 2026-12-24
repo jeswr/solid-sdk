@@ -502,6 +502,16 @@
     border-inline-start: 1px solid var(--border);
     margin-inline-start: var(--space-4);
   }
+  /* With nothing open the invitation to choose fills the pane. */
+  .mail-reading-panel:has(> .mail-empty) {
+    display: grid;
+    place-items: center;
+    min-height: calc(100dvh - var(--topbar-h) - var(--space-12) - var(--space-12));
+  }
+  .mail-reading-panel > .mail-empty {
+    border: 0;
+    background: none;
+  }
 }
 @media (max-width: 639px) {
   .mail-page {

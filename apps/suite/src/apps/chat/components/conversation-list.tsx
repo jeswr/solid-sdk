@@ -12,6 +12,7 @@ import {
 import { BellOff, ChevronRight, MessageSquare, Pin, Plus } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useState } from "react";
+import { CreateButton } from "@/components/create-button";
 import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { AppHeading } from "@/shell/app-frame";
@@ -315,7 +316,8 @@ function Conversations({ page }: { page: boolean }) {
   const broken = unreadable.filter((room) => !closed.includes(room));
   return (
     <>
-      <Button asChild className="chat-new-room">
+      {/* On a phone the page has the round button of the other apps instead. */}
+      <Button asChild className={page ? "chat-new-room chat-new-room-page" : "chat-new-room"}>
         <Link href="/chat/new">
           <Plus aria-hidden="true" size={18} />
           New conversation
@@ -414,6 +416,7 @@ export function ConversationsPage() {
       <nav className="chat-sidebar" aria-label="Conversations">
         <Conversations page />
       </nav>
+      <CreateButton label="New conversation" place="phone" href="/chat/new" />
     </div>
   );
 }

@@ -40,6 +40,7 @@ const { AddPeopleDialog } = await import("../src/apps/chat/components/add-people
 const { ChatApp } = await import("../src/apps/chat/components/chat-app");
 const { NewRoomPage } = await import("../src/apps/chat/components/new-room");
 const { PersonMenu } = await import("../src/apps/chat/components/person-menu");
+const { RoomView } = await import("../src/apps/chat/components/room");
 const { AccessCheck } = await import("../src/apps/chat/components/who-else");
 const { ChatLocalState } = await import("../src/apps/chat/state/local-state");
 const { toast } = await import("@jeswr/suite-ui");
@@ -220,6 +221,32 @@ it("keeps asking for a check until one finds that only members get in", async ()
   await click(named(shown(), "Check access"));
   await vi.waitFor(() => expect(shown()).toBeNull());
   expect(mark(room.url)).toBeUndefined();
+});
+
+it("shows the check in the room itself, and not beside the form that adds people", async () => {
+  const room = await client.createRoom({ name: "Team", members: [] });
+  const other = await client.createRoom({ name: "Garden", members: [] });
+  for (const { url } of [room, other]) new ChatLocalState(ME).setAccessMark(url, "elsewhere");
+  vi.spyOn(ChatClient.prototype, "repairAccess").mockRejectedValue(
+    failure("access-elsewhere", everyone),
+  );
+  const view = await mount(h(ChatApp, { children: h(RoomView, { url: room.url }) }));
+  const banner = () => view.host.querySelector("main .chat-access-check") as HTMLElement;
+  const says = "Someone who isn't a member may still be able to open this room.";
+  await vi.waitFor(() => expect(banner()?.textContent).toContain(says));
+  await click(named(banner(), "Check access"));
+  await vi.waitFor(() =>
+    expect(banner().textContent).toContain("anyone on the web can open your Chat folder"),
+  );
+  // The dialog has its own, and one question at a time is enough.
+  await click(view.host.querySelector('button[aria-label="Add people"]') as HTMLElement);
+  expect(dialog().textContent).toContain(says);
+  expect(banner()).toBeNull();
+  await click(named(dialog(), "Cancel"));
+  // What was found in one room says nothing about the next.
+  await view.render(h(ChatApp, { children: h(RoomView, { url: other.url }) }));
+  await vi.waitFor(() => expect(view.host.querySelector("main h1")?.textContent).toBe("Garden"));
+  await vi.waitFor(() => expect(banner()?.textContent).toContain(says));
 });
 
 it("offers a person's own contact, never another's with the same name", async () => {
