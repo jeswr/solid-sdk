@@ -51,6 +51,24 @@ export interface RefreshTokenStore {
   get(grant: RefreshTokenGrant, options?: RefreshTokenReadOptions): Promise<string | null>;
   set(grant: RefreshTokenGrant, token: string): Promise<void>;
   delete(grant: RefreshTokenGrant): Promise<void>;
+  /**
+   * Whether a `get` rejection means the person declined to unlock the store, so the same read can
+   * succeed later. pod-auth reports such a read as `UnlockRefusedError`. Without this method every
+   * failed read counts as one that will never succeed.
+   */
+  refused?(error: unknown): boolean;
+}
+
+/** Options for one {@link PodAuth.logout} call. */
+export interface LogoutOptions {
+  scope?: "session";
+  /**
+   * Keep a refresh token the issuer did not confirm revoking (no connection, a server error, a
+   * refused unlock) only to revoke it later: nothing can restore or use its session again. The call
+   * then rejects with `RevocationPendingError`, and calling it again, on any instance of the same
+   * session scope, retries. The caller must remember to: `createAccountManager` does.
+   */
+  keepUnrevoked?: boolean;
 }
 
 export interface PodAuthOptions {
@@ -347,7 +365,13 @@ export interface PodAuth {
    * `scope: "session"` requires an explicit sessionScope and purges only that scope's sessions/keys.
    * Without a sessionScope, ordinary logout purges every stored session for this client configuration.
    */
-  logout(options?: { scope: "session" }): Promise<void>;
+  logout(options?: LogoutOptions): Promise<void>;
+  /**
+   * Read the stored refresh tokens a logout of this session will revoke, so that a store that asks
+   * the person to unlock does so before anything changes. Rejects with `UnlockRefusedError` when
+   * they decline. Resolves at once without a `refreshTokens` store. Agents do not provide it.
+   */
+  unlock?(): Promise<void>;
   /** Release this instance and cancel its work without deleting remembered credentials. */
   dispose?(): void;
   /**

@@ -386,6 +386,17 @@ export function createAgentProviders(
   };
 }
 
+/**
+ * The session ended on this device, but its issuer has not confirmed revoking it yet. What is needed
+ * to revoke it is kept; see `LogoutOptions.keepUnrevoked`.
+ */
+export class RevocationPendingError extends Error {
+  constructor() {
+    super("Logout cleanup failed: revocation is still to be confirmed");
+    this.name = "RevocationPendingError";
+  }
+}
+
 export class AmbiguousIssuerError extends Error {
   constructor() {
     super("WebID lists several issuers; supply ui.chooseIssuer");
@@ -1210,7 +1221,11 @@ export function createProviders(
       setSession(request, true);
       return claims;
     },
-    logout: async () => await persistence.exclusive(logout),
+    logout: async (keepUnrevoked: boolean) =>
+      await persistence.exclusive(
+        keepUnrevoked ? async () => await persistence.raw(purgeRevoked) : logout,
+      ),
+    unlock: persistence.unlock,
     /** Whether a pointer write is the running login's own publication (or no login is running). */
     publishing: (request: Request) => loginRequest === undefined || loginRequest === request,
     /**
@@ -1279,6 +1294,30 @@ export function createProviders(
   async function logout() {
     await persistence.raw(purge);
   }
+  /** Logout that deletes only what the issuer revoked, and parks the rest for another try. */
+  async function purgeRevoked() {
+    lifetime.throwIfAborted();
+    boundary.clear();
+    // Unless every credential is parked first, the engine's own cleanup below would delete them.
+    await fence.supersede(persistence.park);
+    const failures: unknown[] = [];
+    let pending = false;
+    try {
+      pending = await persistence.revokeParked(revokeReplaced);
+    } catch (error) {
+      failures.push(error);
+    }
+    // Disposed meanwhile: what is parked stays, and the caller learns why it was not revoked.
+    lifetime.throwIfAborted();
+    try {
+      await manager.logout();
+    } catch (error) {
+      failures.push(error);
+    }
+    reset();
+    if (failures.length > 0) throw new AggregateError(failures, "Logout cleanup failed");
+    if (pending) throw new RevocationPendingError();
+  }
   async function purge() {
     lifetime.throwIfAborted();
     boundary.clear();
@@ -1300,6 +1339,10 @@ export function createProviders(
     } catch (error) {
       failures.push(error);
     }
+    reset();
+    if (failures.length > 0) throw new AggregateError(failures, "Logout cleanup failed");
+  }
+  function reset() {
     hint = {};
     restoredContext = undefined;
     loginContext = undefined;
@@ -1307,7 +1350,6 @@ export function createProviders(
     selections.clear();
     authorizationServers.clear();
     issuerCaches.clear();
-    if (failures.length > 0) throw new AggregateError(failures, "Logout cleanup failed");
   }
   async function loginAttempt(
     value: LoginHint,

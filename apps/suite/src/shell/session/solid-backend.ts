@@ -20,7 +20,9 @@ import {
 import {
   type AccountManager,
   createAccountManager,
+  RevocationPendingError,
   UnknownAccountError,
+  UnlockRefusedError,
 } from "@jeswr/pod-auth/accounts";
 import { classifyLoginInput, resolveLoginTarget } from "@jeswr/pod-auth/directory";
 import {
@@ -304,13 +306,23 @@ export const lockedSignOut: SignOutNotice = {
 };
 
 /**
- * Sign-out removed the account here, but pod-auth's logout met a stored grant of it (an older,
- * superseded one, say) whose unlock was refused, and purged that grant without revoking it
- * (review M1). The grant is gone from this device, so it cannot be unlocked and ended later.
+ * Sign-out removed the account here, but its provider did not confirm ending the sign-in (no
+ * connection, most often). pod-auth keeps what it needs to try again (sst-6c4a): when the
+ * connection comes back, and at each start.
+ */
+export const pendingSignOut: SignOutNotice = {
+  notice:
+    "You're signed out on this device. Solid Suite couldn't reach your provider to end your sign-in there too, so it will try again when you're back online.",
+};
+
+/**
+ * Sign-out removed the account here, but pod-auth met a stored grant of it (an older, superseded
+ * one, say) whose unlock was refused only then (review M1). pod-auth keeps that grant, unusable for
+ * anything but ending it, and asks again at the next start (sst-6c4a).
  */
 export const refusedSignOut: SignOutNotice = {
   notice:
-    "You're signed out on this device, but Solid Suite couldn't end one or more of your sign-ins with your provider because unlocking was refused. They may stay active until they expire; you can end them in your provider's account settings.",
+    "You're signed out on this device, but Solid Suite needs you to unlock it to end one or more of your sign-ins with your provider. It will ask again when you next open it.",
   persistent: true,
 };
 
@@ -602,6 +614,11 @@ export class SolidBackend implements SessionBackend {
       for (const { identity } of [...this.#live.values()])
         if (!this.#holds(identity)) this.#drop(identity.webId);
     });
+    // Sign-outs their provider has not confirmed yet: no session is involved, so no app waits.
+    if (typeof window !== "undefined")
+      window.addEventListener?.("online", () => {
+        void manager.finishSignOuts?.().catch(() => undefined);
+      });
     this.#manager = manager;
     return manager;
   }
@@ -698,8 +715,8 @@ export class SolidBackend implements SessionBackend {
     const { grantId } = identity;
     if (grantId) setPendingDiscard(grantId, true);
     const settle = () => {
-      // The manager forgets the stored session before it revokes: a failed revocation leaves
-      // nothing to retry, as for a cancelled sign-in. A failed forget keeps the record.
+      // The manager forgets the stored session before it revokes, and itself tries a failed
+      // revocation again. A failed forget keeps the record.
       if (grantId && !this.#holds(identity)) setPendingDiscard(grantId, false);
     };
     void this.#manager?.remove(identity.webId).then(settle, settle);
@@ -1166,66 +1183,67 @@ export class SolidBackend implements SessionBackend {
         : undefined);
     if (!manager) return undefined;
     const { webId } = account;
-    // pod-auth's logout reads every stored grant of the WebID, superseded ones included, and
-    // purges one whose token it cannot read without revoking it (review M1, M2). Each read
-    // failure during a removal is noticed, so sign-out never reports a clean end over it.
+    // pod-auth's logout reads every stored grant of the WebID, superseded ones included. It keeps
+    // one it could not revoke (`RevocationPendingError`), but purges one whose token can never be
+    // read (review M1, M2). Each read failure during a removal is noticed, so sign-out never
+    // reports a clean end over it.
+    let pending = false;
     let refused = false;
     let unreadable = false;
-    const remove = async () => {
+    /** False when the manager does not know the account. */
+    const end = async (work: () => Promise<void>) => {
       const before = this.#failures(webId);
       try {
-        await manager.remove(webId);
+        await work();
         this.#locked.delete(webId);
         return true;
       } catch (error) {
-        if (!(error instanceof UnknownAccountError)) throw error;
-        return false;
+        if (error instanceof UnknownAccountError) return false;
+        if (!(error instanceof RevocationPendingError)) throw error;
+        pending = true;
+        return true;
       } finally {
         const after = this.#failures(webId);
         refused ||= after.refused > before.refused;
         unreadable ||= after.failed > before.failed;
       }
     };
-    // sst-htgg: revoking a grant at the issuer needs its refresh token, and pod-auth purges a
-    // grant whose read is refused without revoking it. So a locked grant is unlocked first, and
-    // a refused unlock ends here: the grant stays stored, still gated, instead of being dropped
-    // while the issuer keeps it alive.
-    if (!(await this.#unlockToSignOut(account.webId))) return lockedSignOut;
-    // Not live here (another tab signed it in, or its check got no answer): `forget` drops its
-    // pointer, then revokes and purges its scope, without asking its provider for a session first.
-    // Only two cases still restore it, within a limit: a native grant that no check has read, so
-    // that a refused unlock keeps it (sst-htgg), and a manager without `forget`. pod-auth's
-    // single-account restore leaves every other core alone (sst-cf30).
-    if (!(await remove())) {
-      let removed = false;
-      if (!manager.forget || (this.#native && !checked)) {
-        const before = this.#failures(webId);
-        const limit = { timeoutMs: RESTORE_TIMEOUT_MS };
-        if (manager.restore) await manager.restore(webId, limit).catch(() => null);
-        else await manager.restoreAll(limit).catch(() => []);
-        // That restore asked to unlock this grant and was refused: keep it, as above. Counting
-        // refusals as well catches one whose record a concurrent read already cleared.
-        if (this.#locked.has(webId) || this.#failures(webId).refused > before.refused)
-          return lockedSignOut;
-        removed = await remove();
-      }
-      if (!removed && manager.forget) {
-        const before = this.#failures(webId);
-        const forget = manager.forget.bind(manager);
-        try {
-          await forget(webId);
-          this.#locked.delete(webId);
-        } catch (error) {
-          if (!(error instanceof UnknownAccountError)) throw error;
-        } finally {
-          const after = this.#failures(webId);
-          refused ||= after.refused > before.refused;
-          unreadable ||= after.failed > before.failed;
+    const remove = () => end(() => manager.remove(webId));
+    try {
+      // sst-htgg: revoking a grant at the issuer needs its refresh token, and pod-auth purges a
+      // grant whose read is refused without revoking it. So a locked grant is unlocked first, and
+      // a refused unlock ends here: the grant stays stored, still gated, instead of being dropped
+      // while the issuer keeps it alive.
+      if (!(await this.#unlockToSignOut(account.webId))) return lockedSignOut;
+      // Not live here (another tab signed it in, or its check got no answer): `forget` drops its
+      // pointer, then revokes and purges its scope, without asking its provider for a session first.
+      // Only two cases still restore it, within a limit: a native grant that no check has read, so
+      // that a refused unlock keeps it (sst-htgg), and a manager without `forget`. pod-auth's
+      // single-account restore leaves every other core alone (sst-cf30).
+      if (!(await remove())) {
+        let removed = false;
+        if (!manager.forget || (this.#native && !checked)) {
+          const before = this.#failures(webId);
+          const limit = { timeoutMs: RESTORE_TIMEOUT_MS };
+          if (manager.restore) await manager.restore(webId, limit).catch(() => null);
+          else await manager.restoreAll(limit).catch(() => []);
+          // That restore asked to unlock this grant and was refused: keep it, as above. Counting
+          // refusals as well catches one whose record a concurrent read already cleared.
+          if (this.#locked.has(webId) || this.#failures(webId).refused > before.refused)
+            return lockedSignOut;
+          removed = await remove();
         }
+        const forget = manager.forget?.bind(manager);
+        if (!removed && forget) await end(() => forget(webId));
       }
+    } catch (error) {
+      // pod-auth asked to unlock before it changed anything: the account and its grant stay.
+      if (error instanceof UnlockRefusedError) return lockedSignOut;
+      throw error;
     }
     // The restore above cannot bring the account back: its epoch advanced first.
     if (refused) return refusedSignOut;
+    if (pending) return pendingSignOut;
     if (unreadable) return unrevokedSignOut;
     return undefined;
   }

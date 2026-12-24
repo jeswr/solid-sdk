@@ -9,7 +9,13 @@ import {
   type RefreshSessionRecord,
   withLock,
 } from "@jeswr/reactive-authentication";
-import { protectStore, protectTokens, scopedStore } from "./kv.js";
+import {
+  protectStore,
+  protectTokens,
+  StorageFailure,
+  scopedStore,
+  UnlockRefusedError,
+} from "./kv.js";
 import { secureUrl } from "./options.js";
 import type {
   GrantOwner,
@@ -757,6 +763,71 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
       if (!publishing && current !== undefined) current.expected.pointer = pointerKey(value);
     },
     forgetPointer: async () => await store.removeItem("active"),
+    /**
+     * Ask the token store for every token a logout has to revoke, so that an unlock is answered
+     * before anything changes. Rejects with `UnlockRefusedError` when it is declined; a token that
+     * cannot be read for another reason cannot be revoked by waiting, so logout deals with it.
+     */
+    unlock: async () => {
+      if (tokens === undefined) return;
+      for (const account of await catalog()) {
+        const record = (await store.getItem(account.credential)) as RefreshSessionRecord | null;
+        if (record === null || record.refreshToken !== undefined || !(await valid(record, account)))
+          continue;
+        try {
+          await tokens.get(await tokenGrant(account));
+        } catch (error) {
+          if (error instanceof UnlockRefusedError) throw error;
+        }
+      }
+    },
+    /**
+     * End the session but keep every credential, catalogued under its cleanup alias: without the
+     * pointer, the owner and its engine key, no restore or request can reach it any more.
+     */
+    park: async () => {
+      const accounts = await catalog();
+      if (accounts.length > 0)
+        await store.setItem("accounts", [
+          ...new Map(
+            accounts.map((account) => {
+              const key = supersededKey(account.credential);
+              return [key, { ...account, key, superseded: true as const }];
+            }),
+          ).values(),
+        ]);
+      await store.removeItem("active");
+      await store.removeItem("owner");
+      for (const { key } of accounts) await cache.removeItem(key);
+    },
+    /**
+     * Revoke each parked credential, deleting it once its issuer confirmed that or refused it for
+     * good. One the issuer did not answer for, or whose unlock was refused, stays parked. A token
+     * that cannot be read otherwise is deleted unrevoked. Resolves whether any stayed.
+     */
+    revokeParked: async (revoke: RevokeDisplaced) =>
+      await withLock(catalogLock, async () => {
+        const kept: Account[] = [];
+        for (const account of await catalog()) {
+          const record = (await store.getItem(account.credential)) as RefreshSessionRecord | null;
+          if (record !== null && (await valid(record, account))) {
+            try {
+              const refreshToken =
+                record.refreshToken ?? (await tokens!.get(await tokenGrant(account)));
+              if (refreshToken !== null) await revoke({ ...record, refreshToken });
+            } catch (error) {
+              if (!(error instanceof StorageFailure) || error instanceof UnlockRefusedError) {
+                kept.push(account);
+                continue;
+              }
+            }
+          }
+          await drop(account);
+        }
+        if (kept.length > 0) await store.setItem("accounts", kept);
+        else await store.removeItem("accounts");
+        return kept.length > 0;
+      }),
     keys: async () => (await catalog()).map((a) => a.key),
     clear: async () => {
       transient.clear();

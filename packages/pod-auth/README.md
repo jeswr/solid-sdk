@@ -627,17 +627,25 @@ same `refused` and `expired` events as `restoreAll()`), and rejects with `Unknow
 pointer names the WebID. It never interacts, and the restored account becomes active only when none
 is. `forget(webId)` signs out an account even when it never restored: a live account is removed as
 `remove()` does; otherwise the pointer is dropped, then the session scope it named is revoked and purged
-with a scoped logout. A failed revocation rejects (`Logout cleanup failed`), as `remove()` reports it,
-and does not bring the account back.
+with a scoped logout. It reports a refused unlock and a failed revocation as `remove()` does.
+
+With a `refreshTokens` store, `remove` and `forget` first read the tokens they have to revoke, so the
+store can ask the person to unlock it. If they decline (the store's `refused(error)` says so), the call
+rejects with `UnlockRefusedError` and nothing changed: the account, its pointer and its sign-in stay.
 
 A sign-out (`remove` or `forget`) is stored before anything is revoked: one write drops the pointer and
 records its scope as ended, `change` follows, and no later restore in any tab lists the account. If the tab
 closes, or the cleanup fails, before the credentials are revoked and deleted, the next `restoreAll()`
-finishes that in the background. The manager's lock, shared by all tabs, covers only these writes to local storage:
+finishes that in the background. When the provider does not confirm a revocation (no connection, a server
+error, a timeout), the call rejects with `RevocationPendingError`: the account is signed out here and
+cannot be restored, but its refresh token and key stay in the session store, listed only for revocation,
+until a later `restoreAll()` or `finishSignOuts()` ends it. Call `finishSignOuts()` when the connection
+comes back; it does nothing while `navigator.onLine` is false. A provider that refuses the revocation for
+good (`invalid_client`, `invalid_grant`, `unauthorized_client`) ends the retries. The manager's lock, shared by all tabs, covers only these writes to local storage:
 token requests and revocations run outside it, so a provider that does not answer cannot delay another
 account's sign-out. An account signed out while it is being restored stays signed out.
 
-`rememberedActive`, `remembered`, `restore` and `forget` are optional
+`rememberedActive`, `remembered`, `restore`, `forget` and `finishSignOuts` are optional
 members of the `AccountManager` interface so that existing implementations stay valid;
 `createAccountManager` provides them. `authFor(webId)` exposes its
 actual core for adapters; `authFor(null)` supplies an anonymous adapter whose login calls `add()`.
@@ -646,8 +654,9 @@ WebID-less agent sessions are outside this manager's contract.
 Each core uses a separate public `sessionScope` in its session/key/fence namespace. Calling
 `logout({ scope: 'session' })` requires that option and revokes/purges only the selected scope,
 including its stored key. Ordinary unscoped `logout()` retains its existing all-sessions behavior.
-Manager removal uses scoped logout; replacement retires only the old scope. Replacement and failed-add
-cleanup attempt revocation and local purge even if the OP fails. Cache stores can be shared; storage
+`logout({ scope: 'session', keepUnrevoked: true })` keeps what the issuer did not confirm revoking, as
+above; the caller must call it again later. Manager removal and replacement use that; failed-add cleanup
+attempts revocation and purges locally even if the OP fails. Cache stores can be shared; storage
 capability caches remain partitioned by storage ID. No credentials move when switching.
 
 Removal matches both WebID and scope, preserving a newer replacement's pointer in other managers.
@@ -817,8 +826,10 @@ if the retry fails. Completed deletions stay removed from the catalog. Legacy su
 without a known replacement context stay listed until logout.
 
 A failed write during refresh rotation ends the session because the issuer has already consumed
-the old token. Signing out may prompt for unlock to revoke each grant. A cancelled unlock during
-logout purges the grant locally without revoking it.
+the old token. Signing out may prompt for unlock to revoke each grant. A cancelled unlock during a
+direct core's `logout()` purges the grant locally without revoking it; the account manager keeps it
+(see `UnlockRefusedError` above). The optional `refused(error)` tells a declined unlock from a token
+that can never be read. The latter is always purged unrevoked.
 
 A token read error during restore propagates as a storage failure. The pointer, record and token
 stay in place and no `expired` event fires, so the user can unlock and restore later. Logout and

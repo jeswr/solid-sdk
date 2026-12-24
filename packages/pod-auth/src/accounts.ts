@@ -4,7 +4,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 import { createBrowserCaches, nonReactiveFetch, withLock } from "@jeswr/reactive-authentication";
-import { createPodAuth } from "./index.js";
+import { createPodAuth, RevocationPendingError, UnlockRefusedError } from "./index.js";
 import { type InjectedFetchError, injectedFetchFailure } from "./injected-fetch.js";
 import { protectStore, scopedStore } from "./kv.js";
 import { validateOptions } from "./options.js";
@@ -23,6 +23,15 @@ interface Pointer {
   webId: string;
   scope: string;
 }
+
+/**
+ * `remove` and `forget` reject with these. `UnlockRefusedError`: the person declined to unlock the
+ * stored sign-in, so the account is still signed in and nothing changed. `RevocationPendingError`:
+ * the account is signed out here, but its provider has not confirmed ending the sign-in; what that
+ * needs stays recorded, and `finishSignOuts` and `restoreAll` try again.
+ */
+export { RevocationPendingError, UnlockRefusedError };
+
 /** A remembered account pointer: public, and never proof of a session. */
 export interface RememberedAccount {
   webId: string;
@@ -82,7 +91,9 @@ export interface AccountManager {
    * Sign a live account out. The sign-out is stored, and `change` emitted, before any request: it
    * never waits for another account's provider, and closing the tab does not undo it. The promise
    * settles once the credentials are revoked and deleted; `restoreAll()` finishes a removal that
-   * was interrupted.
+   * was interrupted. With a `refreshTokens` store, the person is asked to unlock it first: if they
+   * decline, it rejects with `UnlockRefusedError` and the account stays signed in. When the provider
+   * cannot be reached, it rejects with `RevocationPendingError`: signed out here, revoked later.
    */
   remove(webId: string): Promise<void>;
   restoreAll(options?: RestoreAccountsOptions): Promise<Identity[]>;
@@ -114,12 +125,19 @@ export interface AccountManager {
   /**
    * Sign an account out even when it never restored: a live account is removed as `remove` does,
    * and a pointer another manager remembered for its WebID under a newer scope is forgotten too;
-   * otherwise its remembered pointer is dropped, then that session scope is revoked and purged (a
-   * failed revocation propagates, but does not bring the account back). Rejects with
+   * otherwise its remembered pointer is dropped, then that session scope is revoked and purged. A
+   * refused unlock and a failed revocation reject as they do for `remove`. Rejects with
    * `UnknownAccountError` when the WebID is neither live nor remembered. Optional for the same
    * reason as `remembered`.
    */
   forget?(webId: string): Promise<void>;
+  /**
+   * Try again to revoke the sign-ins that earlier sign-outs, in any tab, could not end at their
+   * provider. `restoreAll()` does so too; call this when the connection comes back. Does nothing
+   * without a connection. Rejects when one is still not ended; it stays recorded. Optional for the
+   * same reason as `remembered`.
+   */
+  finishSignOuts?(): Promise<void>;
   /** That account's `fetch`, or with `{ interactive: false }` its `nonInteractiveFetch`. */
   fetchFor(webId: string, options?: { interactive?: boolean }): typeof fetch;
   fetch: typeof fetch;
@@ -252,13 +270,14 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
   };
   /**
    * Revoke and purge the credentials of scopes already recorded as ended, outside the manager lock.
-   * A scope whose cleanup fails, or never finishes, stays recorded for the next `restoreAll()`.
+   * A scope whose cleanup fails, or never finishes, stays recorded for the next try, and so do the
+   * credentials its provider did not confirm revoking.
    */
   const purge = async (cores: ReadonlyMap<string, PodAuth>) => {
     const results = await Promise.allSettled(
       [...cores].map(async ([scope, core]) => {
         try {
-          await core.logout({ scope: "session" });
+          await core.logout({ scope: "session", keepUnrevoked: true });
         } finally {
           ending.delete(core);
           disposeCore(core);
@@ -306,6 +325,37 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
     }
     emit("change", undefined);
     return cores;
+  };
+  /**
+   * Sign out the scopes `find` names under the manager lock. With a token store, each scope is
+   * unlocked first, outside the lock and before anything is recorded: a refusal changes nothing.
+   */
+  const signOut = async (webId: string, find: () => Promise<string[]>) => {
+    const unlocked = new Set<string>();
+    for (;;) {
+      const step = await enqueue(async () => {
+        const scopes = await find();
+        const locked =
+          options.refreshTokens === undefined ? [] : scopes.filter((scope) => !unlocked.has(scope));
+        return locked.length > 0 ? { locked } : { cores: await end(webId, new Set(scopes)) };
+      });
+      if (step.cores !== undefined) return await purge(step.cores);
+      for (const scope of step.locked) {
+        const live = entries.get(webId);
+        const core = live?.scope === scope ? live.auth : create(scope);
+        try {
+          await core.unlock!();
+        } finally {
+          if (core !== live?.auth) disposeCore(core);
+        }
+        unlocked.add(scope);
+      }
+    }
+  };
+  /** Purge what earlier sign-outs left. Without a connection it would only ask to unlock in vain. */
+  const finishSignOuts = async (ended: readonly string[]) => {
+    if (ended.length > 0 && globalThis.navigator?.onLine !== false)
+      await purge(new Map(ended.map((scope) => [scope, create(scope)])));
   };
   const attach = (pointer: Pointer, auth: PodAuth, identity: Identity): Entry => {
     const entry: Entry = { ...pointer, auth, identity, stops: [] };
@@ -465,21 +515,14 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
         throw error;
       }
     },
-    remove: async (webId) => {
-      const cores = await enqueue(
-        async () => await end(webId, new Set([requireEntry(webId).scope])),
-      );
-      await purge(cores);
-    },
+    remove: async (webId) => await signOut(webId, async () => [requireEntry(webId).scope]),
+    finishSignOuts: async () => await finishSignOuts((await enqueue(read)).ended),
     restoreAll: (restoreOptions = {}) =>
       serially(async () => {
         const remembered = await enqueue(read);
         const { timeoutMs, onRestored, keepLive } = restoreOptions;
         // Sign-outs that a closed tab or a failure left unfinished. Nothing waits for them.
-        if (remembered.ended.length > 0)
-          void purge(new Map(remembered.ended.map((scope) => [scope, create(scope)]))).catch(
-            () => undefined,
-          );
+        void finishSignOuts(remembered.ended).catch(() => undefined);
         const before = new Set(entries.values());
         const restored = new Map<string, Entry>();
         const failed = new Set<Entry>();
@@ -589,8 +632,8 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
           return snapshot(entry.identity);
         });
       }),
-    forget: async (webId) => {
-      const cores = await enqueue(async () => {
+    forget: async (webId) =>
+      await signOut(webId, async () => {
         // Another manager may have signed this WebID in again under a newer scope: forgetting
         // signs the account out, so that pointer and its credentials go too.
         const pointer = (await read()).entries.find((entry) => entry.webId === webId);
@@ -598,10 +641,8 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
           (scope) => scope !== undefined,
         );
         if (scopes.length === 0) throw new UnknownAccountError(webId);
-        return await end(webId, new Set(scopes));
-      });
-      await purge(cores);
-    },
+        return scopes;
+      }),
     on: (event, handler) => {
       const handlers = listeners.get(event) ?? new Set();
       listeners.set(event, handlers);

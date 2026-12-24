@@ -546,3 +546,12 @@ test("a 32-key bridge reuses retired slots while retaining versions against late
   await s.tokens.delete(grant(70));
   expect(live()).toBe(30);
 });
+
+test("the store tells pod-auth a declined unlock from a read that can never work (sst-6c4a)", () => {
+  const { tokens } = setup();
+  for (const refusal of ["cancelled", "background", "lockout"] as const)
+    expect(tokens.refused?.(new SecureStoreError(refusal))).toBe(true);
+  for (const other of ["failed", "unavailable", "invalid", "stale", "full"] as const)
+    expect(tokens.refused?.(new SecureStoreError(other))).toBe(false);
+  expect(tokens.refused?.(new Error("cancelled"))).toBe(false);
+});
