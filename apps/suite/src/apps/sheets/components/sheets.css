@@ -404,8 +404,18 @@
     flex-wrap: nowrap;
   }
   .sht-univer [data-u-comp="formula-bar"] > :first-child {
-    width: 56px;
-    flex: 0 0 56px;
+    width: 76px;
+    height: 28px;
+    flex: 0 0 76px;
+  }
+  /* Its own size is for a taller bar: the name was cut off, and its arrow lay over the next tool. */
+  .sht-univer [data-u-comp="formula-bar"] [data-u-comp="defined-name"] {
+    width: 100%;
+    padding-block: 0;
+  }
+  .sht-univer [data-u-comp="formula-bar"] [data-u-comp="defined-name"] > :first-child {
+    padding-inline-end: 22px;
+    line-height: 28px;
   }
   .sht-univer [data-u-comp="formula-bar"] > :nth-child(2) {
     min-width: 0;
@@ -707,6 +717,28 @@
 .sht-data-options {
   display: grid;
   gap: var(--space-3);
+}
+.sht-data-options .sht-sort-scope {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sht-data-options .sht-sort-scope legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+}
+.sht-data-options .sht-sort-scope label,
+.sht-data-options .sht-sort-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.sht-data-options .sht-sort-note {
+  margin: 0;
+  color: var(--ink-muted, inherit);
+  font-size: var(--text-sm, 0.875rem);
 }
 
 /* AUTHORED-BY Codex GPT-6.1-Sol */

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { readFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import type { IWorkbookData } from "@univerjs/core";
@@ -329,4 +330,32 @@ test("every command in the menus does something", async ({ page }) => {
   await chooseFrom(page, "Edit", "Find and replace");
   // The keyboard goes to the search box, not back to the menu's button.
   await expect(page.locator("input:focus")).toBeVisible();
+});
+
+// On a phone the name was cut off and its arrow lay over the next tool.
+test("the formula bar shows the whole cell name and its arrow", async ({ page }) => {
+  await page.goto("/sheets/new");
+  await waitForEngine(page);
+  await page.evaluate(() => {
+    const engine = window.__sheetsEngine;
+    const sheetId = engine?.activeSheet().id;
+    if (sheetId) engine?.selectCell?.({ sheetId, cell: "B118", deleted: false });
+  });
+  const name = page.locator('[data-u-comp="formula-bar"] [data-u-comp="defined-name"]');
+  const input = name.locator("input");
+  await expect(input).toHaveValue("B118");
+  const fits = await name.evaluate((element) => {
+    const field = element.querySelector("input") as HTMLInputElement;
+    const arrow = element.querySelector("svg") as SVGElement;
+    const bar = (element.closest('[data-u-comp="formula-bar"]') as Element).getBoundingClientRect();
+    const own = (element.parentElement as Element).getBoundingClientRect();
+    const next = element.parentElement?.nextElementSibling?.getBoundingClientRect() as DOMRect;
+    const icon = arrow.getBoundingClientRect();
+    return {
+      text: field.scrollWidth <= field.clientWidth && field.clientHeight >= 14,
+      height: element.getBoundingClientRect().bottom <= bar.bottom + 1,
+      arrow: icon.right <= own.right && icon.right <= next.left + 1 && icon.width > 0,
+    };
+  });
+  expect(fits).toEqual({ text: true, height: true, arrow: true });
 });

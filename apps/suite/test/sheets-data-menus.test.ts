@@ -1,10 +1,18 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import "./drive-ui-dom";
 import { DropdownMenuItem } from "@jeswr/suite-ui";
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vitest";
 import { DataMenus } from "../src/apps/sheets/components/sheet-data-menus";
-import type { SheetEngine, SortResult } from "../src/apps/sheets/lib/contract";
+import type {
+  SheetEngine,
+  SortChoice,
+  SortNotes,
+  SortRequest,
+  SortResult,
+  SortScope,
+} from "../src/apps/sheets/lib/contract";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 
 vi.mock("@jeswr/suite-ui", async (original) => {
@@ -35,13 +43,12 @@ async function open() {
   await key(button("Data"), "ArrowDown");
 }
 async function fill(id: string, value: string) {
-  const element = document.getElementById(id) as HTMLInputElement | HTMLSelectElement;
-  const prototype =
-    element.tagName === "INPUT"
-      ? window.HTMLInputElement.prototype
-      : window.HTMLSelectElement.prototype;
+  const element = document.getElementById(id) as HTMLSelectElement;
   await act(() => {
-    Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(element, value);
+    Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")?.set?.call(
+      element,
+      value,
+    );
     element.dispatchEvent(new Event("input", { bubbles: true }));
     element.dispatchEvent(new Event("change", { bubbles: true }));
   });
@@ -53,6 +60,30 @@ async function submit() {
       ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   });
 }
+const quiet: SortNotes = { totals: 0, unsettled: 0 };
+function sortChoice(scope: SortScope, range: string, more: Partial<SortChoice> = {}): SortChoice {
+  return {
+    scope,
+    range,
+    narrow: false,
+    column: 0,
+    columns: [
+      { index: 0, letter: "A", heading: "Item" },
+      { index: 1, letter: "B", heading: "" },
+      { index: 2, letter: "C", heading: "Amount" },
+    ],
+    header: true,
+    withHeader: quiet,
+    withoutHeader: quiet,
+    ...more,
+  };
+}
+async function scope(value: SortScope) {
+  const radio = document.querySelector(`input[name="sht-sort-scope"][value="${value}"]`);
+  if (!radio) throw new Error(`Missing choice ${value}`);
+  await click(radio);
+}
+const dialogText = () => document.querySelector('[role="dialog"]')?.textContent ?? "";
 function fixture() {
   let filtered = false;
   let values = () => {};
@@ -69,6 +100,11 @@ function fixture() {
     setDark: vi.fn(),
     setReadOnly: vi.fn(),
     dispose: vi.fn(),
+    sortChoices: vi.fn(() => [
+      sortChoice("table", "A1:C6"),
+      sortChoice("range", "C2:C4", { narrow: true, column: 2 }),
+      sortChoice("sheet", "A1:C9"),
+    ]),
     sortRange: vi.fn((): SortResult => ({ status: "sorted" })),
     findReplace: vi.fn(async () => {}),
     editLink: vi.fn(async () => {}),
@@ -110,8 +146,8 @@ it("wires sorting, filter create/clear/remove and find to the engine", async () 
   expect(f.engine.toggleFilter).toHaveBeenCalledTimes(2);
   await open();
   await click(item("Sort range"));
-  await fill("sht-sort-scope", "sheet");
-  await fill("sht-sort-column", "b");
+  await scope("sheet");
+  await fill("sht-sort-column", "1");
   await fill("sht-sort-direction", "desc");
   const checkbox = document.querySelector('input[type="checkbox"]');
   if (!checkbox) throw new Error("Missing header checkbox");
@@ -125,14 +161,14 @@ it("wires sorting, filter create/clear/remove and find to the engine", async () 
   });
   await open();
   await click(item("Sort range"));
-  await fill("sht-sort-scope", "range");
-  await fill("sht-sort-direction", "asc");
+  // Each time it opens on the safe choice, in the usual order.
+  await scope("range");
   await submit();
   expect(f.engine.sortRange).toHaveBeenLastCalledWith({
     scope: "range",
-    column: 1,
+    column: 2,
     ascending: true,
-    header: false,
+    header: true,
   });
   await key(button("Edit"), "ArrowDown");
   await click(item("Insert or edit link"));
@@ -151,19 +187,22 @@ it("wires sorting, filter create/clear/remove and find to the engine", async () 
   expect(f.unsubSelection).toHaveBeenCalledOnce();
 });
 
-it("validates sort input and respects a lock that arrives while the dialog is open", async () => {
+it("says so when there is nothing to sort, and respects a lock that arrives while the dialog is open", async () => {
   const f = fixture();
+  f.engine.sortChoices = () => [];
+  if (!f.engine.sortRange) throw new Error("Missing sort method");
+  vi.mocked(f.engine.sortRange).mockReturnValue({
+    status: "blocked",
+    reason: "Select a range with data to sort.",
+  });
   const ui = await mount(h(DataMenus, { engine: f.engine, locked: false }));
   await open();
   await click(item("Sort range"));
-  await fill("sht-sort-column", "A1");
+  expect(document.querySelector("fieldset")).toBeNull();
   await submit();
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain("enter a column");
-  await fill("sht-sort-column", "A");
-  if (!f.engine.sortRange) throw new Error("Missing sort method");
-  vi.mocked(f.engine.sortRange).mockReturnValue({ status: "blocked", reason: "Invalid range" });
-  await submit();
-  expect(document.querySelector('[role="alert"]')).not.toBeNull();
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    "Select a range with data to sort.",
+  );
   await ui.render(h(DataMenus, { engine: f.engine, locked: true }));
   expect(button("Sort").disabled).toBe(true);
   vi.mocked(f.engine.sortRange).mockClear();
@@ -249,6 +288,7 @@ it("handles unavailable engines and optional capabilities during loading and rel
   delete f.engine.onValuesChange;
   delete f.engine.onSelection;
   delete f.engine.sortRange;
+  delete f.engine.sortChoices;
   const ui = await mount(h(DataMenus, { engine: null, locked: true }));
   expect(button("Data").disabled).toBe(true);
   expect(button("Edit").disabled).toBe(true);
@@ -424,4 +464,101 @@ it("does nothing when the engine goes away while its menu is open", async () => 
     await ui.render(h(DataMenus, { engine: f.engine, locked: false }));
   }
   await ui.unmount();
+});
+
+it("offers the whole table first and warns before sorting only some of its cells", async () => {
+  const f = fixture();
+  const ui = await mount(h(DataMenus, { engine: f.engine, locked: false }));
+  await open();
+  await click(item("Sort range"));
+  const labels = () =>
+    [...document.querySelectorAll("fieldset label")].map((label) => label.textContent);
+  expect(labels()).toEqual([
+    "Sort the whole table (A1:C6)",
+    "Only these cells (C2:C4)",
+    "Sort the whole sheet (A1:C9)",
+  ]);
+  expect(document.querySelector<HTMLInputElement>("fieldset input:checked")?.value).toBe("table");
+  const columns = () =>
+    [...document.querySelectorAll("#sht-sort-column option")].map((option) => option.textContent);
+  expect(columns()).toEqual(["Item (column A)", "Column B", "Amount (column C)"]);
+  expect(dialogText()).not.toContain("won't move");
+  await scope("range");
+  expect(dialogText()).toContain("The cells beside these won't move");
+  const header = document.querySelector(".sht-sort-header input");
+  if (!header) throw new Error("Missing header tick");
+  await click(header);
+  expect(columns()).toEqual(["Column A", "Column B", "Column C"]);
+  await ui.unmount();
+
+  // Whole rows chosen: nothing beside them is left behind.
+  f.engine.sortChoices = () => [sortChoice("table", "A1:C6"), sortChoice("range", "A2:C4")];
+  const rows = await mount(h(DataMenus, { engine: f.engine, locked: false }));
+  await open();
+  await click(item("Sort range"));
+  expect(labels()[1]).toBe("Only the selected rows (A2:C4)");
+  await rows.unmount();
+});
+
+it("says which rows of totals stay and which formulas may change", async () => {
+  const f = fixture();
+  f.engine.sortChoices = () => [
+    sortChoice("table", "A1:C6", {
+      withHeader: { totals: 1, unsettled: 1 },
+      withoutHeader: { totals: 2, unsettled: 3 },
+    }),
+  ];
+  const ui = await mount(h(DataMenus, { engine: f.engine, locked: false }));
+  await open();
+  await click(item("Sort range"));
+  expect(dialogText()).toContain(
+    "The last row adds up the rows above it, so it stays at the bottom.",
+  );
+  expect(dialogText()).toContain("1 formula uses a row that will move");
+  const header = document.querySelector(".sht-sort-header input");
+  if (!header) throw new Error("Missing header tick");
+  await click(header);
+  expect(dialogText()).toContain("The last 2 rows add up the rows above them");
+  expect(dialogText()).toContain("3 formulas use rows that will move");
+  await ui.unmount();
+});
+
+// Ctrl+Z after a sort did nothing: the keyboard stayed on the Data button.
+it("gives the keyboard back to the cells when the sort dialog closes", async () => {
+  const f = fixture();
+  f.engine.focus = vi.fn();
+  const ui = await mount(h(DataMenus, { engine: f.engine, locked: false }));
+  await open();
+  await click(item("Sort range"));
+  await closed();
+  expect(f.engine.focus).not.toHaveBeenCalled();
+  await submit();
+  await closed();
+  expect(f.engine.focus).toHaveBeenCalledOnce();
+  await ui.unmount();
+});
+
+it("opens the same dialog when a sort is chosen in the cells' own menu", async () => {
+  const f = fixture();
+  let request = (_: SortRequest) => {};
+  const stop = vi.fn();
+  f.engine.onSortRequest = (listener) => {
+    request = listener;
+    return stop;
+  };
+  const ui = await mount(h(DataMenus, { engine: f.engine, locked: false }));
+  await act(() => request({ ascending: false }));
+  expect(f.engine.sortRange).not.toHaveBeenCalled();
+  expect(document.querySelector<HTMLSelectElement>("#sht-sort-direction")?.value).toBe("desc");
+  await submit();
+  expect(f.engine.sortRange).toHaveBeenLastCalledWith({
+    scope: "table",
+    column: 0,
+    ascending: false,
+    header: true,
+  });
+  await act(() => request({}));
+  expect(document.querySelector<HTMLSelectElement>("#sht-sort-direction")?.value).toBe("asc");
+  await ui.unmount();
+  expect(stop).toHaveBeenCalledOnce();
 });
