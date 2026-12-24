@@ -53,7 +53,9 @@ import { formatDuration } from "../lib/library";
 import { currentLineAt } from "../lib/lyrics";
 import { albumHref, artistHref } from "../lib/navigation";
 import { atQueueEnd } from "../lib/queue";
+import { songs } from "../lib/words";
 import type { SleepTimer } from "../playback/player";
+import { useMusic } from "../state/music-context";
 import { useElapsed, usePlayer, usePlayerFailure } from "../state/player-context";
 import { Artwork } from "./artwork";
 import { useDrawnAround } from "./drawn";
@@ -103,6 +105,7 @@ export function PlayCollection({
   const here = usePlayingHere(tracks);
   const playable = tracks.filter((track) => track.contentUrl);
   const missing = total - playable.length;
+  const { snapshot } = useMusic();
   return (
     <div className="mus-collection-play">
       <Button
@@ -127,7 +130,9 @@ export function PlayCollection({
       {children}
       {missing > 0 && (
         <span className="mus-muted">
-          {missing === 1 ? "1 song has" : `${missing} songs have`} no audio file to play.
+          {snapshot?.offline
+            ? `${songs(missing)} not downloaded.`
+            : `${missing === 1 ? "1 song has" : `${missing} songs have`} no audio file to play.`}
         </span>
       )}
     </div>

@@ -571,6 +571,47 @@
 .mus-track-name strong {
   font-weight: 500;
 }
+.mus-track-name > .mus-by {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.mus-track-name > .mus-by:empty {
+  display: none;
+}
+/* Next to the title where the artist is not named. */
+.mus-track-name:has(> .mus-by > .mus-mark:only-child) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.mus-by a {
+  overflow: hidden;
+  min-height: 0;
+  text-overflow: ellipsis;
+}
+.mus-mark {
+  display: inline-flex;
+  flex: none;
+}
+.mus-mark:has([data-kept]),
+.mus-downloaded {
+  color: var(--primary);
+}
+.mus-downloading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+}
+.mus-offline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
 .mus-track-name > :not(strong),
 .mus-row-album,
 .mus-duration {
@@ -1411,6 +1452,9 @@ form.mus-new-list > div {
     position: static;
     opacity: 1;
     pointer-events: auto;
+  }
+  .mus-downloading > [role="status"] > span {
+    display: none;
   }
   .mus-rows[data-selecting] .mus-row > .mus-artwork {
     display: none;

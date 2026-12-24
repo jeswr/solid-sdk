@@ -2,6 +2,7 @@
 // biome-ignore-all assist/source/organizeImports: Establish the DOM before Radix imports.
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createRequire } from "node:module";
 import { type ReactNode, useContext, useEffect } from "react";
 import type { AudioStatus } from "../src/apps/music/lib/browser/audio";
 import type { MusicTrack } from "../src/apps/music/lib/data/library";
@@ -23,6 +24,7 @@ import {
   PlaybackContext,
   type PlaybackStore,
 } from "../src/apps/music/playback/store";
+import { DownloadsProvider, useDownloads } from "../src/apps/music/state/downloads-context";
 import { MusicProvider, useMusic } from "../src/apps/music/state/music-context";
 import { PlayerProvider, usePlayer } from "../src/apps/music/state/player-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -92,7 +94,7 @@ function Probe() {
 type Fetch = typeof globalThis.fetch;
 async function open(
   child: ReactNode = null,
-  { songs = 3, wrap = (fetch: Fetch): Fetch => fetch } = {},
+  { songs = 3, wrap = (fetch: Fetch): Fetch => fetch, downloads = false } = {},
 ) {
   const pod = createDemoPod({ root });
   await provision(pod.fetch, root, { webId: `${root}profile#me`, mode: "demo" });
@@ -113,12 +115,11 @@ async function open(
     fetch: wrap(pod.fetch),
     subscribe: () => () => {},
   } as unknown as PodSession;
-  const view = await mount(
-    h(MusicProvider, {
-      session,
-      children: h(PlayerProvider, { session, children: h("div", null, h(Probe), child) }),
-    }),
-  );
+  const app = h(MusicProvider, {
+    session,
+    children: h(PlayerProvider, { session, children: h("div", null, h(Probe), child) }),
+  });
+  const view = await mount(downloads ? h(DownloadsProvider, { session, children: app }) : app);
   await vi.waitFor(async () => {
     await act(async () => {});
     expect(music.status).toBe("ready");
@@ -140,6 +141,104 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 afterEach(() => vi.stubGlobal("IntersectionObserver", undefined));
+
+const { IDBFactory: Factory } = createRequire(
+  new URL("../../../packages/solid-offline/package.json", import.meta.url),
+)("fake-indexeddb") as { IDBFactory: new () => IDBFactory };
+function withDevice(online: () => boolean, files: Fetch) {
+  vi.stubGlobal("indexedDB", new Factory());
+  return {
+    downloads: true,
+    wrap:
+      (fetch: Fetch): Fetch =>
+      async (input, init) => {
+        if (!online()) throw new TypeError("Failed to fetch");
+        return String(input).endsWith(".wav") ? files(input, init) : fetch(input, init);
+      },
+  };
+}
+const sound: Fetch = async () =>
+  new Response("sound", { headers: { "Content-Type": "audio/wav" } });
+let device: ReturnType<typeof useDownloads>;
+function DeviceProbe() {
+  device = useDownloads();
+  return null;
+}
+const until = (check: () => void) =>
+  vi.waitFor(async () => {
+    await act(async () => {});
+    check();
+  });
+
+it("keeps the library and downloaded songs without a connection, and only those can be played", async () => {
+  let online = true;
+  await open(
+    h("div", null, h(DeviceProbe), h(MusicScreen, { view: "tracks" })),
+    withDevice(() => online, sound),
+  );
+  const [first, second] = tracks().map(({ contentUrl }) => contentUrl as string);
+  await act(async () => device.download([first as string]));
+  await until(() => expect(device.kept.has(first as string)).toBe(true));
+  expect(music.snapshot?.downloaded?.size).toBe(1);
+  // The copy of the library is made by reading it once more.
+  await act(async () => music.refresh());
+  online = false;
+  await act(async () => music.refresh());
+  expect(music.status).toBe("ready");
+  expect(music.snapshot?.offline).toBe(true);
+  expect(music.snapshot?.failures).toEqual([]);
+  expect(tracks().map(({ contentUrl }) => contentUrl)).toEqual([first, undefined, undefined]);
+  expect(document.body.textContent).toContain("All songsDownloaded");
+  online = true;
+  await act(async () => window.dispatchEvent(new Event("online")));
+  await until(() => expect(tracks()[1]?.contentUrl).toBe(second));
+
+  await act(async () => device.remove([first as string]));
+  await until(() => expect(device.kept.size).toBe(0));
+  expect(music.snapshot?.downloaded).toBeUndefined();
+});
+
+it("says which downloads failed, stops the ones nobody wants any more, and goes on later", async () => {
+  let online = true;
+  let answer: Fetch = async () => new Response("no", { status: 500 });
+  const options = withDevice(
+    () => online,
+    (input, init) => answer(input, init),
+  );
+  await open(h(DeviceProbe), options);
+  const urls = tracks().map(({ contentUrl }) => contentUrl as string);
+  await act(async () => device.download(urls.slice(0, 2)));
+  await until(() => expect(device.waiting.size).toBe(0));
+  expect(mocks.toast.error).toHaveBeenCalledWith(
+    "Couldn’t download 2 songs. Check your connection and try again.",
+  );
+  expect(device.kept.size).toBe(0);
+
+  mocks.toast.error.mockClear();
+  answer = (_input, init) =>
+    new Promise((_resolve, reject) =>
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+    );
+  await act(async () => device.download(urls));
+  expect(device.waiting.size).toBe(3);
+  await act(async () => device.remove(urls));
+  await until(() => expect(device.waiting.size).toBe(0));
+  expect(mocks.toast.error).not.toHaveBeenCalled();
+
+  // The connection goes while they are on their way: they wait for the next visit.
+  vi.stubGlobal("navigator", Object.create(navigator, { onLine: { get: () => online } }));
+  online = false;
+  await act(async () => device.download(urls));
+  await until(() => expect(device.waiting.size).toBe(0));
+  expect(mocks.toast.error).toHaveBeenCalledTimes(1);
+  online = true;
+  answer = sound;
+  const kept = indexedDB;
+  const again = withDevice(() => online, sound);
+  vi.stubGlobal("indexedDB", kept);
+  await open(h(DeviceProbe), again);
+  await until(() => expect(device.kept.size).toBe(3));
+});
 
 // The message used to appear before the save, and also when the save failed.
 it.each([true, false])("says that songs were added only once they are (saved: %s)", async (ok) => {

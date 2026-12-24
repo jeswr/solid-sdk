@@ -30,6 +30,7 @@ import {
   type Library,
   loadLibrary,
   type MusicReadFailure,
+  type MusicTrack,
   musicRoot,
   provision,
 } from "../lib/data/library";
@@ -56,6 +57,7 @@ import { type ScrobblePlan, saveScrobbles } from "../lib/data/scrobbles";
 import { ShownError } from "../lib/errors";
 import { type MusicDocument, MusicWriteError, type Playback } from "../lib/model";
 import { type SavedSmartPlaylist, type SmartSnapshot, smartStore } from "../lib/smart/saved";
+import { useDownloads } from "./downloads-context";
 
 export interface MusicSnapshot {
   library: Library;
@@ -66,6 +68,32 @@ export interface MusicSnapshot {
   smart?: SmartSnapshot | undefined;
   failures?: MusicReadFailure[];
   libraryError?: unknown;
+  /** Read from this device's copy: only songs that are downloaded can be played. */
+  offline?: boolean;
+  /** The files of the songs that are kept on this device. */
+  downloaded?: ReadonlyMap<string, number>;
+}
+/** Without a connection, only what is on this device can be played. */
+function withDownloads(snapshot: MusicSnapshot, kept: ReadonlyMap<string, number>): MusicSnapshot {
+  if (!snapshot.offline) return kept.size ? { ...snapshot, downloaded: kept } : snapshot;
+  const { library } = snapshot;
+  const here = <T extends { contentUrl?: string | undefined }>(tracks: readonly T[]) =>
+    tracks.map((track) =>
+      track.contentUrl && !kept.has(track.contentUrl) ? { ...track, contentUrl: undefined } : track,
+    );
+  return {
+    ...snapshot,
+    downloaded: kept,
+    library: {
+      ...library,
+      tracks: here(library.tracks),
+      albums: library.albums.map((album) => ({
+        ...album,
+        tracks: here(album.tracks as MusicTrack[]),
+      })),
+      artists: library.artists.map((artist) => ({ ...artist, tracks: here(artist.tracks) })),
+    },
+  };
 }
 type Patch = (snapshot: MusicSnapshot) => MusicSnapshot;
 type Work = (current: MusicSnapshot) => Promise<ConfirmedWrite> | Promise<void>;
@@ -195,9 +223,15 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
   const reconciliationPending = useRef(false);
   /** The content that the last successful retry left, by subject, and which change it was. */
   const retried = useRef(new Map<string, { at: number; content: string | undefined }>());
+  const downloads = useDownloads();
+  const latestDownloads = useRef(downloads);
+  latestDownloads.current = downloads;
   const publish = useCallback(() => {
     if (!mounted.current || !baseline.current) return;
-    const snapshot = patches.current.reduce((value, patch) => patch.apply(value), baseline.current);
+    const snapshot = withDownloads(
+      patches.current.reduce((value, patch) => patch.apply(value), baseline.current),
+      latestDownloads.current.kept,
+    );
     setState({
       status: snapshot.libraryError ? "error" : snapshot.library.tracks.length ? "ready" : "empty",
       snapshot,
@@ -211,9 +245,10 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       const failures: MusicReadFailure[] = [];
       const report = (failure: MusicReadFailure) => failures.push(failure);
       let libraryError: unknown;
+      const reading = await latestDownloads.current.reading(session.fetch);
       const [library, history, preferences, smart] = await Promise.all([
         loadLibrary(
-          session.fetch,
+          reading.fetch,
           session.storageUrl,
           report,
           baseline.current?.library.documents,
@@ -230,8 +265,8 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
             }
           );
         }),
-        loadHistory(session.fetch, session.storageUrl, new Date(), range, 0, report),
-        preferencesStore(session.fetch, session.storageUrl)
+        loadHistory(reading.fetch, session.storageUrl, new Date(), range, 0, report),
+        preferencesStore(reading.fetch, session.storageUrl)
           .load()
           .catch((error: unknown) => {
             report({
@@ -243,7 +278,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
               baseline.current?.preferences ?? { value: { artwork: "none" as const }, etag: null }
             );
           }),
-        smartStore(session.fetch, session.storageUrl)
+        smartStore(reading.fetch, session.storageUrl)
           .load()
           .catch((error: unknown) => {
             report({
@@ -257,6 +292,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       // A pagination request may have extended the range while this read was in flight.
       // Retry the complete snapshot so neither refresh nor write reconciliation drops it.
       if (range !== months.current) return read();
+      if (!libraryError && !failures.length) latestDownloads.current.settle(library, reading);
       return {
         snapshot: {
           library,
@@ -267,6 +303,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
           smart,
           failures,
           libraryError,
+          offline: reading.offline(),
         },
         months: range,
       };
@@ -338,6 +375,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       void refresh();
     };
     window.addEventListener("focus", focus);
+    window.addEventListener("online", focus);
     return () => {
       mounted.current = false;
       live = false;
@@ -345,8 +383,20 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       clearTimeout(timer);
       unsubscribe();
       window.removeEventListener("focus", focus);
+      window.removeEventListener("online", focus);
     };
   }, [session, refresh]);
+
+  const { kept } = downloads;
+  const any = kept.size > 0;
+  const hadAny = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: What is kept decides what is shown.
+  useEffect(() => {
+    publish();
+    // The first download needs a copy of the library beside it.
+    if (any && !hadAny.current && baseline.current) void refresh();
+    hadAny.current = any;
+  }, [kept, any, publish, refresh]);
 
   /** Closing the page would break off work that takes a while, and leave it half done. */
   async function uninterrupted<T>(work: () => Promise<T>): Promise<T> {

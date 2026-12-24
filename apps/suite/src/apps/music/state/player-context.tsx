@@ -102,6 +102,7 @@ function PlayerLink() {
   const settled =
     !music.saving &&
     !music.error &&
+    !music.snapshot?.offline &&
     !music.snapshot?.failures?.some((failure) => failure.area === "library");
   useEffect(() => {
     if (settled && library) player?.follow(library);

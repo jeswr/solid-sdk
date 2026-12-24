@@ -51,6 +51,7 @@ import { usePlayer } from "../state/player-context";
 import { AddMusicFiles } from "./add-files";
 import { Artwork } from "./artwork";
 import { useOfferUndo } from "./deleting";
+import { DownloadMark, useSongDownload } from "./downloads";
 import { useDrawn } from "./drawn";
 import { Like } from "./like";
 import { PlayTrack } from "./player";
@@ -114,6 +115,7 @@ function TrackMenu({
   tabIndex: number;
 }) {
   const source = safeSource(track.sourceUrl);
+  const download = useSongDownload(track);
   const trigger = useRef<HTMLButtonElement>(null);
   /** The row, or a dialog, takes the focus itself after these choices. */
   const handled = useRef(false);
@@ -154,6 +156,9 @@ function TrackMenu({
             <DropdownMenuItem onSelect={() => actions.enqueue(track, false)}>
               Add to queue
             </DropdownMenuItem>
+            {download && (
+              <DropdownMenuItem onSelect={download.act}>{download.label}</DropdownMenuItem>
+            )}
           </>
         )}
         <DropdownMenuItem onSelect={open("playlist")}>Add to playlist…</DropdownMenuItem>
@@ -322,11 +327,14 @@ const Row = memo(function Row({
       <Artwork name={track.albumTitle} identity={track.albumId} image={track.imageUrl} />
       <span className="mus-track-name">
         <strong>{track.title}</strong>
-        {credited && (
-          <Link data-cell="artist" tabIndex={tabIndex} href={artistHref(track.artistId)}>
-            {track.artist}
-          </Link>
-        )}
+        <span className="mus-by">
+          <DownloadMark track={track} />
+          {credited && (
+            <Link data-cell="artist" tabIndex={tabIndex} href={artistHref(track.artistId)}>
+              {track.artist}
+            </Link>
+          )}
+        </span>
       </span>
       <Link
         className="mus-row-album"

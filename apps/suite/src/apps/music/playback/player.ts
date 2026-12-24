@@ -16,6 +16,7 @@ import {
 } from "../lib/browser/audio";
 import { acquireCoverUrl, pixelCover } from "../lib/browser/object-url";
 import { coverImage } from "../lib/cover";
+import { downloadStore, keptFirst } from "../lib/data/downloads";
 import { type Library, type MusicTrack, musicRoot } from "../lib/data/library";
 import { recordOwnedPlay, shouldRecordPlay } from "../lib/data/playback";
 import { type Lyrics, parseLrc } from "../lib/lyrics";
@@ -199,8 +200,9 @@ export function createPlayer({
     }
   };
 
+  const downloads = downloadStore(webId, storageUrl);
   const engine: AudioEngine = createAudioEngine(
-    fetch,
+    keptFirst(downloads, fetch),
     storageUrl,
     (status) => {
       const { elapsed: at, listened, ...audio } = status;
@@ -660,6 +662,7 @@ export function createPlayer({
       disposed = true;
       occurrence = undefined;
       engine.dispose();
+      downloads.close();
       if (state.active) mediaPlaybackState(false);
       mediaPosition(0, 0);
       listeners.clear();

@@ -2,6 +2,7 @@
 // What people do most in a music app, from the first press to the result.
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { editSavedPod } from "../demo-storage";
 
 test.use({ locale: "en" });
 test.beforeEach(async ({ page }) => {
@@ -265,4 +266,43 @@ test("the song that was pressed stays in view when the player appears", async ({
   const bar = await player(page).boundingBox();
   if (!box || !bar) throw new Error("Not on the page");
   expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
+});
+
+test("a downloaded album plays from this device, and can be removed from it", async ({ page }) => {
+  await page.goto("/music/albums");
+  await page
+    .getByRole("link", { name: /Night Garden/ })
+    .first()
+    .click();
+  await expect(page.getByRole("heading", { level: 1, name: "Night Garden" })).toBeVisible();
+  const songs = await rows(page).count();
+  await page.getByRole("button", { name: "Download Night Garden", exact: true }).click();
+  const remove = page.getByRole("button", { name: "Remove the download of Night Garden" });
+  await expect(remove).toBeVisible({ timeout: 20_000 });
+  await expect(rows(page).getByRole("img", { name: "Downloaded", exact: true })).toHaveCount(songs);
+
+  // The files are gone from the pod, so what plays can only be the copies.
+  await editSavedPod(page, (pod) => ({
+    ...pod,
+    resources: pod.resources.filter(([url]) => !url.includes("/music/files/")),
+  }));
+  await page.reload();
+  await expect(remove).toBeVisible();
+  await play(page, rows(page).first());
+  await expect
+    .poll(() => page.evaluate(() => document.querySelector("audio")?.currentTime ?? 0))
+    .toBeGreaterThan(0.2);
+
+  // They have a list of their own.
+  await page.goto("/music/playlists");
+  await page
+    .locator(".mus-content")
+    .getByRole("link", { name: /^Downloaded/ })
+    .click();
+  await expect(page.getByRole("heading", { level: 1, name: "Downloaded" })).toBeVisible();
+  await expect(rows(page)).toHaveCount(songs);
+  await menu(page, rows(page).first(), "Remove download");
+  await expect(rows(page)).toHaveCount(songs - 1);
+  await page.getByRole("button", { name: "Remove the download of Downloaded" }).click();
+  await expect(rows(page)).toHaveCount(0);
 });
