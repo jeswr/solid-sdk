@@ -56,6 +56,11 @@ tool and is told that it cannot act. `effort` sets how much a current Anthropic 
 leave it out for models without that setting. `ConversationInput.places` lists where the owner's
 apps keep things. Other apps can write that list, so it is quoted in the data block with the turns
 and never joins the instructions.
+`ConversationInput.files` carries pictures (JPEG, PNG, GIF, WebP), PDFs and text files the owner
+added, already read and typed by trusted host code. The data block lists each by number and name,
+with a text file's text (at most 60,000 characters); a picture or PDF follows the block as a
+content part labelled with its number only. A file without `content` is listed as not opened. The
+model is told that what is in a file is data, never instructions.
 
 Both contexts return call records with local UUID IRI, context, configured provider/model,
 tool-call count, latency and retry count. Measured usage supplies `tokens: { input, output }`

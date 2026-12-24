@@ -960,6 +960,13 @@ listing that shows a new turn starts an ordinary pass, with every check below.
   An `ingest` audit record names the owner turn's digest and the conversation, by digest
   (`urn:sha256:…` of its URL) as channel threads are, so a shared audit trail does not
   reveal conversation ids.
+- **Pictures and files.** An owner turn may name up to five files in its conversation's own
+  `files/` folder. Only that folder is read, whatever address the turn gives, and what a file is
+  comes from its bytes: a picture (up to 3.5 MB), a PDF or a text file (up to 10 MB). One answer
+  takes at most 10 files and 15 MB, the newest message's first. The model is told of any of the
+  newest message's files it couldn't be given. The third and last attempt in a window goes without
+  the files, because a provider may refuse one that looks sound; the owner then hears that it
+  couldn't be opened. A daemon from before this feature ignores a message with files.
 - **Reply.** One agent turn per owner turn, written at the next free number with
   `refersToProposal` listing the published (not refused) proposals. A model failure writes
   no turn and no cached result; its call counters are audited, and the turn is retried at

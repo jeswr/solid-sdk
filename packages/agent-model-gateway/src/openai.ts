@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { z } from "zod";
+import { openaiContent, type Prompt } from "./files.js";
 import { executeTool, type Tool } from "./tools.js";
 import { type Configuration, transport } from "./transport.js";
 import type { GatewayOptions, ModelCall } from "./types.js";
@@ -26,14 +27,14 @@ export const responseSchema = z.object({ status: z.literal("completed"), output:
 export async function openaiPropose(
   options: GatewayOptions,
   config: Configuration,
-  prompt: string,
+  prompt: Prompt,
   instructions: string,
   tools: Tool[],
   calls: ModelCall[],
   provenance: Map<string, string>,
 ) {
   const request = transport(options, config);
-  const input: unknown[] = [{ role: "user", content: prompt }];
+  const input: unknown[] = [{ role: "user", content: openaiContent(prompt) }];
   for (let turn = 0; turn < config.maxTurns; turn++) {
     const response = responseSchema.parse(
       await request(

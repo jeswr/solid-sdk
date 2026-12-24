@@ -7,6 +7,7 @@ import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare builtin specifiers
 import { join } from "path";
 import { z } from "zod";
+import { anthropicPrompt, type Prompt } from "./files.js";
 import type { Tool } from "./tools.js";
 import {
   anthropicInputTokens,
@@ -45,7 +46,7 @@ const assistant = z.object({
 export async function anthropicPropose(
   options: GatewayOptions,
   config: Configuration,
-  prompt: string,
+  prompt: Prompt,
   instructions: string,
   tools: Tool[],
   calls: ModelCall[],
@@ -147,7 +148,7 @@ export async function anthropicPropose(
     }
     try {
       for await (const event of sdk.query({
-        prompt,
+        prompt: anthropicPrompt(prompt),
         options: {
           model: config.model,
           systemPrompt: instructions,

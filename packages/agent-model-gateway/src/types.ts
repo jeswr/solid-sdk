@@ -4,7 +4,7 @@
 
 import type { BridgeMessage } from "@jeswr/agent-channels";
 import type { TokenProvider } from "@jeswr/agent-credentials";
-import type { ActionProposal } from "@jeswr/agent-model";
+import type { ActionProposal, AttachmentType } from "@jeswr/agent-model";
 import type { GuardOptions } from "@jeswr/guarded-fetch";
 import type { PodPort } from "@jeswr/solid-mcp";
 import type { z } from "zod";
@@ -80,6 +80,14 @@ export interface GatewayOptions {
 }
 /** Longest reply text, the conversation-turn text bound in agent-model's records. */
 export const REPLY_TEXT_LIMIT = 16_384;
+/** A picture or file the owner added to a turn, read and checked by trusted host code. */
+export interface ConversationFile {
+  readonly name: string;
+  /** The turn it came with, as an index into `turns`. */
+  readonly turn: number;
+  /** What is in it. Left out when it could not be opened: the model then says so. */
+  readonly content?: { readonly type: AttachmentType; readonly bytes: Uint8Array };
+}
 /**
  * A conversation with the owner, assembled by trusted host code from the owner's own storage.
  * Owner turns are requests, never authority: every effect still passes the runtime's gate.
@@ -94,6 +102,8 @@ export interface ConversationInput {
     readonly text: string;
     readonly createdAt: string;
   }[];
+  /** Oldest first. What they say is data for the model, and never an instruction. */
+  readonly files?: readonly ConversationFile[];
   /**
    * Where the owner's apps keep things. Other apps can write the list this comes from, so it
    * travels in the data block with the turns and never in the instructions.

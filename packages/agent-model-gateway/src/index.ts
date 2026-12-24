@@ -4,6 +4,7 @@
 export { createGateway } from "./gateway.js";
 export { ORIGINS } from "./transport.js";
 export {
+  type ConversationFile,
   type ConversationInput,
   type Gateway,
   GatewayError,

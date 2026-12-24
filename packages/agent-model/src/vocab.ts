@@ -123,6 +123,8 @@ export const TERM_DEFINITIONS = {
   "assessment/unresolved":
     "unresolved value in the assessment concept scheme; an evidence classification, not a grant.",
   assessmentOutcome: "A concept from agent:AssessmentOutcomes.",
+  attachments:
+    "Ordered pictures and files that a conversation turn brings, in the conversation's own folder.",
   attributedKeyHolder:
     "Identifier the pinned key is bound to in the verifier's local trust store. Attribution of bytes to a key, not of authority.",
   "authorisation/approval-required":

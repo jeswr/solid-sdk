@@ -5,10 +5,12 @@
 import {
   type Account,
   type ActionProposal,
+  attachmentName,
   type ConversationTurn,
   canonicalJson,
   digestOf,
   fromRdf,
+  MAX_ATTACHMENT_BYTES,
   recordToTurtle,
 } from "@jeswr/agent-model";
 import { buildOwnerOnlyAclTurtle, messageSlug } from "@jeswr/agentic-legacy-bridge";
@@ -178,6 +180,16 @@ export class PodWorkspace {
         return { store: new Store(), etag: null, missing: true };
       throw this.failure("Pod read failed", error);
     }
+    const body = await this.body(response, 1024 * 1024);
+    if (!body) throw new Error("Pod document exceeds bound");
+    const type = response.contentType?.split(";")[0];
+    if (!type || !["text/turtle", "application/trig", "application/n-triples"].includes(type))
+      throw new Error("Unsupported pod document");
+    const store = new Store(await parseRdf(body.toString("utf8"), type, { baseIRI: url }));
+    return { store, etag: response.etag, missing: false };
+  }
+  /** A response's bytes, or undefined once there are more than `limit`. */
+  private async body(response: ReadResult, limit: number): Promise<Buffer | undefined> {
     if (!response.body) throw new Error("Pod read failed");
     const reader = response.body.getReader();
     const buffers: Uint8Array[] = [];
@@ -185,21 +197,14 @@ export class PodWorkspace {
     try {
       for (;;) {
         const part = await reader.read();
-        if (part.done) break;
+        if (part.done) return Buffer.concat(buffers);
         size += part.value.byteLength;
-        if (size > 1024 * 1024) throw new Error("Pod document exceeds bound");
+        if (size > limit) return undefined;
         buffers.push(part.value);
       }
     } finally {
       await reader.cancel();
     }
-    const type = response.contentType?.split(";")[0];
-    if (!type || !["text/turtle", "application/trig", "application/n-triples"].includes(type))
-      throw new Error("Unsupported pod document");
-    const store = new Store(
-      await parseRdf(Buffer.concat(buffers).toString("utf8"), type, { baseIRI: url }),
-    );
-    return { store, etag: response.etag, missing: false };
   }
   private async container(url: string): Promise<ReadResult | undefined> {
     this.assertScope(url);
@@ -367,6 +372,25 @@ export class PodWorkspace {
       record.conversation === conversation
       ? record
       : undefined;
+  }
+  /**
+   * The bytes of a file that came with a message of this conversation. Only the conversation's own
+   * folder is read, whatever address the message gives. Undefined when the file is gone, too large
+   * or anywhere else; a pod that can't be reached is an error.
+   */
+  async attachment(conversation: string, url: string): Promise<Uint8Array | undefined> {
+    if (!this.isConversation(conversation)) throw new Error("Invalid conversation");
+    if (attachmentName(conversation, url) === undefined) return undefined;
+    this.assertScope(url);
+    let response: ReadResult;
+    try {
+      response = await this.storage.read(url, { accept: "*/*" });
+    } catch (error) {
+      if (error instanceof StorageError && (error.status === 404 || error.status === 410))
+        return undefined;
+      throw this.failure("Pod read failed", error);
+    }
+    return this.body(response, MAX_ATTACHMENT_BYTES);
   }
   /** Reserve the turn's numbered name; false when another writer took it first (412). */
   async appendTurn(turn: ConversationTurn): Promise<boolean> {

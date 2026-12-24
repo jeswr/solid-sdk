@@ -140,6 +140,8 @@ agent:approves rdfs:comment "Proposal addressed by an approval or denial.";
     rdfs:label "assessment/unresolved".
 agent:assessmentOutcome rdfs:comment "A concept from agent:AssessmentOutcomes.";
     rdfs:label "assessmentOutcome".
+agent:attachments rdfs:comment "Ordered pictures and files that a conversation turn brings, in the conversation's own folder.";
+    rdfs:label "attachments".
 agent:attributedKeyHolder rdfs:comment "Identifier the pinned key is bound to in the verifier's local trust store. Attribution of bytes to a key, not of authority.";
     rdfs:label "attributedKeyHolder".
 <https://jeswr.org/ns/agent#authorisation/approval-required> rdfs:comment "approval-required value in the authorisation concept scheme; an evidence classification, not a grant.";

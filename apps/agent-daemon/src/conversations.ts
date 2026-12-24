@@ -2,8 +2,16 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { AuditRecord } from "@jeswr/agent-audit";
 import type { AgentMemory } from "@jeswr/agent-memory";
-import { type ConversationTurn, digestOf, podRecordSchema } from "@jeswr/agent-model";
 import {
+  attachmentName,
+  attachmentType,
+  type ConversationTurn,
+  digestOf,
+  MAX_PICTURE_BYTES,
+  podRecordSchema,
+} from "@jeswr/agent-model";
+import {
+  type ConversationFile,
   type ConversationInput,
   type Gateway,
   GatewayError,
@@ -21,6 +29,10 @@ import type { PodWorkspace } from "./workspace.js";
 export const CONTEXT_TURNS = 20;
 /** Characters kept of each earlier turn; the owner turn being answered is passed whole. */
 export const CONTEXT_TEXT_LIMIT = 2_000;
+/** Files given to the model for one answer, those of earlier turns included. */
+export const CONTEXT_FILES = 10;
+/** Their size together, in bytes. Encoded, they still fit in one request to a provider. */
+export const CONTEXT_FILE_BYTES = 15 * 1024 * 1024;
 /** Turn resources read per conversation and pass, ignored turns included. */
 export const MAX_TURN_READS = 40;
 /**
@@ -207,6 +219,40 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     }
     return kept;
   }
+  /**
+   * The files of these turns, for the model: the newest message's first, then earlier ones while
+   * they fit. Those of the newest message that can't be used are named without content, so that
+   * the answer says so; what an earlier turn brought was already answered.
+   */
+  async function filesOf(
+    conversation: string,
+    turns: readonly ConversationTurn[],
+    open: boolean,
+  ): Promise<ConversationFile[]> {
+    const files: ConversationFile[] = [];
+    let left = CONTEXT_FILE_BYTES;
+    for (let turn = turns.length - 1; turn >= 0; turn--) {
+      const { role, attachments = [] } = turns[turn] as ConversationTurn;
+      if (role !== "owner") continue;
+      const mine: ConversationFile[] = [];
+      for (const url of attachments) {
+        if (files.length + mine.length >= CONTEXT_FILES) break;
+        const name = attachmentName(conversation, url);
+        if (!name) continue;
+        const bytes =
+          open && left > 0 ? await o.workspace.attachment(conversation, url) : undefined;
+        const type = bytes && bytes.byteLength <= left ? attachmentType(bytes) : undefined;
+        const fits =
+          !type?.startsWith("image/") || (bytes as Uint8Array).byteLength <= MAX_PICTURE_BYTES;
+        if (bytes && type && fits) {
+          left -= bytes.byteLength;
+          mine.push({ name, turn, content: { type, bytes } });
+        } else if (turn === turns.length - 1) mine.push({ name, turn });
+      }
+      files.unshift(...mine);
+    }
+    return files;
+  }
   /** Write the reply after the newest turn, unless a newer owner turn superseded it. */
   async function write(
     conversation: string,
@@ -340,6 +386,14 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
         // Context is read only for a turn that still needs the model.
         const below = numbered.filter(({ n }) => n <= request.n);
         const context = (await recent(below, CONTEXT_TURNS)).reverse();
+        // A provider can refuse a file that looks sound, a damaged PDF for instance. The last try
+        // goes without the files, so the owner hears of it instead of nothing.
+        const last = (budget(key, o.now())?.count ?? 0) >= MAX_ATTEMPTS - 1;
+        const files = await filesOf(
+          conversation,
+          context.map((row) => row.turn),
+          !last,
+        );
         const input: ConversationInput = {
           kind: "owner-conversation",
           mode: command.mode,
@@ -348,6 +402,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
             text: t.id === turn.id ? t.text : t.text.slice(0, CONTEXT_TEXT_LIMIT),
             createdAt: t.createdAt,
           })),
+          ...(files.length && { files }),
         };
         try {
           generated = await o.converse(input, o.proposerContext);

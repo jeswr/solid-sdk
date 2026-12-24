@@ -6,6 +6,7 @@ import { structuredMetadataInterpreter } from "@jeswr/agentic-legacy-bridge/meta
 import { z } from "zod";
 import { anthropicPropose } from "./anthropic.js";
 import { baselineTriage } from "./deterministic.js";
+import { describeFiles, FILES_INSTRUCTIONS, type Media } from "./files.js";
 import { openaiPropose, responseSchema } from "./openai.js";
 import { type ProposalDraft, proposerTools, replyTool, type Tool } from "./tools.js";
 import { configuration, failureOf, transport } from "./transport.js";
@@ -56,13 +57,19 @@ export function createGateway(options: GatewayOptions): Gateway {
   const settings = { ...options };
   const config = configuration(settings);
   const request = transport(settings, config);
-  async function run(data: unknown, base: string, ctx: ProposerContext, ...extra: Tool[]) {
+  async function run(
+    data: unknown,
+    base: string,
+    ctx: ProposerContext,
+    media: readonly Media[] = [],
+    ...extra: Tool[]
+  ) {
     const calls: ModelCall[] = [];
     const proposals: ProposalDraft[] = [];
     const provenance = new Map<string, string>();
     try {
       const tools = [...proposerTools(ctx, proposals), ...extra];
-      const prompt = dataBlock(data);
+      const prompt = { text: dataBlock(data), media };
       const instructions = `${base}\n${ctx.instructions}`;
       if (config.provider === "anthropic")
         await anthropicPropose(settings, config, prompt, instructions, tools, calls, provenance);
@@ -159,9 +166,13 @@ export function createGateway(options: GatewayOptions): Gateway {
       },
       async converse(input, ctx) {
         const sink: { text?: string } = {};
+        const { files, ...rest } = input;
+        const { listed, media } = describeFiles(files ?? []);
+        const data = listed.length ? { ...rest, files: listed } : rest;
         const instructions = [
           PROPOSER_INSTRUCTIONS,
           CONVERSATION_INSTRUCTIONS,
+          ...(listed.length ? [FILES_INSTRUCTIONS] : []),
           // A run that ends without a reply is a failure: leave turns for the reply itself.
           `Make at most ${Math.max(1, config.maxTurns - 3)} rounds of tool calls before you reply.`,
           ...(ctx.proposals === false
@@ -170,7 +181,7 @@ export function createGateway(options: GatewayOptions): Gateway {
               ? [PROPOSE_MODE]
               : []),
         ].join("\n");
-        const result = await run(input, instructions, ctx, replyTool(sink));
+        const result = await run(data, instructions, ctx, media, replyTool(sink));
         // No reply means no turn: the caller writes nothing and audits the counters.
         if (sink.text === undefined) throw new GatewayError(result.calls);
         return { ...result, reply: sink.text };
