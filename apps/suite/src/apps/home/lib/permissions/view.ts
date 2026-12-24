@@ -128,23 +128,82 @@ export function permissionDate(value?: string): string {
     : "Date unknown";
 }
 
+/** Folders the suite's apps keep untyped or not yet classified data in, by name on screen. */
+const APP_FOLDERS: Readonly<Record<string, string>> = {
+  drive: "Files",
+  chat: "Chat",
+  contacts: "Contacts",
+  docs: "Docs",
+  mail: "Mail",
+  notes: "Notes",
+  sheets: "Sheets",
+  slides: "Slides",
+  whiteboards: "Whiteboard",
+};
+
 export function dataTypeLabel(line: PermissionLine, storage: string): string {
   if (line.dataType) return line.dataType.label;
-  // Binary files have no primary subject. Drive is the suite's known Files location,
-  // relative to the pod root wherever the pod is mounted.
-  if (
-    line.resources.length &&
-    line.resources.every((r) => relativePath(r.url, storage).startsWith("drive/"))
-  )
-    return "Files";
+  // Binary files and app folders can have no primary subject to classify. The folder says which
+  // app they belong to, relative to the pod root wherever the pod is mounted.
+  const folders = new Set(
+    line.resources.map((r) => {
+      const [top, ...rest] = relativePath(r.url, storage).split("/");
+      return rest.length ? top : undefined;
+    }),
+  );
+  const [folder] = folders;
+  if (folders.size === 1 && folder && Object.hasOwn(APP_FOLDERS, folder))
+    return APP_FOLDERS[folder] as string;
   return "Other data";
+}
+
+/** Names listed before the rest are only counted. */
+const MAX_PLACES = 3;
+const ID = /^(?:[0-9a-f]{8}-[0-9a-f-]{27}|(?=[^\d]*\d)[\w-]{20,}|index|card)$/i;
+
+/** What someone would call this file or folder, or undefined when its address is only an ID. */
+function placeName(url: string): string | undefined {
+  const name = cleanName(folderName(url).replace(/\.(?:ttl|jsonld)$/i, ""));
+  return name && !ID.test(name) ? name : undefined;
+}
+
+/**
+ * The files and folders these lines give access to, by name: a data type alone doesn't say what
+ * would be lost. Items known only by an ID are counted.
+ */
+export function placesText(lines: readonly PermissionLine[]): string {
+  const urls = [...new Set(lines.flatMap((line) => line.resources.map((r) => r.url)))];
+  const names = urls.flatMap((url) => placeName(url) ?? []);
+  const shown = names.slice(0, MAX_PLACES);
+  const rest = urls.length - shown.length;
+  if (!rest) return listed(shown);
+  return shown.length
+    ? listed([...shown, `${rest} more`])
+    : `${rest} ${rest === 1 ? "item" : "items"}`;
+}
+
+/** Every data type in these lines with what it covers, such as "Files (Lisbon and Work)". */
+function dataText(lines: readonly PermissionLine[], storage: string): string {
+  const types = new Map<string, PermissionLine[]>();
+  for (const line of lines) {
+    const label = dataTypeLabel(line, storage);
+    types.set(label, [...(types.get(label) ?? []), line]);
+  }
+  return [...types]
+    .map(([label, held]) => {
+      const places = placesText(held);
+      return places && places.toLowerCase() !== label.toLowerCase()
+        ? `${label} (${places})`
+        : label;
+    })
+    .join(", ");
 }
 
 /** Label caps: a known-false flag hides what the storage can't attach to a grant (§6). */
 export type LabelCaps = Pick<HomeCaps, "grantExpiry" | "grantPurpose"> | undefined;
 
 /** The purpose text a line may show, or "" when it has none or the storage can't carry one. */
-function purposeText(line: PermissionLine, caps: LabelCaps): string {
+export function purposeText(line: PermissionLine, caps: LabelCaps): string {
   return caps?.grantPurpose === false ? "" : line.purpose?.label || "";
 }
 
@@ -171,7 +230,7 @@ export function consequenceText(
   const purpose = purposeText(line, caps);
   return purpose
     ? `${purpose} will stop working in ${name}`
-    : `${name} will lose access to your ${dataTypeLabel(line, storage)}`;
+    : `${name} will lose access to your ${dataText([line], storage)}`;
 }
 
 export function dataTypeLabels(row: AgentRow, storage: string): string[] {
@@ -195,7 +254,7 @@ export function revokeCopy(
         .filter(Boolean)
         .join(" "),
     };
-  const types = dataTypeLabels(row, storage).join(", ") || "your data";
+  const types = dataText(row.lines, storage) || "your data";
   return {
     title: `Remove all access for ${name}?`,
     description: [

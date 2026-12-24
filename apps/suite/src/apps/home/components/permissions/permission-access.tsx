@@ -39,6 +39,8 @@ import {
   type PermissionsView,
   parentNames,
   permissionDate,
+  placesText,
+  purposeText,
   relativePath,
   resourceScopeLabel,
   revokeCopy,
@@ -162,13 +164,21 @@ export function PermissionLines({
 }) {
   const name = agentName(row);
   const switches = useRef(new Map<string, HTMLButtonElement>());
+  const heading = (line: PermissionLine) =>
+    [dataTypeLabel(line, storage), folderScopeLabel(line)].filter(Boolean).join(" · ");
+  const headings = row.lines.map(heading);
   return (
     <div className="hm-permission-lines">
       {row.lines.map((line) => {
         const removed = binding.removed[line.key];
         const label = dataTypeLabel(line, storage);
         const scopeLabel = folderScopeLabel(line);
-        const accessLabel = `${label}${scopeLabel ? ` · ${scopeLabel}` : ""} for ${name}`;
+        const places = scopeLabel ? "" : placesText([line]);
+        // Two lines of one data type need the places to be told apart by name.
+        const repeated = headings.filter((other) => other === heading(line)).length > 1;
+        const lineLabel = heading(line) + (repeated && places ? ` · ${places}` : "");
+        const purpose = purposeText(line, binding.caps);
+        const accessLabel = `${lineLabel} for ${name}`;
         // Offline and unsupported lines are truly disabled. A save in flight only marks
         // controls aria-disabled, so the focused switch or Undo keeps keyboard focus.
         const offline = !binding.online ? "Reconnect to change access" : "";
@@ -184,15 +194,17 @@ export function PermissionLines({
             <div className="hm-permission-line-main">
               <div>
                 <p>
-                  <strong>{label}</strong> → {featureLabel(line, name, binding.caps)} ·{" "}
-                  {durationLabel(line, binding.caps)}
+                  <strong>{label}</strong>
+                  {purpose && ` → ${purpose}`} · {durationLabel(line, binding.caps)}
                 </p>
                 <p className="hm-permission-muted">{roleLabel(line.role)}</p>
-                {scopeLabel && <p className="hm-permission-muted">{scopeLabel}</p>}
+                {(scopeLabel || places) && (
+                  <p className="hm-permission-places">{scopeLabel || places}</p>
+                )}
                 {!removed && (
                   <ChangeDuration
                     line={line}
-                    label={label}
+                    label={repeated ? lineLabel : label}
                     name={name}
                     caps={binding.caps}
                     reason={durationReason}

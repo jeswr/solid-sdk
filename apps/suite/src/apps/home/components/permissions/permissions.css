@@ -311,3 +311,6 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+.hm-permission-places {
+  overflow-wrap: anywhere;
+}

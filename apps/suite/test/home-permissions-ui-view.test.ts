@@ -18,6 +18,7 @@ import {
   leftText,
   parentNames,
   permissionDate,
+  placesText,
   relativePath,
   resourceScopeLabel,
   revokeCopy,
@@ -63,7 +64,7 @@ describe("permission copy and navigation", () => {
     expect(durationLabel(line)).toBe("Until revoked");
     expect(durationLabel({ ...line, expiresAt: "2026-12-01" })).toBe("Until Dec 1, 2026");
     expect(featureLabel(line, "Bob")).toBe("Used by Bob");
-    expect(consequenceText(line, "Bob", root)).toBe("Bob will lose access to your Files");
+    expect(consequenceText(line, "Bob", root)).toBe("Bob will lose access to your Files (Work)");
     const purpose = { ...line, purpose: { label: "Build your training plan" } };
     expect(featureLabel(purpose, "Coach")).toBe("Build your training plan");
     expect(consequenceText(purpose, "Coach", root)).toBe(
@@ -102,7 +103,7 @@ describe("permission copy and navigation", () => {
     expect(dataTypeLabels(person, root)).toEqual(["Files", "Contacts"]);
     expect(revokeCopy(person, root)).toEqual({
       title: "Remove all access for Bob?",
-      description: `Bob will no longer be able to see or change Files, Contacts. You can share again later. Account ID: ${person.id}`,
+      description: `Bob will no longer be able to see or change Files (Work), Contacts (Work). You can share again later. Account ID: ${person.id}`,
     });
     expect(revokeCopy(row({ lines: [] }), root).description).toContain("your data");
     for (const kind of ["public", "authenticated"] as const) {
@@ -111,6 +112,37 @@ describe("permission copy and navigation", () => {
         "Remove all public and signed-in access",
       );
     }
+  });
+  // An expanded person used to say only "Other data", so nobody could judge "Revoke all".
+  it("names the app and the items a line covers, and counts what has no readable name", () => {
+    const at = (...paths: string[]): PermissionLine => ({
+      ...line,
+      key: paths.join(),
+      dataType: undefined,
+      resources: paths.map((path) => ({ ...resource, url: root + path })),
+    });
+    const room = at("chat/rooms/lisbon-weekend/");
+    expect(dataTypeLabel(room, root)).toBe("Chat");
+    expect(dataTypeLabel(at("chat/rooms/a/", "notes/b.ttl"), root)).toBe("Other data");
+    expect(dataTypeLabel(at("chat"), root)).toBe("Other data");
+    expect(dataTypeLabel(at("constructor/x"), root)).toBe("Other data");
+    expect(placesText([room])).toBe("lisbon-weekend");
+    expect(placesText([room, room, at("notes/Trip%20plan.ttl")])).toBe(
+      "lisbon-weekend and Trip plan",
+    );
+    expect(placesText([at("a", "b", "c", "d", "e")])).toBe("a, b, c, and 2 more");
+    const id = "notes/3f2b8c1e-7a55-4c0d-9a61-0b1c2d3e4f50.ttl";
+    expect(placesText([at(id)])).toBe("1 item");
+    expect(placesText([at(id, "notes/index.ttl")])).toBe("2 items");
+    expect(placesText([at(id, "drive/Work/")])).toBe("Work and 1 more");
+    expect(placesText([at("drive/%E2%80%AEtxt.exe")])).toBe("txt.exe");
+    expect(placesText([])).toBe("");
+    expect(revokeCopy(row({ name: "Bob", lines: [room, line] }), root).description).toContain(
+      "see or change Chat (lisbon-weekend), Files (Work).",
+    );
+    expect(consequenceText(at("contacts/"), "Bob", root)).toBe(
+      "Bob will lose access to your Contacts",
+    );
   });
   it("tells two people on one host apart, whatever they call themselves", () => {
     const [bo, carol] = ["bo", "carol"].map((id) =>
@@ -148,7 +180,7 @@ describe("permission copy and navigation", () => {
     const left = accessLeft(person, state);
     expect(left).toEqual({ groups: ["Family"], unread: ["Team"], everyone: [], incomplete: false });
     const copy = revokeCopy(person, root, left).description;
-    expect(copy).toContain("This removes the access to Files that was given to Bob.");
+    expect(copy).toContain("This removes the access to Files (Work) that was given to Bob.");
     expect(copy).toContain("Bob still has access through Family.");
     expect(copy).toContain("Bob may also be in Team");
     // One line: only groups with access to the same places.
