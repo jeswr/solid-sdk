@@ -17,8 +17,19 @@ export interface SuiteAccount {
 }
 export type SessionStatus = "loading" | "signed-out" | "ready" | "expired";
 export type SignInHint = { issuer: string } | { webId: string };
+/** Which of the storages a verified WebID names the suite should use. */
+export interface StorageChoice {
+  webId: string;
+  /** Two or more storage roots, in the order the profile gave them. */
+  storages: readonly string[];
+}
 export interface SignInOptions {
   signal?: AbortSignal;
+  /**
+   * Ask the person which storage to use, when their WebID names several and none was chosen on
+   * this device before. Resolves to nothing when they decline, which cancels the sign-in.
+   */
+  chooseStorage?(choice: StorageChoice, signal: AbortSignal): Promise<string | undefined>;
 }
 /** Local sign-out completed, but a shared session may remain in another tab. */
 export interface SignOutNotice {

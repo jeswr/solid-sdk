@@ -133,12 +133,17 @@ export async function withSignal<T>(
  */
 export const hasWacEvidence = (head: Head) => Boolean(head.allow);
 
+/** What the folders above an ACP pod give the public inside it. */
+export type AboveThePod = "closed" | "public" | "unknown";
+
 /** What the checks of one sweep have already read. Opaque: create it, pass it, drop it. */
 export interface OwnerOnlySweep {
   /** @internal */
   readonly heads: Map<string, Promise<Head>>;
   /** @internal */
   readonly documents: Map<string, Promise<Awaited<ReturnType<typeof loadAccessDocument>>>>;
+  /** @internal */
+  readonly above: Map<string, Promise<AboveThePod>>;
   /** Headers asked for ahead of the document, a 404 included. @internal */
   readonly documentHeads: Map<string, Promise<Head>>;
 }
@@ -161,6 +166,7 @@ export function shared<T>(
 export const walkReads = (): OwnerOnlySweep => ({
   heads: new Map(),
   documents: new Map(),
+  above: new Map(),
   documentHeads: new Map(),
 });
 
@@ -317,8 +323,7 @@ export function shownDialect(dataset: DatasetCore): "css" | "ess" | undefined {
 /**
  * Determine the access-control model, and for ACP the dialect, for `url` from the resource's
  * access-control link relation and the access document it names, walking to the nearest
- * ancestor access document when the resource has none (an absent WAC ACL is inherited; an
- * absent ACP access control resource is not). Every read goes through the storage view's
+ * ancestor access document when the resource has none. Every read goes through the storage view's
  * bounded, redirect-refusing, scope-checked HEAD/read. It never guesses from host names or URL
  * shapes, and decides WAC only when the resource's HEAD carried a WAC-Allow header. It never
  * throws: anything it cannot establish is `undecided` with a reason, a 401/403 as

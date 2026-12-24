@@ -2,13 +2,22 @@
 // AUTHORED-BY Claude Opus 5.5
 import type { StorageClient } from "@jeswr/storage-client";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createOwnerOnlyDestinationChecks,
   createOwnerOnlyDestinationVerifier,
   ownerPolicy,
   writeWac,
 } from "./index.js";
+
+// What the public gets from a name that does not exist in the pod: refused, as nothing above the
+// pod is open to it.
+beforeEach(() => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 401 }));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const TEST_POD_ROOT = "https://pod.example/alice/";
 const TEST_WEBID = "https://alice.example/profile#me";
@@ -651,7 +660,7 @@ describe("owner-only destination checks: review int3 A-3 to A-7", () => {
     });
   });
 
-  it("A-5: verifies ACP pods only with a trusted dialect", async () => {
+  it("A-5: verifies ACP pods with a trusted dialect, or the one their documents show", async () => {
     const acr = (resource: string, member: boolean) => `
       @prefix acl: <http://www.w3.org/ns/auth/acl#>.
       @prefix acp: <http://www.w3.org/ns/solid/acp#>.
@@ -684,15 +693,12 @@ describe("owner-only destination checks: review int3 A-3 to A-7", () => {
       const dialect = acpDialect && { acpDialect };
       const checks = createOwnerOnlyDestinationChecks({ ...options, ...dialect });
       const verify = createOwnerOnlyDestinationVerifier({ ...options, ...dialect });
-      const expected = acpDialect !== undefined;
-      expect(await verify(target)).toBe(expected);
-      expect(await checks.verifyPrivateDestination(target)).toBe(expected);
-      expect(await checks.confirmPrivateWrite(target, { etag: '"v1"' })).toBe(expected);
+      expect(await verify(target)).toBe(true);
+      expect(await checks.verifyPrivateDestination(target)).toBe(true);
+      expect(await checks.confirmPrivateWrite(target, { etag: '"v1"' })).toBe(true);
     }
   });
 
-  // The CSS dialect cannot tell what a new member of the root would get, so the root's own rules
-  // decide, as they do for any other container.
   it.each([
     ["an owner-only", ownerWebId, true],
     ["somebody else's", "https://eve.example/profile/card#me", false],
@@ -1067,17 +1073,22 @@ describe("owner-only destination checks: clean-up on refusal and detected dialec
         });
       });
       const storage = createSolidBackend({ root, fetch: acpPod });
+      const publicFetch = vi.fn(async () => new Response(null, { status: 401 }));
       for (const acpDialect of ["detect", dialect === "css" ? "ess" : "css"] as const) {
         const checks = createOwnerOnlyDestinationChecks({
           podRoot: root,
           ownerWebId,
           openStorage: () => storage,
           acpDialect,
+          publicFetch,
         });
         const expected = acpDialect === "detect";
         expect(await checks.verifyPrivateDestination(acpTarget)).toBe(expected);
         expect(await checks.confirmPrivateWrite(acpTarget, { etag: '"v1"' })).toBe(expected);
       }
+      // Only CSS applies the rules of the folders above the pod.
+      if (dialect === "css") expect(publicFetch).toHaveBeenCalled();
+      else expect(publicFetch).not.toHaveBeenCalled();
     }
   });
 

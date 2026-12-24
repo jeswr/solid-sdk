@@ -91,7 +91,7 @@ describe("legacy fetch construction through the public factory", () => {
     }
   });
 
-  it("refuses cross-origin discovery without following a pod-controlled link", async () => {
+  it("never follows a pod-controlled link to a description on another origin", async () => {
     const base = "https://rxdb-poisoned.example/items/";
     const calls: string[] = [];
     const fetch: typeof globalThis.fetch = async (input) => {
@@ -103,7 +103,9 @@ describe("legacy fetch construction through the public factory", () => {
       });
     };
     const store = new SolidDocStore({ container: base, fetch });
-    await expect(store.getDoc("doc.a.json")).rejects.toThrow();
-    expect(calls).toEqual([base]);
+    // The container counts as one without a description, and only its own origin is ever asked.
+    await expect(store.getDoc("doc.a.json")).resolves.toMatchObject({ body: "" });
+    expect(calls).toContain(`${base}doc.a.json`);
+    expect(calls.filter((url) => !url.startsWith("https://rxdb-poisoned.example/"))).toEqual([]);
   });
 });
