@@ -18,6 +18,7 @@ import Link from "next/link";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -269,7 +270,8 @@ function ApprovalDetail({
     ["pay", "Transfer", "https://jeswr.org/ns/agent#Transfer"].includes(kindOfAction);
   const action = useRef(decide);
   action.current = decide;
-  useEffect(() => {
+  // The shortcuts work from the moment the buttons can be seen, so an early key isn't lost.
+  useLayoutEffect(() => {
     const key = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       if (

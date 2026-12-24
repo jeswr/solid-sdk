@@ -32,8 +32,6 @@ export interface ChatWork {
   queue(job: () => Promise<void>): Promise<void>;
   /** The conversation in the pod, once a first message has made one. */
   slug: string | undefined;
-  /** Where typing was when the screen changed under it. */
-  typing: { start: number; end: number } | undefined;
   /** The link that started it, which fills the box once. */
   link: string | undefined;
 }
@@ -59,7 +57,6 @@ export function createChatWork(slug?: string): ChatWork {
       return tail;
     },
     slug,
-    typing: undefined,
     link: undefined,
   };
 }

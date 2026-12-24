@@ -19,13 +19,12 @@ import {
 } from "@jeswr/suite-ui";
 import { ArrowLeft, MoreHorizontal } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   type ReactNode,
   Suspense,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -110,10 +109,13 @@ function Offline({ lastSeen, address }: { lastSeen: string | undefined; address:
   );
 }
 
-function Chat({ id }: { id?: string | undefined }) {
+/**
+ * `move` gives a new conversation its own address once its first message has made one. The screen
+ * stays as it is meanwhile, so nothing typed in between is lost.
+ */
+function Chat({ id, move }: { id?: string | undefined; move(slug: string): void }) {
   const { client, session } = useAgentWorkspace();
   const now = useAgentClock();
-  const router = useRouter();
   const params = useSearchParams();
   const device = useApprovalDevice();
   const status = useDaemonStatus();
@@ -130,7 +132,6 @@ function Chat({ id }: { id?: string | undefined }) {
   const [markers, setMarkers] = useState<Record<string, number>>({});
   const [deciding, setDeciding] = useState(false);
   const composer = useRef<HTMLTextAreaElement>(null);
-  const moving = useRef(false);
   const conversationsKey = client.paths.conversations;
   const conversations = useSteady(
     useAgentQuery(conversationsKey, readConversationList, 300),
@@ -170,28 +171,17 @@ function Chat({ id }: { id?: string | undefined }) {
     work.set((current) => (current.text.trim() ? {} : { text: words }));
     composer.current?.focus();
   }, [link, question, message, work]);
-  // A first message moves its conversation to its own address. Typing goes on where it was.
   const mounted = useRef(false);
-  useLayoutEffect(() => {
+  useEffect(() => {
     mounted.current = true;
-    const field = composer.current;
-    if (field && work.typing) {
-      field.focus();
-      field.setSelectionRange(work.typing.start, work.typing.end);
-      work.typing = undefined;
-    }
     return () => {
       mounted.current = false;
-      if (moving.current && field && document.activeElement === field)
-        work.typing = { start: field.selectionStart, end: field.selectionEnd };
     };
-  }, [work]);
+  }, []);
 
   useEffect(() => {
-    if (id || !work.slug || !saved.length || moving.current) return;
-    moving.current = true;
-    router.push(`/agent/chat/c/${work.slug}`);
-  }, [id, saved, work, router]);
+    if (!id && work.slug && saved.length) move(work.slug);
+  }, [id, saved, work, move]);
 
   const loaded = thread.status === "ready" ? thread.data : undefined;
   const turns = useMemo(() => {
@@ -554,11 +544,31 @@ function Chat({ id }: { id?: string | undefined }) {
     </section>
   );
 }
+const CONVERSATION = /^\/agent\/chat\/c\/([^/]+)$/;
+/** The conversation in the address. A new one gets there without a new page being opened. */
+function CurrentChat({ id }: { id?: string | undefined }) {
+  const path = usePathname();
+  const slug = id ?? CONVERSATION.exec(path)?.[1];
+  const [moved, setMoved] = useState<string>();
+  const [screen, setScreen] = useState({ slug, key: 0 });
+  if (screen.slug !== slug) {
+    // Only its own first message takes a conversation along. Any other address is another screen.
+    const same = screen.slug === undefined && slug === moved;
+    setScreen({ slug, key: screen.key + (same ? 0 : 1) });
+    setMoved(undefined);
+  }
+  const move = useCallback((to: string) => {
+    setMoved(to);
+    // Next.js follows the address, but opens no page, which would drop what is typed meanwhile.
+    history.pushState(null, "", `/agent/chat/c/${to}`);
+  }, []);
+  return <Chat key={screen.key} id={slug} move={move} />;
+}
 /** The address decides what a new conversation starts with, so it is read under a boundary. */
 export function ChatScreen({ id }: { id?: string }) {
   return (
     <Suspense>
-      <Chat key={id ?? "new"} id={id} />
+      <CurrentChat key={id ?? "new"} id={id} />
     </Suspense>
   );
 }

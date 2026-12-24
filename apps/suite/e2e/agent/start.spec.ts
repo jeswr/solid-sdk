@@ -31,6 +31,9 @@ async function openWith(page: Page, agent: Agent, route: string) {
           init?: RequestInit,
         ) => {
           const url = input instanceof Request ? input.url : String(input);
+          // Requests or permissions would show that an agent has been here before.
+          if (window.agentSeen === "never" && /\/agent\/(?:proposals|mandates)\/$/.test(url))
+            return new Response(null, { status: 404 });
           if (!url.endsWith("control/heartbeat.ttl") || window.agentSeen === "on")
             return original(input, init);
           if (!["GET", "HEAD"].includes(init?.method ?? "GET"))

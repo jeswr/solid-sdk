@@ -21,10 +21,9 @@ import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, h, mount } from "./drive-ui-dom";
 
-const router = vi.hoisted(() => ({ push: vi.fn(), params: "" }));
+const router = vi.hoisted(() => ({ path: "/agent/chat", params: "" }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => router,
-  usePathname: () => "/agent/chat",
+  usePathname: () => router.path,
   useSearchParams: () => new URLSearchParams(router.params),
 }));
 vi.mock("next/link", () => ({ default: "a" }));
@@ -71,7 +70,7 @@ const BASE = `${DEMO_ROOT}agent/`;
 const CONVERSATION = `${BASE}conversations/welcome/`;
 beforeEach(() => {
   router.params = "";
-  router.push.mockClear();
+  router.path = "/agent/chat";
   signing.terms = undefined;
 });
 afterEach(() => {
@@ -88,7 +87,7 @@ async function until(condition: () => unknown, timeoutMs = 8000) {
   expect(await condition()).toBeTruthy();
 }
 
-async function fixture() {
+async function fixture(before = async (_url: string, _method: string) => {}) {
   const now = Date.now();
   const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(now) });
   const agent = createAgentClient({ fetch: pod.fetch, storage: DEMO_ROOT, workspace: BASE });
@@ -97,7 +96,7 @@ async function fixture() {
   const requests: { url: string; method: string }[] = [];
   /** What stands between this page and its pod. */
   const network = {
-    before: async (_url: string, _method: string) => {},
+    before,
     after: async (_url: string, _method: string) => {},
   };
   const session: PodSession = {
@@ -357,6 +356,8 @@ const shownInList = (f: { view: { host: HTMLElement } }) =>
   ).length;
 
 it("keeps what is being typed when a first message moves its conversation to its own page", async () => {
+  const push = vi.fn();
+  vi.stubGlobal("history", { pushState: push });
   const f = await fixture();
   router.params = "new=1";
   await f.view.render(f.screen());
@@ -366,16 +367,27 @@ it("keeps what is being typed when a first message moves its conversation to its
   await f.type("And next week?");
   f.box().focus();
   f.box().setSelectionRange(4, 8);
-  await until(() => router.push.mock.calls.length);
-  const [path] = router.push.mock.calls[0] as [string];
-  const slug = path.split("/").pop() as string;
+  const box = f.box();
+  await until(() => push.mock.calls.length);
+  const slug = String(push.mock.calls[0]?.[2]).split("/").pop() as string;
   router.params = "";
-  await f.view.render(f.screen(slug));
-  await until(() => f.box());
+  router.path = `/agent/chat/c/${slug}`;
+  await f.view.render(f.screen());
+  // The very same box, so a letter typed at any moment has somewhere to go.
+  expect(f.box()).toBe(box);
   expect(f.box().value).toBe("And next week?");
-  expect(document.activeElement).toBe(f.box());
-  expect([f.box().selectionStart, f.box().selectionEnd]).toEqual([4, 8]);
+  expect(document.activeElement).toBe(box);
+  expect([box.selectionStart, box.selectionEnd]).toEqual([4, 8]);
   expect((await f.turns(slug)).map(({ text }) => text)).toEqual(["What's on this week?"]);
+  // Going back opens an empty new conversation, and forward opens this one again.
+  router.path = "/agent/chat";
+  await f.view.render(f.screen());
+  expect(f.box().value).toBe("");
+  expect(f.view.host.querySelectorAll(".agent-turns li")).toHaveLength(0);
+  router.path = `/agent/chat/c/${slug}`;
+  await f.view.render(f.screen());
+  await until(() => f.view.host.querySelector(".agent-turns li"));
+  expect(f.box().value).toBe("And next week?");
   // It is still there after a visit to another conversation.
   await f.view.render(f.screen("welcome"));
   await until(() => f.box().value === "");
@@ -512,6 +524,25 @@ it("says that requests can't be read when their list can't, and reads them once 
     "Try again",
     f.view.host.querySelector(".agent-turns li:last-child") as HTMLElement,
   );
+  await until(() => f.state() === "Awaiting your approval");
+  await f.view.unmount();
+});
+
+it("says that a request can't be shown while what came of it can't be read", async () => {
+  let denied = true;
+  const f = await fixture(async (url) => {
+    if (denied && url.endsWith("/outbox/")) throw new TypeError("offline");
+  });
+  await f.type("Reply to Dana");
+  await f.press("Send message");
+  await until(async () => (await f.turns()).at(-1)?.role === "owner");
+  await f.draft("agenda");
+  // Without the outbox nobody can say whether it was sent already, so it can't be approved.
+  const last = () => f.view.host.querySelector(".agent-turns li:last-child") as HTMLElement;
+  await until(() => last().textContent?.includes("Draft agenda is ready."));
+  expect(last().textContent).toContain("This request couldn't be read.");
+  denied = false;
+  await f.press("Try again", last());
   await until(() => f.state() === "Awaiting your approval");
   await f.view.unmount();
 });

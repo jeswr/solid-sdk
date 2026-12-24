@@ -157,6 +157,8 @@ test("a message waits while sending is switched off, and goes once it is on", as
   await page.goto("/agent/accounts/gmail");
   await send.click();
   await expect(send).toBeChecked();
+  await expect(page.getByText("Saving…")).toHaveCount(0);
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.goto(conversation);
   await expect(log(page).getByText("Sent to Dana.", { exact: false })).toBeVisible({
     timeout: 15_000,

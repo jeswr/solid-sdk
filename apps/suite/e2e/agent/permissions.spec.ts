@@ -271,6 +271,10 @@ test("Home reviews and signs memory scope and rule removal through the Permissio
   await page.goto("/agent/permissions");
   await page.getByRole("button", { name: "Choose for myself", exact: true }).click();
   await expect(page.getByRole("checkbox", { name: "Preferences", exact: true })).not.toBeChecked();
+  // Nobody was left in the permissions, so nobody is chosen until the person does.
+  const gmail = page.getByRole("checkbox", { name: "Personal Gmail", exact: true });
+  await expect(gmail).not.toBeChecked();
+  await gmail.check();
   await page.getByRole("button", { name: "Review permissions", exact: true }).click();
   await page.getByRole("button", { name: "Sign and start using", exact: true }).click();
   await expect(page.getByText("Your permissions have been saved.", { exact: true })).toBeVisible();
