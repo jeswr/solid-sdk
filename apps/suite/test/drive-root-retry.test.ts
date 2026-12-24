@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 import { beforeEach, expect, it, vi } from "vitest";
 import { ResourceWriteError } from "../src/apps/docs/lib/model/errors";
+import { DriveAccessDestinationError, DriveAccessError } from "../src/apps/drive/lib/client/access";
 import { BootstrapIdentityError } from "../src/apps/drive/lib/client/bootstrap";
 import { DriveError } from "../src/apps/drive/lib/client/client";
 import { DRIVE_ROOT_CLASS } from "../src/apps/drive/lib/constants";
@@ -158,6 +159,27 @@ it.each([
   expect(drive.driveRoot).toBe(shown);
   expect(drive.rootError).toBe(readable ? undefined : error);
   expect(toastWarning).toHaveBeenCalledTimes(readable ? 1 : 0);
+});
+
+it.each([
+  ["stays open when the pod could not be read through", new DriveAccessError("503"), true],
+  [
+    "closes when the pod's access rules would be replaced",
+    new DriveAccessDestinationError(),
+    false,
+  ],
+])("a new Drive %s", async (_, error, open) => {
+  discovery.mockResolvedValue([]);
+  ensure.mockRejectedValue(error);
+  let drive!: ReturnType<typeof useDrive>;
+  function Probe() {
+    drive = useDrive();
+    return null;
+  }
+  await mount(h(DriveProvider, { session, children: h(Probe) }));
+  expect(drive.driveRoot).toBe(open ? "https://pod.example/drive/" : undefined);
+  expect(drive.rootError).toBe(open ? undefined : error);
+  expect(toastWarning).toHaveBeenCalledTimes(open ? 1 : 0);
 });
 
 it("does not open a folder it could not make", async () => {

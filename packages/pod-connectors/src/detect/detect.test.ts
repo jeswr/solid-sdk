@@ -142,6 +142,11 @@ describe("recognising a dropped export", () => {
   });
 
   it("explains what is wrong with a file that nothing can read", async () => {
+    // Mail reads only .mbox files from a ZIP.
+    expect(await detect(zipOf({ "Inbox.mbx": "x" }))).toEqual({
+      kind: "unknown",
+      reason: "archive-unrecognised",
+    });
     const locked = zipOf({ "a.csv": NETFLIX_CSV });
     // Set the encrypted flag in the local and central headers.
     const view = new DataView(locked.buffer, locked.byteOffset);

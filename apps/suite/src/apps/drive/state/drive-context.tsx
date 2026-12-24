@@ -32,7 +32,7 @@ import {
   ensureTypeRegistrations,
 } from "../../docs/lib/model/type-index";
 import { demoStars } from "../demo/stars";
-import { DriveAccessError } from "../lib/client/access";
+import { DriveAccessDestinationError } from "../lib/client/access";
 import { BootstrapIdentityError, driveBootstrapFetch } from "../lib/client/bootstrap";
 import {
   createSolidDriveClient,
@@ -345,7 +345,7 @@ export function DriveProvider({
         if (!live) return;
         // Files can be saved without the registration, and the next visit registers again.
         // Never work on in a pod whose own files would be written over its access rules.
-        if (ready && !(error instanceof DriveAccessError))
+        if (ready && !(error instanceof DriveAccessDestinationError))
           return void warnRegistrationFailed("Your files");
         setDriveRoot(undefined);
         setRootError(error);
