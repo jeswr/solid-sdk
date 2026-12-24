@@ -797,6 +797,43 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await settle(() => expect(view.host.textContent).toContain("No matches"));
     await view.unmount();
   });
+  it("lists the best match first, without letters, and opens it with Enter", async () => {
+    // Used to sort the matches A to Z again, so a name one letter away came first.
+    const view = await setup();
+    const box = view.host.querySelector<HTMLInputElement>("[data-global-search]");
+    const submit = () =>
+      act(async () => {
+        box?.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+    await fill(box as HTMLInputElement, "vale");
+    await submit();
+    expect(env.href).toBe("/contacts?q=vale");
+    const rows = () =>
+      [...view.host.querySelectorAll("[data-collection-item]")].map((row) =>
+        row.getAttribute("aria-label"),
+      );
+    await settle(() => expect(rows()[0]).toBe("Amir Vale"));
+    expect(view.host.querySelector(".con-section-letter")?.textContent).toBe("");
+    expect(view.host.querySelector(".con-list-heading")?.textContent).not.toContain("Jump");
+    await submit();
+    expect(env.href).toMatch(/^\/contacts\/c\/[^/]+\?q=vale$/);
+    await settle(() =>
+      expect(view.host.querySelector(".con-detail-header")?.textContent).toContain("Amir Vale"),
+    );
+    await view.unmount();
+  });
+  it("says why someone is listed when it isn't for their name", async () => {
+    const view = await setup();
+    await act(async () => env.push("/contacts?q=family"));
+    await settle(() =>
+      expect(view.host.querySelector(".con-match")?.textContent).toBe("Label: Family"),
+    );
+    expect(view.host.querySelector(".con-match mark")?.textContent).toBe("Family");
+    await act(async () => env.push("/contacts?q=amir"));
+    await settle(() => expect(view.host.querySelector(".con-name mark")).not.toBeNull());
+    expect(findRow(view.host, "Amir Vale").querySelector(".con-match")).toBeNull();
+    await view.unmount();
+  });
   it.each([
     "unknown",
     "Z3JvdXBzL3JlbW92ZWQudHRs",

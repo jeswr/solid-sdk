@@ -5,8 +5,10 @@ import { birthdayOrUndefined } from "@jeswr/solid-task-model/contacts";
 import { z } from "zod";
 import type { ContactAddress, ContactData } from "./model";
 import { MAX_ADDRESSES } from "./model/data";
-import { normalisePhoneNumber, type PhoneRegion, SUPPORTED_PHONE_REGIONS } from "./phone";
+import { normalisePhoneNumber, type PhoneRegion } from "./phone";
 import { MAX_ADDRESS_COMPONENT_LENGTH, MAX_STREET_LINES } from "./postal/types";
+
+export { phoneRegion } from "./list/region";
 
 /** Absolute HTTPS, with HTTP reserved for local development. Never accept URL credentials. */
 export function secureContactUrl(value: string): boolean {
@@ -27,25 +29,6 @@ export interface PhoneOptions {
   region?: PhoneRegion | undefined;
   /** The contact's stored numbers, kept as they are while unchanged, whoever wrote them. */
   stored?: readonly string[] | undefined;
-}
-/** The time zones a country keeps, where the browser knows them. */
-function timeZones(country: string): readonly string[] | undefined {
-  const locale = new Intl.Locale(`und-${country}`) as Intl.Locale & {
-    getTimeZones?(): string[] | undefined;
-  };
-  return locale.getTimeZones?.();
-}
-/**
- * The country to read local numbers in, when the phone library has its numbering plan. With the
- * device's `timeZone`, only when that country keeps it: US English is the language of many
- * browsers outside the US, and a local number there would be saved as a US one. Then the person is
- * asked for the country code instead.
- */
-export function phoneRegion(country: string, timeZone?: string): PhoneRegion | undefined {
-  const region = SUPPORTED_PHONE_REGIONS.find((region) => region === country);
-  // Some browsers say UTC everywhere, for privacy.
-  if (!region || !timeZone || timeZone === "UTC") return region;
-  return (timeZones(region)?.includes(timeZone) ?? true) ? region : undefined;
 }
 /**
  * The number to store for what was typed, or undefined when it cannot be one. The phone library

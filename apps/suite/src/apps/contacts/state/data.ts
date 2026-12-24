@@ -170,7 +170,7 @@ export function displayAddress(address: ContactAddress, home: string): string {
   }
 }
 
-function singleLine(value: string): string {
+export function singleLine(value: string): string {
   return value
     .toWellFormed()
     .replace(/[\p{Cc}\p{Cf}]+/gu, " ")

@@ -18,17 +18,20 @@ import {
 import { Plus, Search, Star, Users } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import {
   CONTACT_HUES,
   contactAvatar,
+  type HighlightField,
   type HighlightRange,
+  homeCallingCode,
   type ListContact,
+  matchReason,
   searchContacts,
   sectionContacts,
 } from "../lib/list";
 import { useContacts, useStarred } from "../state/contacts-context";
-import { decodeContactRef, encodeContactRef, filterContacts } from "../state/data";
+import { decodeContactRef, encodeContactRef, filterContacts, homeCountry } from "../state/data";
 import { frequentContacts } from "../state/usage";
 import { useUsage } from "../state/use-usage";
 import { ContactLoadError } from "./contact-load-error";
@@ -97,7 +100,23 @@ export function ContactAvatar({
     </Avatar>
   );
 }
-function Highlight({ text, ranges }: { text: string; ranges: readonly HighlightRange[] }) {
+const REASONS: Partial<Record<HighlightField, string>> = {
+  emails: "Email",
+  phones: "Phone",
+  organization: "Organisation",
+  nickname: "Nickname",
+  labels: "Label",
+  addresses: "Address",
+  birthday: "Birthday",
+  note: "Note",
+};
+function Highlight({
+  text,
+  ranges,
+}: {
+  text: string;
+  ranges: readonly { start: number; end: number }[];
+}) {
   const parts: ReactNode[] = [];
   let cursor = 0;
   for (const range of ranges) {
@@ -114,11 +133,14 @@ export function ContactsList({
   path,
   openId,
   onOpen,
+  bestMatch,
 }: {
   path: string;
   /** The contact shown beside the list, marked in it. */
   openId?: string | undefined;
   onOpen(contact: ListContact): void;
+  /** Kept as the first match of the search, for Enter in the header's box to open. */
+  bestMatch?: RefObject<ListContact | undefined>;
 }) {
   const state = useContacts();
   const { stars, toggle } = useStarred();
@@ -177,23 +199,38 @@ export function ContactsList({
     );
     return frequent ? frequentContacts(filtered, usage) : filtered;
   }, [contacts, stars, group, onlyStarred, imported, frequent, usage]);
+  const [callingCode] = useState(() =>
+    homeCallingCode(
+      homeCountry(navigator.language),
+      new Intl.DateTimeFormat().resolvedOptions().timeZone,
+    ),
+  );
   const missingLabel = path.startsWith("/contacts/label/") && !group;
   const { hits, invalidQuery } = useMemo(() => {
     try {
-      return { hits: searchContacts(missingLabel ? [] : listed, query), invalidQuery: false };
+      const options = callingCode ? { callingCode } : {};
+      return {
+        hits: searchContacts(missingLabel ? [] : listed, query, options),
+        invalidQuery: false,
+      };
     } catch {
       return { hits: [], invalidQuery: true };
     }
-  }, [listed, missingLabel, query]);
+  }, [listed, missingLabel, query, callingCode]);
   // AUTHORED-BY Claude Opus 5.5
-  // Frequently contacted keeps its most-used-first order, so it has no letter sections.
-  const ranked = frequent
-    ? listed.filter((contact) => hits.some((hit) => hit.contact.id === contact.id))
-    : [];
-  const sections = frequent
-    ? [{ label: "", contacts: ranked }]
-    : sectionContacts(hits.map((hit) => hit.contact));
+  // A search lists the best match first, and Frequently contacted the most used, so neither has
+  // letter sections.
+  const searching = query.trim() !== "";
+  const sections = useMemo(() => {
+    if (searching) return [{ label: "", contacts: hits.map((hit) => hit.contact) }];
+    if (frequent) return [{ label: "", contacts: listed }];
+    return sectionContacts(hits.map((hit) => hit.contact));
+  }, [searching, frequent, hits, listed]);
   const items = sections.flatMap((section) => section.contacts);
+  const best = searching ? items[0] : undefined;
+  useEffect(() => {
+    if (bestMatch) bestMatch.current = best;
+  }, [bestMatch, best]);
   const letters = new Map(
     sections.flatMap((section) =>
       section.contacts.map((contact) => [contact.id, section.label] as const),
@@ -216,6 +253,16 @@ export function ContactsList({
       }
     />
   );
+  const reason = (contact: ListContact) => {
+    const found = matchReason(contact, byId.get(contact.id)?.highlights ?? []);
+    return (
+      found && (
+        <span className="con-match">
+          {REASONS[found.field]}: <Highlight text={found.text} ranges={found.ranges} />
+        </span>
+      )
+    );
+  };
   const columns: DataColumn<ListContact>[] = [
     {
       id: "name",
@@ -238,11 +285,13 @@ export function ContactsList({
             <span className="con-name">
               {high(c, "displayName", c.displayName ?? c.emails?.[0] ?? "Unnamed contact")}
             </span>
-            <span className="con-mobile-point">
-              {c.emails?.[0]
-                ? high(c, "emails", c.emails[0])
-                : high(c, "phones", c.phones?.[0] ?? "")}
-            </span>
+            {reason(c) ?? (
+              <span className="con-mobile-point">
+                {c.emails?.[0]
+                  ? high(c, "emails", c.emails[0])
+                  : high(c, "phones", c.phones?.[0] ?? "")}
+              </span>
+            )}
           </span>
         </div>
       ),
@@ -363,7 +412,7 @@ export function ContactsList({
         </span>
         {state.book && state.status === "ready" && (
           <div className="con-list-tools">
-            {!frequent && items.length > LONG_LIST && sections.length > 3 && (
+            {!frequent && !searching && items.length > LONG_LIST && sections.length > 3 && (
               <LetterJump letters={sections.map((section) => section.label)} onJump={jumpTo} />
             )}
             {items.length > 0 && !selecting && (

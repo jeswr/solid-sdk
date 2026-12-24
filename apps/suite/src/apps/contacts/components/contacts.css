@@ -258,6 +258,23 @@
 .con-table {
   position: relative;
   --row-h: 64px;
+  /* The column of the tick boxes. */
+  --con-tick: 40px;
+}
+/* A finger gets 44px, around a box that is still drawn at 24px in the middle of it. */
+@media (pointer: coarse) {
+  .con-table {
+    --con-tick: 44px;
+  }
+  .con-table .suite-collection .suite-selection-checkbox {
+    border: 10px solid transparent;
+    border-radius: calc(10px + var(--radius-sm));
+    background-clip: padding-box;
+    box-shadow: inset 0 0 0 1px var(--input);
+  }
+  .con-table .suite-collection .suite-selection-checkbox:checked {
+    box-shadow: none;
+  }
 }
 .con-table .suite-collection-toolbar {
   display: none;
@@ -271,7 +288,7 @@
 }
 .con-table tr {
   /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-  grid-template-columns: 40px minmax(200px, 1.5fr) minmax(150px, 1fr) 140px 120px 56px !important;
+  grid-template-columns: var(--con-tick) minmax(200px, 1.5fr) minmax(150px, 1fr) 140px 120px 56px !important;
 }
 .con-table table {
   /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
@@ -300,6 +317,17 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+/* Why a search found someone, when it isn't for their name. */
+.con-match {
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.con-name:has(+ .con-match) {
+  padding: 0;
 }
 .con-section-letter {
   width: 16px;
@@ -550,7 +578,7 @@
     .con-table
     tr {
     /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-    grid-template-columns: 40px minmax(180px, 1fr) 48px !important;
+    grid-template-columns: var(--con-tick) minmax(180px, 1fr) 48px !important;
   }
   :where(
       :is(
@@ -603,7 +631,7 @@
 @media (min-width: 640px) and (max-width: 899px) {
   .con-table tr {
     /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-    grid-template-columns: 40px minmax(170px, 1fr) minmax(190px, 1fr) 110px 56px !important;
+    grid-template-columns: var(--con-tick) minmax(170px, 1fr) minmax(190px, 1fr) 110px 56px !important;
   }
   .con-table table {
     /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
@@ -640,7 +668,7 @@
   }
   .con-table[data-selecting] tr {
     /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-    grid-template-columns: 40px minmax(0, 1fr) 44px !important;
+    grid-template-columns: var(--con-tick) minmax(0, 1fr) 44px !important;
   }
   .con-table table {
     /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */

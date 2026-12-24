@@ -21,18 +21,12 @@ import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { sectionContacts } from "../lib/list";
 import { ContactsController } from "./controller";
-import {
-  contactLabels,
-  decodeContactRef,
-  projectContact,
-  readStars,
-  starsKey,
-  toggleStar,
-} from "./data";
+import { contactLabels, decodeContactRef, readStars, starsKey, toggleStar } from "./data";
 import { browserIntentStorage } from "./journal";
 import { dismissedKey, dismissGroup, findDuplicates, readDismissed } from "./merge";
 import { ContactsReadCache, contactsCacheKey } from "./offline-cache";
 import { ContactsOutbox, contactsOutboxKey } from "./outbox";
+import { searchableContact, withLabels } from "./search-fields";
 
 function browserStorage() {
   try {
@@ -285,7 +279,11 @@ export function useGroups() {
 }
 export function useContacts() {
   const state = useAddressBook();
-  const contacts = useMemo(() => state.data.people.map(projectContact), [state.data.people]);
+  const people = useMemo(() => state.data.people.map(searchableContact), [state.data.people]);
+  const contacts = useMemo(
+    () => withLabels(people, state.data.groups),
+    [people, state.data.groups],
+  );
   return {
     ...state,
     contacts,
