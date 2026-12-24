@@ -481,10 +481,10 @@ scope; no acceptance outlives it.
   `indeterminate` with reason `lookup-failed`; a blocked recipient fails `not-authorised`.
   Intents without a task and replies to the verified sender pass as before.
 
-A register-only sender's invocation that needs no reply is admitted. When the reply needs
-the sender's key, the reference runtime's reply release still requires a pinned recipient
-key (`recipientBound`), so that step is refused `not-authorised` after the inbound admit
-(engine follow-up sst-ans.290). The document path (`resolveDeclared`) applies pins and
+A register-only sender's invocation is admitted, and the runtime can answer it: the reply is
+bound to the key the register lookup verified for that sender in that conversation. The
+binding ends when the register's answer or the key expires, or when the gate restarts, and it
+covers no other conversation. The document path (`resolveDeclared`) applies pins and
 blocks at the key seam and the declared-party block after the receive; it carries no
 declared party to look up a register for. `awp gate status` counts verdicts as the live gate
 would reuse them under the current configuration.

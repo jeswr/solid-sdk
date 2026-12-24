@@ -99,7 +99,7 @@ const admission = {
       // Answering the sender needs a reply; acknowledging needs none.
       onInvoke: (_context: unknown, body: { input: { refuse?: unknown } }) =>
         body.input.refuse
-          ? ({ type: "refuse", reason: "not-authorised" } as const)
+          ? ({ type: "refuse", reason: "purpose-not-permitted" } as const)
           : ({ type: "none" } as const),
     },
   ],
@@ -343,9 +343,8 @@ const engineRecords = (o: ReturnType<typeof options>) =>
 /**
  * The register path admits: integrity verified with the key the register answer carried, an
  * inbound admit, and an admitted daemon verdict. With `reply`, the operation answers the
- * sender; the engine then stops that reply because its outbound recipient-key binding
- * (`recipientBound`) reads pinned keys only (engine gap, tracked as sst-ans.290), so the daemon
- * verdict is `not-authorised`. Each call checks only the ledger records its own `check` wrote.
+ * sender with a refusal of its own, which the engine releases to the key the register verified
+ * and which becomes the verdict. Each call checks only the ledger records its own `check` wrote.
  */
 async function expectAdmission(
   o: ReturnType<typeof options>,
@@ -373,8 +372,8 @@ async function expectAdmission(
   if (reply) {
     expect(
       after.find((r) => r.type === "gate-decision" && r.gate === "outbound-gate"),
-    ).toMatchObject({ outcome: "stop", reason: "not-authorised" });
-    expect(verdict).toMatchObject({ outcome: "refused", reason: "not-authorised" });
+    ).toMatchObject({ outcome: "go" });
+    expect(verdict).toMatchObject({ outcome: "refused", reason: "purpose-not-permitted" });
   } else {
     expect(verdict).toMatchObject({ outcome: "admitted" });
   }
@@ -1858,7 +1857,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     }
   });
 
-  it("answers a register-only sender, then stops the reply at the engine's pinned-key binding", async () => {
+  it("answers a register-only sender with a reply bound to the key the register verified", async () => {
     const o = options();
     await configure(o);
     const gate = await daemon.openGate({

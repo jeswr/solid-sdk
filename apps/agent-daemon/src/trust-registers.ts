@@ -783,7 +783,11 @@ export class RegisterLookups {
     if (looked.outcome !== "accepted" || !("key" in looked))
       return this.refuse(scope, looked.reason ?? "lookup-failed");
     scope.accepted = looked;
-    return { ok: true as const, key: looked.key };
+    // The engine may reply to this key, so it stops with the answer that vouched for it.
+    const until = [looked.key.validUntil, looked.expires]
+      .filter((at) => at !== undefined)
+      .sort()[0];
+    return { ok: true as const, key: { ...looked.key, ...(until ? { validUntil: until } : {}) } };
   }
 
   /**

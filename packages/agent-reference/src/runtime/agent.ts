@@ -780,6 +780,8 @@ export class AgentRuntime {
   private resumingDigest: string | undefined;
   private reauthorising = false;
   private readonly recentSenders = new Map<string, PinnedKey>();
+  /** Discovered sender keys by conversation and actor. Not saved: a restart binds no reply. */
+  private readonly discoveredSenders = new Map<string, PinnedKey>();
   private readonly seenByWireDigest = new Map<string, Iri>();
   private readonly loadedFresh: boolean;
   private readonly retainedProofDigests = new WeakMap<object, string>();
@@ -1329,7 +1331,8 @@ export class AgentRuntime {
       memory,
       isReplyTo: (id, party) => {
         const conv = this.state.conversations[id];
-        return conv?.role === "responder" && conv.peer.party === party;
+        // A party that signs as itself names no separate party.
+        return conv?.role === "responder" && (conv.peer.party ?? conv.peer.actor) === party;
       },
       conversationPurpose: (id) => this.purposeOf(id),
       conversationRetentionDays: (id) => {
@@ -1347,8 +1350,15 @@ export class AgentRuntime {
         return undefined;
       },
       anonymousConversation: (id) => this.state.generatedConversations[id] === true,
-      recipientBound: (actor, party) =>
-        this.trust.keysFor(actor, "actor", this.now()).some((key) => !party || key.party === party),
+      recipientBound: (actor, party, conversation) => {
+        const at = this.now();
+        const discovered =
+          conversation && this.discoveredSenders.get(JSON.stringify([conversation, actor]));
+        return [
+          ...this.trust.keysFor(actor, "actor", at),
+          ...(discovered && insideKeyWindow(discovered, at) ? [discovered] : []),
+        ].some((key) => !party || key.party === party);
+      },
       ...(gate.trust
         ? {
             recipientPinned: (party, purpose, recipient) => {
@@ -3991,6 +4001,17 @@ export class AgentRuntime {
       signedBy,
       at,
     })?.resolution;
+  }
+
+  /** Keep the discovered key that verified this sender, so a reply here can be bound to it. */
+  private rememberDiscoveredSender(conversation: Iri, key: PinnedKey): void {
+    const id = JSON.stringify([conversation, key.subject]);
+    this.discoveredSenders.delete(id);
+    this.discoveredSenders.set(id, key);
+    if (this.discoveredSenders.size > MAX_SENDER_BUCKETS) {
+      const oldest = this.discoveredSenders.keys().next().value;
+      if (oldest !== undefined) this.discoveredSenders.delete(oldest);
+    }
   }
 
   private recordBlockedSender(
@@ -7151,6 +7172,7 @@ export class AgentRuntime {
     }
     admission.passIntegrity(checked);
     if (senderBlocked) return refuseBlockedSender(senderBlocked);
+    if (checked.fetchedKey) this.rememberDiscoveredSender(msg.conversation, checked.fetchedKey);
     if (this.options.gates?.trust && checked.signedBy) {
       const party = msg.from.onBehalfOf ?? msg.from.actor ?? "";
       const purpose =

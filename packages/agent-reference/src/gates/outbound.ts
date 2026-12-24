@@ -211,7 +211,8 @@ export interface OutboundDeps {
   readonly conversationRetentionDays?: (conversation: Iri) => number | undefined;
   /** A stronger approval the recipient asked for in a challenge to this kind of action. */
   readonly anonymousConversation?: (id: string) => boolean;
-  readonly recipientBound?: (actor: string, party?: string) => boolean;
+  /** Whether a pinned key, or the key verified in this conversation, belongs to this recipient. */
+  readonly recipientBound?: (actor: string, party?: string, conversation?: Iri) => boolean;
   readonly recipientPinned?: (
     party: string,
     purpose: string | undefined,
@@ -3835,7 +3836,7 @@ export class OutboundGate {
       (envelope.to?.actor &&
         this.deps.recipientBound &&
         !recipientPinned &&
-        !this.deps.recipientBound(envelope.to.actor, envelope.to.party)) ||
+        !this.deps.recipientBound(envelope.to.actor, envelope.to.party, envelope.conversationId)) ||
       (["pay", "distribute"].includes(opts.intent?.action ?? "") &&
         opts.intent?.recipient &&
         opts.intent.recipient !== (envelope.to?.party ?? envelope.to?.actor))
