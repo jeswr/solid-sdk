@@ -185,7 +185,7 @@ function CardForm({
   const [from, setFrom] = useState(item?.validFrom ? storedDay(item.validFrom) : "");
   const [expires, setExpires] = useState(item?.expires ? storedDay(item.expires) : "");
   const [notes, setNotes] = useState(item?.notes ?? "");
-  const [tags, setTags] = useState(ownTags(type, item?.tags).join(", "));
+  const [tags, setTags] = useState((item ? ownTags(item) : []).join(", "));
   const [file, setFile] = useState<File>();
   const [error, setError] = useState("");
   const alert = useRef<HTMLParagraphElement>(null);
@@ -227,7 +227,7 @@ function CardForm({
         validFrom,
         expires: until,
         notes: notes.trim() || undefined,
-        tags: storedTags(type, tags.split(",")),
+        tags: storedTags(tags),
         favourite: item?.favourite ?? false,
         file: item?.file,
         credential: item?.credential,

@@ -1,8 +1,9 @@
 ---
 name: solid-health
-description: Use when writing or reading imported health-sector observations, selecting clinical codes and QUDT or UCUM units, choosing metric/month document paths, or regenerating the health measurement model.
+description: Use when writing or reading imported health-sector observations, recording doses of a medicine taken or skipped, selecting clinical codes and QUDT or UCUM units, choosing metric/month document paths, or regenerating the health measurement model.
 ---
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # Health observations
 
@@ -19,6 +20,11 @@ Use code for source field codes and loincCode only for real LOINC codes. Schemes
 coding systems, never source field identifiers. Preserve document-local patients;
 account exports do not identify the pod owner. Generic HRV/VO2max use Observation
 and UCUM strings; do not invent sector classes or unverified QUDT IRIs.
+
+Use buildDose and parseDoses for one dose of a medicine, a schema:ConsumeAction with a DOSE_STATUS.
+What they read and write has to stay what the suite Health app stores in health/doses/<YYYY-MM>.ttl;
+test/dose.test.ts has those triples. Link addresses are read as written, never respelled.
+Replace older vocabulary addresses with canonicalize before parsing.
 
 Keep monthlyDocumentPath compatible with health/observations/<metric>/<YYYY-MM>.ttl.
 parseObservations throws on document/candidate budget exhaustion and returns only

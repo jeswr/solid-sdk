@@ -29,6 +29,7 @@ const mine = [
   `solid-slides:drafts:solid:${account.webId}:${account.storageUrl}:window:1`,
   `events:reply:${account.webId}:https://host.example/events/e/index.ttl`,
   `forms:answers:${account.webId}:https://host.example/forms/f.ttl#form`,
+  `recipes:device:${account.webId}:timers`,
   `journal:draft:1:${JSON.stringify([account.webId, "https://alice.example/", "new"])}`,
   `whiteboard.drafts.v1:${encodeURIComponent(account.webId)}:${encodeURIComponent(account.storageUrl)}`,
   `whiteboard.drafts.v1:${encodeURIComponent(account.webId)}:${encodeURIComponent(account.storageUrl)}:board`,
@@ -48,6 +49,7 @@ const theirs = [
   "events:reply:anonymous:https://host.example/events/e/index.ttl",
   "events:reply:https://bob.example/#me:https://host.example/events/e/index.ttl",
   "forms:answers:visitor:https://host.example/forms/f.ttl#form",
+  "recipes:device:https://bob.example/#me:timers",
   `whiteboard.drafts.v1:${encodeURIComponent("https://bob.example/#me")}:${encodeURIComponent(account.storageUrl)}`,
   "unrelated",
 ];

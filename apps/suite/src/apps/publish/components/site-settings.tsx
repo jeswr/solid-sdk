@@ -27,9 +27,9 @@ import {
 } from "@jeswr/suite-ui";
 import { type FormEvent, useDeferredValue, useMemo, useState } from "react";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { siteKeyOf, siteUrlFor } from "../lib/address";
 import { languages, ownLanguage } from "../lib/languages";
 import { previewPages } from "../lib/preview";
-import { siteKeyOf, siteUrlFor } from "../lib/route";
 import { usePublish } from "../state/publish-context";
 import { SiteThumbnail } from "./site-preview";
 

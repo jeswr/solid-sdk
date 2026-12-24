@@ -7,7 +7,7 @@ import {
   readPlace,
   siteKeyOf,
   siteUrlFor,
-} from "../src/apps/publish/lib/route";
+} from "../src/apps/publish/lib/address";
 
 const read = (query: string) => readPlace(new URLSearchParams(query));
 it("names the open site and page in the address and reads them back", () => {

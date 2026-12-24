@@ -22,6 +22,7 @@ import { ArrowLeft, Ellipsis, Eye } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { AppFrame } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { pageIdOf, siteKeyOf } from "../lib/address";
 import { type OpenedBody, openBody } from "../lib/body/parse";
 import {
   draftKey,
@@ -43,7 +44,6 @@ import {
 } from "../lib/editor";
 import { ownPictures } from "../lib/pictures";
 import { previewPages } from "../lib/preview";
-import { pageIdOf, siteKeyOf } from "../lib/route";
 import { type Autosave, createAutosave, type SaveState } from "../state/autosave";
 import { usePublish } from "../state/publish-context";
 import { BodyEditor, type BodyEditorHandle } from "./body-editor";
@@ -311,7 +311,7 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
           : {
               action: {
                 label: "View",
-                onClick: () => window.open(address(live.data), "_blank", "noopener"),
+                onClick: () => window.open(address(stored.data), "_blank", "noopener"),
               },
             }),
       });

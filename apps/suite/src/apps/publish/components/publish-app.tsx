@@ -17,8 +17,8 @@ import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-sessio
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { RequiresOnline } from "@/shell/sync/requires-online";
+import { pageUrlFor, siteKeyOf, siteUrlFor } from "../lib/address";
 import { previewPages } from "../lib/preview";
-import { pageUrlFor, siteKeyOf, siteUrlFor } from "../lib/route";
 import { PublishProvider, usePublish } from "../state/publish-context";
 import { usePublishSearchItems } from "../state/use-search-items";
 import { PageEditor } from "./page-editor";

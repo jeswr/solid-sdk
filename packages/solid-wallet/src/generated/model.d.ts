@@ -12,7 +12,7 @@ export interface WalletItemData {
   "favourite"?: boolean;
   "holderName"?: string;
   "issuerName"?: string;
-  "kind": "passport" | "identity-card" | "driving-licence" | "residence-permit" | "insurance" | "membership" | "ticket" | "vaccination" | "certificate" | "verifiable-credential" | "other";
+  "kind": "passport" | "identity-card" | "driving-licence" | "residence-permit" | "insurance" | "health-card" | "membership" | "loyalty-card" | "library-card" | "ticket" | "vaccination" | "certificate" | "verifiable-credential" | "other";
   "file"?: string;
   "notes"?: string;
   "expires"?: Date;
@@ -29,7 +29,7 @@ export interface WalletItemWrapper extends EntityWrapper {
   "favourite"?: boolean;
   "holderName"?: string;
   "issuerName"?: string;
-  "kind"?: "passport" | "identity-card" | "driving-licence" | "residence-permit" | "insurance" | "membership" | "ticket" | "vaccination" | "certificate" | "verifiable-credential" | "other";
+  "kind"?: "passport" | "identity-card" | "driving-licence" | "residence-permit" | "insurance" | "health-card" | "membership" | "loyalty-card" | "library-card" | "ticket" | "vaccination" | "certificate" | "verifiable-credential" | "other";
   "file"?: string;
   "notes"?: string;
   "expires"?: Date;

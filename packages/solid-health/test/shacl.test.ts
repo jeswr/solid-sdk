@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +11,14 @@ import env from "@zazuko/env-node";
 import { Parser, type Store } from "n3";
 import SHACLValidator from "rdf-validate-shacl";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildObservation, HEALTH, loincCode, UNITS } from "../src/index.js";
+import {
+  buildDose,
+  buildObservation,
+  DOSE_STATUS,
+  HEALTH,
+  loincCode,
+  UNITS,
+} from "../src/index.js";
 
 const packageDir = fileURLToPath(new URL("..", import.meta.url));
 const SH = "http://www.w3.org/ns/shacl#";
@@ -111,5 +119,22 @@ describe("exported health.shacl.ttl (sector conformance)", () => {
     const report = await validate(exported, store);
     expect(report.results.map((result) => result.message.map((m) => m.value))).toEqual([]);
     expect(report.conforms).toBe(true);
+  });
+
+  it("accepts a dose written by buildDose, and rejects one without its outcome", async () => {
+    const id = "https://pod.test/health/doses/2026-11.ttl#dose-1";
+    const store = buildDose(id, {
+      statement: "https://pod.test/health/medications/pill.ttl#it",
+      patient: "https://pod.test/profile#me",
+      status: DOSE_STATUS.skipped,
+      created: "2026-11-10T08:05:00Z",
+    });
+    expect((await validate(exported, store)).conforms).toBe(true);
+    const status = "https://schema.org/actionStatus";
+    const report = await validate(
+      exported,
+      [...store].filter((quad) => quad.predicate.value !== status),
+    );
+    expect(report.results.map((result) => result.path?.value)).toEqual([status]);
   });
 });

@@ -16,8 +16,9 @@ const BOARD_WRITER = "whiteboard.drafts.owner";
  * Publish `publish:editor:1:[webId, "<mode>:<storage>", page]` and
  * `publish:outdated:1:[webId, "<mode>:<storage>"]`, Slides
  * `solid-slides:drafts:<mode>:<webId>:<storage>[:…]`, Events `events:reply:<webId>:<event>`, Forms
- * `forms:answers:<webId>:<form>`, Journal `journal:draft:1:[webId, storage, id]`, Tasks (this
- * tab's session storage) `suite.tasks.draft.v1:<webId>:<place>`, Whiteboard
+ * `forms:answers:<webId>:<form>`, Recipes `recipes:device:<webId>:<name>` (shopping ticks and
+ * running timers), Journal `journal:draft:1:[webId, storage, id]`, Tasks (this tab's session
+ * storage) `suite.tasks.draft.v1:<webId>:<place>`, Whiteboard
  * `whiteboard.drafts.v1:<encoded webId>:<encoded storage>[:…]`. */
 export function isAccountDraftKey(
   key: string,
@@ -47,11 +48,13 @@ export function isAccountDraftKey(
   if (key === boards || key.startsWith(`${boards}:`)) return true;
   const slides = `solid-slides:drafts:${kind}:${webId}:${storageUrl}`;
   if (key === slides || key.startsWith(`${slides}:`)) return true;
-  return ["events:reply", "forms:answers"].some((app) => key.startsWith(`${app}:${webId}:`));
+  return ["events:reply", "forms:answers", "recipes:device"].some((app) =>
+    key.startsWith(`${app}:${webId}:`),
+  );
 }
 
 /** Remove this account's Publish, Slides, Forms, Journal, Tasks and Whiteboard drafts, Publish's
- * outdated-site notes and Events reply receipts (sst-j25j). */
+ * outdated-site notes, Events reply receipts (sst-j25j) and Recipes device notes. */
 export function purgeAccountDrafts(
   storage: Storage | undefined,
   account: Pick<SuiteAccount, "webId" | "storageUrl" | "kind">,

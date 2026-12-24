@@ -18,8 +18,8 @@ async function open(page: Page, view = "week") {
 }
 async function sidebar(page: Page) {
   if ((page.viewportSize()?.width ?? 1280) < 1024) {
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
-    return page.getByRole("dialog", { name: "Navigation", exact: true });
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    return page.getByRole("dialog", { name: "Calendar navigation", exact: true });
   }
   return page.getByRole("navigation", { name: "Calendar navigation", exact: true });
 }
@@ -33,7 +33,7 @@ function dayList(page: Page) {
 }
 function moreEvents(page: Page) {
   const cell = page.locator('.cal-month [data-day="2026-11-01"]');
-  return cell.getByRole("button", { name: /more events/ });
+  return cell.getByRole("button", { name: phoneMonth(page) ? /^Show events on/ : /more events/ });
 }
 
 test("month bars span weeks and the phone day target opens its full agenda without page overflow", async ({
@@ -41,24 +41,13 @@ test("month bars span weeks and the phone day target opens its full agenda witho
 }) => {
   await open(page, "month");
   const grid = page.getByRole("grid", { name: "Month calendar" });
-  const bars = grid.getByRole(phoneMonth(page) ? "img" : "button", { name: /^Three-day trip,/ });
-  await expect(bars).toHaveCount(2);
-  await expect(bars.first()).toHaveClass(/cal-continues-after/);
-  await expect(bars.last()).toHaveClass(/cal-continues-before/);
-  await expect(bars.last()).toHaveAccessibleName(
-    "Three-day trip, Sun 1 Nov 2026 – Tue 3 Nov 2026, Personal",
-  );
   const monday = grid.locator('[data-day="2026-11-02"]');
-  const dayBox = await monday.boundingBox();
-  const barBox = await bars.last().boundingBox();
-  expect(barBox?.width).toBeGreaterThan((dayBox?.width ?? Infinity) * 1.8);
-  expect(barBox?.width).toBeLessThanOrEqual((dayBox?.width ?? 0) * 2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     page.viewportSize()?.width ?? 0,
   );
   if (phoneMonth(page)) {
     await expect(grid.locator("button.cal-event")).toHaveCount(0);
-    await expect(grid.locator('[data-day="2026-11-01"] .cal-phone-more')).toHaveText("+9");
+    await expect(grid.locator('[data-day="2026-11-01"] .cal-month-dot')).toHaveCount(3);
     for (const button of await grid.locator(".cal-month-open").all()) {
       const box = await button.boundingBox();
       expect(box?.width).toBeGreaterThanOrEqual(44);
@@ -69,13 +58,29 @@ test("month bars span weeks and the phone day target opens its full agenda witho
     await expect(agenda).toHaveAccessibleName("Events on Monday, 2 November 2026");
     await expect(agenda.getByRole("button", { name: /^Three-day trip,/ })).toBeVisible();
     await expect(agenda.getByRole("button", { name: /^Team stand-up,/ })).toBeVisible();
-    for (const button of await agenda.getByRole("button").all()) {
-      expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
-    }
+    // All at once and retried: the day's tasks arrive after its events and redraw the list.
+    await expect
+      .poll(() =>
+        agenda
+          .getByRole("button")
+          .evaluateAll((all) => Math.min(...all.map((b) => b.getBoundingClientRect().height))),
+      )
+      .toBeGreaterThanOrEqual(44);
     expect((await new AxeBuilder({ page }).include(".cal-screen").analyze()).violations).toEqual(
       [],
     );
   } else {
+    const bars = grid.getByRole("button", { name: /^Three-day trip,/ });
+    await expect(bars).toHaveCount(2);
+    await expect(bars.first()).toHaveClass(/cal-continues-after/);
+    await expect(bars.last()).toHaveClass(/cal-continues-before/);
+    await expect(bars.last()).toHaveAccessibleName(
+      "Three-day trip, Sun 1 Nov 2026 – Tue 3 Nov 2026, Personal",
+    );
+    const dayBox = await monday.boundingBox();
+    const barBox = await bars.last().boundingBox();
+    expect(barBox?.width).toBeGreaterThan((dayBox?.width ?? Infinity) * 1.8);
+    expect(barBox?.width).toBeLessThanOrEqual((dayBox?.width ?? 0) * 2);
     await monday.focus();
     await monday.press("ArrowRight");
     await page.keyboard.press("Tab");
@@ -154,7 +159,7 @@ test("moves through month days with the keyboard and opens quick-create", async 
   // The month re-renders before focus returns to the day; Enter must reach the focused cell.
   await expect(page.locator('.cal-month [data-day="2026-11-09"]')).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog", { name: "Create event", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "New event", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator('.cal-month [data-day="2026-11-09"]')).toBeFocused();
 });
@@ -190,7 +195,7 @@ test("moves across week slots, enters events with Tab, opens and closes details 
   await expect(event).toBeFocused();
   await monday.focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog", { name: "Create event", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "New event", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(monday).toBeFocused();
 });
@@ -271,6 +276,9 @@ test("restores the connected overflow button if its selected event is removed du
 
 test("searches the labelled six-month window and opens a read-only result", async ({ page }) => {
   await open(page);
+  // A phone keeps the search box behind its icon.
+  if (phoneMonth(page))
+    await page.getByRole("button", { name: "Search in Calendar", exact: true }).click();
   await page.getByRole("searchbox", { name: "Search in Calendar", exact: true }).fill("Dinner");
   await page.getByRole("searchbox", { name: "Search in Calendar", exact: true }).press("Enter");
   await expect(page).toHaveURL(/\/calendar\/search\?q=Dinner/);
@@ -412,10 +420,7 @@ test("the Sunday seed shows the trip in the default week and month", async ({ pa
   await open(page);
   await expect(page.getByRole("button", { name: /^Three-day trip,/ })).toBeVisible();
   await chooseView(page, "month");
-  const today = page
-    .getByRole("grid", { name: "Month calendar" })
-    .locator('[data-day="2026-11-01"]');
-  await today.getByRole("button", { name: /more events/ }).click();
+  await moreEvents(page).click();
   await expect(dayList(page).getByRole("button", { name: /^Three-day trip,/ })).toBeVisible();
 });
 
@@ -505,9 +510,10 @@ test("Shift+Tab from a month day after a continued bar leaves the grid and keeps
 }) => {
   await open(page, "month");
   // The trip's bar starts on Monday 2 November and continues under Tuesday, before its cell.
-  await expect(
-    page.locator('.cal-month [data-day="2026-11-02"] .cal-month-bar.cal-continues-before'),
-  ).toHaveAttribute("aria-label", /^Three-day trip,/);
+  if (!phoneMonth(page))
+    await expect(
+      page.locator('.cal-month [data-day="2026-11-02"] .cal-month-bar.cal-continues-before'),
+    ).toHaveAttribute("aria-label", /^Three-day trip,/);
   await page.locator('.cal-month [data-day="2026-11-03"]').focus();
   const focus = () =>
     page.evaluate(() => {
@@ -582,11 +588,13 @@ test("calendar creation can retry after its document succeeds but its container 
     const put = IDBObjectStore.prototype.put;
     let rejected = false;
     IDBObjectStore.prototype.put = function (value, key) {
-      // A saved commit holds the entries that it changed; a snapshot holds them all.
-      const stored = value as { snapshot?: DemoPodSnapshot } & Partial<DemoPodSnapshot>;
-      const containers = (stored.snapshot ?? stored).containers;
+      // One commit of the demo pod's log (src/lib/demo-pod/storage.ts).
+      const commit = value as Partial<Pick<DemoPodSnapshot, "containers">>;
       const request = put.call(this, value, key);
-      if (!rejected && containers?.some(([url]) => url.endsWith("/calendar/retry-calendar/"))) {
+      if (
+        !rejected &&
+        commit.containers?.some(([url]) => url.endsWith("/calendar/retry-calendar/"))
+      ) {
         rejected = true;
         this.transaction.abort();
       }

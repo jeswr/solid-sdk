@@ -1,11 +1,14 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
+import model from "../src/generated/model.js";
 import {
   expiryStatus,
   filterItems,
   groupItems,
   ITEM_KINDS,
   inputDate,
+  KIND_LABELS,
   sortItems,
   type WalletItemData,
   walletItem,
@@ -117,3 +120,54 @@ it("preserves early years when comparing calendar days", () => {
     ),
   ).toBe("expiring-soon");
 });
+
+const kindFile = (kind: string) => `
+  @prefix schema: <https://schema.org/> .
+  @prefix dct: <http://purl.org/dc/terms/> .
+  @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+  <#it> a schema:DigitalDocument ; schema:name "Example" ;
+    <https://jeswr.org/ns/wallet#itemKind> "${kind}" ;
+    dct:created "2026-11-11T00:00:00Z"^^xsd:dateTime ;
+    dct:modified "2026-11-11T00:00:00Z"^^xsd:dateTime .`;
+const readKind = async (kind: string) =>
+  (
+    await walletItem.parseDocument(
+      "https://pod.example/wallet/a.ttl",
+      kindFile(kind),
+      "text/turtle",
+    )
+  )?.kind;
+it("offers and labels exactly the kinds of the model", () => {
+  const [entity] = model.manifest.entities;
+  const fields = entity && "fields" in entity ? entity.fields : [];
+  expect(fields.find(({ name }) => name === "kind")?.in).toEqual([...ITEM_KINDS]);
+  expect(Object.keys(KIND_LABELS)).toEqual([...ITEM_KINDS]);
+});
+it.each([
+  "passport",
+  "identity-card",
+  "driving-licence",
+  "residence-permit",
+  "insurance",
+  "membership",
+  "ticket",
+  "vaccination",
+  "certificate",
+  "verifiable-credential",
+  "other",
+])("still reads a stored %s", async (kind) => expect(await readKind(kind)).toBe(kind));
+it.each(["loyalty-card", "library-card", "health-card"])("reads a stored %s", async (kind) =>
+  expect(await readKind(kind)).toBe(kind));
+it("groups card kinds next to the documents they are like", () => {
+  const kinds = ["library-card", "loyalty-card", "membership", "health-card", "insurance"] as const;
+  expect(groupItems(kinds.map((kind) => ({ ...item, kind }))).map(({ kind }) => kind)).toEqual([
+    "insurance",
+    "health-card",
+    "membership",
+    "loyalty-card",
+    "library-card",
+  ]);
+});
+// An app from before a kind was added meets it like this.
+it("doesn't read an item of a kind it doesn't know", async () =>
+  expect(await readKind("gift-card")).toBeUndefined());

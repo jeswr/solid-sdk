@@ -1,8 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useAppSearchItems } from "@/shell/search/search-context";
+import { pageIdOf, placeHref, siteKeyOf } from "../lib/address";
 import { UNTITLED } from "../lib/editor";
-import { pageIdOf, placeHref, siteKeyOf } from "../lib/route";
 import { usePublish } from "./publish-context";
 
 /** Lets the header search find sites, posts and pages by title. */

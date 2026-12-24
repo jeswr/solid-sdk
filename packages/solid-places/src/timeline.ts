@@ -1,12 +1,33 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
-import type { JourneyData, PlaceData, VisitData } from "./generated/model.js";
+// AUTHORED-BY Claude Opus 5.6
+import { parseGeoJsonPlaces, parseXmlPlaces } from "./saved-places.js";
+import {
+  haversine,
+  IMPORT_LIMITS,
+  type ImportedJourney,
+  type ImportedPlace,
+  type ImportedVisit,
+  instant,
+  key,
+  mode,
+  numeric,
+  type Obj,
+  obj,
+  type TimelineImport,
+  text,
+} from "./values.js";
 
-export const IMPORT_LIMITS = Object.freeze({
-  bytes: 32 * 1024 * 1024,
-  records: 50_000,
-  points: 200_000,
-});
+export {
+  coordinates,
+  haversine,
+  IMPORT_LIMITS,
+  type ImportedJourney,
+  type ImportedPlace,
+  type ImportedVisit,
+  type TimelineImport,
+} from "./values.js";
+
 export const CATEGORIES = [
   "home",
   "work",
@@ -29,40 +50,6 @@ export const ACTIVITY_TYPES = [
   "ferry",
   "other",
 ] as const;
-export type ImportedPlace = { id: string; data: PlaceData };
-export type ImportedVisit = { id: string; placeId: string; data: Omit<VisitData, "place"> };
-export type ImportedJourney = { id: string; data: JourneyData };
-export interface TimelineImport {
-  places: ImportedPlace[];
-  visits: ImportedVisit[];
-  journeys: ImportedJourney[];
-  /** Unsupported or invalid records. */
-  skipped: number;
-  /** Raw path-only location traces, ignored by design rather than invalid. */
-  traces: number;
-}
-type Obj = Record<string, unknown>;
-function obj(value: unknown): Obj {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Obj) : {};
-}
-function text(value: unknown, max = 256): string | undefined {
-  return typeof value === "string" && value.trim() ? value.trim().slice(0, max) : undefined;
-}
-function numeric(value: unknown): number | undefined {
-  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return undefined;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : undefined;
-}
-export function coordinates(latitude: number, longitude: number): [number, number] {
-  if (
-    !Number.isFinite(latitude) ||
-    !Number.isFinite(longitude) ||
-    Math.abs(latitude) > 90 ||
-    Math.abs(longitude) > 180
-  )
-    throw new TypeError("Invalid coordinates");
-  return [latitude, longitude];
-}
 function location(value: unknown): [number, number] | undefined {
   const point = obj(value);
   const raw = typeof value === "string" ? value : (point.latLng ?? point.point);
@@ -84,27 +71,6 @@ function location(value: unknown): [number, number] | undefined {
     return undefined;
   return [lat, lon];
 }
-function instant(value: unknown): Date | undefined {
-  if (typeof value !== "string" || value.length > 64) return undefined;
-  // Require an explicit zone; reject Date's rollover of impossible calendar dates.
-  const match = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.exec(
-    value,
-  );
-  if (!match) return undefined;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const last = new Date(Date.UTC(Number(match[1]), month, 0)).getUTCDate();
-  const date = new Date(value);
-  return year >= 1 &&
-    month >= 1 &&
-    month <= 12 &&
-    day >= 1 &&
-    day <= last &&
-    Number.isFinite(date.getTime())
-    ? date
-    : undefined;
-}
 function timestamp(value: unknown): Date | undefined {
   const ms = numeric(value);
   if (ms === undefined) return undefined;
@@ -123,71 +89,47 @@ function times(value: Obj): { startTime: Date; endTime: Date } | undefined {
     instant(value.endTime ?? duration.endTimestamp) ?? timestamp(duration.endTimestampMs);
   return startTime && endTime && startTime <= endTime ? { startTime, endTime } : undefined;
 }
-/** Great-circle metres on a spherical Earth; clamps antipodal floating point rounding. */
-export function haversine(a: readonly [number, number], b: readonly [number, number]): number {
-  coordinates(...a);
-  coordinates(...b);
-  const rad = Math.PI / 180;
-  const h =
-    Math.sin(((b[0] - a[0]) * rad) / 2) ** 2 +
-    Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(((b[1] - a[1]) * rad) / 2) ** 2;
-  return 12_742_000 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, h))));
+function bounded(source: string): string {
+  if (
+    typeof source !== "string" ||
+    source.length > IMPORT_LIMITS.bytes ||
+    new TextEncoder().encode(source).length > IMPORT_LIMITS.bytes
+  )
+    throw new RangeError("Timeline file is too large (maximum 32 MiB)");
+  return source;
 }
-function mode(value: unknown): JourneyData["activityType"] {
-  const name = text(value)?.toLowerCase().replaceAll("_", "");
-  const aliases: Record<string, JourneyData["activityType"]> = {
-    walk: "walking",
-    walking: "walking",
-    onfoot: "walking",
-    cycling: "cycling",
-    bicycling: "cycling",
-    running: "running",
-  };
-  // Google has used both MOVING and IN_* activity names across export generations.
-  const known: Record<string, JourneyData["activityType"]> = {
-    incar: "driving",
-    driving: "driving",
-    inpassengervehicle: "driving",
-    intrain: "train",
-    train: "train",
-    insubway: "train",
-    inbus: "bus",
-    bus: "bus",
-    flying: "flight",
-    flight: "flight",
-    inferry: "ferry",
-    ferry: "ferry",
-  };
-  return (
-    (name && Object.hasOwn(aliases, name)
-      ? aliases[name]
-      : name && Object.hasOwn(known, name)
-        ? known[name]
-        : undefined) ?? "other"
-  );
+function json(source: string): unknown {
+  try {
+    return JSON.parse(source);
+  } catch {
+    throw new TypeError("This file is not valid JSON");
+  }
 }
-function key(parts: unknown[]): string {
-  return JSON.stringify(parts);
+/**
+ * Read any file Places accepts: a Google Timeline export, saved places as GeoJSON or KML, or
+ * GPX waypoints and tracks. The content decides the format, not the file name.
+ */
+export function parsePlacesFile(source: string): TimelineImport {
+  const start = bounded(source).slice(0, 1024).trimStart();
+  if (start.startsWith("<")) return parseXmlPlaces(source);
+  const value = json(source);
+  return obj(value).type === "FeatureCollection"
+    ? parseGeoJsonPlaces(obj(value))
+    : readTimeline(value);
 }
 /**
  * Pure, bounded JSON importer. No fetching, geocoding or pod access. IDs are stable
  * canonical keys, hashed by the repository at persistence time. Unsupported rows
  * are counted; over-budget or unrecognised documents reject before returning data.
  */
-export function parseGoogleTimeline(json: string): TimelineImport {
-  if (
-    typeof json !== "string" ||
-    json.length > IMPORT_LIMITS.bytes ||
-    new TextEncoder().encode(json).length > IMPORT_LIMITS.bytes
-  )
-    throw new RangeError("Timeline file is too large (maximum 32 MiB)");
-  let root: Obj;
-  try {
-    root = obj(JSON.parse(json));
-  } catch {
-    throw new TypeError("This file is not valid JSON");
-  }
-  const raw = root.semanticSegments ?? root.timelineObjects;
+export function parseGoogleTimeline(source: string): TimelineImport {
+  return readTimeline(json(bounded(source)));
+}
+function readTimeline(value: unknown): TimelineImport {
+  // An iPhone exports the segments as a bare array.
+  const root = obj(value);
+  const raw =
+    Array.isArray(value) && value.length ? value : (root.semanticSegments ?? root.timelineObjects);
   if (!Array.isArray(raw))
     throw new TypeError("Choose a Google Timeline or Semantic Location History JSON file");
   if (raw.length > IMPORT_LIMITS.records)
@@ -268,14 +210,15 @@ export function parseGoogleTimeline(json: string): TimelineImport {
       }
       // Never truncate identity fields: distinct long IDs/names must not collapse.
       if (
-        [candidate.placeId ?? place.placeId, candidate.placeName ?? place.name].some(
-          (value) => typeof value === "string" && value.length > 256,
-        )
+        [
+          candidate.placeId ?? candidate.placeID ?? place.placeId,
+          candidate.placeName ?? place.name,
+        ].some((value) => typeof value === "string" && value.length > 256)
       ) {
         skipped++;
         continue;
       }
-      const semanticType = text(candidate.semanticType)?.toUpperCase();
+      const semanticType = text(candidate.semanticType)?.toUpperCase().replace("INFERRED_", "");
       const category =
         semanticType === "HOME" ? "home" : semanticType === "WORK" ? "work" : "other";
       const name =
@@ -287,7 +230,7 @@ export function parseGoogleTimeline(json: string): TimelineImport {
               ? "Work"
               : `Place near ${coords[0].toFixed(5)}, ${coords[1].toFixed(5)}`
           : "Unnamed place");
-      const externalId = text(candidate.placeId ?? place.placeId);
+      const externalId = text(candidate.placeId ?? candidate.placeID ?? place.placeId);
       const id = externalId
         ? key(["google", externalId])
         : key(["coordinates", coords[0].toFixed(5), coords[1].toFixed(5), name.toLowerCase()]);

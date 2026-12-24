@@ -1,7 +1,9 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 # @jeswr/solid-health
 
-Generated health-sector observation model for device and application imports. Experimental,
+Generated health-sector model for observations imported from devices and applications, and for
+doses of a medicine, taken or skipped. Experimental,
 AI-authored. This package is not securityCritical. The generator and model-runtime own the
 accessors, RDF datatype guards, cardinalities and linked-node class checks.
 
@@ -36,13 +38,13 @@ or RDF Schema, and the ontology says only which of them this package's files nee
 To change the model, change it in Concord, pull the release, then run
 `pnpm run codegen --update-lock`. Never edit `codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`.
 
-It is for writing readings imported from devices and apps, and is stricter than
+For readings imported from devices and apps, it is stricter than
 `solid-federation-vocab/sectors/health/health.shacl.ttl`, which it does not replace:
 
 - Only observations, their heart rate, step count and sleep kinds, codes, the person and the moment
   are included, with vital signs named only as the parent of heart rates. The sector's other shapes
   (records, clinical entries and acts, vital signs, conditions, medication and immunization) are left
-  out.
+  out. A dose only links to a medication record.
 - An observation still needs a code, a patient and a time, but exactly one of each, as a link to
   something in the same file that is checked too. The patient is a document-local `#subject` typed
   `core:Person`. Importing an account establishes no link to the pod owner's WebID.
@@ -90,7 +92,57 @@ It never fetches linked nodes. Generated optional root fields retain the runtime
 policy of dropping invalid optional values. Use the facade for validated writes;
 raw generated setters may drop invalid values and do not establish graph conformance.
 
-Garmin compatibility: monthly paths, observation/helper identifiers, clinical types,
+## Doses
+
+```ts
+import { buildDose, DOSE_STATUS, parseDoses } from '@jeswr/solid-health';
+const dose = buildDose('https://pod.example/health/doses/2026-11.ttl#d1', {
+  statement: 'https://pod.example/health/medications/pill.ttl#it',
+  patient: 'https://pod.example/profile#me',
+  status: DOSE_STATUS.taken, // or DOSE_STATUS.skipped, without a startTime
+  scheduledTime: '2026-11-10T08:00:00Z',
+  startTime: '2026-11-10T08:05:00Z',
+  created: '2026-11-10T08:05:00Z',
+});
+const doses = parseDoses(dose);
+```
+
+A dose is a `schema:ConsumeAction`, as the suite Health app stores it. The sector has no term for one
+occasion of taking a medicine, and none is minted here:
+
+| Field | Property | |
+| --- | --- | --- |
+| `statement` | `dcterms:references` | the `health:MedicationStatement` it belongs to, exactly one |
+| `patient` | `health:patient` | who it is for, exactly one |
+| `medication` | `health:medication` | the medicinal product, optional |
+| `status` | `schema:actionStatus` | `schema:CompletedActionStatus` (taken) or `schema:FailedActionStatus` (skipped), exactly one |
+| `scheduledTime` | `schema:scheduledTime` | when it was due, optional |
+| `startTime` | `schema:startTime` | when it was taken, optional |
+| `created` | `dcterms:created` | when it was recorded, optional |
+
+The three links lead to other files, so what they lead to is not checked, and the patient is usually the
+pod owner's WebID rather than the document's `#subject`. They have to be `http:` or `https:` addresses
+and are read exactly as written. That is checked in `src/dose.ts`, because the generator's
+`"links": "http"` reads an address in the browser's spelling, which may no longer match the medication
+record. As an optional value, an unusable `medication` is left out and the dose is still read.
+
+As the app does, `parseDoses` leaves out a dose without a time: a taken one needs `startTime`, a skipped
+one `created`, or either `scheduledTime`. Times need a timezone. `buildDose` refuses all of these, and a
+`startTime` on a skipped dose. `parseDoses` has the limits of `parseObservations`. It is stricter than
+the Health app, which also reads a dose with a repeated value, a time without a timezone or no patient,
+so that a dose already taken is never shown as due.
+
+Older addresses of the vocabularies (`https://w3id.org/jeswr/…`, `http://schema.org/`) are not read, for
+doses or observations. Replace them first with `canonicalize` from `@jeswr/suite-vocab`, as the Health
+app does when it opens a file.
+
+In the profile the patient of a dose is a `health:Patient`, the sector's class for a person in care, and
+not the `core:Person` of observations: the generator takes a class in one composite record only, and
+`health:patient`, a link followed in observations, has to be one in doses too.
+
+## Garmin compatibility
+
+Monthly paths, observation/helper identifiers, clinical types,
 code values, optional schemes, UCUM/QUDT units, metadata predicates and timezone-bearing
 `xsd:dateTime` timestamps are preserved. Measured values now use `xsd:decimal` instead
 of the old `xsd:double`; strict reads reject the legacy datatype until that observation

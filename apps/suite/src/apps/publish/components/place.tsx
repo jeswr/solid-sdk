@@ -2,7 +2,7 @@
 "use client";
 import { useSearchParams } from "next/navigation";
 import { type ComponentProps, type MouseEvent, useCallback, useMemo } from "react";
-import { type PublishPlace, placeHref, readPlace } from "../lib/route";
+import { type PublishPlace, placeHref, readPlace } from "../lib/address";
 
 /** Move without leaving the page: Next keeps `useSearchParams` in step with the history calls. */
 export function goTo(place: PublishPlace, how: "push" | "replace" = "push") {
