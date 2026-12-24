@@ -8,6 +8,7 @@ import {
   sharedItemsFromInbox,
 } from "@jeswr/suite-sdk/shared";
 import { useEffect, useState } from "react";
+import { groupReloads } from "@/lib/pod-reloads";
 import type { PodSession } from "@/lib/session/pod-session";
 
 export interface SharedInbox {
@@ -15,6 +16,9 @@ export interface SharedInbox {
   readonly items?: readonly SharedItem[];
   readonly failure?: SharedInboxFailure;
 }
+
+/** The least time between two reads that changes in the pod ask for. */
+const INBOX_GAP_MS = 1_000;
 
 /** Reads the inbox once per session and again on each session change notification. */
 export function useSharedInbox(session: PodSession): SharedInbox {
@@ -48,12 +52,17 @@ export function useSharedInbox(session: PodSession): SharedInbox {
       .then((next) => {
         if (!controller.signal.aborted) setState({ session, ...next });
       });
-    const unsubscribe = session.subscribe(() => setVersion((value) => value + 1));
-    return () => {
-      controller.abort();
-      unsubscribe();
-    };
+    return () => controller.abort();
   }, [session, version]);
+  useEffect(() => {
+    // The inbox may be anywhere, so any change counts, but a burst is read once or twice.
+    const reloads = groupReloads(async () => setVersion((value) => value + 1), INBOX_GAP_MS);
+    const unsubscribe = session.subscribe(reloads.request);
+    return () => {
+      unsubscribe();
+      reloads.stop();
+    };
+  }, [session]);
   if (state?.session !== session) return {};
   const { session: _owner, ...inbox } = state;
   return inbox;

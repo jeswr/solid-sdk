@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { readNumber } from "@/lib/amounts";
 import { dateLocale } from "@/lib/dates";
 import { METRICS, type MetricKind } from "./model";
 
@@ -79,6 +80,11 @@ export function wholeNumber(text: string): number {
   const grouped = /^\d{1,3}(?:[,.'’\s]\d{2,3})*[,.'’\s]\d{3}$/.test(typed);
   const digits = grouped ? typed.replace(/\D/g, "") : typed;
   return /^\d+$/.test(digits) ? Number(digits) : Number.NaN;
+}
+/** A measure that never reaches a thousand: "75.5" or "75,5". NaN for anything else. */
+export function measuredNumber(text: string): number {
+  const read = readNumber(text, { thousands: false });
+  return read.kind === "number" ? Number(read.value) : Number.NaN;
 }
 /** Whether hours reach a goal in hours. Both were divided from seconds, so compare those. */
 export const reachesHours = (hours: number, goal: number) =>

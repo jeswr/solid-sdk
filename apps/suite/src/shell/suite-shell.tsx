@@ -31,7 +31,7 @@ import { useSuiteEnvironment } from "./environment";
 import { setDocumentTitle } from "./lib/document-title";
 import { parseRailPreferences } from "./lib/preferences";
 import { withCreateActions } from "./lib/registry";
-import type { SearchSource } from "./lib/search-results";
+import { type SearchSource, searchPageHref } from "./lib/search-results";
 import { defaultPreferences } from "./lib/settings-preferences";
 import { NotificationsBell } from "./notifications/notifications-bell";
 import { appRegistry, visibleApps } from "./registry";
@@ -152,7 +152,7 @@ function Frame({
   const area =
     slug !== "home" || pathname === "/home" || pathname.startsWith("/home/")
       ? app?.name
-      : pathname.startsWith("/settings/")
+      : pathname === "/settings" || pathname.startsWith("/settings/")
         ? t("settings.title")
         : undefined;
   const title = app
@@ -281,7 +281,7 @@ function Frame({
           }
           {...(details ? { details } : {})}
           topBar={{
-            appName: app.name,
+            appName: area ?? app.name,
             context,
             contextOnly,
             actions,
@@ -297,11 +297,7 @@ function Frame({
                   {...(suiteWideApps.has(slug) ? {} : { scope: { app: slug, label: app.name } })}
                   {...(searchQuery === undefined ? {} : { query: searchQuery })}
                   onOpen={(result) => navigate(result.href)}
-                  onSeeAll={(query, scope) =>
-                    navigate(
-                      `/search?q=${encodeURIComponent(query)}${scope ? `&scope=${scope}` : ""}`,
-                    )
-                  }
+                  onSeeAll={(query, scope) => navigate(searchPageHref(query, scope))}
                 />
               ),
           }}

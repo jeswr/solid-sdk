@@ -162,10 +162,13 @@ export function Composer({
   // biome-ignore lint/correctness/useExhaustiveDependencies: resizing follows the draft text
   useLayoutEffect(() => {
     const node = field.current;
-    if (node) {
-      node.style.height = "auto";
-      node.style.height = `${Math.min(node.scrollHeight, 192)}px`;
-    }
+    if (!node) return;
+    // Measuring collapses the field: hold the form's height, or the messages above would scroll.
+    const box = form.current;
+    if (box) box.style.minHeight = `${box.offsetHeight}px`;
+    node.style.height = "auto";
+    node.style.height = `${Math.min(node.scrollHeight, 192)}px`;
+    if (box) box.style.minHeight = "";
   }, [draft]);
   const content = joinAttachments(draft.trimEnd(), files);
   const submit = async () => {

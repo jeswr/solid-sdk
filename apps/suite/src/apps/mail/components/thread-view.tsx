@@ -18,6 +18,7 @@ import { ArrowLeft, MailOpen, Star, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { formatDateTime } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import { type MessageView, mailErrorMessage, placesOf } from "../lib/client";
@@ -79,8 +80,6 @@ function person(value: string): { name: string; address?: string } {
   return { name: match[1] || (match[2] as string), address: match[2] as string };
 }
 const names = (people: readonly string[]) => people.map((value) => person(value).name).join(", ");
-const fullDate = (date: Date) =>
-  new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
 
 function MessageCard({
   message,
@@ -132,9 +131,9 @@ function MessageCard({
         <time
           className="mail-muted"
           dateTime={message.date.toISOString()}
-          title={message.date.toLocaleString()}
+          title={formatDateTime(message.date)}
         >
-          {fullDate(message.date)}
+          {formatDateTime(message.date)}
         </time>
       </button>
       {visible && (
@@ -207,7 +206,7 @@ function MessageCard({
                     </>
                   )}
                   <dt>Date</dt>
-                  <dd>{message.date.toLocaleString()}</dd>
+                  <dd>{formatDateTime(message.date)}</dd>
                 </dl>
               }
             />

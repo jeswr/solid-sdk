@@ -204,6 +204,7 @@ test.describe("on a touch screen", () => {
 
 test("demo Chat composer inserts and sends a resource chip", async ({ page }) => {
   await page.goto("/chat/new");
+  await page.getByRole("button", { name: /^Make it a room/ }).click();
   await page.getByRole("textbox", { name: "Room name", exact: true }).fill("Chip chat");
   await page.getByRole("button", { name: "Create room", exact: true }).click();
   const message = page.getByRole("textbox", { name: "Message", exact: true });

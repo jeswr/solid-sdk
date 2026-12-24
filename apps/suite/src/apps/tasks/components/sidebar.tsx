@@ -551,7 +551,7 @@ export function TasksSidebar() {
       >
         <Button type="submit" className="tsk-primary-add">
           <Plus size={18} aria-hidden="true" />
-          Add task
+          New task
         </Button>
       </form>
       <h2 className="tsk-nav-heading">Views</h2>

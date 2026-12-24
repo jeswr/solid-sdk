@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { fadedIn } from "../axe-results";
 import { seedDemoSession } from "../demo-session";
 
 test.use({ locale: "en-GB" });
@@ -30,6 +31,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function accessible(page: Page) {
+  await fadedIn(page);
   const result = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
     .analyze();

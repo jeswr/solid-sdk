@@ -81,6 +81,7 @@ it("sends no invitation without notifyAgents, and the invite step says to share 
   expect(room.invitations).toEqual([]);
   expect(fetch.mock.calls.some(([url]) => String(url).startsWith("https://bob."))).toBe(false);
   await mount(h(ChatProvider, { session: demo(pod), children: h(NewRoomPage) }));
+  await click(document.querySelector(".chat-as-room") as HTMLElement);
   await fill(
     document.querySelector('input[placeholder="e.g. Book club"]') as HTMLInputElement,
     "Invited room",

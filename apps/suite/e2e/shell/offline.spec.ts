@@ -60,7 +60,7 @@ test("offline: pill, one-time hint, reconnecting, saved pages and the /offline f
   await page.goto("/notifications");
   await expect.poll(() => savedPage(page, "/notifications")).toBe(true);
 
-  const offlinePill = page.getByRole("button", { name: "Offline — showing saved copies" });
+  const offlinePill = page.getByRole("button", { name: "Offline", exact: true });
   await expect(offlinePill).toHaveCount(0);
   await context.setOffline(true);
   await expect(offlinePill).toBeVisible();

@@ -24,7 +24,8 @@
   flex: none;
   color: var(--foreground-muted);
 }
-.field .scope {
+/* The class twice: the button's own utilities come later. */
+.scope.scope {
   flex: none;
   height: 28px;
   min-height: 28px;
@@ -163,6 +164,14 @@
   background: var(--popover);
   color: var(--popover-foreground);
   box-shadow: var(--shadow-md);
+}
+.everywhere ul {
+  max-height: 52dvh;
+  margin: 0 0 4px;
+  padding: 0 0 4px;
+  overflow: auto;
+  border-bottom: 1px solid var(--border);
+  list-style: none;
 }
 .everywhere a {
   display: flex;

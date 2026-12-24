@@ -26,7 +26,7 @@ const fixture = vi.hoisted(() => ({
   browser: { online: vi.fn(), offline: vi.fn() },
   probe: vi.fn(async () => true),
   session: null as null | { storage: unknown; adapter?: unknown },
-  toast: vi.fn(),
+  toast: Object.assign(vi.fn(), { dismiss: vi.fn() }),
 }));
 vi.mock("../src/shell/session/accounts-provider", () => ({ useAccounts: () => fixture.account }));
 vi.mock("../src/shell/settings/preferences", () => ({ useAllPreferences: () => fixture.settings }));
@@ -86,6 +86,7 @@ beforeEach(() => {
   fixture.remember.mockClear();
   fixture.session = null;
   fixture.toast.mockClear();
+  fixture.toast.dismiss.mockClear();
   fixture.settings.update.mockClear();
   fixture.settings.preferences.offlineHintSeen = true;
   fixture.account.active.kind = "demo";
@@ -438,13 +439,16 @@ it("uses the signed-in session's outbox and flushes it only once its storage is 
 
 it("explains offline use once per account, the first time it goes offline", async () => {
   fixture.settings.preferences.offlineHintSeen = false;
+  fixture.toast.mockReturnValueOnce("hint");
   const view = render(h(OfflineProvider, { children: h(Snapshot) }));
   expect(fixture.toast).not.toHaveBeenCalled();
   await connection("offline");
   expect(fixture.toast).toHaveBeenCalledWith(OFFLINE_HINT, { duration: 8000 });
   expect(fixture.settings.update).toHaveBeenCalledWith("offlineHintSeen", true);
+  expect(fixture.toast.dismiss).not.toHaveBeenCalled();
   // The preference write may lag: this tab never repeats the hint for the same account.
   await connection("online");
+  expect(fixture.toast.dismiss).toHaveBeenCalledExactlyOnceWith("hint");
   await connection("offline");
   view.rerender(h(OfflineProvider, { children: h(Snapshot) }));
   expect(fixture.toast).toHaveBeenCalledOnce();

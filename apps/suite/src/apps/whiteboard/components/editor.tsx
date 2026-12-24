@@ -131,6 +131,8 @@ const PREVIEW = { preview: true };
 const NOTE_SIZE = 180;
 /** How far a pointer moves, on screen, before a press becomes a drag. */
 const SLOP = 4;
+/** After a closing dialog has given its focus back. */
+const CANVAS_FOCUS_MS = 50;
 const LIMIT_NOTICE = "Couldn’t draw this shape. Check the board limits.";
 const FULL_NOTICE = "This board is full. Delete some shapes to add more.";
 interface Gesture {
@@ -278,6 +280,16 @@ export function BoardEditor({
   const opening = useRef(() => {});
   opening.current = () => fitTo(board.scene);
   useLayoutEffect(() => opening.current(), []);
+  // The tool keys work from the canvas, so it takes the focus once whatever opened the board has
+  // let go of it: a dialog that closes gives it back to a button that may be gone.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const { activeElement } = document;
+      if (!activeElement || activeElement === document.body)
+        root.current?.focus({ preventScroll: true });
+    }, CANVAS_FOCUS_MS);
+    return () => clearTimeout(timer);
+  }, []);
 
   const callbacks = useRef({ onChange, retain, onCopy, onDeleted });
   callbacks.current = { onChange, retain, onCopy, onDeleted };

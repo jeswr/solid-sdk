@@ -38,9 +38,7 @@ function Properties({ data, keys }: TypedRendererProps & { keys?: readonly strin
         </div>
       ))}
     </dl>
-  ) : (
-    <p className="suite-muted">No additional details</p>
-  );
+  ) : null;
 }
 function safeImage(value: string): string | undefined {
   if (value.startsWith("/") && !value.startsWith("//")) return value;

@@ -2,7 +2,12 @@
 // @vitest-environment jsdom
 
 import { readGrants, removeGrant } from "@jeswr/pod-access/roles";
-import { GROUPS_UNVERIFIED, type GroupDirectory, type UnverifiedFolder } from "@jeswr/suite-groups";
+import {
+  GROUP_UNSAFE,
+  GROUPS_UNVERIFIED,
+  type GroupDirectory,
+  type UnverifiedFolder,
+} from "@jeswr/suite-groups";
 import { PeoplePicker, type SharingPerson } from "@jeswr/suite-ui";
 import { type ComponentProps, useRef, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -43,6 +48,15 @@ vi.mock("@jeswr/pod-access/roles", () => ({
   removeGrant: vi.fn(),
   removeCopiedGrants: vi.fn(),
 }));
+// jsdom has none, and the options menu measures its button.
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+);
 afterEach(cleanup);
 /** The share dialog's half of group sharing: one picker, one role and one button drive it. */
 function GroupSharingHost(props: ComponentProps<typeof GroupSharing>) {
@@ -98,6 +112,18 @@ const context = {
   fetch: session.fetch,
   isActiveAccount: () => true,
 } as unknown as AccountsContextValue;
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+async function chooseDelete(row: HTMLElement, name: string) {
+  const menu = within(row).getByRole("button", { name: `Options for ${name}` });
+  fireEvent.keyDown(menu, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+}
 function setup() {
   vi.mocked(readGrants).mockClear();
   const groups = [
@@ -131,6 +157,8 @@ function setup() {
     rename: vi.fn(),
     unverified: vi.fn(async (): Promise<UnverifiedFolder[]> => []),
     verifyFolder: vi.fn(async () => {}),
+    repairable: vi.fn(async () => false),
+    repairAccess: vi.fn(async () => {}),
   };
   vi.mocked(groupDirectory).mockResolvedValue(directory as unknown as GroupDirectory);
   vi.mocked(readGrants).mockResolvedValue({
@@ -158,12 +186,87 @@ it("creates a group and shows a grants warning before deletion", async () => {
   });
   fireEvent.click(within(create).getByRole("button", { name: "Create group" }));
   const group = await screen.findByRole("region", { name: "Book club" });
-  fireEvent.click(within(group).getByRole("button", { name: "Delete Book club" }));
-  const review = await screen.findByRole("region", { name: "Delete group review" });
-  expect(within(review).getByText(`${root}drive/notes.md`)).toBeTruthy();
+  // One row: its name and size. Everything else waits in the menu or the opened row.
+  expect(
+    within(group).getByRole("button", { name: /^Book club/, expanded: false }).textContent,
+  ).toBe("Book club0 members");
+  expect(within(group).queryByRole("textbox", { name: "Group name" })).toBeNull();
+  // The question shows at once; what the group can open follows, and only then can it go.
+  const scan = deferred<{ group: string; resources: string[] }>();
+  directory.grants.mockReturnValueOnce(scan.promise);
+  await chooseDelete(group, "Book club");
+  const question = await screen.findByRole("alertdialog", { name: 'Delete "Book club"?' });
+  const confirm = within(question).getByRole("button", {
+    name: "Delete group",
+  }) as HTMLButtonElement;
+  expect(confirm.disabled).toBe(true);
+  expect(within(question).getByRole("status").textContent).toContain("Checking");
+  scan.resolve({ group: `${root}groups/new.ttl#this`, resources: [`${root}drive/my%20notes.md`] });
+  expect(await within(question).findByText("drive/my notes.md")).toBeTruthy();
   expect(directory.delete).not.toHaveBeenCalled();
-  fireEvent.click(within(review).getByRole("button", { name: "Remove grants and delete group" }));
+  fireEvent.click(confirm);
   await waitFor(() => expect(directory.delete).toHaveBeenCalledTimes(1));
+  expect((await screen.findByText('Deleted "Book club".')).getAttribute("role")).toBe("status");
+  expect(screen.queryByRole("region", { name: "Book club" })).toBeNull();
+});
+it("cancels a deletion, and says why a group can't be checked", async () => {
+  const directory = setup();
+  renderSettings();
+  const family = await screen.findByRole("region", { name: "Family" });
+  directory.grants.mockResolvedValueOnce({ group: "", resources: [] });
+  await chooseDelete(family, "Family");
+  const question = await screen.findByRole("alertdialog");
+  expect(
+    await within(question).findByText("You haven't shared anything with this group."),
+  ).toBeTruthy();
+  fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  directory.grants.mockRejectedValueOnce(new Error("The grants scan is incomplete"));
+  await chooseDelete(family, "Family");
+  expect((await screen.findByRole("alert")).textContent).toBe("The grants scan is incomplete");
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(directory.delete).not.toHaveBeenCalled();
+});
+it("offers to repair a groups folder that lost its public access, and says when it did", async () => {
+  const directory = setup();
+  directory.list.mockRejectedValueOnce(new Error(GROUP_UNSAFE));
+  directory.repairable.mockResolvedValueOnce(true);
+  renderSettings();
+  const repair = await screen.findByRole("region", { name: "Repair group sharing" });
+  expect(repair.textContent).toContain("lets anyone read the names and members of your groups");
+  // It is broken, not empty, and the button replaces a message nobody could act on.
+  expect(screen.queryByText("No groups yet.")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(directory.repairAccess).not.toHaveBeenCalled();
+  fireEvent.click(within(repair).getByRole("button", { name: "Repair group access" }));
+  const done = await screen.findByText("Group sharing repaired.");
+  await waitFor(() => expect(document.activeElement).toBe(done));
+  expect(directory.repairAccess).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("region", { name: "Repair group sharing" })).toBeNull();
+  expect(await screen.findByRole("region", { name: "Family" })).toBeTruthy();
+});
+it.each([
+  ["it lacks more than that", async () => false],
+  [
+    "that can't be found out",
+    async () => {
+      throw new Error("Offline");
+    },
+  ],
+])("offers no repair for an unsafe groups folder when %s", async (_name, repairable) => {
+  const directory = setup();
+  directory.list.mockRejectedValueOnce(new Error(GROUP_UNSAFE));
+  directory.repairable.mockImplementationOnce(repairable);
+  renderSettings();
+  expect((await screen.findByRole("alert")).textContent).toBe(GROUP_UNSAFE);
+  expect(screen.queryByRole("button", { name: "Repair group access" })).toBeNull();
+});
+it("points from the share dialog to the settings when group sharing is broken", async () => {
+  const directory = setup();
+  directory.list.mockRejectedValueOnce(new Error(GROUP_UNSAFE));
+  render(<GroupSharingHost session={session} url={`${root}drive/file.txt`} />);
+  expect(await screen.findByText(/Group sharing has stopped working/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Manage groups & family" })).toBeTruthy();
 });
 const groupFolder = (overrides: Partial<UnverifiedFolder> = {}): UnverifiedFolder => ({
   folder: "groups",
@@ -558,8 +661,9 @@ it("edits membership, renames groups and resumes Family setup", async () => {
     </AccountsContext.Provider>,
   );
   const family = await screen.findByRole("region", { name: "Family" });
-  expect(screen.getByText(/member WebIDs are publicly readable/)).toBeTruthy();
-  fireEvent.change(within(family).getByLabelText("Group name for Family"), {
+  expect(screen.getByText(/Anyone can read the names of your groups/)).toBeTruthy();
+  fireEvent.click(within(family).getByRole("button", { name: /^Family/ }));
+  fireEvent.change(within(family).getByLabelText("Group name"), {
     target: { value: "Our family" },
   });
   fireEvent.click(within(family).getByRole("button", { name: "Rename" }));
@@ -584,7 +688,7 @@ it("edits membership, renames groups and resumes Family setup", async () => {
   await waitFor(() => expect((input as HTMLInputElement).disabled).toBe(false));
   fireEvent.change(input, { target: { value: "https://carol.example/#me" } });
   fireEvent.click(within(family).getByRole("button", { name: "Add person" }));
-  fireEvent.click(within(family).getByRole("button", { name: "Add members to Family" }));
+  fireEvent.click(within(family).getByRole("button", { name: "Add to Family" }));
   await waitFor(() =>
     expect(directory.addMember).toHaveBeenCalledWith(
       `${root}groups/family.ttl#this`,
@@ -592,7 +696,7 @@ it("edits membership, renames groups and resumes Family setup", async () => {
     ),
   );
   const setupButton = within(family).getByRole("button", {
-    name: "Finish Family setup / invite new members",
+    name: "Save and invite new members",
   });
   await waitFor(() => expect((setupButton as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(setupButton);

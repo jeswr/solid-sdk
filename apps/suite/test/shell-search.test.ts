@@ -20,7 +20,7 @@ const result = (id: string, rest: Partial<SearchResult> = {}): SearchResult => (
   ...rest,
 });
 describe("search result ordering", () => {
-  it("groups by the documented type order and caps at five without changing relevance", () => {
+  it("puts the group of the best match first and caps at five without changing relevance", () => {
     const files = Array.from({ length: 8 }, (_, i) => result(String(i)));
     const groups = groupSearchResults([
       result("data", { type: "data" }),
@@ -30,13 +30,13 @@ describe("search result ordering", () => {
       result("document", { type: "document" }),
     ]);
     expect(groups.map((group) => group.label)).toEqual([
-      "Files",
-      "Documents",
-      "Tasks",
-      "People",
       "Data",
+      "People",
+      "Files",
+      "Tasks",
+      "Documents",
     ]);
-    expect(groups[0]?.results).toEqual(files.slice(0, 5));
+    expect(groups[2]?.results).toEqual(files.slice(0, 5));
     expect(files).toHaveLength(8);
   });
   it("omits empty groups and handles custom, zero and negative caps", () => {

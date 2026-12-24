@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
-import { type TypedViewData, typedViewRegistry } from "@jeswr/suite-ui";
+import { type TypedProperty, type TypedViewData, typedViewRegistry } from "@jeswr/suite-ui";
 import { canonicalize, NS } from "@jeswr/suite-vocab";
-import { dateLocale } from "@/lib/dates";
+import { dateLocale, formatDay, formatDays } from "@/lib/dates";
 import { encodeRef } from "../../../lib/refs";
 import { type DomainItem, nameFromUrl, sortItems } from "../lib/model/discovery";
 import type { DataCategory, HomeApp } from "../lib/model/domains";
@@ -167,13 +168,69 @@ const CARD_FIELDS = new Map<string, readonly string[]>([
 /** Properties that name a record, so a card's heading already shows them. */
 const NAMES = /(?:name|title|label|summary|headline|fn)$/i;
 
+/** When a record was made or changed says little about it, so only a type's own fields show it. */
+const TIMESTAMPS = new Set(["created", "modified"]);
+
+const fact = (key: string, label: string, value: string | undefined): TypedProperty[] =>
+  value?.trim() ? [{ key, label, values: [value.trim()] }] : [];
+
+/** The one or two things worth knowing at a glance about a record, by its type. */
+function cardFacts(item: DomainItem): TypedProperty[] {
+  const node = subjectOf(item.dataset, item.subject);
+  const text = (name: string) => node.texts(NS.SCHEMA + name)[0];
+  /** The calendar day a date or date-time was written with. */
+  const day = (name: string) => /^\d{4}-\d{2}-\d{2}/.exec(text(name) ?? "")?.[0];
+  switch (item.dataType?.id) {
+    case "wallet":
+    case "identity":
+    case "drivers-licence": {
+      const expires = day("expires") ?? day("validUntil");
+      const past = expires !== undefined && expires < new Date().toISOString().slice(0, 10);
+      return [
+        ...fact("expires", past ? "Expired" : "Expires", expires && formatDay(expires)),
+        ...fact("issuer", "From", node.texts("https://jeswr.org/ns/wallet#issuerName")[0]),
+      ];
+    }
+    case "trips": {
+      const start = day("startDate");
+      const end = day("endDate");
+      return [
+        ...fact(
+          "dates",
+          "Dates",
+          start && end ? formatDays(start, end) : start && formatDay(start),
+        ),
+        ...fact("destination", "Destination", text("touristDestination")),
+      ];
+    }
+    case "places":
+      return fact("address", "Address", text("address"));
+    case "journal":
+      return fact("written", "Written", node.created && formatDay(new Date(node.created)));
+    case "files":
+    case "spreadsheets":
+    case "presentations":
+      return fact("changed", "Last changed", item.modified && formatDay(new Date(item.modified)));
+    default:
+      return [];
+  }
+}
+
 /** Raw identifiers never become visible card fields, including user-supplied literals. */
 export function cardView(item: DomainItem, view: TypedViewData): TypedViewData {
   const rendererType = view.types.find((type) => typedViewRegistry.has(type));
   const fields = rendererType && CARD_FIELDS.get(canonicalize(rendererType));
   const properties = fields
     ? fields.flatMap((key) => view.properties.filter((property) => property.key === key))
-    : view.properties;
+    : [
+        ...cardFacts(item),
+        ...view.properties.filter(
+          ({ key }) =>
+            !TIMESTAMPS.has(key) &&
+            // A trip's dates are one fact, above.
+            !(item.dataType?.id === "trips" && ["start", "end"].includes(key)),
+        ),
+      ];
   return {
     types: view.types,
     title: itemTitle(item),

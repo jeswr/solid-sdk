@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { AppSlug } from "@jeswr/suite-ui";
+import { rankResults } from "../lib/search-rank";
 import type { SearchSource } from "../lib/search-results";
 import { createLocalSearchSource, type LocalSearchItem } from "./local-source";
 
@@ -24,7 +25,7 @@ export function withoutDocument(opened: readonly AppItems[], url: string): reado
   return opened.map((entry) => ({ ...entry, items: entry.items.filter(kept) }));
 }
 
-/** Search what open apps have loaded, before what `base` knows about the rest of the storage. */
+/** Search what open apps have loaded, and what `base` knows about the rest of the storage. */
 export function withAppItems(base: SearchSource, opened: readonly AppItems[]): SearchSource {
   if (!opened.length) return base;
   const own = opened.map(({ app, items, extra }) => ({
@@ -51,7 +52,7 @@ export function withAppItems(base: SearchSource, opened: readonly AppItems[]): S
       const stored = rest.results.filter((result) => !known.has(documentOf(result)));
       const listed = new Set([...known, ...stored.map(documentOf)]);
       const others = from(true).filter((result) => !listed.has(documentOf(result)));
-      return { ...rest, results: [...mine, ...stored, ...others] };
+      return { ...rest, results: rankResults(query, [...mine, ...stored, ...others]) };
     },
   };
 }

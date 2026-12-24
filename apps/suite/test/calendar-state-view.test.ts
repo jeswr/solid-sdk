@@ -38,6 +38,7 @@ import {
   viewForKey,
   visibleRange,
 } from "../src/apps/calendar/state/view";
+import { setDateLocale } from "../src/lib/dates";
 
 /** Hex colour fixture built at runtime so the suite token gate only flags real styles. */
 const hex = (digits: string) => `#${digits}`;
@@ -311,10 +312,16 @@ describe("viewForKey", () => {
 
 describe("phone and new-event helpers", () => {
   it("shortens a phone's title to the days it shows", () => {
+    // Which space goes around the dash depends on the language data of the runtime.
+    const plain = (title: string) => title.replace(/\u2009/g, " ");
     expect(rangeTitle("month", "2026-12-23", 1, true)).toBe("December 2026");
     expect(rangeTitle("day", "2026-12-23", 1, true)).toBe("Wed 23 Dec");
-    expect(rangeTitle("week", "2026-12-23", 1, true)).toBe("21 – 27 Dec");
-    expect(rangeTitle("week", "2026-12-30", 1, true)).toBe("28 Dec – 3 Jan");
+    expect(plain(rangeTitle("week", "2026-12-23", 1, true))).toBe("21 – 27 Dec");
+    expect(plain(rangeTitle("week", "2026-12-30", 1, true))).toBe("28 Dec – 3 Jan");
+    setDateLocale("en-US");
+    expect(plain(rangeTitle("week", "2026-12-23", 0, true))).toBe("Dec 20 – 26");
+    expect(plain(rangeTitle("week", "2026-12-30", 0, true))).toBe("Dec 27 – Jan 2");
+    setDateLocale(undefined);
   });
   it("takes the first day of the week from the first language that names a region", () => {
     expect(browserWeekStart(["en-GB"])).toBe(1);

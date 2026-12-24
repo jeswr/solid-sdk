@@ -17,7 +17,6 @@ export function UploadDock() {
   const active = tasks.filter((task) => task.status === "queued" || task.status === "uploading");
   const done = tasks.filter((task) => task.status === "done");
   const failed = tasks.filter((task) => task.status === "failed");
-  const reported = useRef(new Set<string>());
   const reportedFailures = useRef(new Set<string>());
   const reportedWarnings = useRef(new Set<string>());
   const toggle = useRef<HTMLButtonElement>(null);
@@ -41,18 +40,7 @@ export function UploadDock() {
     restore?.();
   });
 
-  // "Uploaded {n} files" once a batch settles.
-  useEffect(() => {
-    if (active.length > 0) return;
-    const fresh = done.filter((task) => !reported.current.has(task.id));
-    if (fresh.length === 0) return;
-    for (const task of fresh) reported.current.add(task.id);
-    const [first] = fresh;
-    toast.success(
-      fresh.length === 1 && first ? `Uploaded ${first.name}` : `Uploaded ${fresh.length} files`,
-    );
-  }, [active.length, done]);
-
+  // The dock says itself that a batch is complete: a message as well would cover the files.
   useEffect(() => {
     const current = new Set(failed.map((task) => task.id));
     for (const id of reportedFailures.current)

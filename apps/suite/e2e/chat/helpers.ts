@@ -40,6 +40,7 @@ export async function resetChatDemo(page: Page) {
 }
 export async function createRoom(page: Page, name = "Book club") {
   await page.goto("/chat/new");
+  await page.getByRole("button", { name: /^Make it a room/ }).click();
   await page.getByRole("textbox", { name: "Room name", exact: true }).fill(name);
   await page.getByRole("button", { name: "Create room", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "New conversation", exact: true })).toBeHidden();

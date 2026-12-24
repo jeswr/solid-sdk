@@ -13,6 +13,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { changeTouches, groupReloads } from "@/lib/pod-reloads";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
 import { ExtensionSessionError } from "@/lib/session/extension-pod-session";
 import type { PodSession } from "@/lib/session/pod-session";
@@ -59,9 +60,16 @@ export function WalletProvider({
       await controller.refresh();
       if (!live) return;
       const state = controller;
-      unsubscribe = session.subscribe(() => {
-        if (state.getSnapshot().busy.length === 0) void state.refresh();
+      const folder = new URL("wallet/", session.storageUrl).href;
+      const reloads = groupReloads(() => state.refresh());
+      const stop = session.subscribe((url) => {
+        if (state.getSnapshot().busy.length === 0 && changeTouches(url, [folder]))
+          reloads.request();
       });
+      unsubscribe = () => {
+        stop();
+        reloads.stop();
+      };
     })().catch((error) => {
       if (live) setResult({ error });
     });

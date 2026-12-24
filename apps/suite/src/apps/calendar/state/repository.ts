@@ -74,6 +74,17 @@ function privacyChecks(account: CalendarAccount): CalendarPrivacyChecks {
   });
   return { verify: checks.verifyPrivateDestination, confirm: checks.confirmPrivateWrite };
 }
+/** Whether a new event in the calendar would be the owner's alone. Not known counts as no. */
+export async function isPrivateCalendar(
+  account: CalendarAccount,
+  calendar: Pick<CalendarInfo, "container">,
+): Promise<boolean> {
+  try {
+    return await privacyChecks(account).verify(new URL("events.ttl", calendar.container).href);
+  } catch {
+    return false;
+  }
+}
 /** Any refusal, rejection or unreadable policy fails closed. */
 async function requirePrivate(prove: () => Promise<boolean>): Promise<void> {
   try {

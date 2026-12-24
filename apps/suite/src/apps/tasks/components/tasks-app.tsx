@@ -270,6 +270,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
       <AppFrame
         app="tasks"
         flush
+        {...(pathname === "/tasks/search" ? { searchQuery: params.get("q") ?? "" } : {})}
         sidebar={<TasksSidebar />}
         details={details}
         detailsReturnFocus={detailsReturnFocus}
@@ -322,7 +323,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
           <button
             type="button"
             className="tsk-fab"
-            aria-label="Add task"
+            aria-label="New task"
             onClick={() => dispatchEvent(new Event("tasks:quick-add"))}
           >
             <Plus size={26} aria-hidden="true" />

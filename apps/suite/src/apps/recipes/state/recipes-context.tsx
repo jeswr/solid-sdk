@@ -15,7 +15,9 @@ import {
 } from "react";
 import { askWhileSaving } from "@/lib/ask-while-saving";
 import { lendFirstLoad } from "@/lib/lend-first-load";
+import { reloadOnChange } from "@/lib/pod-reloads";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
 import { reportUnsaved } from "@/shell/lib/unsaved";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
 import { ensureSample } from "../demo/sample";
@@ -77,9 +79,7 @@ export function RecipesProvider({
         );
         opened = { state, pictures: createPictures(recipes), session };
         setBox(opened);
-        stop = session.subscribe(() => {
-          void state.refresh();
-        });
+        stop = reloadOnChange(session, () => state.refresh());
         await state.refresh(take);
       })
       .catch(() => {
@@ -102,6 +102,7 @@ export function RecipesProvider({
   return <Context value={box}>{children}</Context>;
 }
 export function useRecipes() {
+  useDateRefresh();
   const box = useContext(Context);
   if (!box) throw new Error("RecipesProvider is required");
   const { state, pictures, session } = box;

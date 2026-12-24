@@ -9,7 +9,7 @@ import { encodeRef } from "../../lib/refs";
 import type { SearchResponse, SearchResult } from "../lib/search-results";
 
 /** A search row; the suite's own index knows every type of an item, a search service one. */
-export type PodResult = SdkResult & { readonly types?: readonly string[] };
+export type PodResult = SdkResult & { readonly types?: readonly string[]; readonly due?: Date };
 /** The account whose storage was searched. */
 export interface ResultAccount {
   readonly storageUrl: string;
@@ -67,6 +67,7 @@ export function podSearchResult(result: PodResult, account?: ResultAccount): Sea
     app,
     parent: result.parent,
     ...(result.modified ? { modified: result.modified } : {}),
+    ...(result.due ? { due: result.due } : {}),
   };
   if (!account || !result.url.startsWith(account.storageUrl)) return row;
   const { parent, ...known } = row;

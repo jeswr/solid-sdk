@@ -203,7 +203,8 @@
   margin-bottom: var(--space-2);
   text-decoration: underline;
 }
-.mon-duplicate-label {
+.mon-duplicate-label,
+.mon-suggested-label {
   display: block;
   font-size: var(--text-xs);
   color: var(--foreground-muted);
@@ -839,7 +840,7 @@
   width: 56px;
   height: 56px;
   border: 0;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-full);
   background: var(--primary);
   color: var(--primary-foreground);
   box-shadow: var(--shadow-3);

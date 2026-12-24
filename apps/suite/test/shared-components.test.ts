@@ -98,6 +98,22 @@ it("Home shows the latest five with real links and the shared page filters and r
   await view.unmount();
 });
 
+it("says that a shared calendar or event can't be opened in Calendar yet", async () => {
+  const [first, second, third] = state.items as [SharedItem, SharedItem, SharedItem];
+  state.items = [
+    { ...first, url: "https://bob.example/calendar/work.ttl", app: "calendar", kind: "calendar" },
+    { ...second, url: "https://bob.example/calendar/1.ttl", app: "calendar", kind: "event" },
+    third,
+  ];
+  const card = await mount(h(SharedCard));
+  const rows = [...card.host.querySelectorAll("li")];
+  expect(rows[0]?.textContent).toContain("Shared calendars can't be opened in Calendar yet.");
+  expect(rows[0]?.querySelector("a")?.getAttribute("href")).toMatch(/^\/drive\/p\//);
+  expect(rows[1]?.textContent).toContain("Shared events can't be opened in Calendar yet.");
+  expect(rows[2]?.textContent).not.toContain("can't be opened");
+  await card.unmount();
+});
+
 // 504-F9: focus, announcements and Undo after Remove.
 it("moves focus after Remove, announces each removal and offers Undo for a local hide", async () => {
   const removeFirst = () => {

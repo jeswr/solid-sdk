@@ -123,10 +123,14 @@ test("People: keyboard toggle, inherited confirmation, saved policy and Undo; Ma
     name: "Make private?",
     exact: true,
   });
-  await expect(removePublic).toContainText("Remove the public and signed-in access found so far.");
+  await expect(removePublic).toContainText("Remove all other public and signed-in access.");
   await removePublic.getByRole("button", { name: "Remove access", exact: true }).focus();
   await page.keyboard.press("Enter");
-  await expect(publicCard).toHaveCount(0);
+  // Group sharing needs its folder public, so only that stays, as a note without a switch.
+  await expect(publicCard.getByRole("switch")).toHaveCount(0);
+  await expect(publicCard).toContainText(
+    "Names and members of your groups: public, needed for group sharing.",
+  );
   await expect(card(page, "Anyone signed in")).toHaveCount(0);
   await expect
     .poll(() => savedText(page, `${ROOT}drive/Photos/sunset.png.acl`))
@@ -177,9 +181,8 @@ test("Revoke all and r shortcut list data types and remove all former lines", as
     name: "Remove all access for Bob Meadow?",
     exact: true,
   });
-  // The demo pod is larger than one check covers, so the copy says what it can't answer for.
   await expect(confirm).toContainText(
-    "This removes the access to Files (everything in Work) that was given to Bob Meadow. Some of your pod couldn't be checked, so there may be access this doesn't remove.",
+    "Bob Meadow will no longer be able to see or change Files (everything in Work).",
   );
   await expect(confirm).toContainText(`Account ID: ${BOB}`);
   await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -190,9 +193,7 @@ test("Revoke all and r shortcut list data types and remove all former lines", as
   await expect(bob).toHaveCount(0);
   await expect.poll(() => savedText(page, `${ROOT}drive/Work/.acl`)).not.toContain(BOB);
   await expect(
-    page
-      .locator("[data-sonner-toast]")
-      .filter({ hasText: "The access given to Bob Meadow was removed" }),
+    page.locator("[data-sonner-toast]").filter({ hasText: "Bob Meadow no longer has access" }),
   ).toBeVisible();
   await accessible(page);
   await page.reload();

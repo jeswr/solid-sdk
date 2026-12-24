@@ -4,9 +4,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   answerLeaving,
   LEAVE_QUESTION,
+  leaveBy,
   leaveByBack,
   leavingNeedsWarning,
   mayLeave,
+  SAVE_WAIT_MS,
   warnBeforeLeaving,
 } from "../../src/shell/lib/leave-warning";
 
@@ -21,7 +23,14 @@ const guard = (unsaved?: () => boolean, options?: { within?: string }) => {
 /** Moves through the real jsdom history, which changes the address and reports it later. */
 async function move(delta: number) {
   history.go(delta);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settled();
+}
+/**
+ * Lets jsdom finish a move, and a return it causes: each is a few timers, one started by the other,
+ * so several short waits in a row hold on a busy machine where one longer wait does not.
+ */
+async function settled() {
+  for (let turn = 0; turn < 8; turn += 1) await new Promise((resolve) => setTimeout(resolve, 3));
 }
 
 beforeEach(() => {
@@ -246,7 +255,7 @@ it("work that goes on within its app asks only when Back leaves that app", async
   await move(-1);
   expect(location.pathname).toBe("/photos/a/1");
   leaveByBack();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settled();
   expect(location.pathname).toBe("/photos");
   expect(confirm).not.toHaveBeenCalled();
   expect(router).toHaveBeenCalledTimes(2);
@@ -262,4 +271,76 @@ it("a page whose name only starts like the app's is outside it", async () => {
   guard(undefined, { within: "/li" });
   await move(-1);
   expect(confirm).toHaveBeenCalledOnce();
+});
+
+const deferred = () => {
+  let answer!: (saved: boolean) => void;
+  const promise = new Promise<boolean>((resolve) => {
+    answer = resolve;
+  });
+  return { promise, answer };
+};
+
+it("Back saves work that can be saved and then goes, without a question", async () => {
+  const save = deferred();
+  let unsaved = true;
+  releases.push(warnBeforeLeaving(() => unsaved, { save: () => save.promise }));
+  await move(-1);
+  // A second Back while saving is no second question.
+  await move(-1);
+  expect(router).not.toHaveBeenCalled();
+  unsaved = false;
+  save.answer(true);
+  await settled();
+  expect(confirm).not.toHaveBeenCalled();
+  expect(router).toHaveBeenCalledOnce();
+  expect(location.pathname).toBe("/list");
+});
+
+it("Back asks when the save fails, and staying keeps the page", async () => {
+  await move(-1);
+  router.mockClear();
+  releases.push(warnBeforeLeaving(() => true, { save: () => Promise.reject(new Error("No")) }));
+  confirm.mockReturnValueOnce(false).mockReturnValueOnce(true);
+  await move(-1);
+  await settled();
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(location.pathname).toBe("/form");
+  expect(router).not.toHaveBeenCalled();
+  await move(-1);
+  await settled();
+  expect(location.pathname).toBe("/list");
+  expect(router).toHaveBeenCalledOnce();
+});
+
+it("moves by a link once saved, asks when saving fails, and only the last move counts", async () => {
+  const go = vi.fn();
+  const load = vi.fn();
+  const first = deferred();
+  const saves = [first.promise, Promise.resolve(true), Promise.resolve(false)];
+  releases.push(warnBeforeLeaving(() => true, { save: () => saves.shift() as Promise<boolean> }));
+  const stale = vi.fn();
+  leaveBy(stale, load);
+  leaveBy(go, load);
+  first.answer(true);
+  await settled();
+  expect(stale).not.toHaveBeenCalled();
+  expect(go).toHaveBeenCalledOnce();
+  leaveBy(go, load);
+  await settled();
+  expect(go).toHaveBeenCalledOnce();
+  expect(load).toHaveBeenCalledOnce();
+  // Something else on the page that can't be saved still asks at once.
+  guard();
+  leaveBy(go, load);
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+it("stops waiting for a save that hangs, and asks", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const load = vi.fn();
+  releases.push(warnBeforeLeaving(() => true, { save: () => new Promise(() => {}) }));
+  leaveBy(vi.fn(), load);
+  await vi.advanceTimersByTimeAsync(SAVE_WAIT_MS);
+  expect(load).toHaveBeenCalledOnce();
 });

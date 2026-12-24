@@ -9,6 +9,7 @@
  * queue. Screens read it through {@link useDrive} and {@link useFolder}.
  */
 
+import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { toast } from "@jeswr/suite-ui";
 import { termsEqual } from "@jeswr/suite-vocab";
 import {
@@ -84,7 +85,12 @@ const DriveContext = createContext<DriveContextValue | undefined>(undefined);
 
 export class DriveRootDiscoveryError extends Error {
   constructor(cause: unknown) {
-    super("Can't read your Drive type index. Check your access and retry.", { cause });
+    // Only a refusal says something about access: a request that got no answer does not.
+    const refused = cause instanceof RdfFetchError && [401, 403].includes(cause.status ?? 0);
+    super(
+      `Can't look up your Drive folder. ${refused ? "Check your access and try again." : "Try again."}`,
+      { cause },
+    );
   }
 }
 

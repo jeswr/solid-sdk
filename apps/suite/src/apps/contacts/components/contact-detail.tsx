@@ -4,13 +4,6 @@
 "use client";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogTitle,
   Button,
   DropdownMenu,
   DropdownMenuContent,
@@ -87,13 +80,11 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
   const { record } = useUsage();
   const session = usePodSessionState();
   const forgetRecent = useForgetRecent();
-  const [confirm, setConfirm] = useState(false);
   // A contact's photo can be on any host, so fetching it on open would tell that host who
   // looked and when (a tracking beacon). It loads only after the person asks (review L8).
   const [shownPhoto, setShownPhoto] = useState<string>();
   const [failedPhoto, setFailedPhoto] = useState<string>();
   const back = useRef<HTMLButtonElement>(null);
-  const more = useRef<HTMLButtonElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Selecting a different contact moves focus to its Back control.
   useEffect(() => {
     back.current?.focus();
@@ -130,7 +121,6 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  ref={more}
                   className="con-icon"
                   aria-label={`More for ${person.data.name}`}
                 >
@@ -143,7 +133,13 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                   Export (.vcf)
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onSelect={() => setConfirm(true)}>
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => {
+                    onClose();
+                    void mutations.delete(`${person.url}#this`).catch(() => {});
+                  }}
+                >
                   <Trash2 aria-hidden="true" />
                   Delete
                 </DropdownMenuItem>
@@ -331,32 +327,6 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                 emails={emails}
                 webId={own ? undefined : webId}
               />
-              <AlertDialog open={confirm} onOpenChange={setConfirm}>
-                <AlertDialogContent
-                  onCloseAutoFocus={(event) => {
-                    // It was opened from the menu, whose items are gone.
-                    event.preventDefault();
-                    more.current?.focus();
-                  }}
-                >
-                  <AlertDialogTitle>Delete {person.data.name}?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    It moves to Trash, where you can restore it for 30 days.
-                  </AlertDialogDescription>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction
-                      variant="destructive"
-                      onClick={() => {
-                        onClose();
-                        void mutations.delete(id).catch(() => {});
-                      }}
-                    >
-                      Delete contact
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
             </>
           );
         },

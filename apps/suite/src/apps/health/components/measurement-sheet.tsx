@@ -21,42 +21,49 @@ import {
   canonicalValue,
   displayValue,
   isImported,
+  isUnusual,
   type MetricId,
 } from "../lib/data/metrics";
 import { changesTo } from "../lib/data/readings";
-import type { Measurement } from "../lib/model";
+import { isToCome } from "../lib/diary-time";
+import { measuredNumber, wholeNumber } from "../lib/format";
+import type { Measurement, MetricKind } from "../lib/model";
 import { useHealth } from "../state/health-context";
+import { useUnsavedForm } from "./unsaved";
 
-const schema = (parts: number) =>
+const typedValue = (metric: MetricId, text: string) =>
+  metric === "steps" ? wholeNumber(text) : measuredNumber(text);
+/** `kept` is the time the reading being changed already has, which may stay as it is. */
+const schema = (parts: number, kept: number | undefined) =>
   z
     .object({
       metric: z.enum(["steps", "heartRate", "sleep", "weight", "blood-pressure"]),
-      value: z
-        .string()
-        .refine(
-          (value) => value.trim() !== "" && Number.isFinite(Number(value)) && Number(value) > 0,
-          "Enter a positive number",
-        ),
+      value: z.string(),
       second: z.string(),
       unit: z.string(),
       at: z
         .string()
-        .refine((value) => Number.isFinite(Date.parse(value)), "Choose a date and time"),
+        .refine((value) => Number.isFinite(Date.parse(value)), "Choose a date and time")
+        .refine(
+          (value) => Date.parse(value) === kept || !isToCome(new Date(value)),
+          "Choose a time that has passed",
+        ),
       note: z.string().max(2000, "Keep notes under 2,000 characters"),
     })
     .superRefine((value, context) => {
-      if (value.metric === "steps" && !Number.isInteger(Number(value.value)))
+      if (!(typedValue(value.metric, value.value) > 0))
         context.addIssue({
           code: "custom",
           path: ["value"],
-          message: "Enter a whole number of steps",
+          message:
+            value.metric === "steps" && measuredNumber(value.value) > 0
+              ? "Enter a whole number of steps"
+              : "Enter a positive number",
         });
       if (
         value.metric === "blood-pressure" &&
         parts > 1 &&
-        (!value.second.trim() ||
-          !Number.isFinite(Number(value.second)) ||
-          Number(value.second) <= 0)
+        !(typedValue(value.metric, value.second) > 0)
       )
         context.addIssue({
           code: "custom",
@@ -93,6 +100,13 @@ function initial(metric: MetricId, editing: readonly Measurement[] | undefined):
     note: first?.note ?? "",
   };
 }
+const FIELDS = ["value", "second", "unit", "at", "note"] as const;
+/** What the form would lose: what differs from the reading, or what was typed into a new one. */
+const holdsMore = (now: Fields, editing: readonly Measurement[] | undefined) => {
+  if (!editing) return [now.value, now.second, now.note].some((text) => text.trim() !== "");
+  const start = initial(now.metric, editing);
+  return FIELDS.some((field) => now[field] !== start[field]);
+};
 /** What a sheet gives focus back to: for a menu item, the button of the menu, which outlives it. */
 export function openedBy(): HTMLElement | null {
   const active = document.activeElement;
@@ -129,13 +143,24 @@ export function MeasurementSheet({
   // What an unfinished move to another month saved there, so a retry leaves nothing twice.
   const copies = useRef(new Set<string>());
   const parts = editing?.length ?? 2;
-  const resolver = useMemo(() => zodResolver(schema(parts)), [parts]);
+  const kept = editing?.[0]?.at.getTime();
+  const resolver = useMemo(() => zodResolver(schema(parts, kept)), [parts, kept]);
   const form = useForm<Fields>({
     resolver,
     defaultValues: initial(metric ?? "weight", undefined),
   });
   const selected = form.watch("metric");
   const [error, setError] = useState("");
+  const fields = form.watch();
+  const { close, question } = useUnsavedForm(
+    metric !== null && holdsMore(fields, editing),
+    editing ? "Discard your changes?" : "Discard this measurement?",
+    onClose,
+  );
+  // The unusual reading that was asked about. Changing what it says takes the question away.
+  const [asked, setAsked] = useState("");
+  const measured = JSON.stringify([fields.metric, fields.value, fields.second, fields.unit]);
+  const asking = asked === measured;
   const { reset, setValue } = form;
   useEffect(() => {
     generation.current++;
@@ -144,12 +169,32 @@ export function MeasurementSheet({
       copies.current = new Set();
       reset(initial(metric, editing));
       setError("");
+      setAsked("");
     }
   }, [metric, editing, reset]);
   useEffect(() => {
     setValue("unit", UNITS[selected][0]?.code ?? "");
   }, [selected, setValue]);
   const imported = editing?.some(isImported) ?? false;
+  const onlyDiastolic = editing?.length === 1 && editing[0]?.kind === "diastolic";
+  /** Whether something typed here is outside what such a reading usually says. */
+  const unusual = (values: Fields) => {
+    const start = initial(values.metric, editing);
+    const pressure = values.metric === "blood-pressure";
+    const typed = [
+      [pressure ? (onlyDiastolic ? "diastolic" : "systolic") : values.metric, "value"],
+      ...(pressure && parts > 1 ? [["diastolic", "second"]] : []),
+    ] as [MetricKind, "value" | "second"][];
+    return typed.some(
+      ([kind, field]) =>
+        // A stored value that stays as it is has nothing to ask about.
+        !(editing && values[field] === start[field] && values.unit === start.unit) &&
+        isUnusual(
+          kind,
+          canonicalValue(kind, typedValue(values.metric, values[field]), values.unit),
+        ),
+    );
+  };
   const change = async (values: Fields, readings: readonly Measurement[]) => {
     const at = new Date(values.at);
     const start = initial(values.metric, readings);
@@ -158,17 +203,16 @@ export function MeasurementSheet({
       const same = values[field] === start[field] && values.unit === start.unit;
       const value = same
         ? from.value
-        : canonicalValue(from.kind, Number(values[field]), values.unit);
+        : canonicalValue(from.kind, typedValue(values.metric, values[field]), values.unit);
       return [from, { value, at, note: values.note }] as const;
     });
     await editReading(changesTo(store, edits), copies.current);
   };
-  const onlyDiastolic = editing?.length === 1 && editing[0]?.kind === "diastolic";
   return (
     <Sheet
       open={metric !== null}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) close();
       }}
     >
       <SheetContent
@@ -194,6 +238,10 @@ export function MeasurementSheet({
         <form
           className="hlt-form"
           onSubmit={form.handleSubmit(async (values) => {
+            if (!asking && unusual(values)) {
+              setAsked(measured);
+              return;
+            }
             const request = generation.current;
             setError("");
             try {
@@ -201,17 +249,17 @@ export function MeasurementSheet({
               else if (values.metric === "blood-pressure") {
                 await add(
                   "blood-pressure",
-                  Number(values.value),
+                  typedValue(values.metric, values.value),
                   values.unit,
                   new Date(values.at),
                   values.note,
-                  Number(values.second),
+                  typedValue(values.metric, values.second),
                   operationId.current,
                 );
               } else
                 await add(
                   values.metric,
-                  Number(values.value),
+                  typedValue(values.metric, values.value),
                   values.unit,
                   new Date(values.at),
                   values.note,
@@ -297,8 +345,8 @@ export function MeasurementSheet({
             )}
           />
           <p className="hlt-muted hlt-small">
-            Dates without a time use your current local time for today, or local noon for other
-            dates.
+            Type an earlier time as “yesterday 8am”. Dates without a time use your current local
+            time for today, or local noon for other dates.
           </p>
           <p role="alert">{form.formState.errors.at?.message}</p>
           <label htmlFor="hlt-note">Note (optional)</label>
@@ -306,16 +354,33 @@ export function MeasurementSheet({
           <p id="hlt-note-error" role="alert">
             {form.formState.errors.note?.message}
           </p>
+          {asking && (
+            <p role="alert">
+              {[
+                fields.value,
+                ...(selected === "blood-pressure" && parts > 1 ? [fields.second] : []),
+              ]
+                .map((text) => text.trim())
+                .join(" / ")}{" "}
+              {UNITS[selected].find(({ code }) => code === fields.unit)?.label} is unusual. Save
+              anyway?
+            </p>
+          )}
           {error && <p role="alert">{error}</p>}
           <div className="hlt-form-actions">
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={close}>
               Cancel
             </Button>
             <Button type="submit" disabled={form.formState.isSubmitting}>
-              {form.formState.isSubmitting ? "Saving…" : "Save measurement"}
+              {form.formState.isSubmitting
+                ? "Saving…"
+                : asking
+                  ? "Save anyway"
+                  : "Save measurement"}
             </Button>
           </div>
         </form>
+        {question}
       </SheetContent>
     </Sheet>
   );

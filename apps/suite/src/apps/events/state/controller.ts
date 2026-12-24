@@ -107,6 +107,8 @@ export class EventsController {
     /** Receives the failure, so a `PublicationError` can be explained rather than hidden. */
     readonly onFailure: (error: unknown) => void,
     readonly onWarning: (message: string) => void = () => {},
+    /** Told of each version saved here, and the one it replaced. */
+    readonly onStored: (now: Invitation, before: Invitation | undefined) => void = () => {},
   ) {}
   snapshot = () => this.state;
   subscribe = (listener: () => void) => {
@@ -267,12 +269,14 @@ export class EventsController {
     return result;
   }
   private succeed(from: string | null, result: Invitation) {
+    const before = this.confirmed.get(result.url);
     this.confirmed.set(result.url, result);
     if (from === result.etag) return;
     this.versions.set(result.url, (this.versions.get(result.url) ?? 0) + 1);
     // The newest version has no successor, even if an older one was the same.
     this.successors.delete(`${result.url} ${result.etag}`);
     this.successors.set(`${result.url} ${from}`, result);
+    this.onStored(result, before);
   }
   private async changing<T>(
     existing: Invitation,

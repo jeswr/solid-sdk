@@ -63,7 +63,13 @@ export class MediaStore {
   private queue = Promise.resolve();
   private active = true;
   private importController: AbortController | undefined;
-  constructor(private readonly repository: Promise<MediaRepository>) {}
+  private opening: Promise<MediaRepository> | undefined;
+  /** Nothing is opened until the first load or save, so making a store asks the pod nothing. */
+  constructor(private readonly open: () => Promise<MediaRepository>) {}
+  private get repository(): Promise<MediaRepository> {
+    this.opening ??= this.open();
+    return this.opening;
+  }
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {

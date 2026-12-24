@@ -6,13 +6,13 @@ import { Button, LoadingSkeleton } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect } from "react";
+import { formatDateTime } from "@/lib/dates";
 import { encodeIdentifierRef, encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import type { ChatSearchRoom } from "../lib/client";
 import { SearchError, type SearchSnippet } from "../lib/search";
 import { useAsync, useChat } from "../state/chat-context";
 import { ChatFailure, PersonName } from "./chat-app";
-import { ChatSearchField } from "./search-field";
 
 function Snippet({ snippet }: { snippet: SearchSnippet }) {
   const parts: ReactNode[] = [];
@@ -80,8 +80,12 @@ export function ChatSearchPage({ query }: { query: string }) {
   const roomCount = new Set(data?.results.map(({ room }) => room.url)).size;
   return (
     <div className="chat-search-page">
-      <AppHeading>Search</AppHeading>
-      <ChatSearchField query={query} page />
+      <AppHeading>{term ? `Messages with “${term}”` : "Search messages"}</AppHeading>
+      <p className="chat-hint">
+        {term
+          ? "To narrow it down, add from:name, in:room, on:YYYY-MM-DD or has:link."
+          : "Search messages across your conversations with the search at the top of the page. To narrow it down, add from:name, in:room, on:YYYY-MM-DD or has:link."}
+      </p>
       <p role="status" aria-atomic="true">
         {term && search.status === "loading" ? (
           "Searching messages…"
@@ -102,9 +106,7 @@ export function ChatSearchPage({ query }: { query: string }) {
           ""
         )}
       </p>
-      {!term ? (
-        <p>Search messages across your conversations.</p>
-      ) : search.status === "loading" ? (
+      {!term ? null : search.status === "loading" ? (
         // The persistent status line above already announces the search.
         <div aria-hidden="true">
           <LoadingSkeleton preset="list" label="Searching messages" />
@@ -157,12 +159,7 @@ export function ChatSearchPage({ query }: { query: string }) {
                           <SearchRoomName room={room} fallback="Untitled conversation" />
                         </span>
                         <time dateTime={message.published}>
-                          {message.published
-                            ? new Date(message.published).toLocaleString(undefined, {
-                                dateStyle: "medium",
-                                timeStyle: "short",
-                              })
-                            : "Unknown time"}
+                          {message.published ? formatDateTime(message.published) : "Unknown time"}
                         </time>
                       </span>
                       <Snippet snippet={snippet} />

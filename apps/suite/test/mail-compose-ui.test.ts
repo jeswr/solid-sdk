@@ -38,6 +38,7 @@ vi.mock("../src/apps/mail/state/mail-context", () => ({
 }));
 
 import { AUTOSAVE_MS, ComposePage } from "../src/apps/mail/components/compose";
+import { leaveBy } from "../src/shell/lib/leave-warning";
 
 const requireSuite = createRequire(new URL("../package.json", import.meta.url));
 const axe = createRequire(requireSuite.resolve("@axe-core/playwright"))("axe-core") as {
@@ -610,5 +611,46 @@ it("discards the text of a first save that failed part of the way", async () => 
   await click(button(view.host, "Discard"));
   await click(dialogButton("Discard"));
   await vi.waitFor(() => expect(drop).toHaveBeenCalledWith("personal", { id: expect.any(String) }));
+  await view.unmount();
+});
+
+it("saves the draft and goes when moving on inside the suite, and asks only if that fails", async () => {
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal("confirm", confirm);
+  window.confirm = confirm;
+  const go = vi.fn();
+  const load = vi.fn();
+  const save = vi.spyOn(MailClient.prototype, "saveDraft").mockRejectedValueOnce(new Error("No"));
+  const view = await mount(h(ComposePage));
+  await fill(view.host, "Subject", "Garden rota");
+  await act(async () => leaveBy(go, load));
+  await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+  expect(go).not.toHaveBeenCalled();
+  mocks.router.replace.mockClear();
+  await act(async () => leaveBy(go, load));
+  await vi.waitFor(() => expect(go).toHaveBeenCalledOnce());
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(load).toHaveBeenCalledOnce();
+  expect(confirm).not.toHaveBeenCalled();
+  // The page that opens keeps its own address.
+  expect(mocks.router.replace).not.toHaveBeenCalled();
+  await view.unmount();
+});
+
+it("asks before leaving what isn't an address yet, which no save keeps", async () => {
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal("confirm", confirm);
+  window.confirm = confirm;
+  const go = vi.fn();
+  const load = vi.fn();
+  const view = await mount(h(ComposePage));
+  await fill(view.host, "Subject", "Garden rota");
+  await fill(view.host, "To", "bob@example.org, carol at work");
+  await act(async () => leaveBy(go, load));
+  await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+  expect(go).not.toHaveBeenCalled();
+  await fill(view.host, "To", "bob@example.org");
+  await act(async () => leaveBy(go, load));
+  await vi.waitFor(() => expect(go).toHaveBeenCalledOnce());
   await view.unmount();
 });

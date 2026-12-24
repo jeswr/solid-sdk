@@ -189,10 +189,6 @@ test("delete then Undo restores a contact and its label memberships", async ({ p
     "/mail/compose?to=ada.fern%40example.org",
   );
   await cardAction(page, "Delete");
-  await page
-    .getByRole("alertdialog")
-    .getByRole("button", { name: "Delete contact", exact: true })
-    .click();
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("39 contacts");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(row(page, "Ada Fern")).toBeVisible();

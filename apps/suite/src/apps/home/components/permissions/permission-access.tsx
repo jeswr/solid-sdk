@@ -24,7 +24,13 @@ import { Globe, Users } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { type AgentRow, modeLabel, type PermissionLine, roleLabel } from "../../lib/permissions";
+import {
+  type AgentRow,
+  modeLabel,
+  type PermissionLine,
+  roleLabel,
+  splitGroupsFolder,
+} from "../../lib/permissions";
 import {
   accessLeft,
   accountLine,
@@ -267,8 +273,18 @@ export function PermissionLines({
   );
 }
 
+/** Public access that group sharing needs. It has no switch, and "Make private" leaves it. */
+function GroupsFolderNote() {
+  return (
+    <p className="hm-permission-groups">
+      Names and members of your groups: public, needed for group sharing.{" "}
+      <Link href="/settings/groups">Manage groups</Link>
+    </p>
+  );
+}
+
 export function PermissionAccessRow({
-  row,
+  row: whole,
   binding,
   storage,
   view,
@@ -282,6 +298,7 @@ export function PermissionAccessRow({
   technical: boolean;
   alwaysExpanded?: boolean;
 }) {
+  const { row, groups } = splitGroupsFolder(whole, storage);
   const [expanded, setExpanded] = useState(alwaysExpanded);
   const [confirm, setConfirm] = useState<"all" | PermissionLine | null>(null);
   const focus = useRef<HTMLElement | null>(null);
@@ -301,7 +318,11 @@ export function PermissionAccessRow({
     : (row.lines.map(removalBlocked).find(Boolean) ?? "");
   const reason = blocked || (binding.busy ? "Saving access changes" : "");
   const active = row.lines.filter((line) => !binding.removed[line.key]);
-  const allCopy = revokeCopy({ ...row, lines: active }, storage, accessLeft(row, binding));
+  const allCopy = revokeCopy(
+    { ...row, lines: [...active, ...groups] },
+    storage,
+    accessLeft(row, binding),
+  );
   const account = alwaysExpanded ? undefined : accountLine(row);
   const revokeAll = () => binding.revoke(pseudo ? "makePrivate" : { ...row, lines: active });
   const expand = (next: boolean) => {
@@ -402,6 +423,7 @@ export function PermissionAccessRow({
             revokeConfirmation={allCopy}
           />
         </DisabledHint>
+        {groups.length > 0 && <GroupsFolderNote />}
         {slots &&
           createPortal(
             <PermissionLines

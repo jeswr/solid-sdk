@@ -188,9 +188,7 @@ it("offers to start a direct message with a person not written to yet", async ()
       "Bob Fennick",
     ),
   );
-  expect(dialog().querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe(
-    "Direct message",
-  );
+  expect(dialog().querySelector('button[type="submit"]')?.textContent).toBe("Start direct message");
   // A room that happens to include them is not the direct message.
   expect(mocks.replace).not.toHaveBeenCalledWith(`/chat/r/${encodeRef(group.url)}`);
   await click(dialog().querySelector('button[type="submit"]') as Element);
@@ -219,7 +217,8 @@ it("offers contacts with an account, by name and without asking for their profil
   await contacts.createAddressBook({ title: "Contacts" });
   const book = await contacts.loadAddressBook();
   await contacts.createContact(book, { name: "Dana Outside", webId: "https://dana.example/#me" });
-  await contacts.createContact(book, { name: "Paper Only" });
+  await contacts.createContact(book, { name: "Paper Only", emails: ["paper@example.org"] });
+  await contacts.createContact(book, { name: "Quill Only" });
   await contacts.createContact(book, {
     name: "Bo Elsewhere",
     webId: "https://bo.example/dance/card#me",
@@ -227,20 +226,38 @@ it("offers contacts with an account, by name and without asking for their profil
   const profile = vi.spyOn(ChatClient.prototype, "profile");
   await mount(h(ChatApp, { children: h(NewRoomPage) }));
   const input = document.querySelector('[role="combobox"]') as HTMLInputElement;
-  await act(() => {
-    input.focus();
-    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set?.call(
-      input,
-      "dan",
-    );
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  const type = (text: string) =>
+    act(() => {
+      input.focus();
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set?.call(
+        input,
+        text,
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  await type("dan");
   await vi.waitFor(() =>
     expect(document.querySelector('[role="option"]')?.textContent).toContain("Dana Outside"),
   );
   // "dan" is in Bo's address, which is not what someone typing a name means.
   expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
   expect(profile.mock.calls.flat()).not.toContain("https://dana.example/#me");
+  // Someone without an account is found too, with why they can't be chosen and what to do.
+  const option = () => document.querySelector('[role="option"]') as HTMLElement;
+  await type("paper");
+  expect(option().textContent).toContain("No Solid account yet");
+  await click(option());
+  const instead = () => document.querySelector(".su-instead") as HTMLElement;
+  expect(instead().textContent).toContain("Paper Only has no Solid account yet");
+  expect(instead().querySelector("a")?.textContent).toBe("Email Paper Only");
+  expect(instead().querySelector("a")?.getAttribute("href")).toBe(
+    "/mail/compose?to=paper%40example.org",
+  );
+  expect(document.querySelector('[aria-label="Selected people"]')).toBeNull();
+  await type("quill");
+  await click(option());
+  expect(instead().querySelector("a")).toBeNull();
+  expect(instead().textContent).toContain("no email address for them either");
 });
 
 /** The button named by the text it shows a screen reader, leaving out what is hidden from one. */

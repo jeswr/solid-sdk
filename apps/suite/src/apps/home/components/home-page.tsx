@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
 import {
@@ -23,6 +24,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { StartSomethingNew } from "@/components/templates/start-something-new";
 import { SharedCard } from "@/lib/shared/shared-card";
 import { AppHeading } from "@/shell/app-frame";
+import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
+import { shownCounts } from "../lib/model/app-summaries";
 import { domainItemKey, nameFromUrl } from "../lib/model/discovery";
 import "@/lib/shared/shared.css";
 import { encodeRef } from "../../../lib/refs";
@@ -42,6 +45,7 @@ import { mayMissToday } from "../state/today";
 import { useDomainItems } from "../state/use-domain-items";
 import { useDomainSearch } from "../state/use-domain-search";
 import { useHomeAccess } from "../state/use-home-access";
+import { AppSummaries } from "./app-summaries";
 import { DomainIcon } from "./domain-icon";
 import { DomainNavigation } from "./domain-navigation";
 import { useHomeSession } from "./home-app";
@@ -91,6 +95,7 @@ export function HomePage({
   const [page, setPage] = useState({ domain, filter: search.get("types"), limit: 24 });
   const limit = page.domain === domain && page.filter === search.get("types") ? page.limit : 24;
   const items = data.items.filter((item) => item.domain.id === entry.id);
+  const apps = data.apps.filter((app) => app.domain === entry.id);
   const caps = useHomeCaps(session);
   const [searchText, setSearchText] = useState({ domain, text: "" });
   const query = searchText.domain === domain ? searchText.text : "";
@@ -193,7 +198,7 @@ export function HomePage({
       <DomainNavigation
         domains={visibleDomains(data.items)}
         active={entry.id}
-        counts={data.counts}
+        counts={shownCounts(data.counts, data.apps)}
       />
       <section className="hm-domain-content" aria-labelledby="hm-domain-heading">
         <div className="hm-domain-heading">
@@ -213,17 +218,19 @@ export function HomePage({
             {data.loadedAt ? ` as of ${asOfTime(data.loadedAt)}` : null}
           </p>
         ) : null}
-        <FilterChips
-          label={t("home.dataTypes", { domain: labels.domain(entry) })}
-          options={entry.dataTypes}
-          value={selected}
-          onChange={filter}
-          resultCount={
-            found.items.filter(
-              (item) => !entry.dataTypes.length || selected.includes(item.dataType?.id ?? ""),
-            ).length
-          }
-        />
+        {items.length || !apps.length ? (
+          <FilterChips
+            label={t("home.dataTypes", { domain: labels.domain(entry) })}
+            options={entry.dataTypes}
+            value={selected}
+            onChange={filter}
+            resultCount={
+              found.items.filter(
+                (item) => !entry.dataTypes.length || selected.includes(item.dataType?.id ?? ""),
+              ).length
+            }
+          />
+        ) : null}
         {items.length || query ? (
           <search className="hm-domain-search">
             <Input
@@ -271,15 +278,15 @@ export function HomePage({
           </div>
         ) : null}
         {data.status === "offline" ? (
-          <EmptyState
-            variant="not-available-offline"
-            body="Reconnect to load your data."
-            onRetry={retry}
-          />
+          <EmptyState variant="not-available-offline" body={OFFLINE_PAGE} onRetry={retry} />
         ) : data.status === "loading" ? (
           <LoadingSkeleton preset="grid" count={6} label="Loading your data" />
         ) : data.status === "error" ? (
-          <ErrorState error="unreachable" actions={{ retry }} />
+          online ? (
+            <ErrorState error="unreachable" actions={{ retry }} />
+          ) : (
+            <EmptyState variant="not-available-offline" body={OFFLINE_PAGE} onRetry={retry} />
+          )
         ) : (
           <>
             {data.failures.length ? (
@@ -303,7 +310,8 @@ export function HomePage({
                 {limitNote(data.limited)}
               </p>
             ) : null}
-            {!items.length ? (
+            {!query.trim() ? <AppSummaries apps={apps} /> : null}
+            {!items.length && apps.length ? null : !items.length ? (
               <EmptyState
                 title={t("home.empty")}
                 body="Connect a service or add something yourself."

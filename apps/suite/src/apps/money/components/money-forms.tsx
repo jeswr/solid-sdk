@@ -19,11 +19,15 @@ import {
 import { useEffect, useId, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
+import { useDiscardQuestion } from "@/components/discard-question";
+import { readNumber, whichNumber } from "@/lib/amounts";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { accountTypes, createAccount } from "../lib/data/accounts";
 import { resolveCategory } from "../lib/data/categories";
-import { minorUnits, parseMoney } from "../lib/reports";
+import { minorUnits } from "../lib/reports";
 import { useMoney } from "../state/money-context";
 import { CategoryIcon, type CategoryLook, categoryLook } from "./category-look";
+import { localToday } from "./format";
 export function MoneySelect({
   label,
   value,
@@ -31,8 +35,11 @@ export function MoneySelect({
   options,
   disabled = false,
   placeholder = "",
+  error,
 }: {
   label: string;
+  /** What is wrong with the choice. The field takes focus when this appears. */
+  error?: string | undefined;
   /** Shown while nothing is chosen. */
   placeholder?: string;
   value: string;
@@ -41,11 +48,18 @@ export function MoneySelect({
   disabled?: boolean | undefined;
 }) {
   const id = useId();
+  useEffect(() => {
+    if (error) document.getElementById(id)?.focus();
+  }, [error, id]);
   return (
     <div className="mon-field">
       <label htmlFor={id}>{label}</label>
       <Select value={value} onValueChange={onChange} disabled={disabled}>
-        <SelectTrigger id={id} aria-label={label}>
+        <SelectTrigger
+          id={id}
+          aria-label={label}
+          {...(error && { "aria-invalid": true, "aria-describedby": `${id}-error` })}
+        >
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent>
@@ -57,6 +71,11 @@ export function MoneySelect({
           ))}
         </SelectContent>
       </Select>
+      {error && (
+        <p id={`${id}-error`} className="mon-rules-error" role="alert">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
@@ -95,6 +114,8 @@ export function Modal({
   title,
   description,
   initialFocus,
+  unsaved = false,
+  discard = "Discard your changes?",
   children,
 }: {
   open: boolean;
@@ -103,11 +124,18 @@ export function Modal({
   description: string;
   /** The id of the control to start on, when it is not the first. */
   initialFocus?: string | undefined;
+  /** Something has been typed that closing would lose, so closing asks first. */
+  unsaved?: boolean;
+  /** The question it asks. */
+  discard?: string;
   children: React.ReactNode;
 }) {
   const trigger = useRef<HTMLElement | null>(null);
+  const losing = open && unsaved;
+  const { close, question } = useDiscardQuestion(losing, discard, () => onOpenChange(false));
+  useEffect(() => (losing ? warnBeforeLeaving() : undefined), [losing]);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <DialogContent
         className="mon-dialog"
         onOpenAutoFocus={(event) => {
@@ -136,26 +164,44 @@ export function Modal({
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         {children}
+        {question}
       </DialogContent>
     </Dialog>
   );
 }
-export const decimal = z
-  .string()
-  .regex(/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/, "Enter a decimal amount, such as 12.50");
-export const positiveDecimal = decimal.refine(
-  (value) => !value.startsWith("-") && Number(value) > 0,
-  "Enter an amount above zero",
-);
-/** Says when an amount is more exact than its currency, which nothing can store. */
-export function amountProblem(currency: string, amount: string): { message: string } | undefined {
+/** An amount as it was typed. What it means depends on the currency, so see `typedAmount`. */
+export const amountField = z.string().trim().min(1, "Enter an amount, such as 12.50");
+/**
+ * Reads an amount a person typed or pasted, exactly, or says what to put right. `known` is what
+ * the form filled in itself, which is not in doubt however it looks.
+ */
+export function typedAmount(
+  currency: string,
+  typed: string,
+  { known, anySign = false }: { known?: string | undefined; anySign?: boolean } = {},
+): { value: string; message?: undefined } | { value?: undefined; message: string } {
   const digits = minorUnits(currency);
-  if ((amount.split(".")[1] ?? "").length <= digits) return undefined;
-  return {
-    message: digits
-      ? `Enter an amount in ${currency} with ${digits} decimal places at most`
-      : `Enter an amount in ${currency} without decimals`,
-  };
+  const read =
+    typed === known
+      ? ({ kind: "number", value: typed } as const)
+      : readNumber(typed, { currency, digits });
+  if (read.kind === "unclear") return { message: whichNumber(read) };
+  if (read.kind === "unreadable")
+    return {
+      message: digits
+        ? `Enter an amount in ${currency}, such as 12.50`
+        : `Enter an amount in ${currency}, such as 1250`,
+    };
+  const { value } = read;
+  // Nothing can store an amount that is more exact than its currency.
+  if ((value.split(".")[1] ?? "").length > digits)
+    return {
+      message: digits
+        ? `Enter an amount in ${currency} with ${digits} decimal places at most`
+        : `Enter an amount in ${currency} without decimals`,
+    };
+  if (!anySign && !(Number(value) > 0)) return { message: "Enter an amount above zero" };
+  return { value };
 }
 export const date = z
   .string()
@@ -170,19 +216,22 @@ const accountSchema = z
     name: z.string().trim().min(1, "Enter an account name"),
     type: z.enum(accountTypes),
     currency: z.string().regex(/^[A-Z]{3}$/, "Use a three-letter currency"),
-    openingBalance: decimal,
-    date,
+    openingBalance: amountField,
+    date: date.refine(
+      (value) => value <= localToday(),
+      "Choose today or an earlier day as the opening date",
+    ),
   })
   .superRefine((input, context) => {
+    const problem = (path: string, message: string) =>
+      context.addIssue({ code: "custom", path: [path], message });
+    let read: ReturnType<typeof typedAmount>;
     try {
-      parseMoney(input.currency, input.openingBalance);
+      read = typedAmount(input.currency, input.openingBalance, { anySign: true });
     } catch {
-      context.addIssue({
-        code: "custom",
-        path: ["openingBalance"],
-        message: "Choose a supported currency and an amount with the correct decimal places.",
-      });
+      return problem("currency", "Money doesn't know this currency. Choose one from the list.");
     }
+    if (read.message !== undefined) problem("openingBalance", read.message);
   });
 export function AccountDialog({
   open,
@@ -227,6 +276,8 @@ export function AccountDialog({
     <Modal
       open={open}
       onOpenChange={onOpenChange}
+      unsaved={Boolean(watch("name").trim()) || watch("openingBalance") !== "0"}
+      discard="Discard this account?"
       title="Add account"
       description="Start with the balance on your opening date."
     >
@@ -238,7 +289,10 @@ export function AccountDialog({
           const key = operation.current;
           let id = "";
           const saved = await money.mutate(async () => {
-            id = (await createAccount(money.session, key, input)).id;
+            const { value } = typedAmount(input.currency, input.openingBalance, { anySign: true });
+            id = (
+              await createAccount(money.session, key, { ...input, openingBalance: value as string })
+            ).id;
           });
           if (saved && request === generation.current) {
             onCreated?.(id);

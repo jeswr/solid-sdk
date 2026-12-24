@@ -150,7 +150,19 @@ function NameDialog({
   const commit = async (name: string) => {
     setBusy(true);
     if (rename) await actions.rename(rename, name);
-    else if (parent) await actions.newFolder(parent, name);
+    else if (parent) {
+      let taken = "";
+      await actions.newFolder(parent, name, (message) => {
+        taken = message;
+      });
+      if (taken) {
+        // The name stays, ready to be changed.
+        setBusy(false);
+        setError(taken);
+        input.current?.focus();
+        return;
+      }
+    }
     setBusy(false);
     closeDialog();
   };

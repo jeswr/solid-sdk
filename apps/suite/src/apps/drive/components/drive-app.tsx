@@ -17,6 +17,7 @@ import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
 import { useCreateIntent } from "@/shell/create-intent";
 import { useOnline } from "@/shell/lib/use-online";
+import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
 import {
   purgeExpired,
   surveyTree,
@@ -221,9 +222,11 @@ function DriveChrome({ children }: { children: ReactNode }) {
         <div className="drv-state" role="alert">
           <AppHeading>Can't open your Drive</AppHeading>
           <p>
-            {rootError instanceof DriveRootDiscoveryError
-              ? rootError.message
-              : errorMessage(rootError, "The storage didn't respond.")}
+            {!online
+              ? OFFLINE_PAGE
+              : rootError instanceof DriveRootDiscoveryError
+                ? rootError.message
+                : errorMessage(rootError, "The storage didn't respond.")}
           </p>
           <Button variant="outline" onClick={retryRoot}>
             Retry

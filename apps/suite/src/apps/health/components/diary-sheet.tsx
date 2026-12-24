@@ -23,10 +23,12 @@ import {
   MANUAL_EXPOSURE_NOTE,
   matchDiaryItems,
 } from "../lib/data/diary";
+import { isToCome } from "../lib/diary-time";
 import { HealthPrivacyError } from "../lib/model/privacy";
 import { useDiaryActions } from "../state/diary-context";
 import { useDiaryMode } from "../state/diary-mode-context";
 import { useSheetSide } from "./measurement-sheet";
+import { useUnsavedForm } from "./unsaved";
 
 export function DiarySheet({
   kind,
@@ -106,6 +108,13 @@ export function DiarySheet({
   const typed = JSON.stringify([at, foods, ingredients, tags, note, exposed, suspected]);
   const [asOpened] = useState(typed);
   const changed = typed !== asOpened;
+  const symptom = JSON.stringify([type, severity, duration]);
+  const [symptomAsOpened] = useState(symptom);
+  const { close, question } = useUnsavedForm(
+    changed || symptom !== symptomAsOpened,
+    entry ? "Discard your changes?" : `Discard this ${kind}?`,
+    onClose,
+  );
   const errorProps = (field: string) => ({
     "aria-invalid": !!errors[field],
     "aria-describedby": `hlt-diary-${field}-error`,
@@ -114,7 +123,7 @@ export function DiarySheet({
     <Sheet
       open
       onOpenChange={(open) => {
-        if (!open && !saving) onClose();
+        if (!open && !saving) close();
       }}
     >
       <SheetContent
@@ -162,6 +171,8 @@ export function DiarySheet({
             if (!Number.isFinite(Date.parse(at))) next.at = "Choose a date and time.";
             else if (!isDiaryTime(new Date(at)) && !keepsDiaryTime(new Date(at), entry))
               next.at = "Choose a date between the years 1900 and 2100.";
+            else if (isToCome(new Date(at)) && !keepsDiaryTime(new Date(at), entry))
+              next.at = "Choose a time that has passed.";
             if (kind === "meal") {
               if (!foods.trim() || foods.length > 4000)
                 next.foods = "Enter at least one food, up to 4,000 characters.";
@@ -442,7 +453,7 @@ export function DiarySheet({
                 Delete
               </Button>
             )}
-            <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
+            <Button type="button" variant="outline" onClick={close} disabled={saving}>
               Cancel
             </Button>
             <Button type="submit" disabled={saving}>
@@ -450,6 +461,7 @@ export function DiarySheet({
             </Button>
           </div>
         </form>
+        {question}
       </SheetContent>
     </Sheet>
   );

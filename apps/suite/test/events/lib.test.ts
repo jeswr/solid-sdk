@@ -5,6 +5,7 @@ import { calendarEntry } from "../../src/apps/events/lib/calendar";
 import { count, hostOf, moment, nameList, period } from "../../src/apps/events/lib/format";
 import {
   calendarFileName,
+  cancellationEmail,
   eventsHref,
   guestPage,
   invitationEmail,
@@ -96,6 +97,14 @@ it("prepares an email that says what, when, where and how to reply", () => {
   const closed = new URL(invitationEmail({ ...event, visibility: "invitees" }, link));
   expect(closed.searchParams.get("body")).toContain("Sign in with the account I invited");
   expect(closed.searchParams.get("body")).not.toContain("Where:");
+  const to = (...people: string[]) => invitationEmail(event, link, people);
+  expect(to("a+b@example.org")).toMatch(/^mailto:a%2Bb%40example\.org\?subject=/);
+  // Several people don't see each other's addresses.
+  expect(to("a@example.org", "b@example.org")).toMatch(/^mailto:\?bcc=a%40example\.org%2Cb%40/);
+  const off = new URL(cancellationEmail(event, ["a@example.org"]));
+  expect(off.searchParams.get("subject")).toBe("Cancelled: Supper & games");
+  expect(off.searchParams.get("body")).toContain("It was planned for: ");
+  expect(new URL(cancellationEmail(event)).pathname).toBe("");
   expect(calendarFileName("Supper & games!")).toBe("Supper-games.ics");
   expect(calendarFileName("///")).toBe("event.ics");
 });

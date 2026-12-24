@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 
 import { birthdayOrUndefined } from "@jeswr/solid-task-model/contacts";
+import { dateLocale } from "../../../lib/dates";
 import { upcomingContactDates } from "../lib/dates";
 import { normaliseEmail, normalisePhone } from "../lib/dedupe/normalise";
 import type { ListContact } from "../lib/list";
@@ -65,7 +66,7 @@ export function decodeContactRef(book: string, ref: string): string {
 }
 
 /** A birthday (`YYYY-MM-DD`, as the model reads it) as a long date in the reader's language. */
-export function displayBirthday(birthday: string, locale?: string): string {
+export function displayBirthday(birthday: string, locale = dateLocale()): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(
     new Date(`${birthday}T00:00:00Z`),
   );

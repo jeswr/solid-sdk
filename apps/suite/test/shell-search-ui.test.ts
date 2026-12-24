@@ -17,9 +17,19 @@ const axe = requireUi(
 ) as typeof import("../../../packages/suite-ui/node_modules/axe-core");
 const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+const shell = vi.hoisted(() => ({ source: null as unknown }));
+vi.mock("../src/shell/search/search-context", async (original) => ({
+  ...(await original<object>()),
+  useOptionalShellSearchSource: () => shell.source,
+}));
 
 import { ShellSearchFixture } from "../src/app/dev/components/global-search/fixture";
-import type { SearchResponse, SearchResult, SearchSource } from "../src/shell/lib/search-results";
+import {
+  type SearchResponse,
+  type SearchResult,
+  type SearchSource,
+  searchPageHref,
+} from "../src/shell/lib/search-results";
 import { AppSearch } from "../src/shell/search/app-search";
 import { CommandPalette } from "../src/shell/search/command-palette";
 import { GlobalSearch } from "../src/shell/search/global-search";
@@ -37,7 +47,10 @@ beforeEach(() => {
   window.HTMLElement.prototype.scrollIntoView = vi.fn();
   window.HTMLElement.prototype.scrollTo = vi.fn();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  shell.source = null;
+});
 
 const items: SearchResult[] = [
   ...Array.from(
@@ -549,6 +562,7 @@ it("offers the whole suite under an app's own search box", async () => {
   const onSubmit = vi.fn();
   render(
     h(AppSearch, {
+      app: "drive",
       search: {
         placeholder: "Search in Drive",
         action: "/drive/search",
@@ -564,6 +578,9 @@ it("offers the whole suite under an app's own search box", async () => {
   const link = screen.getByRole("link", { name: "Search all of Solid Suite for “tea & cake”" });
   expect(link.getAttribute("href")).toBe("/search?q=tea+%26+cake");
   await accessible();
+  // Opened in a new tab, the search here stays as it was.
+  fireEvent.click(link, { ctrlKey: true });
+  expect(link.isConnected).toBe(true);
   key("ArrowDown");
   expect(document.activeElement).toBe(link);
   key("ArrowUp");
@@ -652,4 +669,50 @@ it("shows matching items in the palette, after its actions and with Recent and C
   expect(app).not.toBe(item);
   fireEvent.click(item);
   expect(push).toHaveBeenCalledWith("/drive/x");
+});
+
+it("lists the app's own matches while typing, and its chip widens the search", async () => {
+  const search = vi.fn(source.search);
+  const onSubmit = vi.fn();
+  const box = { placeholder: "Search bookmarks", action: "/bookmarks", scopeLabel: "in Bookmarks" };
+  shell.source = { search };
+  render(h(AppSearch, { app: "docs", search: { ...box, suggest: true, onSubmit } }));
+  const input = screen.getByRole("searchbox", { name: "Search bookmarks" });
+  await act(() => input.focus());
+  fireEvent.input(input, { target: { value: "project" } });
+  const matches = await screen.findByRole("list", { name: "Matches in Bookmarks" });
+  expect(search.mock.lastCall?.[1].scope).toBe("docs");
+  const own = within(matches).getAllByRole("link");
+  expect(own.length).toBeGreaterThan(0);
+  await accessible();
+  key("ArrowDown");
+  expect(document.activeElement).toBe(own[0]);
+
+  fireEvent.click(screen.getByRole("button", { name: "in Bookmarks, remove scope" }));
+  expect(screen.queryByRole("list", { name: "Matches in Bookmarks" })).toBeNull();
+  const everywhere = screen.getByRole("searchbox", { name: "Search everywhere" });
+  fireEvent.input(everywhere, { target: { value: "project" } });
+  fireEvent.submit(everywhere);
+  expect(onSubmit).not.toHaveBeenCalled();
+  expect(push).toHaveBeenCalledWith("/search?q=project");
+  fireEvent.click(screen.getByRole("button", { name: "Everywhere, search only in Bookmarks" }));
+  expect(screen.getByRole("searchbox", { name: "Search bookmarks" })).toBeTruthy();
+});
+
+it("says what a task's date is", () => {
+  const year = new Date().getFullYear();
+  const task = items.find(({ type }) => type === "task") as SearchResult;
+  const rows: SearchResult[] = [
+    { ...task, due: new Date(year, 1, 3), modified: new Date(year, 1, 1) },
+    { ...task, id: "changed", modified: new Date(year, 1, 1) },
+  ];
+  render(h(SearchResultsView, { query: "project", results: rows }));
+  const [due, changed] = screen.getAllByRole("link").map((link) => link.textContent);
+  expect(due).toMatch(/Due 3 Feb|Due Feb 3/);
+  expect(changed).toMatch(/Changed 1 Feb|Changed Feb 1/);
+});
+
+it("keeps a search from Tasks in Tasks", () => {
+  expect(searchPageHref("tea & cake", "tasks")).toBe("/tasks/search?q=tea+%26+cake");
+  expect(searchPageHref("tea", "chat")).toBe("/search?q=tea&scope=chat");
 });

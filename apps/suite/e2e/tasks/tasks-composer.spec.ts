@@ -245,7 +245,7 @@ test("sidebar and shell create keep the current view; a small paste saves withou
   if ((page.viewportSize()?.width ?? 1280) < 1024)
     await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   const nav = page.getByRole("navigation", { name: "Tasks", exact: true });
-  await nav.getByRole("button", { name: "Add task", exact: true }).click();
+  await nav.getByRole("button", { name: "New task", exact: true }).click();
   const input = page.getByPlaceholder(placeholder);
   await expect(input).toBeFocused();
   await expect(page).toHaveURL("/tasks/completed");

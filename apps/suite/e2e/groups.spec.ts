@@ -14,8 +14,8 @@ test("creates a group, shares a Drive file, and shows its members in Permissions
     .filter({ visible: true });
   await navigation.getByRole("link", { name: "Groups & family", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Groups & family", level: 1 })).toBeVisible();
-  await expect(page.getByText("Family · Family group", { exact: true })).toBeVisible();
-  await expect(page.getByText("Garden team", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Family", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Garden team", exact: true })).toBeVisible();
   const create = page.getByRole("region", { name: "Create group", exact: true });
   await create.getByLabel("Group name", { exact: true }).fill("Book club");
   await create

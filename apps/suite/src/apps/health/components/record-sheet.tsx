@@ -27,7 +27,8 @@ export const SINGULAR = {
   immunisations: "immunisation",
 };
 const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-export const recordSchema = (kind: ClinicalKind) =>
+/** `kept` is the date a record already has, which may stay as another app wrote it. */
+export const recordSchema = (kind: ClinicalKind, kept?: string) =>
   z
     .object({
       name: z.string().trim().min(1, "Enter a name").max(200),
@@ -39,6 +40,10 @@ export const recordSchema = (kind: ClinicalKind) =>
         .refine(
           (date) => kind !== "medications" || /^20\d{2}-/.test(date),
           "Choose a schedule date between 2000 and 2099",
+        )
+        .refine(
+          (date) => kind === "medications" || date === kept || date <= diaryDay(new Date()),
+          "Choose today or a date that has passed",
         ),
       endDate: z
         .string()
@@ -64,8 +69,8 @@ export const recordSchema = (kind: ClinicalKind) =>
       message: "Choose an end date on or after the start date",
     });
 /** A time only matters, and is only shown, on a schedule that has one. */
-const resolverFor = (kind: ClinicalKind): Resolver<RecordDraft> => {
-  const resolve = zodResolver(recordSchema(kind));
+const resolverFor = (kind: ClinicalKind, kept?: string): Resolver<RecordDraft> => {
+  const resolve = zodResolver(recordSchema(kind, kept));
   return (values, context, options) =>
     resolve(
       values.frequency === "daily" || values.frequency === "weekly"
@@ -100,7 +105,7 @@ export function RecordSheet({
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const form = useForm<RecordDraft>({
-    resolver: resolverFor(kind),
+    resolver: resolverFor(kind, record?.date),
     defaultValues: record ?? {
       name: "",
       dose: "",
@@ -148,197 +153,205 @@ export function RecordSheet({
         ? { description: "Copy the details from your prescription or packet." }
         : {})}
       onClose={onClose}
+      unsaved={form.formState.isDirty}
+      discard={record ? "Discard your changes?" : `Discard this ${SINGULAR[kind]}?`}
     >
-      <form
-        className="hlt-form"
-        onSubmit={form.handleSubmit(async (values) => {
-          setError("");
-          try {
-            await save(kind, values, record, operation);
-            finish();
-          } catch {
-            setError(
-              record
-                ? "Couldn't save this record. It may have changed elsewhere. Close this form and reopen the refreshed record before trying again."
-                : "Couldn't save this record. Check your connection and try again.",
-            );
-          }
-        }, showTime)}
-      >
-        <label htmlFor="hlt-record-name">{kind === "immunisations" ? "Vaccine" : "Name"}</label>
-        <Input id="hlt-record-name" {...described("name", "hlt-record-name")} />
-        <p id="hlt-record-name-error" role="alert">
-          {fieldError("name")}
-        </p>
-        {kind === "medications" && (
-          <>
-            <label htmlFor="hlt-dose">Dose</label>
-            <Input id="hlt-dose" placeholder="1 tablet" {...described("dose", "hlt-dose")} />
-            <p id="hlt-dose-error" role="alert">
-              {fieldError("dose")}
-            </p>
-            <label htmlFor="hlt-frequency">Schedule</label>
-            <select id="hlt-frequency" {...form.register("frequency")}>
-              <option value="daily">Every day</option>
-              <option value="weekly">Every week</option>
-              <option value="none">As needed</option>
-              {record?.frequency === "other" && (
-                <option value="other">Keep the current schedule</option>
-              )}
-            </select>
-            {frequency === "other" && (
-              <p className="hlt-muted hlt-small">
-                Another app set a schedule Health can't show or remind you about. It stays as it is
-                unless you choose another.
+      {(close) => (
+        <form
+          className="hlt-form"
+          onSubmit={form.handleSubmit(async (values) => {
+            setError("");
+            try {
+              await save(kind, values, record, operation);
+              finish();
+            } catch {
+              setError(
+                record
+                  ? "Couldn't save this record. It may have changed elsewhere. Close this form and reopen the refreshed record before trying again."
+                  : "Couldn't save this record. Check your connection and try again.",
+              );
+            }
+          }, showTime)}
+        >
+          <label htmlFor="hlt-record-name">{kind === "immunisations" ? "Vaccine" : "Name"}</label>
+          <Input id="hlt-record-name" {...described("name", "hlt-record-name")} />
+          <p id="hlt-record-name-error" role="alert">
+            {fieldError("name")}
+          </p>
+          {kind === "medications" && (
+            <>
+              <label htmlFor="hlt-dose">Dose</label>
+              <Input id="hlt-dose" placeholder="1 tablet" {...described("dose", "hlt-dose")} />
+              <p id="hlt-dose-error" role="alert">
+                {fieldError("dose")}
               </p>
-            )}
-            {(frequency === "daily" || frequency === "weekly") && (
-              <>
-                <label htmlFor="hlt-time">
-                  {times.length > 1 ? "Reminder times" : "Reminder time"}
-                  {place}
-                </label>
-                {times.map((time, index) => {
-                  const id = timeId(index);
-                  const problem = form.formState.errors.times?.[index]?.message;
-                  return (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: a time has no identity but its place
-                    <div key={index}>
-                      <div className="hlt-time-row">
-                        <Input
-                          id={id}
-                          type="time"
-                          value={time}
-                          {...(times.length > 1
-                            ? { "aria-label": `Reminder time ${index + 1}${place}` }
-                            : {})}
-                          aria-invalid={!!problem}
-                          aria-describedby={`${id}-error`}
-                          onChange={({ target }) =>
-                            setTimes(times.map((was, at) => (at === index ? target.value : was)))
-                          }
-                        />
-                        {times.length > 1 && (
-                          <IconButton
-                            type="button"
-                            variant="ghost"
-                            label={`Remove reminder time ${index + 1}`}
-                            onClick={() => {
-                              focusNext.current = "hlt-add-time";
-                              setTimes(times.filter((_, at) => at !== index));
-                            }}
-                          >
-                            <X size={16} aria-hidden="true" />
-                          </IconButton>
-                        )}
-                      </div>
-                      <p id={`${id}-error`} role="alert">
-                        {problem}
-                      </p>
-                    </div>
-                  );
-                })}
-                {times.length < MAX_TIMES && (
-                  <button
-                    id="hlt-add-time"
-                    type="button"
-                    className="hlt-text-button"
-                    onClick={() => {
-                      focusNext.current = timeId(times.length);
-                      setTimes([...times, anotherTime(times)]);
-                    }}
-                  >
-                    Add another time
-                  </button>
+              <label htmlFor="hlt-frequency">Schedule</label>
+              <select id="hlt-frequency" {...form.register("frequency")}>
+                <option value="daily">Every day</option>
+                <option value="weekly">Every week</option>
+                <option value="none">As needed</option>
+                {record?.frequency === "other" && (
+                  <option value="other">Keep the current schedule</option>
                 )}
-                {elsewhere && (
-                  <p className="hlt-muted hlt-small">
-                    This medication keeps {zoneName(timeZone)} time.{" "}
+              </select>
+              {frequency === "other" && (
+                <p className="hlt-muted hlt-small">
+                  Another app set a schedule Health can't show or remind you about. It stays as it
+                  is unless you choose another.
+                </p>
+              )}
+              {(frequency === "daily" || frequency === "weekly") && (
+                <>
+                  <label htmlFor="hlt-time">
+                    {times.length > 1 ? "Reminder times" : "Reminder time"}
+                    {place}
+                  </label>
+                  {times.map((time, index) => {
+                    const id = timeId(index);
+                    const problem = form.formState.errors.times?.[index]?.message;
+                    return (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: a time has no identity but its place
+                      <div key={index}>
+                        <div className="hlt-time-row">
+                          <Input
+                            id={id}
+                            type="time"
+                            value={time}
+                            {...(times.length > 1
+                              ? { "aria-label": `Reminder time ${index + 1}${place}` }
+                              : {})}
+                            aria-invalid={!!problem}
+                            aria-describedby={`${id}-error`}
+                            onChange={({ target }) =>
+                              setTimes(times.map((was, at) => (at === index ? target.value : was)))
+                            }
+                          />
+                          {times.length > 1 && (
+                            <IconButton
+                              type="button"
+                              variant="ghost"
+                              label={`Remove reminder time ${index + 1}`}
+                              onClick={() => {
+                                focusNext.current = "hlt-add-time";
+                                setTimes(times.filter((_, at) => at !== index));
+                              }}
+                            >
+                              <X size={16} aria-hidden="true" />
+                            </IconButton>
+                          )}
+                        </div>
+                        <p id={`${id}-error`} role="alert">
+                          {problem}
+                        </p>
+                      </div>
+                    );
+                  })}
+                  {times.length < MAX_TIMES && (
                     <button
+                      id="hlt-add-time"
                       type="button"
                       className="hlt-text-button"
-                      onClick={() => form.setValue("timeZone", localZone(), { shouldDirty: true })}
+                      onClick={() => {
+                        focusNext.current = timeId(times.length);
+                        setTimes([...times, anotherTime(times)]);
+                      }}
                     >
-                      Use {zoneName(localZone())} time
+                      Add another time
                     </button>
-                  </p>
-                )}
-              </>
-            )}
-          </>
-        )}
-        <label htmlFor="hlt-record-date">
-          {kind === "medications"
-            ? "Start date"
-            : kind === "immunisations"
-              ? "Date received"
-              : "Date recorded"}
-        </label>
-        <Input id="hlt-record-date" type="date" {...described("date", "hlt-record-date")} />
-        <p id="hlt-record-date-error" role="alert">
-          {fieldError("date")}
-        </p>
-        {kind === "medications" && (
-          <>
-            {frequency === "weekly" && (
-              <p className="hlt-muted hlt-small">Repeats every seven days from this date.</p>
-            )}
-            <label htmlFor="hlt-record-end">End date (optional)</label>
-            <Input id="hlt-record-end" type="date" {...described("endDate", "hlt-record-end")} />
-            <p id="hlt-record-end-error" role="alert">
-              {fieldError("endDate")}
-            </p>
-          </>
-        )}
-        <label htmlFor="hlt-record-note">Notes (optional)</label>
-        <Textarea id="hlt-record-note" {...described("note", "hlt-record-note")} />
-        <p id="hlt-record-note-error" role="alert">
-          {fieldError("note")}
-        </p>
-        {error && <p role="alert">{error}</p>}
-        <div className="hlt-form-actions">
-          {record && canDelete(store, record) && (
-            <Button
-              type="button"
-              variant={confirming ? "destructive" : "ghost"}
-              className="hlt-form-delete"
-              disabled={deleting || form.formState.isSubmitting}
-              onClick={async () => {
-                if (!confirming) {
-                  setConfirming(true);
-                  return;
-                }
-                setDeleting(true);
-                setError("");
-                try {
-                  await removeRecord(record);
-                  finish();
-                } catch {
-                  setDeleting(false);
-                  setConfirming(false);
-                  setError(
-                    `Couldn't delete this record. It may have changed elsewhere. ${
-                      kind === "medications" ? "Some of its logged doses may already be gone. " : ""
-                    }Close this form and check the refreshed record.`,
-                  );
-                }
-              }}
-            >
-              {deleting
-                ? "Deleting…"
-                : confirming
-                  ? `Delete ${record.name}${kind === "medications" ? " and its logged doses" : ""} for good`
-                  : "Delete"}
-            </Button>
+                  )}
+                  {elsewhere && (
+                    <p className="hlt-muted hlt-small">
+                      This medication keeps {zoneName(timeZone)} time.{" "}
+                      <button
+                        type="button"
+                        className="hlt-text-button"
+                        onClick={() =>
+                          form.setValue("timeZone", localZone(), { shouldDirty: true })
+                        }
+                      >
+                        Use {zoneName(localZone())} time
+                      </button>
+                    </p>
+                  )}
+                </>
+              )}
+            </>
           )}
-          <Button type="button" variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={form.formState.isSubmitting || deleting}>
-            {form.formState.isSubmitting ? "Saving…" : "Save record"}
-          </Button>
-        </div>
-      </form>
+          <label htmlFor="hlt-record-date">
+            {kind === "medications"
+              ? "Start date"
+              : kind === "immunisations"
+                ? "Date received"
+                : "Date recorded"}
+          </label>
+          <Input id="hlt-record-date" type="date" {...described("date", "hlt-record-date")} />
+          <p id="hlt-record-date-error" role="alert">
+            {fieldError("date")}
+          </p>
+          {kind === "medications" && (
+            <>
+              {frequency === "weekly" && (
+                <p className="hlt-muted hlt-small">Repeats every seven days from this date.</p>
+              )}
+              <label htmlFor="hlt-record-end">End date (optional)</label>
+              <Input id="hlt-record-end" type="date" {...described("endDate", "hlt-record-end")} />
+              <p id="hlt-record-end-error" role="alert">
+                {fieldError("endDate")}
+              </p>
+            </>
+          )}
+          <label htmlFor="hlt-record-note">Notes (optional)</label>
+          <Textarea id="hlt-record-note" {...described("note", "hlt-record-note")} />
+          <p id="hlt-record-note-error" role="alert">
+            {fieldError("note")}
+          </p>
+          {error && <p role="alert">{error}</p>}
+          <div className="hlt-form-actions">
+            {record && canDelete(store, record) && (
+              <Button
+                type="button"
+                variant={confirming ? "destructive" : "ghost"}
+                className="hlt-form-delete"
+                disabled={deleting || form.formState.isSubmitting}
+                onClick={async () => {
+                  if (!confirming) {
+                    setConfirming(true);
+                    return;
+                  }
+                  setDeleting(true);
+                  setError("");
+                  try {
+                    await removeRecord(record);
+                    finish();
+                  } catch {
+                    setDeleting(false);
+                    setConfirming(false);
+                    setError(
+                      `Couldn't delete this record. It may have changed elsewhere. ${
+                        kind === "medications"
+                          ? "Some of its logged doses may already be gone. "
+                          : ""
+                      }Close this form and check the refreshed record.`,
+                    );
+                  }
+                }}
+              >
+                {deleting
+                  ? "Deleting…"
+                  : confirming
+                    ? `Delete ${record.name}${kind === "medications" ? " and its logged doses" : ""} for good`
+                    : "Delete"}
+              </Button>
+            )}
+            <Button type="button" variant="outline" onClick={close}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={form.formState.isSubmitting || deleting}>
+              {form.formState.isSubmitting ? "Saving…" : "Save record"}
+            </Button>
+          </div>
+        </form>
+      )}
     </HealthSheet>
   );
 }

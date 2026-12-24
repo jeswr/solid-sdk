@@ -15,6 +15,8 @@ export type RoleId = "viewer" | "commenter" | "editor" | "manager";
 export type ModeId = Mode;
 export interface PermissionResource {
   url: string;
+  /** What it calls itself, such as a document's title. */
+  name?: string;
   isContainer: boolean;
   modes: ModeId[];
   inherited: boolean;
@@ -66,6 +68,8 @@ export interface PermissionsSnapshot {
   failures: { url: string; reason: "forbidden" | "not-found" | "unreadable" | "unsupported" }[];
   warnings?: { url: string; reason: "condition-enforcement-unknown"; conditions: Subject[] }[];
   truncated: boolean;
+  /** Folders and files the check did not reach, when `truncated`. */
+  unchecked?: string[];
   /** The access records folder isn't proven owner-only, so its records were not used. */
   recordsUntrusted?: boolean;
   summary: { apps: number; people: number; publicItems: number };

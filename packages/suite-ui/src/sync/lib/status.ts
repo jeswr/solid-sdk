@@ -17,7 +17,7 @@ export function syncStatus(snapshot: SyncSnapshot): { kind: SyncStatusKind; labe
       label: `${unreadable} unreadable ${unreadable === 1 ? "change" : "changes"}`,
     };
   if (snapshot.reconnecting) return { kind: "reconnecting", label: "Reconnecting…" };
-  if (!snapshot.online) return { kind: "offline", label: "Offline — showing saved copies" };
+  if (!snapshot.online) return { kind: "offline", label: "Offline" };
   if (snapshot.pending.length)
     return { kind: "waiting", label: waitingLabel(snapshot.pending.length) };
   return { kind: "hidden", label: "" };

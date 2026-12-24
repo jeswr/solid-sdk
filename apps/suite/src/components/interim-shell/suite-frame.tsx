@@ -47,6 +47,8 @@ export interface SuiteFrameProps {
     scopeLabel: string;
     query?: string;
     onSubmit?: (query: string) => void;
+    /** Show the app's own matches while someone types, where search knows its items. */
+    suggest?: boolean;
   };
   /** Details shown in a pane at ≥1024px and a modal Sheet below that. */
   details?: ReactNode;
@@ -82,7 +84,14 @@ function Rail({ app, apps }: { app: SuiteAppId; apps: ReturnType<typeof visibleA
   );
 }
 
-export function SearchBox({ search }: { search: NonNullable<SuiteFrameProps["search"]> }) {
+export function SearchBox({
+  search,
+  scope = <span className="ish-scope">{search.scopeLabel}</span>,
+}: {
+  search: NonNullable<SuiteFrameProps["search"]>;
+  /** Where the box searches, when the person can change that. */
+  scope?: ReactNode;
+}) {
   const router = useRouter();
   const [value, setValue] = useState(search.query ?? "");
   useEffect(() => setValue(search.query ?? ""), [search.query]);
@@ -97,7 +106,7 @@ export function SearchBox({ search }: { search: NonNullable<SuiteFrameProps["sea
         }}
       >
         <Search aria-hidden="true" size={18} strokeWidth={1.75} />
-        <span className="ish-scope">{search.scopeLabel}</span>
+        {scope}
         <input
           type="search"
           aria-label={search.placeholder}

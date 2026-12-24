@@ -123,6 +123,8 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     function movedElsewhere() {
       const active = document.activeElement as HTMLElement | null;
       if (!active || active === document.body || active === focused) return false;
+      // The shell puts focus on the page itself when the card that had it goes away.
+      if (active.contains(host)) return false;
       // Inside the list, only a different element than the one we focused is a user move.
       if (host?.contains(active)) return focused !== undefined;
       return active.isConnected && (active.checkVisibility?.() ?? true);

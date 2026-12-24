@@ -147,11 +147,11 @@ it("offers Not recorded severity and associates a missing-date error with the da
     "Choose a date and time.",
   );
   const day = diaryDay(new Date());
-  await fill("#hlt-diary-at", `${day}T09:30`);
+  await fill("#hlt-diary-at", `${day}T00:00`);
   await submit();
   await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
   const saved = (await diary.list()).find(
-    (entry) => entry.at.getTime() === new Date(`${day}T09:30`).getTime(),
+    (entry) => entry.at.getTime() === new Date(`${day}T00:00`).getTime(),
   );
   expect(saved).toMatchObject({ kind: "symptom", severity: null });
   await click(button("Edit bloating", view.host));

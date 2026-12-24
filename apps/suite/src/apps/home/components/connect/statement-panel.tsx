@@ -8,9 +8,11 @@ import { flushSync } from "react-dom";
 import type { PodSession } from "../../../../lib/session/pod-session";
 import { connectorErrorCopy, listCopy } from "../../lib/connect/copy";
 import type {
+  FiledPart,
   Statement,
   StatementAccount,
   StatementAnswers,
+  StatementFiling,
   StatementHolder,
   StatementPart,
   StatementRow,
@@ -81,6 +83,8 @@ interface Placed {
   readonly file: number;
   readonly part: StatementPart;
   readonly holder: StatementHolder | undefined;
+  /** What Money will file its transactions under. */
+  readonly filed: FiledPart;
 }
 interface Ready {
   readonly state: "ready";
@@ -88,6 +92,7 @@ interface Ready {
   readonly files: readonly ReadFile[];
   readonly placed: readonly Placed[];
   readonly accounts: readonly StatementAccount[];
+  readonly filing: StatementFiling;
 }
 type Loaded =
   | { readonly state: "reading" }
@@ -107,7 +112,12 @@ async function readFile(
     return { ...read, problem: connectorErrorCopy(error, "bank statement") };
   }
 }
-const placeParts = (lib: StatementLib, session: PodSession, files: readonly ReadFile[]) =>
+const placeParts = (
+  lib: StatementLib,
+  session: PodSession,
+  files: readonly ReadFile[],
+  filing: StatementFiling,
+) =>
   Promise.all(
     files.flatMap(({ statement }, file) =>
       (statement?.parts ?? []).map(
@@ -116,6 +126,7 @@ const placeParts = (lib: StatementLib, session: PodSession, files: readonly Read
           file,
           part,
           holder: await lib.statementHolder(session, part.text),
+          filed: lib.filedPart(part, filing),
         }),
       ),
     ),
@@ -174,14 +185,15 @@ export function StatementPanel({
           if (!signal.aborted) setLoaded({ state: "failed", message: files[0]?.problem as string });
           return;
         }
-        const placed = await placeParts(lib, session, files);
+        const filing = await lib.statementFiling(session);
+        const placed = await placeParts(lib, session, files, filing);
         const accounts = await lib.statementAccounts(
           session,
           new Date().toISOString().slice(0, 10),
         );
         if (signal.aborted) return;
         setChoices(firstChoices(placed, accounts));
-        setLoaded({ state: "ready", lib, files, placed, accounts });
+        setLoaded({ state: "ready", lib, files, placed, accounts, filing });
       } catch (error) {
         if (!signal.aborted)
           setLoaded({ state: "failed", message: connectorErrorCopy(error, "bank statement") });
@@ -200,7 +212,7 @@ export function StatementPanel({
     files[index] = { ...before, answers };
     setLoaded({ ...ready, files });
     files[index] = await readFile(ready.lib, before, before.csvFormat, answers);
-    const placed = await placeParts(ready.lib, session, files).catch(() => undefined);
+    const placed = await placeParts(ready.lib, session, files, ready.filing).catch(() => undefined);
     if (turn !== newest.current) return;
     if (!placed)
       return setLoaded({
@@ -355,6 +367,7 @@ export function StatementPanel({
           key={one.id}
           id={`${id}-${index}`}
           part={one.part}
+          filed={one.filed}
           label={placed.length === 1 && !several ? undefined : labelOf(one)}
           choice={choiceOf(one)}
           accounts={accounts}
@@ -535,6 +548,7 @@ function Questions({
 function PartFields({
   id,
   part,
+  filed,
   label,
   choice,
   accounts,
@@ -547,6 +561,7 @@ function PartFields({
 }: {
   id: string;
   part: StatementPart;
+  filed: FiledPart;
   /** Absent when this is all there is. */
   label: string | undefined;
   choice: PartChoice;
@@ -569,7 +584,15 @@ function PartFields({
           ? dayCopy(part.from)
           : `${dayCopy(part.from)} to ${dayCopy(part.to)}`}
       </p>
-      <Rows part={part} currency={currency} />
+      <Rows part={part} filed={filed} currency={currency} />
+      {filed.suggested > 0 && (
+        <p>
+          {filed.suggested === 1
+            ? "1 transaction gets a category guessed from its text."
+            : `${filed.suggested.toLocaleString("en-GB")} transactions get a category guessed from their text.`}{" "}
+          You can change it in Money.
+        </p>
+      )}
       <div className="hm-connect-field">
         <label htmlFor={`${id}-account`}>Account in Money</label>
         <select
@@ -643,7 +666,15 @@ function PartFields({
 }
 
 /** The first rows as they will be saved, so a wrong date or sign is seen before it is. */
-function Rows({ part, currency }: { part: StatementPart; currency: string }) {
+function Rows({
+  part,
+  filed,
+  currency,
+}: {
+  part: StatementPart;
+  filed: FiledPart;
+  currency: string;
+}) {
   const keyed = part.sample.map((row, index): [string, StatementRow] => [`${index}`, row]);
   return (
     <table className="hm-connect-rows">
@@ -656,14 +687,21 @@ function Rows({ part, currency }: { part: StatementPart; currency: string }) {
         <tr>
           <th scope="col">Date</th>
           <th scope="col">Description</th>
+          <th scope="col">Category</th>
           <th scope="col">Amount</th>
         </tr>
       </thead>
       <tbody>
-        {keyed.map(([key, { date, description, amount }]) => (
+        {keyed.map(([key, { date, description, amount }], index) => (
           <tr key={key}>
             <td>{dayCopy(date)}</td>
             <td>{description}</td>
+            <td>
+              {filed.sample[index]?.category || "None"}
+              {filed.sample[index]?.suggested && (
+                <span className="hm-connect-suggested">Suggested</span>
+              )}
+            </td>
             <td>{amountCopy(amount, currency || undefined)}</td>
           </tr>
         ))}

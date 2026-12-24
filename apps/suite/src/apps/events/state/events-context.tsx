@@ -13,9 +13,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { reloadOnChange } from "@/lib/pod-reloads";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
 import { ensureEventsSample } from "../demo/sample";
 import { EventsController, explain } from "./controller";
+import { ownCalendar } from "./own-calendar";
 
 const Context = createContext<{ session: PodSession; controller: EventsController } | null>(null);
 export function EventsProvider({
@@ -25,28 +28,28 @@ export function EventsProvider({
   session: PodSession;
   children: ReactNode;
 }) {
-  const controller = useMemo(
-    () =>
-      new EventsController(
-        createEventsRepository({
-          fetch: session.fetch,
-          storageRoot: session.storageUrl,
-          owner: session.webId,
-          demo: session.mode === "demo",
-          onAccessRemoved: () =>
-            toast.warning(
-              "Other people had access to this draft. Drafts are private, so their access was removed.",
-            ),
-          onInvalidInvitation: () =>
-            toast.error(
-              "Some events couldn't be read just now, so they may be missing or out of date.",
-            ),
-        }),
-        (error) => toast.error(explain(error)),
-        (message) => toast.warning(message),
-      ),
-    [session],
-  );
+  const controller = useMemo(() => {
+    const follow = ownCalendar(session);
+    return new EventsController(
+      createEventsRepository({
+        fetch: session.fetch,
+        storageRoot: session.storageUrl,
+        owner: session.webId,
+        demo: session.mode === "demo",
+        onAccessRemoved: () =>
+          toast.warning(
+            "Other people had access to this draft. Drafts are private, so their access was removed.",
+          ),
+        onInvalidInvitation: () =>
+          toast.error(
+            "Some events couldn't be read just now, so they may be missing or out of date.",
+          ),
+      }),
+      (error) => toast.error(explain(error)),
+      (message) => toast.warning(message),
+      (now, before) => void follow(now, before),
+    );
+  }, [session]);
   useEffect(() => {
     controller.activate();
     return () => controller.dispose();
@@ -98,10 +101,11 @@ export function EventsProvider({
     };
   }, [attempt, session, controller]);
   useEffect(() => {
+    const ready = () => opened.current === controller && !controller.snapshot().saving;
     const refresh = () => {
-      if (opened.current === controller && !controller.snapshot().saving) void controller.refresh();
+      if (ready()) void controller.refresh();
     };
-    const stop = session.subscribe(refresh);
+    const stop = reloadOnChange(session, async () => ready() && controller.refresh(), ready);
     window.addEventListener("online", refresh);
     return () => {
       stop();
@@ -124,6 +128,7 @@ export function EventsProvider({
   );
 }
 export function useEvents() {
+  useDateRefresh();
   const value = useContext(Context);
   if (!value) throw new Error("EventsProvider is required");
   const state = useSyncExternalStore(
