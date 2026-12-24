@@ -208,6 +208,9 @@ test("file and folder pickers provide a keyboard upload alternative", async ({ p
   await mkdir(join(folderPath, "Nested"), { recursive: true });
   await writeFile(join(folderPath, "notes.txt"), "Project notes");
   await writeFile(join(folderPath, "Nested", "nested.txt"), "Nested notes");
+  // Chromium opens no folder dialog in a window narrower than 400 pixels.
+  const viewport = page.viewportSize();
+  if (viewport && viewport.width < 400) await page.setViewportSize({ ...viewport, width: 420 });
   const folderChooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Upload folder" }).focus();
   await page.keyboard.press("Enter");

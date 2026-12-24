@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { seriousViolations } from "./axe-results";
 import buttonStyleSnapshot from "./snapshots/ds-09-consent-button-styles.json" with {
   type: "json",
 };
@@ -10,9 +11,7 @@ import buttonStyleSnapshot from "./snapshots/ds-09-consent-button-styles.json" w
 const directory = fileURLToPath(new URL("../../../artifacts/screens/DS-09/", import.meta.url));
 async function accessible(page: Page) {
   const results = await new AxeBuilder({ page }).analyze();
-  expect(
-    results.violations.filter((item) => item.impact === "serious" || item.impact === "critical"),
-  ).toEqual([]);
+  expect(seriousViolations(results)).toEqual([]);
 }
 async function reflow(page: Page) {
   await page.setViewportSize({ width: 320, height: 900 });

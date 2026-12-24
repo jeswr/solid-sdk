@@ -8,7 +8,10 @@ test.beforeEach(({ page }) => seedDemoSession(page));
 const header = (page: Page) => page.locator(".suite-topbar");
 const height = async (page: Page) => (await header(page).boundingBox())?.height ?? 0;
 
-for (const [path, action] of [["/bookmarks", "Search bookmarks"]] as const)
+for (const [path, action] of [
+  ["/bookmarks", "Search bookmarks"],
+  ["/recipes", "Import"],
+] as const)
   test(`${path} keeps its actions on the header's one line on a phone`, async ({ page }) => {
     await page.goto(path);
     const button = header(page).getByRole("button", { name: action, exact: true });
@@ -23,8 +26,8 @@ for (const [path, action] of [["/bookmarks", "Search bookmarks"]] as const)
   });
 
 test("three actions keep their own line on a phone", async ({ page }) => {
-  await page.goto("/bookmarks");
-  const action = header(page).getByRole("button", { name: "Search bookmarks", exact: true });
+  await page.goto("/recipes");
+  const action = header(page).getByRole("button", { name: "Import", exact: true });
   await expect(action).toBeVisible();
   expect(await height(page)).toBeLessThan(56);
   // No app has three header actions on a phone today, so copies of this one make up the number.
@@ -40,8 +43,8 @@ test("going offline leaves the app name and actions readable on a phone", async 
   page,
   context,
 }) => {
-  await page.goto("/bookmarks");
-  await expect(header(page).getByRole("button", { name: "Search bookmarks" })).toBeVisible();
+  await page.goto("/recipes");
+  await expect(header(page).getByRole("button", { name: "Import" })).toBeVisible();
   await context.setOffline(true);
   const offline = header(page).getByRole("button", { name: /^Offline/ });
   await expect(offline).toBeVisible();
@@ -53,13 +56,11 @@ test("going offline leaves the app name and actions readable on a phone", async 
   expect(await height(page)).toBeLessThan(110);
 });
 
-test("the smallest phones show the whole app name, with the actions on the line below", async ({
-  page,
-}) => {
+test("the smallest phones show the whole app name", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
-  for (const path of ["/notes", "/bookmarks"]) {
+  for (const path of ["/recipes", "/notes", "/bookmarks"]) {
     await page.goto(path);
-    await expect(header(page).locator(".suite-topbar-actions button").first()).toBeVisible();
+    await expect(header(page).getByRole("button", { name: /^Search/ })).toBeVisible();
     const name = page.locator(".suite-topbar-app");
     expect(await name.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(

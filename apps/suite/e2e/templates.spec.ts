@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { seriousViolations } from "./axe-results";
 
 test("demo Docs creates Meeting notes, saves a pod template and reuses it", async ({ page }) => {
   await page.goto("/welcome?next=%2Fdocs");
@@ -12,9 +13,7 @@ test("demo Docs creates Meeting notes, saves a pod template and reuses it", asyn
     gallery.getByRole("button", { name: "Use Team standup", exact: true }),
   ).toBeVisible();
   const audit = await new AxeBuilder({ page }).analyze();
-  expect(
-    audit.violations.filter((value) => ["serious", "critical"].includes(value.impact ?? "")),
-  ).toEqual([]);
+  expect(seriousViolations(audit)).toEqual([]);
   await gallery.getByRole("button", { name: "Use Meeting notes", exact: true }).click();
   await expect(page).toHaveURL(/\/docs\/d\//);
   const body = page.getByRole("textbox", { name: "Document body", exact: true });
@@ -29,7 +28,9 @@ test("demo Docs creates Meeting notes, saves a pod template and reuses it", asyn
   await expect(save).toBeHidden();
   await page.goto("/docs");
   await page.getByRole("button", { name: "From template…", exact: true }).click();
-  await gallery.getByLabel("Template source", { exact: true }).selectOption("user");
+  await gallery
+    .getByRole("combobox", { name: "Template source", exact: true })
+    .selectOption("user");
   await expect(
     gallery.getByRole("button", { name: "Use My meeting starter", exact: true }),
   ).toBeVisible();
@@ -43,7 +44,9 @@ test("demo Docs creates Meeting notes, saves a pod template and reuses it", asyn
   await expect(body).toContainText("Action items");
   await page.goto("/docs");
   await page.getByRole("button", { name: "From template…", exact: true }).click();
-  await gallery.getByLabel("Template source", { exact: true }).selectOption("user");
+  await gallery
+    .getByRole("combobox", { name: "Template source", exact: true })
+    .selectOption("user");
   await gallery
     .getByRole("button", { name: "Delete template My meeting starter", exact: true })
     .click();

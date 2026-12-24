@@ -3,9 +3,11 @@ import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { fadedIn } from "./axe-results";
 
 const directory = fileURLToPath(new URL("../../../artifacts/playwright/DS-10/", import.meta.url));
 async function accessible(page: Page, selector?: string) {
+  await fadedIn(page);
   const builder = new AxeBuilder({ page });
   const results = await (selector ? builder.include(selector) : builder).analyze();
   expect(
