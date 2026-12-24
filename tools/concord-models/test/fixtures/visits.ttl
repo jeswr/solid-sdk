@@ -1,0 +1,134 @@
+# Written by Concord 0.72.0 (before its release) for test/rules.test.ts.
+@prefix dcam: <http://purl.org/dc/dcam/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix v: <https://example.org/visits#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://example.org/visits> a owl:Ontology ;
+    owl:versionIRI <https://example.org/visits/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Visits"@en ;
+    dcterms:description "Visits."@en ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:bibliographicCitation "A. Visits. Version 0.1.0. https://example.org/visits" ;
+    dcterms:creator "A" ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-24"^^xsd:date ;
+    vann:preferredNamespacePrefix "v" ;
+    vann:preferredNamespaceUri "https://example.org/visits#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+v:Event a owl:Class ;
+    rdfs:label "event"@en ;
+    skos:definition "Event."@en ;
+    rdfs:isDefinedBy <https://example.org/visits> ;
+    dcterms:created "2026-01-01"^^xsd:date ;
+    sh:property [ sh:maxCount 1 ;
+            sh:path v:location ] .
+
+v:Place a owl:Class ;
+    rdfs:label "place"@en ;
+    skos:definition "Place."@en ;
+    rdfs:isDefinedBy <https://example.org/visits> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:Poster a owl:Class ;
+    rdfs:label "poster"@en ;
+    skos:definition "Poster."@en ;
+    rdfs:isDefinedBy <https://example.org/visits> ;
+    dcterms:created "2026-01-01"^^xsd:date ;
+    sh:property [ sh:datatype xsd:string ;
+            sh:path v:location ] .
+
+v:Trip a owl:Class ;
+    rdfs:label "trip"@en ;
+    skos:definition "Trip."@en ;
+    rdfs:isDefinedBy <https://example.org/visits> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:Visit a owl:Class ;
+    rdfs:label "visit"@en ;
+    skos:definition "Visit."@en ;
+    rdfs:isDefinedBy <https://example.org/visits> ;
+    dcterms:created "2026-01-01"^^xsd:date ;
+    sh:property [ sh:class v:Place ;
+            sh:path v:location ] .
+
+v:Walk a owl:Class ;
+    rdfs:label "walk"@en ;
+    skos:definition "Walk."@en ;
+    rdfs:isDefinedBy <https://example.org/visits> ;
+    dcterms:created "2026-01-01"^^xsd:date ;
+    sh:property [ sh:datatype xsd:string ;
+            sh:path v:location ;
+            sh:severity sh:Warning ] ,
+        [ sh:minCount 1 ;
+            sh:nodeKind sh:IRIOrLiteral ;
+            sh:path v:location ] ,
+        [ sh:not [ sh:not [ sh:datatype xsd:string ] ,
+                        [ sh:nodeKind sh:BlankNodeOrIRI ] ] ;
+            sh:path v:location ] .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcam:rangeIncludes a owl:AnnotationProperty .
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:created a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:modified a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+sh:class a owl:AnnotationProperty .
+
+sh:datatype a owl:AnnotationProperty .
+
+sh:maxCount a owl:AnnotationProperty .
+
+sh:minCount a owl:AnnotationProperty .
+
+sh:nodeKind a owl:AnnotationProperty .
+
+sh:not a owl:AnnotationProperty .
+
+sh:path a owl:AnnotationProperty .
+
+sh:property a owl:AnnotationProperty .
+
+sh:severity a owl:AnnotationProperty .
+
+v:location a owl:AnnotationProperty ;
+    rdfs:label "location"@en ;
+    skos:definition "Where."@en ;
+    rdfs:domain v:Event , v:Trip ;
+    rdfs:isDefinedBy <https://example.org/visits> ;
+    dcterms:created "2026-01-01"^^xsd:date ;
+    dcam:rangeIncludes xsd:string , v:Place .
