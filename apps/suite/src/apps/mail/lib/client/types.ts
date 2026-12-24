@@ -39,6 +39,8 @@ export interface AttachmentView {
 export interface MessageView {
   iri: string;
   from: string;
+  /** Sent from one of the reader's own addresses, whatever name the message gives its sender. */
+  fromMe: boolean;
   to: string[];
   cc: string[];
   date: Date;

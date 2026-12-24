@@ -123,6 +123,7 @@ beforeEach(() => {
         starred: false,
         draft: false,
         demoSent: false,
+        fromMe: false,
         labels: [],
         attachments: [],
       },
