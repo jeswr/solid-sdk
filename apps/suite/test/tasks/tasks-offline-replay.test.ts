@@ -98,7 +98,9 @@ describe("Tasks uses the shell's durable outbox", () => {
     const conflict = f.outbox.conflicts()[0];
     if (!conflict) throw new Error("Missing conflict");
     expect(f.adapter.getSnapshot().conflicts).toHaveLength(1);
-    expect(await f.offline.conflictSummary(conflict.id)).toBe("Title changed elsewhere");
+    expect(await f.offline.conflictSummary(conflict.id)).toBe(
+      "Title changed elsewhere. Mine: 'Local title', completed. Theirs: 'Remote title'.",
+    );
     await f.adapter.resolve(conflict.id, choice);
     expect(f.outbox.pending()).toEqual([]);
     const result = await f.remote.readTask(task.url);
@@ -319,6 +321,23 @@ it("refuses recurring undo when a replayed occurrence has since changed generati
   expect(f.pod.files.has(copy.url)).toBe(true);
   expect((await f.remote.readTask(task.url)).task.dueDate?.getTime()).toBeGreaterThan(
     now.getTime(),
+  );
+});
+
+it("says what each side of a conflict holds, also after deleting the task here", async () => {
+  const f = await setup();
+  const task = await f.cache.createTask(f.inbox, { title: "Pay rent" });
+  if (!task) throw new Error("Missing task");
+  f.connect(false);
+  await f.cache.deleteTask(task);
+  await f.remote.updateTask(task, (value) => {
+    value.allDay = "2031-11-03";
+  });
+  f.connect(true);
+  await f.adapter.reconnected();
+  const conflict = f.outbox.conflicts()[0];
+  expect(await f.offline.conflictSummary(conflict?.id as string)).toMatch(
+    /^Due date changed elsewhere\. Mine: deleted\. Theirs: 'Pay rent', due .*Nov.*2031\.$/,
   );
 });
 

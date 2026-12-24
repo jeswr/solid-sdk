@@ -7,6 +7,7 @@ import { toast } from "@jeswr/suite-ui";
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -44,6 +45,7 @@ export const UNFINISHED_DELETE_NOTICE =
 const SHARED_POLL_MS = 30_000;
 const SHARED_POLL_MAX_MS = 5 * 60_000;
 const TasksContext = createContext<TasksContextValue | null>(null);
+const TasksNowContext = createContext<(() => TasksContextValue) | null>(null);
 function useTasksValue(session: PodSession) {
   const offline = useTasksOffline(session);
   const [cache] = useState(() => {
@@ -182,9 +184,8 @@ function useTasksValue(session: PodSession) {
     const timer = setTimeout(() => void cache.loadEveryProject(), 0);
     return () => clearTimeout(timer);
   }, [cache, snapshot.projects]);
-  const value = useMemo(
+  const actions = useMemo(
     () => ({
-      ...snapshot,
       cache,
       groupSession: session,
       webId: session.webId,
@@ -246,19 +247,23 @@ function useTasksValue(session: PodSession) {
       moveSection: cache.moveSection.bind(cache),
       deleteSection: cache.deleteSection.bind(cache),
     }),
-    [snapshot, cache, session, sharing],
+    [cache, session, sharing],
   );
-  return { value, offline };
+  const value = useMemo(() => ({ ...snapshot, ...actions }), [snapshot, actions]);
+  const now = useCallback(() => ({ ...cache.getSnapshot(), ...actions }), [cache, actions]);
+  return { value, now, offline };
 }
 /** Small session-scoped API: projects, URL-keyed loads, TaskView projections and conditional mutations.
  * Mutations resolve undefined after rollback + a retry toast. Consumers retain StoredTask validators. */
 export function TasksProvider({ session, children }: { session: PodSession; children: ReactNode }) {
-  const { value, offline } = useTasksValue(session);
+  const { value, now, offline } = useTasksValue(session);
   return (
-    <TasksContext value={value}>
-      {children}
-      <TasksConflicts cache={value.cache} offline={offline} webId={session.webId} />
-    </TasksContext>
+    <TasksNowContext value={now}>
+      <TasksContext value={value}>
+        {children}
+        <TasksConflicts cache={value.cache} offline={offline} webId={session.webId} />
+      </TasksContext>
+    </TasksNowContext>
   );
 }
 export function useTasks(): TasksContextValue {
@@ -266,4 +271,13 @@ export function useTasks(): TasksContextValue {
   const context = useContext(TasksContext);
   if (!context) throw new Error("useTasks must be used within TasksProvider");
   return context;
+}
+/**
+ * Reads the tasks as they are when something happens, for components that act on them without
+ * drawing them: calling this never draws the component again. See `useTaskData` for drawing.
+ */
+export function useTasksNow(): () => TasksContextValue {
+  const now = useContext(TasksNowContext);
+  if (!now) throw new Error("useTasksNow must be used within TasksProvider");
+  return now;
 }

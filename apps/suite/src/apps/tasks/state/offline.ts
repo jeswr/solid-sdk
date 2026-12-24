@@ -6,12 +6,19 @@ import { StorageError } from "@jeswr/storage-client";
 import type { Outbox, OutboxItem, ReplayDelegate } from "@jeswr/suite-sdk/offline";
 import { isomorphic } from "rdf-isomorphic";
 import { z } from "zod";
+import { formatDue } from "../lib/format/due";
 import { IssuesTaskStore } from "../lib/issues/store";
 import { ModelError } from "../lib/model/errors";
 import { RdfIO, type Resource } from "../lib/model/io";
 import { DataFactory, NS, node, parse, SCHEMA, serialize } from "../lib/model/rdf";
 import type { TaskStore } from "../lib/model/store";
-import { createTask, TaskItem, taskDetails, validateTask } from "../lib/model/task";
+import {
+  createTask,
+  type TaskDetails,
+  TaskItem,
+  taskDetails,
+  validateTask,
+} from "../lib/model/task";
 import { TaskTracker } from "../lib/model/tracker";
 import { archiveJournalKey } from "./archive-journal";
 import { CACHE_PREFIX, cacheKey, purgeCacheKey, replayStateOnly } from "./offline-cache-key";
@@ -137,6 +144,14 @@ const conflictError = (url: string, etag: string | null = null) =>
     etag,
     message: "Title, due date or completion changed elsewhere",
   });
+
+/** A task in a few words: 'Pay rent', due Fri 6 Nov, completed. */
+function version({ title, dueDate, allDay, state }: TaskDetails): string {
+  const due = formatDue({ due: dueDate, allDay }, new Date());
+  return [`'${title}'`, due && `due ${due}`, state === "closed" && "completed"]
+    .filter(Boolean)
+    .join(", ");
+}
 
 /** A session-owned transport adapter. The shell's durable outbox owns every queued write. */
 export class TasksOffline {
@@ -741,6 +756,8 @@ export class TasksOffline {
         : taskDetails(intent.url, await parse(intent.url, intent.before));
     const after = taskDetails(intent.url, current.dataset);
     if (!before || !after) return "Title changed elsewhere";
+    const mine =
+      intent.after === null ? null : taskDetails(intent.url, await parse(intent.url, intent.after));
     const changed = [
       !equal(before.title, after.title) ? "Title" : "",
       !equal(before.dueDate, after.dueDate) || !equal(before.allDay, after.allDay)
@@ -748,9 +765,8 @@ export class TasksOffline {
         : "",
       before.state !== after.state ? "Completion" : "",
     ].filter(Boolean);
-    return changed.length
-      ? `${changed.join(", ")} changed elsewhere`
-      : "This task changed elsewhere";
+    // What each choice keeps, so nobody has to pick between two versions they cannot see.
+    return `${changed.join(", ") || "This task"} changed elsewhere. Mine: ${mine ? version(mine) : "deleted"}. Theirs: ${version(after)}.`;
   }
 
   /** Changes that failed only because an earlier one had not synced get another try. */

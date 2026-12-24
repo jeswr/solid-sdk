@@ -53,9 +53,8 @@ const sharing = vi.hoisted(() => ({
   available: false,
   granted: vi.fn(async (): Promise<boolean | undefined> => true),
 }));
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     webId,
     groupSession: {
@@ -73,7 +72,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
     updateTask: cache.updateTask.bind(cache),
     updateProject: cache.updateProject.bind(cache),
     deleteTask: cache.deleteTask.bind(cache),
-  }),
+  })),
 }));
 
 import { TaskDetail } from "../../src/apps/tasks/components/detail/task-detail";

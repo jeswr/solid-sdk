@@ -17,9 +17,8 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() },
 }));
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     webId,
     inboxUrl: cache.inboxUrl,
@@ -27,7 +26,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
     updateTask: cache.updateTask.bind(cache),
     moveTaskToProject: cache.moveTaskToProject.bind(cache),
     addSection: cache.addSection,
-  }),
+  })),
 }));
 
 import { BoardView } from "../../src/apps/tasks/components/board/board-view";

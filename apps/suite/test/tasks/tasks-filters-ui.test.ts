@@ -1,5 +1,4 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { useSyncExternalStore } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { NS, node, serialize } from "../../src/apps/tasks/lib/model/rdf";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
@@ -23,16 +22,15 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("../../src/apps/tasks/state/clock", () => ({ useNow: () => now }));
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     webId,
     inboxUrl: cache.inboxUrl,
     renameProject: cache.renameProject,
     archiveProject: cache.archiveProject,
     deleteProject: cache.deleteProject.bind(cache),
-  }),
+  })),
 }));
 
 import { FilterRoute } from "../../src/apps/tasks/components/native-routes";

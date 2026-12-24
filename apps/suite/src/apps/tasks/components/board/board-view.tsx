@@ -17,7 +17,7 @@ import {
 import { Ellipsis, GripVertical, Plus, Repeat2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { useConnectionState } from "../../../../shell/sync/connection-state";
 import { boardLanes, inLane, type Swimlane } from "../../lib/board/swimlanes";
@@ -28,12 +28,14 @@ import type { Category } from "../../lib/model/tracker";
 import { labelColour } from "../../lib/views/label-colours";
 import { storedTask } from "../../lib/views/lookup";
 import { projectGroups, type Row } from "../../lib/views/project-groups";
+import { taskProgress } from "../../lib/views/tree";
 import type { TaskView } from "../../lib/views/types";
 import { completeTask, deleteTask } from "../../state/actions";
 import { useNow } from "../../state/clock";
 import { TaskListFocus } from "../../state/list-focus";
 import { useTasksPreferences } from "../../state/preferences";
-import { useTasks } from "../../state/tasks-context";
+import { sameData, useTaskData } from "../../state/task-data";
+import { useTasks, useTasksNow } from "../../state/tasks-context";
 import { useSearchedViews, useViewSearch } from "../../state/view-search";
 import { AddTaskRow } from "../add-task-row";
 import { AssigneeAvatar } from "../assignee-avatar";
@@ -56,23 +58,28 @@ import "./board.css";
 import { setDocumentTitle } from "../../../../shell/lib/document-title";
 import { useLaneNames } from "./use-lane-names";
 
-function BoardCard({
-  task,
-  project,
-  sectionId,
-  lane,
-}: {
+interface BoardCardProps {
   task: TaskView;
   project: StoredProject;
   sectionId: string | undefined;
   lane?: Swimlane | undefined;
-}) {
-  const tasks = useTasks();
+}
+/** A change to one task must not draw every card of the board again. */
+const BoardCard = memo(function BoardCard({ task, project, sectionId, lane }: BoardCardProps) {
+  const tasksNow = useTasksNow();
   const now = useNow();
   const pathname = usePathname();
   const params = useSearchParams();
   const { readOnly } = useIssueAccess(task);
-  const pending = readOnly || !storedTask(tasks.tasks[task.projectUrl]?.items, task.url)?.etag;
+  const { saved, completed, total } = useTaskData((tasks) => {
+    const { completed, total } = taskProgress(tasks.views, task.id);
+    return {
+      saved: Boolean(storedTask(tasks.tasks[task.projectUrl]?.items, task.url)?.etag),
+      completed,
+      total,
+    };
+  });
+  const pending = readOnly || !saved;
   const completing = useCompleting(task);
   const drag = useTaskDrag(
     task,
@@ -83,6 +90,9 @@ function BoardCard({
   query.set("task", encodeRef(task.url));
   const href = `${pathname}?${query}`;
   const labels = project.tracker.labels.filter((label) => task.labelIds.includes(label.id));
+  const labelColours = useTaskData(({ projects }) =>
+    labels.map((label) => labelColour(label.name, projects)),
+  );
   return (
     <li
       ref={drag.ref}
@@ -129,7 +139,7 @@ function BoardCard({
               <DropdownMenuItem
                 disabled={pending || completing}
                 onSelect={() => {
-                  void completeTask(task, tasks, { animate: true });
+                  void completeTask(task, tasksNow(), { animate: true });
                 }}
               >
                 Complete
@@ -138,7 +148,7 @@ function BoardCard({
             <DropdownMenuItem
               disabled={pending || completing}
               onSelect={() => {
-                void deleteTask(task, tasks);
+                void deleteTask(task, tasksNow());
               }}
             >
               Delete
@@ -162,19 +172,18 @@ function BoardCard({
             <Repeat2 size={14} aria-label="Recurring task" />
           </span>
         )}
-        <TaskProgress tasks={tasks.views} id={task.id} />
-        {labels.slice(0, 3).map((label) => (
-          <LabelChip
-            key={label.id}
-            name={label.name}
-            colour={labelColour(label.name, tasks.projects)}
-          />
+        <TaskProgress completed={completed} total={total} />
+        {labels.slice(0, 3).map((label, index) => (
+          <LabelChip key={label.id} name={label.name} colour={labelColours[index]} />
         ))}
         {labels.length > 3 && <span>+{labels.length - 3}</span>}
         <AssigneeAvatar task={task} />
       </div>
     </li>
   );
+}, sameCard);
+function sameCard({ lane: laneA, ...a }: BoardCardProps, { lane: laneB, ...b }: BoardCardProps) {
+  return sameData(laneA, laneB) && sameData(a, b);
 }
 
 function BoardColumn({

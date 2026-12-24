@@ -1,0 +1,185 @@
+// AUTHORED-BY Claude Opus 5.6
+// Tasks where the server matters: two people in one project, and changes made offline.
+import { type Locator, type Page, test } from "@playwright/test";
+import { markKnownGap } from "./known-gaps";
+import { expect, pageErrors, type SignedIn, settled, signedIn } from "./people";
+
+test.beforeEach(() => markKnownGap(test.info()));
+test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
+
+const task = (page: Page, title: string) =>
+  page.getByRole("main").getByRole("link", { name: title, exact: true });
+async function add(page: Page, title: string) {
+  await page.keyboard.press("q");
+  const input = page.getByRole("textbox", { name: "Task title", exact: true });
+  await input.fill(title);
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await input.press("Escape");
+  await expect(task(page, title)).toBeVisible();
+}
+const complete = (page: Page, title: string) =>
+  page
+    .getByRole("main")
+    .getByRole("checkbox", { name: `Complete '${title}'` })
+    .click();
+const details = (page: Page) => page.locator(".tsk-detail");
+async function rename(page: Page, from: string, to: string) {
+  await task(page, from).click();
+  const title = details(page).getByRole("textbox", { name: "Task title", exact: true });
+  await title.fill(to);
+  await title.press("Enter");
+  await expect(task(page, to)).toBeVisible();
+}
+async function newProject(page: Page, name: string) {
+  await page.goto("/tasks/inbox");
+  await expect(page.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
+  await page.getByRole("button", { name: "New project", exact: true }).click();
+  await page.getByLabel("New project name", { exact: true }).fill(name);
+  await page.getByLabel("New project name", { exact: true }).press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+}
+
+test.describe("two people in one project", () => {
+  let alice: SignedIn;
+  let bob: SignedIn;
+  test.beforeAll(async ({ browser }) => {
+    const people = await Promise.allSettled([
+      signedIn(browser, "Alice").then((person) => {
+        alice = person;
+      }),
+      signedIn(browser, "Bob").then((person) => {
+        bob = person;
+      }),
+    ]);
+    for (const person of people) if (person.status === "rejected") throw person.reason;
+  });
+  test.afterAll(async () => {
+    await Promise.allSettled([alice?.close(), bob?.close()]);
+  });
+
+  /** Alice shares the open project with Bob as an editor, and he opens the link she copies. */
+  async function shareWithBob(page: Page): Promise<Page> {
+    await page.getByRole("button", { name: "Share", exact: true }).click();
+    const dialog: Locator = page.getByRole("dialog", { name: /^Share / });
+    const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+    await picker.fill(bob.person.webId);
+    await picker.press("Enter");
+    await dialog.getByRole("combobox", { name: "New person's role", exact: true }).click();
+    await page.getByRole("option", { name: "Editor", exact: true }).click();
+    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(
+      dialog
+        .getByRole("region", { name: "People with access", exact: true })
+        .getByRole("listitem")
+        .filter({ hasText: bob.person.name })
+        .getByRole("combobox"),
+    ).toContainText("Editor");
+    await dialog.getByRole("button", { name: "Copy link", exact: true }).click();
+    await expect(dialog.getByText("Link copied", { exact: true })).toBeVisible();
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+    await dialog.getByRole("button", { name: "Done", exact: true }).click();
+    const theirs = await bob.context.newPage();
+    await theirs.goto(link);
+    await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+    return theirs;
+  }
+
+  test("Tasks: one assigns a task, the other completes it, and the first sees that without reloading", async () => {
+    test.slow();
+    const page = await alice.context.newPage();
+    await newProject(page, "Village fair");
+    await add(page, "Hire the marquee");
+    await add(page, "Print the posters");
+    const theirs = await shareWithBob(page);
+    await expect(task(theirs, "Hire the marquee")).toBeVisible();
+    await test.step("Alice gives Bob a task", async () => {
+      await task(page, "Hire the marquee").click();
+      const people = details(page)
+        .locator(".tsk-detail-property")
+        .filter({ hasText: "Assignee" })
+        .getByRole("combobox");
+      await people.fill(bob.person.webId);
+      await people.press("Enter");
+      await expect(
+        page.getByRole("main").getByRole("img", { name: `Assigned to ${bob.person.name}` }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await settled(page);
+    });
+    await test.step("Bob sees it is his, and completes it", async () => {
+      // His page asks again by itself, too.
+      await expect(
+        theirs.getByRole("main").getByRole("img", { name: "Assigned to you" }),
+      ).toBeVisible({ timeout: 30_000 });
+      await complete(theirs, "Hire the marquee");
+      await expect(task(theirs, "Hire the marquee")).toHaveCount(0);
+      await settled(theirs);
+    });
+    await test.step("Alice's open page follows", async () => {
+      await expect(task(page, "Hire the marquee")).toHaveCount(0, { timeout: 30_000 });
+      await expect(task(page, "Print the posters")).toBeVisible();
+      await add(theirs, "Borrow the bunting");
+      await expect(task(page, "Borrow the bunting")).toBeVisible({ timeout: 30_000 });
+    });
+    await test.step("the pod says so as well", async () => {
+      await page.goto("/tasks/completed");
+      await expect(task(page, "Hire the marquee")).toBeVisible();
+    });
+    await theirs.close();
+    await page.close();
+  });
+
+  test("Tasks: an offline rename that meets the other person's asks, and Keep both loses neither", async () => {
+    test.slow();
+    const page = await alice.context.newPage();
+    await newProject(page, "Minibus");
+    await add(page, "Book the van");
+    const theirs = await shareWithBob(page);
+    await expect(task(theirs, "Book the van")).toBeVisible();
+    await settled(page);
+    await alice.context.setOffline(true);
+    await rename(page, "Book the van", "Book the big van");
+    await rename(theirs, "Book the van", "Book two vans");
+    await settled(theirs);
+    await alice.context.setOffline(false);
+    const dialog = page.getByRole("dialog", { name: "This item changed somewhere else" });
+    await expect(dialog).toContainText("Mine: 'Book the big van'. Theirs: 'Book two vans'.", {
+      timeout: 45_000,
+    });
+    await dialog.getByRole("button", { name: "Keep both", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await settled(page);
+    await page.reload();
+    await expect(task(page, "Book two vans")).toBeVisible();
+    await expect(task(page, "Book the big van (copy)")).toBeVisible();
+    await expect(task(page, "Book the van")).toHaveCount(0);
+    await theirs.close();
+    await page.close();
+  });
+});
+
+test("Tasks: changes made offline reach the pod on reconnecting", async ({ browser }) => {
+  const me = await signedIn(browser, "Robin");
+  try {
+    const page = await me.context.newPage();
+    await page.goto("/tasks/inbox");
+    await expect(page.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
+    await add(page, "Water the beans");
+    await settled(page);
+    await me.context.setOffline(true);
+    await add(page, "Order seed trays");
+    await complete(page, "Water the beans");
+    await expect(task(page, "Water the beans")).toHaveCount(0);
+    await me.context.setOffline(false);
+    await expect(page.getByText(/changes? waiting/)).toHaveCount(0, { timeout: 45_000 });
+    await settled(page);
+    await page.reload();
+    await expect(task(page, "Order seed trays")).toBeVisible();
+    await expect(task(page, "Water the beans")).toHaveCount(0);
+    await page.goto("/tasks/completed");
+    await expect(task(page, "Water the beans")).toBeVisible();
+  } finally {
+    await me.close();
+  }
+});

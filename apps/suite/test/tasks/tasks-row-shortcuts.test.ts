@@ -1,7 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // 06-tasks §8: `a` adds to the focused row's section, `s` opens the section picker and `v`
 // the project picker, all from the focused row.
-import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { act, h, key, mount } from "../drive-ui-dom";
@@ -29,16 +28,15 @@ for (const name of [
 ] as const)
   vi.stubGlobal(name, window[name]);
 vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     inboxUrl: cache.inboxUrl,
     createTask: cache.createTask.bind(cache),
     updateTask: cache.updateTask.bind(cache),
     deleteTask: cache.deleteTask.bind(cache),
     addSection: cache.addSection,
-  }),
+  })),
 }));
 
 import { TaskList } from "../../src/apps/tasks/components/task-list";

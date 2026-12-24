@@ -529,6 +529,8 @@ export class TasksCache {
         ? existing
         : existing.then(() => {
             if (this.emitTimer !== undefined) this.emit();
+            // The read this caller asked for is the one that starts when the other ends.
+            if (force) return this.reads.get(project.url);
           });
     }
     if (

@@ -66,6 +66,7 @@ function api(snapshot = cache.getSnapshot()): TasksContextValue {
 }
 vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
   useTasks: () => api(useSyncExternalStore(cache.subscribe, cache.getSnapshot)),
+  useTasksNow: () => () => api(cache.getSnapshot()),
 }));
 
 import { toast } from "@jeswr/suite-ui";

@@ -31,7 +31,9 @@ import { toTaskView } from "../../lib/views/types";
 import { completeTask, deleteTask, skipTask } from "../../state/actions";
 import { draftKey } from "../../state/session-draft";
 import { useTasks } from "../../state/tasks-context";
+import { undoMove } from "../../state/undo-move";
 import { useSavedDraft } from "../../state/use-saved-draft";
+import { undoToast } from "../../state/view-actions";
 import { IssuesDetail } from "../issues/issues-detail";
 import { TaskProgress, TreeToggle, useCollapsedTasks } from "../tree-controls";
 import { TaskAttachments } from "./attachments";
@@ -107,7 +109,9 @@ export function TaskDetail({
   const [confirmConvert, setConfirmConvert] = useState(false);
   const move = async (target: StoredProject) => {
     setMoveOpen(false);
-    await tasks.moveTaskToProject(stored, target);
+    const undo = undoMove(stored, project.url, tasks);
+    if (await tasks.moveTaskToProject(stored, target))
+      undoToast(`Moved to ${target.tracker.title || "Project"}`, [undo]);
   };
   const { open } = taskProgress(tasks.views, view.id);
   const tree = useCollapsedTasks();
@@ -332,7 +336,7 @@ export function TaskDetail({
       />
       <section className="tsk-detail-subtasks" aria-labelledby={`${id}-subtasks`}>
         <h3 id={`${id}-subtasks`}>
-          Sub-tasks <TaskProgress tasks={tasks.views} id={view.id} />
+          Sub-tasks <TaskProgress {...taskProgress(tasks.views, view.id)} />
         </h3>
         {view.state === "closed" && open > 0 && (
           <p role="status" className="tsk-detail-muted">
@@ -407,7 +411,7 @@ export function TaskDetail({
                   />
                 </label>
                 <Link href={href(child.url)}>{child.title}</Link>
-                <TaskProgress tasks={tasks.views} id={child.id} />
+                <TaskProgress {...taskProgress(tasks.views, child.id)} />
               </li>
             );
           })}
