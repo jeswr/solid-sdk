@@ -393,7 +393,7 @@ it("asks before images from the web, and then changes only where images may come
 });
 it("reads a message's own images from its original, and says when it can't", async () => {
   mocks.params.set("t", encodeRef(thread("A")));
-  const created = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:logo");
+  const read = vi.spyOn(FileReader.prototype, "readAsDataURL");
   const eml = [
     'Content-Type: multipart/related; boundary="b"',
     "",
@@ -413,10 +413,10 @@ it("reads a message's own images from its original, and says when it can't", asy
   const originalUrl = "https://mail.example/mail/imported/messages/1.eml";
   messages = [message({ html: sanitizeMessageHtml('<img src="cid:logo">'), originalUrl })];
   const view = await mount(page());
-  expect(policy(view)).toBe("blob:");
-  await vi.waitFor(() => expect(created).toHaveBeenCalledOnce());
+  expect(policy(view)).toBe("data:");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
   expect(mocks.binaryFetch).toHaveBeenCalledExactlyOnceWith(originalUrl);
-  expect((created.mock.lastCall![0] as Blob).type).toBe("image/png");
+  expect(read.mock.lastCall![0].type).toBe("image/png");
   mocks.binaryFetch.mockResolvedValueOnce(new Response(null, { status: 404 }));
   mocks.params = new URLSearchParams({ t: encodeRef(thread("B")) });
   await view.render(page());

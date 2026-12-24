@@ -10,8 +10,11 @@ test.beforeEach(async ({ page }) => {
 });
 const rows = (page: Page) => page.locator("tr[data-thread]");
 const wide = (page: Page) => (page.viewportSize()?.width ?? 1280) >= 1024;
+// No script runs in a formatted message, so the check would wait for it for ever.
 async function accessible(page: Page) {
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  expect((await new AxeBuilder({ page }).exclude("iframe.mail-html").analyze()).violations).toEqual(
+    [],
+  );
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
 async function importMessages(page: Page, messages: string[][]) {
@@ -118,6 +121,14 @@ test("shows tables, its own images, and images from the web only when asked", as
   expect(asked.map(({ url }) => url)).toEqual(["https://shop.example/a.png"]);
   expect(asked[0]?.headers).not.toHaveProperty("referer");
   expect(asked[0]?.headers).not.toHaveProperty("cookie");
+  // The interception sees no cookies either way; the frame says whether it sends them.
+  expect(
+    await page
+      .locator("iframe.mail-html")
+      .evaluate(
+        (element) => (element as HTMLIFrameElement & { credentialless: boolean }).credentialless,
+      ),
+  ).toBe(true);
   // The frame still fits its message once it was replaced.
   const height = async () => (await page.locator("iframe.mail-html").boundingBox())?.height ?? 0;
   await expect.poll(height).toBeGreaterThan(150);

@@ -1,7 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button } from "@jeswr/suite-ui";
-import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -21,6 +20,18 @@ summary{cursor:pointer;padding:8px 0;font-size:12px}`;
 const MAX_HEIGHT = 20_000;
 const NONE: ReadonlyMap<string, string> = new Map();
 
+/**
+ * The picture itself as an address. A frame without cookies is a place of its own to the browser,
+ * where this page's `blob:` addresses lead nowhere.
+ */
+const pictureAddress = (picture: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(picture);
+  });
+
 /** The images the message brought along, read from its original only when it shows any. */
 function useInlineImages(html: string, original: string | undefined) {
   const { client } = useMail();
@@ -32,20 +43,19 @@ function useInlineImages(html: string, original: string | undefined) {
   useEffect(() => {
     if (!wanted) return;
     let live = true;
-    let urls: Map<string, string> | undefined;
     const read = async () => {
       if (!original) throw new Error("The message has no original");
       const response = await client.binaryFetch(original);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const images = await inlineImages(await response.arrayBuffer());
-      if (!live) return;
-      urls = new Map([...images].map(([id, blob]) => [id, rasterBlobUrl(blob)]));
-      setState({ urls, failed: false });
+      const urls = await Promise.all(
+        [...images].map(async ([id, blob]) => [id, await pictureAddress(blob)] as const),
+      );
+      if (live) setState({ urls: new Map(urls), failed: false });
     };
     read().catch(() => live && setState({ urls: NONE, failed: true }));
     return () => {
       live = false;
-      for (const url of urls?.values() ?? []) URL.revokeObjectURL(url);
     };
   }, [client, original, wanted]);
   return state;
@@ -147,7 +157,7 @@ export function MessageHtml({
     [router, fill, showImages],
   );
   const sources = [
-    ...(html.includes("data-inline-cid=") ? ["blob:"] : []),
+    ...(html.includes("data-inline-cid=") ? ["data:"] : []),
     ...(showImages ? ["https:"] : []),
   ];
   return (

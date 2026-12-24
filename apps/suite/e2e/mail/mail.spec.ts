@@ -21,9 +21,12 @@ async function capture(page: Page, info: TestInfo, view: string) {
   await mkdir(directory, { recursive: true });
   await page.screenshot({ path: `${directory}/${info.project.name}-${view}.png`, fullPage: true });
 }
+// No script runs in a formatted message, so the check would wait for it for ever.
 async function accessible(page: Page) {
   await expect(page).toHaveTitle("Mail · Solid Suite");
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  expect((await new AxeBuilder({ page }).exclude("iframe.mail-html").analyze()).violations).toEqual(
+    [],
+  );
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
 /** The drawer autofocuses its Close button, whose tooltip takes the first Escape. */
@@ -155,7 +158,8 @@ test("imports, reads with the keyboard, stars, archives and searches a mailbox",
         dates.every((date) => {
           const text = document.createRange();
           text.selectNodeContents(date);
-          return text.getClientRects().length === 1;
+          // On a phone the day stands over the time.
+          return text.getClientRects().length <= (innerWidth < 640 ? 2 : 1);
         }),
     ),
   ).toBe(true);

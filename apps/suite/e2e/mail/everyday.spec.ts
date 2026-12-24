@@ -52,7 +52,9 @@ test("says which mail is unread, what is selected and what was done", async ({ p
   const every = page.getByRole("checkbox", { name: "Select all conversations", exact: true });
   await every.click();
   await expect(said).toHaveText("4 selected");
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  expect((await new AxeBuilder({ page }).exclude("iframe.mail-html").analyze()).violations).toEqual(
+    [],
+  );
   // The keys used to do nothing while the focus was on this checkbox.
   await page.keyboard.press("e");
   await expect(page.getByRole("heading", { name: "Your Inbox is empty" })).toBeVisible();
