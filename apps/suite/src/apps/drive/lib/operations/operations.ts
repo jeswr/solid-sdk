@@ -9,7 +9,7 @@
  * they return `{ done, failed }` so the UI can report partial results.
  */
 
-import { fetchRdf } from "@jeswr/fetch-rdf";
+import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { type PodDocument, parseDocument } from "@jeswr/solid-docs/document";
 import { docContainerUrls } from "@jeswr/solid-docs/layout";
 import type { QueueingStorageClient } from "@jeswr/suite-sdk/offline";
@@ -1413,7 +1413,9 @@ async function restoreEntriesUnlocked(
           });
           const data = parseDocument(documentUrl, dataset);
           return data ? { data, etag, ...discoveryOptions({ verifyHeaders }) } : undefined;
-        } catch {
+        } catch (error) {
+          // Too long to read says nothing about what it is; anything else isn't a document.
+          if (error instanceof RdfFetchError && error.code === "PARSE_LIMIT") throw error;
           return undefined;
         }
       })();
