@@ -1,0 +1,211 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * What the toolbar and menus around the grid need from the engine: how the selected cells look
+ * now, a call whenever that may have changed, and the changes that take a value.
+ */
+import { CommandType, type ICommandService, type Injector, IUndoRedoService } from "@univerjs/core";
+import { IFormatPainterService } from "@univerjs/preset-sheets-core";
+import { SheetsSelectionsService } from "@univerjs/sheets";
+import type { FWorkbook } from "@univerjs/sheets/facade";
+import { changeCommand, type SheetChange } from "./commands";
+import { dateSerial, numberFormats } from "./number-formats";
+
+export interface CellLook {
+  readonly bold: boolean;
+  readonly italic: boolean;
+  readonly underline: boolean;
+  readonly strikethrough: boolean;
+  readonly font: string;
+  readonly size: number;
+  readonly textColour: string | undefined;
+  readonly fillColour: string | undefined;
+  /** Undefined while the engine decides: numbers to the right, text to the left. */
+  readonly align: "left" | "centre" | "right" | undefined;
+  readonly vertical: "top" | "middle" | "bottom";
+  readonly wrap: "overflow" | "clip" | "wrap";
+  /** Upwards when positive. */
+  readonly degrees: number | "stacked";
+  readonly pattern: string;
+  readonly merged: boolean;
+  /** How many rows and columns are selected, and whether they are whole ones. */
+  readonly rows: number;
+  readonly columns: number;
+  readonly whole: "rows" | "columns" | "sheet" | undefined;
+  readonly hiddenRows: boolean;
+  readonly hiddenColumns: boolean;
+  readonly rowHeight: number;
+  readonly columnWidth: number;
+  /** Whether the next cells pressed take this look, and whether the ones after them do too. */
+  readonly painting: "off" | "once" | "on";
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  /** In percent. */
+  readonly zoom: number;
+  readonly gridlines: boolean;
+  readonly frozen: boolean;
+  readonly hiddenSheets: readonly { id: string; name: string }[];
+}
+
+const ALIGN: readonly CellLook["align"][] = [undefined, "left", "centre", "right"];
+const VERTICAL = ["bottom", "top", "middle", "bottom"] as const;
+const WRAP = ["overflow", "overflow", "clip", "wrap"] as const;
+const WHOLE = [undefined, "rows", "columns", "sheet"] as const;
+const PAINTING = ["off", "once", "on"] as const;
+/** The engine's own default look. */
+const FONT = "Arial";
+const SIZE = 11;
+
+/** Changes of view that alter what the bar shows; every edit does too. */
+const VIEW = new Set([
+  "sheet.operation.set-zoom-ratio",
+  "sheet.operation.set-format-painter",
+  "sheet.operation.set-worksheet-active",
+]);
+
+export interface BarDeps {
+  injector: Pick<Injector, "get">;
+  commands: ICommandService;
+  workbook: () => FWorkbook;
+  /** Whether cells can be changed now. */
+  open: () => boolean;
+}
+
+export function engineBar({ injector, commands, workbook, open }: BarDeps) {
+  const here = () => {
+    const book = workbook();
+    return { unitId: book.getId(), subUnitId: book.getActiveSheet().getSheetId() };
+  };
+  const look = (): CellLook => {
+    const book = workbook();
+    const sheet = book.getActiveSheet();
+    const raw = sheet.getSheet();
+    const selection = injector.get(SheetsSelectionsService).getCurrentLastSelection();
+    const range = selection?.range ?? { startRow: 0, endRow: 0, startColumn: 0, endColumn: 0 };
+    const row = selection?.primary?.actualRow ?? range.startRow;
+    const column = selection?.primary?.actualColumn ?? range.startColumn;
+    const style = raw.getComposedCellStyle(row, column);
+    const history = injector.get(IUndoRedoService);
+    const turned = style.tr;
+    return {
+      bold: style.bl === 1,
+      italic: style.it === 1,
+      underline: style.ul?.s === 1,
+      strikethrough: style.st?.s === 1,
+      font: style.ff ?? FONT,
+      size: style.fs ?? SIZE,
+      textColour: style.cl?.rgb ?? undefined,
+      fillColour: style.bg?.rgb ?? undefined,
+      align: ALIGN[style.ht ?? 0],
+      vertical: VERTICAL[style.vt ?? 0] as CellLook["vertical"],
+      wrap: WRAP[style.tb ?? 0] as CellLook["wrap"],
+      degrees: turned?.v ? "stacked" : -(turned?.a ?? 0) || 0,
+      pattern: style.n?.pattern ?? "",
+      merged: raw
+        .getMergeData()
+        .some(
+          (merge) =>
+            merge.startRow <= range.endRow &&
+            merge.endRow >= range.startRow &&
+            merge.startColumn <= range.endColumn &&
+            merge.endColumn >= range.startColumn,
+        ),
+      rows: range.endRow - range.startRow + 1,
+      columns: range.endColumn - range.startColumn + 1,
+      whole: WHOLE[selection?.range.rangeType ?? 0],
+      hiddenRows: raw.getHiddenRows(range.startRow, range.endRow).length > 0,
+      hiddenColumns: raw.getHiddenCols(range.startColumn, range.endColumn).length > 0,
+      rowHeight: raw.getRowHeight(row),
+      columnWidth: raw.getColumnWidth(column),
+      painting: PAINTING[injector.get(IFormatPainterService).getStatus()],
+      canUndo: history.pitchTopUndoElement() !== null,
+      canRedo: history.pitchTopRedoElement() !== null,
+      zoom: Math.round(raw.getZoomRatio() * 100),
+      gridlines: raw.getConfig().showGridlines !== 0,
+      frozen: raw.getFreeze().xSplit > 0 || raw.getFreeze().ySplit > 0,
+      hiddenSheets: book
+        .getSheets()
+        .filter((each) => each.isSheetHidden())
+        .map((each) => ({ id: each.getSheetId(), name: each.getSheetName() })),
+    };
+  };
+  return {
+    look,
+    onLook(listener: () => void): () => void {
+      let queued = false;
+      let live = true;
+      // A paste or a sort makes many mutations at once.
+      const tell = () => {
+        if (queued) return;
+        queued = true;
+        queueMicrotask(() => {
+          queued = false;
+          if (live) listener();
+        });
+      };
+      const selected = injector.get(SheetsSelectionsService).selectionChanged$.subscribe(tell);
+      const history = injector.get(IUndoRedoService).undoRedoStatus$.subscribe(tell);
+      const executed = commands.onCommandExecuted((command) => {
+        if (command.type === CommandType.MUTATION || VIEW.has(command.id)) tell();
+      });
+      return () => {
+        live = false;
+        selected.unsubscribe();
+        history.unsubscribe();
+        executed.dispose();
+      };
+    },
+    async change(change: SheetChange): Promise<boolean> {
+      if (!open()) return false;
+      const [id, params] = changeCommand(change, here());
+      return commands.executeCommand(id, params);
+    },
+    async insertNow(part: "date" | "time", now = new Date()): Promise<boolean> {
+      const cell = workbook().getActiveCell();
+      if (!open() || !cell) return false;
+      const formats = numberFormats();
+      return commands.executeCommand("sheet.command.set-range-values", {
+        ...here(),
+        range: cell.getRange(),
+        value: {
+          v: dateSerial(now, part),
+          t: 2,
+          f: null,
+          p: null,
+          s: { n: { pattern: formats[part] } },
+        },
+      });
+    },
+    /** Show the sheet after or before this one. */
+    stepSheet(step: 1 | -1): void {
+      const book = workbook();
+      const sheets = book.getSheets().filter((each) => !each.isSheetHidden());
+      const now = sheets.findIndex((each) => each.getSheetId() === here().subUnitId);
+      const next = sheets[now + step];
+      if (next) book.setActiveSheet(next);
+    },
+    /** Select the whole of the rows or columns that hold the selection. */
+    async selectWhole(part: "rows" | "columns"): Promise<boolean> {
+      const selection = injector.get(SheetsSelectionsService).getCurrentLastSelection();
+      if (!selection) return false;
+      const raw = workbook().getActiveSheet().getSheet();
+      const range =
+        part === "rows"
+          ? {
+              ...selection.range,
+              startColumn: 0,
+              endColumn: raw.getColumnCount() - 1,
+              rangeType: WHOLE.indexOf("rows"),
+            }
+          : {
+              ...selection.range,
+              startRow: 0,
+              endRow: raw.getRowCount() - 1,
+              rangeType: WHOLE.indexOf("columns"),
+            };
+      return commands.executeCommand("sheet.operation.set-selections", {
+        ...here(),
+        selections: [{ range, primary: selection.primary, style: null }],
+      });
+    },
+  };
+}

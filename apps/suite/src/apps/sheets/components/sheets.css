@@ -346,9 +346,12 @@
     min-width: 0;
     max-width: 100%;
   }
-  /* The header keeps Comments and Share beside the menu, so the spreadsheet's name can be read.
-     Menu, Insert, Comment does what the hidden button does. */
-  .sht-comment-buttons > :first-child {
+  /* The header keeps the menu, Comments and Share, so the spreadsheet's name can be read. The
+     toolbar and Insert, Comment do what the hidden button does; the bell is on every other page. */
+  .sht-comment-buttons > :not(:last-child),
+  .suite-shell[data-app="sheets"]:has(.sht-editor)
+    .suite-topbar-actions
+    ~ span:has(> .suite-shell-icon-button) {
     display: none;
   }
   .sht-list {
@@ -396,33 +399,38 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
-  /* Univer's compact preset hides the ribbon; File is the single overflow menu. */
+  /* Room for a finger: the engine's bar is made for a mouse. */
   .sht-univer [data-u-comp="formula-bar"] {
-    height: 28px;
+    height: 44px;
     min-width: 0;
     overflow: hidden;
     flex-wrap: nowrap;
   }
   .sht-univer [data-u-comp="formula-bar"] > :first-child {
-    width: 76px;
-    height: 28px;
-    flex: 0 0 76px;
+    width: 72px;
+    height: 44px;
+    flex: 0 0 72px;
   }
-  /* Its own size is for a taller bar: the name was cut off, and its arrow lay over the next tool. */
+  /* Its own size is for a wider bar: the name was cut off, and its arrow lay over the next tool. */
   .sht-univer [data-u-comp="formula-bar"] [data-u-comp="defined-name"] {
     width: 100%;
     padding-block: 0;
   }
   .sht-univer [data-u-comp="formula-bar"] [data-u-comp="defined-name"] > :first-child {
+    min-height: 0;
     padding-inline-end: 22px;
-    line-height: 28px;
+    line-height: 44px;
   }
   .sht-univer [data-u-comp="formula-bar"] > :nth-child(2) {
     min-width: 0;
     flex: 1;
   }
   .sht-univer [data-u-comp="formula-bar-actions"] {
-    width: 64px;
+    width: 116px;
+  }
+  .sht-univer [data-u-comp="formula-bar-actions"] > span {
+    width: 38px;
+    height: 44px;
   }
   .sht-univer [data-u-comp="slide-tab-bar"] {
     overflow-x: auto;

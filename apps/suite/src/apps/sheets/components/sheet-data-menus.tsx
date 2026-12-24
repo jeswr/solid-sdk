@@ -9,142 +9,17 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  IconButton,
 } from "@jeswr/suite-ui";
-import { ArrowLeft, ChevronRight, Menu as MenuIcon } from "lucide-react";
-import Link from "next/link";
-import { type ReactElement, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
+import { type Ref, useEffect, useRef, useState } from "react";
+import { useLook } from "../hooks/use-look";
+import { useSheetShortcuts } from "../hooks/use-shortcuts";
+import { commandMenus } from "../lib/command-menus";
 import type { SheetEngine, SortChoice, SortScope } from "../lib/contract";
-import { NUMBER_FORMATS, type NumberFormat, type SheetAction } from "../lib/engine/commands";
+import { FormatDialog, type FormatDialogName } from "./format-panels";
+import { MenuBar, type MenuEntry, type NamedMenu } from "./menu-bar";
+import { ShortcutsDialog } from "./shortcuts-dialog";
 
-/** One entry of a menu; `null` draws a line between groups. */
-export type MenuEntry = {
-  label: string;
-  /** Leave out for a link. */
-  run?: () => unknown;
-  href?: string;
-  disabled?: boolean | undefined;
-  keys?: string;
-  /** Works on the cells, which take the keyboard back first. */
-  inGrid?: boolean;
-  /** Moves the keyboard somewhere itself, so it runs once the menu has closed. */
-  after?: boolean;
-} | null;
-
-const ZOOMS = [50, 75, 100, 125, 150, 200];
-
-/** Run what was chosen once the menu has closed and let go of the keyboard. */
-type Choose = (entry: NonNullable<MenuEntry>) => void;
-
-function Entries({ entries, choose }: { entries: MenuEntry[]; choose: Choose }) {
-  return entries.map((entry, index) =>
-    entry === null ? (
-      // biome-ignore lint/suspicious/noArrayIndexKey: a separator has no state or name
-      <DropdownMenuSeparator key={index} />
-    ) : entry.href ? (
-      <DropdownMenuItem key={entry.label} asChild>
-        <Link href={entry.href}>{entry.label}</Link>
-      </DropdownMenuItem>
-    ) : (
-      <DropdownMenuItem
-        key={entry.label}
-        disabled={entry.disabled ?? false}
-        aria-keyshortcuts={entry.keys?.replace("Ctrl", "Control")}
-        data-keys={entry.keys}
-        onSelect={() => (entry.inGrid || entry.after ? choose(entry) : void entry.run?.())}
-      >
-        {entry.label}
-      </DropdownMenuItem>
-    ),
-  );
-}
-
-/** One menu's button and list. Commands on the cells give the keyboard back to the cells. */
-function Menu({
-  trigger,
-  align,
-  engine,
-  children,
-}: {
-  trigger: ReactElement;
-  align: "start" | "end";
-  engine: SheetEngine | null;
-  children: (choose: Choose) => ReactNode;
-}) {
-  const chosen = useRef<NonNullable<MenuEntry>>(undefined);
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-      <DropdownMenuContent
-        align={align}
-        className="sht-menu"
-        onCloseAutoFocus={(event) => {
-          const entry = chosen.current;
-          chosen.current = undefined;
-          if (!entry) return;
-          event.preventDefault();
-          if (entry.inGrid) engine?.focus?.();
-          void entry.run?.();
-        }}
-      >
-        {children((entry) => {
-          chosen.current = entry;
-        })}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-/** A phone's one menu: choose a section, then a command. */
-function Sections({
-  menus,
-  choose,
-}: {
-  menus: { name: string; entries: MenuEntry[] }[];
-  choose: Choose;
-}) {
-  const [section, setSection] = useState<string>();
-  const list = useRef<HTMLDivElement>(null);
-  const moved = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: focus follows each change of section
-  useEffect(() => {
-    // The item that had focus is gone, so the keyboard moves to the new list.
-    if (moved.current) list.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-  }, [section]);
-  const show = (next?: string) => (event: Event) => {
-    event.preventDefault();
-    moved.current = true;
-    setSection(next);
-  };
-  const current = menus.find(({ name }) => name === section);
-  return (
-    // biome-ignore lint/a11y/useSemanticElements: a group of menu items, not of form fields
-    <div ref={list} role="group" aria-label={section ?? "Menus"}>
-      {current ? (
-        <>
-          <DropdownMenuItem onSelect={show()}>
-            <ArrowLeft aria-hidden="true" className="suite-rtl-mirror" />
-            All menus
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <Entries entries={current.entries} choose={choose} />
-        </>
-      ) : (
-        menus.map(({ name }) => (
-          <DropdownMenuItem key={name} className="sht-menu-section" onSelect={show(name)}>
-            {name}
-            <ChevronRight aria-hidden="true" className="suite-rtl-mirror" />
-          </DropdownMenuItem>
-        ))
-      )}
-    </div>
-  );
-}
+export type { MenuEntry } from "./menu-bar";
 
 /**
  * The editor's menus: one bar on a wide screen, one button on a phone. The toolbar holds what a
@@ -234,106 +109,22 @@ export function DataMenus({
     document.addEventListener("keydown", shortcut, true);
     return () => document.removeEventListener("keydown", shortcut, true);
   }, [engine, locked]);
-  const command = (label: string, action: SheetAction, keys?: string): MenuEntry => ({
-    label,
-    run: () => engine?.run?.(action),
-    disabled: locked,
-    inGrid: true,
-    ...(keys && { keys }),
+  const look = useLook(engine);
+  const [format, setFormat] = useState<FormatDialogName>();
+  const [help, setHelp] = useState(false);
+  useSheetShortcuts(engine, { locked, help: () => setHelp(true) });
+  const commands = commandMenus({
+    engine,
+    look,
+    locked,
+    view,
+    insert,
+    format: setFormat,
+    help: () => setHelp(true),
   });
-  const menus: { name: string; entries: MenuEntry[] }[] = [
+  const menus: NamedMenu[] = [
     { name: "File", entries: file },
-    {
-      name: "Edit",
-      entries: [
-        command("Undo", "undo", "Ctrl+Z"),
-        command("Redo", "redo", "Ctrl+Y"),
-        null,
-        {
-          label: "Find and replace",
-          run: () => engine?.findReplace?.(),
-          keys: "Ctrl+F",
-          // After the menu has closed, or the menu's button takes focus back from the search box.
-          inGrid: true,
-        },
-        {
-          label: "Insert or edit link",
-          run: () => engine?.editLink?.(),
-          disabled: locked,
-          keys: "Ctrl+K",
-          inGrid: true,
-        },
-        command("Clear formatting", "clearFormatting"),
-      ],
-    },
-    {
-      name: "View",
-      entries: [
-        ...view,
-        ...(view.length > 0 ? [null] : []),
-        command("Freeze first row", "freezeRow"),
-        command("Freeze first column", "freezeColumn"),
-        command("Freeze up to selection", "freezeSelection"),
-        command("Unfreeze", "unfreeze"),
-        null,
-        command("Show or hide gridlines", "gridlines"),
-        null,
-        ...ZOOMS.map((zoom) => ({
-          label: `Zoom ${zoom}%`,
-          run: () => engine?.setZoom?.(zoom / 100),
-          inGrid: true,
-        })),
-      ],
-    },
-    {
-      name: "Insert",
-      entries: [
-        ...insert,
-        ...(insert.length > 0 ? [null] : []),
-        command("Row above", "rowAbove"),
-        command("Row below", "rowBelow"),
-        command("Column left", "columnLeft"),
-        command("Column right", "columnRight"),
-        command("New sheet", "newSheet"),
-        null,
-        command("Sum", "sum"),
-        command("Average", "average"),
-        command("Count", "count"),
-        command("Smallest value", "min"),
-        command("Largest value", "max"),
-        command("More functions…", "moreFunctions"),
-      ],
-    },
-    {
-      name: "Format",
-      entries: [
-        command("Bold", "bold", "Ctrl+B"),
-        command("Italic", "italic", "Ctrl+I"),
-        command("Underline", "underline", "Ctrl+U"),
-        command("Strikethrough", "strikethrough"),
-        null,
-        ...(Object.keys(NUMBER_FORMATS) as NumberFormat[]).map((format) => ({
-          label: format,
-          run: () => engine?.setNumberFormat?.(format),
-          inGrid: true,
-          disabled: locked,
-        })),
-        command("More decimal places", "moreDecimals"),
-        command("Fewer decimal places", "fewerDecimals"),
-        command("More number formats…", "numberFormats"),
-        null,
-        command("Align left", "alignLeft"),
-        command("Align centre", "alignCentre"),
-        command("Align right", "alignRight"),
-        null,
-        command("Wrap text", "wrapText"),
-        command("Let text overflow", "overflowText"),
-        command("Merge cells", "merge"),
-        command("Unmerge cells", "unmerge"),
-        null,
-        command("Conditional formatting…", "conditionalFormatting"),
-      ],
-    },
+    ...commands.slice(0, -1),
     {
       name: "Data",
       entries: [
@@ -351,48 +142,32 @@ export function DataMenus({
         },
         { label: "Clear filter", run: () => engine?.clearFilter?.(), disabled: !filtered },
         null,
-        command("Data validation…", "dataValidation"),
+        {
+          label: "Data validation…",
+          run: () => engine?.run?.("dataValidation"),
+          disabled: locked,
+          inGrid: true,
+        },
       ],
     },
+    ...commands.slice(-1),
   ];
-  const shown = menus.filter(({ entries }) => entries.length > 0);
   return (
     <>
-      {compact ? (
-        <Menu
-          align="end"
-          engine={engine}
-          trigger={
-            <IconButton ref={fileTrigger} label="Menu" variant="ghost" disabled={fileDisabled}>
-              <MenuIcon />
-            </IconButton>
-          }
-        >
-          {(choose) => <Sections menus={shown} choose={choose} />}
-        </Menu>
-      ) : (
-        <nav className="sht-menubar" aria-label="Spreadsheet menus">
-          {shown.map(({ name, entries }) => (
-            <Menu
-              key={name}
-              align="start"
-              engine={engine}
-              trigger={
-                <Button
-                  ref={name === "File" ? fileTrigger : undefined}
-                  variant="ghost"
-                  size="sm"
-                  disabled={name === "File" ? fileDisabled : !engine}
-                >
-                  {name}
-                </Button>
-              }
-            >
-              {(choose) => <Entries entries={entries} choose={choose} />}
-            </Menu>
-          ))}
-        </nav>
-      )}
+      <MenuBar
+        menus={menus}
+        engine={engine}
+        compact={compact}
+        fileDisabled={fileDisabled}
+        fileTrigger={fileTrigger}
+      />
+      <FormatDialog
+        open={format}
+        onClose={() => setFormat(undefined)}
+        engine={engine}
+        look={look}
+      />
+      <ShortcutsDialog open={help} onOpenChange={setHelp} onClosed={() => engine?.focus?.()} />
       <Dialog open={sorting} onOpenChange={setSorting}>
         <DialogContent
           // Back to the cells, where Ctrl+Z undoes the sort.

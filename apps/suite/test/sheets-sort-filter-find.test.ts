@@ -1274,18 +1274,30 @@ describe("the app's own menus", () => {
   it("runs a menu command on the selection, and refuses while editing is locked", async () => {
     const f = await mount();
     f.sheet().setActiveRange(f.sheet().getRange("A2"));
-    expect(await f.engine.run?.("rowAbove")).toBe(true);
+    expect(await f.engine.change?.({ kind: "insertRows", side: "above", count: 1 })).toBe(true);
     expect(f.engine.exportCsv()).toBe("Name,Score\r\n,\r\nZoe,3\r\nAmy,1\r\nBob,2\r\n");
     // A new row is left selected, so the next command starts from a cell again.
     f.sheet().setActiveRange(f.sheet().getRange("A2"));
-    expect(await f.engine.run?.("columnRight")).toBe(true);
+    expect(await f.engine.change?.({ kind: "insertColumns", side: "right", count: 1 })).toBe(true);
     expect(f.engine.exportCsv()).toBe("Name,,Score\r\n,,\r\nZoe,,3\r\nAmy,,1\r\nBob,,2\r\n");
     f.engine.setReadOnly(true);
-    expect(await f.engine.run?.("rowAbove")).toBe(false);
-    expect(await f.engine.setNumberFormat?.("Percent")).toBe(false);
+    expect(await f.engine.change?.({ kind: "insertRows", side: "above", count: 1 })).toBe(false);
+    expect(await f.engine.setNumberFormat?.("0.00%")).toBe(false);
+    expect(await f.engine.run?.("newSheet")).toBe(false);
+    // Copying is reading.
+    const copy = vi.fn(() => true);
+    f.commands.registerCommand({
+      id: "univer.command.copy",
+      type: headless.core.CommandType.COMMAND,
+      handler: copy,
+    });
+    expect(await f.engine.run?.("copy")).toBe(true);
+    expect(copy).toHaveBeenCalledOnce();
     f.engine.setReadOnly(false);
+    expect(await f.engine.run?.("newSheet")).toBe(true);
+    f.engine.load(f.engine.snapshot());
     f.engine.setCommentsLoading?.(true);
-    expect(await f.engine.run?.("rowAbove")).toBe(false);
+    expect(await f.engine.change?.({ kind: "insertRows", side: "above", count: 1 })).toBe(false);
     expect(f.engine.exportCsv()).toContain("Name,,Score\r\n,,\r\nZoe");
     f.engine.dispose();
   });
@@ -1300,8 +1312,8 @@ describe("the app's own menus", () => {
         handler: (_accessor: unknown, params: unknown) => calls.push([id, params]) > 0,
       });
     f.sheet().setActiveRange(f.sheet().getRange("B2:B3"));
-    expect(await f.engine.setNumberFormat?.("Percent")).toBe(true);
-    expect(await f.engine.setNumberFormat?.("Automatic")).toBe(true);
+    expect(await f.engine.setNumberFormat?.("0.00%")).toBe(true);
+    expect(await f.engine.setNumberFormat?.("")).toBe(true);
     expect(calls).toEqual([
       [
         "sheet.command.numfmt.set.numfmt",
@@ -1331,6 +1343,23 @@ describe("the app's own menus", () => {
     expect(calls.map(([, params]) => (params as { zoomRatio: number }).zoomRatio)).toEqual([
       0.1, 1.5, 4,
     ]);
+    f.engine.dispose();
+  });
+
+  it("offers to turn a number typed as text into one, and leaves a time as it is", async () => {
+    const f = await mount(snapshot("09:00,12", true));
+    const offered = () =>
+      !(
+        f.current.univer
+          .__getInjector()
+          .get(headless.core.IConfigService)
+          .getConfig("sheets-ui.config") as { disableForceStringAlert: boolean }
+      ).disableForceStringAlert;
+    f.sheet().setActiveRange(f.sheet().getRange("A1"));
+    expect(offered()).toBe(false);
+    f.sheet().getRange("B1").setValue({ v: "12", t: 1 });
+    f.sheet().setActiveRange(f.sheet().getRange("B1"));
+    expect(offered()).toBe(true);
     f.engine.dispose();
   });
 

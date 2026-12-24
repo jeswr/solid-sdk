@@ -65,6 +65,7 @@ import { type CommentActions, WorkbookComments } from "./cell-comments";
 import type { ChartActions } from "./chart-workspace";
 import { ShareWorkbook } from "./share-workbook";
 import { DataMenus, type MenuEntry } from "./sheet-data-menus";
+import { SheetToolbar } from "./sheet-toolbar";
 import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
 import {
   SheetNotFound,
@@ -1021,6 +1022,22 @@ export function SheetEditor({ container }: { container: string }) {
             </div>
           )}
         </SheetsAccessNotice>
+        {state.workbook && (
+          <SheetToolbar
+            engine={chartEngine}
+            locked={locked || viewingHistory}
+            viewOnly={state.readOnly}
+            phone={phone}
+            {...(state.offlineCopy === undefined && {
+              comment: () => comments.current?.start(),
+              commentOff: commentsLoading,
+            })}
+            chart={() => {
+              setPanel("charts");
+              charts.current?.start();
+            }}
+          />
+        )}
         <div className="sht-editor-content">
           {state.workbook && !state.offlineCopy && (
             <WorkbookComments

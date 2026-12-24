@@ -9,13 +9,26 @@ projections on the active pod.
 The demo session uses the same service against the browser's persistent demo pod.
 
 The editor has one header (back, name, save state, comments, charts, Share), one row of menus
-(File, Edit, View, Insert, Format, Data) and Univer's toolbar in its one-row form. Below
-1024 px the menus fold into one Menu button and the toolbar is hidden; every toolbar action is
-also in a menu. `components/sheet-data-menus.tsx` lists the entries and
-`lib/engine/commands.ts` maps each to a Univer command. An entry runs after its menu has
+(File, Edit, View, Insert, Format, Data, Help) and the suite's own toolbar
+(`components/sheet-toolbar.tsx`; Univer's is off). Below 1024 px the menus fold into one Menu
+button. On a computer, tools that don't fit move into "More tools"; on a phone the bar scrolls
+sideways, most used first. A view-only spreadsheet shows only zoom, comment and filter.
+`lib/command-menus.ts` lists the menu entries and `lib/engine/commands.ts` maps each to a Univer
+command. `lib/engine/bar.ts` reads how the selected cells look (`engine.look()`), for the pressed
+states. `lib/shortcuts.ts` is the one list of keys: ours, which `hooks/use-shortcuts.ts` takes
+before Univer does, and Univer's own, for Help → Keyboard shortcuts (Ctrl+/). Number formats and
+the currency follow the language and region chosen in Settings (`lib/engine/number-formats.ts`).
+
+An entry runs after its menu has
 closed and focus is back in the grid, so the command sees the person's selection. The list of
 charts and comments open in one side panel each, never both; on a phone the panel covers the grid.
-`lib/engine/theme.ts` gives Univer the suite's colours.
+`lib/engine/theme.ts` gives Univer the suite's colours, and `lib/engine/messages.ts` puts its own
+menus in sentence case and British spelling.
+
+Univer's protected ranges and sheets are not offered: everyone who opens a workbook is its owner
+there, so nothing was held back from anyone. Protections in older workbooks are dropped when one
+is opened. Only a number stored as text has a green corner (`lib/engine/text-numbers.ts`); Univer
+marks times and dates typed as text too.
 
 Charts lie on their sheet, over the cells (`components/chart-layer.tsx`). `engine.view()`
 (`lib/engine/view.ts`) says where the cells are on screen and lends an element between the
@@ -61,7 +74,7 @@ and discarded when Write is restored. That transition also clears local undo his
 The initial comments-loading lock blocks sort and replacement; find and filter remain
 available.
 
-Edit → Insert or edit link and Ctrl/Cmd+K in the grid open the cell link editor.
+Insert → Link and Ctrl/Cmd+K in the grid open the cell link editor.
 The toolbar and a linked cell's popup also offer link editing and removal. Links display
 their label inside the cell and remain clickable in view-only workbooks. Editing and
 removal are blocked while comments load or Write access is unavailable, including native
@@ -159,7 +172,7 @@ Existing local edits remain available to download or copy after write access is 
 Reopening view-only preserves their pending queue and unload warning across repeated navigation.
 Reopening after Write is restored unlocks those edits and resumes saves when online.
 
-At phone widths the compact engine hides the toolbar, leaving the Menu button, a single-line
+At phone widths there is the Menu button, a toolbar that scrolls sideways, a single-line
 formula bar and horizontally scrolling sheet tabs with a fixed add button. The header
 keeps the menu, Comments and Share, and truncates long titles and save messages beside them.
 

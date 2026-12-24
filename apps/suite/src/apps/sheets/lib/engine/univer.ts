@@ -87,10 +87,11 @@ import { indexToColumn, parseA1 } from "../refs/notation";
 import { workbookToCsv } from "../univer-spike/workbook";
 import { LIMITS } from "../xlsx/common";
 import { renameSheetReferences } from "../xlsx/sheet-refs";
-import { NUMBER_FORMATS, sheetCommand } from "./commands";
+import { engineBar } from "./bar";
+import { READING, sheetCommand } from "./commands";
 import { followDateOrder } from "./date-order";
 import { SHEET_FUNCTIONS } from "./functions";
-import { viewOnlyMessages } from "./messages";
+import { HIDDEN_MENUS, plainMessages, viewOnlyMessages, withoutProtection } from "./messages";
 import {
   type HeadingCell,
   looksLikeHeader,
@@ -100,6 +101,7 @@ import {
   totalRows,
   unsettledFormulas,
 } from "./sort-plan";
+import { markNumbersAsText } from "./text-numbers";
 import { sheetsTheme } from "./theme";
 import { gridView } from "./view";
 
@@ -181,14 +183,14 @@ export const mountUniver: MountEngine = async (container, options) => {
     locale: LocaleType.EN_US,
     locales: {
       [LocaleType.EN_US]: mergeLocales(
-        UniverPresetSheetsCoreEnUS,
-        UniverPresetSheetsDataValidationEnUS,
-        UniverPresetSheetsConditionalFormattingEnUS,
-        UniverPresetSheetsSortEnUS,
-        UniverPresetSheetsFilterEnUS,
-        UniverPresetSheetsFindReplaceEnUS,
-        UniverPresetSheetsHyperLinkEnUS,
-        viewOnlyMessages(UniverPresetSheetsCoreEnUS),
+        plainMessages(UniverPresetSheetsCoreEnUS),
+        plainMessages(UniverPresetSheetsDataValidationEnUS),
+        plainMessages(UniverPresetSheetsConditionalFormattingEnUS),
+        plainMessages(UniverPresetSheetsSortEnUS),
+        plainMessages(UniverPresetSheetsFilterEnUS),
+        plainMessages(UniverPresetSheetsFindReplaceEnUS),
+        plainMessages(UniverPresetSheetsHyperLinkEnUS),
+        viewOnlyMessages(plainMessages(UniverPresetSheetsCoreEnUS)),
       ),
     },
     darkMode: options.dark,
@@ -196,10 +198,10 @@ export const mountUniver: MountEngine = async (container, options) => {
     presets: [
       UniverSheetsCorePreset({
         container,
-        // Univer 1.2 renders the formula bar inside the header; compact hides only the ribbon.
+        // Univer 1.2 renders the formula bar inside the header; the toolbar is the app's own.
         header: true,
-        ribbonType: "simple",
-        toolbar: !options.compact,
+        toolbar: false,
+        menu: HIDDEN_MENUS,
         formulaBar: true,
         formula: { function: SHEET_FUNCTIONS },
         footer: {
@@ -224,7 +226,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     ],
   });
   let workbook = univerAPI.createWorkbook(
-    sanitizeWorkbookLinks(options.snapshot) as Partial<IWorkbookData>,
+    withoutProtection(sanitizeWorkbookLinks(options.snapshot)) as Partial<IWorkbookData>,
   );
   let charts = options.snapshot.charts;
   // Only manual source edits (including deletion/recreation) advance revisions.
@@ -641,6 +643,14 @@ export const mountUniver: MountEngine = async (container, options) => {
           : cell,
       ),
   });
+  const textNumbers = markNumbersAsText(injector, interceptors, () => {
+    const sheet = workbook.getActiveSheet();
+    const cell = workbook.getActiveCell();
+    return {
+      book: workbook.getWorkbook(),
+      cell: cell && sheet.getSheet().getCellRaw(cell.getRow(), cell.getColumn()),
+    };
+  });
   const redrawMarks = () => {
     if (disposed || loading) return;
     try {
@@ -881,7 +891,9 @@ export const mountUniver: MountEngine = async (container, options) => {
     setTyped(false);
     try {
       univerAPI.disposeUnit(workbook.getId());
-      workbook = univerAPI.createWorkbook(sanitizeWorkbookLinks(data) as Partial<IWorkbookData>);
+      workbook = univerAPI.createWorkbook(
+        withoutProtection(sanitizeWorkbookLinks(data)) as Partial<IWorkbookData>,
+      );
       setEditable();
       anchors.load(data);
       if (newerSnapshot) {
@@ -917,7 +929,14 @@ export const mountUniver: MountEngine = async (container, options) => {
       metadata,
     );
   }
+  const bar = engineBar({
+    injector,
+    commands,
+    workbook: () => workbook,
+    open: () => !readOnly && !commentsLoading,
+  });
   return {
+    ...bar,
     async editLink() {
       if (readOnly || commentsLoading) return;
       const cell = workbook.getActiveCell();
@@ -1069,18 +1088,18 @@ export const mountUniver: MountEngine = async (container, options) => {
     },
     focus: () => injector.get(ILayoutService).focus(),
     async run(action) {
-      if (readOnly || commentsLoading) return false;
+      if ((readOnly || commentsLoading) && !READING.has(action)) return false;
       const [id, params] = sheetCommand(action);
       return commands.executeCommand(id, params);
     },
-    async setNumberFormat(format) {
+    async setNumberFormat(pattern) {
       const range = workbook.getActiveSheet().getActiveRange();
       if (readOnly || commentsLoading || !range) return false;
       const { startRow, endRow, startColumn, endColumn } = range.getRange();
       const values = [];
       for (let row = startRow; row <= endRow; row++)
         for (let col = startColumn; col <= endColumn; col++)
-          values.push({ row, col, pattern: NUMBER_FORMATS[format] || undefined });
+          values.push({ row, col, pattern: pattern || undefined });
       return commands.executeCommand("sheet.command.numfmt.set.numfmt", { values });
     },
     async setZoom(ratio) {
@@ -1412,6 +1431,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       keepFixedReferences.dispose();
       structuralCommand.dispose();
       commentMarks.dispose();
+      textNumbers.dispose();
       selections.clear();
       structures.clear();
       listeners.clear();

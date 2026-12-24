@@ -17,8 +17,8 @@ test("inserts a labelled cell link, edits it with Ctrl+K and persists the target
     const sheetId = engine?.activeSheet().id;
     if (sheetId) engine?.selectCell?.({ sheetId, cell: "A1", deleted: false });
   });
-  await openMenu(page, "Edit");
-  const insert = page.getByRole("menuitem", { name: "Insert or edit link", exact: true });
+  await openMenu(page, "Insert");
+  const insert = page.getByRole("menuitem", { name: "Link", exact: true });
   await expect(insert).toBeEnabled();
   await insert.click();
   await page.getByPlaceholder("Enter label", { exact: true }).fill("Example website");
@@ -302,8 +302,8 @@ test("every command in the menus does something", async ({ page }) => {
     ["Format", "Bold", "Italic", "Underline", "Strikethrough", "Number", "Currency (£)"],
     ["Format", "More decimal places", "Fewer decimal places", "Wrap text", "Let text overflow"],
     ["Format", "Align right", "Align centre", "Align left"],
-    ["Edit", "Clear formatting"],
-    ["View", "Freeze first row", "Unfreeze", "Freeze first column", "Show or hide gridlines"],
+    ["Format", "Clear formatting"],
+    ["View", "Freeze first row", "Unfreeze", "Freeze first column", "Gridlines"],
     ["Insert", "Row above", "Row below", "Column left", "Column right", "New sheet"],
   ] as const) {
     for (const label of labels) {

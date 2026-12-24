@@ -27,7 +27,8 @@ import type { SessionResourceGrant } from "@/shell/session/types";
 import type { WorkbookCollaboration } from "./collaboration/persistence";
 import type { DraftAnchor } from "./comments/anchors";
 import type { CellAnchor } from "./comments/selector";
-import type { NumberFormat, SheetAction } from "./engine/commands";
+import type { CellLook } from "./engine/bar";
+import type { SheetAction, SheetChange } from "./engine/commands";
 import type { Snapshot } from "./model/snapshot";
 import type { StructuralEdit } from "./refs/model";
 
@@ -358,8 +359,20 @@ export interface SheetEngine {
   focus?(): void;
   /** Run one of the app menus' commands on the selection; false when editing is locked. */
   run?(action: SheetAction): Promise<boolean>;
-  /** Show the selected cells' numbers this way. */
-  setNumberFormat?(format: NumberFormat): Promise<boolean>;
+  /** Change the selection, or the sheet, to a chosen value. False when editing is locked. */
+  change?(change: SheetChange): Promise<boolean>;
+  /** Show the selected cells' numbers with this pattern; empty for none. */
+  setNumberFormat?(pattern: string): Promise<boolean>;
+  /** Put today's date or the time now in the selected cell. */
+  insertNow?(part: "date" | "time"): Promise<boolean>;
+  /** Show the next sheet, or the one before. */
+  stepSheet?(step: 1 | -1): void;
+  /** Select the whole rows or columns that the selection is in. */
+  selectWhole?(part: "rows" | "columns"): Promise<boolean>;
+  /** How the selected cells look now, for the toolbar and menus. */
+  look?(): CellLook;
+  /** Told when that may have changed. */
+  onLook?(listener: () => void): () => void;
   /** This person's own zoom, from 0.1 to 4. */
   setZoom?(ratio: number): Promise<boolean>;
   hasFilter?(): boolean;
@@ -466,7 +479,7 @@ export interface MountEngineOptions {
   readonly readOnly?: boolean;
   readonly snapshot: Snapshot;
   readonly dark: boolean;
-  /** Narrow viewport (< 640 px): no ribbon toolbar; formula bar, grid and sheet tabs only. */
+  /** Narrow viewport (< 640 px): the engine leaves out what needs the room. */
   readonly compact: boolean;
   /** A link the user entered was refused: only web and email addresses are accepted. */
   readonly onLinkRefused?: () => void;

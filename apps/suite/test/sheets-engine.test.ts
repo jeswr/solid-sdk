@@ -73,6 +73,8 @@ const mock = vi.hoisted(() => {
     interceptCommand: vi.fn(() => ({ dispose: vi.fn() })),
     interceptAfterCommand: vi.fn(() => ({ dispose: vi.fn() })),
     intercept: vi.fn(() => ({ dispose: vi.fn() })),
+    getConfig: vi.fn(() => ({})),
+    setConfig: vi.fn(),
     writeCellInterceptor: { intercept: vi.fn(() => vi.fn()) },
   };
   const commandService = {
@@ -402,7 +404,7 @@ describe("Univer engine adapter", () => {
     const engine = await mount();
     expect(mock.preset.mock.calls[0]?.[0]).toMatchObject({
       header: true,
-      toolbar: true,
+      toolbar: false,
       formulaBar: true,
       footer: { statisticBar: true },
     });
