@@ -18,6 +18,7 @@ import {
 import { StorageError } from "@jeswr/storage-client";
 import { ownWrites } from "@/shell/lib/own-writes";
 import type { Unsaved } from "@/shell/lib/unsaved";
+import { type Access, isRecipePicture, isShared, type RecipeSharing } from "../lib/sharing";
 
 export interface RecipeSnapshot {
   recipes: RecipeRecord[];
@@ -49,16 +50,34 @@ export interface SaveOptions {
   opened?: RecipeRecord | undefined;
   /** A picture to store in the pod with the recipe. */
   picture?: Blob | undefined;
+  /** Whether the person was told that people the recipe is shared with will see the new picture. */
+  sharePicture?: boolean | undefined;
   onSaved?: ((record: RecipeRecord) => void) | undefined;
   onFailed?: (() => void) | undefined;
 }
 
 /** A recipe that was just deleted. One of the two is called when the person's chance to undo ends. */
 export interface RemovedRecipe {
-  /** Put it back, and into the days of the meal plan that are still open. Can be tried again. */
-  restore(onSaved?: () => void, onFailed?: () => void): void;
+  /** Whether other people could open it. "unknown" when the pod didn't say. */
+  access: "private" | "shared" | "unknown";
+  /**
+   * Put it back, and into the days of the meal plan that are still open. Can be tried again.
+   * `onSaved` hears whether the people it was shared with can open it again.
+   */
+  restore(onSaved?: (shared: boolean) => void, onFailed?: () => void): void;
   /** Delete its picture too. */
   forget(): void;
+}
+/** A recipe was saved or deleted, but the access of its picture couldn't be brought in line. */
+export class PictureAccessError extends Error {
+  constructor(kept: "hidden" | "exposed") {
+    super(
+      kept === "hidden"
+        ? "Your recipe is saved, but its new picture couldn't be shared. Open the recipe to share it."
+        : "People you shared the recipe with may still be able to open its earlier picture. Check who can see it in Drive.",
+    );
+    this.name = "PictureAccessError";
+  }
 }
 /**
  * Whether the pod surely didn't save. A lost answer, a server error or a failed check afterwards
@@ -103,6 +122,7 @@ export function createRecipeState(
   onError: (error: unknown) => void,
   onBusy: (busy: boolean) => void = () => {},
   onLost: (unsaved: Unsaved) => void = () => {},
+  sharing?: RecipeSharing,
 ) {
   let confirmed: Content = { recipes: [], plans: [] };
   let skipped: SkippedRecipeEntry[] = [];
@@ -220,7 +240,10 @@ export function createRecipeState(
   }
   /** The pictures of deleted recipes that can still be put back, by how to forget each. */
   const restorable = new Map<() => void, string | undefined>();
-  /** Delete a picture from the pod once no recipe shows it. A copy that lingers does no harm. */
+  /**
+   * Delete a picture from the pod once no recipe shows it. A private copy that lingers does no
+   * harm. Resolves to whether it was deleted.
+   */
   async function tidyPicture(image: string | undefined, recipes: readonly RecipeRecord[]) {
     if (
       !image ||
@@ -228,8 +251,31 @@ export function createRecipeState(
       recipes.some(({ data }) => data.image === image) ||
       [...restorable.values()].includes(image)
     )
-      return;
-    await store.removePicture(image).catch(() => {});
+      return false;
+    return store.removePicture(image).then(
+      () => true,
+      () => false,
+    );
+  }
+  const problem = (error: unknown) => {
+    if (alive) onError(error);
+  };
+  /**
+   * A recipe with this access no longer shows the picture. Its readers lose the picture, except
+   * those of other shared recipes that still show it. Resolves to whether that is certain.
+   */
+  async function closePicture(
+    recipe: string,
+    image: string | undefined,
+    access: Access | undefined,
+    recipes: readonly RecipeRecord[],
+  ): Promise<boolean> {
+    if (!sharing || !access || !isShared(access) || !isRecipePicture(recipe, image)) return true;
+    const showing = recipes.filter(({ data }) => data.image === image).map(({ url }) => url);
+    return sharing.withdraw(image, access, showing).then(
+      () => true,
+      () => false,
+    );
   }
   /** Change one field that the editor leaves alone, on whatever version is current. */
   function touch(url: string, change: Partial<RecipeData>) {
@@ -271,13 +317,28 @@ export function createRecipeState(
   function putBack(
     original: RecipeRecord,
     deleted: DeletedRecipe | undefined,
+    access: Access | undefined,
     planned: readonly { week: string; days: Day[] }[],
-    onSaved: () => void,
+    onSaved: (shared: boolean) => void,
     onFailed: (() => void) | undefined,
   ) {
+    let shared = false;
+    /** The same access as before, for the recipe and then its picture's readers. */
+    const share = async (url: string, value: Content) => {
+      if (!sharing || !access || !isShared(access) || url !== original.url) return;
+      const { image } = original.data;
+      try {
+        if (isRecipePicture(url, image)) await sharing.lend(image, access);
+        await sharing.restore(url, access);
+        shared = true;
+      } catch {
+        if (!(await closePicture(url, image, access, value.recipes)))
+          problem(new PictureAccessError("exposed"));
+      }
+    };
     enqueue({
       of: { what: `recipe ${original.data.name}`, act: "put back" },
-      onSaved,
+      onSaved: () => onSaved(shared),
       onFailed,
       apply: (value) => ({
         ...value,
@@ -289,6 +350,7 @@ export function createRecipeState(
       async run(value) {
         const name = decodeURIComponent(new URL(original.url).pathname.split("/").pop() as string);
         const result = await store.create(original.data, name, deleted);
+        await share(result.url, value);
         const subject = recipeSubject(result.url);
         const plans: PlanRecord[] = [];
         for (const plan of value.plans) {
@@ -324,7 +386,7 @@ export function createRecipeState(
     },
     getSnapshot: () => snapshot,
     refresh,
-    save(data: RecipeData, { opened, picture, onSaved, onFailed }: SaveOptions = {}) {
+    save(data: RecipeData, { opened, picture, sharePicture, onSaved, onFailed }: SaveOptions = {}) {
       const url = opened?.url;
       const temporary = `local:${crypto.randomUUID()}`;
       // These fields have separate owners; the editor does not modify them.
@@ -349,7 +411,17 @@ export function createRecipeState(
       let stored: string | undefined;
       const imageFor = async () => {
         if (!picture) return data.image;
-        stored ??= await store.addPicture(picture);
+        if (stored) return stored;
+        const added = await store.addPicture(picture);
+        stored = added;
+        // Before the recipe points at it, so that its readers never miss a picture.
+        if (opened && sharePicture && sharing && isRecipePicture(opened.url, added))
+          await sharing
+            .read(opened.url)
+            .then((access) =>
+              access && isShared(access) ? sharing.lend(added, access) : undefined,
+            )
+            .catch(() => problem(new PictureAccessError("hidden")));
         return stored;
       };
       const values = (from: RecipeData) => new Map<string, unknown>(Object.entries(from));
@@ -395,7 +467,18 @@ export function createRecipeState(
         const recipes = original
           ? value.recipes.map((record) => (record.url === url ? saved : record))
           : [...value.recipes.filter((record) => record.url !== saved.url), saved];
-        await tidyPicture(original?.data.image, recipes);
+        const former = original?.data.image;
+        if (
+          former !== saved.data.image &&
+          !(await tidyPicture(former, recipes)) &&
+          isRecipePicture(saved.url, former)
+        ) {
+          const closed = await Promise.resolve(sharing?.read(saved.url)).then(
+            (access) => closePicture(saved.url, former, access, recipes),
+            () => false,
+          );
+          if (!closed) problem(new PictureAccessError("exposed"));
+        }
         return { ...value, recipes };
       }
       async function write(value: Content): Promise<Content> {
@@ -452,6 +535,7 @@ export function createRecipeState(
       const planned: { week: string; days: Day[] }[] = [];
       let original: RecipeRecord;
       let deleted: DeletedRecipe | undefined;
+      let access: Access | "unknown" | undefined;
       const shown = confirmed.recipes.find((item) => item.url === url);
       let seen = shown?.etag;
       const operation: Operation = {
@@ -471,7 +555,9 @@ export function createRecipeState(
             if (snapshot.status === "ready") void tidyPicture(image, confirmed.recipes);
           };
           restorable.set(forget, image);
+          const known = access === "unknown" ? undefined : access;
           const removed: RemovedRecipe = {
+            access: known ? (isShared(known) ? "shared" : "private") : (access ?? "private"),
             forget,
             restore(onSaved, onFailed) {
               // Until it is back the picture stays: a restore that seems to fail may have worked.
@@ -479,10 +565,11 @@ export function createRecipeState(
               putBack(
                 original,
                 deleted,
+                known,
                 planned,
-                () => {
+                (shared) => {
                   restorable.delete(forget);
-                  onSaved?.();
+                  onSaved?.(shared);
                 },
                 onFailed,
               );
@@ -502,6 +589,8 @@ export function createRecipeState(
           original = found;
           seen = found.etag;
           planned.length = 0;
+          // The rules go with the file, so they are read first.
+          access = await sharing?.read(url).catch(() => "unknown" as const);
           deleted = await store.remove(original);
           const plans: PlanRecord[] = [];
           for (const plan of value.plans) {
@@ -514,8 +603,15 @@ export function createRecipeState(
             // The recipe is gone whatever happens here; a plan that can't be saved shows a gap.
             plans.push(changes ? await store.savePlan(changes, plan).catch(() => plan) : plan);
           }
+          const { image } = original.data;
           // Nobody can undo it once Recipes has closed.
-          if (!alive) await tidyPicture(original.data.image, without(value));
+          if (alive || !(await tidyPicture(image, without(value)))) {
+            const readers = access === "unknown" ? undefined : access;
+            const closed = await closePicture(url, image, readers, without(value));
+            // One that nothing shows is deleted when the chance to undo ends.
+            if (!closed && without(value).some(({ data }) => data.image === image))
+              problem(new PictureAccessError("exposed"));
+          }
           return { recipes: without(value), plans };
         },
       };

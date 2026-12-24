@@ -6,6 +6,7 @@ import {
   checkOwnerOnly,
   createOwnerOnlyDestinationVerifier,
   createOwnerOnlySweep,
+  type OwnerOnlyReason,
   type OwnerOnlySweep,
 } from "@jeswr/pod-access";
 import { createTypeIndex } from "@jeswr/pod-type-index";
@@ -62,6 +63,10 @@ export interface RecipeStore {
   list(): Promise<RecipeListing>;
   /** `original` puts a deleted recipe back as it was, if the pod gives it its old address. */
   create(data: RecipeData, name?: string, original?: DeletedRecipe): Promise<RecipeRecord>;
+  /**
+   * Change a recipe. Its folder must be owner-only. The recipe itself may be open to the readers
+   * its owner gave it by sharing that one file; any other access is refused.
+   */
   update(record: RecipeRecord, data: RecipeData): Promise<RecipeRecord>;
   savePlan(data: MealPlanData, previous?: PlanRecord): Promise<PlanRecord>;
   /** Delete the version that was read. A recipe that is already gone counts as deleted. */
@@ -144,6 +149,26 @@ async function requirePrivate(
   if (!ownerWebId) throw new RecipePrivacyError();
   const access = await checkOwnerOnly({ storage, url, ownerWebId, sweep }).catch(() => null);
   if (!access?.private) throw new RecipePrivacyError();
+}
+/**
+ * Whether access to one file is what sharing that file gives: a named person or group who can't
+ * pass it on, or the public, reading.
+ */
+function givenBySharing({ reason, subject, modes }: OwnerOnlyReason): boolean {
+  if (reason !== "non-owner" || !modes.length) return false;
+  if (subject === "public") return modes.every((mode) => mode === "read");
+  return (subject === "agent" || subject === "group") && !modes.includes("control");
+}
+/**
+ * Before a recipe that exists is changed. Its folder was just found owner-only, with everything
+ * it passes on, so any other access comes from the file's own rules. Only someone with control of
+ * the file can write those, and nobody but the owner may have it.
+ */
+async function requirePrivateOrShared(storage: StorageClient, url: string, ownerWebId: string) {
+  const access = await checkOwnerOnly({ storage, url, ownerWebId }).catch(() => null);
+  if (access?.private) return;
+  if (!access?.reasons.length || !access.reasons.every(givenBySharing))
+    throw new RecipePrivacyError();
 }
 
 function safeDocument(storage: StorageClient, url: string): boolean {
@@ -241,6 +266,43 @@ function updateRecipeDataset(
   }
   return parsed;
 }
+
+async function pictureFrom(storage: StorageClient, url: string): Promise<Blob> {
+  const result = await storage.read(url, {
+    accept: "image/*",
+    maxBytes: MAX_PICTURE_BYTES,
+    signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+  });
+  const type = (result.contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (!PICTURE_TYPES.has(type)) {
+    await result.body?.cancel();
+    throw new StorageError("unsupported", { method: "GET", url });
+  }
+  return new Blob([await result.blob()], { type });
+}
+/** Reads one file in someone else's pod: no redirects, a size limit and a time limit. */
+const elsewhere = (fetch: typeof globalThis.fetch, url: string) =>
+  createSolidBackend({ fetch, root: new URL(".", url).href });
+/**
+ * A recipe that someone else shared, or undefined when the file holds none. `fetch` decides
+ * whether the reader is identified. Refusals reject with a `StorageError` that has the status.
+ */
+export async function readSharedRecipe(
+  fetch: typeof globalThis.fetch,
+  url: string,
+): Promise<RecipeData | undefined> {
+  const result = await elsewhere(fetch, url).read(url, {
+    accept: "text/turtle",
+    maxBytes: MAX_DOCUMENT_BYTES,
+    signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+  });
+  const body = await result.text();
+  // What can't be parsed holds no recipe either.
+  return parseRecipe(url, body, result.contentType ?? "text/turtle").catch(() => undefined);
+}
+/** The picture of a recipe that someone else shared. */
+export const readSharedPicture = (fetch: typeof globalThis.fetch, url: string): Promise<Blob> =>
+  pictureFrom(elsewhere(fetch, url), url);
 
 /** Shared pod I/O stays in the model package. Supply the owner WebID to enable writes. */
 export function recipeStore(
@@ -447,7 +509,9 @@ export function recipeStore(
     async update(record, data) {
       const ifMatch = validator(record.etag);
       const { url } = record;
-      await checkWrite(url, [container]);
+      const parent = await checkResource(storage, url, [container]);
+      await requirePrivate(storage, parent, ownerWebId);
+      await requirePrivateOrShared(storage, url, ownerWebId as string);
       const current = await storage.readRdf(url, {
         maxBytes: MAX_DOCUMENT_BYTES,
         signal: AbortSignal.timeout(READ_TIMEOUT_MS),
@@ -513,17 +577,7 @@ export function recipeStore(
     async readPicture(url) {
       if (!URL.canParse(url) || !safeDocument(storage, url))
         throw new StorageError("scope", { method: "GET", url });
-      const result = await storage.read(url, {
-        accept: "image/*",
-        maxBytes: MAX_PICTURE_BYTES,
-        signal: AbortSignal.timeout(READ_TIMEOUT_MS),
-      });
-      const type = (result.contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-      if (!PICTURE_TYPES.has(type)) {
-        await result.body?.cancel();
-        throw new StorageError("unsupported", { method: "GET", url });
-      }
-      return new Blob([await result.blob()], { type });
+      return pictureFrom(storage, url);
     },
     async removePicture(url) {
       const folder = URL.canParse(url) && (await pictureContainer(false));
