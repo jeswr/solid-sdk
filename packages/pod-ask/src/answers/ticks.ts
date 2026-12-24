@@ -76,6 +76,14 @@ export const ticks: Answerer = ({ corpus, reading, claims }) => {
           // The act can be in the name of the list: "Find passport", in "Packing for Lisbon".
           const inList = acts.filter((term) => entry.title.has(term));
           const terms = kept.filter((term) => !inList.includes(term));
+          // "Ask Dana about the ferry", in "Things to book", is ticked when she was asked.
+          if (
+            inList.length &&
+            /^(?:ask|tell|call|ring|email|text|message|check|look|find out|remind|research|compare|think|decide)\b/iu.test(
+              check.text,
+            )
+          )
+            return [];
           return things.length > 0 &&
             terms.length > 0 &&
             has(check.text, terms) &&

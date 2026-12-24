@@ -40,7 +40,7 @@ import type { AnswerOptions, PodAnswer, PodItem } from "./items.js";
 import { measured, measureOf } from "./measures.js";
 import { capital, clean, isOver, join, quote } from "./phrases.js";
 import { type Reading, read } from "./reading.js";
-import { fold, introduces, isStop, stem, words } from "./words.js";
+import { fold, introduces, isStop, stem, stems, words } from "./words.js";
 
 const MAX_QUESTION = 2000;
 
@@ -257,6 +257,9 @@ function both(asked: string, corpus: Corpus): PodAnswer | undefined {
   }
   return undefined;
 }
+/** Nothing has that name. "No open tasks" was looked up, and stands. */
+const UNKNOWN =
+  /^(?:I found no payment that mentions|I didn't understand|Nothing in your pod mentions)/u;
 /** What is said of a question that was not understood, and not of one that has no results. */
 const LOST = /^(?:I didn't understand|I couldn't find an answer|Nothing in your pod mentions)/u;
 /** Whether the whole question got no more than the answer to its first half. */
@@ -412,7 +415,13 @@ function solveOne(asked: string, corpus: Corpus): PodAnswer {
     if (found.kind === "not-found" && answerer !== cells) {
       const inSheet = new Claims(reading);
       const cell = cells({ ...context, claims: inSheet });
-      if (cell && !inSheet.left(cell, corpus).length) return whole(cell, context);
+      // "No finished tasks" was looked up, and stands unless the sheet is a list of chores itself.
+      const isAbout =
+        UNKNOWN.test(found.text) ||
+        cell?.sources[0]?.tables?.some(({ columns }) =>
+          stems(columns.join(" ")).some((term) => reading.kindStems.has(term)),
+        );
+      if (cell && isAbout && !inSheet.left(cell, corpus).length) return whole(cell, context);
     }
     if (closest && !["fact", "list", "total"].includes(found.kind)) continue;
     const answer = whole(found, attempt);

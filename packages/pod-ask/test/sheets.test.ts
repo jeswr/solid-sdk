@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { answerQuestion, type PodItem } from "../src/index.js";
 import { make, options } from "./pod.js";
-import { sheet, sheetPod, table, trendPod } from "./sheet-pod.js";
+import { mixedPod, movingPod, sheet, sheetPod, table, trendPod } from "./sheet-pod.js";
 
 const text = (question: string, items: readonly PodItem[] = sheetPod) =>
   answerQuestion(question, items, options).text;
@@ -158,7 +158,7 @@ describe("spreadsheets and ticked lists", () => {
     ],
     [
       "How many places are not step free?",
-      "I couldn't take “not” into account, so this is only the closest I found. “Places on the map” says: “1: Place Harbour office, Kind Information, Step free Yes, Opens 08:30, Closes 17:00”.",
+      "Two rows, by “Step free: No” in “Places on the map”: East pier and Lighthouse.",
     ],
     [
       "Which was the busiest day in the visitor counts?",
@@ -474,6 +474,211 @@ describe("trends and two questions in one", () => {
     expect(text(question, trendPod)).toBe(answer);
   });
 });
+describe("sheets beside the calendar, the contacts, the tasks and the bank", () => {
+  it.each([
+    ["How many pupils have paid?", "Two rows, by “Paid: Yes” in “Pupil attendance”: Max and Ada."],
+    [
+      "How many pupils were present?",
+      "Two rows, by “Present: Yes” in “Pupil attendance”: Ivy and Ada.",
+    ],
+    ["How many pupils are there?", "“Pupil attendance” has three rows: Ivy, Max and Ada."],
+    ["How many chores are done?", "Two rows, by “Done: Yes” in “Chores”: Bins and Bath."],
+    ["How many chores has Alice done?", "One row, by “Done: Yes” in “Chores”: Bins."],
+    ["Which chores are not done?", "Hoover and Windows, by “Done: No” in “Chores”."],
+    ["Which chores still need someone?", "“Chores” has nobody under “Who” for Windows."],
+    [
+      "How many wedding guests are coming?",
+      "Four rows, by “Coming: not No” in “Wedding guests”: Aunt Jo, Uncle Lee, Mina and Ola.",
+    ],
+    ["Is Bob coming to the wedding?", "“Wedding guests” says for Bob: Coming No."],
+    [
+      "Which trips do I have?",
+      "You have one trip coming up: “A long weekend in Lisbon” (Friday 8 to Monday 11 January).",
+    ],
+    ["Where did I plant the sunflowers?", "I couldn't find an answer to that in your pod."],
+    ["Am I free on Friday?", "You have nothing in your calendar on Friday 25 December."],
+    ["Who is on the office rota on Friday?", "“Office rota” says for Friday: Who Bob."],
+    ["What's Carol's job?", "Carol Reed is in your contacts, but no organisation is saved there."],
+    ["Where does Bob work?", "Bob Meadow is in your contacts, but no organisation is saved there."],
+    ["How much is in my current account?", "Nothing in your pod mentions “current”."],
+    [
+      "When did I last pay rent?",
+      "“Tenants” says: “1A: Rent £900.00, Paid until 31 December 2026”.",
+    ],
+    ["Did I get paid in December?", "I couldn't find an answer to that in your pod."],
+    ["How many tasks do I have left?", "No open tasks."],
+    ["When is April's birthday?", "No birthday saved in your pod falls in April 2027."],
+    ["When is Carol's birthday?", "Carol Reed's birthday is 9 July 1990."],
+    ["What present is Bob getting?", "“Birthday list” says for Bob: Present Kite."],
+    [
+      "What is the latest water meter reading?",
+      "“Water meter” says for 1 December 2026: Reading 520.",
+    ],
+    ["What was the first meter reading?", "“Water meter” says for 1 October 2026: Reading 480."],
+    [
+      "Is the water cost going up?",
+      "Up from first to last. “Water meter” says under “Cost”: £60.00 (1 October 2026), £100.00 (1 November 2026) and £120.00 (1 December 2026).",
+    ],
+    [
+      "Is the meter reading going up?",
+      "Reading between one row and the next of “Water meter”: 25 and 15. The last is less than the first.",
+    ],
+    ["What was my last run?", "“Running plan” says for 20 December, Hills 8: Done Yes."],
+    ["Which exam is last?", "“Exam timetable” says for 14 January, French: Time 13:30."],
+    ["Which exam is first?", "“Exam timetable” says for 11 January, Maths: Time 09:00."],
+    ["When is the French exam?", "“Exam timetable” says for 14 January, French: Time 13:30."],
+    [
+      "What time is the biology exam?",
+      "“Exam timetable” says for 14 January, Biology: Time 09:00.",
+    ],
+    ["What is the total cost of the shed?", "“Shed costs” says for Total: Cost 35."],
+    [
+      "What is the subtotal in the shed costs?",
+      "“Shed costs” says: Subtotal, Cost 15; Subtotal, Cost 20.",
+    ],
+    [
+      "What is the total for Q1 in the company accounts?",
+      "“Company accounts” says for Total: Q1 500.",
+    ],
+    [
+      "How much did the foreign trip cost in total?",
+      "The numbers under “Amount” in “Foreign trip” are not all of one kind (€, £ and $), so they can't be added up or compared.",
+    ],
+    ["What were the total returns?", "I couldn't find an answer to that in your pod."],
+    [
+      "What is the average return in fund returns?",
+      "Returns 6.25%, the average of four rows in “Fund returns”.",
+    ],
+    ["Which fund has the highest return?", "West: Returns 10%, the highest in “Fund returns”."],
+    [
+      "What is the total of the loan payments?",
+      "Amount £1,000, adding up four rows in “Loan payments”.",
+    ],
+    [
+      "What is the balance on the loan payments sheet for November?",
+      "“Loan payments” says for 15 November: Balance £4,500.00.",
+    ],
+    ["How many hours did Dana do on Tue?", "“Weekly timesheet” says nothing under “Tue” for Dana."],
+    ["How many hours did Bob do on Tuesday?", "“Weekly timesheet” says for Bob: Tue 8."],
+    ["Who does the windows?", "“Chores” has nobody for Windows."],
+    [
+      "Did we go over budget on the hotel?",
+      "“Holiday budget” says for Hotel: Budget £400.00 and nothing yet under “Actual”.",
+    ],
+    [
+      "Did we go over budget on flights?",
+      "Over what was planned in “Holiday budget”: Flights, £20 over (£320.00 against £300.00).",
+    ],
+    [
+      "How much was the total holiday budget?",
+      "Budget £900, adding up three rows in “Holiday budget”.",
+    ],
+    [
+      "How many hours did I do in the weekly timesheet?",
+      "“Weekly timesheet” says for Alice: Hours 23.",
+    ],
+    ["How many hours did everyone do in total?", "“Shed costs” says: “Total: Cost 35”."],
+    [
+      "When was I last at the Old Mill and what did I spend?",
+      "“Lunch at the Old Mill” was on Saturday 12 December, from 12:00 to 14:00. You spent £62.00 on “Old Mill” on Saturday 12 December: “Old Mill”.",
+    ],
+    [
+      "How much rent does 2A pay?",
+      "“Tenants” says “2A, Rent: £875.00, Paid until: 30 November 2026”",
+    ],
+    ["Have I booked the ferry?", "“Things to book” says: “Ask Dana about the ferry. Hotel”."],
+    ["What is the total?", "“Shed costs” says: “Total: Cost 35”."],
+    [
+      "What is the highest amount in the foreign trip?",
+      "The numbers under “Amount” in “Foreign trip” are not all of one kind (€, £ and $), so they can't be added up or compared.",
+    ],
+  ])("%s", (question, answer) => {
+    expect(text(question, mixedPod)).toBe(answer);
+  });
+});
+
+describe("what moves, against the time that was asked about", () => {
+  it.each([
+    [
+      "Am I spending less than I was in september?",
+      "About the same. You spent £150.00 this month so far. By the same day in September it was £150.00: the same now. That leaves out £130.00 that came back.",
+    ],
+    [
+      "Am I spending more on groceries than I did in october?",
+      "No. You spent £150.00 on groceries this month so far. By the same day in October it was £200.00: £50.00 less now. That leaves out £40.00 that came back.",
+    ],
+    [
+      "Am I spending less on groceries than before the summer?",
+      "I couldn't take “less” and “than” into account. Without that: Your pod shows no spending on groceries before Monday 1 June 2026 to Monday 31 August.",
+    ],
+    [
+      "Am I spending more on groceries than usual?",
+      "No. You spent £150.00 on groceries this month so far. By the same day of the month from September to November it was £166.67 on average: £16.67 less now. That leaves out £40.00 that came back.",
+    ],
+    [
+      "Is my grocery spending going up?",
+      "Up. Your payments for groceries went from £60.00 on Thursday 20 August to £150.00 on Saturday 5 December: £90.00 more. Between £60.00 and £200.00 in five payments.",
+    ],
+    [
+      "Am I walking less than I was in March?",
+      "Yes. You took 6,000 steps a day on average since Monday 23 November, and 10,000 steps in March, from 30 days and 31 days.",
+    ],
+    [
+      "Did my steps go down in June?",
+      "I couldn't take “down” into account, so this is only the closest I found. Health has no steps for June. The latest is 6,000 steps, yesterday, Tuesday 22 December.",
+    ],
+    [
+      "Have my steps dropped this week?",
+      "About the same. You took 6,000 steps a day on average since Monday 21 December, and 6,000 steps last week, from two days and seven days.",
+    ],
+    [
+      "Have my steps dropped?",
+      "About the same. You took 6,000 steps a day on average since Monday 23 November, and 6,085 steps in the 90 days before, from 30 days and 89 days.",
+    ],
+    [
+      "Am I walking less than in october?",
+      "About the same. You took 6,000 steps a day on average since Monday 23 November, and 6,100 steps in October, from 30 days and 31 days.",
+    ],
+    [
+      "Am I earning more than last month?",
+      "You received nothing this month so far, and had not by the same day in November either.",
+    ],
+    [
+      "Has my salary gone up?",
+      "No change. Your payments from salary went from £2,000.00 on Monday 28 September to £2,000.00 on Saturday 28 November.",
+    ],
+    [
+      "Am I spending more on shoes than last month?",
+      "No. You spent £0.00 on shoes this month so far. By the same day in November it was £90.00: £90.00 less now. That leaves out £90.00 that came back.",
+    ],
+    [
+      "Am I spending more on shoes than usual?",
+      "No. You spent £0.00 on shoes this month so far. By the same day in November it was £90.00: £90.00 less now. That leaves out £90.00 that came back.",
+    ],
+    [
+      "Is my shoe spending going up?",
+      "Up. Your payments for shoes went from £30.00 on Wednesday 7 October to £90.00 on Saturday 7 November: £60.00 more.",
+    ],
+    [
+      "Am I walking less than in March?",
+      "Yes. You took 6,000 steps a day on average since Monday 23 November, and 10,000 steps in March, from 30 days and 31 days.",
+    ],
+    [
+      "Am I walking less than in september?",
+      "About the same. You took 6,000 steps a day on average since Monday 23 November, and 6,100 steps in September, from 30 days and 30 days.",
+    ],
+    [
+      "Am I walking less than last month?",
+      "About the same. You took 6,000 steps a day on average since Tuesday 1 December, and 6,028 steps in November, from 22 days and 29 days.",
+    ],
+    [
+      "Am I spending less than in september?",
+      "About the same. You spent £150.00 this month so far. By the same day in September it was £150.00: the same now. That leaves out £130.00 that came back.",
+    ],
+  ])("%s", (question, answer) => {
+    expect(text(question, movingPod)).toBe(answer);
+  });
+});
 
 describe("tables of other shapes", () => {
   const items = (...sheets: PodItem[]) => [make("contact", "Dana Finch"), ...sheets];
@@ -543,11 +748,11 @@ describe("tables of other shapes", () => {
       ]),
     ).toMatchInlineSnapshot(`
       [
-        "“Bike parts” says: “Saddle: Ordered No”.",
+        "“Bike parts” says nothing under “Cost” for Saddle.",
         "“Bike parts” says for Bell: Cost soon.",
         "Nothing in your pod mentions “total”.",
         "“Bike parts” says for Chain: Ordered Yes.",
-        "Nothing in your pod says so directly. The closest I found: “Bike parts” says: “Bell: Cost soon”.",
+        "“Bike parts” says nothing under “Ordered” for Bell.",
         "Saddle, by “Ordered: No” in “Bike parts”.",
         "“One row” says for Ladder: Cost 40.",
         "“Headings only” is the closest match.",
@@ -589,6 +794,11 @@ describe("tables of other shapes", () => {
       `is ${"more than ".repeat(400)}`,
     ])
       expect(text(question, large).length).toBeLessThan(2500);
+    // People are looked up for each cell, so many contacts must not make it slow.
+    const crowd = Array.from({ length: 400 }, (_, at) =>
+      make("contact", `Person${at} Surname${at}`),
+    );
+    expect(text("Which tasks need someone?", [...large, ...crowd]).length).toBeLessThan(2500);
     expect(performance.now() - before).toBeLessThan(8000);
   });
 });

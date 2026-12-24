@@ -14,10 +14,11 @@ import {
   startOfMonth,
   startOfWeek,
 } from "../calendar.js";
-import { type Entry, fact } from "../corpus.js";
+import { type Corpus, type Entry, fact } from "../corpus.js";
 import type { PodAnswer, PodReadings } from "../items.js";
-import type { Period } from "../period.js";
+import { type Period, readPeriod } from "../period.js";
 import { amountOf, join, measureText, money, result } from "../phrases.js";
+import type { Reading } from "../reading.js";
 import { stemmed } from "../words.js";
 import { type Answerer, type Context, inPeriod } from "./common.js";
 import { isTransfer, MONEY_WORDS, pick, totals, value } from "./money.js";
@@ -58,13 +59,37 @@ const spanOf = (months: readonly string[]) =>
     ? monthName(months[0] as string)
     : `${monthName(months[0] as string)} to ${monthName(months.at(-1) as string)}`;
 
+/** "Less than in October" is about the last one, though the question is about now. */
+const behind = ({ full, period }: Reading, { calendar }: Corpus): Period | undefined =>
+  period?.from && period.from > calendar.today && !/\b\d{4}\b/u.test(full)
+    ? readPeriod(full, calendar, true).period
+    : period;
+
+/** Money that came back: from somebody who is otherwise paid, or that is called a refund. */
+function refundsIn({ entries }: Corpus): ReadonlySet<Entry> {
+  const moved = entries.filter(({ item }) => item.kind === "transaction" && item.amount);
+  const paid = new Set(moved.flatMap((entry) => (value(entry) < 0 ? [entry.item.title] : [])));
+  return new Set(
+    moved.filter(
+      (entry) =>
+        value(entry) > 0 &&
+        !isTransfer(entry) &&
+        (paid.has(entry.item.title) ||
+          /\b(?:refund\w*|cashback|reimburs\w*)\b/iu.test(
+            `${entry.item.title} ${entry.item.group ?? ""}`,
+          )),
+    ),
+  );
+}
+
 function spendingTrend(context: Context): PodAnswer | undefined {
   const { corpus, reading, claims } = context;
-  const { full, period } = reading;
+  const { full } = reading;
+  const period = behind(reading, corpus);
   const { today } = corpus.calendar;
   const income =
     EARNING.test(full) && !/\b(?:i|we|my) (?:\w+ )?pay(?:ing)? (?:for|more|less)\b/u.test(full);
-  const all = corpus.entries.filter(
+  const paid = corpus.entries.filter(
     (entry) =>
       entry.item.kind === "transaction" &&
       entry.item.amount &&
@@ -73,6 +98,9 @@ function spendingTrend(context: Context): PodAnswer | undefined {
       !isTransfer(entry) &&
       value(entry) > 0 === income,
   );
+  // Money that a shop gave back is no income.
+  const refunds = refundsIn(corpus);
+  const all = income ? paid.filter((entry) => !refunds.has(entry)) : paid;
   const terms = reading.subject.filter((term) => !LITTLE.has(term) && !MONEY_WORDS.has(term));
   const money_ = full.search(PAYING) >= 0 || income;
   if (!all.length || (!money_ && !terms.length)) return undefined;
@@ -83,13 +111,29 @@ function spendingTrend(context: Context): PodAnswer | undefined {
   if (currencies.size !== 1) return undefined;
   const [currency = ""] = currencies;
   const say = (amount: number) => money(round(amount), currency);
-  const start = all.map(dayOf).sort()[0] as string;
+  // What is usual starts with the first payment of the kind that is asked about.
+  const start = matches.map(dayOf).sort()[0] as string;
   const on = terms.length ? ` ${income ? "from" : "on"} ${filedAs}` : "";
   const did = income ? "received" : "spent";
   const gap = (now: number, before: number) =>
     round(now) === round(before)
       ? "the same"
       : `${say(Math.abs(round(now) - round(before)))} ${now > before ? "more" : "less"}`;
+  const payees = new Set(matches.map(({ item }) => item.title));
+  /** What came back in that time, which the sums leave out. */
+  const returned = (from: string) => {
+    const back = income
+      ? []
+      : [...refunds].filter(
+          (entry) =>
+            payees.has(entry.item.title) &&
+            entry.date &&
+            dayOf(entry) >= from &&
+            dayOf(entry) <= today &&
+            (entry.item.amount?.currency ?? "") === currency,
+        );
+    return back.length ? ` That leaves out ${say(total(back))} that came back.` : "";
+  };
   const take = () => {
     claims.terms(terms);
     claims.says(PAYING);
@@ -106,7 +150,8 @@ function spendingTrend(context: Context): PodAnswer | undefined {
   if (than) {
     // "More this month than last month" compares two times that the question names itself.
     const named = full.slice(than.index + than[0].length);
-    const usual = named.search(USUAL) >= 0;
+    // "Than I did in October" names its time, and "than I did" does not.
+    const usual = !period && named.search(USUAL) >= 0;
     if (!usual && !period) return undefined;
     const wantsMore = /^(?:more|higher|longer)$/u.test(than[1] as string);
     const week =
@@ -134,7 +179,6 @@ function spendingTrend(context: Context): PodAnswer | undefined {
       );
     });
     const before = mean(sums);
-    if (!before && !now.length) return undefined;
     take();
     const amount = total(now);
     const verdict = alike(amount, before)
@@ -147,9 +191,16 @@ function spendingTrend(context: Context): PodAnswer | undefined {
       : months.length === 1
         ? `the same day in ${monthName(months[0] as string)}`
         : `the same day of the month from ${spanOf(months)}`;
+    if (!before && !now.length)
+      return result(
+        "fact",
+        `You ${did} nothing${on} this ${week ? "week" : "month"} so far, and had not by ${then} either.`,
+        byDate(matches).slice(0, 1),
+        `${income ? "Money received" : "Spending"}${on} this ${week ? "week" : "month"} so far`,
+      );
     return result(
       "fact",
-      `${verdict}You ${did} ${say(amount)}${on} this ${week ? "week" : "month"} so far. By ${then} it was ${say(before)}${months.length > 1 ? " on average" : ""}: ${gap(amount, before)} now.`,
+      `${verdict}You ${did} ${say(amount)}${on} this ${week ? "week" : "month"} so far. By ${then} it was ${say(before)}${months.length > 1 ? " on average" : ""}: ${gap(amount, before)} now.${returned(months[0] as string)}`,
       byDate([...now, ...months.flatMap((from) => between(matches, from, addDays(from, days)))]),
       `${income ? "Money received" : "Spending"}${on} this ${week ? "week" : "month"} so far, against ${week ? "last week" : spanOf(months)}`,
     );
@@ -197,7 +248,7 @@ function spendingTrend(context: Context): PodAnswer | undefined {
     `${say(mean(part))}${part.length > 1 ? " a month" : ""} ${part.length > 1 ? "from" : "in"} ${spanOf(names)}`;
   return result(
     "fact",
-    `${alike(b, a) ? "About the same" : b > a ? "Up" : "Down"}. You ${did} ${each(late, months.slice(half))}${on}, and ${each(early, months.slice(0, half))}: ${gap(b, a)}. By month: ${join(months.map((month, at) => `${say(sums[at] as number)} in ${monthName(month)}`))}.`,
+    `${alike(b, a) ? "About the same" : b > a ? "Up" : "Down"}. You ${did} ${each(late, months.slice(half))}${on}, and ${each(early, months.slice(0, half))}: ${gap(b, a)}. By month: ${join(months.map((month, at) => `${say(sums[at] as number)} in ${monthName(month)}`))}.${returned(months[0] as string)}`,
     byDate(months.flatMap((month) => between(matches, month, endOfMonth(month)))),
     `${income ? "Money received" : "Spending"}${on} by whole month, ${spanOf(months)}`,
   );
@@ -209,7 +260,8 @@ const DAILY: readonly (readonly [title: string, pattern: RegExp, verb: string])[
 ];
 /** "Am I sleeping less than last month?", from the days or nights that Health has. */
 function dailyTrend({ corpus, reading, claims }: Context): PodAnswer | undefined {
-  const { full, period } = reading;
+  const { full } = reading;
+  const period = behind(reading, corpus);
   const { today } = corpus.calendar;
   const known = DAILY.find(([, pattern]) => full.search(pattern) >= 0);
   if (!known) return undefined;
@@ -240,15 +292,21 @@ function dailyTrend({ corpus, reading, claims }: Context): PodAnswer | undefined
       : [];
   });
   const than = THAN.exec(full);
-  const usual = !than || full.slice(than.index + than[0].length).search(USUAL) >= 0;
+  const usual = !period && (!than || full.slice(than.index + than[0].length).search(USUAL) >= 0);
   if (!usual && !period) return undefined;
+  const thisWeek = startOfWeek(today);
+  // "Have my steps dropped this week?" is against last week. Of any other time, both ends are asked.
+  const inWeek = !than && period?.from === thisWeek;
+  if (!than && period && !inWeek) return undefined;
   const month: Period = { from: addDays(today, -30), to: today, label: "" };
   const before: Period = usual
     ? { to: addDays(today, -31), from: addDays(today, -120), label: "in the 90 days before" }
-    : (period as Period);
+    : inWeek
+      ? { from: addDays(thisWeek, -7), to: addDays(thisWeek, -1), label: "last week" }
+      : (period as Period);
   const recent =
     !usual && period?.from && daysBetween(period.from, period.to ?? today) < 10
-      ? { from: startOfWeek(today), to: today, label: "" }
+      ? { from: thisWeek, to: today, label: "" }
       : period?.to && period.to >= startOfMonth(today, -1) && !usual
         ? { from: startOfMonth(today), to: today, label: "" }
         : month;

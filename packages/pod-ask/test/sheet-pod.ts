@@ -225,3 +225,142 @@ export const trendPod: readonly PodItem[] = [
     text: "The data can be published every five minutes. It suits everybody here.",
   }),
 ];
+
+/** Tables of many shapes, each in a pod that has other things to answer from too. */
+export const mixedPod: readonly PodItem[] = [
+  make("contact", "Carol Reed", { also: { birthday: "1990-07-09" } }),
+  make("contact", "Bob Meadow"),
+  make("contact", "Dana Finch"),
+  make("trip", "A long weekend in Lisbon", { start: "2027-01-08", end: "2027-01-11" }),
+  make("note", "Garden", { text: "Sunflowers went along the south fence. Dahlias are in pots." }),
+  paid("Old Mill", "2026-12-12", -62, "Eating out"),
+  make("event", "Lunch at the Old Mill", {
+    start: "2026-12-12T12:00:00Z",
+    end: "2026-12-12T14:00:00Z",
+  }),
+  sheet("Pupil attendance", [
+    table("Pupil|Present|Paid", "Ivy|Yes|No", "Max|No|Yes", "Ada|Yes|Yes"),
+  ]),
+  sheet("Chores", [
+    table("Chore|Who|Done", "Hoover|Alice|No", "Bins|Alice|Yes", "Bath|Bob|Yes", "Windows||No"),
+  ]),
+  sheet("Wedding guests", [
+    table(
+      "Name|Coming|Table",
+      "Aunt Jo|Yes|1",
+      "Uncle Lee|Yes|1",
+      "Bob|No|2",
+      "Mina|Maybe|2",
+      "Ola|Yes|3",
+    ),
+  ]),
+  sheet("Boat trip money", [table("What|Alice|Bob", "Boat|30.00|30.00", "Lunch|20.00|15.00")]),
+  sheet("Stall prices", [table("Plant|Pots|Price|Bed", "Sunflower|10|1.50|4", "Dahlia|12|4.50|4")]),
+  sheet("Office rota", [table("Day|Who", "Monday|Dana", "Friday|Bob")]),
+  sheet("Birthday list", [table("Name|Birthday|Present", "Carol|9 July|Book", "Bob|3 April|Kite")]),
+  sheet("Water meter", [
+    table(
+      "Date|Reading|Cost",
+      "1 December 2026|520|£120.00",
+      "1 November 2026|505|£100.00",
+      "1 October 2026|480|£60.00",
+    ),
+  ]),
+  sheet("Running plan", [
+    table(
+      "Date|Run|Done",
+      "2026-12-14|Easy run 5|Yes",
+      "2026-12-20|Hills 8|Yes",
+      "2026-12-28|Long run 16|",
+    ),
+  ]),
+  sheet("Exam timetable", [
+    table(
+      "Date|Time|Exam",
+      "2027-01-11|09:00|Maths",
+      "2027-01-14|13:30|French",
+      "2027-01-14|09:00|Biology",
+    ),
+  ]),
+  sheet("Shed costs", [
+    table("Item|Cost", "Wood|10", "Nails|5", "Subtotal|15", "Paint|20", "Subtotal|20", "Total|35"),
+  ]),
+  sheet("Foreign trip", [
+    table("Payee|Amount", "Hotel|€200", "Taxi|£30", "Museum|$45", "Train|1.200,00 €"),
+  ]),
+  sheet("Fund returns", [table("Fund|Returns", "North|5%", "South|4%", "East|6%", "West|10%")]),
+  sheet("Loan payments", [
+    table(
+      "Date|Amount|Balance",
+      "2026-09-15|£250.00|£5,000.00",
+      "2026-10-15|£250.00|£4,750.00",
+      "2026-11-15|£250.00|£4,500.00",
+      "2026-12-15|£250.00|£4,250.00",
+    ),
+  ]),
+  sheet("Weekly timesheet", [
+    table("Name|Hours|Mon|Tue", "Alice|23|11|12", "Dana|8|8|", "Bob|16|8|8"),
+  ]),
+  sheet("Holiday budget", [
+    table(
+      "Item|Budget|Actual",
+      "Hotel|£400.00|",
+      "Flights|£300.00|£320.00",
+      "Food|£200.00|£150.00",
+    ),
+  ]),
+  sheet("Tenants", [
+    table("Flat|Rent|Paid until", "1A|£900.00|31 December 2026", "2A|£875.00|30 November 2026"),
+  ]),
+  sheet("Company accounts", [
+    table(
+      "Line|Q1|Q2",
+      "Sales|1000|1100",
+      "Subtotal income|1000|1100",
+      "Rent|500|500",
+      "Total|500|600",
+    ),
+  ]),
+  make("note", "Things to book", {
+    text: "Ask Dana about the ferry\nHotel",
+    checks: [
+      { text: "Ask Dana about the ferry", done: true },
+      { text: "Hotel", done: false },
+    ],
+  }),
+];
+
+/** Groceries from the end of August, shoes that were sent back, and steps since the spring. */
+export const movingPod: readonly PodItem[] = [
+  paid("Old Gym", "2025-12-15", -30, "Fitness"),
+  paid("Corner Shop", "2026-08-20", -60, "Groceries"),
+  ...["09-05", "10-05", "11-05"].map((day, at) =>
+    paid("Corner Shop", `2026-${day}`, [-150, -200, -150][at] as number, "Groceries"),
+  ),
+  paid("Corner Shop", "2026-12-05", -150, "Groceries"),
+  paid("Corner Shop", "2026-12-10", 40, "Groceries"),
+  paid("Shoe Barn", "2026-10-07", -30, "Shoes"),
+  paid("Shoe Barn", "2026-11-07", -90, "Shoes"),
+  paid("Shoe Barn", "2026-12-07", 90, "Shoes"),
+  ...["09-28", "10-28", "11-28"].map((day) => paid("The Studio", `2026-${day}`, 2000, "Salary")),
+  make("health", "Steps", {
+    also: { type: "reading" },
+    readings: {
+      unit: "steps",
+      values: [
+        ...days(
+          "2026-03-01",
+          Array.from({ length: 31 }, () => 10_000),
+        ),
+        ...days(
+          "2026-08-01",
+          Array.from({ length: 100 }, () => 6100),
+        ),
+        ...days(
+          "2026-11-10",
+          Array.from({ length: 43 }, () => 6000),
+        ),
+      ],
+    },
+  }),
+];

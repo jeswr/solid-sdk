@@ -5,13 +5,22 @@
  * in its name or in what it is asked for, or there is no answer from it. Cells are given as they
  * are written.
  */
-import { addDays, clockText, startOfWeek } from "../calendar.js";
-import type { Entry } from "../corpus.js";
+import { addDays, clockText, dateText, MONTHS, startOfWeek, WEEKDAYS } from "../calendar.js";
+import type { Corpus, Entry } from "../corpus.js";
 import type { PodAnswer } from "../items.js";
 import { measured } from "../measures.js";
 import { readPeriod } from "../period.js";
-import { amountOf, clean, join, listed, quote, result, titleOf } from "../phrases.js";
-import { type Column, dayIn, numberIn, type Row, type Sheet, sheetsOf, timeIn } from "../tables.js";
+import { amountOf, capital, clean, join, listed, quote, result, titleOf } from "../phrases.js";
+import {
+  type Column,
+  dayIn,
+  numberIn,
+  type Row,
+  type Sheet,
+  sheetsOf,
+  timeIn,
+  unitIn,
+} from "../tables.js";
 import { fold, isFiller, isStop, stem, stemmed, stems, type Token, words } from "../words.js";
 import { type Answerer, type Context, inPeriod } from "./common.js";
 import { MOVING } from "./trends.js";
@@ -65,7 +74,7 @@ const NOBODY = /^(?:|gap|empty|vacant|free|open|nobody|no ?one|none|needed|tb[ac
 const EVERYONE = /^(?:everyone|everybody|all|all of us)$/iu;
 const NEGATED = /\b(?:not|no|without)\b/gu;
 const YES = /^(?:yes|y|true|x|✓|✔)$/iu;
-const NO = /^(?:no|n|false|none|-)$/iu;
+const NO = /^(?:no\b.*|n|false|none|-)$/iu;
 const ALWAYS = /^(?:always|24 ?hours|24\/7|all day)$/iu;
 
 const COUNTED = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
@@ -82,6 +91,8 @@ function weekIn(label: string, today: string): string | undefined {
 
 /** What a question says, apart from the words that every question has. */
 interface Asked {
+  /** The question says which sheet it is about. */
+  readonly strict: boolean;
   readonly context: Context;
   readonly tokens: readonly Token[];
   readonly stemOf: (token: Token) => string;
@@ -135,20 +146,30 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   const inTitle = titleStems(entry, sheet);
   // A file about the harbour map is often only in the folder of that name.
   const around = new Set(stems(entry.item.group ?? ""));
-  const rowed = new Set(sheet.rows.flatMap(({ stems }) => [...stems]));
+  const rowed = sheet.words;
 
   // "Last week" can be the name of a row, and "2026" a part of the title.
   const timed = timeWords(asked);
   const literal = timed.filter(({ word }) => !isFiller(word));
+  // A timesheet can have a column for each day: "Tue" is what "on Tuesday" asks for.
+  const headed = sheet.columns.filter(({ at, name }) => {
+    const day = dayName(name);
+    return (
+      !sheet.label.includes(at) &&
+      day &&
+      [...literal, ...asked.tokens].some(({ word }) => dayName(word) === day)
+    );
+  });
   const written = (token: Token) =>
     rowed.has(stemOf(token)) || inTitle.has(stemOf(token)) || inTitle.has(token.word);
   const spelledOut =
-    literal.length > 0 &&
-    literal.every(written) &&
-    (literal.every((token) => inTitle.has(stemOf(token)) || inTitle.has(token.word)) ||
-      sheet.rows.some(({ labelStems }) =>
-        literal.every((token) => labelStems.includes(stemOf(token))),
-      ));
+    (headed.length > 0 && literal.every(({ word }) => dayName(word))) ||
+    (literal.length > 0 &&
+      literal.every(written) &&
+      (literal.every((token) => inTitle.has(stemOf(token)) || inTitle.has(token.word)) ||
+        sheet.rows.some(({ labelStems }) =>
+          literal.every((token) => labelStems.includes(stemOf(token))),
+        )));
   let rows: readonly Row[] = sheet.rows;
   let unread = false;
   let dated = false;
@@ -224,6 +245,25 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
       says(/\bopen(?:ing)?(?: (?:hours|times))?\b|\bnow\b|\bstill\b/gu);
     }
 
+  if (headed.length && spelledOut) {
+    columns = headed;
+    for (const token of timed) used.add(token);
+    for (const token of asked.tokens) if (dayName(token.word)) used.add(token);
+  }
+  // "How many have paid?", "Which are done?": a column of yes and no, by any word of its heading.
+  const flags = sheet.columns.filter(
+    (column) => !sheet.label.includes(column.at) && isFlag(column, sheet),
+  );
+  const flagged = flags.filter(({ stems }) => {
+    const own = stems.filter((term) => !isStop(term));
+    return (own.length ? own : stems).some((term) => everyWord.has(term) && !inTitle.has(term));
+  });
+  if (flagged.length && !columns.some((column) => flagged.includes(column))) {
+    columns = flagged;
+    for (const token of reading.tokens)
+      if (flagged.some(({ stems }) => stems.includes(stemOf(token)))) used.add(token);
+  }
+
   // Said before the rows are looked at, because a table can have a row called "Total".
   const sums = says(SUM);
   const mean = says(AVERAGE);
@@ -262,6 +302,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     const own = labelStems.filter((term) => !isStop(term));
     return own.length > 0 && own.every((term) => said.has(term));
   });
+  const me = stem(fold(owner ?? "").split(" ")[0] ?? "");
   let picked = dated && rows.length < 5;
   if (need.length) {
     const all = rows.filter(({ stems }) => need.every((term) => stems.has(term)));
@@ -282,8 +323,20 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     rows = called;
     picked = true;
   }
+  // "How many hours did I do?", when each person has a row.
+  const isMine = /\b(?:i|my|me)\b/u.test(full);
+  if (
+    !picked &&
+    isMine &&
+    isPeople(sheet.columns[sheet.label[0] as number] as Column, sheet, corpus)
+  ) {
+    const mine = rows.filter(({ labelStems }) => me && labelStems.includes(me));
+    if (mine.length) {
+      rows = mine;
+      picked = true;
+    }
+  }
   // What the owner is down for: "What am I doing on the open day rota?"
-  const me = stem(fold(owner ?? "").split(" ")[0] ?? "");
   const own = sheet.columns.find(({ stems }) => me && stems.includes(me));
   if (own?.holds === "number" && !columns.length && !need.length && /\b(?:my|i)\b/u.test(full))
     columns = [own];
@@ -313,10 +366,15 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
       : "";
   const table = `${title}${tab.replace(/,$/u, "")}`;
   const stated = `${title} says${tab}`;
-  const name = (row: Row) => clean(row.label, 80) || "a row without a name";
+  /** "2026-12-01" as it would be said. */
+  const dated_ = (text: string) =>
+    text.replace(/^\d{4}-\d{2}-\d{2}(?=$|,)/u, (day) => dateText(day, calendar.today));
+  const name = (row: Row) => dated_(clean(row.label, 80)) || "a row without a name";
   const cell = (row: Row, column: Column) => {
     const text = clean(row.cells[column.at] ?? "", 120);
-    return column.holds === "time" && timeIn(text) ? clockText(timeIn(text) as string) : text;
+    return column.holds === "time" && timeIn(text)
+      ? clockText(timeIn(text) as string)
+      : dated_(text);
   };
   const labelled = (row: Row, shown: readonly Column[]) =>
     shown
@@ -335,6 +393,30 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   /** The one column of numbers that two rows can be compared by, when none is named. */
   const only = () =>
     numeric(columns).length || numeric(others).length === 1 ? measure() : undefined;
+  /** What to say of numbers that can't be added up or compared. */
+  const isApart = (column: Column) =>
+    finish(
+      "fact",
+      `The numbers under ${quote(column.name, 60)} in ${table} are not all of one kind (${join([...units(column)].map((unit) => unit || "no unit"))}), so they can't be added up or compared.`,
+    );
+  /** Pounds and euros, or 5% and £5, can't be compared or added up. */
+  const units = (column: Column) =>
+    new Set(
+      plain
+        .map((row) => row.cells[column.at])
+        .filter((text) => numberIn(text) !== undefined)
+        .map(unitIn),
+    );
+  const isMixed = (column: Column) =>
+    units(column).size > 1 && [...units(column)].filter(Boolean).length > 1;
+  const amountText = (column: Column, amount: number) => {
+    const [unit = ""] = [...units(column)].filter(Boolean);
+    const number = new Intl.NumberFormat("en-GB", {
+      minimumFractionDigits: unit && unit !== "%" && amount % 1 ? 2 : 0,
+      maximumFractionDigits: 2,
+    }).format(Math.abs(amount));
+    return `${amount < 0 ? "-" : ""}${unit === "%" ? `${number}%` : `${unit}${number}`}`;
+  };
   const on = filters.length ? ` with ${join(filters)}` : when && !openAt ? ` ${when.label}` : "";
   const who = /^(?:and )?(?:who|whose)\b/u.test(full);
   let sure = 0;
@@ -356,9 +438,20 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
       return undefined;
     }
     const own = [...said].filter((term) => inTitle.has(term)).length;
+    // "Where did I plant the sunflowers?" is better answered by a note than by some row.
+    if (!asked.strict && !columns.length && /^(?:and )?where\b/u.test(full)) return undefined;
+    if (
+      !isFitting(
+        full,
+        columns.length
+          ? [...columns, ...sheet.label.map((at) => sheet.columns[at] as Column)]
+          : sheet.columns,
+      )
+    )
+      return undefined;
     const answer = result(
       kind,
-      text,
+      sheet.cut ? `${text} Only the first ${sheet.rows.length} rows of it were read.` : text,
       [entry],
       `${columns.length ? `${join(columns.map((column) => clean(column.name, 60)))} in` : "Rows of"} ${table}`,
     );
@@ -401,7 +494,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     const [a, b] = column
       ? [numberIn(one.cells[column.at]), numberIn(two.cells[column.at])]
       : [undefined, undefined];
-    if (!column || a === undefined || b === undefined) return undefined;
+    if (!column || isMixed(column) || a === undefined || b === undefined) return undefined;
     says(
       /\b(?:how (?:much|many)|more|less|fewer|difference|gap|between|against|compared (?:to|with)|than|versus|vs)\b/gu,
     );
@@ -411,7 +504,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     return finish(
       "fact",
       gap
-        ? `${name(high)} is ${new Intl.NumberFormat("en-GB").format(gap)} more than ${name(low)}: ${labelled(high, [column])} against ${cell(low, column)}, in ${table}.`
+        ? `${name(high)} is ${amountText(column, gap)} more than ${name(low)}: ${labelled(high, [column])} against ${cell(low, column)}, in ${table}.`
         : `${name(one)} and ${name(two)} are the same: ${labelled(one, [column])}, in ${table}.`,
       gap,
     );
@@ -441,8 +534,14 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
       (numberIn(row.cells[planned.at]) ?? Number.NaN);
     const found = plain.filter((row) => (over ? gap(row) > 0 : gap(row) < 0));
     const by = (row: Row) =>
-      `${new Intl.NumberFormat("en-GB").format(Math.abs(Math.round(gap(row) * 100) / 100))} ${over ? "over" : "under"}`;
+      `${amountText(actual, Math.abs(Math.round(gap(row) * 100) / 100))} ${over ? "over" : "under"}`;
     says(/\b(?:how much|by)\b/gu);
+    const blank = plain.filter((row) => Number.isNaN(gap(row)));
+    if (picked && blank.length === plain.length)
+      return finish(
+        "fact",
+        `${stated} for ${listed(blank.map(name))}: ${join([planned, actual].map((column) => (cell(blank[0] as Row, column) ? labelled(blank[0] as Row, [column]) : `nothing yet under ${quote(column.name, 60)}`)))}.`,
+      );
     if (!found.length)
       return finish(
         "fact",
@@ -507,7 +606,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
       : mine.length
         ? mine
         : numeric(others);
-    if (!column || more) return undefined;
+    if (!column || more || isMixed(column)) return undefined;
     says(/\b(?:up|down)\b/gu);
     const label = sheet.columns[sheet.label[0] as number] as Column;
     const days = plain.map((row) => dayIn(row.cells[label.at], calendar));
@@ -523,7 +622,12 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     if (values.length < 3) return undefined;
     columns = [column];
     // Every reading of a meter is higher than the last: what counts is by how much.
-    if (/\b(?:meter|readings?)\b/iu.test(`${entry.item.title} ${sheet.name ?? ""} ${label.name}`)) {
+    if (
+      /\b(?:meter|readings?)\b/iu.test(`${entry.item.title} ${sheet.name ?? ""} ${label.name}`) &&
+      !unitIn(inOrder[0]?.cells[column.at]) &&
+      !/\b(?:costs?|price|paid|bill|spent)\b/iu.test(column.name) &&
+      values.every((value, at) => !at || value >= (values[at - 1] as number))
+    ) {
       const steps = values
         .slice(1)
         .map((value, at) => Math.round((value - (values[at] as number)) * 100) / 100);
@@ -543,7 +647,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
 
   // "Which slots still need someone?"
   const manned = others.filter(
-    (column) => column.holds === "text" && isPeople(column, sheet, context),
+    (column) => column.holds === "text" && isPeople(column, sheet, corpus),
   );
   if (manned.length && full.search(GAPS) >= 0) {
     says(GAPS);
@@ -612,7 +716,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     )?.[1];
   if (order && plain.length > 1) {
     const column = measure();
-    if (!column) return undefined;
+    if (!column || isMixed(column)) return undefined;
     says(/\b(?:list|by|in order(?: of)?|sorted?(?: by)?|\p{L}+(?: expensive)? first)\b/gu);
     const down = !/^(?:cheapest|lowest|smallest|least|fewest)$/u.test(order);
     const worth = (row: Row) => numberIn(row.cells[column.at]);
@@ -641,7 +745,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
       /\b(later|earlier|more expensive|more|higher|bigger|busier|dearer|longer|less|fewer|lower|cheaper|quieter|smaller)\b/u.exec(
         full,
       )?.[1];
-    if (!column || !said) return undefined;
+    if (!column || !said || isMixed(column)) return undefined;
     says(
       /\b(?:later|earlier|more expensive|more|higher|bigger|busier|dearer|longer|less|fewer|lower|cheaper|quieter|smaller|or|than|stays?|open)\b/gu,
     );
@@ -674,7 +778,13 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   }
   if ((high || low || early || late) && plain.length > 1) {
     const column = early || late ? timely : measure();
-    if (!column) return undefined;
+    if (column && isMixed(column)) {
+      says(HIGHEST);
+      says(LOWEST);
+      columns = [column];
+      return isApart(column);
+    }
+    if (!column || isMixed(column)) return undefined;
     // "The busiest day", when each day has many rows, is the one with the highest sum.
     const group = sheet.columns.find(
       ({ at, holds, name }) =>
@@ -699,7 +809,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
       columns = [column];
       return finish(
         "fact",
-        `${listed(found, 6)}: ${clean(column.name, 60)} ${new Intl.NumberFormat("en-GB").format(Math.round(top * 100) / 100)} in all, the ${high ? "highest" : "lowest"} of ${amountOf(kinds.size, `different ${clean(group.name, 40).toLowerCase() || "group"}`)} in ${table}.`,
+        `${listed(found, 6)}: ${clean(column.name, 60)} ${amountText(column, Math.round(top * 100) / 100)} in all, the ${high ? "highest" : "lowest"} of ${amountOf(kinds.size, `different ${clean(group.name, 40).toLowerCase() || "group"}`)} in ${table}.`,
         top,
       );
     }
@@ -727,7 +837,22 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   );
   if (ordered && !picked && plain.length > 1) {
     says(/\b(?:first|last|latest|current|newest|most recent|recent)\b/gu);
-    rows = [(ordered.word === "first" ? plain[0] : plain.at(-1)) as Row];
+    const [day, time] = ["day", "time"].map((kind) =>
+      sheet.columns.find(({ holds }) => holds === kind),
+    );
+    const at = (row: Row) =>
+      `${day ? (dayIn(row.cells[day.at], calendar) ?? "") : ""} ${time ? (timeIn(row.cells[time.at]) ?? "") : ""}`;
+    // "My last run" is behind us, and "which exam is last" is not.
+    const isPast =
+      ordered.word !== "first" &&
+      !/^(?:and )?(?:when|which|what \p{L}+) (?:\p{L}+ )?(?:is|are|will)\b/u.test(full);
+    const inTime = day || time ? plain.filter((row) => at(row).trim()) : plain;
+    const known =
+      isPast && day ? inTime.filter((row) => at(row).slice(0, 10) <= calendar.today) : inTime;
+    const sorted = day || time ? [...known].sort((a, b) => (at(a) < at(b) ? -1 : 1)) : known;
+    const one = ordered.word === "first" ? sorted[0] : sorted.at(-1);
+    if (!one) return undefined;
+    rows = [one];
     picked = true;
   }
 
@@ -736,18 +861,35 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   const [, counted = ""] = /\bhow many (\p{L}+)/u.exec(full) ?? [];
   if (!picked && (rowWords.has(stem(counted)) || /^(?:rows?|lines?|entries)$/u.test(counted))) {
     says(/\bhow many \p{L}+/gu);
-    columns = [];
+    // What was said of the rows themselves can't be left out of the count.
+    for (const column of columns)
+      if (!flagged.includes(column))
+        for (const token of reading.tokens)
+          if (
+            column.stems.includes(stemOf(token)) &&
+            !inTitle.has(stemOf(token)) &&
+            !inTitle.has(token.word)
+          )
+            used.delete(token);
+    columns = columns.filter((column) => flagged.includes(column));
     sure = 0.5;
   }
   const yesNo = columns.find(
-    (column) => column.holds === "text" && plain.some((row) => NO.test(row.cells[column.at] ?? "")),
+    (column) =>
+      flags.includes(column) ||
+      (column.holds === "text" && plain.some(({ cells }) => NO.test(cells[column.at] ?? ""))),
   );
+  /** An empty cell is a no where nobody writes one, and is not known where they do. */
+  const isNo = (row: Row) => {
+    const text = row.cells[(yesNo as Column).at] ?? "";
+    return text
+      ? NO.test(text)
+      : plain.every(({ cells }) => !NO.test(cells[(yesNo as Column).at] ?? ""));
+  };
   // "Which are step free?", "Which receipts can I claim back?"
   if (yesNo && (rows.length > 1 || !picked)) {
     const not = says(NEGATED);
-    const found = plain.filter(
-      (row) => row.cells[yesNo.at] && NO.test(row.cells[yesNo.at] as string) === not,
-    );
+    const found = plain.filter((row) => (row.cells[yesNo.at] || isNo(row)) && isNo(row) === not);
     const exact = found.every((row) => YES.test(row.cells[yesNo.at] ?? "") || not);
     says(/\bhow many\b/gu);
     const heading = `${clean(yesNo.name, 60)}: ${not ? "No" : exact ? "Yes" : "not No"}`;
@@ -755,7 +897,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
       many ? "total" : found.length ? "list" : "fact",
       `${
         many
-          ? amountOf(found.length, "row")
+          ? capital(amountOf(found.length, "row"))
           : found.length
             ? listed(
                 found.map((row) => (exact ? name(row) : `${name(row)} (${cell(row, yesNo)})`)),
@@ -768,13 +910,15 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   }
 
   const people = others.filter(
-    (column) => column.holds === "text" && isPeople(column, sheet, context),
+    (column) => column.holds === "text" && isPeople(column, sheet, corpus),
   );
   if (who) {
     if (picked) {
       const named = columns.filter((column) => people.includes(column));
       const shown = named.length ? named : people;
       if (!shown.length || rows.length > 4) return undefined;
+      if (rows.every((row) => !labelled(row, shown)))
+        return finish("fact", `${table} has nobody for ${listed(rows.map(name))}.`);
       return finish(
         "fact",
         `${stated} for ${rows.map((row) => `${name(row)}: ${labelled(row, shown)}`).join("; ")}.`,
@@ -782,7 +926,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     }
     // "Who still owes money?": the rows are people, with something above nothing.
     const [column] = numeric(columns);
-    if (!column || !isPeople(sheet.columns[sheet.label[0] as number] as Column, sheet, context))
+    if (!column || !isPeople(sheet.columns[sheet.label[0] as number] as Column, sheet, corpus))
       return undefined;
     says(/\b(?:money|anything|still)\b/gu);
     const found = plain.filter((row) => (numberIn(row.cells[column.at]) ?? 0) > 0);
@@ -802,9 +946,11 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   if (whole && (rows.length > 1 || (sums && !picked))) {
     if (sums || mean) sure = 0.5;
     says(/\b(?:money|amount)\b/gu);
-    const [sum] =
-      picked || mean || filters.length || dated ? [] : rows.filter(({ total }) => total);
+    const [sum] = picked || mean || filters.length || dated ? [] : grandTotals(rows, full);
     const asks = numeric(columns);
+    // "What is the total?" could be about any table there is.
+    if (!asks.length && !picked && ![...inTitle, ...around].some((term) => everyWord.has(term)))
+      return undefined;
     if (sum && (asks.length || !many)) {
       sure = 0.5;
       const shown = asks.length ? asks : others;
@@ -814,7 +960,13 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     const wanted = asks.length
       ? asks.slice(0, /\b(?:against|and|versus|vs|compared)\b/u.test(full) ? 3 : 1)
       : sums || mean
-        ? numeric(others).slice(0, 5)
+        ? // A balance or a meter reading says where things stand, and is no part of a sum.
+          numeric(others)
+            .filter(
+              ({ name }) =>
+                mean || !/\b(?:balance|running|cumulative|reading|left|remaining)\b/iu.test(name),
+            )
+            .slice(0, 5)
         : [];
     const added = wanted.map((column) => {
       const values = plain.flatMap((row) => numberIn(row.cells[column.at]) ?? []);
@@ -822,10 +974,21 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
       return {
         column,
         count: values.length,
+        unread: plain.filter(
+          ({ cells }) => cells[column.at] && numberIn(cells[column.at]) === undefined,
+        ).length,
         amount: mean ? Math.round((total / values.length) * 100) / 100 : total,
       };
     });
     const [one] = added;
+    const apart = added.find(({ column }) => isMixed(column));
+    if (apart) {
+      columns = [apart.column];
+      return isApart(apart.column);
+    }
+    // Percentages have an average, and no sum.
+    if (added.some(({ column }) => isMixed(column) || (!mean && units(column).has("%"))))
+      return undefined;
     if (one?.count) {
       columns = wanted;
       const over =
@@ -834,12 +997,11 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
           ? ""
           : ` for ${rows.length > 4 ? quote(needed.map(({ word }) => word).join(" "), 60) : listed(rows.map(name))}`);
       const numbers = added.map(
-        ({ column, amount }) =>
-          `${clean(column.name, 60)} ${new Intl.NumberFormat("en-GB").format(amount)}`,
+        ({ column, amount }) => `${clean(column.name, 60)} ${amountText(column, amount)}`,
       );
       return finish(
         "total",
-        `${join(numbers)}, ${mean ? "the average of" : "adding up"} ${amountOf(one.count, "row")}${over} in ${table}.`,
+        `${join(numbers)}, ${mean ? "the average of" : "adding up"} ${amountOf(one.count, "row")}${over} in ${table}.${one.unread ? ` ${capital(amountOf(one.unread, "row"))} ${one.unread === 1 ? "has" : "have"} something else than a number there.` : ""}`,
         one.amount,
       );
     }
@@ -890,10 +1052,16 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     const gap = Math.round((to - from) * 100) / 100;
     return finish(
       "fact",
-      `${new Intl.NumberFormat("en-GB").format(gap)}: ${clean(column.name, 60)} went from ${cell(one, column)} (${name(one)}) to ${cell(last, column)} (${name(last)}) in ${table}.`,
+      `${amountText(column, gap)}: ${clean(column.name, 60)} went from ${cell(one, column)} (${name(one)}) to ${cell(last, column)} (${name(last)}) in ${table}.`,
       gap,
     );
   }
+  // "What did Dana do on Tuesday?", of an empty cell.
+  if (columns.length && rows.every((row) => !labelled(row, columns)))
+    return finish(
+      "fact",
+      `${stated.replace(/,$/u, "")} nothing under ${join(columns.map((column) => quote(column.name, 60)))} for ${listed(rows.map(name), 4)}.`,
+    );
   if (rows.length === 1) {
     // "What time is the garden walk?": its time is a part of what the row is called.
     const [only] = shown;
@@ -918,29 +1086,97 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
 }
 const same = (one: string, two: string) => stems(one).join(" ") === stems(two).join(" ");
 
-const isPerson = (name: string, { corpus }: Context) =>
+const isPerson = (name: string, { corpus }: Pick<Context, "corpus">) =>
   !!name && (words(fold(name))[0] === words(fold(corpus.owner ?? ""))[0] || !!corpus.person(name));
 
+const people = new WeakMap<Corpus, WeakMap<Column, boolean>>();
 /** Whether nearly all of a column's cells are people that the pod knows, or the owner. */
-function isPeople({ at }: Column, { rows }: Sheet, { corpus }: Context): boolean {
-  const cells = [
-    ...new Set(
-      rows
-        .filter(({ total }) => !total)
-        .map(({ cells }) => fold(cells[at] ?? ""))
-        .filter(Boolean),
-    ),
-  ];
+function isPeople(column: Column, { rows }: Sheet, corpus: Corpus): boolean {
+  const known = people.get(corpus) ?? new WeakMap<Column, boolean>();
+  people.set(corpus, known);
+  const before = known.get(column);
+  if (before !== undefined) return before;
+  const cells = new Set<string>();
+  // The first hundred are enough to say what a column holds.
+  if (column.holds === "text")
+    for (const { total, cells: row } of rows) {
+      const cell = fold((row[column.at] ?? "").slice(0, 200));
+      if (!total && cell) cells.add(cell);
+      if (cells.size >= 100) break;
+    }
   const first = words(fold(corpus.owner ?? ""))[0];
-  const known = cells.filter((cell) => words(cell)[0] === first || !!corpus.person(cell));
-  return known.length > 0 && known.length >= cells.length / 3;
+  const named = [...cells].filter((cell) => words(cell)[0] === first || !!corpus.person(cell));
+  const found = named.length > 0 && named.length >= cells.size / 3;
+  known.set(column, found);
+  return found;
+}
+
+/** "Tue", "Tuesday" and "tues" as "tuesday", and a month in the same way. */
+function dayName(text: string): string | undefined {
+  const word = fold(text).trim();
+  return word.length >= 3 && !/^mar(?:k|ried)|^may(?:be|or)/u.test(word)
+    ? [...WEEKDAYS, ...MONTHS].find((name) => name.startsWith(word))
+    : undefined;
+}
+/** Yes and no in every cell that is filled, or nearly. */
+function isFlag({ at, holds }: Column, { rows }: Sheet): boolean {
+  if (holds !== "text") return false;
+  const filled = rows
+    .filter(({ total, cells }) => !total && cells[at])
+    .map(({ cells }) => cells[at] as string);
+  const plain = filled.filter(
+    (cell) => /^(?:yes|no)\b/iu.test(cell) || YES.test(cell) || NO.test(cell),
+  );
+  return plain.length > 0 && plain.length >= filled.length * 0.5;
+}
+/** The row that adds up all of the others. A part of them is meant only when it is asked for. */
+function grandTotals(rows: readonly Row[], full: string): readonly Row[] {
+  const sums = rows.filter(({ total }) => total);
+  const parts = sums.filter(({ label }) => /\bsub-?\s?total/iu.test(label));
+  if (/\bsub-?\s?totals?\b/u.test(full)) return parts;
+  const whole = sums.filter((row) => !parts.includes(row));
+  const grand = whole.filter(({ label }) => /\bgrand\b/iu.test(label));
+  return grand.length ? grand : whole;
+}
+const WHEN = /^(?:and )?(?:when|what (?:time|day|date))\b/u;
+const WHEREABOUTS =
+  /\b(?:where|place|location|room|venue|address|bed|area|site|town|city|table|shelf|box|seat|platform|stop|building|floor|gate|stand)\b/iu;
+/** "When" is answered by a day or a time, and "where" by a place. */
+function isFitting(full: string, columns: readonly Column[]): boolean {
+  if (WHEN.test(full))
+    return columns.some(
+      ({ holds, name }) =>
+        holds === "day" ||
+        holds === "time" ||
+        /\b(?:when|day|date|time|week|month|until|opens?|closes?|due|birthday)\b/iu.test(name),
+    );
+  return !/^(?:and )?where\b/u.test(full) || columns.some(({ name }) => WHEREABOUTS.test(name));
+}
+/** Questions for the calendar, the tasks, the contacts or the bank, unless they name the sheet. */
+const ELSEWHERE =
+  /\b(?:(?:am|are) (?:i|we)|is \p{L}+) (?:free|busy|available)\b|(?:'s|’s|\bmy|\bhis|\bher|\btheir) job\b|\bwhere (?:does|do|did|is|are) .*\bwork|\bmy (?:\p{L}+ )?(?:account|balance)\b|\b(?:get|got|getting|been) paid\b|\bwhen (?:did|do) (?:i|we) (?:\p{L}+ )?pay\b/u;
+/** "Which trips do I have?" and "how many tasks are left?" are about the things themselves. */
+function asksForKind({ reading: { full, kind, kindStems } }: Context, sheet: Entry): boolean {
+  if (!kind || kind.kinds.includes("sheet") || kind.kinds.includes("transaction")) return false;
+  const headings = new Set(
+    (sheet.item.tables ?? []).flatMap(({ columns }) => stems(columns.join(" "))),
+  );
+  return (
+    /^(?:and )?(?:which|what|how many|list|show|do i have)\b/u.test(full) &&
+    words(full)
+      .slice(0, 4)
+      .map(stem)
+      .some((word) => kindStems.has(word) && !headings.has(word))
+  );
 }
 
 function answer(context: Context, strict: boolean): PodAnswer | undefined {
   const { corpus, reading, claims } = context;
   const { full } = reading;
   if (/^(?:why|how (?:do|can|should|could|would) (?:i|we|you))\b/u.test(full)) return undefined;
+  if (!strict && ELSEWHERE.test(full)) return undefined;
   const asked: Asked = {
+    strict,
     context,
     stemOf: (token) => reading.termOf(token),
     tokens: reading.tokens.filter(({ word }) => !isFiller(word)),
@@ -950,7 +1186,9 @@ function answer(context: Context, strict: boolean): PodAnswer | undefined {
   if (asked.tokens.every((token) => timed.includes(token))) return undefined;
   const matches = corpus.entries
     .flatMap((entry) => sheetsOf(entry.item).map((sheet) => [entry, sheet] as const))
-    .filter(([entry, sheet]) => !strict || isNamed(entry, sheet, full))
+    .filter(([entry, sheet]) =>
+      strict ? isNamed(entry, sheet, full) : !asksForKind(context, entry),
+    )
     .flatMap(([entry, sheet]) => (sheet.rows.length ? (read(asked, entry, sheet) ?? []) : []))
     .filter(({ score }) => strict || score >= 1.2)
     .sort((a, b) => b.score - a.score);
@@ -961,6 +1199,7 @@ function answer(context: Context, strict: boolean): PodAnswer | undefined {
     if (taken.has(token) || isFiller(token.word)) claims.says(at(token));
   // Two tables that fit as well as each other may not agree.
   const [, second] = matches;
+  const others = matches.filter(({ score }) => score === first.score).length - 2;
   if (
     !strict &&
     second &&
@@ -971,7 +1210,7 @@ function answer(context: Context, strict: boolean): PodAnswer | undefined {
     return {
       ...first.answer,
       kind: "list",
-      text: `${first.answer.text} ${second.answer.text}`,
+      text: `${first.answer.text} ${second.answer.text}${others ? ` ${capital(amountOf(others, "other table"))} ${others === 1 ? "fits" : "fit"} the question as well.` : ""}`,
       sources: [first.entry.item, second.entry.item],
     };
   return first.answer;
