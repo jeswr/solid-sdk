@@ -260,8 +260,8 @@ it("compacts a scenario write only when requested and after rewriting principal 
     const packedText = compact.write(file, trace);
     const packed = JSON.parse(packedText);
     expect(ordinary.schema).toBe(TRACE_SCHEMA);
-    expect(ordinary.events[0]).not.toHaveProperty("actionDigest");
-    expect(ordinary.events[0]).not.toHaveProperty("rule");
+    // The published corpus shows what the engine recorded (sst-ans.77).
+    expect(ordinary.events[0]).toEqual(question);
     expect(packed.schema).toBe(TRACE_SCHEMA_COMPACT);
     expect(packed.events[0].settlementRef).toBe(digestOf(question.settlement));
     expect(packedText).toBe(JSON.stringify(packed));

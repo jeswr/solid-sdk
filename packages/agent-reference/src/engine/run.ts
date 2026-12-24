@@ -5084,17 +5084,9 @@ async function runPath(
           },
         }
       : {}),
-    events: ((events) => (directHttp ? directHttpTrace(events, directHttp.summaries) : events))(
-      recorder.events().map((event) => {
-        // Keep the scenario trace's question metadata stable. Embedded hosts use the
-        // recorder directly to correlate ruleless questions with their pending actions.
-        if (event.part === "principal" && event.kind === "ask-principal" && !event.rule) {
-          const { actionDigest: _digest, ...published } = event;
-          return published;
-        }
-        return event;
-      }),
-    ),
+    events: directHttp
+      ? directHttpTrace(recorder.events(), directHttp.summaries)
+      : [...recorder.events()],
     ...(linked ? { linked } : {}),
   };
   return {
