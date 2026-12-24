@@ -560,12 +560,12 @@ export function DeckEditor({
   };
   useEffect(() => {
     if (readOnly) return;
-    /** Not while someone is writing, and not from a dialog, a menu or the list of slides. */
-    const onSlide = () => {
+    /** Not while someone is writing, and not from a dialog or a menu. */
+    const onSlide = (also = "") => {
       const { activeElement: focus } = document;
       return (
         shortcuts.current.idle &&
-        (!focus || focus === document.body || focus.matches(".sld-object-hit, .sld-editing"))
+        (!focus || focus === document.body || focus.matches(`.sld-object-hit, .sld-editing${also}`))
       );
     };
     const onCopy = (event: ClipboardEvent) => {
@@ -576,7 +576,9 @@ export function DeckEditor({
       if (event.type === "cut") editing.remove(editing.chosen.map(({ id }) => id));
     };
     const onPaste = (event: ClipboardEvent) => {
-      if (event.defaultPrevented || !event.clipboardData || !onSlide()) return;
+      if (event.defaultPrevented || !event.clipboardData) return;
+      // Choosing another slide in the list and pasting there is how things are copied across.
+      if (!onSlide(", [data-slide]")) return;
       event.preventDefault();
       void shortcuts.current.paste(event.clipboardData);
     };

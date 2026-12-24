@@ -317,11 +317,12 @@
 .sld-presenter-grid .sld-frame {
   outline: 1px solid var(--border-strong);
 }
-.sld-editing .sld-region:hover:not(:focus-within) {
+.sld-editing .sld-region:not(.sld-placed-text):hover:not(:focus-within) {
   outline: 2px solid color-mix(in srgb, var(--sld-accent) 45%, transparent);
   outline-offset: 6px;
 }
-.sld-editing .sld-region:has(:is(textarea, [contenteditable="true"])):focus-within {
+.sld-editing
+  .sld-region:not(.sld-placed-text):has(:is(textarea, [contenteditable="true"])):focus-within {
   outline: 3px solid var(--sld-accent);
   outline-offset: 6px;
 }
@@ -483,6 +484,12 @@
 .sld-guide[data-axis="y"] {
   inset-inline: 0;
   height: 1px;
+}
+/* On a small slide the handles between the corners would cover the words. */
+@media (max-width: 640px) {
+  .sld-grip:is([data-grip="n"], [data-grip="s"], [data-grip="e"], [data-grip="w"]) {
+    display: none;
+  }
 }
 @media (pointer: coarse) {
   .sld-grip,

@@ -558,7 +558,8 @@ export function ShapeTool({
                   shape,
                   strokeWidth: 2,
                   stroke: "ink",
-                  flip: "vertical",
+                  // Lines go up, as an arrow usually does.
+                  ...(shape === "line" || shape === "arrow" ? { flip: "vertical" } : {}),
                 }}
               />
             </button>

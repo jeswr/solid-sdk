@@ -351,12 +351,27 @@ describe("adding pictures", () => {
     expect(withReplaced(newSlide("s"), "", picture(9, 9))).toMatchObject({ layout: "image" });
   });
   it("measures a file, or takes a guess when it can't be read", async () => {
-    vi.stubGlobal("createImageBitmap", async () => ({ width: 20, height: 10 }));
+    const revoke = vi.fn();
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:one", revokeObjectURL: revoke });
+    const holding = (naturalWidth: number, naturalHeight: number) =>
+      vi.stubGlobal(
+        "Image",
+        class {
+          naturalWidth = naturalWidth;
+          naturalHeight = naturalHeight;
+          onload = () => {};
+          onerror = () => {};
+          set src(_address: string) {
+            queueMicrotask(naturalWidth ? this.onload : this.onerror);
+          }
+        },
+      );
+    holding(20, 10);
     expect(await pictureSize(new Blob())).toEqual({ width: 20, height: 10 });
-    vi.stubGlobal("createImageBitmap", async () => ({ width: 0, height: 0 }));
+    holding(0, 0);
     expect(await pictureSize(new Blob())).toEqual(UNKNOWN_SIZE);
-    vi.stubGlobal("createImageBitmap", () => Promise.reject(new Error("not a picture")));
-    expect(await pictureSize(new Blob())).toEqual(UNKNOWN_SIZE);
+    expect(revoke).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
   });
 });
 describe("adding text and shapes", () => {

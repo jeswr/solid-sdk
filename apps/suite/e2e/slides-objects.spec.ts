@@ -245,11 +245,9 @@ test("PowerPoint gets every object where it is, and gives them back", async ({ p
   await page.goto("/slides");
   await page.getByRole("button", { name: "Import", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Import a presentation" });
-  await dialog.locator('input[type="file"]').setInputFiles({
-    name: "Back.pptx",
-    mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    buffer: await readFile(path),
-  });
+  const file = dialog.getByLabel("Choose a file", { exact: true });
+  await file.setInputFiles({ name: "Back.pptx", mimeType: "", buffer: await readFile(path) });
+  await dialog.getByRole("button", { name: "Import", exact: true }).click();
   await strip(page).getByRole("button", { name: "Slide 2: Our plot" }).click();
   await expect(object(page, /^Picture/)).toHaveCount(2);
   const back = await place(page, object(page, "Text box: Caption"));

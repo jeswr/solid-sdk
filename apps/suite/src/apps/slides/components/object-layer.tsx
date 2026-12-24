@@ -327,6 +327,20 @@ function ObjectEditor({
     if (grows && needed > height) change([id], { height: needed }, { typing: "text" });
   }, [text, object.width, object.textSize, height]);
   const started = useRef(false);
+  /** Letters typed before the editor is there to take them, starting with the one that began it. */
+  const early = useRef(first ?? "");
+  const ready = useRef<() => void>(undefined);
+  useLayoutEffect(() => {
+    const type = (event: globalThis.KeyboardEvent) => {
+      if (event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey) return;
+      early.current += event.key;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    addEventListener("keydown", type, true);
+    ready.current = () => removeEventListener("keydown", type, true);
+    return ready.current;
+  }, []);
   return (
     <ObjectView
       object={grows ? { ...object, height: Math.max(height, 4000) } : object}
@@ -344,9 +358,13 @@ function ObjectEditor({
             started.current = true;
             // Once the words are there, so that the cursor goes after them.
             requestAnimationFrame(() => {
+              ready.current?.();
               if (editor.isDestroyed) return;
-              editor.commands.focus("end");
-              if (first) editor.commands.insertContent({ type: "text", text: first });
+              const text = early.current;
+              // At once, as the next letter may be on its way.
+              editor.view.focus();
+              editor.commands.setTextSelection(editor.state.doc.content.size);
+              if (text) editor.commands.insertContent({ type: "text", text });
             });
           }}
           onLink={onLink}

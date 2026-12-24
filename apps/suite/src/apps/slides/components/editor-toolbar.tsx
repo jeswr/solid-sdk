@@ -420,10 +420,12 @@ export function EditorToolbar({
 }) {
   const bar = useRef<HTMLDivElement>(null);
   const some = editing.chosen.length > 0;
+  const target = `${!!editing.writing}:${editing.chosen.map(({ id }) => id).join()}`;
   // On a phone the tools for what is chosen come first in a row that may have been scrolled on.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: again for each new choice.
   useEffect(() => {
     if (some && bar.current) bar.current.scrollLeft = 0;
-  }, [some]);
+  }, [some, target]);
   const [open, setOpen] = useState<"new" | "layout" | "theme">();
   const toggle = (name: "new" | "layout" | "theme") => (next: boolean) =>
     setOpen(next ? name : undefined);

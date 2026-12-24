@@ -23,12 +23,19 @@ export interface AddedPicture {
 /** What a picture is taken to measure when its file doesn't say. */
 export const UNKNOWN_SIZE = { width: 480, height: 360 } as const;
 export async function pictureSize(picture: Blob): Promise<{ width: number; height: number }> {
-  try {
-    const { width, height } = await createImageBitmap(picture);
-    return width && height ? { width, height } : UNKNOWN_SIZE;
-  } catch {
-    return UNKNOWN_SIZE;
-  }
+  // An image element shows some slightly damaged files that other ways of reading them refuse.
+  const image = new Image();
+  const address = URL.createObjectURL(picture);
+  return new Promise((resolve) => {
+    const done = () => {
+      URL.revokeObjectURL(address);
+      const { naturalWidth: width, naturalHeight: height } = image;
+      resolve(width && height ? { width, height } : UNKNOWN_SIZE);
+    };
+    image.onload = done;
+    image.onerror = done;
+    image.src = address;
+  });
 }
 
 const isEmpty = ({ title, body, secondBody, image, drawing, objects }: Slide) =>
