@@ -4867,6 +4867,9 @@ importers:
         specifier: workspace:*
         version: link:../storage-client
     devDependencies:
+      '@jeswr/concord-models':
+        specifier: workspace:*
+        version: link:../../tools/concord-models
       '@jeswr/federation-codegen':
         specifier: workspace:*
         version: link:../federation-codegen

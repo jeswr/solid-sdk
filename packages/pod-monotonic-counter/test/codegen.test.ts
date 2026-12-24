@@ -7,11 +7,17 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 
+const cwd = fileURLToPath(new URL("..", import.meta.url));
+
+it("reads the shapes of the Concord release it is pinned to", async () => {
+  await promisify(execFile)("pnpm", ["run", "concord", "check"], { cwd });
+});
+
 it("regenerates every committed artifact byte-for-byte through the package codegen script", async () => {
   const output = mkdtempSync(join(tmpdir(), "pod-monotonic-counter-codegen-"));
   try {
     await promisify(execFile)("pnpm", ["run", "codegen", "--out", output], {
-      cwd: fileURLToPath(new URL("..", import.meta.url)),
+      cwd,
       timeout: 90_000,
     });
     const committed = new URL("../src/generated/", import.meta.url);
@@ -27,3 +33,10 @@ it("regenerates every committed artifact byte-for-byte through the package codeg
     rmSync(output, { recursive: true, force: true });
   }
 }, 120_000);
+
+it("publishes the generated shapes as counter.shacl.ttl", () => {
+  expect(
+    readFileSync(join(cwd, "counter.shacl.ttl"), "utf8"),
+    "copy src/generated/shapes.ttl to counter.shacl.ttl",
+  ).toEqual(readFileSync(join(cwd, "src/generated/shapes.ttl"), "utf8"));
+});

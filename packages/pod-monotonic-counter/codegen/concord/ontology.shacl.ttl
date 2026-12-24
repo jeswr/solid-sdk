@@ -1,0 +1,63 @@
+@prefix countersh: <https://jeswr.org/ns/profiles/counter/shapes#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sdo: <http://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/counter/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Counters that only go up"@en ;
+    dcterms:source <https://jeswr.org/ns/profiles/counter/1.0.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+countersh:DigitalDocumentShape a sh:NodeShape ;
+    sh:codeIdentifier "DigitalDocument" ;
+    sh:name "Counter"@en ;
+    sh:property [ sh:codeIdentifier "contributor" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:nodeKind sh:IRI ;
+            sh:path dcterms:contributor ] ,
+        [ sh:codeIdentifier "digest" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <https://jeswr.org/ns/agent#digest> ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "modified" ;
+            sh:datatype xsd:dateTimeStamp ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path dcterms:modified ] ,
+        [ sh:codeIdentifier "position" ;
+            sh:maxCount 1 ;
+            sh:maxInclusive 9007199254740991 ;
+            sh:minCount 1 ;
+            sh:minInclusive 1 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path sdo:position ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ;
+    sh:targetClass sdo:DigitalDocument .
