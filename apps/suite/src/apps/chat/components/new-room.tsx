@@ -96,7 +96,7 @@ function NewConversation({
   onShown: (partner: string | undefined) => void;
 }) {
   useEffect(() => onShown(partner), [partner, onShown]);
-  const { client, session, currentRoom, invalidate } = useChat();
+  const { client, currentRoom, invalidate } = useChat();
   const narrow = useNarrow();
   const contacts = useContactPeople();
   const accounts = useOptionalAccounts();
@@ -121,14 +121,29 @@ function NewConversation({
   const [query, setQuery] = useState("");
   const group = people.length > 1;
   const isRoom = group || asRoom;
-  // Everybody in it reads the same name, so it includes the person who made it.
+  // Everybody in it reads the same name, so it includes the person who made it, and the others go
+  // by their own profiles: what the person calls them in Contacts is private.
   const usualName = nameList(
-    [{ webId: client.webId, displayName: session.displayName }, ...people].map(
-      ({ webId, displayName }) =>
-        displayName || contactName(client, webId) || client.knownName(webId) || personLabel(webId),
+    [client.webId, ...people.map(({ webId }) => webId)].map(
+      (webId) => client.knownName(webId) || personLabel(webId),
     ),
     4,
   ).slice(0, 200);
+  // Somebody from Contacts was shown by the name there, so their own may not have been read yet.
+  const [, setNamed] = useState(0);
+  useEffect(() => {
+    if (!group) return;
+    let live = true;
+    for (const { webId } of people)
+      if (!client.knownName(webId))
+        void client.profile(webId).then(
+          () => live && setNamed((count) => count + 1),
+          () => {},
+        );
+    return () => {
+      live = false;
+    };
+  }, [client, group, people]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [created, setCreated] = useState<CreatedRoom>();

@@ -16,6 +16,8 @@ export interface CalendarEntry {
   end?: Date | string | undefined;
   location?: string | undefined;
   description?: string | undefined;
+  /** What it said when the calendar last got it: what the person changed there since is kept. */
+  was?: CalendarEntry | undefined;
 }
 
 /** The document an entry lives in, whichever calendar it is in: derived from its source alone. */
@@ -76,8 +78,21 @@ export interface AddedEntry {
   start: CalendarEvent["start"];
 }
 const COMPARED = ["name", "start", "end", "location", "description"] as const;
-const same = (a: CalendarEvent, b: CalendarEvent) =>
-  COMPARED.every((key) => (a[key] ? String(a[key]) : "") === (b[key] ? String(b[key]) : ""));
+type Compared = (typeof COMPARED)[number];
+const equal = (a: CalendarEvent, b: CalendarEvent, key: Compared) =>
+  (a[key] ? String(a[key]) : "") === (b[key] ? String(b[key]) : "");
+const same = (a: CalendarEvent, b: CalendarEvent) => COMPARED.every((key) => equal(a, b, key));
+
+/** `next`, but with what the person changed in the calendar since it said `was`. */
+function keepChanges(mine: CalendarEvent, was: CalendarEvent, next: CalendarEvent): CalendarEvent {
+  const kept = { ...next };
+  for (const key of ["name", "location", "description"] as const)
+    if (!equal(mine, was, key)) Object.assign(kept, { [key]: mine[key] });
+  // One without the other could end before it starts.
+  if (!equal(mine, was, "start") || !equal(mine, was, "end"))
+    Object.assign(kept, { start: mine.start, end: mine.end });
+  return kept;
+}
 
 /** Every entry document already in the person's calendars, by its file name. */
 async function entryDocuments(
@@ -123,7 +138,7 @@ export async function addEntries(
   const io = calendarIO(account.fetch, account.storageUrl);
   const existing = await entryDocuments(io, calendars);
   async function add(entry: CalendarEntry): Promise<AddedEntry | undefined> {
-    const event = entryEvent(entry);
+    let event = entryEvent(entry);
     const name = entryDocumentName(entry.source);
     const found = existing.get(name);
     if (!found) {
@@ -134,6 +149,7 @@ export async function addEntries(
     }
     const item = await io.loadEvent(found.url);
     if (!item) throw new TypeError("The earlier entry is not a readable event");
+    if (entry.was) event = keepChanges(item.data, entryEvent(entry.was), event);
     const placed = { ...found, start: event.start };
     if (same(item.data, event)) return { ...placed, outcome: "unchanged" };
     await io.saveEvent(found.url, { ...item.data, ...event }, { etag: item.etag as string });
@@ -150,17 +166,23 @@ export async function addEntries(
   return result;
 }
 
-/** Takes the entry for `source` out of whichever calendar it is in: whether there was one. */
+/**
+ * Takes the entry for `source` out of whichever calendar it is in. With `was`, one that the
+ * person has changed since it said that stays.
+ */
 export async function removeEntry(
   account: CalendarAccount,
   calendars: readonly CalendarInfo[],
   source: string,
-): Promise<boolean> {
+  was?: CalendarEntry,
+): Promise<"none" | "removed" | "changed"> {
   const io = calendarIO(account.fetch, account.storageUrl);
   const found = (await entryDocuments(io, calendars)).get(entryDocumentName(source));
   const item = found && (await io.loadEvent(found.url));
-  if (item) await io.removeEvent(found.url, item.etag as string);
-  return !!item;
+  if (!item) return "none";
+  if (was && !same(item.data, entryEvent(was))) return "changed";
+  await io.removeEvent(found.url, item.etag as string);
+  return "removed";
 }
 
 /** Takes back only what this call added, and only the version that is there now. */

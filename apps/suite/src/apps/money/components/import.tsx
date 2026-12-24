@@ -19,7 +19,12 @@ import {
 } from "../lib/data/import";
 import { importRules } from "../lib/data/rules";
 import { type FinishedImport, type UndoneImport, undoImport } from "../lib/data/undo-import";
-import { type CsvOptions, type DateFormat, DateFormatError } from "../lib/import";
+import {
+  AmountFormatError,
+  type CsvOptions,
+  type DateFormat,
+  DateFormatError,
+} from "../lib/import";
 import { MAX_STATEMENT_BYTES, readStatementText } from "../lib/import/statement-text";
 import { useMoney } from "../state/money-context";
 import { AccountDialog, Amount, CategorySelect, MoneySelect } from "./money-forms";
@@ -32,6 +37,8 @@ const dateQuestion = ({ unclear }: DateFormatError) =>
   unclear
     ? `Is ${unclear.written} ${formatDay(unclear.dayFirst)} or ${formatDay(unclear.monthFirst)}? Choose the format that is right.`
     : "These dates couldn't be read. Choose their format, or another date column.";
+const amountQuestion = ({ unclear }: AmountFormatError) =>
+  `Is ${unclear.written} ${unclear.point} or ${unclear.comma}? Choose the separator that is right.`;
 export function ImportScreen() {
   const money = useMoney();
   const params = useSearchParams();
@@ -48,6 +55,7 @@ export function ImportScreen() {
   const [rows, setRows] = useState<PreviewRow[]>([]);
   const [error, setError] = useState("");
   const [dateProblem, setDateProblem] = useState("");
+  const [amountProblem, setAmountProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [made, setMade] = useState<FinishedImport>();
@@ -69,6 +77,7 @@ export function ImportScreen() {
     setRecover(false);
     setError("");
     setDateProblem("");
+    setAmountProblem("");
     setBusy(false);
   };
   const chooseAccount = (id: string) => {
@@ -150,6 +159,7 @@ export function ImportScreen() {
       if (request !== generation.current) return;
       // Trying again can't answer this one, so it is asked where it can be answered.
       if (failure instanceof DateFormatError) setDateProblem(dateQuestion(failure));
+      else if (failure instanceof AmountFormatError) setAmountProblem(amountQuestion(failure));
       else setError(failure instanceof Error ? failure.message : "Couldn't parse this statement");
     } finally {
       if (request === generation.current) setBusy(false);
@@ -348,11 +358,16 @@ export function ImportScreen() {
               />
               <MoneySelect
                 label="Decimal separator"
-                value={options.decimalSeparator ?? "."}
+                error={amountProblem}
+                value={options.decimalSeparator ?? "auto"}
                 onChange={(value) =>
-                  changeOptions({ ...options, decimalSeparator: value as "." | "," })
+                  changeOptions({
+                    ...(({ decimalSeparator: _separator, ...rest }) => rest)(options),
+                    ...(value === "auto" ? {} : { decimalSeparator: value as "." | "," }),
+                  })
                 }
                 options={[
+                  { value: "auto", label: "Detect automatically" },
                   { value: ".", label: "Point (12.50)" },
                   { value: ",", label: "Comma (12,50)" },
                 ]}

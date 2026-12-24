@@ -73,7 +73,8 @@ const SOURCES: readonly Source[] = [
     domain: "socials",
     app: "Chat",
     href: "/chat",
-    folders: [{ path: "chat/rooms/", one: "conversation", many: "conversations", nested: true }],
+    // Not a number: Chat also lists rooms in other people's pods, and not the ones that were left.
+    folders: [{ path: "chat/rooms/", many: "conversations", nested: true }],
   },
   {
     domain: "socials",

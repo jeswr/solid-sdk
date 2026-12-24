@@ -6,7 +6,12 @@ import {
   cleanup,
   render,
 } from "../../../../packages/suite-ui/node_modules/@testing-library/react";
-import { openLayer, useBackLayer, watchLayers } from "../../src/shell/lib/back-layer";
+import {
+  openLayer,
+  settleAfterLoad,
+  useBackLayer,
+  watchLayers,
+} from "../../src/shell/lib/back-layer";
 
 const router = vi.fn();
 let releases: (() => void)[] = [];
@@ -128,6 +133,16 @@ it("Back closes the layer and leaves the page alone, and the next Back leaves th
   await move(-1);
   expect(place()).toBe("/home");
   expect(router).toHaveBeenCalledOnce();
+});
+
+it("a page that loads on a layer's entry goes back to the page's own, so one Back leaves it", async () => {
+  history.pushState({ suiteLayer: { depth: 1, path: "/drive" } }, "");
+  settleAfterLoad();
+  await later();
+  expect(history.state).toEqual({ page: "drive" });
+  expect(router).not.toHaveBeenCalled();
+  await move(-1);
+  expect(place()).toBe("/home");
 });
 
 it("closing by its button takes the history entry away, unseen by the router", async () => {

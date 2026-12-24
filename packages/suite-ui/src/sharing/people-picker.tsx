@@ -319,12 +319,18 @@ export function PeoplePicker({
   }
   function addEntry() {
     const result = validateEntry(query, contacts.people);
-    if (result.valid) return add(result.person);
+    // Somebody without an account can have the same email, and only the person knows who is meant.
+    const shared =
+      result.valid &&
+      !!result.person.emails &&
+      unable.some(({ emails }) => emails?.some((email) => email.toLowerCase() === sought));
+    if (result.valid && !shared) return add(result.person);
     const only = options.length === 1 ? options[0]?.without : undefined;
     if (only) return explain(only);
-    const several = result.code === "chooseContact" || options.length > 0;
-    const listed = result.code === "noContact" || result.code === "noEmail";
-    setError(several && listed ? "choosePerson" : result.code);
+    const code = result.valid ? "choosePerson" : result.code;
+    const several = code === "chooseContact" || options.length > 0;
+    const listed = code === "noContact" || code === "noEmail";
+    setError(several && listed ? "choosePerson" : code);
     if (several) {
       setOpen(true);
       inputRef.current?.focus();

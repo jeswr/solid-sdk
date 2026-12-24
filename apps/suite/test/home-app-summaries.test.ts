@@ -58,7 +58,7 @@ it("says what each app holds from folder listings alone", async () => {
     },
     { domain: "body-health", app: "Health", href: "/health", text: "Medications and workouts" },
     { domain: "socials", app: "Contacts", href: "/contacts", text: "2 people" },
-    { domain: "socials", app: "Chat", href: "/chat", text: "2 conversations" },
+    { domain: "socials", app: "Chat", href: "/chat", text: "Conversations" },
     { domain: "socials", app: "Mail", href: "/mail", text: "1 mailbox" },
   ]);
   // A record is never opened, and a folder Health never made is not asked for.

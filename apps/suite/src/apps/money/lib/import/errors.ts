@@ -21,6 +21,16 @@ export class DateFormatError extends Error {
   }
 }
 
+/** The amounts can be read two ways: with a point or a comma before the decimals. */
+export class AmountFormatError extends Error {
+  override readonly name = "AmountFormatError";
+  readonly unclear: { readonly written: string; readonly point: string; readonly comma: string };
+  constructor(unclear: AmountFormatError["unclear"]) {
+    super("Choose the decimal separator");
+    this.unclear = unclear;
+  }
+}
+
 /** Bound input before parsing, counting the UTF-8 bytes of the decoded text. */
 export function assertImportSize(text: string): void {
   const limit = 10 * 1024 * 1024;

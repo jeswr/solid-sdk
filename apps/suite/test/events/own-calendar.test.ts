@@ -30,6 +30,7 @@ let settled: Promise<void>;
 const success = vi.spyOn(toast, "success");
 const warning = vi.spyOn(toast, "warning");
 const error = vi.spyOn(toast, "error");
+const info = vi.spyOn(toast, "info");
 const data = (patch: Partial<EventData> = {}): EventData => ({
   name: "Launch drinks",
   startDate: new Date("2027-01-01T19:00:00Z"),
@@ -79,7 +80,7 @@ beforeEach(async () => {
   );
 });
 afterEach(() => {
-  for (const spy of [success, warning, error]) spy.mockClear();
+  for (const spy of [success, warning, error, info]) spy.mockClear();
 });
 /** The hosted events in each calendar, by its title. */
 async function entries() {
@@ -95,7 +96,7 @@ const save = async (...args: Parameters<EventsController["submit"]>) => {
   await settled;
   return saved;
 };
-const press = (spy: typeof success | typeof warning) =>
+const press = (spy: typeof success | typeof warning | typeof info) =>
   (spy.mock.lastCall as unknown as [string, { action: { onClick(): void } }])[1].action.onClick();
 
 it("puts an event in the host's calendar on publish, then follows edits and cancelling", async () => {
@@ -171,4 +172,76 @@ it("gives nobody a calendar they don't have, and says when one couldn't be read"
   expect(warning.mock.lastCall?.[0]).toBe("Couldn't put 'Second' in your calendar.");
   refuse = () => undefined;
   expect(await entries()).toEqual([]);
+});
+/** The one entry, and a way to change it as the person would in Calendar. */
+async function entry() {
+  const io = calendarIO(session.fetch, session.storageUrl);
+  for (const { container } of calendars)
+    for (const url of (await io.listResources(container)).filter(isEntryDocument)) {
+      const item = await io.loadEvent(url);
+      if (!item) continue;
+      return {
+        said: item.data,
+        change: (patch: Partial<typeof item.data>) =>
+          io.saveEvent(url, { ...item.data, ...patch }, { etag: item.etag as string }),
+      };
+    }
+  throw new Error("There is no entry");
+}
+it("keeps what the person changed on the entry, and asks before taking such an entry out", async () => {
+  const live = await save(data({ description: "Bring a coat" }), nobody);
+  const moved = new Date("2027-01-01T18:30:00Z");
+  await (await entry()).change({ location: "Meet at the pier", start: moved });
+  const edited = await save(
+    { ...live, name: "Harbour drinks", description: "Bring a hat", location: "The harbour" },
+    nobody,
+    live,
+  );
+  const { said } = await entry();
+  expect(said).toMatchObject({
+    name: "Harbour drinks",
+    description: "Bring a hat",
+    location: "Meet at the pier",
+    start: moved,
+  });
+  await save({ ...edited, eventStatus: EVENT_STATUS.cancelled }, nobody, edited);
+  expect(await entries()).toHaveLength(1);
+  expect(info.mock.lastCall?.[0]).toBe(
+    "'Harbour drinks' is still in your calendar, because you changed it there.",
+  );
+  press(info);
+  await vi.waitFor(async () => expect(await entries()).toEqual([]));
+});
+it("updates the entry on a second try as if the first had worked", async () => {
+  const live = await save(data(), nobody);
+  refuse = (method, url) => (method === "PUT" && url.includes("/calendar") ? 503 : undefined);
+  const second = await save({ ...live, name: "Dinner" }, nobody, live);
+  refuse = () => undefined;
+  await save({ ...second, description: "At eight" }, nobody, second);
+  expect((await entry()).said).toMatchObject({ name: "Dinner", description: "At eight" });
+});
+it("asks before it adds to a calendar that others may see", async () => {
+  const usual = calendars[1] as CalendarInfo;
+  localStorage.setItem(lastCalendarKey(DEMO_WEBID), usual.url);
+  // Only the person's own browser can reach the demo pod, so sharing counts in a real one.
+  (session as { mode: string }).mode = "solid";
+  const acl = (url: string) =>
+    `[] a <http://www.w3.org/ns/auth/acl#Authorization>; <http://www.w3.org/ns/auth/acl#accessTo> <${url}>; <http://www.w3.org/ns/auth/acl#default> <${url}>; `;
+  const shared = await session.fetch(`${usual.container}.acl`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: `${acl(usual.container)}<http://www.w3.org/ns/auth/acl#agent> <${DEMO_WEBID}>; <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read>, <http://www.w3.org/ns/auth/acl#Write>, <http://www.w3.org/ns/auth/acl#Control>.
+${acl(usual.container)}<http://www.w3.org/ns/auth/acl#agent> <https://bob.example/profile#me>; <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read>.`,
+  });
+  expect(shared.ok).toBe(true);
+  await save(data({ name: "Surprise party for Bob" }), nobody);
+  expect(await entries()).toEqual([]);
+  expect(success).not.toHaveBeenCalled();
+  expect(info.mock.lastCall?.[0]).toBe(
+    `'Surprise party for Bob' isn't in your calendar. Other people may be able to see your ${usual.title} calendar.`,
+  );
+  press(info);
+  await vi.waitFor(async () =>
+    expect(await entries()).toEqual([[usual.title, "Surprise party for Bob"]]),
+  );
 });

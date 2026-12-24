@@ -156,6 +156,12 @@ export function watchLayers(): void {
   historyEntries()?.addEventListener("currententrychange", moved);
 }
 
+/** A page can load on a layer's entry, as after a reload, with nothing open for Back to close. */
+export function settleAfterLoad(): void {
+  if (document.readyState === "complete") settleSoon();
+  else window.addEventListener("load", settleSoon, { once: true });
+}
+
 /** Opens a layer that Back closes with `close`. Returns the release, for when it has closed. */
 export function openLayer(close: () => void): () => void {
   watchLayers();

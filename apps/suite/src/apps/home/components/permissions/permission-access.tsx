@@ -274,13 +274,11 @@ export function PermissionLines({
 }
 
 /** Public access that group sharing needs. It has no switch, and "Make private" leaves it. */
-function GroupsFolderNote({ lines }: { lines: readonly PermissionLine[] }) {
-  const readOnly = lines.every((line) => line.modes.every((mode) => mode === "read"));
+function GroupsFolderNote() {
   return (
     <p className="hm-permission-groups">
       Names and members of your groups: public, needed for group sharing.{" "}
-      {!readOnly && "Others can also change this folder, which isn't safe. "}
-      <Link href="/settings/groups">{readOnly ? "Manage groups" : "Review your groups"}</Link>
+      <Link href="/settings/groups">Manage groups</Link>
     </p>
   );
 }
@@ -425,7 +423,7 @@ export function PermissionAccessRow({
             revokeConfirmation={allCopy}
           />
         </DisabledHint>
-        {groups.length > 0 && <GroupsFolderNote lines={groups} />}
+        {groups.length > 0 && <GroupsFolderNote />}
         {slots &&
           createPortal(
             <PermissionLines

@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { config } from "zod/v4/core";
 import { ensureDisposeSymbols } from "./lib/symbol-dispose";
-import { watchLayers } from "./shell/lib/back-layer";
+import { settleAfterLoad, watchLayers } from "./shell/lib/back-layer";
 import { watchHistory } from "./shell/lib/leave-warning";
 
 // Next runs this before any application module. Zod checks for JIT support with
@@ -20,3 +20,4 @@ ensureDisposeSymbols();
 watchHistory();
 // After it: Back closes the preview or sheet on top, and the router need not hear of that.
 watchLayers();
+settleAfterLoad();

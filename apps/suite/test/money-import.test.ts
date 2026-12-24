@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { describe, expect, it } from "vitest";
 import {
+  AmountFormatError,
   BankImportError,
   type CategoryRule,
   type CsvOptions,
@@ -212,6 +213,31 @@ describe("CSV parsing, sniffing and mapping", () => {
       importCsv("d,n,c\n2026-10-24,Debit,1", { columns: { date: 0, description: 1, debit: 2 } })[0]
         ?.amount,
     ).toBe("-1");
+  });
+  it("reads the decimals from the amounts, and asks when they fit a point and a comma", () => {
+    const read = (amounts: string[], more: Partial<CsvOptions> = {}) =>
+      importCsv(["d;n;a", ...amounts.map((a) => `2026-10-24;Market;${a}`)].join("\n"), {
+        columns: { date: 0, description: 1, amount: 2 },
+        ...more,
+      }).map(({ amount }) => amount);
+    expect(read(["1.250", "3.50"])).toEqual(["1.25", "3.5"]);
+    expect(read(["1.250", "3,50"])).toEqual(["1250", "3.5"]);
+    expect(read(["12", "7"])).toEqual(["12", "7"]);
+    let asked: unknown;
+    try {
+      read(["12", "1.250"]);
+    } catch (error) {
+      asked = error;
+    }
+    expect(asked).toBeInstanceOf(AmountFormatError);
+    expect((asked as AmountFormatError).unclear).toEqual({
+      written: "1.250",
+      point: "1.25",
+      comma: "1250",
+    });
+    expect(read(["1.250"], { decimalSeparator: "," })).toEqual(["1250"]);
+    expect(read(["1.250"], { decimalSeparator: "." })).toEqual(["1.25"]);
+    expect(() => read(["1.250", "3,50", "2.75"])).toThrow("Invalid statement amount");
   });
   it("returns empty data with an explicit delimiter or header-only file", () => {
     expect(importCsv("", { ...csvOptions, delimiter: "," })).toEqual([]);

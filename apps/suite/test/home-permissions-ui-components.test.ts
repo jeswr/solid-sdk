@@ -5,7 +5,6 @@ import { type ReactNode, useState } from "react";
 import { expect, it, vi } from "vitest";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 
-vi.mock("../src/apps/home/components/home-app", () => ({ useHomeSession: () => ({}) }));
 vi.mock("next/link", () => ({
   default: ({
     href,
@@ -614,7 +613,11 @@ it("shows the groups folder's public access as a note, with no switch and nothin
     ...files,
     key: "groups",
     dataType: { id: "contacts", label: "Contacts" },
-    resources: files.resources.map((r) => ({ ...r, url: "https://pod.test/groups/" })),
+    resources: files.resources.map((r) => ({
+      ...r,
+      url: "https://pod.test/groups/",
+      subject: { kind: "public" as const },
+    })),
   };
   const show = (lines: typeof row.lines) =>
     mount(
@@ -641,11 +644,11 @@ it("shows the groups folder's public access as a note, with no switch and nothin
     "Your groups folder stays public",
   );
   await key(document.activeElement as HTMLElement, "Escape");
-  const only = await show([{ ...groups, modes: ["read", "write"] }]);
-  expect(makePrivate(only.host)?.disabled).toBe(true);
-  expect(only.host.querySelector(".hm-permission-groups")?.textContent).toContain(
-    "Others can also change this folder",
-  );
+  // Whoever can write there can join any group, so that access can be taken away.
+  const wider = groups.resources.map((r) => ({ ...r, modes: ["read" as const, "write" as const] }));
+  const only = await show([{ ...groups, modes: ["read", "write"], resources: wider }]);
+  expect(makePrivate(only.host)?.disabled).toBe(false);
+  expect(only.host.querySelector(".hm-permission-groups")).toBeNull();
 });
 
 it("says when purposes and end dates were withheld from an unproven records folder", async () => {

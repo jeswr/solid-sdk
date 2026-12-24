@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { assertImportSize, DateFormatError, type UnclearDate } from "./errors";
+import { AmountFormatError, assertImportSize, DateFormatError, type UnclearDate } from "./errors";
 import type { Column, CsvOptions, DateFormat, Delimiter, ImportedTransaction } from "./types";
 import { parseAmount, parseDate, sniffDateFormat } from "./values";
 
@@ -86,6 +86,28 @@ function dateFormatOf(dates: readonly string[]): DateFormat {
   return "DD/MM/YYYY";
 }
 
+/** What stands before the decimals; asks when every amount fits both readings and they differ. */
+function decimalSeparatorOf(amounts: readonly string[]): "." | "," {
+  const read = (separator: "." | ",") => {
+    try {
+      return amounts.map((written) => parseAmount(written, separator));
+    } catch {
+      return undefined;
+    }
+  };
+  const point = read(".");
+  const comma = read(",");
+  if (!comma) return ".";
+  if (!point) return ",";
+  const at = amounts.findIndex((_, index) => point[index] !== comma[index]);
+  if (at < 0) return ".";
+  throw new AmountFormatError({
+    written: amounts[at] as string,
+    point: point[at] as string,
+    comma: comma[at] as string,
+  });
+}
+
 /** Fail atomically on malformed rows, mappings or ambiguous dates. No rows are silently skipped. */
 export function importCsv(text: string, options: CsvOptions): ImportedTransaction[] {
   const rows = parseCsv(text, options.delimiter ?? sniffDelimiter(text));
@@ -123,17 +145,25 @@ export function importCsv(text: string, options: CsvOptions): ImportedTransactio
   if (data.length === 0) return [];
   const dates = data.map((row) => (row[dateIndex] as string).trim());
   const format = options.dateFormat ?? dateFormatOf(dates);
+  const separator =
+    options.decimalSeparator ??
+    decimalSeparatorOf(
+      data.flatMap((row) =>
+        [amountIndex, debitIndex, creditIndex].flatMap((index) =>
+          index === undefined ? [] : [(row[index] as string).trim()].filter(Boolean),
+        ),
+      ),
+    );
   return data.map((row) => {
     const cell = (index: number) => (row[index] as string).trim();
     let amount: string;
-    if (amountIndex !== undefined)
-      amount = parseAmount(cell(amountIndex), options.decimalSeparator);
+    if (amountIndex !== undefined) amount = parseAmount(cell(amountIndex), separator);
     else {
       const debit = debitIndex === undefined ? "" : cell(debitIndex);
       const credit = creditIndex === undefined ? "" : cell(creditIndex);
       if ((!debit && !credit) || (debit && credit))
         throw new Error("Expected one debit or credit value");
-      amount = parseAmount(debit || credit, options.decimalSeparator);
+      amount = parseAmount(debit || credit, separator);
       if (amount.startsWith("-")) throw new Error("Debit/credit values must be unsigned");
       if (debit && amount !== "0") amount = `-${amount}`;
     }

@@ -636,3 +636,21 @@ it("saves the draft and goes when moving on inside the suite, and asks only if t
   expect(mocks.router.replace).not.toHaveBeenCalled();
   await view.unmount();
 });
+
+it("asks before leaving what isn't an address yet, which no save keeps", async () => {
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal("confirm", confirm);
+  window.confirm = confirm;
+  const go = vi.fn();
+  const load = vi.fn();
+  const view = await mount(h(ComposePage));
+  await fill(view.host, "Subject", "Garden rota");
+  await fill(view.host, "To", "bob@example.org, carol at work");
+  await act(async () => leaveBy(go, load));
+  await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+  expect(go).not.toHaveBeenCalled();
+  await fill(view.host, "To", "bob@example.org");
+  await act(async () => leaveBy(go, load));
+  await vi.waitFor(() => expect(go).toHaveBeenCalledOnce());
+  await view.unmount();
+});

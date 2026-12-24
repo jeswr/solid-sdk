@@ -409,10 +409,18 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   }, [dirty, busy, fields]);
   useEffect(() => {
     mounted.current = true;
-    const unsaved = () =>
-      latest.current.ready &&
-      !finished.current &&
-      !same(latest.current.fields, latest.current.savedFields);
+    // An autosave leaves out what isn't an address yet, so that is still only in the form.
+    const unsaved = () => {
+      const { ready, fields, savedFields } = latest.current;
+      return (
+        ready &&
+        !finished.current &&
+        (!same(fields, savedFields) ||
+          [fields.to, fields.cc].some((value) =>
+            parseRecipients(value).some((address) => !isDraftAddress(address)),
+          ))
+      );
+    };
     const release = warnBeforeLeaving(unsaved, {
       // Moving on inside the suite keeps the draft and goes.
       save: async () => {

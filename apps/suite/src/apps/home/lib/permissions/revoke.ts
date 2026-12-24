@@ -88,8 +88,8 @@ export interface RevokePlan {
   restore?: RestoreDelta[];
 }
 /**
- * `make-private` takes every public and signed-in grant found, except those of the account's own
- * groups folder in `storage`: without them no share made with a group works.
+ * `make-private` takes every public and signed-in grant found, except the public Read of the
+ * account's own groups folder in `storage`: without it no share made with a group works.
  */
 export function planRevoke(
   target: AgentRow | PermissionLine | PermissionsSnapshot,

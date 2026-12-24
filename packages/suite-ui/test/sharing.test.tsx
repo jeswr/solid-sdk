@@ -1175,6 +1175,19 @@ describe("contacts without an account", () => {
     fireEvent.change(input, { target: { value } });
     return input;
   };
+  it("asks who is meant when somebody with an account has the same email", () => {
+    const ann = {
+      webId: "https://ann.example/#me",
+      displayName: "Ann Vale",
+      emails: ["amir.vale@example.org"],
+    };
+    render(<WithoutAccount people={[ann]} />);
+    const input = type("Amir.Vale@example.org");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+  });
   it.each(["Amir", "vale", "amir.vale@"])("finds them by %s and says why", (typed) => {
     render(<WithoutAccount />);
     expect(screen.queryByText("Amir Vale")).toBeNull();

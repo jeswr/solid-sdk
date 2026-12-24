@@ -63,9 +63,31 @@ describe("Make private and the groups folder on the demo pod", () => {
   });
 });
 
+it("takes away a groups folder's public access that is wider than Read, which can then be repaired", async () => {
+  const { options, directory, snapshot, acl } = await setup();
+  const rules = await acl();
+  const everybody = /(\S+) \S+agentClass> \S+foaf\/0\.1\/Agent>/.exec(rules)?.[1];
+  const wider = `${rules}\n${everybody} <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Write> .\n`;
+  expect(everybody).toBeDefined();
+  await options.fetch(`${GROUPS}.acl`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: wider,
+  });
+  await applyRevoke(planRevoke(await snapshot(), "make-private", DEMO_ROOT), options);
+  expect(publicRow((await snapshot()).rows)).toBeUndefined();
+  expect(await directory.repairable()).toBe(true);
+});
+
 describe("which grants are the groups folder's own", () => {
   const root = "https://pod.test/me/";
-  const at = (url: string, more = {}) => ({ url, system: "wac" as const, ...more });
+  const at = (url: string, more: Partial<Parameters<typeof isGroupsFolderGrant>[0]> = {}) => ({
+    url,
+    system: "wac" as const,
+    modes: ["read" as const],
+    subject: { kind: "public" as const },
+    ...more,
+  });
   const line = (...urls: string[]): PermissionLine => ({
     key: urls.join(),
     dataType: undefined,
@@ -90,9 +112,11 @@ describe("which grants are the groups folder's own", () => {
     kind,
     lines,
   });
-  it("takes only what is set inside this storage's groups folder", () => {
+  it("takes only the public Read that this storage's groups folder sets", () => {
     expect(isGroupsFolderGrant(at(`${root}groups/`), root)).toBe(true);
-    expect(isGroupsFolderGrant(at(`${root}groups/team.ttl`), root)).toBe(true);
+    expect(
+      isGroupsFolderGrant(at(`${root}groups/team.ttl`, { inheritedFrom: `${root}groups/` }), root),
+    ).toBe(true);
     for (const other of [
       at(`${root}groups-old/`),
       at(`${root}docs/groups/`),
@@ -100,18 +124,24 @@ describe("which grants are the groups folder's own", () => {
       // Set on the whole pod: leaving it would leave everything public.
       at(`${root}groups/`, { inheritedFrom: root }),
       at(`${root}groups/`, { system: "acp" }),
-      { url: `${root}groups/` },
+      { url: `${root}groups/`, modes: ["read" as const] },
+      // Whoever can write there can join any group.
+      at(`${root}groups/`, { modes: ["read", "append", "write"] }),
+      at(`${root}groups/`, { subject: { kind: "authenticated" } }),
+      // Not used as a group while it has rules of its own.
+      at(`${root}groups/team.ttl`),
+      at(`${root}groups/photos/`),
     ])
       expect(isGroupsFolderGrant(other, root)).toBe(false);
   });
   it("splits a public row, but never a person's", () => {
     const own = line(`${root}groups/`);
-    const mixed = line(`${root}groups/team.ttl`, `${root}docs/a.ttl`);
+    const mixed = line(`${root}groups/`, `${root}docs/a.ttl`);
     expect(splitGroupsFolder(row("public", own, mixed), root)).toEqual({
       row: row("public", mixed),
       groups: [own],
     });
-    expect(splitGroupsFolder(row("authenticated", mixed), root).groups).toEqual([]);
+    expect(splitGroupsFolder(row("authenticated", own), root).groups).toEqual([]);
     expect(splitGroupsFolder(row("person", own), root).groups).toEqual([]);
     // One line can cover both: only the part outside the groups folder is taken.
     const plan = planRevoke(row("public", own, mixed), "make-private", root);

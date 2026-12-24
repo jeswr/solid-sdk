@@ -8,6 +8,19 @@ const value = (text: string, rules: NumberRules = pounds) => {
   return read.kind === "number" ? read.value : read.kind;
 };
 
+it("reads a sign that is an abbreviation with its full stop", () => {
+  const kroner = { currency: "DKK", digits: 2 };
+  expect(value("kr.50", kroner)).toBe("50");
+  expect(value("kr.500", kroner)).toBe("500");
+  expect(value("kr. 1.234,50", kroner)).toBe("1234.50");
+  expect(value("500 kr.", kroner)).toBe("500");
+  expect(value("kr 0.50", kroner)).toBe("0.50");
+  expect(value("Rs.500", { currency: "PKR", digits: 2 })).toBe("500");
+  // The point could be the code's or the number's.
+  expect(value("EUR.500", { currency: "EUR", digits: 2 })).toBe("unreadable");
+  expect(value("£.50")).toBe("0.50");
+});
+
 describe("reading a typed amount", () => {
   it.each([
     ["12.50", "12.50"],
