@@ -41,10 +41,13 @@ function CropDialog({
   image,
   onCrop,
   onClose,
+  onClosed,
 }: {
   image: ImageBitmap;
   onCrop(photo: Blob): void;
   onClose(): void;
+  /** Moves focus back to the photo's own control: no button in the page opened this. */
+  onClosed(): void;
 }) {
   // State, not a ref: the dialog puts it in the page a moment after this first renders.
   const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
@@ -73,10 +76,16 @@ function CropDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="con-crop">
+      <DialogContent
+        className="con-crop"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          onClosed();
+        }}
+      >
         <DialogTitle>Position the photo</DialogTitle>
         <DialogDescription>
-          Drag the photo, or use the arrow keys, until the part you want is in the square.
+          Drag the photo, or use the arrow keys, until the part you want is in the circle.
         </DialogDescription>
         <canvas
           ref={setCanvas}
@@ -262,6 +271,7 @@ export function ContactPhotoField({
         <CropDialog
           image={image}
           onClose={() => setImage(undefined)}
+          onClosed={() => input.current?.focus()}
           onCrop={(photo) => {
             setImage(undefined);
             onPicture(photo);

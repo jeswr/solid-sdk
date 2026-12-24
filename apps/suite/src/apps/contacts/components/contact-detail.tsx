@@ -98,6 +98,8 @@ export function ContactDetail({
   // looked and when (a tracking beacon). It loads only after the person asks (review L8).
   const [shownPhoto, setShownPhoto] = useState<string>();
   const [failedPhoto, setFailedPhoto] = useState<string>();
+  // Its card closes a moment after the contact goes: that moment is not "Contact not found".
+  const [deleting, setDeleting] = useState<string>();
   const back = useRef<HTMLButtonElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Selecting a different contact moves focus to its Back control.
   useEffect(() => {
@@ -158,6 +160,7 @@ export function ContactDetail({
                 <DropdownMenuItem
                   variant="destructive"
                   onSelect={() => {
+                    setDeleting(contactRef);
                     onDeleted();
                     void mutations.delete(`${person.url}#this`).catch(() => {});
                   }}
@@ -175,7 +178,7 @@ export function ContactDetail({
         error: state.status === "error" && (
           <ContactLoadError error={state.error} onRetry={state.retry} />
         ),
-        empty: !person && (
+        empty: !person && deleting !== contactRef && (
           <EmptyState
             title="Contact not found"
             body="This contact may have been removed, or the link is invalid."

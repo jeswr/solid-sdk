@@ -23,7 +23,7 @@ import {
   SheetTitle,
   Textarea,
 } from "@jeswr/suite-ui";
-import { Plus, X } from "lucide-react";
+import { Link2, Plus, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -245,6 +245,10 @@ function ContactDraft({
   const [conflict, setConflict] = useState<{ error: EditConflictError; mine: ContactPatch }>();
   // A picture chosen here is stored only when the form is saved.
   const [picture, setPicture] = useState<Blob>();
+  /** Whether the box for a photo on another site shows: few people have an address to paste. */
+  const [linking, setLinking] = useState(
+    () => defaults.photo !== "" && !isStoredPhoto(bookUrl, defaults.photo),
+  );
   const latestPicture = useRef<Blob>(undefined);
   const choosePicture = (next: Blob | undefined) => {
     latestPicture.current = next;
@@ -493,12 +497,26 @@ function ContactDraft({
           >
             {!picture &&
               !isStoredPhoto(bookUrl, values.photo) &&
-              input(
-                "photo",
-                "Photo address",
-                "url",
-                "Or a link to a picture, starting with https://.",
-              )}
+              (linking || values.photo ? (
+                input(
+                  "photo",
+                  "Photo address",
+                  "url",
+                  "A link to a picture, starting with https://.",
+                )
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    setLinking(true);
+                    requestAnimationFrame(() => form.setFocus("photo"));
+                  }}
+                >
+                  <Link2 size={16} aria-hidden="true" />
+                  Use a link to a photo
+                </Button>
+              ))}
           </ContactPhotoField>
           <fieldset>
             <legend>Emails</legend>

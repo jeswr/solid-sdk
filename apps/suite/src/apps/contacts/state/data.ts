@@ -157,8 +157,15 @@ export function displayPhone(phone: string): string {
   try {
     return formatPhoneNumber(bare, "international");
   } catch {
-    return bare;
+    return britishGroups(bare) ?? bare;
   }
+}
+/** A British landline or service number, spaced as people there write it. */
+function britishGroups(phone: string): string | undefined {
+  const parts =
+    /^\+44(1\d1|11\d|3\d\d|[89]\d\d)(\d{3})(\d{4})$/.exec(phone) ??
+    /^\+44(1\d{3})(\d{6})$/.exec(phone);
+  return parts ? ["+44", ...parts.slice(1)].join(" ") : undefined;
 }
 
 // AUTHORED-BY Claude Opus 5.5
