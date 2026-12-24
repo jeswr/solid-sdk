@@ -147,3 +147,9 @@ it('drops opaque and non-HTTP transport origins even in loopback development mod
 it('returns false for a malformed token endpoint', () => {
   expect(isTokenEndpoint('https://issuer.example/token', 'invalid')).toBe(false);
 });
+
+it('allows nothing for a WebID, issuer or pod that is not a URL', () => {
+  expect(
+    computeAllowedOrigins({ webId: 'not a url', issuer: 'nor this', podOrigins: ['or this'] }).size,
+  ).toBe(0);
+});

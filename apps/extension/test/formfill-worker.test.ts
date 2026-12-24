@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { readFormFillData } from '../src/background/core/formfill-data';
 import { FormFillWorker, registerFormFillMenu } from '../src/background/formfill';
 import type {
@@ -41,9 +41,10 @@ const data = (id: string) =>
   );
 let storage: Record<string, unknown>;
 let worker: FormFillWorker;
-let load: ReturnType<typeof vi.fn>;
-let listProfiles: ReturnType<typeof vi.fn>;
-let current: ReturnType<typeof vi.fn>;
+type WorkerPorts = ConstructorParameters<typeof FormFillWorker>[0];
+let load: Mock<WorkerPorts['load']>;
+let listProfiles: Mock<WorkerPorts['profiles']>;
+let current: Mock<() => Promise<void>>;
 let created: Array<{ url: string }>;
 let removed: Set<(id: number) => void>;
 let tabRemoved: Set<(id: number) => void>;

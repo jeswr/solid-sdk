@@ -1165,7 +1165,13 @@ describe('inject — binary bodies and Request inputs', () => {
       const init = { body, method: 'POST' };
       await expect(solidApi().fetch(input, init)).rejects.toThrow(REQUEST_BODY_LIMIT_ERROR);
       await dom.window.fetch(input, init);
-      expect(nativeFetch).toHaveBeenLastCalledWith(input, expect.objectContaining({ body }));
+      // Compare by identity: Vitest 4 walks equal bodies element by element, which takes minutes here.
+      const [nativeInput, nativeInit] = nativeFetch.mock.lastCall as [
+        Request | string,
+        RequestInit,
+      ];
+      expect(nativeInput).toBe(input);
+      expect(nativeInit.body).toBe(body);
     }
     expect(nativeFetch).toHaveBeenCalledTimes(2);
     expect(construct).not.toHaveBeenCalled();

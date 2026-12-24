@@ -90,3 +90,12 @@ export function notModifiedResponse(): Response {
 export function makeGet(url: string, accept = 'text/turtle'): Request {
   return new Request(url, { method: 'GET', headers: { accept } });
 }
+
+/** A body whose stream already failed: reading or cancelling it rejects with the stream's error. */
+export function failedBody(): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.error(new Error('connection reset'));
+    },
+  });
+}
