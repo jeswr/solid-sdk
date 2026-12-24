@@ -24,6 +24,7 @@
     { view: 'message', title: 'Message', text: 'What a verifiable message carries, layer by layer, and what a receiver can check in it.' },
     { view: 'layers', title: 'Layers', text: 'The ' + AX.orderedLayers.length + ' questions two agents must agree on, and the choices for each.' },
     { view: 'usecases', title: 'Use cases', text: function (n) { return (n.useCases ? n.useCases + ' situations' : 'Situations') + ', from a mortgage to a hostile counterparty, and how the design copes with each.'; } },
+    { view: 'requirements', title: 'Requirements', text: 'How the design answers published security guidance, risk by risk, and where it falls short.' },
     { view: 'specs', title: 'Specs', text: 'The draft specifications, with numbered clauses you can cite.' },
     { view: 'conformance', title: 'Conformance', text: 'What the recorded runs show, clause by clause, and what is still missing.' },
     { view: 'tests', title: 'Evaluation', text: 'How the design is being tested, and what the tests show so far.' },
@@ -35,11 +36,11 @@
     var walkthrough = AX.data.walkthrough || {};
     var have = {};
     (AX.views || []).forEach(function (v) { have[v.id] = true; });
-    var h = '<div class="page home">';
+    var h = '<div class="page home"><div class="home-top">';
     h += '<header><p class="eyebrow">Answerable</p><h1>Agents you can hold to account</h1>';
     h += '<p class="lede">Software agents are starting to act for people: asking a bank for a mortgage, booking a viewing, paying a fee. Answerable is a design for doing that safely. Every message an agent sends can be checked, every action stays inside what its person allowed, and every step is recorded so that someone can answer for it.</p></header>';
 
-    h += '<figure class="home-video">';
+    h += '<div><figure class="home-video">';
     h += '<video controls preload="metadata" playsinline poster="media/answerable-walkthrough-poster.jpg" src="media/answerable-walkthrough.mp4">';
     h += '<track kind="captions" srclang="en" label="English" src="media/answerable-walkthrough.vtt" default>';
     h += '</video>';
@@ -52,6 +53,7 @@
         return '<li><button type="button" class="linkish" data-at="' + esc(c.at) + '"><span class="t">' + clock(c.at) + '</span>' + esc(c.title) + '</button></li>';
       }).join('') + '</ol></details>';
     }
+    h += '</div></div>';
 
     h += '<h2>The goals</h2><div class="cards">';
     h += '<div class="card"><h3>Check what comes in</h3><p>Before anything reaches the part that thinks, an agent asks: is this intact, who sent it, were they allowed to, on what terms, and is it good enough to rely on?</p></div>';

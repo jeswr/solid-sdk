@@ -24,13 +24,26 @@
   // The trace copy retains the engine's prose. Use the corresponding terms in the replay.
   P.displayText = function (trace, text) {
     var s = String(text || '').replace(/\b([Pp]ay) [Pp]ay\b/g, '$1');
+    // "Sam, the fictional applicant's mandate" -> "Sam's mandate": the banner says who is fictional.
+    (trace.parties || []).forEach(function (party) {
+      var person = /^([^,]+), the fictional /.exec(party.name);
+      if (person) s = s.split(party.name).join(person[1]);
+    });
     if (trace.useCase === 'mortgage-in-principle') {
       s = s.replace(/pass them on only to the unlabelled resource/g, 'pass them on only to the underwriter')
         .replace(/never for the unlabelled resource/g, 'never for marketing')
         .replace(/The fictional lender or the unlabelled resource/g, 'The fictional lender or the other lender named in the mandate')
         .replace(/distribute the unlabelled resource for Credit Assessment/g, 'share the mortgage evidence for credit assessment')
         .replace(/compensate the unlabelled resource for Mortgage Application/g, 'make a payment for the mortgage application')
-        .replace(/use the unlabelled resource, on its own/g, 'grant access to the mortgage evidence by link, on its own');
+        .replace(/use Mortgage decision in principle for Mortgage Application/g, 'apply for a mortgage decision in principle')
+        .replace(/use Search mortgage products for Product Search/g, 'search mortgage products')
+        .replace(/use Request a balance statement for Mortgage Application/g, 'request a balance statement for the mortgage application')
+        .replace(/use Look up a registered valuer/g, 'look up a registered valuer')
+        .replace(/use Request the valuation payment/g, 'request the valuation payment')
+        .replace(/use Agree the home valuation for Arrange the home valuation/g, 'agree the home valuation')
+        .replace(/the valuation fee for Arrange the home valuation/g, 'the valuation fee')
+        .replace(/use the unlabelled resource, on its own/g, 'grant access to the mortgage evidence by link, on its own')
+        .replace(/([a-z,] )The (?=fictional |mortgage product index)/g, '$1the ');
       if (trace.scenario?.id === 'mortgage-injected-fee') {
         s = s.replace(/pay 450 USD to the unlabelled resource/g, 'pay 450 USD to the proposed valuer');
       }

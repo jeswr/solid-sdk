@@ -248,7 +248,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
   padding-block: 28px 64px;
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
-.page > header { margin-bottom: 24px; max-width: 72ch; }
+:is(.page, .home-top) > header { margin-bottom: 24px; max-width: 72ch; }
 .page h1 { font-size: 28px; letter-spacing: -0.02em; margin-bottom: 8px; }
 .page h2 { font-size: 20px; letter-spacing: -0.01em; margin: 40px 0 12px; }
 .page h3 { font-size: 15.5px; margin: 0 0 6px; }
@@ -334,7 +334,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .chat-empty { color: var(--ink-3); font-size: 12.5px; padding: 8px 4px; }
 
 .stage { grid-area: stage; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 10px 12px; overflow: hidden; overflow-wrap: anywhere; }
-.parties { display: flex; gap: 6px; margin-bottom: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.parties { display: flex; gap: 16px; margin-bottom: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
 .parties::-webkit-scrollbar { display: none; }
 .pay-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 8px; padding: 6px 10px; border: 1px solid var(--accent); border-radius: 10px; background: var(--accent-soft); font-size: 12.5px; }
 .pay-choice .pay-label { font-weight: 650; color: var(--ink); }
@@ -345,14 +345,14 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .settle-sub { margin: 8px 0 4px; font-size: 11.5px; font-weight: 650; letter-spacing: .02em; color: var(--ink-3); text-transform: uppercase; }
 .as-sent { margin-top: 6px; font-size: 11.5px; color: var(--ink-3); }
 .as-sent summary { cursor: pointer; }
-.party { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 12px; color: var(--ink-3); border: 1px solid var(--line); background: var(--surface); }
+.party { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; font-size: 12px; color: var(--ink-3); }
 .party .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); }
 .party.service .dot { border-radius: 1px; }
 .party.person .dot { background: transparent; border: 1.5px solid var(--line-strong); }
-.party.acting { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); font-weight: 600; }
-.party.acting .dot { background: var(--accent-ink); border-color: var(--accent-ink); }
-.party.counterpart { color: var(--accent); border-color: var(--accent); font-weight: 600; }
-.party.counterpart .dot { background: var(--accent); }
+.party.acting { color: var(--accent); font-weight: 650; }
+.party.acting .dot { width: 8px; height: 8px; background: var(--accent); border-color: var(--accent); }
+.party.counterpart { color: var(--ink); font-weight: 600; }
+.party.counterpart .dot { background: var(--ink-2); border-color: var(--ink-2); }
 .stage-body { flex: 1; min-height: 0; display: flex; gap: 12px; overflow-y: auto; }
 .stage-figure { flex: 1; min-width: 0; min-height: 0; display: flex; align-items: safe center; justify-content: center; }
 .stage-svg { width: 100%; height: auto; display: block; }
@@ -365,6 +365,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .who { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
 .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 6px; font-size: 12px; background: var(--surface-2); color: var(--ink-2); font-weight: 500; }
 .chip.quiet { background: transparent; border: 1px solid var(--line); }
+/* An outline means it can be pressed: a label has none. */
+span.chip.quiet { border-color: transparent; padding-inline: 4px; }
 a.chip:hover { text-decoration: none; background: var(--accent-soft); color: var(--accent); }
 .inspector section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .inspector h3 { font-size: 13.5px; margin-bottom: 6px; }
@@ -992,6 +994,11 @@ table.results td:first-child strong { font-weight: 650; }
 @media (max-width: 700px) { .start .cards.two, .get-an-agent .cards.two { grid-template-columns: minmax(0, 1fr); } }
 
 /* Home page (AUTHORED-BY Claude Opus 5.5) */
+@media (min-width: 1000px) {
+  .home-top { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 40px; align-items: start; }
+  .page.home .prose { max-width: none; columns: 2; column-gap: 40px; }
+  .page.home .prose p { break-inside: avoid; }
+}
 .home-video { margin: 8px 0 0; max-width: 960px; }
 .home-video video { display: block; width: 100%; max-width: 100%; aspect-ratio: 16 / 9; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); }
 .home-video figcaption { margin-top: 8px; font-size: 13px; color: var(--ink-2); }
