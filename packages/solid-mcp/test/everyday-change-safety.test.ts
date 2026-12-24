@@ -211,12 +211,18 @@ describe("what is removed with an item", () => {
     ["words about the file itself", '<> <https://other.example/ns#text> "Mine".'],
     ["a nameless subject", '[] <https://other.example/ns#text> "Mine".'],
     ["something that points at the item", "<#c> <https://other.example/ns#about> <#it>."],
+    [
+      "something the item only mentions",
+      `<#it> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <#diary>. ${Diary}`,
+    ],
   ])("never includes %s in the same file", async (_what, more) => {
     await withMore(TASK, more);
     await withMore(LINK, more);
+    await withMore(EVENT, more);
     const before = await snapshot();
     const { refuse } = await connect(pod.port);
-    for (const input of [{ ...removeTask, id: TASK }, removeLink])
+    const removeEvent = { type: "event", id: EVENT, title: "Dentist" };
+    for (const input of [{ ...removeTask, id: TASK }, removeLink, removeEvent])
       expect(await refuse("item_remove", input)).toMatch(/also holds something else/);
     expect(await snapshot()).toEqual(before);
   });

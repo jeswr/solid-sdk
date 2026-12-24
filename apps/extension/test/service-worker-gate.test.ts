@@ -981,18 +981,18 @@ describe('sign-in started by a page', () => {
 });
 
 describe('a site asks for access while nobody is signed in', () => {
-  const ask = () =>
+  const ask = (origin = 'https://pm.example') =>
     sendMessage(
       {
         type: 'SOLID_REQUEST_ACCESS',
         requestId: 'a1',
-        stampedOrigin: 'https://pm.example',
+        stampedOrigin: origin,
         userActivated: true,
         classes: ['https://schema.org/Recipe'],
         modes: ['read'],
         duration: 'P1D',
       },
-      { origin: 'https://pm.example', url: 'https://pm.example/app' },
+      { origin, url: `${origin}/app` },
     );
 
   // It used to be told "Not authenticated" while the person saw nothing at all.
@@ -1010,6 +1010,20 @@ describe('a site asks for access while nobody is signed in', () => {
     expect(await ask()).toEqual({ requestId: 'a1', error: 'Not authenticated' });
     expect(shown).toHaveLength(1);
     expect(fetchCalls).toHaveLength(0);
+  });
+
+  // Requests that came together used to open a window each.
+  it('opens one window for requests that come together, and another one later', async () => {
+    await loadWorker();
+    const shown = answerLoginWindow(false);
+    const answers = await Promise.all([ask(), ask('https://second.example'), ask()]);
+    expect(answers.map(({ error }) => error)).toEqual(Array(3).fill('Not authenticated'));
+    expect(shown).toHaveLength(1);
+    await ask('https://other.example');
+    expect(shown.map(({ origin }) => origin)).toEqual([
+      'https://pm.example',
+      'https://other.example',
+    ]);
   });
 
   it('opens nothing without a click, or past the limit for one site', async () => {

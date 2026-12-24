@@ -55,6 +55,7 @@ import {
   relocated,
   replaceDocument,
   requireNoOwnAccess,
+  requireNothingElse,
   updateDocument,
 } from "./writer.js";
 
@@ -461,6 +462,11 @@ export async function removeEvent(
   const which = event.recurrence ? (input.which as Which) : "all";
   const { series } = changeSeries(event, one.start, null, which, at.timeZone);
   if (series) writeEvent(document.dataset, document.url, event, series);
+  else
+    requireNothingElse(document.dataset, `${new URL(document.url).href}#it`, {
+      what: "event",
+      instead: "ask them to remove it in the Calendar app",
+    });
   await replaceDocument(pod, document, series && document.dataset, { listTool: "calendar_list" });
   const details = describe(one, itemId(pod, document.url), calendar.name, at.timeZone, 10_000);
   return {

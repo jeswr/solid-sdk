@@ -621,6 +621,11 @@ describe("transactions Money already has", () => {
       ofxRows(["20260304", "1", "Bakery"], ["20260304", "2", "Coffee"]),
     ],
     [
+      "the new name has no word in it, and another payment could be the stored one",
+      ofxRows(["20260304", "1", "Coffee"]),
+      ofxRows(["20260304", "1", "--"], ["20260304", "2", "Florist"]),
+    ],
+    [
       "the file starts after the stored payment",
       ofxRows(["20260304", "1", "Coffee"]),
       ofxRows(["20260305", "1", "Bakery"]),

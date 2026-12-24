@@ -1802,18 +1802,23 @@ async function handleRequestAccess(
   );
 }
 
+/** One such window at a time, whichever sites ask. */
+let signingInForAccess = false;
+
 /** Whether somebody signed in, in the extension's own window, to answer a site's request. */
 async function signInForAccess(origin: string): Promise<boolean> {
   const active = async () =>
     (await (await getProfiles()).list()).profiles.some((p) => p.sessionState === 'active');
   // An account that is signed in but gave no answer is not helped by signing in.
-  if (await active()) return false;
+  if (signingInForAccess || (await active()) || signingInForAccess) return false;
+  signingInForAccess = true;
   const loginId = crypto.randomUUID();
   pendingLogins.set(loginId, { origin, webId: null, effect: 'first' });
   try {
     const path = `login/sign-in.html?loginId=${loginId}`;
     return (await openAndAwait(path, loginResolvers, loginId, false)) && (await active());
   } finally {
+    signingInForAccess = false;
     pendingLogins.delete(loginId);
     loginResolvers.delete(loginId);
   }
