@@ -363,6 +363,29 @@ describe("Playlists and likes", () => {
     expect(await current()).toBeUndefined();
     await expect(createPlaylist(pod.fetch, root, "bad", "  ", "")).rejects.toThrow();
   });
+  it("is created with songs, loses several at once and gets them back in their places", async () => {
+    const { pod, tracks } = await fixture();
+    const [a, b, c] = tracks.map((t) => t.value) as [string, string, string];
+    let playlist = await createPlaylist(pod.fetch, root, "a", "Mix", "", [a, b, c, a]);
+    expect(playlist.tracks).toEqual([a, b, c, a]);
+    playlist = await editPlaylist(pod.fetch, root, playlist, { kind: "remove", position: [3, 1] });
+    expect(playlist.tracks).toEqual([a, c]);
+    playlist = await editPlaylist(pod.fetch, root, playlist, {
+      kind: "insert",
+      songs: [
+        { position: 3, track: a },
+        { position: 1, track: b },
+      ],
+    });
+    expect(playlist.tracks).toEqual([a, b, c, a]);
+    expect(listPlaylists(await loadLibrary(pod.fetch, root))[0]?.tracks).toEqual([a, b, c, a]);
+    // A place past the end of a playlist that is shorter by now is its end.
+    playlist = await editPlaylist(pod.fetch, root, playlist, {
+      kind: "insert",
+      songs: [{ position: 9, track: b }],
+    });
+    expect(playlist.tracks).toEqual([a, b, c, a, b]);
+  });
   it("surfaces conflicts, read failures and delete errors without overwriting", async () => {
     const { pod } = await fixture();
     const old = await createPlaylist(pod.fetch, root, "a", "A", "");

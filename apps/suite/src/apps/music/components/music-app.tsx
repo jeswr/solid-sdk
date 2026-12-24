@@ -35,6 +35,7 @@ import { playlistHref } from "../lib/navigation";
 import { smartId } from "../lib/smart/saved";
 import { MusicProvider, useMusic } from "../state/music-context";
 import { PlayerProvider } from "../state/player-context";
+import { useMusicSearchItems } from "../state/use-search-items";
 import { AddingStatus, AddMenu, AddMusicProvider } from "./add-files";
 import { MusicPlayer } from "./player";
 import { CreatePlaylist } from "./playlist-dialogs";
@@ -138,12 +139,18 @@ function Settings() {
 function Chrome({ children }: { children: ReactNode }) {
   const pathname = useRoutePathname();
   const music = useMusic();
+  useMusicSearchItems();
   return (
     <AppFrame
       app="music"
       flush
       sidebar={<Sidebar />}
-      search={{ placeholder: "Search in Music", action: "/music/search", scopeLabel: "in Music" }}
+      search={{
+        placeholder: "Search in Music",
+        action: "/music/search",
+        scopeLabel: "in Music",
+        suggest: true,
+      }}
     >
       <div className="mus-frame-body">
         <div className="mus-content">

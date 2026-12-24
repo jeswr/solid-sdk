@@ -36,11 +36,12 @@ import type { PodSession } from "../src/lib/session/pod-session";
 const mocks = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
-  toast: { error: mocks.error },
+  toast: Object.assign(vi.fn(), { error: mocks.error }),
 }));
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
 vi.mock("../src/apps/music/lib/browser/audio", () => ({
   mediaPlaybackState: vi.fn(),
+  mediaPosition: () => {},
   createAudioEngine: () => ({
     prepare: vi.fn(),
     load: vi.fn(),

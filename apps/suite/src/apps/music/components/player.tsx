@@ -39,7 +39,14 @@ import {
   VolumeX,
 } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useBackLayer } from "@/shell/lib/back-layer";
 import type { MusicTrack } from "../lib/data/library";
 import { formatDuration } from "../lib/library";
@@ -51,6 +58,7 @@ import { useElapsed, usePlayer, usePlayerFailure } from "../state/player-context
 import { Artwork } from "./artwork";
 import { useDrawnAround } from "./drawn";
 import { Like } from "./like";
+import { useReorder } from "./reorder";
 
 const time = (seconds: number) => formatDuration(Math.floor(Math.max(0, seconds)));
 
@@ -269,9 +277,9 @@ function Volume() {
   return (
     <div className="mus-volume">
       <IconButton
-        label={player.muted ? "Unmute" : "Mute"}
+        label={silent ? "Unmute" : "Mute"}
         variant="ghost"
-        onClick={() => player.setMuted(!player.muted)}
+        onClick={() => player.setMuted(!silent)}
       >
         {silent ? (
           <VolumeX size={18} aria-hidden="true" />
@@ -346,10 +354,10 @@ function Sleep() {
 function QueueList() {
   const player = usePlayer();
   const { entries, currentId } = player.queue;
-  const dragged = useRef<string | undefined>(undefined);
+  /** Puts back what was just cleared. A message with Undo would be out of reach under this panel. */
+  const [undo, setUndo] = useState<() => void>();
   const list = useRef<HTMLOListElement>(null);
   const clear = useRef<HTMLButtonElement>(null);
-  const [over, setOver] = useState<number>();
   const [announcement, setAnnouncement] = useState("");
   const moving = useRef(false);
   useEffect(() => {
@@ -369,6 +377,10 @@ function QueueList() {
     setAnnouncement(`Moved song to position ${index + 1}`);
     focus(id);
   }
+  const { landing, start } = useReorder(list, (from, to) => {
+    const entry = entries[from];
+    if (entry) move(entry.id, to);
+  });
   const playing = entries.findIndex((entry) => entry.id === currentId);
   const { from, to, end, earlier } = useDrawnAround(entries.length, playing);
   const left = entries.slice(playing + 1).reduce((s, e) => s + (e.track.durationSeconds ?? 0), 0);
@@ -385,16 +397,38 @@ function QueueList() {
                 ? `${entries.length - playing - 1} next · ${formatDuration(left)}`
                 : "Last song"}
             </span>
-            <Button
-              ref={clear}
-              variant="ghost"
-              onClick={() => {
-                player.clear();
-                setAnnouncement("Queue cleared");
-              }}
-            >
-              Clear queue
-            </Button>
+            {entries.length > 1 ? (
+              <Button
+                ref={clear}
+                variant="ghost"
+                onClick={() => {
+                  const back = player.keepCurrent();
+                  setUndo(() => back);
+                  setAnnouncement("Queue cleared");
+                }}
+              >
+                Clear queue
+              </Button>
+            ) : (
+              <span>
+                {undo && (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      undo();
+                      setUndo(undefined);
+                      setAnnouncement("Queue restored");
+                      focus(undefined);
+                    }}
+                  >
+                    Undo
+                  </Button>
+                )}
+                <Button ref={clear} variant="ghost" onClick={player.clear}>
+                  Close player
+                </Button>
+              </span>
+            )}
           </div>
           {from > 0 && (
             <Button variant="ghost" onClick={earlier}>
@@ -413,33 +447,15 @@ function QueueList() {
                   aria-setsize={entries.length}
                   aria-current={current ? "true" : undefined}
                   data-played={i < playing ? "" : undefined}
-                  data-over={over === i ? "" : undefined}
-                  onDragOver={(event) => {
-                    if (!dragged.current) return;
-                    event.preventDefault();
-                    setOver(i);
-                  }}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    if (dragged.current) move(dragged.current, i);
-                    dragged.current = undefined;
-                    setOver(undefined);
-                  }}
+                  data-row={i}
+                  data-over={landing?.index === i ? landing.side : undefined}
                 >
                   <IconButton
                     data-queue-handle={entry.id}
                     className="mus-handle"
                     label={`Reorder ${track.title}, position ${i + 1}`}
                     variant="ghost"
-                    draggable
-                    onDragStart={(event) => {
-                      dragged.current = entry.id;
-                      event.dataTransfer.setData("text/plain", entry.id);
-                    }}
-                    onDragEnd={() => {
-                      dragged.current = undefined;
-                      setOver(undefined);
-                    }}
+                    onPointerDown={(event) => start(event, i)}
                     onKeyDown={(event) => {
                       const to = i + (event.key === "ArrowUp" ? -1 : 1);
                       if (
@@ -708,9 +724,28 @@ function PlayerMessage() {
   ) : null;
 }
 
+/** When the player first appears it takes room from the page: what was just pressed stays in view. */
+function useKeepInView(shown: boolean, bar: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const content = shown && bar.current?.parentElement?.querySelector(".mus-content");
+    if (!content) return;
+    const pressed = content.contains(document.activeElement)
+      ? document.activeElement
+      : content.querySelector(".mus-row[data-state]");
+    if (!pressed || !bar.current) return;
+    const { top, bottom } = pressed.getBoundingClientRect();
+    const edge = content.getBoundingClientRect().bottom;
+    // Only what the player has covered just now, not what was already out of sight.
+    if (bottom > edge && top < edge + bar.current.offsetHeight)
+      pressed.scrollIntoView?.({ block: "nearest" });
+  }, [shown, bar]);
+}
+
 export function MusicPlayer() {
   const player = usePlayer();
   const { current } = player;
+  const bar = useRef<HTMLElement>(null);
+  useKeepInView(Boolean(current), bar);
   const { failed, retry } = usePlayerFailure();
   return (
     <>
@@ -728,7 +763,7 @@ export function MusicPlayer() {
         {current && player.active ? `Now playing: ${current.title}, ${current.artist}` : ""}
       </p>
       {current ? (
-        <section className="mus-player" aria-label="Music player">
+        <section ref={bar} className="mus-player" aria-label="Music player">
           <div className="mus-player-identity">
             <NowPlaying
               trigger={

@@ -22,8 +22,10 @@ vi.mock("../src/apps/music/components/playlist-dialogs", () => ({ CreatePlaylist
 vi.mock("../src/apps/music/state/music-context", () => ({
   MusicProvider: ({ children }: { children: ReactNode }) => children,
   useMusic: () => ({
+    storage: "https://pod.test/",
     snapshot: {
-      library: { tracks: [] },
+      library: { tracks: [], albums: [], artists: [] },
+      history: [],
       playlists: [{ id: "urn:playlist:123", name: "Imported playlist" }],
       preferences: { value: { artwork: "none" } },
     },

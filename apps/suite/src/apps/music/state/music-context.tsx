@@ -44,6 +44,7 @@ import {
   createPlaylist,
   type DeletedPlaylist,
   deletePlaylist,
+  editedTracks,
   editPlaylist,
   listPlaylists,
   type MusicPlaylist,
@@ -93,9 +94,15 @@ interface MusicContextValue extends State {
   notice: string;
   refresh(): Promise<void>;
   like(id: string, loved: boolean): void;
-  create(name: string, description: string): Promise<string | undefined>;
+  create(
+    name: string,
+    description: string,
+    tracks?: readonly string[],
+  ): Promise<string | undefined>;
   /** Whether the change was saved. A failure has already been shown. */
   edit(playlist: MusicPlaylist, edit: PlaylistEdit): Promise<boolean>;
+  /** Takes the songs at these positions out of a playlist; the answer puts them back. */
+  takeOut(playlist: MusicPlaylist, positions: readonly number[]): Promise<Undo | undefined>;
   /** Deletes at once; the answer puts the playlist back. */
   remove(playlist: MusicPlaylist): Promise<Undo | undefined>;
   artwork(enabled: boolean): void;
@@ -158,13 +165,10 @@ export function optimisticPlaylist(
           ...(edit.name !== undefined ? { name: edit.name.trim() } : {}),
           ...(edit.description !== undefined ? { description: edit.description.trim() } : {}),
         };
+      if (edit.kind !== "move") return { ...playlist, tracks: editedTracks(playlist.tracks, edit) };
       const tracks = [...playlist.tracks];
-      if (edit.kind === "add") tracks.push(...edit.tracks);
-      else if (edit.kind === "remove") tracks.splice(edit.position, 1);
-      else {
-        const [track] = tracks.splice(edit.from, 1);
-        if (track) tracks.splice(edit.to, 0, track);
-      }
+      const [track] = tracks.splice(edit.from, 1);
+      if (track) tracks.splice(edit.to, 0, track);
       return { ...playlist, tracks };
     }),
   };
@@ -554,7 +558,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         loved ? "Added to Liked songs" : "Removed from Liked songs",
       );
     },
-    async create(name, description) {
+    async create(name, description, tracks) {
       let id: string | undefined;
       const key = crypto.randomUUID();
       const created = await mutate(
@@ -573,6 +577,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
             key,
             name,
             description,
+            tracks,
           );
           id = playlist.id;
           return {
@@ -638,6 +643,19 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         playlist.id,
         edit.kind === "move" || edit.kind === "remove",
       );
+    },
+    async takeOut(playlist, positions) {
+      const songs = positions.flatMap((position) => {
+        const track = playlist.tracks[position];
+        return track ? [{ position, track }] : [];
+      });
+      if (!(await value.edit(playlist, { kind: "remove", position: positions }))) return undefined;
+      return async () => {
+        // The playlist can have changed since, so the songs join what is in it now.
+        const now = baseline.current?.playlists.find(({ id }) => id === playlist.id);
+        if (!now || !(await value.edit(now, { kind: "insert", songs })))
+          throw new Error("The songs were not put back");
+      };
     },
     async remove(playlist) {
       let deleted: DeletedPlaylist | undefined;

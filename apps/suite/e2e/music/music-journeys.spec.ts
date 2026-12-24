@@ -1,0 +1,268 @@
+// AUTHORED-BY Claude Opus 5.6
+// What people do most in a music app, from the first press to the result.
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { seedDemoSession } from "../demo-session";
+
+test.use({ locale: "en" });
+test.beforeEach(async ({ page }) => {
+  await seedDemoSession(page);
+});
+const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 640;
+const rows = (page: Page) => page.locator(".mus-row");
+const titles = (list: Locator) => list.locator("strong").allTextContents();
+const player = (page: Page) => page.getByRole("region", { name: "Music player", exact: true });
+const toolbar = (page: Page) => page.getByRole("toolbar", { name: "Selected songs", exact: true });
+async function open(page: Page, path: string, title: string) {
+  await page.goto(path);
+  await expect(page.getByRole("heading", { level: 1, name: title, exact: true })).toBeVisible();
+  await expect(rows(page).first()).toBeVisible();
+}
+async function openPlaylist(page: Page, name: string) {
+  await page.goto("/music/playlists");
+  await page
+    .locator(".mus-content")
+    .getByRole("link", { name: new RegExp(name) })
+    .click();
+  await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+  await expect(rows(page).first()).toBeVisible();
+}
+async function play(page: Page, row: Locator) {
+  if (isPhone(page)) await row.locator(".mus-track-name strong").click();
+  else await row.dblclick();
+  await expect(row).toHaveAttribute("data-state", "playing");
+}
+async function menu(page: Page, row: Locator, entry: string) {
+  await row.getByRole("button", { name: /^More actions for / }).click();
+  await page.getByRole("menuitem", { name: entry, exact: true }).click();
+}
+/** Drag a row by its handle onto another one, with a finger where the screen is touched. */
+async function drag(page: Page, handle: Locator, target: Locator) {
+  const from = await handle.boundingBox();
+  const to = await target.boundingBox();
+  if (!from || !to) throw new Error("Not on the page");
+  const x = from.x + from.width / 2;
+  const start = from.y + from.height / 2;
+  const end = to.y + to.height / 2;
+  const points = Array.from({ length: 8 }, (_, i) => start + ((end - start) * (i + 1)) / 8);
+  if (await page.evaluate(() => navigator.maxTouchPoints > 0)) {
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: y === undefined ? [] : [{ x, y }],
+      });
+    await touch("touchStart", start);
+    for (const y of points) await touch("touchMove", y);
+    await touch("touchEnd");
+  } else {
+    await page.mouse.move(x, start);
+    await page.mouse.down();
+    for (const y of points) await page.mouse.move(x, y);
+    await page.mouse.up();
+  }
+}
+
+test("typing in the search box lists artists, albums, playlists and songs at once", async ({
+  page,
+}) => {
+  await page.goto("/music");
+  await expect(rows(page).first()).toBeVisible();
+  if ((page.viewportSize()?.width ?? 0) < 768)
+    await page.getByRole("button", { name: "Search in Music", exact: true }).click();
+  const box = page.getByRole("searchbox").first();
+  await box.click();
+  await box.pressSequentially("so");
+  const found = page.getByRole("list", { name: "Matches in Music" }).getByRole("link");
+  await expect(found.first()).toContainText("Sol Anara");
+  await expect(found.nth(1)).toContainText("Soft Horizons");
+  await box.fill("deep");
+  await expect(found).toHaveCount(1);
+  await expect(found).toContainText("Playlist");
+  await found.click();
+  await expect(page.getByRole("heading", { level: 1, name: "Deep focus" })).toBeVisible();
+});
+
+test("several songs go into a new playlist, some of them are taken out, and Undo brings them back", async ({
+  page,
+}) => {
+  await open(page, "/music/tracks", "Songs");
+  const all = await titles(rows(page));
+  // On a phone a tap in this menu used to play the song as well.
+  await menu(page, rows(page).nth(1), "Select");
+  await expect(player(page)).toHaveCount(0);
+  await expect(rows(page).nth(1).getByRole("checkbox")).toBeFocused();
+  await rows(page)
+    .nth(4)
+    .locator("strong")
+    .click({ modifiers: ["Shift"] });
+  await expect(toolbar(page).getByRole("status")).toHaveText("4 selected");
+  await toolbar(page).getByRole("button", { name: "Add to playlist", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Add to playlist", exact: true });
+  await dialog.getByRole("button", { name: "New playlist", exact: true }).click();
+  await dialog.getByRole("textbox", { name: "New playlist" }).fill("Long drive");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Added to Long drive")).toBeVisible();
+  await expect(toolbar(page)).toHaveCount(0);
+
+  await openPlaylist(page, "Long drive");
+  await expect(rows(page).locator("strong")).toHaveText(all.slice(1, 5));
+  await menu(page, rows(page).nth(0), "Select");
+  await rows(page).nth(2).locator("strong").click();
+  await toolbar(page).getByRole("button", { name: "Remove from playlist", exact: true }).click();
+  await expect(rows(page)).toHaveCount(2);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(rows(page).locator("strong")).toHaveText(all.slice(1, 5));
+  await expect(page.locator(".mus-save")).toBeHidden();
+  await page.reload();
+  await expect(rows(page).locator("strong")).toHaveText(all.slice(1, 5));
+
+  // The same song is not put in twice without asking.
+  await menu(page, rows(page).nth(0), "Add to playlist…");
+  await page
+    .getByRole("dialog", { name: "Add to playlist", exact: true })
+    .getByRole("button", { name: /^Long drive/ })
+    .click();
+  const twice = page.getByRole("dialog", { name: "Already in Long drive", exact: true });
+  await twice.getByRole("button", { name: "Back", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(rows(page)).toHaveCount(4);
+});
+
+test("Escape and Select all while choosing songs", async ({ page }) => {
+  await open(page, "/music/tracks", "Songs");
+  await menu(page, rows(page).first(), "Select");
+  await toolbar(page).getByRole("button", { name: "Select all", exact: true }).click();
+  await expect(toolbar(page).getByRole("status")).toHaveText(
+    `${await rows(page).count()} selected`,
+  );
+  await page.keyboard.press("Escape");
+  await expect(toolbar(page)).toHaveCount(0);
+  await expect(rows(page).getByRole("checkbox")).toHaveCount(0);
+});
+
+test("a playlist and the queue are put in order by dragging, by mouse or finger", async ({
+  page,
+}) => {
+  await openPlaylist(page, "After hours");
+  const before = await titles(rows(page));
+  // A phone shows the handles once asked to.
+  if (isPhone(page)) await page.getByRole("button", { name: "Change order", exact: true }).click();
+  else await rows(page).nth(0).hover();
+  await drag(page, rows(page).nth(0).locator(".mus-handle"), rows(page).nth(2));
+  const moved = [before[1], before[2], before[0], ...before.slice(3)] as string[];
+  await expect(rows(page).locator("strong")).toHaveText(moved);
+  await expect(page.locator(".mus-save")).toBeHidden();
+  await page.reload();
+  await expect(rows(page).locator("strong")).toHaveText(moved);
+
+  await play(page, rows(page).nth(0));
+  await player(page).getByRole("button", { name: "Expand player", exact: true }).click();
+  const now = page.getByRole("dialog", { name: "Now playing", exact: true });
+  await now.getByRole("button", { name: "Queue", exact: true }).click();
+  const queue = now.getByRole("list", { name: "Songs in the queue" }).getByRole("listitem");
+  await drag(page, queue.nth(3).locator(".mus-handle"), queue.nth(1));
+  await expect(queue.locator("strong")).toHaveText([
+    moved[0],
+    moved[3],
+    moved[1],
+    moved[2],
+    ...moved.slice(4),
+  ] as string[]);
+  // Clearing the queue used to stop the music, with no way back.
+  await now.getByRole("button", { name: "Clear queue", exact: true }).click();
+  await expect(queue).toHaveCount(1);
+  await expect(now.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await now.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(queue).toHaveCount(moved.length);
+});
+
+test("shuffle plays every song from here on, and is still on after a reload", async ({ page }) => {
+  await openPlaylist(page, "After hours");
+  const list = await titles(rows(page));
+  // It used to leave songs before the current one, where they were never played.
+  await play(page, rows(page).nth(4));
+  const expand = () =>
+    player(page).getByRole("button", { name: "Expand player", exact: true }).click();
+  const now = page.getByRole("dialog", { name: "Now playing", exact: true });
+  const shuffle = now.getByRole("button", { name: "Shuffle", exact: true });
+  const queue = now.getByRole("list", { name: "Songs in the queue" }).getByRole("listitem");
+  await expand();
+  await now.getByRole("button", { name: "Queue", exact: true }).click();
+  await shuffle.click();
+  await expect(queue.first()).toHaveAttribute("aria-current", "true");
+  await expect(queue.first()).toContainText(list[4] as string);
+  const order = await titles(queue);
+  expect(order.toSorted()).toEqual(list.toSorted());
+  await page.reload();
+  await expect(player(page)).toContainText(list[4] as string);
+  await expand();
+  await now.getByRole("button", { name: "Queue", exact: true }).click();
+  await expect(shuffle).toHaveAttribute("aria-pressed", "true");
+  await expect(queue.locator("strong")).toHaveText(order);
+  await shuffle.click();
+  await expect(queue.locator("strong")).toHaveText(list);
+});
+
+test("the volume and the lock screen follow the player", async ({ page }) => {
+  await page.addInitScript(() => {
+    const told: unknown[] = [];
+    const set = navigator.mediaSession.setPositionState.bind(navigator.mediaSession);
+    navigator.mediaSession.setPositionState = (state) => {
+      told.push(state);
+      set(state);
+    };
+    Object.assign(window, { told });
+  });
+  await open(page, "/music/tracks", "Songs");
+  await play(page, rows(page).nth(1));
+  const last = () =>
+    page.evaluate(
+      () => (window as unknown as { told: MediaPositionState[] }).told.at(-1) as MediaPositionState,
+    );
+  await expect.poll(async () => (await last())?.duration ?? 0).toBeGreaterThan(60);
+  await player(page).getByRole("button", { name: "Expand player", exact: true }).click();
+  const now = page.getByRole("dialog", { name: "Now playing", exact: true });
+  await now.getByRole("slider", { name: "Seek" }).focus();
+  await page.keyboard.press("PageDown");
+  await page.keyboard.press("PageUp");
+  await page.keyboard.press("PageUp");
+  await expect.poll(async () => (await last()).position ?? 0).toBeGreaterThan(15);
+  await page.keyboard.press("Escape");
+  // Phones have their own volume buttons.
+  if ((page.viewportSize()?.width ?? 0) <= 1100) return;
+  const volume = player(page).getByRole("slider", { name: "Volume" });
+  await volume.focus();
+  for (let i = 0; i < 3; i++) await page.keyboard.press("PageDown");
+  const left = await volume.getAttribute("aria-valuenow");
+  expect(Number(left)).toBeLessThan(0.6);
+  await page.reload();
+  await expect(volume).toHaveAttribute("aria-valuenow", left as string);
+  expect(await page.evaluate(() => document.querySelector("audio")?.volume)).toBe(Number(left));
+});
+
+test("the song that was pressed stays in view when the player appears", async ({ page }) => {
+  await page.goto("/music/tracks");
+  await expect(rows(page).first()).toBeVisible();
+  // The row at the very bottom of the page, just above where the player will be.
+  const index = await page.evaluate(() => {
+    const content = document.querySelector(".mus-content") as HTMLElement;
+    const { bottom } = content.getBoundingClientRect();
+    return [...document.querySelectorAll(".mus-row")].findLastIndex(
+      (row) => row.getBoundingClientRect().bottom <= bottom,
+    );
+  });
+  const button = rows(page)
+    .nth(index)
+    .getByRole("button", { name: /^Play / });
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await expect(player(page)).toBeVisible();
+  const pressed = rows(page)
+    .nth(index)
+    .getByRole("button", { name: /^Pause / });
+  await expect(pressed).toBeFocused();
+  const box = await rows(page).nth(index).locator("strong").boundingBox();
+  const bar = await player(page).boundingBox();
+  if (!box || !bar) throw new Error("Not on the page");
+  expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
+});

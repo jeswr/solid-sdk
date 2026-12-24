@@ -56,6 +56,7 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 }));
 vi.mock("../src/apps/music/lib/browser/audio", () => ({
   mediaPlaybackState: vi.fn(),
+  mediaPosition: () => {},
   mediaSession: () => () => {},
   createAudioEngine: (_fetch: unknown, _root: string, update: (status: AudioStatus) => void) => {
     const now = { elapsed: 0, duration: 0, listened: 0, error: "" };

@@ -30,6 +30,7 @@ vi.mock("@/shell/session/accounts-context", () => ({ useOptionalAccounts: () => 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("../src/apps/music/lib/browser/audio", () => ({
   mediaPlaybackState: vi.fn(),
+  mediaPosition: () => {},
   createAudioEngine: () => ({
     prepare: vi.fn(),
     load: vi.fn(),
