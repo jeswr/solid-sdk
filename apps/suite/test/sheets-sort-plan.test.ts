@@ -85,6 +85,7 @@ describe("formulas that a new order unsettles", () => {
     ["two columns, written out", at("C10", "=C2+B3+C4+C5+C6+C7+C8+C9"), 1],
     ["ranges, added", at("C10", "=C2:C5+C6"), 1],
     ["a whole row and a cell", at("C10", "=3:3+C2"), 1],
+    ["cells across a row, added", at("C10", "=B2:C2+C3"), 1],
     ["another sheet and a cell", at("C10", "=Hours!C2+C3"), 1],
     ["a difference", at("C10", "=C2-C3"), 1],
     ["one row, from elsewhere", at("F1", "=C3"), 1],
