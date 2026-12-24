@@ -24,6 +24,7 @@ test("a new account logs its first visit, and is warned about nothing", async ({
   await visit.getByLabel("Add the leaving time later").click();
   await visit.getByRole("button", { name: "Add the place you visited" }).click();
   const add = page.getByRole("dialog", { name: "New place" });
+  await add.getByRole("button", { name: "Set the position another way" }).click();
   await add.getByLabel("Name", { exact: true }).fill("The orchard");
   await add.getByLabel("Or paste coordinates or a map link").fill("51.5, -0.1");
   await add.getByRole("button", { name: "Save place" }).click();
