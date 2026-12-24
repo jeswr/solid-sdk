@@ -2,7 +2,6 @@
 // AUTHORED-BY Codex GPT-6
 import { describe, expect, it, vi } from "vitest";
 import {
-  decodeFile,
   parseVCards,
   readVCards,
   serializeVCards,
@@ -497,7 +496,7 @@ describe("malformed input", () => {
   });
 
   it.each([
-    ["an unknown version", wrap("", "1.0")],
+    ["an old version", wrap("", "2.1")],
     ["a malformed line", wrap("broken")],
     ["a malformed quoted-printable header", wrap("bad.name.extra;ENCODING=QUOTED-PRINTABLE:a=\nb")],
     ["a card cut short", "BEGIN:VCARD\nVERSION:4.0\nFN:Cut"],
@@ -553,136 +552,5 @@ describe("malformed input", () => {
         ]),
       ).toThrow("v3 parameter");
     }
-  });
-});
-
-// AUTHORED-BY Claude Opus 5.6
-describe("cards as phones and address books write them", () => {
-  const old = (fields: string) => `BEGIN:VCARD\r\nVERSION:2.1\r\n${fields}\r\nEND:VCARD\r\n`;
-  const only = (text: string) => {
-    const { cards, skipped } = readVCards(text);
-    expect([cards.length, skipped]).toEqual([1, 0]);
-    return cards[0] as (typeof cards)[number];
-  };
-  it("reads Android's vCard 2.1: bare types, quoted-printable and soft line breaks", () => {
-    const card = only(
-      old(
-        [
-          "N;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=4F=E2=80=99Brien;S=C3=A9=",
-          "=61n;;;",
-          "FN;QUOTED-PRINTABLE:S=C3=A9an O=27Brien",
-          "TEL;CELL;PREF:07701100000",
-          "NOTE;ENCODING=8BIT:Plain",
-          "ADR;HOME;QUOTED-PRINTABLE:;;1 High St=0AFlat 3;Leeds;;LS1 1AA;UK",
-        ].join("\r\n"),
-      ),
-    );
-    expect(card).toMatchObject({
-      version: "3.0",
-      fn: "Séan O'Brien",
-      n: { family: ["O’Brien"], given: ["Séan"] },
-      tels: [{ value: "07701100000", parameters: { TYPE: ["cell", "pref"] } }],
-      note: "Plain",
-      addresses: [{ value: { street: ["1 High St\nFlat 3"] } }],
-    });
-    // Only an import reads the old version; what this app writes is 3.0 or 4.0.
-    expect(() => parseVCards(old("FN:Old"))).toThrow("VERSION");
-  });
-  it("reads old text in the Western European encoding when it isn't what it says", () => {
-    expect(only(old("FN;ENCODING=QUOTED-PRINTABLE:Zo=EB")).fn).toBe("Zoë");
-  });
-  it("keeps a picture's bytes, folded or not, and never mistakes a link for one", () => {
-    const photo = (field: string, version = "3.0") =>
-      only(`BEGIN:VCARD\nVERSION:${version}\nFN:A\n${field}\nEND:VCARD`).details.photo;
-    expect(photo("PHOTO;ENCODING=BASE64;JPEG:/9j/\nQUJD\nREU=\n", "2.1")).toBe("/9j/QUJDREU=");
-    expect(photo("PHOTO;ENCODING=b;TYPE=JPEG:/9j/\n QUJD")).toBe("/9j/QUJD");
-    expect(photo("PHOTO;VALUE=binary:QUJD\nPHOTO;ENCODING=b:REVG")).toBe("QUJD");
-    expect(photo("PHOTO:data:image/jpeg;base64\\,QUJD", "4.0")).toBe("QUJD");
-    expect(photo("PHOTO:https://example.org/a.jpg")).toBeUndefined();
-  });
-  it("reads a long picture without copying it again for each of its lines", () => {
-    const lines = Array.from({ length: 40_000 }, () => ` ${"QUJD".repeat(18)}`);
-    const started = performance.now();
-    const card = only(old(["FN:A", "PHOTO;ENCODING=BASE64:", ...lines].join("\r\n")));
-    expect(card.details.photo).toHaveLength(40_000 * 72);
-    expect(performance.now() - started).toBeLessThan(5_000);
-  });
-  it("gives what has no place of its own, with the names people chose", () => {
-    const { details } = only(
-      [
-        "BEGIN:VCARD",
-        "VERSION:3.0",
-        "PRODID:-//Apple Inc.//iPhone OS 17.5.1//EN",
-        "FN:Ann",
-        "NICKNAME:Annie",
-        "NICKNAME:Nan",
-        "UID:urn:uuid:1",
-        "item1.TEL:123",
-        "item1.X-ABLabel:Summer house",
-        "item2.X-ABDATE:20100612",
-        "item2.X-ABLabel:_$!<Anniversary>!$_",
-        "X-ABLABEL:no group",
-        "item3.X-NOTHING:;;",
-        "item3.ROLE:Lead",
-        "GENDER:F;woman",
-        "X-SOCIALPROFILE;TYPE=twitter:https://social.example/ann",
-        "KEY;ENCODING=b:QUJD",
-        "X-ANDROID-CUSTOM:vnd.android.cursor.item/nickname;Ann-Marie;1;;",
-        "END:VCARD",
-      ].join("\n"),
-    );
-    expect(details).toEqual({
-      uid: "urn:uuid:1",
-      nickname: "Annie",
-      labels: { item1: "Summer house", item2: "Anniversary" },
-      other: [
-        { name: "X-ABDATE", value: "20100612", types: [], label: "Anniversary" },
-        { name: "ROLE", value: "Lead", types: [] },
-        { name: "GENDER", value: "F, woman", types: [] },
-        { name: "X-SOCIALPROFILE", value: "https://social.example/ann", types: ["twitter"] },
-        { name: "KEY", value: "", types: [] },
-      ],
-    });
-  });
-  it("reads Android's own nicknames, dates and relations", () => {
-    const custom = (value: string) =>
-      only(old(`FN:A\r\nX-ANDROID-CUSTOM:vnd.android.cursor.item/${value}`)).details;
-    expect(custom("nickname;Bob;1;;").nickname).toBe("Bob");
-    expect(custom("contact_event;2010-06-12;1;").other[0]).toMatchObject({ name: "ANNIVERSARY" });
-    expect(custom("contact_event;1990-06-12;3;").other[0]).toMatchObject({ name: "BDAY" });
-    expect(custom("contact_event;2010-06-12;0;Moved in;").other).toEqual([
-      { name: "DATE", value: "2010-06-12", types: [], label: "Moved in" },
-    ]);
-    expect(custom("relation;Jo;14;;").other[0]).toMatchObject({ name: "RELATED", value: "Jo" });
-    expect(custom("something;x").other[0]).toMatchObject({ name: "OTHER", value: "x" });
-    expect(custom("relation").other).toEqual([]);
-  });
-  it("tells a group from a person", () => {
-    const group = (kind: string, member: string) =>
-      only(`BEGIN:VCARD\nVERSION:3.0\nFN:Club\n${kind}\n${member}\nEND:VCARD`).details.members;
-    expect(group("KIND:group", "MEMBER:urn:uuid:1")).toEqual(["urn:uuid:1"]);
-    expect(
-      group("X-ADDRESSBOOKSERVER-KIND:Group", "X-ADDRESSBOOKSERVER-MEMBER:urn:uuid:2"),
-    ).toEqual(["urn:uuid:2"]);
-    expect(group("KIND:individual", "NOTE:x")).toBeUndefined();
-  });
-  it("keeps a card without a full name, or with too many parts in an address", () => {
-    const card = only(old("ADR:;;1;Leeds;;;UK;Earth"));
-    expect(card.fn).toBe("");
-    expect(card.addresses[0]?.value.country).toEqual(["UK", "Earth"]);
-  });
-  it.each([
-    ["UTF-8 with a mark", [0xef, 0xbb, 0xbf, 0x5a, 0xc3, 0xab]],
-    ["UTF-8", [0x5a, 0xc3, 0xab]],
-    ["UTF-16", [0xff, 0xfe, 0x5a, 0, 0xeb, 0]],
-    ["UTF-16 with the other mark", [0xfe, 0xff, 0, 0x5a, 0, 0xeb]],
-    ["UTF-16 without a mark", [0x5a, 0, 0xeb, 0]],
-    ["UTF-16 the other way round", [0, 0x5a, 0, 0xeb]],
-    ["Windows-1252", [0x5a, 0xeb]],
-  ])("reads a file in %s", (_, bytes) => {
-    expect(decodeFile(Uint8Array.from(bytes))).toBe("Zë");
-  });
-  it("reads an empty file as nothing", () => {
-    expect(decodeFile(new Uint8Array())).toBe("");
   });
 });

@@ -43,20 +43,13 @@ Paging is stable over the loaded snapshot; it does not imply server paging.
 `setRead`, `setLabel`, `setStarred` and
 `setPlaces` persist conditional mutations. Stars are collection membership; read state is
 `schema:dateRead`. Membership is maintained as folder `schema:hasPart` and message
-`sioc:has_container`, preserving other labels. They all go through `changeMessages` (`changes.ts`),
-which takes many messages and saves each document once: every message, and the list of every folder
-they join or leave. A save that finds a newer version makes the same change again on that version.
-The result names what failed and why; the rest is done.
-
-`MailStore.keep()` turns on a cache of the documents read (`kept.ts`). `changed(url)` drops one;
-`doubt()` has each compared with its folder's listing (time and size) before it is used again. A
-kept copy is only for showing and for starting a conditional save: the pod refuses an outdated one.
+`sioc:has_container`, preserving other labels. Cross-document writes are sequential.
 
 A message is kept in at most one *place*: Inbox, Archive, Spam or Trash (`filing.ts`). `setPlaces`
 lists it in the new place before it leaves the old one, so an interrupted move shows it twice and
 never nowhere; repeating the move finishes it. Sent, Starred and labels are not places: they stay
 on a message in Trash or Spam, but paging, counts, search and suggestions show such mail only in
-Trash or Spam itself. `deleteMessages` deletes only messages kept in the place it is given, Trash
+Trash or Spam itself. `deleteForever` deletes only a message kept in the place it is given, Trash
 or Spam; any other message only leaves that place's list. The message document goes first, under
 its validator, so a message put back meanwhile keeps its files. Its own `.eml` and the files stored
 under its own name follow, never another address the document lists, then its conversation and
@@ -67,13 +60,7 @@ instead of adding a copy. `updateDraft` returns the new version even when refili
 fails; the next save repeats both.
 
 `importMbox(chunks, storageRoot, account, mintId)` is an async generator over mboxrd bytes,
-including extracted Gmail Takeout mbox files, or over several files (`MailSource`), each a mailbox
-or one saved message (`.eml`). `import-hints.ts` holds what mail apps say outside the message: a
-date from `Received` or the separator line when `Date` can't be read (none at all leaves the
-message undated), and, without Gmail labels, the folder and read state from the person's own
-addresses, `X-Mozilla-Status`, `Status` and the name of the mailbox file. `persistImportedMail`
-never overwrites: a message stored before fails with `AlreadyImportedError`, once anything an
-interrupted import left out of its conversation and folders is added. It decodes MIME with postal-mime, honors
+including extracted Gmail Takeout mbox files. It decodes MIME with postal-mime, honors
 References/In-Reply-To, handles Gmail labels/status, and yields one message plus raw `.eml`
 bytes and attachment binaries. RFC 822 source is preserved after mboxrd unquoting. Each message
 retains decoded HTML as inert `bodyHtml` (`schema:articleBody`); `body` prefers plain text and

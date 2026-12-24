@@ -16,7 +16,6 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { Forward } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useId, useMemo, useRef, useState } from "react";
 import { boundedBlob } from "@/apps/drive/lib/preview/image-resolver";
 import { encodeRef } from "@/lib/refs";
@@ -27,6 +26,7 @@ import { attachmentLabel, filesToCopy, messageLine, personLabel, withCopies } fr
 import { useChat, useRoomSummaries, useRooms } from "../state/chat-context";
 import { directPartner, RoomAvatar } from "./avatar";
 import { RoomName } from "./chat-app";
+import { openRoom } from "./room-link";
 import { useHiddenRoom } from "./safety";
 
 /** Conversations one message goes to at once: each may need its own copy of large files. */
@@ -115,7 +115,6 @@ export function ForwardDialog({
   onClose: () => void;
 }) {
   const { client, send } = useChat();
-  const router = useRouter();
   const { targets, failed, retry, nameOf } = useTargets();
   const offline = useConnectionState() !== "online";
   const id = useId();
@@ -180,7 +179,7 @@ export function ForwardDialog({
           ? `Forwarded to ${names(sent)}`
           : `Forwarded to ${sent.length} conversations`,
         sent.length === 1 && first !== room
-          ? { action: { label: "Open", onClick: () => router.push(`/chat/r/${encodeRef(first)}`) } }
+          ? { action: { label: "Open", onClick: () => openRoom(`/chat/r/${encodeRef(first)}`) } }
           : undefined,
       );
     if (!missed.length) {

@@ -16,6 +16,7 @@ import { useAsync, useChat, useRooms } from "../state/chat-context";
 import { messageHref } from "../state/search-items";
 import { ChatFailure, PersonName } from "./chat-app";
 import { GoToDateButton } from "./past-messages";
+import { RoomLink } from "./room-link";
 import { starredHref } from "./starred";
 
 function Snippet({ snippet }: { snippet: SearchSnippet }) {
@@ -93,7 +94,7 @@ function RoomSearch({ room, term }: { room: string; term: string }) {
         </form>
       </search>
       <p className="chat-search-links">
-        <Link href={`/chat/r/${encodeRef(room)}`}>Back to the conversation</Link>
+        <RoomLink href={`/chat/r/${encodeRef(room)}`}>Back to the conversation</RoomLink>
         <Link href={`/chat/search${term ? `?${new URLSearchParams({ q: term })}` : ""}`}>
           Search all conversations
         </Link>
@@ -229,7 +230,7 @@ export function ChatSearchPage({
               <ul className="chat-search-results" aria-label="Search results">
                 {data.results.map(({ room, message, snippet }) => (
                   <li key={message.id}>
-                    <Link className="chat-search-result" href={messageHref(room.url, message)}>
+                    <RoomLink className="chat-search-result" href={messageHref(room.url, message)}>
                       <span className="chat-search-meta">
                         <strong>
                           <PersonName webId={message.author ?? ""} />
@@ -243,7 +244,7 @@ export function ChatSearchPage({
                         </time>
                       </span>
                       <Snippet snippet={snippet} />
-                    </Link>
+                    </RoomLink>
                   </li>
                 ))}
               </ul>

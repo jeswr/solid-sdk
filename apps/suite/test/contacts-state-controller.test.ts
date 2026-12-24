@@ -457,33 +457,26 @@ describe("Contacts optimistic conditional mutations", () => {
     );
     pod.files.delete(BOOK);
     await controller.refresh();
-    const writes = pod.writes.length;
-    // Its lists are still there and not empty: they are neither taken over nor replaced.
     await expect(controller.create({ name: "Missing book" })).rejects.toThrow(
-      "An existing contacts index is not empty.",
+      "Create an address book first",
     );
-    expect(pod.writes).toHaveLength(writes);
   });
-  // A failed registration used to stop the setup with a message and a "Retry registration" step.
-  it("creates a missing book although it can't be registered yet, and registers it on the next visit", async () => {
-    const { controller, pod, errors, storage } = await controllerSetup();
+  it("creates and registers a missing book and can retry registration after a partial operation", async () => {
+    const { controller, pod } = await controllerSetup();
     pod.files.delete(BOOK);
     pod.files.delete(PEOPLE);
     pod.files.delete(`${ROOT}contacts/groups.ttl`);
-    pod.seed(INDEX, "<> a <http://www.w3.org/ns/solid/terms#TypeIndex>.");
     await controller.refresh();
     pod.fail = (url, method) =>
       url === INDEX && method === "PUT" ? new Response(null, { status: 412 }) : undefined;
-    await controller.createBook();
+    await expect(controller.createBook()).rejects.toThrow();
     expect(controller.getSnapshot().status).toBe("ready");
     expect(controller.getSnapshot().data.registrationPending).toBe(true);
     expect(pod.files.has(BOOK)).toBe(true);
     pod.fail = undefined;
-    const next = new ContactsController(pod.fetch, ROOT, WEBID, errors, () => storage);
-    await next.refresh();
-    await vi.waitFor(() => expect(pod.files.get(INDEX)?.body).toContain("contacts-"));
-    await vi.waitFor(() => expect(next.getSnapshot().data.registrationPending).toBe(false));
-    expect(errors).not.toHaveBeenCalled();
+    await controller.createBook();
+    expect(pod.files.get(INDEX)?.body).toContain("contacts-");
+    expect(controller.getSnapshot().data.registrationPending).toBe(false);
   });
   it.each([
     GROUPS,

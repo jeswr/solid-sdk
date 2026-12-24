@@ -14,7 +14,7 @@ import {
   SYSTEM_KEYS,
 } from "../src/apps/mail/lib/client";
 import { documentOf, MailError, mailDocument, TypeIndexDataset } from "../src/apps/mail/lib/model";
-import { SearchQueryError } from "../src/apps/mail/lib/search";
+import { parseQuery, SearchQueryError } from "../src/apps/mail/lib/search";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { mailboxChunks, mailboxFixture } from "./fixtures/mail-mbox";
@@ -156,8 +156,7 @@ describe("MailClient demo pod integration", () => {
     const results = await client.search(account, "");
     expect(results).toHaveLength(10);
     expect(results[0]!.latest.getTime()).toBeGreaterThan(results[1]!.latest.getTime());
-    // Not an operator, so it is looked for as it stands.
-    expect(await client.search(account, "unknown:bad")).toEqual([]);
+    await expect(client.search(account, "unknown:bad")).rejects.toBeInstanceOf(SearchQueryError);
     await expect(client.search(account, "", 0)).rejects.toThrow("Invalid search limit");
   });
   it("searches past a folder member whose document is gone, and still reports access failures", async () => {
@@ -289,11 +288,10 @@ describe("Mailbox streaming and recovery", () => {
     expect(result).toMatchObject({ messages: 4, failed: 1, aborted: false });
     expect(result.failures[0]?.error).toBeInstanceOf(MailError);
   });
-  it("continues past malformed per-message MIME while preserving References and raw byte encodings", async () => {
+  it("continues past malformed per-message MIME dates while preserving References and raw byte encodings", async () => {
     const { client } = setup();
     const malformed = mailboxFixture(1)
-      // An unreadable date is no reason to lose a message; headers without end are.
-      .replace(/^Date:.*$/m, `X-Long: ${"x".repeat(3 * 1024 * 1024)}`)
+      .replace(/^Date:.*$/m, "Date: invalid")
       .replaceAll("sample-0@", "broken@");
     const result = await client.importMailbox(account, bytes(malformed + mailboxFixture(5)));
     expect(result).toMatchObject({ messages: 5, failed: 1 });
@@ -367,8 +365,13 @@ describe("Folder keys and error copy", () => {
   it("maps every model code and safe query errors to readable copy", () => {
     for (const code of ["not-found", "forbidden", "conflict", "no-validator", "http"] as const)
       expect(mailErrorMessage(new MailError(code, 0))).not.toContain("Mail operation failed");
-    // Words for developers are never shown.
-    expect(mailErrorMessage(new SearchQueryError("invalid-ast"))).toContain("Couldn't finish");
+    let queryError: unknown;
+    try {
+      parseQuery("bad:query");
+    } catch (error) {
+      queryError = error;
+    }
+    expect(mailErrorMessage(queryError)).toBe((queryError as Error).message);
     expect(mailErrorMessage(new MailFileError())).toContain("Takeout .zip");
     expect(mailErrorMessage(new RangeError("Mail message exceeds import limit"))).toContain(
       "25 MiB",

@@ -25,10 +25,8 @@ import {
   Mail,
   MapPin,
   MessageCircle,
-  MessageSquareText,
   Pencil,
   Phone,
-  Printer,
   Star,
   Trash2,
 } from "lucide-react";
@@ -45,9 +43,7 @@ import {
   homeCountry,
   messageHref,
   projectContact,
-  textHref,
 } from "../state/data";
-import { useHoldsPhoto } from "../state/use-photo";
 import { useForgetRecent } from "../state/use-recent";
 import { useUsage } from "../state/use-usage";
 import { downloadContacts } from "./contact-export";
@@ -68,7 +64,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
         void Promise.resolve()
           .then(() => navigator.clipboard.writeText(value))
           .then(
-            () => toast(`Copied ${value.replaceAll("\n", ", ")}`),
+            () => toast(`Copied ${value}`),
             () => toast.error("This browser didn't allow copying."),
           );
       }}
@@ -78,16 +74,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
   );
 }
 
-export function ContactDetail({
-  contactRef,
-  onClose,
-  onDeleted = onClose,
-}: {
-  contactRef: string;
-  onClose(): void;
-  /** Leaves the card of a contact that is being deleted. */
-  onDeleted?(): void;
-}) {
+export function ContactDetail({ contactRef, onClose }: { contactRef: string; onClose(): void }) {
   const state = useContact(contactRef);
   const mutations = useContactMutations();
   const { stars, toggle } = useStarred();
@@ -104,8 +91,6 @@ export function ContactDetail({
     back.current?.focus();
   }, [contactRef]);
   const person = state.contact;
-  // One in the person's own storage asks nobody else, so it shows at once.
-  const photo = useHoldsPhoto(person?.data.photo) ? undefined : person?.data.photo;
   const webId = safeHttpIri(person?.data.webId);
   const own = session.status === "ready" && session.session.webId === webId;
   const canMessage = !!webId && !own && hasApp("chat");
@@ -145,20 +130,15 @@ export function ContactDetail({
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => downloadContacts([person], state.allGroups)}>
+                <DropdownMenuItem onSelect={() => downloadContacts([person], state.data.groups)}>
                   <Download aria-hidden="true" />
                   Export (.vcf)
-                </DropdownMenuItem>
-                {/* Once the menu has gone, so that it is not on the paper. */}
-                <DropdownMenuItem onSelect={() => setTimeout(() => window.print(), 100)}>
-                  <Printer aria-hidden="true" />
-                  Print
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   variant="destructive"
                   onSelect={() => {
-                    onDeleted();
+                    onClose();
                     void mutations.delete(`${person.url}#this`).catch(() => {});
                   }}
                 >
@@ -197,34 +177,37 @@ export function ContactDetail({
                 <ContactAvatar
                   contact={contact}
                   large
-                  photo={shownPhoto === photo ? shownPhoto : undefined}
+                  photo={shownPhoto === person.data.photo ? shownPhoto : undefined}
                   onPhotoError={() => {
                     setFailedPhoto(shownPhoto);
                     setShownPhoto(undefined);
                   }}
                 />
                 <h2>{person.data.name}</h2>
-                {photo && (
+                {person.data.photo && (
                   // One button for both, so it keeps the focus when it is pressed.
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => {
                       setFailedPhoto(undefined);
-                      setShownPhoto(shownPhoto === photo ? undefined : photo);
+                      setShownPhoto(
+                        shownPhoto === person.data.photo ? undefined : person.data.photo,
+                      );
                     }}
                   >
-                    {shownPhoto === photo ? "Hide photo" : "Show photo"}
+                    {shownPhoto === person.data.photo ? "Hide photo" : "Show photo"}
                   </Button>
                 )}
-                {photo && (
-                  <p role="status" className={failedPhoto === photo ? undefined : "sr-only"}>
-                    {failedPhoto === photo ? "The photo couldn't be loaded." : ""}
+                {person.data.photo && (
+                  <p
+                    role="status"
+                    className={failedPhoto === person.data.photo ? undefined : "sr-only"}
+                  >
+                    {failedPhoto === person.data.photo ? "The photo couldn't be loaded." : ""}
                   </p>
                 )}
-                {person.data.organization && person.data.organization !== person.data.name && (
-                  <p>{person.data.organization}</p>
-                )}
+                {person.data.organization && <p>{person.data.organization}</p>}
               </header>
               {(emails[0] || phones[0] || canMessage) && (
                 <div className="con-quick">
@@ -263,18 +246,6 @@ export function ContactDetail({
                       >
                         <Phone size={16} aria-hidden="true" />
                         Call
-                      </a>
-                    </Button>
-                  )}
-                  {phones[0] && (
-                    <Button variant="outline" asChild>
-                      <a
-                        href={textHref(phones[0])}
-                        onClick={used}
-                        aria-label={`Text ${person.data.name}`}
-                      >
-                        <MessageSquareText size={16} aria-hidden="true" />
-                        Text
                       </a>
                     </Button>
                   )}
@@ -325,23 +296,21 @@ export function ContactDetail({
                     address.kind === "home" ? "Home" : address.kind === "work" ? "Work" : "Address";
                   const text = displayAddress(address, homeCountry(navigator.language));
                   return (
-                    // Addresses have no identity of their own; order is stable per snapshot.
-                    // biome-ignore lint/suspicious/noArrayIndexKey: see above.
-                    <div className="con-point" key={index}>
-                      <a
-                        href={`https://www.openstreetmap.org/search?query=${encodeURIComponent(text.replaceAll("\n", ", "))}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={`Map ${address.kind ? `${address.kind} ` : ""}address for ${person.data.name}: ${text.replaceAll("\n", ", ")} (opens in a new tab)`}
-                      >
-                        <MapPin size={18} aria-hidden="true" />
-                        <span>
-                          <span className="con-address-text">{text}</span>
-                          <span className="con-point-meta">{kind}</span>
-                        </span>
-                      </a>
-                      <CopyButton value={text} label={text.replaceAll("\n", ", ")} />
-                    </div>
+                    <a
+                      // Addresses have no identity of their own; order is stable per snapshot.
+                      // biome-ignore lint/suspicious/noArrayIndexKey: see above.
+                      key={index}
+                      href={`https://www.openstreetmap.org/search?query=${encodeURIComponent(text.replaceAll("\n", ", "))}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`Map ${address.kind ? `${address.kind} ` : ""}address for ${person.data.name}: ${text.replaceAll("\n", ", ")} (opens in a new tab)`}
+                    >
+                      <MapPin size={18} aria-hidden="true" />
+                      <span>
+                        <span className="con-address-text">{text}</span>
+                        <span className="con-point-meta">{kind}</span>
+                      </span>
+                    </a>
                   );
                 })}
                 {webId && (

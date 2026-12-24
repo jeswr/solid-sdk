@@ -353,6 +353,7 @@
   height: 100%;
   min-height: 0;
   min-width: 0;
+  container: chat-pane / inline-size;
   /* Not hidden: focusing something near the edge would scroll the header away. */
   overflow: clip;
   background: var(--surface);
@@ -440,7 +441,10 @@
   background: var(--surface);
   box-shadow: var(--shadow-md);
 }
+/* A few messages sit by the message field, as in a room full of them. */
 .chat-timeline {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -449,6 +453,11 @@
   padding: var(--space-3) 0;
   overscroll-behavior: contain;
   overflow-anchor: none;
+}
+.chat-timeline > :first-child {
+  flex-shrink: 0;
+  min-width: 0;
+  margin-block-start: auto;
 }
 .chat-history-action {
   display: flex;
@@ -723,9 +732,11 @@
   align-items: center;
   justify-content: space-between;
 }
-.chat-details h2 {
+.chat-details h2,
+.chat-details-heading p {
   margin: 0;
   font-size: var(--text-base);
+  font-weight: 600;
 }
 .chat-details h3 {
   font-size: var(--text-sm);
@@ -798,6 +809,16 @@
   font-size: var(--text-sm);
   color: var(--foreground-muted);
 }
+.chat-invite > label,
+.chat-dialog form label + input {
+  margin-block-start: var(--space-1);
+}
+/* A narrow room or thread keeps the width for the words. */
+@container chat-pane (max-width: 34rem) {
+  .chat-send-label {
+    display: none;
+  }
+}
 /* Thread pane (/chat/r/[ref]/t/[msgRef]): beside the room, or in its place on narrow screens. */
 .chat-room-split {
   container-type: inline-size;
@@ -817,6 +838,7 @@
   flex-direction: column;
   min-height: 0;
   min-width: 0;
+  container: chat-pane / inline-size;
   /* Not hidden: focusing something near the edge would scroll the header away. */
   overflow: clip;
   border-inline-start: 1px solid var(--border);
@@ -885,8 +907,13 @@
     padding: var(--space-3);
   }
   .chat-room-header {
-    padding: var(--space-3);
+    padding: var(--space-2) var(--space-3);
     gap: var(--space-2);
+  }
+  .chat-room-heading :is(h1, h2) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .chat-composer {
     padding: var(--space-3);
@@ -896,6 +923,27 @@
   }
   .chat-send-label {
     display: none;
+  }
+}
+/*
+ * A finger needs 44px, but a name, an initial or a chip as tall as that would push the lines of a
+ * message apart: these take the touch around them instead.
+ */
+@media (pointer: coarse) {
+  .chat-member,
+  .chat-message-text a.suite-chip {
+    position: relative;
+    min-height: 0;
+  }
+  :is(.chat-member, a.suite-chip)::after {
+    content: "";
+    position: absolute;
+    inset: 50% 0 auto;
+    height: 44px;
+    translate: 0 -50%;
+  }
+  .chat-message-text a:not(.suite-chip) {
+    min-height: 0;
   }
 }
 .chat-files {

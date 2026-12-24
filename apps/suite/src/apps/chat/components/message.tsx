@@ -25,6 +25,7 @@ import { ChatAvatar } from "./avatar";
 import { useProfile } from "./chat-app";
 import { ReactionBar } from "./emoji";
 import { canForward, ForwardDialog, ForwardedMark } from "./forward";
+import { messageElement } from "./message-focus";
 import { copyMessageLink } from "./message-link";
 import { MessageText } from "./message-text";
 import { PersonMenu } from "./person-menu";
@@ -45,11 +46,6 @@ export type TimelineMessage = Message & {
   stale?: true | undefined;
   queueId?: string | undefined;
 };
-/** The article of a message, wherever a refresh has put it. */
-export const messageElement = (id: string) =>
-  [...document.querySelectorAll<HTMLElement>("[data-message-id]")].find(
-    (node) => node.dataset.messageId === id,
-  );
 
 /** What a conversation lets the reader do with its messages. */
 export interface MessageActions {
@@ -156,7 +152,8 @@ export function MessageArticle({
         </Button>
       </article>
     );
-  const back = () => messageElement(message.id);
+  // This one, in the room or the thread, unless a refresh has put another in its place.
+  const back = () => (article.current?.isConnected ? article.current : messageElement(message.id));
   return (
     <article
       ref={article}

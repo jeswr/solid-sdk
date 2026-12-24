@@ -331,8 +331,10 @@ it.each([
   expect(removal).toEqual(
     opening ? { code: "access-elsewhere", openings: [{ folder, people: [], ...opening }] } : [],
   );
-  // From what the change read anyway: no document twice, and nothing of the folders above.
+  // From what the change read anyway: no document twice but the room's own, which says first who
+  // was let in, and nothing of the folders above.
   const read = p.asked.filter((asked) => asked.startsWith("GET") && asked.endsWith(".acl"));
+  read.splice(read.indexOf(`GET ${room}.acl`), 1);
   expect(new Set(read).size).toBe(read.length);
   expect(p.asked.filter((asked) => !asked.includes(room))).toEqual([]);
   // Whoever is not on the list counts in a check of the whole room.
@@ -599,4 +601,67 @@ it("mends only a room the account made, and nothing on a WAC pod", async () => {
   const before = new Map(wac.files);
   expect(await mendRoomAccess(wac.fetch, storage, room, alice)).toBe(true);
   expect(wac.files).toEqual(before);
+});
+
+it("leaves a room with old rules closed while others could read it", async () => {
+  const p = pod(rootAcr());
+  const chat = `${storage}chat/`;
+  await createRoom(p.fetch, storage, "team", input);
+  await withOldRules(p, room, [alice, bob], [alice, bob]);
+  await p.add(chat, giving(chat, `${ACP}PublicAgent`));
+  await expect(mendRoomAccess(p.fetch, storage, room, alice)).rejects.toMatchObject({
+    code: "folder-shared",
+    openings: [{ folder: chat, to: "anyone" }],
+  });
+  expect(Object.keys(await p.access(room))).not.toContain(bob);
+});
+
+// Whoever can write in the room's folder can change its member list, but not its access rules.
+const eve = "https://eve.example/#me";
+const dan = "https://dan.example/#me";
+async function changedList(name: ".acr" | ".acl") {
+  const p = pod(name === ".acr" ? rootAcr() : wacRoot, name);
+  await createRoom(p.fetch, storage, "team", { ...input, members: [bob, carol] });
+  const index = `${room}index.ttl`;
+  const list = (body: string) => p.files.set(index, { body, etag: '"theirs"' });
+  const body = () => p.files.get(index)?.body as string;
+  /** The folders whose rules name somebody. */
+  const letIn = (person: string) =>
+    [...p.files].filter(([url, file]) => url.endsWith(name) && file.body.includes(person)).length;
+  return { ...p, list, body, letIn };
+}
+it.each([
+  ".acr",
+  ".acl",
+] as const)("lets in nobody the owner didn't, whatever the member list says, and names them (%s)", async (name) => {
+  const p = await changedList(name);
+  const told = { code: "list-changed", people: [eve] };
+  p.list(p.body().replaceAll(carol, eve));
+  await expect(repairRoomAccess(p.fetch, storage, room, alice)).rejects.toMatchObject(told);
+  await expect(addRoomMembers(p.fetch, storage, room, alice, [dan])).rejects.toMatchObject(told);
+  expect([p.letIn(eve), p.letIn(dan)]).toEqual([0, 0]);
+  // Taking somebody else off works, and still says so.
+  const removal = removeRoomMembers(p.fetch, storage, room, alice, [bob]);
+  await expect(removal).rejects.toMatchObject(told);
+  expect([p.letIn(eve), p.letIn(bob)]).toEqual([0, 0]);
+  // The owner settles it, one way or the other.
+  await repairRoomAccess(p.fetch, storage, room, alice, [eve]);
+  expect(p.letIn(eve)).toBeGreaterThan(0);
+  await repairRoomAccess(p.fetch, storage, room, alice);
+  await removeRoomMembers(p.fetch, storage, room, alice, [eve]);
+  expect(p.letIn(eve)).toBe(0);
+});
+it("does not let somebody removed back in when the old member list returns", async () => {
+  const p = await changedList(".acl");
+  const before = p.body();
+  await removeRoomMembers(p.fetch, storage, room, alice, [bob]);
+  p.list(before);
+  await expect(repairRoomAccess(p.fetch, storage, room, alice)).rejects.toMatchObject({
+    code: "list-changed",
+    people: [bob],
+  });
+  expect(p.letIn(bob)).toBe(0);
+  // Taking them off again is all it needs.
+  await removeRoomMembers(p.fetch, storage, room, alice, [bob]);
+  await repairRoomAccess(p.fetch, storage, room, alice);
 });

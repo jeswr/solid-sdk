@@ -1,6 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 export { PhoneNumberError, type PhoneNumberErrorCode } from "./errors";
-export { type KeptPhone, keepPhone } from "./keep";
 export {
   formatPhoneNumber,
   normalisePhoneNumber,

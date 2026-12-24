@@ -27,7 +27,6 @@ import {
 } from "../lib/model";
 import { useMail } from "../state/mail-context";
 import { usePeople } from "../state/people";
-import { readSignature, signed, writingEnd } from "../state/signature";
 import { ConfirmDelete } from "./filing";
 import { Handoff } from "./handoff";
 import { RecipientField } from "./recipient-field";
@@ -137,12 +136,11 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const [carry, setCarry] = useState<{ from: string; count: number }>();
   /** People are read only once someone types an address; it can be a large read. */
   const [wantPeople, setWantPeople] = useState(false);
-  const [signature] = useState(() => readSignature(session));
   const [fields, setFields] = useState<Fields>({
     to: start.to,
     cc: "",
     subject: start.subject,
-    text: editing || answering ? "" : signed(signature),
+    text: "",
   });
   /** What the pod has, or for a message not saved yet, what the form opened with. */
   const [savedFields, setSavedFields] = useState<Fields>(fields);
@@ -197,25 +195,6 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     files: useId(),
     error: useId(),
   };
-  /** Where the writing starts: in the message, or for a new one with whom it is for. */
-  const box = useRef<HTMLTextAreaElement>(null);
-  const ready = status === "ready";
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the form opens
-  useEffect(() => {
-    if (!ready) return;
-    if (!editing && !answering && !fields.to) {
-      document.getElementById(ids.to)?.focus();
-      return;
-    }
-    const field = box.current;
-    if (!field) return;
-    // Above what is quoted, or after what was written so far.
-    const quoted = /^(?:>|-{5,})/m.test(field.value);
-    const at = quoted || !editing ? 0 : writingEnd(field.value);
-    field.focus();
-    field.setSelectionRange(at, at);
-    if (at === 0) field.scrollTop = 0;
-  }, [ready]);
   const described = error ? ids.error : undefined;
   useEffect(() => {
     if (!answering || !isReplyMode(mode)) return;
@@ -232,7 +211,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           to: prefill.to.join(", "),
           cc: prefill.cc.join(", "),
           subject: prefill.subject,
-          text: signed(signature, prefill.text),
+          text: prefill.text,
         };
         setFields(next);
         setSavedFields(next);
@@ -255,7 +234,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     return () => {
       live = false;
     };
-  }, [client, answering, mode, signature]);
+  }, [client, answering, mode]);
   useEffect(() => {
     if (!editing) return;
     let live = true;
@@ -703,7 +682,6 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           />
           <Label htmlFor={ids.text}>Message</Label>
           <Textarea
-            ref={box}
             id={ids.text}
             readOnly={busy}
             rows={12}

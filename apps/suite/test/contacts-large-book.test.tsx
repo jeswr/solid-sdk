@@ -58,7 +58,6 @@ beforeEach(() => {
   env.state = {
     status: "ready",
     book: { url: BOOK },
-    bookUrl: BOOK,
     data: {
       people,
       groups: [

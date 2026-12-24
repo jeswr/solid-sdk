@@ -17,7 +17,7 @@ import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 import { shellTestAccounts } from "./shell-test-accounts";
 
 const mocks = vi.hoisted(() => ({
-  router: { push: vi.fn(), replace: vi.fn() },
+  router: { push: vi.fn() },
   params: new URLSearchParams(),
   pathname: "/mail/inbox",
   account: "imported",
@@ -84,7 +84,6 @@ const summary: ImportResult = {
   attachments: 0,
   bytes: 10,
   failed: 0,
-  already: 0,
   failures: [],
   aborted: true,
   typeIndex: "missing",
@@ -124,7 +123,6 @@ beforeEach(() => {
         starred: false,
         draft: false,
         demoSent: false,
-        fromMe: false,
         labels: [],
         attachments: [],
       },
@@ -360,12 +358,12 @@ it("has a single hidden file picker, a named form and accepts a Takeout ZIP", as
   });
   await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
   expect(form.querySelector('[role="alert"]')?.textContent).toBe(
-    "Choose an .mbox, .mbx, .eml or Takeout .zip file.",
+    "Choose an .mbox, .mbx or Takeout .zip mailbox export.",
   );
   expect(button(view.host, "Import mailbox").disabled).toBe(true);
   await view.unmount();
 });
-it("accepts one or several dropped files without extra upload controls", async () => {
+it("accepts a mailbox drop and rejects multiple files without extra upload controls", async () => {
   const view = await mount(h(ImportWizard));
   const zone = view.host.querySelector(".mail-file-picker")!;
   for (const files of [
@@ -376,7 +374,7 @@ it("accepts one or several dropped files without extra upload controls", async (
     Object.defineProperty(event, "dataTransfer", { value: { files } });
     await act(() => zone.dispatchEvent(event));
     expect(view.host.textContent).toContain(
-      files.length === 1 ? "inbox.mbox" : "one.mbox, two.mbox",
+      files.length === 1 ? "inbox.mbox" : "Choose one mailbox file at a time.",
     );
   }
   await view.unmount();
@@ -775,17 +773,6 @@ it("keeps the keyboard's place when rows are filed or deleted", async () => {
   expect(document.activeElement).toBe(trash.host.querySelector("h1"));
   await trash.unmount();
 });
-it("fills the reading pane beside search results, and not beside none", async () => {
-  mocks.pathname = "/mail/search";
-  mocks.params.set("q", "garden");
-  const view = await mount(h(SearchPage));
-  const pane = () => view.host.querySelector(".mail-reading-panel")?.textContent;
-  expect(pane()).toContain("Choose a conversation");
-  rows = [];
-  await view.render(h(SearchPage));
-  expect(pane()).toBe("");
-  await view.unmount();
-});
 it("shows formatted mail in a frame that can't run or load anything", async () => {
   conversation.messages[0]!.html =
     '<p>Hi <a href="mailto:mira@example.org">Mira</a><img alt=""></p>';
@@ -800,10 +787,10 @@ it("shows formatted mail in a frame that can't run or load anything", async () =
   const source = frame.getAttribute("srcdoc")!;
   expect(source).toContain("default-src 'none'; img-src 'none'");
   expect(source).toContain('<base target="_blank">');
-  expect(view.host.textContent).not.toContain("Images from the web");
+  expect(view.host.textContent).toContain("Images in this message aren't shown.");
   await view.unmount();
   conversation.messages[0]!.html = "<p>Hi</p>";
   const plain = await mount(h(ThreadView, { iri: conversation.iri }));
-  expect(plain.host.textContent).not.toContain("Images from the web");
+  expect(plain.host.textContent).not.toContain("Images in this message");
   await plain.unmount();
 });

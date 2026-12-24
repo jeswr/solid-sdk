@@ -96,6 +96,8 @@ it("keeps the list, the messages and a working message field when the connection
   await refresh();
   expect(names(view.host).sort()).toEqual(["Book club", "Garden club"]);
   expect(view.host.textContent).not.toContain("Unavailable room");
+  // Said once, above the messages: nothing to try again without a connection.
+  expect(view.host.textContent).not.toContain("Couldn't check for new messages");
   expect(view.host.querySelector('[role="alert"]')).toBeNull();
   expect(view.host.querySelector(".chat-away")?.textContent).toBe(
     "Offline. Messages you write are kept and sent later.",
@@ -134,10 +136,8 @@ it("opens a conversation seen in this visit without a connection, and says so in
   expect(field(view.host).disabled).toBe(false);
   // Chat's own address leads to a conversation, not to an error.
   await view.render(app());
-  expect(mocks.replace).toHaveBeenCalledWith(
-    expect.stringMatching(
-      new RegExp(`^/chat/r/(${encodeRef(garden.url)}|${encodeRef(books.url)})$`),
-    ),
+  expect(window.location.pathname).toMatch(
+    new RegExp(`^/chat/r/(${encodeRef(garden.url)}|${encodeRef(books.url)})$`),
   );
 });
 

@@ -47,29 +47,3 @@ export interface VCard {
   photo?: string;
   categories: string[];
 }
-
-// AUTHORED-BY Claude Opus 5.6
-/** A value outside the subset above, kept so that an import can put it in the contact's note. */
-export interface VCardDetail {
-  /** The property's name in upper case, or a column's title from a table. */
-  name: string;
-  value: string;
-  /** Lower case, such as `home`. */
-  types: string[];
-  /** The person's own name for it, such as "Summer house". */
-  label?: string;
-}
-/** What else a card says. Nothing here is written by `serializeVCards`. */
-export interface VCardDetails {
-  uid?: string;
-  nickname?: string;
-  /** This card is a group of other cards, by their UID or email address. */
-  members?: string[];
-  /** The bytes of a picture inside the card. */
-  photo?: string;
-  /** The person's own names for grouped properties (`item1.TEL`), by group in lower case. */
-  labels: Record<string, string>;
-  other: VCardDetail[];
-}
-/** `fn` is empty when the card gives no full name. */
-export type ReadVCard = VCard & { details: VCardDetails };

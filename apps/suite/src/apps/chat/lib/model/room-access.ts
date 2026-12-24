@@ -129,6 +129,15 @@ export function managedStatement(
     owned.has(subject.value) || (ATTACHES.has(predicate.value) && controls.has(object.value));
 }
 
+/** Everyone Chat's own rules in an access document name, in either model. Only the owner writes one. */
+export function namedPeople(document: string, dataset: DatasetCore): Set<string> {
+  return new Set(
+    MANAGED_RULES.flatMap((name) => [
+      ...new Authorization(policyIri(document, name), dataset, DataFactory).agent,
+      ...new Matcher(matcherIri(document, name), dataset, DataFactory).agent,
+    ]),
+  );
+}
 /** The people Chat's `#writer` rule names, in either model. */
 export function writers(document: string, dataset: DatasetCore): Set<string> {
   return new Set([

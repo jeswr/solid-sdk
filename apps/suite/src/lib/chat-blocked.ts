@@ -12,11 +12,15 @@ const SETTLE_MS = 250;
 
 /**
  * One spelling of an address. A sender writes their own address, so a blocked one must not pass by
- * writing its host in capitals, naming the default port or escaping a letter.
+ * writing its host in capitals or with a final dot, naming the default port, leaving out the "s"
+ * of "https" or escaping a letter.
  */
 export function addressKey(address: string): string {
   try {
-    return new URL(address).href.replace(/%[\da-f]{2}/gi, (code) => {
+    const url = new URL(address);
+    if (url.protocol === "http:") url.protocol = "https:";
+    url.hostname = url.hostname.replace(/\.$/, "");
+    return url.href.replace(/%[\da-f]{2}/gi, (code) => {
       const character = String.fromCharCode(Number.parseInt(code.slice(1), 16));
       return /[\w.~-]/.test(character) ? character : code.toUpperCase();
     });

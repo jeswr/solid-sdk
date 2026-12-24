@@ -118,7 +118,7 @@ it("reads and writes an opened room, both sides seeing it, and stops the moment 
     { emoji: "👍", count: 1, reactedByMe: false, people: [BOB_ID] },
   ]);
   expect(await bob.roomSummaries([opened])).toMatchObject({
-    [room.url]: { unread: 1, latest: { content: "In a thread" } },
+    [room.url]: { unread: 0, latest: { content: "In a thread" } },
   });
   expect((await bob.search("again", { timeZone: "UTC" })).results).toHaveLength(1);
   const file = await bob.attach(

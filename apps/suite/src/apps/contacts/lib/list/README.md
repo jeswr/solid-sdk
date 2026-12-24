@@ -50,27 +50,22 @@ or set undefined for their defaults. Errors never echo contact data or queries.
 - `searchContacts` lowercases by locale, applies the existing dedupe Unicode 17 full
   case-folding table (including sharp S and final sigma), and ignores Latin combining accents. Other
   scripts retain vowel marks. Each whitespace-separated term must match; duplicates
-  are ignored. A query of digits and phone punctuation is one digit term, however it is spaced
-  and while a bracket is still open. With `callingCode` (from `homeCallingCode`), a leading 0
-  stands for the reader's own country, `00` for `+`, and a number stored as it is dialled at home
-  is found by its international form; a leading 0 for another country's number is a guess.
-  Without `callingCode` a leading 0 stands for any country's code.
-  Emails use the dedupe helper's bare ASCII dot-atom/DNS-domain syntax. This is substring
+  are ignored. A query consisting of supported phone formatting is one digit term.
+  Supported phone syntax is the existing dedupe helper's 1–15 ASCII digits with an
+  optional leading `+`, spaces, dots, hyphens and balanced digit parentheses; no
+  extensions, vanity letters, trunk inference or international prefix conversion.
+  Emails use that helper's bare ASCII dot-atom/DNS-domain syntax. This is substring
   search, not identity normalization or email alias matching.
-- Tiers, highest first: name-token prefix (500), nickname (450), email substring (400), phone
-  digits (300), organization substring (200), label (150), name substring (100), address (90),
-  birthday (80), note (70), then the guesses: whole name token within one Levenshtein
-  insertion/deletion/substitution (50, normalized query ≥3 Unicode code points) and another
-  country's number (40). Guesses are dropped once three contacts match for sure. Nickname, label,
-  address, birthday and note match only at the start of a word, and not for one Latin letter or
-  digit. Transpositions cost two edits; typo matching applies to names only.
+- Tiers, highest first: name-token prefix (500), email substring (400), phone digit
+  substring (300), organization substring (200), name substring (100), whole name
+  token within one Levenshtein insertion/deletion/substitution (50, normalized query ≥3 Unicode
+  code points). Transpositions cost two edits; typo matching applies to names only.
   Every supplied name variant is searchable, including `displayName` alongside
   structured parts. Empty/space-only queries return all contacts with score zero and
-  no highlights. Queries are limited to 256 UTF-16 units and 16 terms; controls and
-  malformed text throw `invalid-query`. `matchReason` gives the part of another field that
-  matched, for a row to show.
-- Results sort by the weakest term's tier (`score`), then sum of tiers, then how
-  closely the name matches (all of it, a whole word, its start), then list name/ID. For each term, highlights identify the first occurrence in the strongest
+  no highlights. Queries are limited to 256 UTF-16 units and 16 terms; controls,
+  malformed text and malformed phone-only queries throw `invalid-query`.
+- Results sort by the weakest term's tier (`score`), then sum of tiers, then list
+  name/ID. For each term, highlights identify the first occurrence in the strongest
   field; ties prefer display/given/family names, then array order. Fuzzy hits cover
   the whole token. Ranges are half-open UTF-16 offsets in **original fields**, with
   `index` selecting the email/phone entry (zero for scalar fields). Normalized hits
@@ -81,5 +76,4 @@ or set undefined for their defaults. Errors never echo contact data or queries.
 Inputs are never mutated. Returned section/result containers are fresh and retain
 readonly contact references; callers remain responsible for their own data ownership.
 Duplicate IDs fail before processing. Every source file is included in the app's
-100% per-file coverage gate. Folded text is cached per contact object, so pass the same
-objects while someone types. Policy choices are recorded in root `QUESTIONS.md`.
+100% per-file coverage gate. Policy choices are recorded in root `QUESTIONS.md`.

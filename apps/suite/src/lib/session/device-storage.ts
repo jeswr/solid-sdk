@@ -160,13 +160,6 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     copy: true,
   },
   {
-    prefix: "suite.mail.cache.v1.",
-    owns: byWebId,
-    shared: true,
-    atSignOut: "delete",
-    copy: true,
-  },
-  {
     prefix: CALENDAR_CACHE_PREFIX,
     owns: byWebId,
     shared: true,
@@ -363,8 +356,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.tasks.shared:", byEncodedWebId, "projects opened from a link"],
       ["suite.places.map-images.v1:", byEncodedWebId, "whether the map may load images"],
       ["suite.shared.hidden:", byEncodedWebId, "shared items hidden from lists"],
-      ["solid-suite:contacts:starred:", byWebId, "stars not yet saved to the address book"],
-      ["suite.mail.signature.v1.", byWebId, "a Mail setting"],
+      ["solid-suite:contacts:starred:", byWebId, "starred contacts, kept only on this device"],
       ["solid-suite:contacts:not-duplicates:", byWebId, "duplicate suggestions turned down"],
       ["solid-suite:contacts:usage:", byWebId, "the order of frequent contacts"],
       ["solid-suite:chat:v1:invitation-dismissals:", byJson, "invitations dismissed"],

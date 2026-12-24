@@ -183,8 +183,8 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
     made.mendingNotes = {
       done: (room) => local.roomMended(room),
       finished: (room) => local.setRoomMended(room),
-      unsure: (room) => {
-        if (!local.accessMark(room)) local.setAccessMark(room, "unchecked");
+      unsure: (room, open) => {
+        if (!local.accessMark(room)) local.setAccessMark(room, open ? "elsewhere" : "unchecked");
       },
     };
     return made;
@@ -766,9 +766,11 @@ export const useAccessUnchecked = (url: string): boolean => useAccessMark(url) =
 /** What a failed change to a room's access leaves to be settled. */
 const markAfter = (error: unknown): AccessMark | undefined =>
   error instanceof ChatModelError
-    ? { "access-unverified": "unchecked" as const, "access-elsewhere": "elsewhere" as const }[
-        error.code as string
-      ]
+    ? {
+        "access-unverified": "unchecked" as const,
+        "list-changed": "unchecked" as const,
+        "access-elsewhere": "elsewhere" as const,
+      }[error.code as string]
     : undefined;
 export function useChatActions() {
   const { client, local, invalidate } = useChat();
@@ -812,18 +814,16 @@ export function useChatActions() {
         membership(url, () => client.addMembers(url, people)),
       removeMembers: (url: string, people: readonly string[]) =>
         membership(url, () => client.removeMembers(url, people)),
-      async repairAccess(url: string) {
+      /** `allowed` lets in people the member list has whom the owner never added. */
+      async repairAccess(url: string, allowed?: readonly string[]) {
         const mark = local.accessMark(url);
         if (!mark) local.setAccessMark(url, "unchecked");
         try {
-          const room = await client.repairAccess(url);
+          const room = await client.repairAccess(url, allowed);
           local.setAccessMark(url, undefined);
           return room;
         } catch (error) {
-          local.setAccessMark(
-            url,
-            markAfter(error) === "elsewhere" ? "elsewhere" : (mark ?? "unchecked"),
-          );
+          local.setAccessMark(url, markAfter(error) ?? mark ?? "unchecked");
           throw error;
         } finally {
           invalidate();

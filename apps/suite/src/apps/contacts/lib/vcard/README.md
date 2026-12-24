@@ -39,9 +39,8 @@ Import accepts multiple mixed-version cards, BOM, CRLF/LF/CR, space/tab line fol
 repeated TYPE parameters, Apple grouped fields and birthday sentinels, plus v3 legacy
 quoted-printable text with soft breaks and declared TextDecoder-supported charsets. UTF-8 is
 the default. Structural delimiters are interpreted after transport decoding and before TEXT
-unescaping. `parseVCards` ignores unknown properties, vendor extensions and embedded photos.
-`readVCards` returns them in `details`: the nickname, a group's members, the base64 photo, Apple
-labels and everything else, which `describeDetail` turns into a label and a value to show. Photo URIs are preserved without fetching or choosing a rendering policy.
+unescaping. Unknown properties, vendor extensions and embedded binary photos are discarded.
+Photo URIs are preserved without fetching or choosing a rendering policy.
 
 Export writes UTF-8 text, CRLF and lines of at most 75 octets, never splitting a codepoint.
 It preserves each card's version and emits plain Unicode instead of quoted-printable/CHARSET.
@@ -51,15 +50,9 @@ in a structured component serialize as empty components and parse as `[""]`.
 
 Malformed envelopes, unsupported/missing versions, missing FN, invalid structured arity and
 invalid encodings throw `SyntaxError` without including contact data. `readVCards(text)` reads
-the same cards, and vCard 2.1 ones as version 3.0, but leaves out those it can't read, returning
-`{ cards, skipped }`, so one damaged card never stops the rest of a file. Serialization rejects
+the same cards but leaves out the ones it can't read, returning `{ cards, skipped }`, so one
+damaged or vCard 2.1 card never stops the rest of a file. Serialization rejects
 invalid header tokens, invalid URI values and v3 parameter quotes/newlines it cannot represent.
-
-`readCsvContacts(text, daysFirst)` reads a table exported from Google Contacts (old and new column
-names) or Outlook into the same card shape, with commas, semicolons or tabs between columns. It
-returns how dates such as 2/1/1980 were read, because the file itself doesn't say; a value over
-12 settles it. `decodeFile(bytes)` turns a file into text: UTF-8, UTF-16 or Windows-1252.
-
 The API is a supported-field converter, not a lossless file editor or full vCard validator.
 
 References: [v3 (RFC 2426)](https://www.rfc-editor.org/rfc/rfc2426),

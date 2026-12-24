@@ -1,7 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
-// AUTHORED-BY Claude Opus 5.6
 import { Unzip, UnzipInflate } from "fflate";
-import type { MailSource } from "../model";
 import { MailFileError } from "./errors";
 
 /** True for a ZIP archive by name or type (Google Takeout downloads are ZIP files). */
@@ -100,22 +98,4 @@ export async function* fileChunks(
     yield new Uint8Array(await blob.slice(offset, end).arrayBuffer());
     onRead?.(end);
   }
-}
-
-/** Whether this is a file mail can be imported from: a mailbox, a Takeout ZIP or a saved message. */
-export function isMailFile(file: File): boolean {
-  // Apple Mail exports a folder with the mailbox inside it, named only "mbox".
-  return isZipFile(file) || /\.(?:mbox|mbx|eml)$|^mbox$/i.test(file.name);
-}
-/** The chosen files as the importer reads them. `onRead` tells how many of their bytes were read. */
-export function mailSources(files: readonly File[], onRead: (bytes: number) => void): MailSource[] {
-  const read = files.map(() => 0);
-  return files.map((file, index) => ({
-    name: file.name,
-    kind: /\.eml$/i.test(file.name) ? "message" : "mailbox",
-    chunks: fileChunks(file, 64 * 1024, (bytes) => {
-      read[index] = bytes;
-      onRead(read.reduce((sum, value) => sum + value, 0));
-    }),
-  }));
 }

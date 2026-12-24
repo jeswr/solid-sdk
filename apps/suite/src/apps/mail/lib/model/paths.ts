@@ -41,9 +41,3 @@ export function attachmentUrl(storage: string, account: string, id: string, inde
     storage.endsWith("/") ? storage : `${storage}/`,
   ).href;
 }
-/** The document that describes this subject. */
-export function documentOf(iri: string): string {
-  const url = new URL(iri);
-  url.hash = "";
-  return url.href;
-}

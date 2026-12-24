@@ -1,7 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 
-import { safeHttpIri } from "@jeswr/rdf-serialize";
 import { birthdayOrUndefined } from "@jeswr/solid-task-model/contacts";
 import { dateLocale } from "../../../lib/dates";
 import { upcomingContactDates } from "../lib/dates";
@@ -111,46 +110,9 @@ export function composeHref(...emails: readonly string[]): string {
   const to = emails.map((email) => email.replace(/^mailto:/i, "")).join(",");
   return `/mail/compose?to=${encodeURIComponent(to)}`;
 }
-/** The longest link to another app, to Mail about 250 people. Servers refuse much longer ones. */
-const COMPOSE_LENGTH = 7000;
-/**
- * One email to several contacts: each one's first address, once. `without` counts those who have
- * none. `href` is absent when nobody has one, or when they are too many for one email.
- */
-export function composeGroup(people: readonly Snapshot<ContactData>[]) {
-  const addresses = people.flatMap((person) => projectContact(person).emails?.[0] ?? []);
-  const href = composeHref(...new Set(addresses));
-  return {
-    without: people.length - addresses.length,
-    tooMany: href.length > COMPOSE_LENGTH,
-    ...(addresses.length && href.length <= COMPOSE_LENGTH ? { href } : {}),
-  };
-}
-/** A text message to a stored number. An extension can't be texted, so it is left out. */
-export function textHref(phone: string): string {
-  return `sms:${phone.replace(/^tel:/, "").replace(/;.*$/, "")}`;
-}
-/** Chat's conversation with one person (the existing one, or a new one), or a new room for more. */
-export function messageHref(...webIds: readonly string[]): string {
-  return `/chat/new?${webIds.map((webId) => `with=${encodeURIComponent(webId)}`).join("&")}`;
-}
-/** The most people Chat takes from a link. */
-const CHAT_PEOPLE = 50;
-/**
- * One chat with several contacts: everyone's account, once, without the reader's own. `without`
- * counts those who have none. `href` is absent when nobody has one, or when they are too many.
- */
-export function chatGroup(people: readonly Snapshot<ContactData>[], own: string) {
-  const accounts = people.flatMap(({ data }) => safeHttpIri(data.webId) ?? []);
-  const others = [...new Set(accounts)].filter((webId) => webId !== own);
-  const href = messageHref(...others);
-  const tooMany = others.length > CHAT_PEOPLE || href.length > COMPOSE_LENGTH;
-  return {
-    people: others.length,
-    without: people.length - accounts.length,
-    tooMany,
-    ...(others.length && !tooMany ? { href } : {}),
-  };
+/** Chat's direct conversation with this person: the existing one, or a new one. */
+export function messageHref(webId: string): string {
+  return `/chat/new?with=${encodeURIComponent(webId)}`;
 }
 export function displayPhone(phone: string): string {
   const bare = phone.replace(/^tel:/, "");
@@ -208,7 +170,7 @@ export function displayAddress(address: ContactAddress, home: string): string {
   }
 }
 
-export function singleLine(value: string): string {
+function singleLine(value: string): string {
   return value
     .toWellFormed()
     .replace(/[\p{Cc}\p{Cf}]+/gu, " ")
@@ -249,8 +211,6 @@ export function projectContact(person: Snapshot<ContactData>): ListContact {
     ...(emails.length ? { emails } : {}),
     ...(phones.length ? { phones } : {}),
     ...(organization ? { organization } : {}),
-    // Written out in full, so that no unusual character in it stops the list.
-    ...(data.photo && URL.canParse(data.photo) ? { photo: new URL(data.photo).href } : {}),
   };
 }
 
@@ -270,21 +230,6 @@ export function filterContacts(
   );
 }
 
-/** Starred contacts are the members of the label with this name, so every device has them. */
-export const STARRED_LABEL = "Starred";
-export const isStarredName = (name: string) =>
-  name.trim().toLowerCase() === STARRED_LABEL.toLowerCase();
-type Labels = readonly Snapshot<ContactGroupData>[];
-/** The labels to show: Starred has its own view and buttons. */
-export const shownLabels = (groups: Labels) =>
-  groups.filter(({ data }) => !isStarredName(data.name));
-/** Every starred contact: in the label, or still only on this device. */
-export function starredContacts(groups: Labels, local: ReadonlySet<string>): ReadonlySet<string> {
-  const labels = groups.filter(({ data }) => isStarredName(data.name));
-  return new Set([...labels.flatMap(({ data }) => data.members ?? []), ...local]);
-}
-
-/** Stars that could not be kept in the address book yet, such as those given while offline. */
 export interface StarStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -313,10 +258,4 @@ export function toggleStar(
   else next.add(id);
   storage.setItem(starsKey(webId), JSON.stringify([...next]));
   return next;
-}
-/** The address book has these now, so this device need not. Returns what is left. */
-export function forgetStars(storage: StarStorage, webId: string, ids: readonly string[]) {
-  const left = new Set([...readStars(storage, webId)].filter((id) => !ids.includes(id)));
-  storage.setItem(starsKey(webId), JSON.stringify([...left]));
-  return left;
 }

@@ -104,6 +104,8 @@ const removeMemberFailure = (failure: unknown, whoElse: DescribeOpenings): strin
   const code = failure instanceof ChatModelError ? failure.code : undefined;
   if (code === "access-unverified")
     return "Removed from the member list, but couldn't confirm their access was removed. Check access from Add people.";
+  if (code === "list-changed")
+    return "Removed. Someone you didn't add is on the member list too: press Check access in the conversation to see who.";
   if (code === "access-elsewhere")
     return `Removed from the member list, but they can still open this room: ${whoElse(failure)}. Change that in Permissions.`;
   return "Couldn't remove this person. Try again.";

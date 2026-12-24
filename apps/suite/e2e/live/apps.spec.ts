@@ -242,35 +242,16 @@ test("Connect turns saved links into bookmarks", async ({ page }) => {
   await expect(main(page).getByText("Growing leeks").first()).toBeVisible();
 });
 
-// A new person had to press "Create address book" first. Seconds after sign-up, while Home was
-// setting up the same documents, that ended in "Contacts changed elsewhere" and "Finish setup".
-test("Contacts keeps a new person's first contact, with a label", async ({ page }) => {
+test("Contacts keeps a contact", async ({ page }) => {
   await page.goto("/contacts");
-  await expect(page.getByRole("heading", { name: "No contacts yet", exact: true })).toBeVisible({
-    timeout: 20_000,
-  });
-  await expect(button(page, /address book/i)).toHaveCount(0);
+  await button(page, "Create address book").click();
   await page.getByRole("link", { name: "New contact", exact: true }).first().click();
-  const box = (name: string) => page.getByRole("textbox", { name, exact: true });
-  await expect(box("Full name")).toBeFocused();
-  await page.keyboard.type("Hazel Fenn");
-  await box("Email 1").fill("hazel@example.org");
-  await box("Phone 1").fill("+44 20 7946 0018");
-  await box("New label").fill("Allotment");
-  await box("New label").press("Enter");
-  await button(page, "Save contact").click();
-  const card = page.getByRole("region", { name: "Contact details", exact: true });
-  await expect(card.getByRole("heading", { name: "Hazel Fenn", exact: true })).toBeVisible();
-  await settled(page);
-  await expect(page.getByText(/changed elsewhere|unfinished|Finish setup/)).toHaveCount(0);
-  await reload(page);
-  await expect(card.getByRole("heading", { name: "Hazel Fenn", exact: true })).toBeVisible();
-  await expect(card).toContainText("Allotment");
-  await expect(card).toContainText("+44 20 7946 0018");
-  await reload(page, "/contacts");
-  await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("1 contact");
+  await page.getByRole("textbox", { name: "Full name", exact: true }).fill("Hazel Fenn");
+  await page.getByRole("textbox", { name: "Email 1", exact: true }).fill("hazel@example.org");
+  await page.getByRole("button", { name: "Save contact", exact: true }).click();
   await expect(page.getByText("Hazel Fenn").first()).toBeVisible();
-  await expect(page.getByText(/changed elsewhere|unfinished|Finish setup/)).toHaveCount(0);
+  await reload(page, "/contacts");
+  await expect(page.getByText("Hazel Fenn").first()).toBeVisible();
 });
 
 test("Mail keeps an imported mailbox", async ({ page }) => {

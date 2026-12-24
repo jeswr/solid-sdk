@@ -21,7 +21,6 @@ import {
   MoreHorizontal,
   Pin,
 } from "lucide-react";
-import Link from "next/link";
 import { type MouseEvent, type ReactNode, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
@@ -40,6 +39,7 @@ import { ChatAvatar, directPartner, RoomAvatar } from "./avatar";
 import { PersonName, RoomName, useProfile } from "./chat-app";
 import { ConversationMenuItems, type ConversationMenuItemsProps } from "./conversation-menu";
 import { roomHost } from "./remote-room";
+import { RoomLink } from "./room-link";
 
 /** The newest thing said in a room, whether or not the pod has it yet. */
 export interface Latest {
@@ -188,7 +188,7 @@ export function ConversationRow({
         latest={latest?.published}
       >
         {(guard) => (
-          <Link
+          <RoomLink
             href={`/chat/r/${encodeRef(room.url)}`}
             aria-current={isShown(pathname, room.url) ? "page" : undefined}
             className="chat-room-link"
@@ -242,7 +242,7 @@ export function ConversationRow({
                 </span>
               )}
             </span>
-          </Link>
+          </RoomLink>
         )}
       </RowMenu>
     </li>
@@ -279,7 +279,7 @@ export function UnreadableRow({ room }: { room: UnreadableRoom }) {
         readable={false}
       >
         {(guard) => (
-          <Link
+          <RoomLink
             href={`/chat/r/${encodeRef(room.url)}`}
             className={own ? undefined : "chat-room-link"}
             draggable={false}
@@ -305,7 +305,7 @@ export function UnreadableRow({ room }: { room: UnreadableRoom }) {
                 </span>
               </>
             )}
-          </Link>
+          </RoomLink>
         )}
       </RowMenu>
     </li>

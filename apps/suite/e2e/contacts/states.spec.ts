@@ -16,13 +16,10 @@ test("first-run empty state offers New contact and Import and passes axe", async
   await openContacts(page, "contacts-empty");
   const list = page.getByRole("region", { name: "All contacts", exact: true });
   await expect(list.getByRole("heading", { name: "No contacts yet", exact: true })).toBeVisible();
-  await expect(list).toContainText(
-    "Add the people you know, or import them from Google, iPhone or Outlook.",
-  );
+  await expect(list).toContainText("Add a contact or import a vCard file.");
   await expect(list.getByRole("link", { name: "Import", exact: true })).toBeVisible();
   await accessible(page);
-  const empty = list.locator(".suite-async-state");
-  await empty.getByRole("link", { name: "New contact", exact: true }).click();
+  await list.getByRole("link", { name: "New contact", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Full name", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(list.getByRole("heading", { name: "No contacts yet", exact: true })).toBeVisible();
@@ -79,7 +76,7 @@ test("unreachable pod shows an accessible error and Retry recovers the list", as
     "We couldn't load your contacts. Check your connection and try again.",
   );
   await expect(list.getByRole("heading", { name: "No contacts yet", exact: true })).toBeHidden();
-  await expect(list.getByRole("link", { name: "New contact", exact: true })).toBeHidden();
+  await expect(list.getByRole("button", { name: "Create address book", exact: true })).toBeHidden();
   await accessible(page);
   const retry = error.getByRole("button", { name: "Retry", exact: true });
   await retry.focus();

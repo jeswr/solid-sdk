@@ -27,15 +27,3 @@ it("keeps the buttons on an event apart", () => {
   expect(actions).toContain("flex-wrap: wrap");
   expect(actions).toContain("gap: var(--space-2)");
 });
-
-it("gives a finger's 44px tick box in Contacts a column as wide, and draws it in the middle", () => {
-  // Used to sit in a 40px column: cut off on the right, with the tick in its corner.
-  const contacts = css("contacts/components/contacts.css");
-  const columns = [...contacts.matchAll(/grid-template-columns: (\S+) minmax[^;]*!important/g)];
-  expect(columns.length).toBeGreaterThan(3);
-  for (const [, first] of columns.filter(([rule]) => !rule.includes(": minmax")))
-    expect(first).toBe("var(--con-tick)");
-  const coarse = contacts.match(/@media \(pointer: coarse\) \{([\s\S]*?)\n\}/)?.[1] ?? "";
-  expect(coarse).toContain("--con-tick: 44px");
-  expect(coarse).toMatch(/checkbox \{\s*border: 10px solid transparent;[^}]*padding-box/);
-});

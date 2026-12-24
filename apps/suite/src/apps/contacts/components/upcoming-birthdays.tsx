@@ -18,16 +18,16 @@ export function birthdayWhen(date: string, days: number, locale = dateLocale()):
 }
 /** The next few birthdays, one line above the list. Nothing at all when there are none. */
 export function UpcomingBirthdays() {
-  const { bookUrl, data } = useAddressBook();
+  const { book, data } = useAddressBook();
   const upcoming = upcomingBirthdays(data.people, new Date());
-  if (!upcoming.length) return null;
+  if (!book || !upcoming.length) return null;
   return (
     <section className="con-birthdays" aria-label="Upcoming birthdays">
       <Cake size={16} aria-hidden="true" />
       <ul>
         {upcoming.slice(0, SHOWN).map((birthday) => (
           <li key={birthday.id}>
-            <Link href={`/contacts/c/${encodeContactRef(bookUrl, birthday.id)}`}>
+            <Link href={`/contacts/c/${encodeContactRef(book.url, birthday.id)}`}>
               {birthday.name}
             </Link>{" "}
             {birthdayWhen(birthday.date, birthday.days)}

@@ -2,10 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, click, h, mount } from "./drive-ui-dom";
 
-const env = vi.hoisted(() => ({
-  photo: undefined as string | undefined,
-  photos: undefined as object | undefined,
-}));
+const env = vi.hoisted(() => ({ photo: undefined as string | undefined }));
 vi.mock("next/link", () => ({ default: "a" }));
 vi.mock("../src/apps/contacts/state/contacts-context", () => ({
   useContact: () => ({
@@ -16,7 +13,7 @@ vi.mock("../src/apps/contacts/state/contacts-context", () => ({
       data: { name: "Mira", ...(env.photo ? { photo: env.photo } : {}) },
     },
   }),
-  useContactMutations: () => ({ photos: env.photos }),
+  useContactMutations: () => ({}),
   useStarred: () => ({ stars: new Set(), toggle: vi.fn() }),
 }));
 vi.mock("../src/apps/contacts/state/use-usage", () => ({ useUsage: () => ({ record: vi.fn() }) }));
@@ -34,7 +31,6 @@ const images: HTMLImageElement[] = [];
 
 beforeEach(() => {
   env.photo = undefined;
-  env.photos = undefined;
   requested.length = 0;
   images.length = 0;
   // Record every image address the page asks the browser to load.
@@ -92,17 +88,5 @@ describe("a contact's photo loads only when asked (review L8)", () => {
   it("offers nothing when the contact has no photo", async () => {
     const { host } = await mount(detail());
     expect(showPhoto(host)).toBeUndefined();
-  });
-
-  it("shows one in the person's own storage at once, without asking any other host", async () => {
-    env.photo = "https://pod.example/contacts/photos/1.jpg";
-    env.photos = {
-      holds: (url: string) => url.startsWith("https://pod.example/"),
-      subscribe: () => () => {},
-      get: (url: string) => (url === env.photo ? "blob:1" : undefined),
-    };
-    const { host } = await mount(detail());
-    expect(showPhoto(host)).toBeUndefined();
-    expect(new Set(requested)).toEqual(new Set(["blob:1"]));
   });
 });

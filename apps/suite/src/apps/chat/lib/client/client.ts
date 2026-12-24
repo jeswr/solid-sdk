@@ -279,8 +279,11 @@ export interface MendingNotes {
   /** Whether a room is known to need no mending. */
   done(room: string): boolean;
   finished(room: string): void;
-  /** Its member list is not who its old rules name, so its owner has to check it. */
-  unsure(room: string): void;
+  /**
+   * Its owner has to look at it: its member list is not who its old rules name, or (`open`) others
+   * can read it, so that nobody was let in.
+   */
+  unsure(room: string, open?: boolean): void;
 }
 function visitNotes(): MendingNotes {
   const rooms = new Set<string>();
@@ -693,7 +696,10 @@ export class ChatClient {
           this.doubtful.delete(url);
           this.mendingNotes[sure ? "finished" : "unsure"](url);
         },
-        () => {},
+        (error) => {
+          if (error instanceof ChatModelError && error.code === "folder-shared")
+            this.mendingNotes.unsure(url, true);
+        },
       )
       .finally(() => this.mending.delete(url));
     this.mending.set(url, work);
@@ -1355,9 +1361,16 @@ export class ChatClient {
    * Recheck who can reach a room this account created against its member list, and fix any ACL
    * that differs. For when a change to who is in the room ends with `access-unverified` or
    * `access-elsewhere`; the second is thrown again while rules on a folder let in someone else.
+   * `list-changed` names people the list has whom this account never let in: `allowed` does.
    */
-  async repairAccess(url: string): Promise<Room> {
-    const document = await repairModelRoomAccess(this.fetch, this.storageUrl, url, this.webId);
+  async repairAccess(url: string, allowed: readonly string[] = []): Promise<Room> {
+    const document = await repairModelRoomAccess(
+      this.fetch,
+      this.storageUrl,
+      url,
+      this.webId,
+      allowed,
+    );
     return roomResult(
       url,
       (await readRoomLayout(url, document.dataset)) as NonNullable<ReturnType<typeof readRoom>>,
@@ -1569,11 +1582,17 @@ export class ChatClient {
           }));
         const latest = dated.at(-1);
         if (latest) this.heardAt.set(url, Date.parse(latest.published as string));
+        // Writing in the room itself means having read what came before, here or on another device.
+        const answered = dated
+          .filter((message) => message.author === this.webId && !message.inReplyTo)
+          .map((message) => Date.parse(message.published as string));
+        const marked = data.find((marker) => marker.roomId === url)?.lastRead;
+        const read = [...answered, ...(marked == null ? [] : [marked])];
         const summary: RoomSummary = {
           unread: countUnread(
             {
               roomId: url,
-              lastRead: data.find((marker) => marker.roomId === url)?.lastRead ?? null,
+              lastRead: read.length ? Math.max(...read) : null,
               messages,
             },
             this.webId,

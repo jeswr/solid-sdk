@@ -86,23 +86,3 @@ export function decodeQuotedPrintable(value: string, charset: string): string {
     throw new SyntaxError("Unsupported vCard charset or invalid encoded text");
   }
 }
-// AUTHORED-BY Claude Opus 5.6
-/**
- * A file's text. Address books write UTF-8 or UTF-16, with or without a byte order mark; older
- * ones write the Western European Windows encoding.
- */
-export function decodeFile(bytes: Uint8Array): string {
-  const [first, second] = bytes;
-  // Without a mark, ASCII letters in UTF-16 have a zero byte on one side.
-  const encoding =
-    (first === 0xff && second === 0xfe) || (first !== 0 && second === 0)
-      ? "utf-16le"
-      : (first === 0xfe && second === 0xff) || (first === 0 && second !== 0)
-        ? "utf-16be"
-        : "utf-8";
-  try {
-    return new TextDecoder(encoding, { fatal: encoding === "utf-8" }).decode(bytes);
-  } catch {
-    return new TextDecoder("windows-1252").decode(bytes);
-  }
-}

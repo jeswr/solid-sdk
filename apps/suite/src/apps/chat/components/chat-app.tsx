@@ -13,9 +13,15 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { MessageSquare, X } from "lucide-react";
-import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
+import { useSearchParams } from "next/navigation";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useSearchFocus } from "@/apps/mail/state/search-focus";
 import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
@@ -41,7 +47,9 @@ import { BackgroundWatch, ConversationsNav, ConversationsPage } from "./conversa
 import { canRemoveMember, RemoveMember } from "./members";
 import { PersonMenu } from "./person-menu";
 import { RemoteFailure, roomHost } from "./remote-room";
+import { RoomPageRoute } from "./room";
 import { RoomAbout } from "./room-about";
+import { openRoom, RoomLink } from "./room-link";
 import { SafetyDialogs, useHiddenRoom } from "./safety";
 import { SharedMedia } from "./shared-media";
 import { ChatShortcuts } from "./shortcuts";
@@ -134,16 +142,26 @@ export function ChatEmpty() {
         icon={<MessageSquare aria-hidden="true" />}
         primaryAction={
           <Button asChild>
-            <Link href="/chat/new">Start a conversation</Link>
+            <RoomLink href="/chat/new">Start a conversation</RoomLink>
           </Button>
         }
       />
     </div>
   );
 }
+const focusDetailsToggle = () =>
+  document.querySelector<HTMLElement>('button[aria-label="Toggle details pane"]')?.focus();
 function Details({ url }: { url: string }) {
   const { client, setDetails, session } = useChat();
-  const inShell = useAppShell();
+  const narrow = useNarrow();
+  const pane = useRef<HTMLDivElement>(null);
+  // Closing the pane takes the keyboard back to the button that opens it.
+  useLayoutEffect(() => {
+    const node = pane.current;
+    return () => {
+      if (node?.contains(document.activeElement)) focusDetailsToggle();
+    };
+  }, []);
   const room = useRoom(url);
   const failure = (error: unknown, retry: () => void) =>
     client.canOpen(url) ? (
@@ -152,15 +170,22 @@ function Details({ url }: { url: string }) {
       <RemoteFailure url={url} error={error} retry={retry} />
     );
   return (
-    <div className="chat-details">
-      {!inShell && (
-        <div className="chat-details-heading">
-          <h2>Conversation details</h2>
-          <IconButton label="Close details" variant="ghost" onClick={() => setDetails(false)}>
-            <X size={18} aria-hidden="true" />
-          </IconButton>
-        </div>
-      )}
+    <div ref={pane} className="chat-details">
+      <div className="chat-details-heading">
+        {/* On a phone the pane is a dialog, which already has this as its name and heading. */}
+        {narrow ? <p aria-hidden="true">Conversation details</p> : <h2>Conversation details</h2>}
+        <IconButton
+          label="Close details"
+          variant="ghost"
+          onClick={() => {
+            // Not every browser focuses a button that is clicked.
+            focusDetailsToggle();
+            setDetails(false);
+          }}
+        >
+          <X size={18} aria-hidden="true" />
+        </IconButton>
+      </div>
       {room.data && !room.data.isDirect && <RoomAbout room={room.data} />}
       {room.data?.remote && (
         <p className="chat-hint">
@@ -226,6 +251,7 @@ function Chrome({ children }: { children: ReactNode }) {
   return (
     <AppFrame
       app="chat"
+      flush
       search={{
         placeholder: "Search messages",
         action: "/chat/search",
@@ -245,7 +271,8 @@ function Chrome({ children }: { children: ReactNode }) {
       <ChatShortcuts />
       <SafetyDialogs />
       {narrow && pathname !== "/chat" && <BackgroundWatch />}
-      {children}
+      {/* A conversation is shown by its address alone, whichever page it was opened from. */}
+      {pathname.startsWith("/chat/r/") ? <RoomPageRoute /> : children}
     </AppFrame>
   );
 }
@@ -284,7 +311,6 @@ function OpenLatestRoom() {
   const rooms = useRooms();
   const preferences = useReadPreferences();
   const settings = useChatPreferences()?.settings;
-  const router = useRouter();
   const hidden = useHiddenRoom();
   // While the pod can't be reached, what is known of the conversations is enough to open one.
   const known = unreachable(rooms) && !!rooms.data;
@@ -305,8 +331,8 @@ function OpenLatestRoom() {
     .sort((a, b) => (b.lastRead ?? -Infinity) - (a.lastRead ?? -Infinity))[0]?.roomId;
   const target = mostRecent ?? joined[0]?.url;
   useEffect(() => {
-    if (ready && target) router.replace(`/chat/r/${encodeRef(target)}`);
-  }, [router, ready, target]);
+    if (ready && target) openRoom(`/chat/r/${encodeRef(target)}`, { replace: true });
+  }, [ready, target]);
   if (rooms.status === "error" && !known)
     return <ChatFailure error={rooms.error} retry={rooms.retry} />;
   if (preferences.status === "error" && !ready)
@@ -314,6 +340,8 @@ function OpenLatestRoom() {
   return ready && !target ? (
     <ChatEmpty />
   ) : (
-    <LoadingSkeleton preset="list" label="Loading conversations" />
+    <div className="chat-state">
+      <LoadingSkeleton preset="list" label="Loading conversations" />
+    </div>
   );
 }

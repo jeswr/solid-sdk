@@ -8,7 +8,8 @@ import { attachmentViews } from "./client-support.js";
 import { hasStoredValue } from "./helpers.js";
 import { type LoadedMail, MailError, type MailStore } from "./io.js";
 import type { Message } from "./message.js";
-import { attachmentUrl, documentOf, mailDocument, systemFolderDocument } from "./paths.js";
+import { documentOf } from "./operations.js";
+import { attachmentUrl, mailDocument, systemFolderDocument } from "./paths.js";
 import { Predicates, SCHEMA } from "./vocab.js";
 
 /** Plain-text draft fields; addresses are bare email addresses. */

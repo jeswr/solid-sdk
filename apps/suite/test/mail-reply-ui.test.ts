@@ -468,32 +468,3 @@ it("does not accept a suggestion while the field is read-only", async () => {
   expect(value).toBe("a");
   await view.unmount();
 });
-
-it("puts the cursor above the quoted text of a reply, a reply to all and a forward", async () => {
-  // The focus used to be on nothing, and what was typed next was lost.
-  for (const mode of ["reply", "all", "forward"]) {
-    mocks.params = new URLSearchParams({ reply: encodeRef(first), mode });
-    const view = await mount(h(ComposePage));
-    await settle();
-    const message = field(view.host, "Message");
-    expect(message.value).toContain("Who waters on Thursday?");
-    expect(document.activeElement).toBe(message);
-    expect([message.selectionStart, message.selectionEnd]).toEqual([0, 0]);
-    await view.unmount();
-  }
-});
-it("opens a draft in its text and a new message at To", async () => {
-  const input = { to: [], cc: [], subject: "Rota", text: "Dear all," };
-  const draft = await client.saveDraft("personal", input);
-  mocks.params = new URLSearchParams({ draft: encodeRef(draft.iri) });
-  const edit = await mount(h(ComposePage));
-  await settle();
-  const message = field(edit.host, "Message");
-  expect(document.activeElement).toBe(message);
-  expect(message.selectionStart).toBe("Dear all,".length);
-  await edit.unmount();
-  mocks.params = new URLSearchParams();
-  const view = await mount(h(ComposePage));
-  expect(document.activeElement).toBe(field(view.host, "To"));
-  await view.unmount();
-});

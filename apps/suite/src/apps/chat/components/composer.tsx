@@ -220,6 +220,11 @@ export function Composer({
     node.style.height = `${Math.min(node.scrollHeight, 192)}px`;
     if (box) box.style.minHeight = "";
   }, [draft]);
+  const cancelEdit = () => {
+    if (saving) return;
+    onEdit(undefined);
+    field.current?.focus();
+  };
   const content = joinAttachments(draft.trimEnd(), files);
   const submit = async () => {
     if (!content.trim() || disabledReason || saving || uploading) return;
@@ -263,7 +268,7 @@ export function Composer({
       {editing && (
         <div className="chat-editing">
           <span>Editing message</span>
-          <IconButton label="Cancel edit" variant="ghost" onClick={() => onEdit(undefined)}>
+          <IconButton label="Cancel edit" variant="ghost" onClick={cancelEdit}>
             <X size={16} aria-hidden="true" />
           </IconButton>
         </div>
@@ -338,7 +343,7 @@ export function Composer({
             }
             if (event.key === "Escape" && editing) {
               event.preventDefault();
-              onEdit(undefined);
+              cancelEdit();
             }
             if (event.key === "ArrowUp" && !whole && lastOwn && !editing) {
               event.preventDefault();

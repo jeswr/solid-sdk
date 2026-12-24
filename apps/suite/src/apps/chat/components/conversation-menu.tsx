@@ -26,12 +26,12 @@ import {
   Unplug,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import type { Room } from "../lib/client";
 import { type RoomSetting, roomSettings } from "../lib/model";
 import { useChat, useChatActions } from "../state/chat-context";
 import { useChangeSettings, useChatPreferences } from "../state/settings";
+import { openRoom } from "./room-link";
 import { roomSearchHref } from "./search";
 import { copyRoomLink } from "./share-link";
 
@@ -76,7 +76,6 @@ export function ConversationMenuItems({
   const { Item, Separator } = parts[menu];
   const { client, currentRoom } = useChat();
   const actions = useChatActions();
-  const router = useRouter();
   const offline = useConnectionState() !== "online";
   const settings = roomSettings(useChatPreferences()?.settings, url);
   const change = useRoomSetting(url);
@@ -104,7 +103,7 @@ export function ConversationMenuItems({
           },
         });
         // Leaving a room in another pod also closes it, so there is nothing here to stay on.
-        if (currentRoom === url && !client.canOpen(url)) router.replace("/chat");
+        if (currentRoom === url && !client.canOpen(url)) openRoom("/chat", { replace: true });
       },
       () => toast.error(room.isDirect ? "Couldn't remove it" : "Couldn't leave this room"),
     );

@@ -122,6 +122,7 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
                   if (isFolderShared(failure)) return setShared({ failure, again: asked });
                   setShared(undefined);
                   const code = failure instanceof ChatModelError ? failure.code : "";
+                  if (code === "list-changed") return setError(checkFailure(failure, whoElse));
                   setError(
                     code === "access-unverified"
                       ? UNVERIFIED

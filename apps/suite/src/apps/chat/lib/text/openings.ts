@@ -11,7 +11,8 @@ function folderName(folder: string, chat: string): string {
   if (folder === `${chat}rooms/`) return "the rooms folder in your Chat folder";
   return /\/members\/(?:[^/]+\/)?$/.test(folder) ? "a folder in this room" : "this room's folder";
 }
-function people(webIds: readonly string[], name: (webId: string) => string): string {
+/** "Alice, Bob and 2 other people". */
+export function namePeople(webIds: readonly string[], name: (webId: string) => string): string {
   const named = webIds.slice(0, NAMED).map(name);
   const more = webIds.length - named.length;
   if (more) named.push(more === 1 ? "1 other person" : `${more} other people`);
@@ -38,7 +39,7 @@ export function describeOpenings(
       case "group":
         return `a group of people can open ${folder}`;
       case "people":
-        return `${people(opening.people, name)} can open ${folder}`;
+        return `${namePeople(opening.people, name)} can open ${folder}`;
       default:
         return `Chat can't tell who can open ${folder}`;
     }

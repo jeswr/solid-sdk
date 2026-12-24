@@ -56,6 +56,7 @@ import {
   type FolderRules,
   letsOthersWrite,
   managedStatement,
+  namedPeople,
   type Opening,
   rulesFor,
   wacMembers,
@@ -279,6 +280,7 @@ const ACTIVE_TYPE =
 /** Path separators, and what breaks a line, hides, or reorders the letters after it. */
 const UNSAFE_IN_NAME =
   /[/\\\p{Cc}\p{Cs}\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/gu;
+const UNSAFE = new RegExp(UNSAFE_IN_NAME.source, "u");
 const MAX_NAME_LENGTH = 100;
 /** File systems count a name in bytes, 255 at most; this leaves room for the random prefix. */
 const MAX_NAME_BYTES = 200;
@@ -307,11 +309,14 @@ export function attachmentName(name: string): string {
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
   );
 }
-/** Whether a path segment is a name Chat gives an upload, with or without its random prefix. */
+/**
+ * Whether a path segment can be a file somebody attached, never chat data, an ACL or a folder. What
+ * it says counts, not how it is spelled: a pod may list "a (1).pdf" with its brackets bare.
+ */
 function isAttachmentName(segment: string): boolean {
-  const name = segment.replace(/^[0-9a-f]{8}-(?=.)/, "");
   try {
-    return attachmentName(decodeURIComponent(name)) === name;
+    const name = decodeURIComponent(segment).normalize("NFKC");
+    return !!name && !name.startsWith(".") && !UNSAFE.test(name) && !DATA_EXTENSION.test(name);
   } catch {
     return false;
   }
@@ -945,9 +950,11 @@ async function syncAcl(
   base: string,
   container: string,
   build: (acl: string, current: Store) => Store | Promise<Store>,
+  vouched?: Set<string>,
 ): Promise<FolderRules> {
   const acl = await advertisedAcl(fetch, base, container);
   const { document, condition } = await optionalCondition(fetch, base, acl);
+  for (const person of namedPeople(acl, document.dataset)) vouched?.add(person);
   const owned = managedStatement(acl);
   const model = await modelFor(fetch, base, acl);
   const built = rulesFor(model, container, acl, await build(acl, document.dataset));
@@ -966,10 +973,54 @@ async function syncAcl(
   return { folder: container, document: acl, dataset };
 }
 /**
- * Rejects with `access-elsewhere` when rules Chat does not own let someone `counts` picks, or
- * people no rule names, into a room whose own rules (`rules`, as `reconcile` left them) are right.
- * Under WAC each folder's own rules replace those above, so only the room's and its member
- * folders' matter. Under ACP the rules of every folder above add to them.
+ * Whom rules Chat does not own let into a room, among the people `counts` picks and those no rule
+ * names. `rules` are those of the room and its member folders. Under WAC each folder's own rules
+ * replace those above, so only these matter. Under ACP the rules of every folder above add to them.
+ */
+async function roomOpenings(
+  fetch: typeof globalThis.fetch,
+  base: string,
+  container: string,
+  rules: readonly FolderRules[],
+  counts: (person: string) => boolean,
+): Promise<Opening[]> {
+  const openings: Opening[] = [];
+  const room = rules.find(({ folder }) => folder === container) as FolderRules;
+  const inside = rules.filter((folder) => folder !== room);
+  if ((await modelFor(fetch, base, room.document)) === "wac")
+    openings.push(...rules.flatMap((folder) => wacOpenings(folder, counts)));
+  else {
+    const folders = [...foldersAbove(base, container), `${container}members/`];
+    const above = await readRules(fetch, base, folders);
+    const members = above.pop() as FolderRules;
+    openings.push(
+      ...acpOpenings(above, room, counts),
+      ...inside.flatMap((folder) => acpOpenings([...above, room, members], folder, counts)),
+    );
+  }
+  // Each member folder repeats what the folders above it say.
+  return [...new Map(openings.map((found) => [JSON.stringify(found), found])).values()];
+}
+/**
+ * Rejects with `folder-shared` when anyone but these people can read the room, so that nobody is
+ * brought into a conversation that others can read. Somebody the owner named in the room's own
+ * rules was given that room on purpose, and does not count.
+ */
+async function assertRoomClosed(
+  fetch: typeof globalThis.fetch,
+  base: string,
+  container: string,
+  rules: readonly FolderRules[],
+  people: readonly string[],
+): Promise<void> {
+  const inside = new Set(people);
+  const found = await roomOpenings(fetch, base, container, rules, (one) => !inside.has(one));
+  const others = found.filter(({ folder, to }) => to !== "people" || !folder.startsWith(container));
+  if (others.length) throw openTo("folder-shared", others);
+}
+/**
+ * Rejects with `access-elsewhere` when rules Chat does not own let someone in (see
+ * `roomOpenings`) though the room's own rules, as `reconcile` left them, are right.
  */
 async function assertShutOut(
   fetch: typeof globalThis.fetch,
@@ -978,27 +1029,43 @@ async function assertShutOut(
   rules: readonly FolderRules[],
   counts: (person: string) => boolean,
 ): Promise<void> {
-  const openings: Opening[] = [];
-  try {
-    const room = rules.find(({ folder }) => folder === container) as FolderRules;
-    const inside = rules.filter((folder) => folder !== room);
-    if ((await modelFor(fetch, base, room.document)) === "wac")
-      openings.push(...rules.flatMap((folder) => wacOpenings(folder, counts)));
-    else {
-      const folders = [...foldersAbove(base, container), `${container}members/`];
-      const above = await readRules(fetch, base, folders);
-      const members = above.pop() as FolderRules;
-      openings.push(
-        ...acpOpenings(above, room, counts),
-        ...inside.flatMap((folder) => acpOpenings([...above, room, members], folder, counts)),
-      );
-    }
-  } catch (error) {
+  const openings = await roomOpenings(fetch, base, container, rules, counts).catch((error) => {
     throw unverified(error);
+  });
+  if (openings.length) throw openTo("access-elsewhere", openings);
+}
+/** `list-changed`, naming the people the member list has whom the owner never let in. */
+function listChanged(strangers: readonly string[]): ChatModelError {
+  const error = new ChatModelError("list-changed");
+  error.people = strangers;
+  return error;
+}
+/**
+ * The people of `listed` whom the owner never let in. Anyone who may write in a room's folder can
+ * change its member list, but only the owner its access rules: somebody the list has and none of
+ * Chat's rules name was put there by someone else. `vouched` holds the people known to be let in
+ * already, and gains those the rules name.
+ */
+async function findStrangers(
+  fetch: typeof globalThis.fetch,
+  base: string,
+  folders: readonly string[],
+  listed: Iterable<string>,
+  vouched: Set<string>,
+): Promise<string[]> {
+  const people = [...listed];
+  const missing = () => people.filter((person) => !vouched.has(person));
+  for (const folder of folders) {
+    if (!missing().length) break;
+    try {
+      const acl = await advertisedAcl(fetch, base, folder);
+      const { dataset } = (await optionalCondition(fetch, base, acl)).document;
+      for (const person of namedPeople(acl, dataset)) vouched.add(person);
+    } catch (error) {
+      if (!notFound(error)) throw error;
+    }
   }
-  // Each member folder repeats what the folders above it say.
-  const told = [...new Map(openings.map((found) => [JSON.stringify(found), found])).values()];
-  if (told.length) throw openTo("access-elsewhere", told);
+  return missing();
 }
 /** The folder names Chat gives member containers (see `memberContainer`): 32 hex digits. */
 const MEMBER_FOLDER = /^[a-f0-9]{32}\/$/;
@@ -1051,8 +1118,9 @@ function unverified(cause?: unknown): ChatModelError {
  * rewritten to the listed people. So a concurrent add's failed cleanup cannot leave a listed
  * member without access, and a failed add leaves no reader or writer who is not listed.
  *
- * Rejects with `folder-shared`, with nothing changed, when the rules of a folder above let in
- * someone who would not be a member (see `assertFoldersClosed`).
+ * Rejects with `folder-shared`, with nothing changed, when somebody who would not be a member can
+ * read the room (see `assertRoomClosed`), and with `list-changed` when the list has somebody the
+ * owner never let in (see `findStrangers`): adding others must not let them in too.
  *
  * When that recheck cannot confirm every ACL, the call rejects with `access-unverified` (the
  * original failure, if any, is its `cause`): the caller must not report either outcome as final,
@@ -1070,19 +1138,23 @@ export async function addRoomMembers(
   const base = roomContainer(storage);
   const container = assertWithinPodScope(base, roomContainer(room));
   const granted: Granted = new Map();
+  const vouched = new Set([actor, ...wanted]);
   for (let attempt = 1; ; attempt++) {
     let result: { document: ChatDocument; added: string[] };
     try {
-      result = await addOnce(fetch, base, container, actor, wanted, granted);
+      result = await addOnce(fetch, base, container, actor, wanted, granted, vouched);
     } catch (error) {
       const conflict = error instanceof ChatIoError && error.status === 412;
       if (conflict && attempt < ADD_ATTEMPTS) continue;
-      if (granted.size && !(await reconcile(fetch, base, container, actor, granted, true)))
+      if (granted.size && !(await reconcile(fetch, base, container, actor, granted, vouched, true)))
         throw unverified(error);
       throw error;
     }
-    if (granted.size && !(await reconcile(fetch, base, container, actor, granted)))
-      throw unverified();
+    if (granted.size) {
+      const confirmed = await reconcile(fetch, base, container, actor, granted, vouched);
+      if (!confirmed) throw unverified();
+      if (confirmed.strangers.length) throw listChanged(confirmed.strangers);
+    }
     return result;
   }
 }
@@ -1104,8 +1176,9 @@ async function createdRoom(
  * Bring the rules of a room that was made with WAC rules on an ACP pod, whose server ignores
  * them, to what they were meant to say, so that its members can open it. For use without the
  * owner asking: the people let in are those the old rules name, which only the owner could write.
- * Resolves to false, with nothing changed, when the member list says otherwise. A room without
- * such rules is left alone. Rejects when the pod could not be asked or the change not confirmed.
+ * Resolves to false, with nothing changed, when the member list says otherwise, and rejects with
+ * `folder-shared`, with nothing changed, when others can read the room. A room without such rules
+ * is left alone. Rejects too when the pod could not be asked or the change not confirmed.
  */
 export async function mendRoomAccess(
   fetch: typeof globalThis.fetch,
@@ -1124,25 +1197,31 @@ export async function mendRoomAccess(
   const listed = new Set([actor, ...layout.members]);
   if (old.some((people) => people.size !== listed.size || [...people].some((p) => !listed.has(p))))
     return false;
-  if (!(await reconcile(fetch, base, container, actor, new Map()))) throw unverified();
+  await assertRoomClosed(fetch, base, container, folders, [...listed]);
+  if (!(await reconcile(fetch, base, container, actor, new Map(), listed))) throw unverified();
   return true;
 }
 /**
  * Recheck a room the actor created: every ACL under it is brought to the people the descriptor
  * lists (see `addRoomMembers`). Rejects with `access-unverified` when that cannot be confirmed,
- * and with `access-elsewhere` when it is, but rules the owner made let in someone else too.
+ * with `list-changed` when the list has people the owner never let in, who are not let in now
+ * either unless `allowed` names them, and with `access-elsewhere` when access is as it should be,
+ * but rules the owner made let in someone else too.
  */
 export async function repairRoomAccess(
   fetch: typeof globalThis.fetch,
   storage: string,
   room: string,
   actor: string,
+  allowed: readonly string[] = [],
 ): Promise<ChatDocument> {
   const base = roomContainer(storage);
   const container = assertWithinPodScope(base, roomContainer(room));
   await createdRoom(fetch, base, container, actor);
-  const confirmed = await reconcile(fetch, base, container, actor, new Map());
+  const vouched = new Set([actor, ...allowed]);
+  const confirmed = await reconcile(fetch, base, container, actor, new Map(), vouched);
   if (!confirmed) throw unverified();
+  if (confirmed.strangers.length) throw listChanged(confirmed.strangers);
   const inside = new Set([actor, ...confirmed.members]);
   await assertShutOut(fetch, base, container, confirmed.rules, (person) => !inside.has(person));
   return loadChat(fetch, base, roomIndex(container));
@@ -1162,7 +1241,8 @@ export async function repairRoomAccess(
  * leaves its outcome unknown and the recheck fails too), the call rejects with
  * `access-unverified`: they may still read the room until `repairRoomAccess` confirms.
  * `access-elsewhere` means the room is right, but a rule the owner made on a folder still lets
- * them in; only changing that rule helps.
+ * them in; only changing that rule helps. `list-changed` means they are out, and that the list
+ * has somebody else the owner never let in (see `findStrangers`).
  */
 export async function removeRoomMembers(
   fetch: typeof globalThis.fetch,
@@ -1178,6 +1258,11 @@ export async function removeRoomMembers(
   if (unwanted.includes(actor)) throw new ChatModelError("invalid-input");
   const base = roomContainer(storage);
   const container = assertWithinPodScope(base, roomContainer(room));
+  const vouched = new Set([actor]);
+  const settle = async (confirmed: Reconciled) => {
+    await assertShutOut(fetch, base, container, confirmed.rules, isUnwanted);
+    if (confirmed.strangers.length) throw listChanged(confirmed.strangers);
+  };
   for (let attempt = 1; ; attempt++) {
     const index = await loadChat(fetch, base, roomIndex(container));
     const layout = await readRoomLayout(container, index.dataset);
@@ -1186,9 +1271,9 @@ export async function removeRoomMembers(
     if (layout.creator !== actor) throw new ChatModelError("not-author");
     const removed = unwanted.filter((person) => layout.members.includes(person));
     if (!removed.length) {
-      const confirmed = await reconcile(fetch, base, container, actor, new Map());
+      const confirmed = await reconcile(fetch, base, container, actor, new Map(), vouched);
       if (!confirmed) throw unverified();
-      await assertShutOut(fetch, base, container, confirmed.rules, isUnwanted);
+      await settle(confirmed);
       return { document: index, removed };
     }
     const ifMatch = strongEtag(index.etag);
@@ -1202,7 +1287,7 @@ export async function removeRoomMembers(
     } catch (error) {
       if (error instanceof ChatIoError && error.status === 412 && attempt < ADD_ATTEMPTS) continue;
       // The write may have landed: access follows whatever the list is now.
-      const confirmed = await reconcile(fetch, base, container, actor, granted);
+      const confirmed = await reconcile(fetch, base, container, actor, granted, vouched);
       if (!confirmed) throw unverified(error);
       // Access is confirmed for the list as it is now. If that list no longer names them, the
       // write landed and the removal is done; otherwise it did not, and the failure stands.
@@ -1211,12 +1296,12 @@ export async function removeRoomMembers(
       // Not known to have failed either: the room stays marked for a check.
       if (!now || !listed) throw unverified(error);
       if (removed.some((person) => listed.includes(person))) throw error;
-      await assertShutOut(fetch, base, container, confirmed.rules, isUnwanted);
+      await settle(confirmed);
       return { document: now, removed };
     }
-    const confirmed = await reconcile(fetch, base, container, actor, granted);
+    const confirmed = await reconcile(fetch, base, container, actor, granted, vouched);
     if (!confirmed) throw unverified();
-    await assertShutOut(fetch, base, container, confirmed.rules, isUnwanted);
+    await settle(confirmed);
     return { document: { url: index.url, dataset, etag }, removed };
   }
 }
@@ -1227,6 +1312,7 @@ async function addOnce(
   actor: string,
   wanted: readonly string[],
   granted: Granted,
+  vouched: Set<string>,
 ): Promise<{ document: ChatDocument; added: string[] }> {
   const index = await loadChat(fetch, base, roomIndex(container));
   const layout = await readRoomLayout(container, index.dataset);
@@ -1240,9 +1326,13 @@ async function addOnce(
   // The descriptor is written last and conditionally: refuse before any grant if it cannot be.
   const ifMatch = strongEtag(index.etag);
   const members = [...listed, ...added].filter((member) => member !== actor);
-  const document = await (index.acl ?? advertisedAcl(fetch, base, container));
-  if ((await modelFor(fetch, base, document)) === "acp")
-    await assertFoldersClosed(fetch, base, container, actor, members);
+  const own = [container, ...layout.memberContainers.map(({ url }) => url)];
+  const rules = await readRules(fetch, base, own);
+  for (const { document, dataset } of rules)
+    for (const person of namedPeople(document, dataset)) vouched.add(person);
+  const strangers = [...listed].filter((person) => !vouched.has(person));
+  if (strangers.length) throw listChanged(strangers);
+  await assertRoomClosed(fetch, base, container, rules, [actor, ...members]);
   // Security L3: every grant below comes from the list read above. If the list changed since
   // (another tab removed someone), writing it could give a removed person access again after
   // their removal's recheck. So each ACL sync is preceded by a fresh read of the descriptor, and
@@ -1258,17 +1348,33 @@ async function addOnce(
     await ensureContainer(fetch, base, own);
     granted.set(own, member);
     await current();
-    await syncAcl(fetch, base, own, (acl) => buildRoomAcl(own, acl, actor, members, "v2", member));
+    await syncAcl(
+      fetch,
+      base,
+      own,
+      (acl) => buildRoomAcl(own, acl, actor, members, "v2", member),
+      vouched,
+    );
   }
   for (const { url, owner } of layout.memberContainers) {
     await current();
     granted.set(url, owner);
-    await syncAcl(fetch, base, url, (acl) => buildRoomAcl(url, acl, actor, members, "v2", owner));
+    await syncAcl(
+      fetch,
+      base,
+      url,
+      (acl) => buildRoomAcl(url, acl, actor, members, "v2", owner),
+      vouched,
+    );
   }
   await current();
   granted.set(container, undefined);
-  await syncAcl(fetch, base, container, (acl) =>
-    buildRoomAcl(container, acl, actor, members, "v2"),
+  await syncAcl(
+    fetch,
+    base,
+    container,
+    (acl) => buildRoomAcl(container, acl, actor, members, "v2"),
+    vouched,
   );
   const dataset = new Store([...index.dataset]);
   await listMembers(dataset, container, added);
@@ -1312,6 +1418,15 @@ async function removeEmptyFolder(
     }),
   );
 }
+/** What an access recheck confirmed. */
+interface Reconciled {
+  /** The people listed and let in, but for the owner. */
+  members: readonly string[];
+  /** The people listed whom the owner never let in, and who were not let in now. */
+  strangers: readonly string[];
+  /** The rules of the room and every member folder. */
+  rules: FolderRules[];
+}
 /**
  * The access recheck. Reads the descriptor afresh (so a concurrent add that succeeded keeps its
  * grants) and brings the Chat-owned rules of every ACL to the people it lists: the given ACLs,
@@ -1321,6 +1436,9 @@ async function removeEmptyFolder(
  * container it is stands in (see `folderOwner`). An ACL
  * that already matches is not written. A listed member's container that is missing is created
  * again. When the descriptor changed during the sweep, it runs again with the new list (bounded).
+ *
+ * People on the list whom neither `vouched` nor the rules as they were name are given nothing (see
+ * `findStrangers`).
  *
  * Returns the people listed and the rules of every folder, but only when the descriptor was read,
  * every ACL was confirmed or rewritten, and the descriptor was unchanged afterwards. When the descriptor cannot be read nothing is rewritten,
@@ -1335,8 +1453,9 @@ async function reconcile(
   container: string,
   actor: string,
   granted: Granted,
+  vouched: Set<string>,
   tidy = false,
-): Promise<{ members: readonly string[]; rules: FolderRules[] } | undefined> {
+): Promise<Reconciled | undefined> {
   const described = async () => {
     try {
       const index = await loadChat(fetch, base, roomIndex(container));
@@ -1349,7 +1468,14 @@ async function reconcile(
   };
   let current = await described();
   for (let pass = 0; current && pass < RECONCILE_PASSES; pass++) {
-    const listed = new Set(current.layout.members);
+    let strangers: string[];
+    try {
+      const own = [container, ...current.containers.map(({ url }) => url)];
+      strangers = await findStrangers(fetch, base, own, current.layout.members, vouched);
+    } catch {
+      return undefined;
+    }
+    const listed = new Set(current.layout.members.filter((member) => !strangers.includes(member)));
     const members = [...listed].filter((member) => member !== actor);
     const known = new Set(current.containers.map(({ url }) => url));
     // `null`: a folder found under `members/` whose owner is not known.
@@ -1365,18 +1491,24 @@ async function reconcile(
       confirmed = false;
     }
     const sync = (url: string, owner: string | undefined | null) =>
-      syncAcl(fetch, base, url, async (acl, existing) => {
-        const writer =
-          owner === null ? await folderOwner(container, url, acl, existing, listed) : owner;
-        return buildRoomAcl(
-          url,
-          acl,
-          actor,
-          members,
-          "v2",
-          writer !== undefined && listed.has(writer) ? writer : undefined,
-        );
-      });
+      syncAcl(
+        fetch,
+        base,
+        url,
+        async (acl, existing) => {
+          const writer =
+            owner === null ? await folderOwner(container, url, acl, existing, listed) : owner;
+          return buildRoomAcl(
+            url,
+            acl,
+            actor,
+            members,
+            "v2",
+            writer !== undefined && listed.has(writer) ? writer : undefined,
+          );
+        },
+        vouched,
+      );
     for (const [url, owner] of targets) {
       try {
         rules.push(await sync(url, owner));
@@ -1396,7 +1528,7 @@ async function reconcile(
     }
     const next = await described();
     if (next?.etag === current.etag) {
-      const result = confirmed ? { members, rules } : undefined;
+      const result = confirmed ? { members, strangers, rules } : undefined;
       if (!result || !tidy) return result;
       let removed = false;
       for (const [url, owner] of granted)

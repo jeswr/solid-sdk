@@ -13,10 +13,10 @@ import {
   Label,
 } from "@jeswr/suite-ui";
 import { ArrowDown, CalendarSearch } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import type { Room } from "../lib/client";
 import { type PastMessages, readPastDay, roomDateHref } from "../state/past-messages";
+import { openRoom } from "./room-link";
 
 const pad = (value: number) => String(value).padStart(2, "0");
 /** A day as the person's own calendar has it, not as UTC does. */
@@ -25,7 +25,6 @@ const localDay = (at: Date) => `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${
 type DatedRoom = Pick<Room, "url" | "created">;
 /** Asks for a day, and opens the conversation at its first message. */
 export function GoToDate({ room, onClose }: { room: DatedRoom; onClose: () => void }) {
-  const router = useRouter();
   const id = useId();
   const now = new Date();
   const today = localDay(now);
@@ -35,7 +34,7 @@ export function GoToDate({ room, onClose }: { room: DatedRoom; onClose: () => vo
   const [problem, setProblem] = useState("");
   const go = (chosen: string) => {
     onClose();
-    router.push(roomDateHref(room.url, chosen));
+    openRoom(roomDateHref(room.url, chosen));
   };
   const ago = (days: number, months = 0) =>
     localDay(new Date(now.getFullYear(), now.getMonth() - months, now.getDate() - days));

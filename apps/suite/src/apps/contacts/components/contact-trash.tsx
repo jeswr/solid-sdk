@@ -113,7 +113,7 @@ export function ContactTrash() {
     <section className="con-trash" aria-labelledby="con-trash-heading">
       <div className="con-list-heading">
         <h1 id="con-trash-heading">Trash</h1>
-        {state.status === "ready" && (
+        {state.status === "ready" && state.book && (
           <span className="con-trash-count">{count === 1 ? "1 contact" : `${count} contacts`}</span>
         )}
         {state.status === "ready" && count > 0 && (

@@ -32,10 +32,10 @@ import {
 } from "@jeswr/suite-ui";
 import { ArrowLeft, CloudOff, MoreHorizontal, Star, UserPlus } from "lucide-react";
 import Link from "next/link";
-import { notFound, usePathname, useRouter, useSearchParams } from "next/navigation";
+import { notFound, usePathname, useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { decodeIdentifierRef, decodeRef, encodeIdentifierRef, encodeRef } from "@/lib/refs";
-import { useRouteParams } from "@/lib/route-params";
+import { matchRouteParams } from "@/lib/route-params";
 import { AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { RequiresOnline } from "@/shell/sync/requires-online";
@@ -62,22 +62,29 @@ import { ChatAvatar, directPartner, RoomAvatar } from "./avatar";
 import { ChatFailure, PersonName, RoomName, useProfile } from "./chat-app";
 import { Composer } from "./composer";
 import { ConversationMenuItems } from "./conversation-menu";
-import { messageElement } from "./message";
+import { focusMessage } from "./message-focus";
 import { PastBar } from "./past-messages";
 import { PersonMenu } from "./person-menu";
 import { RemoteFailure, RoomGate, roomHost } from "./remote-room";
+import { openRoom, RoomLink } from "./room-link";
 import { UnblockButton } from "./safety";
 import { starredHref } from "./starred";
 import { ThreadPane } from "./thread";
 import { Timeline } from "./timeline";
 import { AccessCheck } from "./who-else";
 
+const MESSAGE_ACTIONS = '[aria-label="Message actions"]';
+/** A message somebody is doing something with, and whether they chose it in the thread pane. */
+interface Chosen {
+  message: Message;
+  inThread: boolean;
+}
 function TaskDialog({
   message,
+  inThread,
   url,
   onClose,
-}: {
-  message: Message;
+}: Chosen & {
   url: string;
   onClose: () => void;
 }) {
@@ -93,12 +100,7 @@ function TaskDialog({
         className="chat-dialog"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          const article = [...document.querySelectorAll<HTMLElement>("[data-message-id]")].find(
-            (node) => node.dataset.messageId === message.id,
-          );
-          (
-            article?.querySelector<HTMLButtonElement>('[aria-label="Message actions"]') ?? article
-          )?.focus();
+          focusMessage(message.id, { inThread, part: MESSAGE_ACTIONS });
         }}
       >
         <DialogHeader>
@@ -181,9 +183,9 @@ function DirectAvatar({ webId, children }: { webId: string; children: ReactNode 
 /** Shown where the conversation list is a page of its own rather than a sidebar. */
 function BackLink() {
   return (
-    <Link href="/chat" className="chat-back" aria-label="Back to conversations">
+    <RoomLink href="/chat" className="chat-back" aria-label="Back to conversations">
       <ArrowLeft size={20} aria-hidden="true" />
-    </Link>
+    </RoomLink>
   );
 }
 /** One line for a conversation shown as it was last read. What is written meanwhile is queued. */
@@ -264,7 +266,6 @@ export function RoomView({
   /** The open thread's first message; null when the thread link was not valid. */
   thread?: string | null | undefined;
 }) {
-  const router = useRouter();
   const { session, client, local, blocked, details, setDetails, setCurrentRoom } = useChat();
   const room = useRoom(url);
   const named = room.data;
@@ -278,16 +279,16 @@ export function RoomView({
   const actions = useChatActions();
   const composer = useRef<() => void>(null);
   const [editing, setEditing] = useState<Message>();
-  const [deleting, setDeleting] = useState<Message>();
+  const [deleting, setDeleting] = useState<Chosen>();
+  /** The message the question was about, while the question goes away. */
+  const asked = useRef<Chosen & { deleted?: boolean }>(undefined);
+  const [said, setSaid] = useState("");
   const [deleteModeration, setDeleteModeration] = useState(false);
-  const [task, setTask] = useState<Message>();
+  const [task, setTask] = useState<Chosen>();
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   // Adding people here started and was never confirmed: the creator is asked to check access.
   const [deleteError, setDeleteError] = useState("");
-  /** The message a dialog was opened from: its buttons are gone once it is deleted. */
-  const asked = useRef("");
-  const [said, setSaid] = useState("");
   const read = useRef(0);
   const readSaved = useRef(0);
   const saveRead = useRef<() => void>(undefined);
@@ -305,8 +306,8 @@ export function RoomView({
   );
   const pastReply = past?.data?.reply;
   useEffect(() => {
-    if (pastReply && messageId !== undefined) router.replace(roomHref(url, messageId));
-  }, [pastReply, messageId, router, url]);
+    if (pastReply && messageId !== undefined) openRoom(roomHref(url, messageId), { replace: true });
+  }, [pastReply, messageId, url]);
   const isJoined = joined.data?.some((room) => room.url === url);
   // The read position when the room opened, kept while it stays open so the "New messages"
   // line does not vanish as soon as the room is marked read. A room joined from here was already
@@ -363,24 +364,15 @@ export function RoomView({
     historyRequest.current = true;
     messages.loadOlder();
   }, [seek, messages.data, messages.status, messages.loadOlder]);
-  // Closing a thread leaves the reader on the message it belongs to.
-  const leftThread = useRef<string>(undefined);
-  useEffect(() => {
-    const root = leftThread.current;
-    if (thread !== undefined || root === undefined) return;
-    leftThread.current = undefined;
-    // After the shell has moved the focus to the page that has just opened.
-    const frame = requestAnimationFrame(() => messageElement(root)?.focus({ preventScroll: true }));
-    return () => cancelAnimationFrame(frame);
-  }, [thread]);
   // A link to a reply opens the thread it belongs to, which shows the reply in context.
   const linkedReply =
     messageId !== undefined &&
     thread === undefined &&
     messages.data?.messages.find((message) => message.id === messageId)?.inReplyTo !== undefined;
   useEffect(() => {
-    if (linkedReply && messageId !== undefined) router.replace(roomHref(url, messageId));
-  }, [linkedReply, messageId, router, url]);
+    if (linkedReply && messageId !== undefined)
+      openRoom(roomHref(url, messageId), { replace: true });
+  }, [linkedReply, messageId, url]);
   // A thread that started before the loaded history loads the week it started in itself, so an
   // old thread opens with its first message and its first replies.
   const [threadHistory, setThreadHistory] = useState<{
@@ -400,6 +392,15 @@ export function RoomView({
       ? refreshed?.messages.find(({ id }) => id === thread)?.inReplyTo
       : undefined;
   const [threadReload, setThreadReload] = useState(0);
+  // Closing a thread leaves the reader at the message it started from.
+  const openThread = useRef<string>(undefined);
+  useEffect(() => {
+    const root = openThread.current;
+    if (thread !== undefined || root === undefined) return;
+    openThread.current = undefined;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    focusMessage(root, { part: ".chat-thread-summary" });
+  }, [thread]);
   // The thread's own weeks are read when the thread opens. A timeline refresh (every send,
   // notification or poll) reads them again when the last read failed, or is over a minute old,
   // so an edit, delete or reaction on an old message still shows.
@@ -587,7 +588,9 @@ export function RoomView({
   /** What is written while looking back belongs with the latest messages: go there. */
   const sendHere = (text: string) => {
     send.send(text);
-    if (past) router.replace(roomHref(url));
+    // Whoever answers has read what was new.
+    setOpened({ lastRead: undefined });
+    if (past) openRoom(roomHref(url), { replace: true });
   };
   const attach = (file: File) => client.attach(url, file);
   const detach = (address: string) => client.deleteAttachment(url, address);
@@ -600,12 +603,12 @@ export function RoomView({
     );
     composer.current?.();
   };
-  const confirmDelete = (message: Message) => {
+  const confirmDelete = (message: Message, inThread = false) => {
     setDeleteError("");
-    setDeleteModeration(message.author !== session.webId);
-    asked.current = message.id;
     setSaid("");
-    setDeleting(message);
+    setDeleteModeration(message.author !== session.webId);
+    asked.current = { message, inThread };
+    setDeleting(asked.current);
   };
   // The thread pane also sees the thread's own week; the room's timeline stays continuous.
   const own = threadHistory && threadHistory.thread === thread ? threadHistory.messages : undefined;
@@ -617,6 +620,7 @@ export function RoomView({
   const threadRoot =
     typeof thread === "string" ? (threadRoots(threadList).get(thread) ?? thread) : undefined;
   const rootMessage = threadList.find((message) => message.id === threadRoot);
+  if (threadRoot !== undefined) openThread.current = threadRoot;
   const threadState =
     thread === null
       ? "invalid"
@@ -734,16 +738,16 @@ export function RoomView({
           loadOlder={view.loadOlder}
           onEdit={setEditing}
           onDelete={confirmDelete}
-          onTask={setTask}
+          onTask={(message) => setTask({ message, inThread: false })}
           retry={send.retry}
           discard={send.discard}
-          onThread={data.solidOs ? undefined : (root) => router.push(roomHref(url, root))}
+          onThread={data.solidOs ? undefined : (root) => openRoom(roomHref(url, root))}
           onQuote={data.isDirect && canWrite && !unread ? quote : undefined}
           lastRead={past ? undefined : opened?.lastRead}
           seen={seen}
         />
       )}
-      {past && <PastBar past={past} onLatest={() => router.replace(roomHref(url))} />}
+      {past && <PastBar past={past} onLatest={() => openRoom(roomHref(url), { replace: true })} />}
       {joined.status === "error" && joined.data && !noted(joined) && (
         <ChatFailure error={joined.error} retry={joined.retry} />
       )}
@@ -828,7 +832,15 @@ export function RoomView({
           className="chat-dialog"
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            messageElement(asked.current)?.focus();
+            const { message, inThread, deleted } = asked.current ?? {};
+            // A deleted message stays in its place, without the button that led here.
+            if (message)
+              focusMessage(message.id, {
+                inThread: !!inThread,
+                ...(deleted ? {} : { part: MESSAGE_ACTIONS }),
+              });
+            // Said once the question is gone: until then the page behind it is not read.
+            if (deleted) setSaid(deleteModeration ? "Message removed" : "Message deleted");
           }}
         >
           <AlertDialogHeader>
@@ -849,14 +861,14 @@ export function RoomView({
                 if (!deleting) return;
                 setBusy(true);
                 void (
-                  deleting.author === session.webId
-                    ? actions.remove(url, deleting.id)
-                    : actions.moderate(url, deleting.id)
+                  deleting.message.author === session.webId
+                    ? actions.remove(url, deleting.message.id)
+                    : actions.moderate(url, deleting.message.id)
                 )
                   .then(
                     () => {
+                      asked.current = { ...deleting, deleted: true };
                       setDeleting(undefined);
-                      setSaid(deleteModeration ? "Message removed" : "Message deleted");
                     },
                     () => setDeleteError("Couldn't delete the message. Try again."),
                   )
@@ -868,7 +880,7 @@ export function RoomView({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      {task && <TaskDialog message={task} url={url} onClose={() => setTask(undefined)} />}
+      {task && <TaskDialog {...task} url={url} onClose={() => setTask(undefined)} />}
       {adding && (
         <AddPeopleDialog
           room={data}
@@ -914,27 +926,26 @@ export function RoomView({
         send={send.send}
         attach={attach}
         detach={detach}
-        onDelete={confirmDelete}
-        onTask={setTask}
+        onDelete={(message) => confirmDelete(message, true)}
+        onTask={(message) => setTask({ message, inThread: true })}
         retry={send.retry}
         discard={send.discard}
-        onClose={() => {
-          leftThread.current = threadRoot;
-          router.push(roomHref(url));
-        }}
+        onClose={() => openRoom(roomHref(url))}
       />
     ),
   );
 }
 /**
  * Reads the room (and thread) refs on the client so the native export's placeholder pages work
- * too. It renders in the room's layout, so opening or closing a thread keeps the room mounted.
+ * too. Chat's own layout renders it, so opening or closing a thread keeps the room mounted.
  */
 export function RoomPageRoute() {
-  const threadParams = useRouteParams<{ ref: string; msgRef?: string }>("/chat/r/[ref]/t/[msgRef]");
-  const roomParams = useRouteParams<{ ref: string; msgRef?: string }>("/chat/r/[ref]");
   const pathname = usePathname();
-  const params = threadParams?.msgRef !== undefined ? threadParams : roomParams;
+  // Not the router's own parameters: `openRoom` changes the address without it.
+  const params = (matchRouteParams("/chat/r/[ref]/t/[msgRef]", pathname ?? "") ??
+    matchRouteParams("/chat/r/[ref]", pathname ?? "")) as
+    | { ref: string; msgRef?: string }
+    | undefined;
   if (!params) {
     if (!pathname || pathname.split("/").includes("__"))
       return (
@@ -982,7 +993,7 @@ function RoomRouteContent({
       <div className="chat-state" role="alert">
         <AppHeading>This room link isn't valid</AppHeading>
         <p>Ask the sender to copy the invite link again.</p>
-        <Link href="/chat">Back to Chat</Link>
+        <RoomLink href="/chat">Back to Chat</RoomLink>
       </div>
     );
   }

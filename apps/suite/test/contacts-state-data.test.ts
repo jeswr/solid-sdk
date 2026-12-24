@@ -5,8 +5,6 @@ import { contactAvatar, searchContacts, sectionContacts } from "../src/apps/cont
 import type { ContactData, Snapshot } from "../src/apps/contacts/lib/model";
 import {
   applyContactPatch,
-  chatGroup,
-  composeGroup,
   composeHref,
   contactLabels,
   decodeContactRef,
@@ -15,16 +13,12 @@ import {
   displayPhone,
   encodeContactRef,
   filterContacts,
-  forgetStars,
   homeCountry,
   messageHref,
   postalAddress,
   projectContact,
   readStars,
-  shownLabels,
-  starredContacts,
   starsKey,
-  textHref,
   toggleStar,
   upcomingBirthdays,
 } from "../src/apps/contacts/state/data";
@@ -280,94 +274,5 @@ describe("Upcoming birthdays", () => {
     expect(
       upcomingBirthdays([born("a", "Leap", "2000-02-29")], new Date(2027, 1, 20))[0]?.date,
     ).toBe("2027-03-01");
-  });
-});
-
-describe("the Starred label", () => {
-  const label = (name: string, members?: string[]) => ({
-    url: `https://pod.example/contacts/groups/${name}.ttl`,
-    etag: null,
-    dataset: new Store(),
-    data: { name, ...(members ? { members } : {}) },
-  });
-  it("gives the stars, with those only this device has, and is not shown as a label", () => {
-    const groups = [label("Family", ["f"]), label("Starred", ["a"]), label(" starred", ["b"])];
-    expect([...starredContacts([...groups, label("Starred")], new Set(["c"]))]).toEqual([
-      "a",
-      "b",
-      "c",
-    ]);
-    expect(shownLabels(groups)).toEqual([groups[0]]);
-  });
-  it("leaves on this device only what the address book doesn't have", () => {
-    const values = new Map([[starsKey("me"), '["a","b"]']]);
-    const storage = {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => void values.set(key, value),
-    };
-    expect(forgetStars(storage, "me", ["a", "z"])).toEqual(new Set(["b"]));
-    expect(readStars(storage, "me")).toEqual(new Set(["b"]));
-  });
-});
-
-describe("writing to several contacts", () => {
-  const person = (name: string, emails?: string[]) => ({
-    url: `https://pod.example/contacts/people/${name}.ttl`,
-    etag: null,
-    dataset: new Store(),
-    data: { name, ...(emails ? { emails } : {}) },
-  });
-  it("uses each one's first address once, and counts those without one", () => {
-    const people = [
-      person("a", ["mailto:a@example.org", "mailto:other@example.org"]),
-      person("b", ["mailto:a@example.org"]),
-      person("c", ["mailto:not an address"]),
-      person("d"),
-    ];
-    expect(composeGroup(people)).toEqual({
-      href: "/mail/compose?to=a%40example.org",
-      without: 2,
-      tooMany: false,
-    });
-    expect(composeGroup(people.slice(3))).toEqual({ without: 1, tooMany: false });
-  });
-  it("offers no link longer than a server takes", () => {
-    const crowd = Array.from({ length: 400 }, (_, index) =>
-      person(`p${index}`, [`mailto:person${index}@example.org`]),
-    );
-    expect(composeGroup(crowd)).toEqual({ without: 0, tooMany: true });
-  });
-  it("chats with everyone who has a Solid account, once, and never with the reader", () => {
-    const account = (name: string, webId?: string) => {
-      const contact = person(name);
-      return { ...contact, data: { ...contact.data, ...(webId ? { webId } : {}) } };
-    };
-    const own = "https://me.example/card#me";
-    const ada = account("a", "https://ada.example/card#me");
-    const bram = account("b", "https://bram.example/card#me");
-    const crowd = (size: number) =>
-      Array.from({ length: size }, (_, index) =>
-        account(`p${index}`, `https://p${index}.example/`),
-      );
-    expect(
-      chatGroup(
-        [ada, bram, ada, account("c"), account("d", "javascript:alert(1)"), account("me", own)],
-        own,
-      ),
-    ).toEqual({
-      people: 2,
-      without: 2,
-      tooMany: false,
-      href: "/chat/new?with=https%3A%2F%2Fada.example%2Fcard%23me&with=https%3A%2F%2Fbram.example%2Fcard%23me",
-    });
-    expect(chatGroup([ada], own).href).toBe(messageHref("https://ada.example/card#me"));
-    expect(chatGroup([account("c")], own)).toEqual({ people: 0, without: 1, tooMany: false });
-    expect(chatGroup([account("me", own)], own)).toEqual({ people: 0, without: 0, tooMany: false });
-    expect(chatGroup(crowd(50), own).href).toBeDefined();
-    expect(chatGroup(crowd(51), own)).toEqual({ people: 51, without: 0, tooMany: true });
-  });
-  it("texts a number without its extension", () => {
-    expect(textHref("tel:+12025550100;ext=12")).toBe("sms:+12025550100");
-    expect(textHref("87121")).toBe("sms:87121");
   });
 });

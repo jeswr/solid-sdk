@@ -56,10 +56,11 @@ const SAVE: Record<string, (page: Page) => Promise<void>> = {
     await expect(page.locator(".wb-svg")).toBeVisible();
   },
   "contacts/": async (page) => {
-    await page.goto("/contacts/new");
-    await page.getByRole("textbox", { name: "Full name", exact: true }).fill("Dr Wren");
-    await button(page, "Save contact").click();
-    await expect(page.getByRole("heading", { name: "Dr Wren", exact: true })).toBeVisible();
+    await page.goto("/contacts");
+    await button(page, "Create address book").click();
+    await expect(
+      page.getByRole("link", { name: "New contact", exact: true }).first(),
+    ).toBeVisible();
   },
   "mail/": async (page) => {
     await page.goto("/mail/import");

@@ -116,7 +116,14 @@ test("create, append, edit, tombstone, turn into task, live sync and keyboard na
   const second = await send(page, "Second message");
   await expect(page.getByRole("article")).toHaveCount(2);
   await first.hover();
-  await first.getByRole("button", { name: "Add reaction", exact: true }).click();
+  // On a phone the reactions are at the top of the message's menu, so its words keep their room.
+  const phone = (page.viewportSize()?.width ?? 1280) < 768;
+  await expect(first.getByRole("button", { name: "Add reaction", exact: true })).toBeVisible({
+    visible: !phone,
+  });
+  await first
+    .getByRole("button", { name: phone ? "Message actions" : "Add reaction", exact: true })
+    .click();
   await page.getByRole("menuitem", { name: "React with 👍", exact: true }).click();
   const reaction = first.getByRole("button", { name: "👍 1 reaction, including you", exact: true });
   await expect(reaction).toHaveAttribute("aria-pressed", "true");
@@ -126,14 +133,16 @@ test("create, append, edit, tombstone, turn into task, live sync and keyboard na
   await expect(reaction).toHaveAttribute("aria-pressed", "true");
   await reaction.click();
   await expect(reaction).toBeHidden();
-  // The actions menu also exposes the picker to keyboard users and restores focus on Escape.
+  // The actions menu starts with the reactions; the arrows go along them and on to the rest.
   const actions = first.getByRole("button", { name: "Message actions", exact: true });
   await actions.focus();
   await actions.press("ArrowDown");
-  const addReaction = page.getByRole("menuitem", { name: "Add reaction", exact: true });
-  await addReaction.focus();
-  await addReaction.press("ArrowRight");
-  await expect(page.getByRole("menuitem", { name: "React with 👍", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "React with 👍", exact: true })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("menuitem", { name: "React with ❤️", exact: true })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitem", { name: "Edit", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(actions).toBeFocused();
   await first.hover();

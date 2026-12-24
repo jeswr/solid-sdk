@@ -17,6 +17,7 @@ import { messageHref } from "../state/search-items";
 import { useStarred } from "../state/starred";
 import { ChatFailure, PersonName, RoomName } from "./chat-app";
 import { roomHost } from "./remote-room";
+import { RoomLink } from "./room-link";
 
 /** The starred messages of every conversation, or of one. */
 export const starredHref = (room?: string) =>
@@ -149,7 +150,7 @@ export function StarredMessages({
           const text = message ? messageLine(message.content, star.room).text : star.preview;
           return (
             <li key={star.id}>
-              <Link className="chat-search-result" href={messageHref(star.room, star)}>
+              <RoomLink className="chat-search-result" href={messageHref(star.room, star)}>
                 <span className="chat-search-meta">
                   <strong>
                     {author === session.webId ? "You" : <PersonName webId={author ?? ""} />}
@@ -174,7 +175,7 @@ export function StarredMessages({
                     starred it.
                   </span>
                 )}
-              </Link>
+              </RoomLink>
               <IconButton
                 label="Remove star"
                 variant="ghost"
@@ -218,7 +219,7 @@ export function StarredRoute() {
       <AppHeading>Starred messages</AppHeading>
       {room !== undefined && (
         <p className="chat-search-links">
-          <Link href={`/chat/r/${encodeRef(room)}`}>Back to the conversation</Link>
+          <RoomLink href={`/chat/r/${encodeRef(room)}`}>Back to the conversation</RoomLink>
           <Link href={starredHref()}>Show stars in all conversations</Link>
         </p>
       )}

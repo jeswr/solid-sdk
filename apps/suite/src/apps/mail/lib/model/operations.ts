@@ -3,25 +3,22 @@
 // AUTHORED-BY Claude Fable 5.2
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { DataFactory, Store } from "n3";
-import { changeMessage, systemFolder } from "./changes.js";
-import { folderCounts, pageThreads, threadMessages } from "./helpers.js";
-import { MailError, type MailStore } from "./io.js";
+import { folderCounts, pageThreads, setMembership, threadMessages } from "./helpers.js";
+import { type LoadedMail, MailError, type MailStore } from "./io.js";
 import { MailboxDataset } from "./mailbox.js";
-import type { Message } from "./message.js";
-import { documentOf } from "./paths.js";
+import { systemFolderDocument } from "./paths.js";
 
-export { documentOf } from "./paths.js";
-
-/** An account's folders and every message filed in one of them. */
-export async function loadFiled(store: MailStore, root: string) {
+/** Load folders and their messages to produce counts for a consistent loaded snapshot. */
+export async function loadFolders(store: MailStore, root: string) {
   // Only the container itself may be absent; referenced resource failures must surface.
-  let children: string[] = [];
+  let children: string[];
   try {
     children = await store.list(new URL("folders/", root).href);
   } catch (error) {
+    if (error instanceof RdfFetchError && error.status === 404) return [];
     if (error instanceof RdfFetchError && (error.status === 401 || error.status === 403))
       throw new MailError("forbidden", error.status);
-    if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
+    throw error;
   }
   const folders = await store.snapshot(children);
   // Counts tolerate dangling references (a deleted message, an interrupted thread merge):
@@ -30,11 +27,6 @@ export async function loadFiled(store: MailStore, root: string) {
     store,
     [...folders.folders].flatMap((f) => [...f.messageIris].map(documentOf)),
   );
-  return { folders, messages };
-}
-/** Load folders and their messages to produce counts for a consistent loaded snapshot. */
-export async function loadFolders(store: MailStore, root: string) {
-  const { folders, messages } = await loadFiled(store, root);
   const threads = await snapshotPresent(
     store,
     [...messages.messages].flatMap((message) =>
@@ -53,7 +45,7 @@ export async function loadFolders(store: MailStore, root: string) {
   return folderCounts(combined);
 }
 export async function loadThreads(store: MailStore, folderIri: string, offset = 0, limit = 50) {
-  const folder = await store.recall(documentOf(folderIri));
+  const folder = await store.load(documentOf(folderIri));
   const messages = await snapshotPresent(
     store,
     [...folder.mailbox.folder(folderIri).messageIris].map(documentOf),
@@ -80,7 +72,7 @@ export async function loadThreads(store: MailStore, folderIri: string, offset = 
   );
 }
 export async function loadThread(store: MailStore, threadIri: string) {
-  const thread = await store.recall(documentOf(threadIri));
+  const thread = await store.load(documentOf(threadIri));
   const message = thread.mailbox.findMessage(threadIri);
   if (message) return [message];
   const messages = await snapshotPresent(
@@ -88,32 +80,6 @@ export async function loadThread(store: MailStore, threadIri: string) {
     [...thread.mailbox.thread(threadIri).messageIris].map(documentOf),
   );
   return threadMessages(combine([thread.mailbox, messages]), threadIri);
-}
-/**
- * Every message of the conversations these messages belong to, by conversation. One whose
- * document can't be read is left out. `loaded` are messages already read.
- */
-export async function loadConversations(
-  store: MailStore,
-  loaded: MailboxDataset,
-  messages: readonly Message[],
-): Promise<Map<string, Message[]>> {
-  const wanted = new Set(messages.flatMap((m) => m.partOfThread ?? []));
-  const threads = await snapshotPresent(store, [...wanted].map(documentOf), true);
-  const known = new Map([...loaded.messages].map((message) => [message.value, message]));
-  const members = [...threads.threads]
-    .filter((thread) => wanted.has(thread.value))
-    .map((thread) => [thread.value, [...thread.messageIris]] as const);
-  const missing = members.flatMap(([, iris]) => iris.filter((iri) => !known.has(iri)));
-  const read = new Set([...known.keys()].map(documentOf));
-  const others = await snapshotPresent(
-    store,
-    missing.map(documentOf).filter((url) => !read.has(url)),
-  );
-  for (const message of others.messages) known.set(message.value, message);
-  return new Map(
-    members.map(([thread, iris]) => [thread, iris.flatMap((iri) => known.get(iri) ?? [])]),
-  );
 }
 /** Referenced thread metadata may be absent or unreadable without hiding readable messages. */
 export function unavailableThread(error: unknown): boolean {
@@ -133,7 +99,7 @@ export async function snapshotPresent(
     while (!failed && next < unique.length) {
       const url = unique[next++] as string;
       try {
-        dataset.addQuads([...(await store.quads(url))]);
+        dataset.addQuads([...(await store.load(url)).mailbox]);
       } catch (error) {
         if (
           (error instanceof MailError && error.code === "not-found") ||
@@ -148,6 +114,11 @@ export async function snapshotPresent(
   await Promise.all(Array.from({ length: Math.min(12, unique.length) }, worker));
   return new MailboxDataset(dataset, DataFactory);
 }
+export function documentOf(iri: string): string {
+  const url = new URL(iri);
+  url.hash = "";
+  return url.href;
+}
 function combine(datasets: MailboxDataset[]): MailboxDataset {
   const dataset = new Store();
   for (const source of datasets) dataset.addQuads([...source]);
@@ -159,9 +130,18 @@ export async function setRead(
   read: boolean,
   at: Date,
 ): Promise<void> {
-  await changeMessage(store, new URL("..", messageIri).href, messageIri, { read }, at);
+  if (!Number.isFinite(at.getTime())) throw new TypeError("Invalid read date");
+  await store.mutate(documentOf(messageIri), (mailbox) => {
+    const message = mailbox.findMessage(messageIri);
+    if (!message) throw new MailError("not-found", 404);
+    message.setRead(read, at);
+  });
 }
-/** An unsent draft is left alone, except that it can be taken out of Drafts. */
+/**
+ * Labels and stars share the collection membership model. Every changed document uses its own ETag.
+ * An unsent draft is left alone: it stays only under Drafts, and a write to
+ * it would make the open compose tab's next save a conflict. Taking it out of Drafts still works.
+ */
 export async function setLabel(
   store: MailStore,
   root: string,
@@ -169,7 +149,15 @@ export async function setLabel(
   folderIri: string,
   present: boolean,
 ): Promise<void> {
-  await changeMessage(store, root, messageIri, { folders: { [folderIri]: present } });
+  const docs = await loadDistinct(store, [documentOf(messageIri), documentOf(folderIri)]);
+  if (
+    folderIri !== `${systemFolderDocument(root, "drafts")}#it` &&
+    isUnsentDraft(docs[0] as LoadedMail, root, messageIri)
+  )
+    return;
+  const combined = combine(docs.map((d) => d.mailbox));
+  setMembership(combined, messageIri, folderIri, present);
+  await saveSubjects(store, docs, combined);
 }
 export async function setStarred(
   store: MailStore,
@@ -177,5 +165,34 @@ export async function setStarred(
   messageIri: string,
   starred: boolean,
 ): Promise<void> {
-  await setLabel(store, root, messageIri, systemFolder(root, "starred"), starred);
+  const url = systemFolderDocument(root, "starred");
+  const folder = await store.load(url, true);
+  if (!folder.exists) {
+    folder.mailbox.createFolder(`${url}#it`).title = "Starred";
+    await store.save(folder);
+  }
+  await setLabel(store, root, messageIri, `${url}#it`, starred);
+}
+/** Filed under the account's Drafts: written, not sent. */
+function isUnsentDraft(loaded: LoadedMail, root: string, messageIri: string): boolean {
+  return !!loaded.mailbox
+    .findMessage(messageIri)
+    ?.folderIris.has(`${systemFolderDocument(root, "drafts")}#it`);
+}
+async function loadDistinct(store: MailStore, urls: string[]): Promise<LoadedMail[]> {
+  const docs: LoadedMail[] = [];
+  for (const url of new Set(urls)) docs.push(await store.load(url));
+  return docs;
+}
+async function saveSubjects(
+  store: MailStore,
+  docs: LoadedMail[],
+  combined: MailboxDataset,
+): Promise<void> {
+  // Keep unrelated subjects and triples in their original document; replace only known subjects.
+  for (const doc of docs) {
+    const subjects = new Set([...doc.mailbox].map((q) => q.subject.value));
+    const dataset = new Store([...combined].filter((q) => subjects.has(q.subject.value)));
+    await store.save(doc, dataset);
+  }
 }

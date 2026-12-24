@@ -218,14 +218,6 @@
 .chat-message-actions[data-touch] {
   width: min(22rem, calc(100vw - var(--space-8)));
 }
-/* A short conversation starts at the bottom, by the message box. */
-.chat-timeline {
-  display: flex;
-  flex-direction: column;
-}
-.chat-timeline > :first-child {
-  margin-top: auto;
-}
 /* A conversation takes the whole page, without the margin other pages have. */
 .suite-main:has(.chat-room-split) {
   padding: 0;

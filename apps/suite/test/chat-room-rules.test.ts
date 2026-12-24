@@ -196,6 +196,8 @@ it("finds an address however it is spelled", () => {
   expect(set.has("https://BOB.example:443/%7ebob#me")).toBe(true);
   expect(set.has("https://bob.example/carol#me")).toBe(false);
   expect([...set]).toEqual(["https://bob.example/%7Ebob#me"]);
+  expect(set.has("http://bob.example/~bob#me")).toBe(true);
+  expect(set.has("https://bob.example./~bob#me")).toBe(true);
   expect(new AddressSet([]).has("https://bob.example/")).toBe(false);
 });
 

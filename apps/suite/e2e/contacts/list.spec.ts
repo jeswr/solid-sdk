@@ -3,8 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 
 import { expect, type Page } from "@playwright/test";
-import { DEMO_ROOT } from "../../src/lib/demo-pod/constants";
-import { editSavedPod, savedText } from "../demo-storage";
+import { editSavedPod } from "../demo-storage";
 import {
   accessible,
   cardAction,
@@ -213,20 +212,51 @@ test("PM contacts move into the address book and the dismissible banner disappea
   await expect(banner).toBeHidden();
 });
 
-// This used to show "Finish setup so other apps can find it" with a "Retry registration" button.
-test("an address book that other apps can't find is listed for them without a word", async ({
+test("missing and empty address books offer clear actions and working creation/import routes", async ({
+  page,
+}) => {
+  await open(page, "contacts-no-book");
+  await expect(
+    page.getByRole("heading", { name: "Create your address book", exact: true }),
+  ).toBeVisible();
+  await accessible(page);
+  await page.getByRole("button", { name: "Create address book", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "No contacts yet", exact: true })).toBeVisible();
+  await accessible(page);
+  await page.locator("main").getByRole("link", { name: "New contact", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Full name", exact: true })).toBeVisible();
+  await page.goto("/contacts/import");
+  await expect(page.getByRole("heading", { name: "Choose a source", exact: true })).toBeVisible();
+});
+
+test("an existing book exposes registration retry when the private Type Index is missing", async ({
   page,
 }) => {
   await open(page);
   await removePrivateIndex(page);
+  const registration = page.getByRole("region", { name: "Address book registration", exact: true });
+  await expect(registration).toBeVisible();
   await expect(row(page, "Ada Fern")).toBeVisible();
-  await expect
-    .poll(() => savedText(page, `${DEMO_ROOT}settings/privateTypeIndex.ttl`))
-    .toContain("contacts/book.ttl");
-  await expect(page.getByText(/Finish setup|registration/i)).toHaveCount(0);
+  await registration.getByRole("button", { name: "Retry registration", exact: true }).click();
+  await expect(registration).toBeHidden();
   await page.reload();
   await expect(row(page, "Ada Fern")).toBeVisible();
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("40 contacts");
+  await expect(registration).toBeHidden();
+});
+
+test("first-use creation bootstraps a missing private Type Index", async ({ page }) => {
+  await open(page, "contacts-no-book");
+  await expect(
+    page.getByRole("button", { name: "Create address book", exact: true }),
+  ).toBeVisible();
+  await removePrivateIndex(page);
+  await page.getByRole("button", { name: "Create address book", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "No contacts yet", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry registration", exact: true })).toBeHidden();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "No contacts yet", exact: true })).toBeVisible();
+  await accessible(page);
 });
 
 test("a public profile stays a link and label edits persist", async ({ page }) => {
@@ -276,18 +306,4 @@ test("All contacts clears a reloaded search after visiting duplicates", async ({
   await expect(page).toHaveURL(/\/contacts$/);
   await expect(count).toHaveText("40 contacts");
   await expectNoSearch(page);
-});
-
-test("stars are kept in the address book, not only on this device", async ({ page }) => {
-  await open(page);
-  await row(page, "Ada Fern").getByRole("button", { name: "Star Ada Fern", exact: true }).click();
-  await expect(page.locator(".con-save")).toHaveText("");
-  await page.evaluate(() => {
-    for (const key of Object.keys(localStorage))
-      if (key.startsWith("solid-suite:contacts:starred:")) localStorage.removeItem(key);
-  });
-  await page.goto("/contacts/starred");
-  await expect(row(page, "Ada Fern")).toBeVisible();
-  // Starred has its own view, so it isn't listed among the labels too.
-  await expect(page.getByRole("button", { name: "Manage Starred", exact: true })).toHaveCount(0);
 });

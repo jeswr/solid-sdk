@@ -223,6 +223,33 @@ it("keeps asking for a check until one finds that only members get in", async ()
   expect(mark(room.url)).toBeUndefined();
 });
 
+it("asks about people on the member list whom the owner didn't add, and does as told", async () => {
+  const room = await client.createRoom({ name: "Team", members: [] });
+  const changed = (...people: string[]) =>
+    Object.assign(new ChatModelError("list-changed"), { people });
+  const repair = vi.spyOn(ChatClient.prototype, "repairAccess");
+  const remove = vi.spyOn(ChatClient.prototype, "removeMembers");
+  new ChatLocalState(ME).setAccessMark(room.url, "elsewhere");
+  const { host } = await mount(h(ChatApp, { children: h(AccessCheck, { url: room.url }) }));
+  const shown = () => host.querySelector(".chat-access-check") as HTMLElement;
+  const eve = "https://eve.example/#me";
+  repair.mockRejectedValueOnce(changed(BOB, eve));
+  await click(named(shown(), "Check access"));
+  await vi.waitFor(() => expect(shown().textContent).toContain("but you didn't add them"));
+  expect(shown().textContent).toContain(`${eve} are on the member list`);
+  // Not confirmed, so no longer only a matter of a folder.
+  expect(mark(room.url)).toBe("unchecked");
+  remove.mockRejectedValueOnce(changed(eve));
+  await click(named(shown(), "Take off the list"));
+  await vi.waitFor(() => expect(shown().textContent).toContain(`${eve} is on the member list`));
+  expect(remove).toHaveBeenLastCalledWith(room.url, [BOB, eve]);
+  repair.mockResolvedValueOnce(room);
+  await click(named(shown(), "Let in"));
+  await vi.waitFor(() => expect(shown()).toBeNull());
+  expect(repair).toHaveBeenLastCalledWith(room.url, [eve]);
+  expect(mark(room.url)).toBeUndefined();
+});
+
 it("shows the check in the room itself, and not beside the form that adds people", async () => {
   const room = await client.createRoom({ name: "Team", members: [] });
   const other = await client.createRoom({ name: "Garden", members: [] });

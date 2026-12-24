@@ -10,7 +10,6 @@ const mutations = vi.hoisted(() => ({
 }));
 vi.mock("next/link", () => ({ default: "a" }));
 vi.mock("../src/apps/contacts/state/contacts-context", () => ({
-  useStarred: () => ({ stars: new Set(), toggle() {} }),
   useAddressBook: () => env.state,
   useGroups: () => [],
   useContactMutations: () => mutations,

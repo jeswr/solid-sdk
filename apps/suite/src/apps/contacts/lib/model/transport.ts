@@ -94,34 +94,6 @@ export class PartialWriteError extends Error {
   }
 }
 
-/** What a failure was caused by, past the reports of what was saved before it. */
-export function rootCause(error: unknown): unknown {
-  let cause = error;
-  while (cause instanceof PartialWriteError) cause = cause.cause;
-  return cause;
-}
-
-/** How many times a change is tried while others keep changing the same document. */
-const CONFLICT_ATTEMPTS = 5;
-/**
- * Do `work` again, a few times, when someone else changed (412) or was changing (409) a document
- * it writes. `work` must start from a fresh read each time, and leave alone what is already done.
- */
-export async function retryConflicts<T>(work: () => Promise<T>): Promise<T> {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await work();
-    } catch (error) {
-      const cause = rootCause(error);
-      const conflict =
-        cause instanceof ContactsWriteError && (cause.status === 412 || cause.status === 409);
-      if (!conflict || attempt === CONFLICT_ATTEMPTS) throw error;
-    }
-    // Two devices that keep meeting must not keep step with each other.
-    await new Promise((resolve) => setTimeout(resolve, 2 ** attempt * 20 * (0.5 + Math.random())));
-  }
-}
-
 export class ContactsTransport {
   readonly fetch: typeof fetch;
   constructor(

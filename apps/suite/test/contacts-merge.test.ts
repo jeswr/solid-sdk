@@ -24,7 +24,6 @@ import {
   dismissedKey,
   dismissGroup,
   findDuplicates,
-  lessCertain,
   mergeChoices,
   mergeContactData,
   mergedDocument,
@@ -161,49 +160,7 @@ describe("duplicate detection", () => {
     const ann = person("Ann", { phones: ["tel:+12025550199"] }, `${ROOT}contacts/people/8.ttl`);
     const ann2 = person("Zed", { phones: ["tel:+12025550199"] }, `${ROOT}contacts/people/7.ttl`);
     const groups = findDuplicates([bea, bea2, twin, twin2, ann, ann2]);
-    // The last two groups share a name, which is only a guess, so it comes last.
-    expect(groups.map((entry) => entry.contactIds[0])).toEqual([
-      id(twin),
-      id(bea),
-      id(ann2),
-      id(twin),
-    ]);
-  });
-
-  it("keeps three contacts that all share one email in one group", () => {
-    const all = ["x", "y", "z"].map((name) =>
-      person(name, { emails: ["mailto:team@example.org"] }),
-    );
-    expect(findDuplicates(all).map((entry) => entry.contactIds)).toEqual([all.map(id)]);
-  });
-
-  it("suggests contacts that share only a name, after those that surely match", () => {
-    const at = (file: string) => `${ROOT}contacts/people/${file}.ttl`;
-    const one = person("Mira  Vance", { emails: ["mailto:mira@example.org"] }, at("1"));
-    const two = person("M. Vance", { emails: ["mailto:mira@example.org"] }, at("2"));
-    const three = person("mira vance", { phones: ["tel:+12025550100"] }, at("3"));
-    const four = person("MIRA VANCE", {}, at("4"));
-    const others = [
-      person("", {}, at("5")),
-      person("", {}, at("6")),
-      person("Mi\ud800", {}, at("7")),
-    ];
-    const all = [four, three, two, one, ...others];
-    const groups = findDuplicates(all);
-    expect(groups.map(lessCertain)).toEqual([false, true]);
-    // The certain match counts as one contact: the one with the shared name.
-    expect(groups[1]).toEqual({
-      id: [one, three, four].map(id).join(" "),
-      contactIds: [one, three, four].map(id),
-      reasons: [{ kind: "name", value: "mira vance" }],
-    });
-    // "Not duplicates" about any contact of the certain match counts for all of it.
-    const said = new Set([pairKey(id(two), id(three))]);
-    expect(findDuplicates(all, said)[1]?.contactIds).toEqual([one, four].map(id));
-    said.add(pairKey(id(one), id(four)));
-    expect(findDuplicates(all, said)[1]?.contactIds).toEqual([three, four].map(id));
-    said.add(pairKey(id(three), id(four)));
-    expect(findDuplicates(all, said)).toHaveLength(1);
+    expect(groups.map((entry) => entry.contactIds[0])).toEqual([id(twin), id(bea), id(ann2)]);
   });
 
   it("remembers dismissed groups per WebID, tolerating unreadable preferences", () => {
@@ -242,11 +199,7 @@ describe("merge review choices", () => {
       { value: "Ada Lovelace", sourceIds: [id(b)] },
     ]);
     expect(choices.organization).toEqual([{ value: "Engines", sourceIds: [id(a), id(b)] }]);
-    expect(choices.note).toEqual([
-      { value: "Poet\n\nAnalyst", sourceIds: [id(b), id(c)], joined: true },
-      { value: "Poet", sourceIds: [id(b)] },
-      { value: "Analyst", sourceIds: [id(c)] },
-    ]);
+    expect(choices.note.map((option) => option.value)).toEqual(["Poet", "Analyst"]);
     expect(choices.webId.map((option) => option.value)).toEqual([
       "https://a.example/#me",
       "https://b.example/#me",
@@ -259,20 +212,14 @@ describe("merge review choices", () => {
     expect(defaultSelection(choices, id(c))).toEqual({
       name: "Ada",
       organization: "Engines",
-      note: "Poet\n\nAnalyst",
+      note: "Analyst",
       webId: "https://a.example/#me",
     });
     expect(defaultSelection(choices, id(b))).toMatchObject({
       name: "Ada Lovelace",
-      note: "Poet\n\nAnalyst",
+      note: "Poet",
       webId: "https://b.example/#me",
     });
-    // A note that already holds the other is not repeated.
-    const longer = person("Ada", { note: "Analyst, and poet" }, `${ROOT}d.ttl`);
-    expect(mergeChoices([c, longer]).note).toEqual([
-      { value: "Analyst, and poet", sourceIds: [id(c), id(longer)] },
-      { value: "Analyst", sourceIds: [id(c)] },
-    ]);
     expect(defaultSelection(mergeChoices([c]), id(c))).toEqual({ name: "Ada", note: "Analyst" });
   });
 

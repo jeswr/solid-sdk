@@ -134,6 +134,15 @@ it("counts unread messages in the page's title, leaving out muted and archived c
     document.title = "Garden club · Chat";
   });
   expect(document.title).toBe("(2) Garden club · Chat");
+  // Between two pages the browser has no title: a count alone would stay in front of the next.
+  await act(async () => {
+    document.title = "";
+  });
+  expect(document.title).toBe("");
+  await act(async () => {
+    document.title = "Garden club · Chat";
+  });
+  expect(document.title).toBe("(2) Garden club · Chat");
   await set(garden, "muted");
   await settle();
   expect(document.title).toBe("(1) Garden club · Chat");
@@ -165,7 +174,7 @@ it("pins, mutes and archives a conversation for every device", async () => {
   localStorage.clear();
   const other = await open();
   expect(names(other.host, ".chat-archived")).toEqual(["Garden club"]);
-  expect(mocks.replace).toHaveBeenCalledWith(`/chat/r/${encodeRef(books.url)}`);
+  expect(window.location.pathname).toBe(`/chat/r/${encodeRef(books.url)}`);
   await other.unmount();
   const back = await open(garden.url);
   await choose(back.host, "Move out of archive");

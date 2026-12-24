@@ -27,6 +27,7 @@ import {
 } from "../lib/timeline";
 import { type Outgoing, useChat } from "../state/chat-context";
 import { type MessageActions, MessageArticle, type TimelineMessage } from "./message";
+import { fragment } from "./message-focus";
 
 function dayLabel(day: string) {
   const now = new Date();
@@ -36,10 +37,13 @@ function dayLabel(day: string) {
   now.setDate(now.getDate() - 1);
   return day === key(now)
     ? "Yesterday"
-    : new Date(`${day}T12:00:00`).toLocaleDateString(dateLocale(), { dateStyle: "long" });
+    : new Date(`${day}T12:00:00`).toLocaleDateString(dateLocale(), {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        ...(day.slice(0, 4) === String(now.getFullYear()) ? {} : { year: "numeric" }),
+      });
 }
-/** A message's own part of its address: the rest changes when the pod files it in a day. */
-const fragment = (id: string) => id.split("#")[1] ?? id;
 /** The message being read, and how far down the list its top edge is. */
 interface Place {
   id: string;
@@ -56,8 +60,8 @@ function placeIn(list: HTMLElement): Place | null {
     ? { id: first.dataset.messageId as string, top: first.getBoundingClientRect().top - edge }
     : null;
 }
-/** Pages of earlier messages read by themselves to fill the window. */
-const MAX_FILL_PAGES = 4;
+/** Pages read without being asked for, to fill the screen when a room opens. */
+const MAX_FILLS = 4;
 export function Timeline({
   url,
   messages,
@@ -177,6 +181,15 @@ export function Timeline({
   }, [all, url]);
   const isOthers = ({ message }: { message: TimelineMessage }) =>
     message.author !== session.webId && !isBlocked(message) && !message.status && !message.deleted;
+  // Writing here means having read what came before, on this device or another.
+  const answered = rows.reduce(
+    (at, { message }) =>
+      message.author === session.webId && !message.status && message.published
+        ? Math.max(at, Date.parse(message.published))
+        : at,
+    Number.NEGATIVE_INFINITY,
+  );
+  const readUntil = Math.max(answered, lastRead ?? Number.NEGATIVE_INFINITY);
   const firstUnread =
     lastRead === undefined
       ? undefined
@@ -184,7 +197,7 @@ export function Timeline({
           (row) =>
             isOthers(row) &&
             row.message.published !== undefined &&
-            (lastRead === null || Date.parse(row.message.published) > lastRead),
+            Date.parse(row.message.published) > readUntil,
         )?.message.id;
   const virtual = rows.length > 200;
   const start = virtual ? Math.max(0, Math.min(windowStart, rows.length - 200)) : 0;
@@ -313,7 +326,9 @@ export function Timeline({
       opened.current = true;
       const line = index < 0 ? null : node.querySelector<HTMLElement>(".chat-unread-line");
       if (line) {
-        const top = line.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        // With the day it was written, where that starts here too.
+        const start = line.previousElementSibling ?? line;
+        const top = start.getBoundingClientRect().top - node.getBoundingClientRect().top;
         // Everything new fits: the latest message is the better place to be.
         if (node.scrollHeight - (node.scrollTop + top) > node.clientHeight) {
           node.scrollTop += top;
@@ -416,36 +431,44 @@ export function Timeline({
     // The button is about to go: keep the keyboard in the messages.
     node.focus({ preventScroll: true });
   };
-  const older = () => {
+  const older = (filling = false) => {
     if (loading || !hasOlder) return;
-    if (scroll.current && !place.current) stayHere(scroll.current);
     askedFrom.current = messages;
-    nearBottom.current = false;
+    // Filling the screen keeps the latest message in view; anyone else stays where they are.
+    if (!filling || !nearBottom.current) {
+      if (scroll.current && !place.current) stayHere(scroll.current);
+      nearBottom.current = false;
+    }
     historyRequest.current = true;
     loadOlder();
   };
-  // Still at the top once a page has arrived, because it held nothing for this list: go on. A
-  // page that failed brings no new messages, and is asked for again only by the reader.
+  // Read ahead, so that scrolling up does not stop at every page. After a page that failed, wait
+  // for the reader to reach the top and ask again.
+  const fills = useRef(0);
+  const failedAt = useRef<Message[] | undefined>(undefined);
+  const nearTop = (node: HTMLElement) =>
+    node.scrollTop <= (failedAt.current === messages ? 2 : node.clientHeight);
+  // Still near the top once a page has arrived, because it held nothing for this list, or the
+  // room opened with less than fills the screen: go on. A page that failed brings no new
+  // messages, and is asked for again only by the reader.
   const askOlder = useRef(older);
   askOlder.current = older;
   useEffect(() => {
-    if (loading || !askedFrom.current || askedFrom.current === messages) return;
+    if (loading) return;
+    const asked = askedFrom.current;
     askedFrom.current = undefined;
+    if (asked === messages) {
+      failedAt.current = messages;
+      return;
+    }
     const node = scroll.current;
-    if (node && !nearBottom.current && node.scrollTop <= 2 && node.scrollHeight > node.clientHeight)
-      askOlder.current();
+    if (!node?.clientHeight || failedAt.current === messages) return;
+    // A few pages at most: a quiet room is no reason to read all of its history.
+    const short = node.scrollHeight <= node.clientHeight && fills.current < MAX_FILLS;
+    if (short) fills.current++;
+    if (short || (asked && !nearBottom.current && node.scrollTop <= node.clientHeight))
+      askOlder.current(short);
   }, [loading, messages]);
-  // A few recent messages leave most of the window empty while there are earlier ones to show. A
-  // few pages are enough for that; past those, the button is there.
-  const filled = useRef(0);
-  useEffect(() => {
-    const node = scroll.current;
-    if (!node || loading || !hasOlder || messageId || filled.current >= MAX_FILL_PAGES) return;
-    if (!node.clientHeight || node.scrollHeight > node.clientHeight) return;
-    filled.current++;
-    historyRequest.current = true;
-    loadOlder();
-  }, [loading, hasOlder, messageId, loadOlder, historyRequest]);
   const focusIndex = (index: number) => {
     const row = rows[Math.max(0, Math.min(rows.length - 1, index))];
     if (!row) return;
@@ -537,7 +560,7 @@ export function Timeline({
           const nextStart = Math.max(0, Math.min(rows.length - 200, index - 30));
           if (nextStart !== start) setWindowStart(nextStart);
         }
-        if (node.scrollTop <= 2 && node.scrollHeight > node.clientHeight) older();
+        if (nearTop(node) && node.scrollHeight > node.clientHeight) older(nearBottom.current);
       }}
       // At the very top there is nothing left to scroll, so no scroll says more is wanted.
       onWheel={(event) => {
@@ -549,7 +572,7 @@ export function Timeline({
       <div aria-live="off">
         <div className="chat-history-action">
           {hasOlder && (
-            <Button variant="ghost" size="sm" onClick={older} disabled={loading}>
+            <Button variant="ghost" size="sm" onClick={() => older()} disabled={loading}>
               {loading ? "Loading earlier messages…" : "Load earlier messages"}
             </Button>
           )}
@@ -585,7 +608,7 @@ export function Timeline({
         {!all.length && !loading && blank !== undefined && (
           <p className="chat-first-message">{blank}</p>
         )}
-        {!all.length && !loading && blank === undefined && (
+        {!all.length && !loading && !hasOlder && blank === undefined && (
           <p className="chat-first-message">
             This is the beginning of your conversation. Say hello.
           </p>
