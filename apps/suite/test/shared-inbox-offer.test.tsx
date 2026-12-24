@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Opus 5.6
 import type { SharedInboxRead } from "@jeswr/suite-sdk/shared";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   act,
@@ -9,7 +10,7 @@ import {
   render,
   screen,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
-import type { PodSession } from "../src/lib/session/pod-session";
+import type { PodSession, SessionState } from "../src/lib/session/types";
 
 const mocks = vi.hoisted(() => ({ setUpInbox: vi.fn(), turnOffInbox: vi.fn(), success: vi.fn() }));
 vi.mock("../src/lib/shared/inbox-setup", async (original) => ({
@@ -33,8 +34,27 @@ vi.mock("../src/lib/shared/inbox-store", () => ({
   }),
 }));
 
+vi.mock("../src/lib/session/pod-session", async () => {
+  const { SessionContext } = await import("../src/lib/session/shell-pod-session");
+  return {
+    PodSessionProvider: ({ children }: { children: ReactNode }) => (
+      <SessionContext value={{ status: "ready", session: account() } as SessionState}>
+        {children}
+      </SessionContext>
+    ),
+  };
+});
+vi.mock("../src/shell/push/settings", () => ({ NativePushSettings: () => null }));
+vi.mock("../src/shell/settings/notification-summary", () => ({
+  NotificationSummarySettings: () => null,
+}));
+vi.mock("../src/shell/settings/preferences", () => ({
+  usePreferences: () => ({ value: {}, update: vi.fn() }),
+}));
+
 import { InboxOfferOnce, InboxSetting } from "../src/lib/shared/inbox-offer";
 import { InboxSetupError } from "../src/lib/shared/inbox-setup";
+import { NotificationSettings } from "../src/shell/settings/notifications";
 
 const ROOT = "https://alice.example/";
 const account = (webId = `${ROOT}profile/card#me`, mode = "solid") =>
@@ -137,4 +157,11 @@ it("turns it off, or on, in Settings", async () => {
   await settles(none);
   expect(turnOn()).not.toBeNull();
   expect(screen.queryByRole("button", { name: "Not now" })).toBeNull();
+});
+
+// It was missing on a real server: Settings is not an app, so nothing had opened the account there.
+it("finds the account by itself on the Notifications page of Settings", async () => {
+  snapshot = ok;
+  render(<NotificationSettings />);
+  expect(await screen.findByRole("button", { name: "Turn off notices" })).toBeTruthy();
 });

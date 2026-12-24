@@ -155,4 +155,25 @@ test("what is shared from each app opens in that app from Shared with me", async
     await open("gate-rota.txt");
     await expect(theirs.getByText("Tuesday: Bob")).toBeVisible();
   });
+  await test.step("an album", async () => {
+    await page.goto("/photos/albums");
+    await page.getByRole("button", { name: "New album", exact: true }).first().click();
+    const create = page.getByRole("dialog", { name: "New album", exact: true });
+    await create.getByLabel("Album name", { exact: true }).fill("Prize marrows");
+    await create.getByRole("button", { name: "Create album", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Prize marrows" })).toBeVisible();
+    await settled(page);
+    await share("Share album");
+    await open("Prize marrows");
+    await expect(theirs).toHaveURL(/\/photos\/a\//);
+    await expect(theirs.getByRole("heading", { level: 1, name: "Prize marrows" })).toBeVisible();
+  });
+  await test.step("and nothing more is sent once notices are turned off", async () => {
+    await theirs.goto("/settings/notifications");
+    await theirs.getByRole("button", { name: "Turn off notices", exact: true }).click();
+    await expect(theirs.getByRole("button", { name: "Turn on notices" })).toBeVisible();
+    const dialog = await writeDocument(page, "Too late", "Nobody hears of this.");
+    await people.shareWithBob(page, dialog, "Viewer");
+    await expect(dialog.getByText(/can't get notices yet\. Copy the link/)).toBeVisible();
+  });
 });

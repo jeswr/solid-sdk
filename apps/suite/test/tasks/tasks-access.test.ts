@@ -274,7 +274,7 @@ describe("reopening the Inbox of a signed-in pod", () => {
     let inherited = 0;
     // The task folder's own walk asks for the Tasks folder's rules after the shared walk has.
     hooks.before = async (request) => {
-      if (request === `HEAD ${storageUrl}tasks/.acl` && ++inherited === 2)
+      if (request === `GET ${storageUrl}tasks/.acl` && ++inherited === 2)
         await rules(`${storageUrl}tasks/`, "default");
     };
     await expect(store.bootstrapInbox()).rejects.toMatchObject({
