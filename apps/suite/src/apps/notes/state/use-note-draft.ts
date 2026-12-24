@@ -6,7 +6,7 @@ import { htmlChipRefs, notifySavedChips, notifySavedHtml } from "@jeswr/suite-sd
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { NoteConflictError } from "../lib/model/errors";
-import type { NotesStore, StoredNote } from "../lib/model/store";
+import type { NoteChanges, NotesStore, StoredNote } from "../lib/model/store";
 import type { DraftRegistry } from "./draft-registry";
 import type { NoteDraft, PendingDrafts } from "./pending-drafts";
 
@@ -17,6 +17,8 @@ export function useNoteDraft(
   /** Told about each acknowledged save, and each note recovered from an older draft. */
   onSaved: (saved: StoredNote) => unknown,
   pending: PendingDrafts & Partial<Pick<DraftRegistry, "recover">>,
+  /** Makes a note of a draft another tab left behind; in this note's own store when absent. */
+  recoverAs?: (input: NoteChanges) => Promise<StoredNote>,
 ) {
   const sessionState = usePodSessionState();
   const session = sessionState.status === "ready" ? sessionState.session : undefined;
@@ -33,6 +35,8 @@ export function useNoteDraft(
   const current = useRef(draft);
   const callback = useRef(onSaved);
   callback.current = onSaved;
+  const recovery = useRef(recoverAs);
+  recovery.current = recoverAs;
   const [status, setStatus] = useState<"saved" | "saving" | "failed" | "conflict" | "read-only">(
     pending.get(note.url)?.status ?? "saved",
   );
@@ -66,10 +70,15 @@ export function useNoteDraft(
       // never deliver mention notifications for them from this user's session. A mention typed
       // after the restore, in the same unsaved draft, is new and is still delivered; a restore
       // whose old mentions are not on record delivers nothing.
+      // What was sent, not what came back: the save may have taken in another person's mentions.
       if (!input.preserveCurrent)
-        void notifySavedHtml(session, saved.url, note.body, saved.body, saved.title).catch(
-          () => {},
-        );
+        void notifySavedHtml(
+          session,
+          saved.url,
+          note.body,
+          input.body ?? note.body,
+          saved.title,
+        ).catch(() => {});
       else if (restoredMentions)
         void notifySavedChips(
           session,
@@ -109,9 +118,9 @@ export function useNoteDraft(
     });
     setStatus(pending.get(note.url)?.status ?? "saved");
     if (!baseline.current.readOnly && pending.get(note.url)?.status !== "read-only")
-      void pending.recover?.(baseline.current, async (input) => {
-        const recovered = await store.create(input);
-        void callback.current(recovered);
+      void pending.recover?.(baseline.current, async (input = {}) => {
+        const recovered = await (recovery.current?.(input) ?? store.create(input));
+        if (!recovery.current) void callback.current(recovered);
         return recovered;
       });
     return () => {

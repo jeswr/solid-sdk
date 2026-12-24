@@ -4,6 +4,7 @@
  * workbooks, and the queue of changes made offline. A copy whose edits all reached the pod is
  * deleted; one with edits that did not, or that cannot be read to tell, is kept and counted.
  */
+import { NOTES_COPIES_PREFIX } from "@/apps/notes/lib/offline/keys";
 import type { DeviceAccount } from "./device-storage";
 
 type Owner = Pick<DeviceAccount, "webId" | "storageUrl">;
@@ -40,6 +41,7 @@ const webIdFirst = (rest: string): Named | undefined => {
 
 /** Every per-account database, except those a kept record explains (`KEPT_DATABASES`). */
 export const DEVICE_DATABASES: readonly DatabaseEntry[] = [
+  { prefix: NOTES_COPIES_PREFIX, holds: "document", as: "copy", read: webIdFirst },
   { prefix: "suite-sheets-offline:", holds: "spreadsheet", as: "copy", read: webIdFirst },
   { prefix: "suite.sheets.offline:", holds: "spreadsheet", as: "copy", read: webIdFirst },
   { prefix: "suite.sheets.workbook:", holds: "spreadsheet", as: "edits", read: webIdFirst },

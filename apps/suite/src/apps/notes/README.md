@@ -50,8 +50,12 @@ The view never acquires a writer or consumes another account's pending drafts.
 Public notes work without credentials. A private foreign note (401 or 403) says so and,
 for a Solid account, offers "Open with your account" (sst-imb.57.1). That click is the
 consent: it names the note's address and grants the account that one note through pod-auth's
-resource grants until sign-out, then reads it through the session, still view-only with
-redirects refused. Switching accounts requires fresh consent. If the account is denied, Notes
+resource grants until sign-out, then reads it through the session with redirects refused. If the
+pod's `WAC-Allow` lets that account write, the note opens in `components/shared-note-editor.tsx`:
+ticks and edits go through the same draft registry and conditional, merging writer as an own
+note, and the page looks for other people's changes every eight seconds and on focus. A note
+that is public to write but not granted asks for the account first; the write never goes out
+anonymously. Switching accounts requires fresh consent. If the account is denied, Notes
 revokes the grant and asks the reader to contact the owner. Images in a granted
 note still load anonymously. Cross-origin, auxiliary and ambiguous URLs
 are refused with an explanation for foreign links. Owned notes use the existing
@@ -64,7 +68,8 @@ local changes and Download local changes. An explicit restored Write hint unlock
 the pending draft. Missing permission hints allow editing until storage responds.
 
 Cards show Shared only when a readable own ACL confirms non-owner or public access.
-Discovery never creates ACLs, never blocks the list, caps concurrent reads at four,
+Discovery never creates ACLs, never blocks the list, caps concurrent reads at four, asks only
+about cards near the window unless a sharing filter needs them all,
 and leaves missing, inherited, unsupported and unreadable policies unmarked.
 
 Search at `/notes/search` combines text with type (`images`, `lists`, `reminders`,
@@ -72,6 +77,8 @@ Search at `/notes/search` combines text with type (`images`, `lists`, `reminders
 `q`, `type`, `colour`, `label` and `shared`; `shared=any` includes every confirmed shared
 note, including public links. Specific collaborator WebIDs come from the same read-only
 discovery as the Shared indicator. Unknown sharing stays out of these filters.
+Only when no note has the words are notes with similar ones shown, and the page says so
+(`lib/model/query.ts`).
 Archived notes are searchable; Trash is excluded. Images use the approved image projection,
 lists require checklist items, and links match HTTP(S) destinations or plain text URLs.
 Start with the entry tiles or use Add filters while searching. Each chip removes one field;
@@ -175,7 +182,8 @@ drag the handle, or use Alt+Shift+Up and Down to move and Ctrl or Cmd with `]` a
 the level. Images in the capture box upload when they are added, so they need a connection; one
 whose capture is abandoned is found by Clean up unused images.
 
-In the editor, ticked items fold into a count below their checklist. Moves pass folded items, and
+In the editor, ticked items fold into a count below their checklist, those just ticked after
+three seconds without a tick, touch or key. Moves pass folded items, and
 Backspace or Delete next to one shows it before it can join text into it. Whether they show is a
 preference (`showTicked`); the note itself does not change. An item with an open item nested in
 it never folds.
@@ -183,3 +191,28 @@ it never folds.
 A save, move or new note updates the lists from its own answer (`commit` in
 `state/notes-context.tsx`). Change notices from storage still cause a full read, at most once a
 second.
+
+## Two devices, long lists and long notes
+
+A save that meets a newer version (412) merges by blocks and by checklist items against the
+version the edit began from (`lib/merge.ts`): ticks, new items, removals and moves made on both
+sides are kept. Only words changed on both sides, or two different reminders, ask for a review.
+
+The last version of each note and its listing are kept in IndexedDB (`lib/offline/copies.ts`).
+Reopening lists the container once and reads only the notes whose listing changed, eight at a
+time; the copies are removed at sign-out. The board draws sixty cards and adds sixty as its end
+comes near; keyboard moves and Select all reach the rest.
+
+A tick on a card goes through the draft registry, so quick ticks become one save and survive a
+reload or a lost connection. A failed draft is tried again after 4 seconds, then at longer
+intervals up to a minute. Closing a note does not wait for its save: the card says when a change
+is not in the pod yet. Drafts are written to storage at every change; a draft with more than
+200,000 characters of text and history is written at most every 600 ms, and always before the page
+is hidden or left (`state/draft-registry.ts`).
+
+## Links between notes, and notes shared with you
+
+The Suite chip (`@`) links a note. An open note lists the notes that link to it, and a link to a
+note that has since been archived or put in Trash opens it where it is now (`lib/links.ts`).
+Notes other people shared that were opened with an account are listed under Shared with me from
+an address list on this device (`lib/opened-notes.ts`), which is removed at sign-out.

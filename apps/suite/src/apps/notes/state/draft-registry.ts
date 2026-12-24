@@ -21,6 +21,11 @@ interface RegistrySeams {
   now: () => number;
 }
 
+/** Characters of text and history from which a draft is written less often. */
+export const HEAVY_DRAFT = 200_000;
+/** How long a heavy draft's changes wait for each other, in milliseconds. */
+export const HEAVY_WAIT = 600;
+
 const TAB_KEY = "suite.notes.tab-id";
 export const HEARTBEAT_TTL = 30_000;
 export const heartbeatKey = (id: string) => `suite.notes.heartbeat:${id}`;
@@ -178,6 +183,36 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
   } catch {
     // Migration failure keeps both in-memory and original durable recovery.
   }
+  // A long note with its history takes megabytes, and storage is written while the page waits.
+  // Its first change is written at once, the next ones together a moment later, and all of them
+  // before the page can go away (see `settle`).
+  let waiting: ReturnType<typeof setTimeout> | undefined;
+  const written = new Map<string, number>();
+  const heavy = ({ note, draft }: PendingDraft) =>
+    draft.body.length +
+      note.body.length +
+      note.revisions.reduce((sum, revision) => sum + revision.body.length, 0) >
+    HEAVY_DRAFT;
+  const keep = (entry: PendingDraft, leaving = false) => {
+    const { url } = entry.note;
+    if (persisted.get(url)?.entry === entry) return;
+    if (!leaving && heavy(entry) && now() - (written.get(url) ?? 0) < HEAVY_WAIT) {
+      waiting ??= setTimeout(settle, HEAVY_WAIT);
+      return;
+    }
+    try {
+      write(entry);
+      written.set(url, now());
+    } catch {
+      // Keep the in-memory draft and prompt until its save succeeds.
+    }
+  };
+  /** Write what still waits, because the page may go away. */
+  const settle = () => {
+    clearTimeout(waiting);
+    waiting = undefined;
+    for (const entry of pending.all()) keep(entry, true);
+  };
   const pending = createPendingDrafts({
     initial: [...initial.values()],
     saved(url) {
@@ -193,14 +228,7 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
     },
     persist(entries) {
       const urls = new Set(entries.map((entry) => entry.note.url));
-      for (const entry of entries) {
-        if (persisted.get(entry.note.url)?.entry === entry) continue;
-        try {
-          write(entry);
-        } catch {
-          // Keep the in-memory draft and prompt until its save succeeds.
-        }
-      }
+      for (const entry of entries) keep(entry);
       for (const [url, { revision }] of persisted) {
         if (urls.has(url)) continue;
         try {
@@ -289,7 +317,7 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
     void promise.finally(() => recovering.delete(note.url));
     return promise;
   };
-  return { ...pending, tabId, heartbeat, release, recover };
+  return { ...pending, tabId, heartbeat, release, recover, settle };
 }
 export type DraftRegistry = ReturnType<typeof createDraftRegistry>;
 const registries = new Map<string, DraftRegistry>();
@@ -314,11 +342,15 @@ export function getPendingDrafts(webId: string): DraftRegistry {
     now: Date.now,
   });
   const retry = () => void pending.retry();
+  const leaving = () => {
+    pending.settle();
+    retry();
+  };
   if (typeof window !== "undefined") {
     setInterval(pending.heartbeat, 10_000);
     window.addEventListener("online", retry);
     window.addEventListener("pagehide", (event) => {
-      retry();
+      leaving();
       // A page entering the back/forward cache is still alive: keep its heartbeat.
       if (!event.persisted) pending.release();
     });
@@ -328,10 +360,10 @@ export function getPendingDrafts(webId: string): DraftRegistry {
     });
     window.addEventListener("beforeunload", (event) => {
       pending.beforeUnload(event);
-      retry();
+      leaving();
     });
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") retry();
+      if (document.visibilityState === "hidden") leaving();
     });
   }
   registries.set(webId, pending);

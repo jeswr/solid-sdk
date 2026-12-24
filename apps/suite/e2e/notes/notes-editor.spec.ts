@@ -135,10 +135,10 @@ test("opens Keep import, reviews a fixture and imports its text and checklist", 
     dialog.getByRole("button", { name: "Choose Keep folder", exact: true }),
   ).toBeEnabled();
   await expect(
-    dialog.getByRole("button", { name: "Choose note files", exact: true }),
+    dialog.getByRole("button", { name: "Choose ZIP or note files", exact: true }),
   ).toBeEnabled();
   await dialog
-    .getByLabel("Keep note files", { exact: true })
+    .getByLabel("Takeout ZIP or note files", { exact: true })
     .setInputFiles(fileURLToPath(new URL("../fixtures/notes-keep.json", import.meta.url)));
   await expect(dialog.getByRole("status")).toHaveText("1 note ready to import.");
   await dialog.getByRole("button", { name: "Import 1 note", exact: true }).click();

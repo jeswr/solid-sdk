@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { normalizePodBase, RedirectRefusedError, refuseRedirects } from "@jeswr/guarded-fetch";
+import { wacAllowOf } from "@jeswr/storage-client";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { isDirectChild } from "../../docs/lib/model/layout";
 import { readRdf } from "../../docs/lib/model/rdf-io";
@@ -52,8 +53,9 @@ export function noteLink(reference: string, podRoot: string) {
 }
 
 /**
- * Never a writer for another pod. Anonymous by default; `account` is the session's fetch,
- * used only after the reader granted it this note, and still view-only with no redirects.
+ * Anonymous by default, and then always view-only; `account` is the session's fetch, used only
+ * after the reader granted it this note, with no redirects. The answer then says whether the
+ * account may change the note (`readOnly`), where the server tells.
  */
 export async function readSharedNote(
   reference: string,
@@ -63,17 +65,27 @@ export async function readSharedNote(
 ): Promise<{ note: StoredNote; ownerRoot: string }> {
   const link = noteLink(reference, podRoot);
   const http = refuseRedirects(account ?? publicFetch);
+  let readOnly = !account;
   try {
-    const { dataset, etag } = await readRdf(link.url, (input, init) =>
-      http(input, { ...init, credentials: "omit" }),
-    );
-    const note = parseNote(link.url, dataset, "active");
+    const { dataset, etag } = await readRdf(link.url, async (input, init) => {
+      const response = await http(input, { ...init, credentials: "omit" });
+      const allow = wacAllowOf(response.headers);
+      if (allow && !allow.write) readOnly = true;
+      return response;
+    });
+    const location = link.url.includes("/notes/archive/")
+      ? "archived"
+      : link.url.includes("/notes/.trash/")
+        ? "trashed"
+        : "active";
+    const note = parseNote(link.url, dataset, location);
     if (!note) throw new NoteLinkError("This shared note could not be read.");
     return {
       note: {
         ...note,
         etag,
-        readOnly: true,
+        // The owner put a note in their Trash: it is theirs to take out again.
+        readOnly: readOnly || location === "trashed",
       },
       ownerRoot: link.ownerRoot,
     };

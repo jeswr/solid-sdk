@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { isDirectChild } from "@jeswr/solid-docs/layout";
 import { toast } from "@jeswr/suite-ui";
@@ -46,34 +47,46 @@ import {
   projectNoteChanges,
   TooManyQueuedChangesError,
 } from "../lib/offline/change-queue";
+import { createNoteCopies } from "../lib/offline/copies";
 import { notesSnapshotKey } from "../lib/offline/snapshot";
-import { discoverNoteShares } from "../lib/sharing";
+import { toggleChecklistItem } from "../lib/ui/checklist";
 import { getPendingDrafts } from "./draft-registry";
 import { useNotesMutations } from "./mutations";
 import { useNotesOffline } from "./offline";
 import { useNotesOfflineChanges } from "./offline-changes";
 import { useNotesPreferences } from "./prefs";
+import { useNoteShares } from "./use-note-shares";
 import { useNotes } from "./use-notes";
+
+/** How long ticks on a card wait for the next one before they are saved together. */
+const TICK_DELAY = 800;
+const FIRST_RETRY = 4000;
+const MAX_RETRY = 60_000;
 
 function useNotesValue(session: PodSession) {
   // Changes made offline follow this device's own saves of a note (see change-queue.ts).
   const rebaseRef = useRef<(url: string, from: string, to: string | null) => void>(() => {});
+  // Settings > Offline decides whether notes read before may be kept on this device.
+  const keepCopies = useRef(false);
+  const copies = useMemo(
+    () =>
+      typeof indexedDB === "undefined"
+        ? undefined
+        : createNoteCopies(session.webId, session.storageUrl, () => keepCopies.current),
+    [session],
+  );
   const store = useMemo(
     () =>
       createNotesStore({
         fetch: appFolderFetch(session, "notes"),
         podRoot: session.storageUrl,
         webId: session.webId,
+        ...(copies ? { copies } : {}),
         saved: (url, from, to) => rebaseRef.current(url, from, to),
       }),
-    [session],
+    [session, copies],
   );
   const [prefs, updatePrefs] = useNotesPreferences(session.webId);
-  const [sharedNotes, setSharedNotes] = useState<Record<string, boolean>>({});
-  const [collaborators, setCollaborators] = useState<Record<string, string[]>>({});
-  // True while sharing discovery runs, so a sharing filter can wait instead of reporting 0.
-  const [sharingPending, setSharingPending] = useState(false);
-  const [shareRevision, setShareRevision] = useState(0);
   const [sharing, setSharing] = useState<StoredNote>();
   const [batchFailures, setBatchFailures] = useState<NoteFailure[]>([]);
   const loadedActive = useNotes(store, { location: "active" });
@@ -132,6 +145,11 @@ function useNotesValue(session: PodSession) {
     create: createNow,
     refresh,
   });
+  keepCopies.current = offline.writeCopy;
+  useEffect(() => {
+    if (offline.dropCopy) copies?.drop();
+    if (offline.writeCopy) copies?.flush();
+  }, [copies, offline.dropCopy, offline.writeCopy]);
   const { active, archived, trashed } = offline.lists;
   const connection = useConnectionState();
   const changes = useNotesOfflineChanges({
@@ -173,6 +191,23 @@ function useNotesValue(session: PodSession) {
     void pending.retry();
     return unsubscribe;
   }, [pending, store, commit]);
+  const ticks = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  // A connection can be poor without being gone: what couldn't be saved is tried again by itself.
+  const failing = pending.all().some((entry) => entry.status === "failed");
+  const settled = pending.all().length === 0;
+  const tries = useRef(0);
+  useEffect(() => {
+    if (settled) tries.current = 0;
+    if (!failing || connection !== "online") return;
+    const timer = setTimeout(
+      () => {
+        tries.current++;
+        void pending.retry();
+      },
+      Math.min(MAX_RETRY, FIRST_RETRY * 2 ** tries.current),
+    );
+    return () => clearTimeout(timer);
+  }, [failing, settled, connection, pending]);
   // A capture already in the pod shows once, even before its queue entry is gone.
   const sent = new Set(active.data?.map((note) => note.instanceId));
   const projected = mutations.project([
@@ -201,45 +236,10 @@ function useNotesValue(session: PodSession) {
     ],
     changes.changes,
   );
-  const shareUrls = JSON.stringify(
+  const shares = useNoteShares(
+    session,
     notes.filter((note) => note.etag !== null).map((note) => note.url),
   );
-  // Discovery runs after rendering the list, never as part of its loading state.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: shareRevision explicitly invalidates ACL knowledge after the dialog closes
-  useEffect(() => {
-    const controller = new AbortController();
-    setSharedNotes({});
-    setCollaborators({});
-    setSharingPending(true);
-    const knownShared: Record<string, boolean> = {};
-    const knownPeople: Record<string, string[]> = {};
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const publish = () => {
-      clearTimeout(timer);
-      timer = undefined;
-      setSharedNotes({ ...knownShared });
-      setCollaborators({ ...knownPeople });
-    };
-    void discoverNoteShares(
-      JSON.parse(shareUrls),
-      session,
-      controller.signal,
-      (url, shared, people) => {
-        knownShared[url] = shared;
-        knownPeople[url] = people;
-        // One redraw for many answers: with hundreds of notes, one each would stall typing.
-        timer ??= setTimeout(publish, 250);
-      },
-    ).finally(() => {
-      if (controller.signal.aborted) return;
-      publish();
-      setSharingPending(false);
-    });
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [shareUrls, session, shareRevision]);
   const router = useRouter();
   const pathname = usePathname();
   const query = useSearchParams().toString();
@@ -287,7 +287,9 @@ function useNotesValue(session: PodSession) {
     const from: unknown = history.state?.from;
     router.push(
       typeof from === "string" &&
-        /^\/notes(?:\/(?:archive|trash|search|reminders|label\/[^/?#]+))?(?:\?[^#]*)?$/.test(from)
+        /^\/notes(?:\/(?:archive|trash|search|reminders|shared|label\/[^/?#]+))?(?:\?[^#]*)?$/.test(
+          from,
+        )
         ? from
         : "/notes",
       { scroll: false },
@@ -339,6 +341,34 @@ function useNotesValue(session: PodSession) {
       settlePreferences(lent ? forgetPreferences(value, lent) : value, note.url, moved.url),
     );
     return moved;
+  };
+  /**
+   * Tick or untick one item from its card. The tick is kept on this device at once and saved a
+   * moment later with the others, so a whole list can be ticked quickly, also offline.
+   */
+  const toggleItem = (note: StoredNote, index: number) => {
+    const entry = pending.get(note.url);
+    const base =
+      entry?.note ??
+      [active.data, archived.data]
+        .flatMap((list) => list ?? [])
+        .find((item) => item.url === note.url) ??
+      note;
+    const { title, body, labels } = entry?.draft ?? base;
+    const save: typeof store.save = (...args) => store.save(...args);
+    pending.change(
+      base,
+      { ...entry?.draft, title, labels, body: toggleChecklistItem(body, index) },
+      save,
+    );
+    clearTimeout(ticks.current.get(note.url));
+    ticks.current.set(
+      note.url,
+      setTimeout(() => {
+        ticks.current.delete(note.url);
+        void pending.flush(pending.get(note.url)?.note ?? base, save).catch(() => {});
+      }, TICK_DELAY),
+    );
   };
   /** Make one change kept on this device; label changes merge with the labels in the pod. */
   const applyChange = (note: StoredNote, change: NoteChange): Promise<StoredNote> => {
@@ -411,11 +441,16 @@ function useNotesValue(session: PodSession) {
     attempt,
     reportError,
     openShare,
+    /** What this device has not been able to save, by note. */
+    unsaved: (url: string) => {
+      const status = pending.get(url)?.status;
+      return status === "failed" || status === "conflict" ? status : undefined;
+    },
     sharing,
     batchFailures,
     closeShare: () => {
       setSharing(undefined);
-      setShareRevision((value) => value + 1);
+      if (sharing) shares.refreshSharing(sharing.url);
     },
     /** Creates the note, or keeps it on this device when the pod can't be reached. */
     create: offline.capture,
@@ -428,10 +463,8 @@ function useNotesValue(session: PodSession) {
     },
     /** Moves and label changes made offline, waiting on this device. */
     offlineChanges: changes,
-    sharedNotes,
-    collaborators,
-    sharingPending,
-    refreshSharing: () => setShareRevision((value) => value + 1),
+    ...shares,
+    toggleItem,
   };
 }
 type NotesContextValue = ReturnType<typeof useNotesValue>;

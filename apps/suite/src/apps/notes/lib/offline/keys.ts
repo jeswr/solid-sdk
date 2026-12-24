@@ -7,6 +7,8 @@ export const NOTES_SNAPSHOT_PREFIX = "suite.notes.offline.v1\u0000";
 export const CAPTURE_QUEUE_PREFIX = "suite.notes.capture-queue.v1\u0000";
 /** Moves and label changes made offline to notes already in the pod. */
 export const CHANGE_QUEUE_PREFIX = "suite.notes.change-queue.v1\u0000";
+/** The database of notes read before (`copies.ts`), named by WebID and storage. */
+export const NOTES_COPIES_PREFIX = "suite.notes.copies:";
 
 type KeyStorage = Pick<Storage, "key" | "length" | "removeItem">;
 

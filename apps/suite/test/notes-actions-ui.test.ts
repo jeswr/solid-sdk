@@ -348,7 +348,6 @@ it("never duplicates a capture when navigation unmounts it during creation", asy
 it.each([
   "Archive note",
   "Delete",
-  "Close",
 ])("locks both editors before the initial %s flush and restores them on failure", async (action) => {
   const saving = deferred<StoredNote>();
   const store = mocks.context.store as { save: ReturnType<typeof vi.fn> };
@@ -368,6 +367,69 @@ it.each([
   );
   expect(mocks.editor?.isEditable).toBe(true);
   expect(mocks.context.move).not.toHaveBeenCalled();
+});
+
+it("closes without waiting for the save, and never holds a person in a note that can't be saved", async () => {
+  const saving = deferred<StoredNote>();
+  const store = mocks.context.store as { save: ReturnType<typeof vi.fn> };
+  store.save.mockImplementationOnce(() => saving.promise);
+  await mount(h(NoteDialog, { note: note() }));
+  await fill("Note title", "Written in a shop");
+  await click(button("Close"));
+  expect(mocks.context.closeNote).toHaveBeenCalledOnce();
+  await act(() => saving.reject(new Error("Offline")));
+  // What was typed stays on this device, where the card says so and it is tried again.
+  expect(Object.values({ ...localStorage }).join()).toContain("Written in a shop");
+});
+
+it("lists the notes that link to the open one, to go back along the link", async () => {
+  const target = note();
+  const from = {
+    ...note(),
+    url: "https://pod.example/notes/plans.ttl",
+    title: "",
+    body: `<p>Plans for <a href="${target.url}">it</a></p>`,
+  };
+  mocks.context.notes = [target, from];
+  await mount(h(NoteDialog, { note: target }));
+  const links = document.querySelectorAll<HTMLAnchorElement>(
+    '[aria-label="Notes that link here"] a',
+  );
+  expect([...links].map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+    ["Plans for it", `/notes/n/${encodeRef(from.url)}`],
+  ]);
+});
+
+// A chip that finds nothing at the old address links to the bare file, which left the app.
+it("opens the note itself from a chip card that links to where the note was", async () => {
+  const old = note().url;
+  const moved = { ...note(), url: old.replace("/notes/", "/notes/archive/") };
+  const open = note();
+  const openNote = vi.fn();
+  Object.assign(mocks.context, { notes: [open, moved], openNote, opener: { current: null } });
+  await mount(h(NoteDialog, { note: open }));
+  const press = async (
+    href: string,
+    inside = document.querySelector(".notes-dialog"),
+    init = {},
+  ) => {
+    const link = document.createElement("a");
+    link.href = href;
+    inside?.append(link);
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true, ...init });
+    link.addEventListener("click", (later) => later.preventDefault());
+    await act(async () => {
+      link.dispatchEvent(event);
+    });
+    link.remove();
+  };
+  await press("https://pod.example/notes/other.ttl");
+  await press(old, undefined, { ctrlKey: true });
+  // In text that is being written, a click only selects the link.
+  await press(old, document.querySelector(".ProseMirror"));
+  expect(openNote).not.toHaveBeenCalled();
+  await press(old);
+  expect(openNote).toHaveBeenCalledExactlyOnceWith(moved, document.body);
 });
 
 it("confirms Move to Docs, holds the snapshot read-only during conversion, then trashes and navigates without Undo", async () => {

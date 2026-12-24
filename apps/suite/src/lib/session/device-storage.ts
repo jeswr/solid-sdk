@@ -172,6 +172,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     remove: purgeCacheKey,
   },
   { prefix: "suite.notes.labels.", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Where other people's notes opened here are.
+  { prefix: "suite.notes.opened.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "suite.notes.purged.", owns: byWebId, shared: true, atSignOut: "delete" },
   {
     prefix: "suite.drive.upload-job.",
