@@ -77,6 +77,7 @@ const toasts = () =>
 let storage: StorageClient;
 let pod: StorageClient;
 let other: TripsStore;
+let leave: () => Promise<void>;
 beforeEach(async () => {
   pod = createMemoryStorage({ protocol: "solid", root: "https://pod.example/" });
   storage = { ...pod };
@@ -100,7 +101,7 @@ beforeEach(async () => {
   await store.initialise();
   mocks.store = store;
   mocks.search = new URLSearchParams({ trip: trip.id }).toString();
-  await mount(h(TripsApp));
+  ({ unmount: leave } = await mount(h(TripsApp)));
   await wait();
 });
 
@@ -146,6 +147,43 @@ it("offers Undo again after it fails, until the booking is back", async () => {
   await wait();
   expect(toasts().join()).toContain("'Casa Azul' is back");
   expect(document.querySelector("article")?.textContent).toContain("Casa Azul");
+  expect((await other.load()).reservations).toHaveLength(1);
+});
+
+// A page closed before Undo had finished lost the booking for good, without a word.
+it("asks before the page closes on a change that has not reached the pod", async () => {
+  const asks = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(asks()).toBe(false);
+  await choose("Actions for Casa Azul", "Delete");
+  expect(asks()).toBe(false);
+  let go = () => {};
+  const gate = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  storage.create = async (...args) => {
+    await gate;
+    return pod.create(...args);
+  };
+  await press("Undo");
+  await wait();
+  expect(document.querySelector("article")?.textContent).toContain("Casa Azul");
+  expect(asks()).toBe(true);
+  // Moving to another app lets it finish, so closing the page there asks too.
+  await leave();
+  expect(asks()).toBe(true);
+  // Back in Trips, a change that is saved sooner must not end the question for the first one.
+  await mount(h(TripsApp));
+  await wait();
+  await choose("More actions for this trip", "Archive");
+  expect((await other.load()).trips[0]?.archived).toBe(true);
+  expect(asks()).toBe(true);
+  go();
+  await wait();
+  expect(asks()).toBe(false);
   expect((await other.load()).reservations).toHaveLength(1);
 });
 
