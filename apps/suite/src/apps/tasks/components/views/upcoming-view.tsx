@@ -75,7 +75,6 @@ export function UpcomingView() {
   const { range, change, weekStart } = useTaskDateRange("upcoming", now);
   const start = dateFromDayKey(range.from);
   const views = useSearchedViews();
-  const strip = weekStrip(start, views, now).filter((day) => day.dayKey <= range.to);
   const rows = filterDateRange(views, range, "upcoming").sort(compareDue);
   const todayKey = localDayKey(now);
   const tomorrowKey = localDayKey(addDays(now, 1));
@@ -86,6 +85,7 @@ export function UpcomingView() {
   const listed = overdue.length
     ? rows.filter((task) => (taskDayKey(task) as string) >= todayKey)
     : rows;
+  const strip = weekStrip(start, listed, now).filter((day) => day.dayKey <= range.to);
   const days = rangeDays(range).map((dayKey) => ({
     dayKey,
     label: [

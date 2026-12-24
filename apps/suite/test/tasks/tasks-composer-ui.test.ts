@@ -508,6 +508,20 @@ describe("composer component with the real cache and model", () => {
     await type("");
     await shut();
 
+    // The form is open again, with the next task half typed, when the save fails.
+    await enterAndClose("Bread");
+    await open();
+    await type("Jam");
+    await act(async () => releases[1]?.(true));
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    expect(input().value).toBe("Jam");
+    await type("");
+    await shut();
+    await open();
+    expect(input().value).toBe("Bread");
+    await type("");
+    await shut();
+
     await open();
     await type("Eggs");
     const flag = [...document.querySelectorAll<HTMLElement>("button.tsk-chip-button")].find(
@@ -524,7 +538,7 @@ describe("composer component with the real cache and model", () => {
     expect(query("form.tsk-composer").textContent).toContain("P2");
     await shut();
     await enterAndClose("Eggs");
-    await act(async () => releases[1]?.(true));
+    await act(async () => releases[2]?.(true));
     await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
     await open();
     await act(() => vi.waitFor(() => expect(input().value).toBe("Eggs")));

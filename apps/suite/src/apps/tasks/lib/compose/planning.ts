@@ -47,7 +47,8 @@ export function projectPeople(
         { webId, name: "me", label: name },
       ];
     const reserved = (word: string) => OWN_NAMES.includes(word.toLowerCase());
-    if (!onlyName(name) || reserved(name))
+    // A name that is someone else's first name is not enough to go on either.
+    if (!onlyName(name) || reserved(name) || (first === name && !onlyFirst(first)))
       return [{ webId, label: `${name} (${memberName(webId)})` }];
     return [
       { webId, name, label: name },

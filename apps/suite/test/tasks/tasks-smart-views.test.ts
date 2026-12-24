@@ -379,6 +379,9 @@ describe("Upcoming", () => {
       host.querySelector('.tsk-day-cell[data-day-key="2026-11-02"]')?.getAttribute("aria-label"),
     ).toContain("1 task");
     expect(host.querySelector(".tsk-day-cell[data-today]")).not.toBeNull();
+    expect(
+      host.querySelector('.tsk-day-cell[data-day-key="2026-11-01"]')?.getAttribute("aria-label"),
+    ).toContain("0 tasks");
     // What is late still needs a day, so the week that holds today starts with it.
     // One late since the week began is there too, and not again under its own day.
     expect(titles(region(host, "Overdue"))).toEqual(["Late", "Sunday task"]);

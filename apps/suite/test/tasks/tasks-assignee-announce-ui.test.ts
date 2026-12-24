@@ -206,8 +206,8 @@ it("says so when the person given a new task can't be told", async () => {
   );
 });
 
-it("reads people's names only once one is being typed, and Enter waits for them", async () => {
-  // Opening the form used to ask every member of every shared project for their profile.
+/** Bob's profile answers only when told to; the form is in a session that can read it. */
+async function mountWithProfiles() {
   notify.mockResolvedValue({ delivered: true, inbox: "https://bob.example/inbox/" });
   let answer = (_: Response) => {};
   const readProfile = vi.fn(
@@ -229,23 +229,112 @@ it("reads people's names only once one is being typed, and Enter waits for them"
   } as unknown as ContextType<typeof SessionContext>;
   const project = cache.getSnapshot().projects[0];
   if (!project) throw new Error("Missing project");
-  await mount(
-    h(SessionContext.Provider, { value: session }, h(Composer, { project, onClose: vi.fn() })),
-  );
-  await typeTitle("Sweep the path");
+  const onClose = vi.fn();
+  await mount(h(SessionContext.Provider, { value: session }, h(Composer, { project, onClose })));
+  return {
+    readProfile,
+    onClose,
+    arrive: async () => {
+      await act(async () => {
+        answer(
+          new Response(`<${bob}> <http://xmlns.com/foaf/0.1/name> "Robert Hall" .`, {
+            headers: { "content-type": "text/turtle" },
+          }),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    },
+  };
+}
+const status = () => document.querySelector(".tsk-composer-status")?.textContent;
+const enter = () => act(() => titleField().form?.requestSubmit());
+const saved = () => cache.getSnapshot().views.map(({ title, assignee }) => ({ title, assignee }));
+async function pasteLines(text: string) {
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", { value: { getData: () => text } });
+  await act(() => titleField().dispatchEvent(event));
+}
+
+it("reads people's names only once one is being typed, and Enter waits for them", async () => {
+  // Opening the form used to ask every member of every shared project for their profile.
+  const { readProfile, arrive } = await mountWithProfiles();
+  await typeTitle("Ring +44 20 about 1 + 2");
   expect(readProfile).not.toHaveBeenCalled();
   await typeTitle("Sweep the path +robert");
   expect(readProfile).toHaveBeenCalledOnce();
-  await act(() => titleField().form?.requestSubmit());
-  expect(document.querySelector(".tsk-composer-status")?.textContent).toBe("Reading names…");
-  expect(cache.getSnapshot().views).toEqual([]);
+  await enter();
+  expect(status()).toBe("Reading names…");
+  expect(saved()).toEqual([]);
+  await arrive();
+  await act(() => vi.waitFor(() => expect(notify).toHaveBeenCalledOnce()));
+  expect(saved()).toEqual([{ title: "Sweep the path", assignee: bob }]);
+});
+
+it("takes Enter back when more is typed before the names arrive", async () => {
+  // Whatever was in the field at that moment used to be saved.
+  const { arrive } = await mountWithProfiles();
+  await typeTitle("Buy milk +robert");
+  await enter();
+  await typeTitle("Buy milk +robert and br");
+  expect(status()).toBe("");
+  await arrive();
+  expect(saved()).toEqual([]);
+  expect(titleField().value).toBe("Buy milk +robert and br");
+  // A name alone is no title: nothing is saved, and nothing waits for ever.
+  await typeTitle("+robert");
+  await enter();
+  expect(status()).toBe("");
+});
+
+it("keeps the person picked before their name arrives", async () => {
+  const { arrive } = await mountWithProfiles();
+  await typeTitle("Rake +bob");
+  const option = [...document.querySelectorAll('[role="option"]')].find((item) =>
+    item.textContent?.includes("bob.example"),
+  );
+  await click(option as Element);
+  await arrive();
+  await typeTitle("Rake leaves");
+  await enter();
+  await act(() => vi.waitFor(() => expect(notify).toHaveBeenCalledOnce()));
+  expect(saved()).toEqual([{ title: "Rake leaves", assignee: bob }]);
+});
+
+it("holds pasted lines that name someone until the name is read, and never loses them", async () => {
+  const { arrive, onClose } = await mountWithProfiles();
+  await pasteLines("Dig +robert\nPlant");
+  expect(status()).toBe("Reading names…");
+  // Closing asks first, and the lines wait for the answer.
   await act(() =>
-    answer(
-      new Response(`<${bob}> <http://xmlns.com/foaf/0.1/name> "Robert Hall" .`, {
-        headers: { "content-type": "text/turtle" },
-      }),
+    titleField().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
     ),
   );
-  await act(() => vi.waitFor(() => expect(notify).toHaveBeenCalledOnce()));
-  expect(cache.getSnapshot().views).toMatchObject([{ title: "Sweep the path", assignee: bob }]);
+  expect(onClose).not.toHaveBeenCalled();
+  await arrive();
+  expect(saved()).toEqual([]);
+  const cancel = [...document.querySelectorAll('[role="alertdialog"] button')].find(
+    (button) => button.textContent === "Cancel",
+  );
+  await click(cancel as Element);
+  await act(() => vi.waitFor(() => expect(saved()).toHaveLength(2)));
+  expect(saved()).toEqual([
+    { title: "Dig", assignee: bob },
+    { title: "Plant", assignee: undefined },
+  ]);
+});
+
+it("reads the names of the project a pasted line goes to, and still takes the typed task", async () => {
+  const work = await cache.prepareProjectCreate("Work")();
+  if (!work) throw new Error("Missing project");
+  await cache.syncProjectMember(work, bob, true);
+  await cache.syncProjectMember(cache.getSnapshot().projects[0] as never, bob, false);
+  const { arrive } = await mountWithProfiles();
+  await typeTitle("Water");
+  await pasteLines("Fix #Work +robert\nPlant");
+  await enter();
+  await arrive();
+  await act(() => vi.waitFor(() => expect(saved()).toHaveLength(3)));
+  expect(saved()).toContainEqual({ title: "Fix", assignee: bob });
+  expect(saved()).toContainEqual({ title: "Water", assignee: undefined });
 });

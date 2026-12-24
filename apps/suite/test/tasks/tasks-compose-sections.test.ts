@@ -14,6 +14,7 @@ import {
 } from "../../src/apps/tasks/lib/compose/quick-add";
 import {
   acceptSuggestion,
+  anticipates,
   type SuggestToken,
   suggestionsFor,
   tokenAt,
@@ -184,6 +185,20 @@ describe("giving a task to someone while adding it", () => {
       { label: "Kim (pods.test/kim)", insert: undefined, assignee: kim },
       { label: "Kim (pods.test/kym)", insert: undefined, assignee: kym },
     ]);
+  });
+  it("asks which one is meant when one person's name is another's first name", () => {
+    const team = projectPeople(
+      project(home, [me, ben, bea]),
+      (id) => ({ [me]: "You", [ben]: "Ben", [bea]: "Ben Adler" })[id] as string,
+      me,
+    );
+    expect(parse("Mow +ben", { people: () => team }).assignee).toBeUndefined();
+    expect(parse("Mow +ben adler", { people: () => team }).assignee).toBe(bea);
+    const token = tokenAt("Mow +be", 7) as SuggestToken;
+    const [first] = suggestionsFor(token, { projects: [], labels: [], people: team });
+    // Enter must not take one of them unasked.
+    expect(first).toMatchObject({ assignee: ben });
+    expect(anticipates(token, first as never)).toBe(false);
   });
   it("reads names before a comma or a full stop", () => {
     expect(parse("Mow +ben, then rake /up.", shared)).toMatchObject({

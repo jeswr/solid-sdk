@@ -113,7 +113,8 @@ function dayOf(phrase: string, now: Date): string | undefined {
 
 /** A date is read again each time, so "due before: friday" keeps meaning the next Friday. */
 function dated(phrase: string, test: (key: string, wanted: string) => boolean): Condition {
-  if (/\d[/-]\d|\d\.\d+\.\d/.test(phrase) && !/^\d{4}-\d{2}-\d{2}$/.test(phrase))
+  // "3/4", "3-4-2027" and "3.4.2027", but not "2027-4-3" or "9-10am".
+  if (/(?<![\d/-])\d{1,2}(?:[/-]\d{1,2}(?![\d]|\s*[ap]\.?m)|\.\d{1,2}\.\d{2,4})/i.test(phrase))
     throw new Error(
       `Write the month in "${phrase}" as a word, such as 3 Apr: people read such dates in two ways.`,
     );

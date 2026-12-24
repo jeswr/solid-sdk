@@ -157,7 +157,7 @@ test("a section of the project chosen beside the title is read too", async ({ pa
     .getByRole("link", { name: /^Garden/ })
     .first()
     .click();
-  await expect(page.getByRole("heading", { level: 1, name: "Garden", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: /Garden$/ })).toBeVisible();
   await page.getByRole("button", { name: "Add section", exact: true }).click();
   await page.getByRole("textbox", { name: "Section name", exact: true }).fill("Walls");
   await page.keyboard.press("Enter");

@@ -102,7 +102,10 @@ function readChoices(choices: string | undefined): ComposeOverrides | undefined 
     return undefined;
   }
 }
-const mentionsPerson = (text: string) => /(?:^|\s)\+\S/.test(text);
+/** "+44 20" is a number and "1 + 2" a sum. */
+const mentionsPerson = (text: string) => /(?:^|\s)\+(?![\s\d])/.test(text);
+const hasWords = (draft: Record<string, string>) =>
+  Boolean(draft.title?.trim() || draft.description?.trim());
 interface DraftSave {
   revision: number;
   /** Everything needed to put the form back as it was. */
@@ -159,21 +162,33 @@ export function Composer({
           : `${project.url} ${sectionId ?? ""} ${due?.allDay ?? ""}`.trim(),
     ),
   );
-  const [restored] = useState(() => readDraft(storageKey));
+  // Words from a save that failed after its form was closed wait here for the next form.
+  const unsavedKey = `${storageKey} unsaved`;
+  const [restored] = useState(() => {
+    const own = readDraft(storageKey);
+    return hasWords(own) ? own : readDraft(unsavedKey);
+  });
   const [text, setText] = useState(restored.title ?? "");
   const [description, setDescription] = useState(restored.description ?? "");
   const [added, setAdded] = useState("");
-  const [keepText, setKeepText] = useState(new Set<ChipId>());
-  const [initial] = useState<ComposeOverrides>(() => (labels?.length ? { labels } : {}));
-  const [controls, setControls] = useState<ComposeOverrides>(
-    () => readChoices(restored.choices) ?? initial,
+  const [keepText, setKeepText] = useState(
+    () => new Set((restored.literal?.split(" ") ?? []) as ChipId[]),
   );
+  const [initial] = useState<ComposeOverrides>(() => (labels?.length ? { labels } : {}));
+  const [controls, setControls] = useState<ComposeOverrides>(() => {
+    const choices = readChoices(restored.choices);
+    if (!choices) return initial;
+    const { projectUrl, ...rest } = choices;
+    // The project may have gone since.
+    return projects.some((item) => item.url === projectUrl) ? choices : rest;
+  });
   const kept: Record<string, string> = {
     title: text,
     description,
-    ...(controls !== initial && (text.trim() || description.trim())
+    ...(controls !== initial && hasWords({ title: text, description })
       ? { choices: JSON.stringify(controls) }
       : {}),
+    ...(keepText.size && text.trim() ? { literal: [...keepText].join(" ") } : {}),
   };
   useKeepDraft(storageKey, kept);
   const [discard, setDiscard] = useState(false);
@@ -186,7 +201,8 @@ export function Composer({
   const input = useRef<HTMLTextAreaElement>(null);
   const revision = useRef(0);
   const preparedSave = useRef<DraftSave | undefined>(undefined);
-  const enteredAhead = useRef(false);
+  /** The revision Enter was pressed on, while something it needs is still on its way. */
+  const enteredAhead = useRef<number | undefined>(undefined);
   /** Closed during a save: its words are not a draft unless that save fails. */
   const closedDuringSave = useRef<"sent" | "returned" | undefined>(undefined);
   const requestCloseRef = useRef<() => void>(() => {});
@@ -197,15 +213,24 @@ export function Composer({
   const [peopleOf, setPeopleOf] = useState(project.url);
   const [assigning, setAssigning] = useState(Boolean(controls.assignee));
   const naming = assigning || mentionsPerson(text);
-  const members =
-    projects.find((item) => item.url === peopleOf)?.tracker.groupMembers ?? NO_MEMBERS;
-  const named = naming && members.some((member) => member !== webId) ? members : NO_MEMBERS;
-  const nameOf = useMemberNames([...named]);
+  /** Pasted lines that name someone, until the names in the projects they go to are read. */
+  const [heldPaste, setHeldPaste] = useState<{ text: string; projects: string[] }>();
+  const named = [
+    ...new Set(
+      projects
+        .filter(
+          ({ url }) => (naming && url === peopleOf) || heldPaste?.projects.includes(url) === true,
+        )
+        .map(({ tracker }) => tracker.groupMembers)
+        .filter((members) => members.some((member) => member !== webId))
+        .flat(),
+    ),
+  ];
+  const nameOf = useMemberNames(named);
   const nameOfRef = useRef(nameOf);
   nameOfRef.current = nameOf;
   const namesRead = useMemberNamesRead(named);
   const [waiting, setWaiting] = useState(false);
-  const [heldPaste, setHeldPaste] = useState<string>();
   const ctx = composeContext(
     projects,
     defaults,
@@ -269,6 +294,12 @@ export function Composer({
     focus();
   });
   useEffect(() => {
+    if (!hasWords(readDraft(storageKey)) && hasWords(readDraft(unsavedKey))) {
+      writeDraft(storageKey, readDraft(unsavedKey));
+      writeDraft(unsavedKey, {});
+    }
+  }, [storageKey, unsavedKey]);
+  useEffect(() => {
     mounted.current = true;
     input.current?.focus();
     return () => {
@@ -280,7 +311,7 @@ export function Composer({
   const requestClose = () => {
     dictation.cancel();
     if (waiting) {
-      enteredAhead.current = false;
+      enteredAhead.current = undefined;
       setWaiting(false);
     }
     // What is on its way to the pod needs no question; if it fails, the words come back as a draft.
@@ -288,7 +319,7 @@ export function Composer({
       closedDuringSave.current = "sent";
       writeDraft(storageKey, {});
       onClose();
-    } else if (text.trim() || description.trim() || batch) setDiscard(true);
+    } else if (text.trim() || description.trim() || batch || heldPaste) setDiscard(true);
     else onClose();
   };
   requestCloseRef.current = requestClose;
@@ -390,16 +421,17 @@ export function Composer({
   }
   async function submit() {
     if (parseError || !result.canSubmit || batch) return;
-    if (namesPending) {
+    if (namesPending || heldPaste) {
       // "+Ben" can't be read until the names are here; the effect below submits then.
-      enteredAhead.current = true;
+      enteredAhead.current = revision.current;
       setWaiting(true);
       return;
     }
     setWaiting(false);
     if (busyRef.current) {
       // The next task, typed and entered while this one is still being saved.
-      if (preparedSave.current?.revision !== revision.current) enteredAhead.current = true;
+      if (preparedSave.current?.revision !== revision.current)
+        enteredAhead.current = revision.current;
       return;
     }
     if (preparedSave.current?.revision !== revision.current) {
@@ -424,14 +456,19 @@ export function Composer({
     await saveDraft(preparedSave.current);
   }
   useEffect(() => {
-    if (busy || namesPending || !enteredAhead.current) return;
-    enteredAhead.current = false;
-    void submit();
+    if (enteredAhead.current === undefined) return;
+    // Typing on after Enter takes it back: a half-written title must not be saved.
+    const changed = enteredAhead.current !== revision.current;
+    if (!changed && (busy || namesPending || heldPaste || batch)) return;
+    enteredAhead.current = undefined;
+    setWaiting(false);
+    if (!changed) void submit();
   });
   useEffect(() => {
-    if (heldPaste === undefined || namesPending) return;
+    // While the question about discarding is open, the lines wait for its answer.
+    if (!heldPaste || !namesRead || discard) return;
     setHeldPaste(undefined);
-    takePaste(heldPaste);
+    takePaste(heldPaste.text);
   });
   function reset() {
     revision.current++;
@@ -446,8 +483,9 @@ export function Composer({
   }
   /** The form was closed and its save failed: the next one opened there starts with the words. */
   function returnWords(prepared: DraftSave) {
-    if (closedDuringSave.current !== "sent" || Object.keys(readDraft(storageKey)).length) return;
-    writeDraft(storageKey, prepared.kept);
+    // After signing out nothing more is written for the account.
+    if (closedDuringSave.current !== "sent" || tasks.groupSession?.active?.() === false) return;
+    writeDraft(unsavedKey, prepared.kept);
     closedDuringSave.current = "returned";
   }
   async function saveDraft(prepared: DraftSave) {
@@ -469,7 +507,7 @@ export function Composer({
       }
       if (!saved) returnWords(prepared);
       else if (!mounted.current && closedDuringSave.current !== "sent")
-        dropSentDraft(storageKey, prepared.typed);
+        for (const key of [storageKey, unsavedKey]) dropSentDraft(key, prepared.typed);
     } catch (error) {
       returnWords(prepared);
       toast.error(error instanceof Error ? error.message : "Couldn't add task");
@@ -515,19 +553,22 @@ export function Composer({
       focus();
     }
   }
+  function plan(pasted: string) {
+    // Each line can still name its own project, so the chosen one is only where they start.
+    const { projectUrl, ...rest } = ctx;
+    return planPaste(pasted, {
+      ...rest,
+      now: new Date(),
+      keepText: new Set(),
+      ...(projectUrl && projectUrl !== defaults?.projectUrl
+        ? { defaults: { projectUrl, ...(defaults?.due ? { due: defaults.due } : {}) } }
+        : {}),
+    });
+  }
   function takePaste(pasted: string) {
     let entries: PasteEntry[];
     try {
-      // Each line can still name its own project, so the chosen one is only where they start.
-      const { projectUrl, ...rest } = ctx;
-      entries = planPaste(pasted, {
-        ...rest,
-        now: new Date(),
-        keepText: new Set(),
-        ...(projectUrl && projectUrl !== defaults?.projectUrl
-          ? { defaults: { projectUrl, ...(defaults?.due ? { due: defaults.due } : {}) } }
-          : {}),
-      });
+      entries = plan(pasted);
     } catch {
       editText(pasted.replace(/[\r\n]+/g, " "));
       return;
@@ -605,7 +646,11 @@ export function Composer({
             sections: parent
               ? []
               : (ctx.sections ?? []).filter((section) => section.projectUrl === projectValue),
-            people: candidates,
+            // Until the names are read, a pick sets the person beside the title: the label it
+            // would write is about to change.
+            people: namesPending
+              ? candidates.map(({ webId, label }) => ({ webId, label }))
+              : candidates,
           }}
           invalid={parseError}
           describedBy={parseError ? `${id}-error` : undefined}
@@ -634,10 +679,21 @@ export function Composer({
             const pasted = event.clipboardData.getData("text/plain");
             if (!/[\r\n]/.test(pasted)) return;
             event.preventDefault();
-            if (busyRef.current || batch) return;
+            if (busyRef.current || batch || heldPaste) return;
             dictation.cancel();
-            if (mentionsPerson(pasted)) setAssigning(true);
-            setHeldPaste(pasted);
+            if (!mentionsPerson(pasted)) {
+              takePaste(pasted);
+              return;
+            }
+            let targets: string[] = [];
+            try {
+              targets = plan(pasted).flatMap(({ result }) =>
+                result.project?.kind === "existing" ? [result.project.url] : [],
+              );
+            } catch {
+              // Read again, and answered for, once it is taken.
+            }
+            setHeldPaste({ text: pasted, projects: targets });
           }}
         />
         <div className="tsk-composer-description">
@@ -916,7 +972,13 @@ export function Composer({
             </span>
           )}
           <span role="status" className="tsk-composer-status">
-            {busy ? "Saving…" : waiting ? "Reading names…" : added ? `Added '${added}'` : ""}
+            {busy
+              ? "Saving…"
+              : waiting || heldPaste
+                ? "Reading names…"
+                : added
+                  ? `Added '${added}'`
+                  : ""}
           </span>
           <Button type="button" variant="ghost" onClick={requestClose}>
             Cancel
@@ -925,7 +987,7 @@ export function Composer({
             type="submit"
             // Moving focus to the button would close a phone's keyboard between tasks.
             onMouseDown={(event) => event.preventDefault()}
-            disabled={parseError || !result.canSubmit || busy || Boolean(batch)}
+            disabled={parseError || !result.canSubmit || busy || Boolean(batch || heldPaste)}
           >
             {add}
           </Button>

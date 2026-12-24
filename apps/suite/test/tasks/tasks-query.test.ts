@@ -93,6 +93,7 @@ describe("filters written as text", () => {
     ["after 26 October 2026", ["Later"]],
     ["26 October 2026", ["Train"]],
     ["due before: 2026-10-26", ["Rent", "Expenses"]],
+    ["due before: 2026-10-26 9am", ["Rent", "Expenses"]],
     ["due: 1 November 2026 9am", ["Later"]],
   ])("reads %s", (text, titles) => expect(match(text)).toEqual(titles));
 

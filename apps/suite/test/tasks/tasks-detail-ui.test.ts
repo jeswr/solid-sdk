@@ -84,6 +84,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
 import { toast } from "@jeswr/suite-ui";
 import { TaskDetail } from "../../src/apps/tasks/components/detail/task-detail";
 import { TasksApp } from "../../src/apps/tasks/components/tasks-app";
+import { parseTypedDue } from "../../src/apps/tasks/components/views/reschedule-popover";
 import type { StoredProject } from "../../src/apps/tasks/lib/model/store";
 
 function Detail({ url }: { url: string }) {
@@ -276,6 +277,24 @@ describe("detail edits", () => {
     await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
     expect((await store.readTask(parent.url)).task.recurrence).toBeUndefined();
     expect(label()).toBe("Due date, No due date");
+  });
+  it("puts a time typed alone on the day the task is due, or on today once that is past", () => {
+    const at = new Date("2026-12-24T10:00:00");
+    const read = (text: string, day: string) => {
+      const due = parseTypedDue(text, at, day);
+      return due && !due.allDay ? `${due.date.getDate()} ${due.date.getHours()}` : undefined;
+    };
+    for (const text of ["6pm", "18:00", "at 6pm", "at 18:00", "6.30pm"])
+      expect([text, read(text, "2026-12-30")]).toEqual([text, "30 18"]);
+    expect(read("noon", "2026-12-30")).toBe("30 12");
+    expect(read("6pm", "2026-12-20")).toBe("24 18");
+    expect(read("tomorrow 6pm", "2026-12-30")).toBe("25 18");
+    // What can't be read is refused rather than moved to another day.
+    for (const text of ["at 6", "6 p.m.", "18:00:00", "midday", "5 o'clock"])
+      expect([text, read(text, "2026-12-30") ?? "30"]).toEqual([
+        text,
+        expect.stringMatching(/^30/),
+      ]);
   });
   it.each([
     "Task title",

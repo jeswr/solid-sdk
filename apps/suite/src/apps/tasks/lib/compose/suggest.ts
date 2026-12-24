@@ -131,6 +131,8 @@ export function anticipates(token: SuggestToken, suggestion: Suggestion): boolea
   const query = token.query.toLowerCase();
   return (
     query !== "" &&
+    // One of two people with the same name is for the person to point at.
+    !suggestion.assignee &&
     [suggestion.label, suggestion.insert?.replace(/^[#/+@!]/, "") ?? ""].some((name) =>
       name.toLowerCase().startsWith(query),
     )
