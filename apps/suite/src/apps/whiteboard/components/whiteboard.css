@@ -837,6 +837,92 @@
   font-size: 12px;
 }
 
+/* Earlier versions: the list beside the picture where there is room, above it on a phone */
+.wb-versions[data-slot] {
+  width: min(980px, calc(100vw - 32px));
+  max-width: 980px;
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+}
+.wb-versions-panel {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 10px 20px;
+  align-items: start;
+}
+.wb-versions-panel > h2 {
+  align-self: center;
+}
+.wb-versions-panel > button {
+  justify-self: end;
+}
+.wb-versions-panel > p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--foreground-muted);
+}
+.wb-versions-panel > p[role="alert"] {
+  color: var(--destructive);
+}
+.wb-versions-panel > ul {
+  grid-column: 1;
+  display: grid;
+  gap: 4px;
+  max-height: 58vh;
+  margin: 0;
+  padding: 2px;
+  overflow-y: auto;
+  list-style: none;
+}
+.wb-versions-panel li button {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 44px;
+  justify-content: center;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.wb-versions-panel li button:hover {
+  background: var(--surface-2);
+}
+.wb-versions-panel li button[aria-current="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.wb-versions-panel li button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.wb-versions-panel .document-version-label {
+  font-weight: 600;
+}
+.wb-version-preview {
+  grid-column: 2;
+  display: grid;
+  gap: 12px;
+}
+.wb-version-picture {
+  width: 100%;
+  height: 52vh;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--wb-handle);
+  object-fit: contain;
+}
+.wb-version-name {
+  display: flex;
+  gap: 8px;
+}
+.wb-versions-panel > button:last-child {
+  grid-column: 2;
+}
+
 /* A vote: a mark on the corner of each thing to choose, and what is being asked */
 .wb-votes {
   position: absolute;
@@ -1298,6 +1384,17 @@
   .wb-find,
   .wb-vote {
     top: 64px;
+  }
+  .wb-versions-panel {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .wb-versions-panel > ul {
+    max-height: 28vh;
+  }
+  .wb-version-picture {
+    height: 34vh;
   }
   /* A conversation takes the foot of the screen, over the tools and clear of its pin. */
   .wb-context {

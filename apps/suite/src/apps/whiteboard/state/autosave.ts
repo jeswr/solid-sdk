@@ -143,7 +143,12 @@ export class BoardAutosave {
     for (let tries = 0; ; tries++)
       try {
         this.sending = sent;
-        this.board = await this.repository.save(this.board, sent, keepalive);
+        this.board = await this.repository.save(
+          this.board,
+          sent,
+          keepalive,
+          this.base ?? undefined,
+        );
         return sent;
       } catch (error) {
         const base = this.base;

@@ -57,6 +57,7 @@ const repo = vi.hoisted(() => ({
   save: vi.fn(),
   rename: vi.fn(),
   remove: vi.fn(),
+  versions: { folderOf: () => null, saved: vi.fn() },
   unreadable: [],
   truncated: false,
   registration: { state: "registered" } as { state: string; reason?: string },

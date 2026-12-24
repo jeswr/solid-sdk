@@ -50,6 +50,7 @@ import {
   showInAddress,
 } from "../lib/address";
 import { recentBoards } from "../lib/boards";
+import { withoutComments } from "../lib/comments";
 import { Deletions } from "../lib/deletions";
 import {
   activateDraftOwner,
@@ -75,9 +76,11 @@ import { canShare } from "../lib/sharing";
 import { UNDO_MS } from "../lib/undo-time";
 import type { Arrival, BoardAutosave } from "../state/autosave";
 import { mergeBoardFields } from "../state/board-fields";
+import { isSameScene } from "../state/history";
 import { BoardList } from "./board-list";
 import { BoardEditor } from "./editor";
 import { NewBoardDialog } from "./new-board-dialog";
+import type { BoardHistory } from "./version-history";
 
 // Fetched when first wanted: most visits open one's own boards and share none.
 const ShareBoard = lazy(() =>
@@ -325,7 +328,7 @@ function Boards({ session }: { session: PodSession }) {
     return {
       version: repository ? (board) => repository.version(board) : undefined,
       read: async (url) => noteInPod(await pod.read(url)),
-      save: async (board, scene, keepalive) => {
+      save: async (board, scene, keepalive, before) => {
         // Without its pictures the board must not be sent, so each try reads them again.
         if (dirty.current.get(board.id)?.awaiting?.length)
           recover(
@@ -342,10 +345,14 @@ function Boards({ session }: { session: PodSession }) {
           );
         const pictures = recovered.current.get(board.id);
         const whole = pictures ? fillPictures(scene, pictures) : scene;
-        return noteInPod(await pod.save(board, whole, keepalive));
+        const saved = noteInPod(await pod.save(board, whole, keepalive));
+        // Nobody waits for this, and a pod that refuses it has still saved the board.
+        if (before && !isSameScene(withoutComments(before), withoutComments(whole)))
+          void repository?.versions.saved(saved, before, session.webId);
+        return saved;
       },
     };
-  }, [repository, noteInPod, recover]);
+  }, [repository, noteInPod, recover, session.webId]);
   /** Gives a new board its address, carrying over what was drawn since it was sent. */
   const settle = useCallback(
     (id: string, saved: Board, sent: Scene) => {
@@ -803,6 +810,22 @@ function Boards({ session }: { session: PodSession }) {
   };
   const board = boards.find((b) => b.id === selected);
   const open = board !== undefined;
+  const latestBoard = useRef(board);
+  latestBoard.current = board;
+  const keepsVersions = !!board?.descriptor && !!repository?.versions.folderOf(board);
+  const versions = useMemo((): BoardHistory | undefined => {
+    if (!repository || !keepsVersions) return undefined;
+    const now = () => latestBoard.current as Board;
+    return {
+      list: () => repository.versions.list(now()),
+      load: (version) => repository.versions.load(version),
+      keep: (scene, name) =>
+        repository.versions.keep(now(), scene, {
+          creator: session.webId,
+          ...(name ? { name } : {}),
+        }),
+    };
+  }, [repository, keepsVersions, session.webId]);
   /** A link to a board in someone else's pod. */
   const shared = useMemo(
     () => (selected ? sharedBoardFiles(selected, session.storageUrl) : null),
@@ -924,6 +947,7 @@ function Boards({ session }: { session: PodSession }) {
         onCopy={(scene) => copy(board, `${board.title} — recovered copy`, scene)}
         onDeleted={() => void showConflict(board, "deleted")}
         hasDraft={dirty.current.has(board.id)}
+        versions={versions}
       />
     );
   else if (missing || (selected !== null && boot === "loading"))

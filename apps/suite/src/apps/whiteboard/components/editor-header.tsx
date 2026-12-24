@@ -127,6 +127,8 @@ export const EditorHeader = memo(function EditorHeader({
   lastVote,
   onVote,
   onResult,
+  hasVersions,
+  onVersions,
 }: {
   title: string;
   status: SaveState;
@@ -161,6 +163,8 @@ export const EditorHeader = memo(function EditorHeader({
   lastVote: string | undefined;
   onVote: () => void;
   onResult: (id: string) => void;
+  hasVersions: boolean;
+  onVersions: () => void;
 }) {
   const phone = usePhone();
   const failed = status === "error" || status === "conflict";
@@ -261,6 +265,9 @@ export const EditorHeader = memo(function EditorHeader({
           <DropdownMenuItem onSelect={onFind}>
             Find on this board<DropdownMenuShortcut>Ctrl F</DropdownMenuShortcut>
           </DropdownMenuItem>
+          {hasVersions && (
+            <DropdownMenuItem onSelect={onVersions}>Version history…</DropdownMenuItem>
+          )}
           {canVote && <DropdownMenuItem onSelect={onVote}>Start a vote…</DropdownMenuItem>}
           {lastVote && (
             <DropdownMenuItem onSelect={() => onResult(lastVote)}>

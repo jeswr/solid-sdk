@@ -1108,3 +1108,60 @@ test("shapes behind More shapes hold words, take arrows and grow a diagram", asy
   await page.reload();
   await expect(shape(page, /\d\. triangle “Start”/)).toHaveCount(1);
 });
+
+test("an earlier version of a board can be looked at, named and restored", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Garden path");
+  const canvas = canvasOf(page);
+  const saved = page.locator(".wb-save");
+  const add = async (words: string) => {
+    await canvas.focus();
+    await page.keyboard.press("n");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type(words);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(saved).toHaveText("Saved");
+  };
+  const open = async () => {
+    await page.getByRole("button", { name: "Board menu" }).click();
+    await page.getByRole("menuitem", { name: "Version history…" }).click();
+    const history = page.getByRole("dialog", { name: "Version history" });
+    await expect(history.getByText("Loading versions…")).toHaveCount(0);
+    return history;
+  };
+  const history = await open();
+  await expect(history.getByText(/^No earlier versions yet/)).toBeVisible();
+  await history.getByRole("button", { name: "Close version history" }).click();
+  await add("Gravel");
+  // The board as it was before this is what is kept.
+  await add("Bricks");
+  await open();
+  const entries = history.getByRole("list", { name: "Board versions" }).getByRole("listitem");
+  await expect(entries).toHaveCount(2);
+  await expect(history.getByRole("img", { name: "The board now" })).toBeVisible();
+  await expect(history).toHaveCSS("opacity", "1");
+  expect((await new AxeBuilder({ page }).include(".wb-versions").analyze()).violations).toEqual([]);
+  // One with a name.
+  await history.getByRole("textbox", { name: "Name for this version" }).fill("Both ideas");
+  await history.getByRole("button", { name: "Keep", exact: true }).click();
+  await expect(entries).toHaveCount(3);
+  await expect(entries.nth(1)).toHaveText(/^Both ideas .*You$/);
+  await entries.nth(2).getByRole("button").click();
+  await expect(history.getByRole("img", { name: /^The board on / })).toBeVisible();
+  await history.getByRole("button", { name: "Restore this version" }).click();
+  await expect(history).toHaveCount(0);
+  await expect(shape(page, /sticky note “Gravel”/)).toHaveCount(1);
+  await expect(shape(page, /sticky note “Bricks”/)).toHaveCount(0);
+  await page
+    .locator("[data-sonner-toast]", { hasText: "Restored the earlier version" })
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await expect(shape(page, /sticky note “Bricks”/)).toHaveCount(1);
+  // What was there before restoring is kept too.
+  await expect(saved).toHaveText("Saved");
+  await page.reload();
+  await expect(shape(page, /sticky note “Bricks”/)).toHaveCount(1);
+  await open();
+  await expect(entries).toHaveCount(4);
+});

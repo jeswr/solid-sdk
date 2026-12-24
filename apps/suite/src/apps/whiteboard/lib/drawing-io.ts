@@ -54,7 +54,7 @@ export class BoardCanvasError extends Error {
   }
 }
 /** `<id>.ttl` keeps its drawing in `<id>.excalidraw` beside it; some servers add an extension. */
-function namedTogether(descriptor: string, canvas: string): boolean {
+export function namedTogether(descriptor: string, canvas: string): boolean {
   const from = new URL(descriptor);
   const to = new URL(canvas);
   const id = from.pathname.slice(from.pathname.lastIndexOf("/") + 1).replace(/\.ttl$/, "");

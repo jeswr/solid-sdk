@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+import type { Scene } from "@jeswr/excalidraw-scene";
 import { createTypeIndex, findTolerant, type TypeIndex } from "@jeswr/pod-type-index";
 import { DRAW_SCENE_IRI } from "@jeswr/solid-drawing";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
@@ -13,6 +14,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { drawingDemoTransport } from "../demo/transport";
 import type { Board } from "./drawing-io";
 import { DrawingIO, isBoardEntry } from "./drawing-io";
+import { BoardVersions } from "./versions";
 
 export type { Board } from "./drawing-io";
 /**
@@ -33,6 +35,11 @@ export class WhiteboardRepository extends DrawingIO {
   registered: Promise<void> = Promise.resolve();
   readonly unreadable: string[] = [];
   truncated = false;
+  readonly versions = new BoardVersions(this.storage);
+  override async remove(board: Board): Promise<void> {
+    await super.remove(board);
+    await this.versions.remove(board);
+  }
   async list(): Promise<Board[]> {
     const urls: string[] = [];
     this.unreadable.length = 0;
@@ -155,7 +162,9 @@ export function isConflict(error: unknown): boolean {
   return error instanceof StorageError && error.code === "precondition-failed";
 }
 
-export type BoardAccess = Pick<WhiteboardRepository, "save" | "read"> & {
+export type BoardAccess = Pick<WhiteboardRepository, "read"> & {
+  /** `before` is the drawing this replaces, when it is known, for the board's version history. */
+  save: (board: Board, scene: Scene, keepalive?: boolean, before?: Scene) => Promise<Board>;
   /** The version of a board's drawing now in the pod, without reading it. */
   version?: ((board: Board) => Promise<string | null>) | undefined;
 };

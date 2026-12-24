@@ -141,6 +141,7 @@ import {
   history,
   pasteScene,
   redo,
+  restored,
   type TextEntry,
   undo,
 } from "../state/history";
@@ -174,6 +175,7 @@ import { TextBox } from "./text-box";
 import { ToolBar } from "./tool-bar";
 import { isDrawing, nameOfPolygon, SHAPES, STICKERS, TOOLS, type Tool } from "./tools";
 import { usePhone } from "./use-phone";
+import { type BoardHistory, VersionHistory } from "./version-history";
 import { BoardVotes, StartVote } from "./vote";
 
 const PREVIEW = { preview: true };
@@ -306,6 +308,7 @@ export function BoardEditor({
   made,
   me,
   owner = true,
+  versions,
 }: {
   /** The editor stays open when a new board's address in the pod replaces its first id. */
   board: Board;
@@ -326,6 +329,8 @@ export function BoardEditor({
   headerSlot?: HTMLElement | null;
   /** Someone else's board that this person may look at and no more. */
   readOnly?: boolean;
+  /** Absent where no earlier versions are kept: a new board, or one in someone else's pod. */
+  versions?: BoardHistory | undefined;
   onShare?: (() => void) | undefined;
   /** What another tab had saved for this new board before it got here. */
   joined?: Arrival | undefined;
@@ -357,6 +362,7 @@ export function BoardEditor({
     [help, setHelp] = useState(false),
     [finding, setFinding] = useState(false),
     [startingVote, setStartingVote] = useState(false),
+    [looking, setLooking] = useState(false),
     /** The vote whose result is on show. */
     [result, setResult] = useState<string | null>(null),
     [talk, setTalk] = useState<OpenComment | null>(null),
@@ -1970,6 +1976,7 @@ export function BoardEditor({
       if (!next) root.current?.focus({ preventScroll: true });
     },
     onVote: () => setStartingVote(true),
+    onVersions: () => setLooking(true),
     onResult: (id: string | null) => {
       setResult(id);
       if (!id) root.current?.focus({ preventScroll: true });
@@ -2018,6 +2025,7 @@ export function BoardEditor({
       readOnly={readOnly}
       comments={threadsOf(scene).filter(({ resolved }) => !resolved).length}
       listing={listing}
+      hasVersions={versions !== undefined}
       canVote={me !== undefined && !roundsOf(scene).some(({ closed }) => !closed)}
       lastVote={roundsOf(scene).findLast(({ closed }) => closed)?.id}
       selected={selection.length > 0}
@@ -2491,6 +2499,23 @@ export function BoardEditor({
       <ShapeList elements={typed.elements} selected={selection} onSelect={stable.onSelect} />
       {showing && <Presenter scene={lasting} title={board.title} onClose={stable.onShowEnd} />}
       {printing && <PrintPages scene={lasting} title={board.title} onDone={stable.onPrintEnd} />}
+      {looking && versions && (
+        <VersionHistory
+          history={versions}
+          current={state.present}
+          readOnly={readOnly}
+          onClose={() => setLooking(false)}
+          onRestore={(scene) => {
+            setLooking(false);
+            setSelection([]);
+            edit(() => restored(current.current.present, scene));
+            toast("Restored the earlier version", {
+              id: "whiteboard-restored",
+              action: { label: "Undo", onClick: () => step(undo) },
+            });
+          }}
+        />
+      )}
       <ShortcutsDialog open={help} onClose={() => setHelp(false)} />
       <Dialog
         open={conflict !== null}

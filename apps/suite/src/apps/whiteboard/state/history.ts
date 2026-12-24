@@ -69,7 +69,7 @@ export function comment(state: History, commented: Scene): History {
   return { ...state, present: commented };
 }
 /** Undo restores content but revisions still advance, as required for Excalidraw reconciliation. */
-function restored(current: Scene, target: Scene): Scene {
+export function restored(current: Scene, target: Scene): Scene {
   const existing = new Map(current.elements.map((e) => [e.id, e]));
   const elements = target.elements.map((e) =>
     !isKnown(e)

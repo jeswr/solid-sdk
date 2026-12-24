@@ -31,6 +31,7 @@ const pod = vi.hoisted(() => ({
   save: vi.fn(async (saved: object, scene: object) => ({ ...saved, scene })),
   rename: vi.fn(),
   remove: vi.fn(),
+  versions: { folderOf: () => null, saved: vi.fn() },
   unreadable: [],
   truncated: false,
   registration: { state: "registered" },
