@@ -265,7 +265,7 @@ export function ImportDialog({
                     <FileUp aria-hidden="true" />
                     Open a file
                   </label>
-                  <span className="recipes-muted recipes-drop-hint">or drop it on this page</span>
+                  <span className="recipes-muted recipes-drop-hint">or drop it here</span>
                 </div>
                 {fileError && (
                   <p role="alert" className="recipes-form-error">

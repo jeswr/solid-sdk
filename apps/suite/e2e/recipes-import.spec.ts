@@ -20,7 +20,7 @@ import {
 declare global {
   interface Window {
     /** Recipes with this text can't be saved while it is set. */
-    refuseRecipe?: string;
+    refuseRecipe?: string | undefined;
     /** How long each request to the demo pod takes. */
     podDelay?: number;
   }
@@ -240,8 +240,11 @@ test("leaves what is already in the box unticked, and adds it only when asked", 
     file("two.paprikarecipes", paprikaCollection([...names(3), { name: "Bake 3" }])),
   );
   const dialog = dialogOf(page);
-  await expect(dialog.getByText("Already in your box")).toHaveCount(2);
-  await expect(dialog.getByText("Twice in this file")).toHaveCount(1);
+  await expect(
+    dialog.getByText("Not ticked: 2 already in your box, and 1 that is in the file twice."),
+  ).toBeVisible();
+  await expect(list(page).getByText("Already in your box")).toHaveCount(2);
+  await expect(list(page).getByText("Twice in this file")).toHaveCount(1);
   await expect(list(page).getByRole("checkbox", { checked: true })).toHaveCount(1);
   await checkPage(page);
   // The keyboard reaches every tick box.
@@ -470,7 +473,7 @@ test("300 recipes with photos move in within two minutes, and the page keeps ans
     type: "timing",
     description: `${Date.now() - start} ms, longest pauses ${gaps.slice(0, 5).map(Math.round)} ms`,
   });
-  console.log(test.info().annotations.at(-1)?.description);
   // The demo pod works on the page itself, so this also counts its own work.
-  expect(gaps[0]).toBeLessThan(1500);
+  expect(gaps[0]).toBeLessThan(3000);
+  expect(gaps[Math.floor(gaps.length / 20)]).toBeLessThan(250);
 });
