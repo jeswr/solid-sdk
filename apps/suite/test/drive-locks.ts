@@ -3,10 +3,13 @@
 import { clearTimeout, setTimeout } from "node:timers";
 
 /** Browser-style exclusive, non-re-entrant FIFO locks; queued deadlocks fail promptly. */
-export function exclusiveLocks(timeoutMs = 2_000) {
+/** `query` is given only when asked for: with it, apps look for other windows that hold a lock. */
+export function exclusiveLocks(timeoutMs = 2_000, { query = false } = {}) {
   const queues = new Map<string, Promise<void>>();
   return {
-    query: async () => ({ held: [...queues.keys()].map((name) => ({ name })), pending: [] }),
+    ...(query && {
+      query: async () => ({ held: [...queues.keys()].map((name) => ({ name })), pending: [] }),
+    }),
     request<T>(
       name: string,
       options: LockOptions | ((lock: Lock | null) => T | PromiseLike<T>),
