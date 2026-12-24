@@ -2,7 +2,7 @@
 "use client";
 import type { Account, ActionProposal, ConversationTurn } from "@jeswr/agent-model";
 import { Button, IconButton, toast } from "@jeswr/suite-ui";
-import { ArrowDown, Copy } from "lucide-react";
+import { ArrowDown, Copy, Pencil } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -64,6 +64,7 @@ export function Thread({
   notice,
   retry,
   discard,
+  again,
 }: {
   /** Oldest first. */
   turns: ConversationTurn[];
@@ -79,6 +80,8 @@ export function Thread({
   notice: ReactNode;
   retry(turn: PendingTurn): void;
   discard(turn: PendingTurn): void;
+  /** Put a sent message back in the box, to change it and ask again. */
+  again(turn: ConversationTurn): void;
 }) {
   const storage = session.storageUrl;
   const box = useRef<HTMLDivElement>(null);
@@ -209,6 +212,16 @@ export function Thread({
                     <time dateTime={turn.createdAt} title={formatWhen(turn.createdAt, now)}>
                       {formatTime(turn.createdAt)}
                     </time>
+                    {turn.role === "owner" && (
+                      <IconButton
+                        variant="ghost"
+                        size="icon-sm"
+                        label="Edit and send again"
+                        onClick={() => again(turn)}
+                      >
+                        <Pencil size={14} aria-hidden="true" />
+                      </IconButton>
+                    )}
                     <IconButton
                       variant="ghost"
                       size="icon-sm"
