@@ -116,7 +116,7 @@
   margin-top: 12px;
 }
 .cal-picker {
-  width: auto;
+  width: min(308px, calc(100vw - 24px));
   padding: 8px;
 }
 .cal-screen {

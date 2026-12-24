@@ -18,9 +18,11 @@ import { MoreHorizontal } from "lucide-react";
 import { createContext, type ReactNode, useContext, useRef, useState } from "react";
 import { dateLocale } from "@/lib/dates";
 import { useCalendarState, useEventMutations } from "../state/calendar-context";
+import { FIRST_CALENDAR, FIRST_CHOICE } from "../state/first-calendar";
 import { exportCalendar, importCalendar, importEvents } from "../state/transfer";
 import { type CalendarInfo, dateKey, localDate } from "../state/view";
 import { CalendarSelect, useCalendarEditing } from "./event-editor";
+import { CalendarDialog, DeleteCalendar } from "./manage-calendar";
 import { ShareCalendar } from "./share-calendar";
 
 const Transfer = createContext<
@@ -35,7 +37,7 @@ const startDay = () =>
   });
 const events = (count: number) => `${count} ${count === 1 ? "event" : "events"}`;
 export function CalendarTransferProvider({ children }: { children: ReactNode }) {
-  const { calendars, prefs, writable } = useCalendarState();
+  const { calendars, prefs, writable, createFirst } = useCalendarState();
   const editing = useCalendarEditing();
   const picker = useRef<HTMLInputElement>(null);
   const [calendar, setCalendar] = useState("");
@@ -162,24 +164,33 @@ export function CalendarTransferProvider({ children }: { children: ReactNode }) 
                 <Button
                   disabled={!parsed?.events.length || progress !== undefined}
                   onClick={async () => {
-                    const target =
-                      calendars.status === "ready" &&
-                      writable.find((c) => `${c.url}#it` === calendar);
-                    if (!target || !parsed) {
+                    let target = writable.find((c) => `${c.url}#it` === calendar);
+                    if (calendars.status !== "ready" || !parsed) return;
+                    setError("");
+                    if (!target && calendar !== FIRST_CHOICE) {
                       setError("Choose a calendar.");
                       return;
                     }
                     setProgress(0);
+                    try {
+                      target ??= await createFirst();
+                    } catch (failure) {
+                      setProgress(undefined);
+                      setError((failure as Error).message);
+                      return;
+                    }
+                    const { url, container, shared } = target;
                     const summary = await importEvents(
                       parsed.events,
                       (event) =>
-                        mutations.create(
-                          new URL(`${crypto.randomUUID()}.ttl`, target.container).href,
-                          { ...event, inCalendar: calendar, uid: crypto.randomUUID() },
-                        ),
+                        mutations.create(new URL(`${crypto.randomUUID()}.ttl`, container).href, {
+                          ...event,
+                          inCalendar: `${url}#it`,
+                          uid: crypto.randomUUID(),
+                        }),
                       setProgress,
                     );
-                    if (!target.shared) editing?.remember(target.url);
+                    if (!shared) editing?.remember(url);
                     setResult(summary);
                   }}
                 >
@@ -209,11 +220,14 @@ export function CalendarDropArea({ children }: { children: ReactNode }) {
       ? calendars.calendars.filter((c) => !prefs.hidden.includes(c.url))
       : [];
   const target = visible.find((c) => c.url === editing?.lastCalendar) ?? visible[0];
+  // Without a calendar yet, the import makes one.
+  const none = calendars.status === "ready" && !calendars.calendars.length;
+  const title = target?.title ?? FIRST_CALENDAR.title;
   return (
     <div className="cal-drop-area">
       <DropZoneOverlay
-        folderName={target?.title ?? "calendar"}
-        disabled={!target}
+        folderName={title}
+        disabled={!target && !none}
         readOptions={{ maxEntries: 20, maxDepth: 0 }}
         onFiles={async (dropped) => {
           await transfer?.read(
@@ -225,7 +239,7 @@ export function CalendarDropArea({ children }: { children: ReactNode }) {
         {children}
       </DropZoneOverlay>
       <div className="cal-drop-copy" aria-hidden="true">
-        Drop to import into {target?.title}
+        Drop to import into {title}
       </div>
     </div>
   );
@@ -240,8 +254,9 @@ export function CalendarImportButton() {
 }
 export function CalendarMenu({ calendar }: { calendar: CalendarInfo }) {
   const transfer = useContext(Transfer);
-  const { session } = useCalendarState();
-  const [sharing, setSharing] = useState(false);
+  const { session, editCalendar } = useCalendarState();
+  const [dialog, setDialog] = useState<"edit" | "share" | "delete">();
+  const close = () => setDialog(undefined);
   const menu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -250,7 +265,8 @@ export function CalendarMenu({ calendar }: { calendar: CalendarInfo }) {
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent>
-        <DropdownMenuItem onSelect={() => setSharing(true)}>Share…</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setDialog("edit")}>Name and colour…</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setDialog("share")}>Share…</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => transfer?.choose(calendar.url)}>Import…</DropdownMenuItem>
         <DropdownMenuItem
           onSelect={() => {
@@ -273,13 +289,24 @@ export function CalendarMenu({ calendar }: { calendar: CalendarInfo }) {
         >
           Export (.ics)
         </DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" onSelect={() => setDialog("delete")}>
+          Delete…
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
   return (
     <>
       {menu}
-      {sharing && <ShareCalendar calendar={calendar} onClose={() => setSharing(false)} />}
+      {dialog === "edit" && (
+        <CalendarDialog
+          calendar={calendar}
+          save={(title, colour) => editCalendar(calendar, title, colour)}
+          onClose={close}
+        />
+      )}
+      {dialog === "share" && <ShareCalendar calendar={calendar} onClose={close} />}
+      {dialog === "delete" && <DeleteCalendar calendar={calendar} onClose={close} />}
     </>
   );
 }

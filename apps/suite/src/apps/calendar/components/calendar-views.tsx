@@ -1109,7 +1109,7 @@ export function CalendarScreen({ view }: { view: CalendarView }) {
     <CalendarDragProvider>
       <div className="cal-screen">
         <CalendarWarnings state={state} />
-        <TasksNotice state={due} />
+        <TasksNotice state={due} retry={due.retry} />
         {renderAsync({
           loading: (calendars.status === "loading" ||
             (calendars.status === "ready" && state.status === "loading")) && (
