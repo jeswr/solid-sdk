@@ -47,7 +47,7 @@ import { ProjectBreadcrumb } from "../project-nesting";
 import { TaskCheck, useCompleting } from "../task-check";
 import { SectionEnd, SectionHeader } from "../task-list";
 import { TaskProgress } from "../tree-controls";
-import { NoTaskMatches } from "../view-search";
+import { NoTaskMatches, TaskMatches } from "../view-search";
 import { ViewToolsSlot } from "../view-tools";
 import { ProjectError } from "../views/project-error";
 import { ProjectForbidden } from "../views/project-forbidden";
@@ -393,55 +393,63 @@ export function BoardView({ projectUrl }: { projectUrl: string }) {
             <NoTaskMatches />
           ) : undefined,
         children: project ? (
-          <div className="tsk-board" data-grouped={grouping !== "none" || undefined}>
-            <div className="tsk-board-columns">
-              {columns.map(({ section, rows, openCount }, index) => (
-                <BoardColumn
-                  key={section?.id ?? "none"}
-                  project={project}
-                  section={section}
-                  rows={rows}
-                  count={openCount}
-                  first={!section || section.id === groups.sections[0]?.section.id}
-                  last={index === columns.length - 1}
-                  headerOnly={grouping !== "none"}
-                />
-              ))}
-              <AddColumn project={project} />
+          <>
+            <TaskMatches
+              count={groups.sections.reduce(
+                (count, { rows }) => count + rows.length,
+                groups.unsectioned.length,
+              )}
+            />
+            <div className="tsk-board" data-grouped={grouping !== "none" || undefined}>
+              <div className="tsk-board-columns">
+                {columns.map(({ section, rows, openCount }, index) => (
+                  <BoardColumn
+                    key={section?.id ?? "none"}
+                    project={project}
+                    section={section}
+                    rows={rows}
+                    count={openCount}
+                    first={!section || section.id === groups.sections[0]?.section.id}
+                    last={index === columns.length - 1}
+                    headerOnly={grouping !== "none"}
+                  />
+                ))}
+                <AddColumn project={project} />
+              </div>
+              {grouping !== "none" &&
+                laneNames(
+                  boardLanes(
+                    columns.flatMap((column) => column.rows.map((row) => row.task)),
+                    grouping,
+                    project.tracker.labels,
+                    project.tracker.groupMembers,
+                  ),
+                ).map(({ lane, name }) => (
+                  <section
+                    className="tsk-swimlane"
+                    key={`${lane?.group}:${lane?.value}`}
+                    aria-label={name}
+                  >
+                    <h2>{name}</h2>
+                    <div className="tsk-board-columns">
+                      {columns.map(({ section, rows, openCount }) => (
+                        <BoardColumn
+                          key={section?.id ?? "none"}
+                          project={project}
+                          section={section}
+                          rows={rows.filter((row) => lane && inLane(row.task, lane))}
+                          count={openCount}
+                          first={false}
+                          last={false}
+                          lane={lane}
+                          bodyOnly
+                        />
+                      ))}
+                    </div>
+                  </section>
+                ))}
             </div>
-            {grouping !== "none" &&
-              laneNames(
-                boardLanes(
-                  columns.flatMap((column) => column.rows.map((row) => row.task)),
-                  grouping,
-                  project.tracker.labels,
-                  project.tracker.groupMembers,
-                ),
-              ).map(({ lane, name }) => (
-                <section
-                  className="tsk-swimlane"
-                  key={`${lane?.group}:${lane?.value}`}
-                  aria-label={name}
-                >
-                  <h2>{name}</h2>
-                  <div className="tsk-board-columns">
-                    {columns.map(({ section, rows, openCount }) => (
-                      <BoardColumn
-                        key={section?.id ?? "none"}
-                        project={project}
-                        section={section}
-                        rows={rows.filter((row) => lane && inLane(row.task, lane))}
-                        count={openCount}
-                        first={false}
-                        last={false}
-                        lane={lane}
-                        bodyOnly
-                      />
-                    ))}
-                  </div>
-                </section>
-              ))}
-          </div>
+          </>
         ) : null,
       })}
     </TaskListFocus>

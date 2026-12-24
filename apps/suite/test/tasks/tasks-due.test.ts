@@ -42,11 +42,14 @@ describe("due labels and local calendar boundaries", () => {
     expect(isOverdue({ due: new Date(now.getTime() - 1) }, now)).toBe(true);
   });
   it("names a row by what matters: title, date, late, priority", () => {
-    const task = { title: "Call Carol", priority: 4 };
+    const task = { title: "Call Carol", priority: 4, state: "open" } as const;
     expect(rowName(task, now)).toBe("Call Carol");
     const late = new Date("2026-11-03T12:00Z");
     expect(rowName({ ...task, priority: 1, allDay: "2026-11-02" }, late)).toBe(
       "Call Carol, 2 Nov, overdue, priority 1",
+    );
+    expect(rowName({ ...task, state: "closed", allDay: "2026-11-02" }, late)).toBe(
+      "Call Carol, 2 Nov, completed",
     );
   });
   it("uses local days across both Europe/London DST changes", () => {

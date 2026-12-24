@@ -232,7 +232,9 @@ test("a row shows its notes and offers priority, a copy and a link in its menu",
     .getByRole("textbox", { name: "Description", exact: true })
     .fill("Ask about **hot** water");
   await detail.getByRole("textbox", { name: "Description", exact: true }).press("Tab");
-  await page.goto("/tasks/inbox");
+  // Closed, not reloaded: a reload in the middle of the save keeps the note as a draft in the task.
+  await page.keyboard.press("Escape");
+  await expect(detail).toBeHidden();
   await expect(task(page, "Ring plumber").locator(".tsk-row-note")).toHaveText(
     "Ask about hot water",
   );
@@ -257,6 +259,9 @@ test("a row shows its notes and offers priority, a copy and a link in its menu",
   await expect(
     page.locator(".tsk-detail").getByRole("textbox", { name: "Task title" }),
   ).toHaveValue("Ring plumber");
+  await expect(detail.getByRole("textbox", { name: "Description", exact: true })).toHaveValue(
+    "Ask about **hot** water",
+  );
 });
 
 test("Tab passes through the list without changing it, and a filter says what it leaves", async ({

@@ -201,7 +201,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
         (project) => !tasks.tasks[project.url] || tasks.tasks[project.url]?.status === "loading",
       ));
   const details =
-    taskRef !== null && taskRef !== closed ? (
+    taskRef !== null ? (
       selected && selectedProject ? (
         <TaskDetail
           key={selected.url}
@@ -213,7 +213,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
         <div className="tsk-detail">
           <LoadingSkeleton preset="list" />
         </div>
-      ) : (
+      ) : taskRef === closed ? undefined : (
         <section className="tsk-detail" aria-labelledby="tsk-not-found-heading">
           <h2 className="sr-only" id="tsk-not-found-heading">
             Task details
