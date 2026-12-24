@@ -15,9 +15,10 @@ const owned = new WeakMap<Document, OwnedTitle>();
  * On a client navigation Next commits the route's static metadata `<title>` as a new element
  * in `<head>`, and that commit can land after the page's effects have set `document.title`.
  * The page then silently shows the route's generic title ("Project · Tasks") instead of the
- * one it computed ("Home · Tasks"). Every client title write goes through here: the latest one
- * is reapplied whenever a `<title>` element is added to `<head>`, but only while the location
- * is still the path it was set on, so a route that sets no client title keeps Next's.
+ * one it computed ("Home · Tasks"). On a page load Next may instead rewrite the text of the
+ * `<title>` that is already there. Every client title write goes through here: the latest one is
+ * reapplied whenever a `<title>` is added to `<head>` or its text is edited, but only while the
+ * location is still the path it was set on, so a route that sets no client title keeps Next's.
  */
 export function setDocumentTitle(
   title: string,
@@ -33,12 +34,15 @@ export function setDocumentTitle(
     state = created;
     owned.set(doc, created);
     new MutationObserver((records) => {
-      const titleAdded = records.some((record) =>
-        Array.from(record.addedNodes).some((node) => node.nodeName === "TITLE"),
+      const titleChanged = records.some(
+        ({ addedNodes, target, type }) =>
+          // Next edits the text node in place; a direct `document.title` write replaces it.
+          (type === "characterData" && target.parentNode?.nodeName === "TITLE") ||
+          Array.from(addedNodes).some((node) => node.nodeName === "TITLE"),
       );
-      if (titleAdded && created.path === doc.location.pathname && doc.title !== created.title)
+      if (titleChanged && created.path === doc.location.pathname && doc.title !== created.title)
         doc.title = created.title;
-    }).observe(doc.head, { childList: true });
+    }).observe(doc.head, { childList: true, subtree: true, characterData: true });
   }
   state.title = title;
   state.path = path;

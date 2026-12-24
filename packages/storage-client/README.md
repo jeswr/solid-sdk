@@ -16,7 +16,7 @@ Entry points:
 
 - `@jeswr/storage-client`: `createPodClient({ fetch, storage, capabilities?, backend?, clock?, signal? })`, the ADR-003 types (`StorageClient`, `ReadResult`, `Patch`, …), `StorageError` and `toStorageError`. The factory returns `{ storage, description, features }`, choosing Solid or LWS from discovery.
 - `@jeswr/storage-client/errors`: the error model, plus `storageErrorFrom(method, url, response)`, which reads at most 64 KiB of an RFC 9457 body.
-- `@jeswr/storage-client/helpers`: `createAt(client, url, body, options?)`, `isExactChildUrl(parent, url)`, `retryOnConflict(fn, read, attempts = 3)` and an RFC 6902 `applyJsonPatch`.
+- `@jeswr/storage-client/helpers`: `createAt(client, url, body, options?)`, `isExactChildUrl(parent, url)`, `discoveryScopedFetch(root, transport)`, `retryOnConflict(fn, read, attempts = 3)` and an RFC 6902 `applyJsonPatch`.
 - `@jeswr/storage-client/memory`: `createMemoryStorage({ protocol: 'solid' | 'lws', pageSize, moveResource, strictConditional })`, a full in-memory `StorageClient` for tests.
 - `@jeswr/storage-client/solid`: `createSolidBackend({ fetch, root, features?, etagFollowUp? })` and `buildN3Patch({ inserts, deletes, where? })`. Solid moves use copy/delete emulation with rollback; emulated moves drop ACLs and do not copy describedby metadata. ACL-preserving moves use `movePreservingAccess` from `@jeswr/pod-access/roles` (SDK-APP-04): it requires destination caller Control and stages empty placeholders, verified own access, then content before conditional source deletion. See [pod-access move safety and recovery](../pod-access/README.md#moves-that-preserve-sharing).
 - `@jeswr/storage-client/lws`: `createLwsBackend({ fetch, root, storage?, features? })`, the LWS HTTP backend with scoped paging, conditional writes, and RFC 9264 metadata. `storage` defaults to `root`.
@@ -81,6 +81,11 @@ I/O. With `kind: 'container'` the exact URL must end in `/`. LWS rejects this op
 `unsupported`, retaining server-assigned identifiers. The memory backend enforces both policies and creates missing Solid parents only after
 accepting the body, matching exact PUT behavior.
 See [SKILL.md](SKILL.md) for app usage and fixture workflows.
+
+To keep a client inside one pod's folder, give `createPodClient` the fetch from
+`discoveryScopedFetch(root, transport)` and call its `confine()` when discovery settles. A plain
+pod-scoped fetch fails on servers that keep pods under a path, because they describe their
+storage at the origin.
 
 For a fixed Solid destination, use `createAt` from `./helpers`. It returns the backend's
 `WriteResult` and forwards `CreateOptions` except `name`, which it derives from the URL.

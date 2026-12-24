@@ -336,8 +336,10 @@ it("round 58: owner-only overwrite refuses an undiscoverable ACL endpoint", asyn
   const selected = await client.stat(from);
   let namespaceHydrated = false;
   f.after(async (url, method, response) => {
-    if (url === PUBLIC && method === "GET") namespaceHydrated = true;
-    if (namespaceHydrated && url === from && method === "HEAD") response.headers.delete("link");
+    if (url !== from || method !== "HEAD") return response;
+    // The namespace sweep sees this file once; its discovery disappears straight afterwards.
+    if (namespaceHydrated) response.headers.delete("link");
+    namespaceHydrated = true;
     return response;
   });
   await expect(

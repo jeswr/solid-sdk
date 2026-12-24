@@ -11,7 +11,9 @@ vi.mock("@jeswr/storage-client", async (original) => ({
 
 const ROOT = "https://alice.example/";
 
-beforeEach(() => vi.mocked(createPodClient).mockReset());
+beforeEach(() => {
+  vi.mocked(createPodClient).mockReset();
+});
 
 it("lazily shares one factory client between concurrent operations and guards its transport", async () => {
   const storage = createMemoryStorage({ root: ROOT });
@@ -29,6 +31,24 @@ it("lazily shares one factory client between concurrent operations and guards it
   expect(fetch).not.toHaveBeenCalled();
   await options.fetch(`${ROOT}notes/`);
   expect(fetch).toHaveBeenCalledWith(`${ROOT}notes/`, expect.objectContaining({ redirect: "manual" }));
+});
+
+// A diary on a server that keeps pods under a path could not open: the server's description sits
+// at its origin, which the pod-scoped transport refused.
+it("reads a description at the server's origin during discovery only", async () => {
+  const root = "https://host.example/alice/";
+  const description = "https://host.example/.well-known/solid";
+  const storage = createMemoryStorage({ root });
+  let discovery: typeof globalThis.fetch | undefined;
+  vi.mocked(createPodClient).mockImplementation(async ({ fetch }) => {
+    discovery = fetch;
+    await fetch(description);
+    return { storage } as PodClient;
+  });
+  const fetch = vi.fn(async () => new Response("{}"));
+  expect(await resolvePodStorage(createSessionStorage(fetch, root))).toBe(storage);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await expect(discovery?.(description)).rejects.toThrow(/escapes/);
 });
 
 it("retries failed discovery without a backend fallback and then reuses the successful client", async () => {

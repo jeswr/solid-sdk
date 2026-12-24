@@ -147,9 +147,9 @@ equally protected adapter.
 
 Suite and Pod Manager use `createSessionPrivateDestinationChecks({ fetch, storageUrl, webId, signal })`.
 It discovers storage with the authenticated session fetch, kept inside the pod except for one
-address: a GET of the storage description that the pod's own root advertises on the same origin
-(Community Solid Server serves it at `/.well-known/solid`, above every pod), with no redirect
-followed. If discovery succeeds but the
+address on the same origin, the storage description (Community Solid Server serves it at
+`/.well-known/solid`, above every pod): a GET, with no redirect followed, until discovery ends
+(`discoveryScopedFetch` in `@jeswr/storage-client/helpers`). If discovery succeeds but the
 access model is unknown (for example, CSS returns only CORS headers on OPTIONS), the
 session checks the advertised access document for WAC before using the same owner-only
 checks. A known model is never overridden. For a legacy root without a

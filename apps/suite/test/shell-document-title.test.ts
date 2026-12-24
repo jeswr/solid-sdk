@@ -25,11 +25,21 @@ it("keeps a client title when Next commits the route's static title after it", a
   expect(document.title).toBe("Home · Tasks · Solid Suite");
 });
 
+it("keeps a client title when Next edits the title that is already there", async () => {
+  // Loading /docs directly showed "Solid Suite" in the tab instead of the page's own title.
+  window.history.replaceState(null, "", "/docs");
+  setDocumentTitle("Documents · Docs · Solid Suite");
+  const text = document.head.querySelector("title")?.firstChild as Text;
+  text.nodeValue = "Solid Suite";
+  await observed();
+  expect(document.title).toBe("Documents · Docs · Solid Suite");
+});
+
 it("reapplies the latest client title, and leaves title text changes alone", async () => {
   window.history.replaceState(null, "", "/docs/d/1");
   setDocumentTitle("Draft · Docs · Solid Suite");
   setDocumentTitle("Plan · Docs · Solid Suite");
-  // A write that bypasses the helper changes text, not elements: nothing is reapplied.
+  // A write that bypasses the helper replaces the text, with no new element: nothing is reapplied.
   document.title = "Elsewhere";
   await observed();
   expect(document.title).toBe("Elsewhere");
