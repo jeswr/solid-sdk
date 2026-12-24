@@ -74,6 +74,8 @@ describe("shortcut layer targets (PR 620 F10)", () => {
     const outside = { closest: vi.fn(() => null) } as unknown as EventTarget;
     expect(isShortcutLayerTarget(outside)).toBe(false);
     expect(isShortcutLayerTarget({ parentElement: null } as unknown as EventTarget)).toBe(false);
+    const field = { closest: vi.fn(layer("textbox")) } as unknown as EventTarget;
+    expect(isShortcutLayerTarget(field)).toBe(true);
   });
 });
 describe("sequence matcher", () => {
