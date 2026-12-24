@@ -48,7 +48,10 @@ export function mediaUrl(value: string): string | undefined {
   const url = new URL(safe);
   return url.username || url.password ? undefined : safe;
 }
-/** Cross-field rules not expressible by the generator's closed SHACL admission. */
+/**
+ * The rules between dates and shelf stay here, not in the model: a rule in the model would refuse a
+ * whole entry whose stored date can't be read, where parsing leaves that date out.
+ */
 export function validateEntry(entry: MediaEntry): MediaEntry {
   if (!Object.hasOwn(WORK_TYPES, entry.kind) || !STATUSES.includes(entry.status))
     throw new TypeError("Choose a kind and shelf");
