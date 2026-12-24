@@ -455,6 +455,31 @@ async function run() {
     }
     assertChecks(checkEarlyReads(report.earlyReads));
   });
+  await step("Delivering a link never cancels a page's secure-store reads", async () => {
+    report.pausedReads = [];
+    // Real records, so that each read also decrypts.
+    await cdp.evaluate(`(async () => {
+      for (const index of [0, 1, 2, 3]) {
+        const key = "p4-e2e:early-" + index;
+        const store = (method, options) => window.Capacitor.nativePromise("SuiteSecureStore", method, options);
+        const { version } = await store("get", { key });
+        await store("set", { key, value: "x".repeat(2048), userPresence: false, version });
+      }
+    })()`);
+    for (let round = 0; round < 3; round++) {
+      const query = `?paused=${round}`;
+      await cdp.evaluate(`location.assign("/early-read.html${query}"); true`);
+      await poll(`paused reads, round ${round}`, () =>
+        cdp.evaluate(`location.search === "${query}" && !!window.__e2eStopReading`),
+      );
+      // Android pauses and resumes a running activity to hand it an intent.
+      for (let intent = 0; intent < 4; intent++) await shell("am", "start", "-W", "-n", MAIN);
+      report.pausedReads.push(
+        await cdp.evaluate("window.__e2eStopReading().then(() => window.__e2e)"),
+      );
+    }
+    assertChecks(checkEarlyReads(report.pausedReads));
+  });
   await step("Foreign top-frame navigation stays on the suite origin", async () => {
     await cdp.evaluate("location.assign('/navigation.html'); true");
     report.navigation = await poll("navigation refusal evidence", () =>
