@@ -5,6 +5,7 @@ import { forgetNote, openedNotes, rememberNote } from "../src/apps/notes/lib/ope
 import { taskListHtml } from "../src/apps/notes/lib/ui/capture";
 import { checklistItems, toggleChecklistItem } from "../src/apps/notes/lib/ui/checklist";
 import { getPendingDrafts } from "../src/apps/notes/state/draft-registry";
+import { useNoteDraft } from "../src/apps/notes/state/use-note-draft";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, h, mount } from "./drive-ui-dom";
@@ -141,4 +142,32 @@ it("keeps only valid addresses in the list of opened notes, newest first", () =>
     throw new Error("full");
   });
   expect(() => rememberNote(ALICE, "https://bob.example/notes/a.ttl", "A")).not.toThrow();
+});
+
+// The editor shows what a save brought in a moment later. A key pressed in that moment sent the
+// editor's old text as the whole note, which deleted the other person's words.
+it("keeps the other person's words when a key is pressed just as they arrive", async () => {
+  const pod = createDemoPod({ root: "https://bob.example/" });
+  const root = "https://bob.example/";
+  const store = createNotesStore({ fetch: pod.fetch, podRoot: root, webId: ALICE });
+  const start = await store.create({ title: "Plan", body: "<p>Bob</p><p>Alice</p>" });
+  const pending = getPendingDrafts(ALICE);
+  let hook!: ReturnType<typeof useNoteDraft>;
+  function Harness() {
+    hook = useNoteDraft(start, store, () => {}, pending);
+    return null;
+  }
+  await mount(h(Harness));
+  const shown = "<p>Bob</p><p>Alice 1</p>";
+  await act(() => hook.change({ body: shown }, start.body));
+  await store.save(start, { body: "<p>BOB</p><p>Alice</p>" }, start.etag);
+  await act(() => hook.flush());
+  expect(hook.draft.body).toBe("<p>BOB</p><p>Alice 1</p>");
+  await act(() => hook.change({ body: "<p>Bob</p><p>Alice 12</p>" }, shown));
+  expect(hook.draft.body).toBe("<p>BOB</p><p>Alice 12</p>");
+  await act(() => hook.flush());
+  expect((await store.read(start.url))?.body).toBe("<p>BOB</p><p>Alice 12</p>");
+  // Both changed the same words: what is being typed is kept.
+  await act(() => hook.change({ body: "<p>Bobby</p><p>Alice 12</p>" }, shown));
+  expect(hook.draft.body).toBe("<p>Bobby</p><p>Alice 12</p>");
 });

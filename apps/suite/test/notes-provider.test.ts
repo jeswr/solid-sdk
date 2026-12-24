@@ -679,3 +679,27 @@ it("gives what was lent to the copy a failed move left at a suffixed name", asyn
     await s.ui.unmount();
   }
 });
+
+// Another person's note is saved by the same drafts as one's own. Once saved it stood in the
+// main list as if it were one's own, where nothing could be done with it.
+it("lists no one else's note that was changed here", async () => {
+  const s = await fixture();
+  await act(async () => {
+    await s.value.create({ title: "Mine" }, false, "default");
+  });
+  const pending = getPendingDrafts(s.value.session.webId);
+  const mine = s.value.notes[0] as StoredNote;
+  const theirs = { ...mine, url: "https://bob.example/notes/shop.ttl", title: "Bob's" };
+  const save = async (note: StoredNote) => ({ ...note, title: "Changed", etag: '"2"' });
+  const draft = { title: "Changed", body: "", labels: [] };
+  await act(async () => {
+    pending.change(theirs, draft, async () => save(theirs));
+    await pending.flush(theirs, async () => save(theirs));
+  });
+  expect(s.value.notes.map(({ title }) => title)).toEqual(["Mine"]);
+  await act(async () => {
+    pending.change(mine, draft, async () => save(mine));
+    await pending.flush(mine, async () => save(mine));
+  });
+  expect(s.value.notes.map(({ title }) => title)).toEqual(["Changed"]);
+});

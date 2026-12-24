@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { exportMarkdown, type JournalEntry } from "@jeswr/solid-journal";
 import { strToU8, Zip, ZipDeflate, ZipPassThrough } from "fflate";
-import { dayOneEntry } from "./day-one";
+import { dayOneEntry, JOURNAL_FILE } from "./day-one";
 
 export interface JournalArchive {
   blob: Blob;
@@ -68,7 +68,7 @@ export async function exportArchive(
   text(
     "Journal.json",
     JSON.stringify(
-      { metadata: { version: "1.0" }, entries: entries.map((entry) => dayOneEntry(entry, names)) },
+      { metadata: JOURNAL_FILE, entries: entries.map((entry) => dayOneEntry(entry, names)) },
       null,
       2,
     ),

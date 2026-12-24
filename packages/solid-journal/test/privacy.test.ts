@@ -43,7 +43,7 @@ const wac = (
   } acl:mode ${modes}.\n`;
 const wacPublic = (target: string, extra = {}) =>
   wac(target, bob, "acl:Read", extra).replace(
-    "acl:agent <" + bob + ">",
+    `acl:agent <${bob}>`,
     "acl:agentClass foaf:Agent",
   );
 const acp = (resource: string, matcher: string, scope = "acp:accessControl") =>

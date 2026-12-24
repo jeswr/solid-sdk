@@ -141,3 +141,37 @@ it("doesn't hand over a broken file", async () => {
   const entries = [{ url: "u", etag: null, created: new Date("nonsense"), text: "x" }];
   await expect(exportArchive(entries, vi.fn(), vi.fn())).rejects.toThrow();
 });
+
+// Its own files were read as Day One's: headings became titles and blank lines went, so bringing
+// one in twice made every such entry a second time.
+it("reads its own export back in just the words that were written", async () => {
+  const texts = ["## Morning\n\nWent out", "a\n\n\n\nb", "1\\. Not a list"];
+  const written: JournalEntry[] = texts.map((text, day) => ({
+    url: `https://pod.example/journal/${day}.ttl`,
+    etag: '"1"',
+    created: new Date(Date.UTC(2026, 0, day + 1)),
+    text,
+  }));
+  const { blob } = await exportArchive(written, vi.fn(), vi.fn());
+  const { entries } = await readDayOne(blob);
+  expect(entries.map(({ data }) => data.text)).toEqual(texts);
+  expect(entries.map(({ data }) => data.title)).toEqual([undefined, undefined, undefined]);
+  expect(entries.map(({ data }) => sameEntry(data))).toEqual(written.map(sameEntry));
+});
+it("leaves out an empty photo, and refuses a file that unpacks to far too much", async () => {
+  const { entries } = await readDayOne(
+    zip({
+      "Journal.json": document({
+        creationDate: "2024-03-02T18:30:00Z",
+        text: "Sea",
+        photos: [{ identifier: "P1", md5: "abc", type: "jpeg" }],
+      }),
+      "photos/abc.jpeg": "",
+    }),
+  );
+  expect(entries[0]?.missing).toBe(1);
+  expect(entries[0]?.photos()).toEqual([]);
+  const huge = zip({ "Journal.json": new Uint8Array(201 * 1024 * 1024) });
+  expect(huge.size).toBeLessThan(1024 * 1024);
+  await expect(readDayOne(huge)).rejects.toThrow("too large");
+});

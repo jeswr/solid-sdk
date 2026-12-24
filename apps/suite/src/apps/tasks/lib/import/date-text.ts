@@ -9,6 +9,9 @@ const CALENDAR_DATE = new RegExp(
   `^(?:\\d{1,2}(?:st|nd|rd|th)? ${MONTH}|${MONTH} \\d{1,2}(?:st|nd|rd|th)?)(,? \\d{4})?(?:,? (?:at )?\\d{1,2}(?::\\d{2})?(?: ?[ap]m)?)?$`,
   "i",
 );
+const DAY_OF_YEAR = new RegExp(
+  `\\d{1,2}(?:st|nd|rd|th)? ${MONTH}|${MONTH} \\d{1,2}(?:st|nd|rd|th)?`,
+);
 const YEARLY = new RegExp(
   `^every (\\d{1,2}(?:st|nd|rd|th)? ${MONTH}|${MONTH} \\d{1,2}(?:st|nd|rd|th)?)$`,
   "i",
@@ -36,10 +39,10 @@ export function readDateText(
 ): DateText | undefined {
   if (language && !/^en\b/i.test(language)) return undefined;
   const words = value.trim().replace(/\s+/g, " ").toLowerCase();
-  const read = (text: string, from = now) => {
+  const read = (text: string) => {
     // Months are named, so this only decides that "Dec 27" is read as well as "27 Dec".
     const { title, due, recurrence } = parseQuickAdd(text, {
-      now: from,
+      now,
       tz: timeZone,
       locale: "en-US",
       projects: [],
@@ -55,8 +58,8 @@ export function readDateText(
   const calendar = CALENDAR_DATE.exec(words);
   if (calendar) {
     // Todoist leaves out the year of a date in the current one, past days included.
-    const from = calendar[1] ? now : new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
-    const date = read(words, from);
+    const year = new Intl.DateTimeFormat("en-GB", { timeZone, year: "numeric" }).format(now);
+    const date = read(calendar[1] ? words : words.replace(DAY_OF_YEAR, `$& ${year}`));
     return date && { due: date.due };
   }
   if (!/^(?:every!?|ev!?|each|daily|weekly|monthly|yearly)\b/.test(words)) return undefined;

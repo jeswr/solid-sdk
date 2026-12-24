@@ -287,12 +287,20 @@ export class TasksOffline {
       return undefined;
     return { url, etag: saved.etag, dataset: await parse(url, saved.body) };
   };
-  /** Record the time of change the folder gave for the document just read. */
-  readonly keepMember = (url: string, modified: number) => {
+  /** Documents last answered from their saved copy, because the pod gave no answer. */
+  private readonly unreached = new Set<string>();
+  /**
+   * Record the time of change the folder gave for the document just read. False when the pod did
+   * not answer for it: the copy read instead may be older than that time.
+   */
+  readonly keepMember = (url: string, modified: number): boolean => {
+    if (this.unreached.has(url)) return false;
     const saved = this.documents.get(url);
-    if (!saved || saved.local || saved.deleted || saved.modified === modified) return;
-    this.keep(url, { ...saved, modified });
-    this.saveRead();
+    if (saved && !saved.local && !saved.deleted && saved.modified !== modified) {
+      this.keep(url, { ...saved, modified });
+      this.saveRead();
+    }
+    return true;
   };
   /**
    * Whether this account's outbox holds Tasks changes, once it has been read. Recorded with the
@@ -353,13 +361,15 @@ export class TasksOffline {
     };
   };
   private left = false;
-  /** Once Tasks is closed, a sign-out can empty the record without telling this object. */
+  /**
+   * Once Tasks is closed, a sign-out can empty the record without telling this object. What it
+   * leaves (`replayStateOnly`) has no `kept` mark, which every other save writes.
+   */
   private emptied(): boolean {
     if (!this.left) return false;
     try {
       const raw = this.options.storage?.getItem(this.key) ?? "null";
-      return !Object.keys((JSON.parse(raw) as { documents?: object } | null)?.documents ?? {})
-        .length;
+      return !(JSON.parse(raw) as { kept?: true } | null)?.kept;
     } catch {
       return true;
     }
@@ -394,7 +404,7 @@ export class TasksOffline {
     const write = (documents: Iterable<[string, Saved]>) =>
       this.options.storage?.setItem(
         this.key,
-        JSON.stringify({ ...record, documents: Object.fromEntries(documents) }),
+        JSON.stringify({ ...record, kept: true, documents: Object.fromEntries(documents) }),
       );
     // Read caching is best effort; writes are durable in the shell outbox. Over the storage
     // quota, the replay state queued changes need still lands (int10 591-F12): first with this
@@ -576,8 +586,10 @@ export class TasksOffline {
         const saved = this.documents.get(url);
         return saved ? this.response(url, saved) : this.fetch(input, init);
       };
-      if (cached && (!this.options.online() || (cached.local && this.waiting(url, false))))
+      if (cached && (!this.options.online() || (cached.local && this.waiting(url, false)))) {
+        this.unreached.add(url);
         return this.response(url, cached);
+      }
       if (!this.options.online()) {
         // A container's parent listing is one level up, not the container itself.
         const parent = new URL(url.endsWith("/") ? ".." : ".", url).href;
@@ -593,6 +605,7 @@ export class TasksOffline {
       }
       try {
         const response = await this.options.fetch(input, init);
+        this.unreached.delete(url);
         const latest = newer();
         if (latest) return latest;
         if (
@@ -628,8 +641,9 @@ export class TasksOffline {
       } catch (error) {
         const latest = newer();
         if (latest) return latest;
-        if (cached && networkError(error)) return this.response(url, cached);
-        throw error;
+        if (!cached || !networkError(error)) throw error;
+        this.unreached.add(url);
+        return this.response(url, cached);
       }
     }
     if (!outbox || !["PUT", "DELETE"].includes(method) || this.direct(url))
@@ -1015,7 +1029,7 @@ export class OfflineTaskStore extends IssuesTaskStore {
     return this.saved?.savedMember(url, modified);
   }
   protected override keepMember(url: string, modified: number) {
-    this.saved?.keepMember(url, modified);
+    return this.saved?.keepMember(url, modified) ?? true;
   }
   /** A move's writes stay ordered across resources if any of them has to queue. */
   override prepareTaskMove(...args: Parameters<TaskStore["prepareTaskMove"]>) {

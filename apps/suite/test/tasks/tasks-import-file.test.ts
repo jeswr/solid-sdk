@@ -95,6 +95,18 @@ describe("a project exported from Todoist", () => {
     expect(task).not.toHaveProperty("dueText");
     expect(warnings).toEqual([]);
   });
+  // In a zone ahead of UTC, 1 January at nine was read as already past on New Year's Eve in UTC.
+  it.each([
+    ["Pacific/Auckland", "1 Jan 09:00", "2025-12-31T20:00:00.000Z"],
+    ["Pacific/Auckland", "Jan 1st, 9am", "2025-12-31T20:00:00.000Z"],
+    ["America/Los_Angeles", "31 Dec 23:00", "2027-01-01T07:00:00.000Z"],
+  ])("reads a date without its year in this year, in %s", (timeZone, text, due) => {
+    const { projects } = parseTaskImport(
+      `TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG,TIMEZONE\ntask,Call,,4,1,,,"${text}",en,${timeZone}\n`,
+      { name: "Work.csv", type: "text/csv", timeZone, now },
+    );
+    expect(projects[0]?.tasks[0]?.due).toMatchObject({ dateTime: due });
+  });
   it.each([
     ["tomorrow", "en"],
     ["every 27 foo", "en"],

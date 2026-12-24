@@ -35,11 +35,11 @@ function query<T extends Element>(selector: string): T {
 function input() {
   return query<HTMLTextAreaElement>(`textarea[placeholder="${TASK_PLACEHOLDER}"]`);
 }
-async function type(text: string) {
+async function type(text: string, field = input()) {
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
-    setter?.call(input(), text);
-    input().dispatchEvent(new Event("input", { bubbles: true }));
+    setter?.call(field, text);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
 async function key(key: string) {
@@ -458,6 +458,57 @@ describe("composer component with the real cache and model", () => {
     vi.setSystemTime(new Date("2026-11-02T00:30:00Z"));
     await submit();
     expect(cache.getSnapshot().views[0]?.allDay).toBe("2026-11-03");
+  });
+  // The next task, typed over the words being saved, took their description, date and choices.
+  it("starts the next task with nothing of the one being saved, and keeps that one if it fails", async () => {
+    const create = cache.store.createTask.bind(cache.store);
+    const releases: ((fail: boolean) => void)[] = [];
+    vi.spyOn(cache.store, "createTask").mockImplementation(async (...args) => {
+      if (await new Promise<boolean>((resolve) => releases.push(resolve)))
+        throw new Error("Write failed");
+      return create(...args);
+    });
+    const open = (key: string) =>
+      act(async () =>
+        root.render(createElement(Composer, { key, project: inbox, onClose: vi.fn() })),
+      );
+    const enter = () =>
+      act(async () => {
+        query<HTMLFormElement>("form.tsk-composer").dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      });
+    const describe = () => query<HTMLTextAreaElement>('[aria-label="Description"]');
+    await open("first");
+    await type("Milk");
+    await type("Two pints", describe());
+    await clickText("Due");
+    await clickText("Today");
+    await enter();
+    await act(() => vi.waitFor(() => expect(releases).toHaveLength(1)));
+    await type("Eggs");
+    expect(describe().value).toBe("");
+    await enter();
+    await act(async () => releases[0]?.(false));
+    await act(() => vi.waitFor(() => expect(releases).toHaveLength(2)));
+    await act(async () => releases[1]?.(false));
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    const saved = cache.getSnapshot().views;
+    expect(saved.find(({ title }) => title === "Milk")?.allDay).toBe("2026-11-01");
+    expect(saved.find(({ title }) => title === "Eggs")?.allDay).toBeUndefined();
+    expect(saved.find(({ title }) => title === "Eggs")?.description).toBeUndefined();
+
+    await type("Jam");
+    await type("Plum", describe());
+    await enter();
+    await act(() => vi.waitFor(() => expect(releases).toHaveLength(3)));
+    await type("B");
+    await act(async () => releases[2]?.(true));
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    expect([input().value, describe().value]).toEqual(["B", ""]);
+    await type("");
+    await open("second");
+    expect([input().value, describe().value]).toEqual(["Jam", "Plum"]);
   });
   it("uses the current day for date presets after an idle midnight", async () => {
     await act(async () =>

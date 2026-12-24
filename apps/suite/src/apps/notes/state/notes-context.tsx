@@ -147,6 +147,13 @@ function useNotesValue(session: PodSession) {
   });
   keepCopies.current = offline.writeCopy;
   useEffect(() => {
+    keepCopies.current = offline.writeCopy;
+    return () => {
+      // A list still being read when the account signs out must not be kept on the device again.
+      keepCopies.current = false;
+    };
+  }, [offline.writeCopy]);
+  useEffect(() => {
     if (offline.dropCopy) copies?.drop();
     if (offline.writeCopy) copies?.flush();
   }, [copies, offline.dropCopy, offline.writeCopy]);
@@ -176,17 +183,15 @@ function useNotesValue(session: PodSession) {
   const [, redrawDrafts] = useState(0);
   rebaseRef.current = changes.rebase;
   useEffect(() => {
+    const own = (url: string) =>
+      Object.values(store.containers).some((container) => isDirectChild(url, container));
     const unsubscribe = pending.subscribe((url, saved) => {
       redrawDrafts((value) => value + 1);
-      if (saved) commit({ ...saved, url }, saved);
+      // Someone else's note, open here through a link, is saved by the same drafts.
+      if (saved && own(url)) commit({ ...saved, url }, saved);
     });
     for (const entry of pending.all()) {
-      if (
-        Object.values(store.containers).some((container) =>
-          isDirectChild(entry.note.url, container),
-        )
-      )
-        pending.bind(entry.note, (...args) => store.save(...args));
+      if (own(entry.note.url)) pending.bind(entry.note, (...args) => store.save(...args));
     }
     void pending.retry();
     return unsubscribe;

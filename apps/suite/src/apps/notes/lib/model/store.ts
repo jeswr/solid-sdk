@@ -302,6 +302,25 @@ export class NotesStore {
     return this.initialization;
   }
 
+  /**
+   * A note just written. Some servers (Community Solid Server) name no version in their answer,
+   * and without one the note could not be changed again: it is read back, and its version taken
+   * only while the pod still has these same words.
+   */
+  private async stored(note: Note, etag: string | null): Promise<StoredNote> {
+    const localGeneration = ++this.generation;
+    if (etag !== null) return { ...note, etag, localGeneration };
+    const same = ({ title, body, modified, labels, reminder, repeat }: Note) =>
+      JSON.stringify([title, body, modified, [...labels].sort(), reminder, repeat]);
+    // The note is saved whatever this finds: without a version, its next save merges.
+    const latest = await this.read(note.url).catch(() => undefined);
+    return {
+      ...note,
+      etag: latest && same(latest) === same(note) ? latest.etag : null,
+      localGeneration,
+    };
+  }
+
   private async allocate(
     container: string,
     filename: string,
@@ -320,11 +339,7 @@ export class NotesStore {
           fetchImpl: this.fetchImpl,
           prefixes: PREFIXES,
         });
-        return {
-          ...(parseNote(url, dataset, location) as Note),
-          etag,
-          localGeneration: ++this.generation,
-        };
+        return await this.stored(parseNote(url, dataset, location) as Note, etag);
       } catch (error) {
         if (error instanceof ResourceWriteError && error.status === 412) continue;
         throw error;
@@ -372,11 +387,7 @@ export class NotesStore {
           fetchImpl: this.fetchImpl,
           prefixes: PREFIXES,
         });
-        return {
-          ...(parseNote(url, dataset, "active") as Note),
-          etag,
-          localGeneration: ++this.generation,
-        };
+        return await this.stored(parseNote(url, dataset, "active") as Note, etag);
       } catch (error) {
         if (!(error instanceof ResourceWriteError && error.status === 412)) throw error;
       }
@@ -420,6 +431,8 @@ export class NotesStore {
     let from = etag;
     let saved: StoredNote;
     try {
+      // Never `null` to the pod: with no known version, look at what is there first.
+      if (etag === null) throw new NoteConflictError(note.url);
       saved = await this.write(note, input, etag);
     } catch (error) {
       // A restored version replaces the whole note, so there is nothing to merge.
@@ -504,11 +517,7 @@ export class NotesStore {
         prefixes: PREFIXES,
       });
       this.unanswered.delete(note.url);
-      return {
-        ...(parseNote(note.url, dataset, note.location) as Note),
-        etag: written.etag,
-        localGeneration: ++this.generation,
-      };
+      return await this.stored(parseNote(note.url, dataset, note.location) as Note, written.etag);
     } catch (error) {
       if (error instanceof ResourceWriteError && error.status === 412)
         throw new NoteConflictError(note.url, { cause: error });

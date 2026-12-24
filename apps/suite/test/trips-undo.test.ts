@@ -15,15 +15,40 @@ const root = "https://pod.example/";
 const lost = new Error("connection reset");
 const unavailable = (method: string, url: string) =>
   new StorageError("network", { status: 503, method, url });
+/** Requests to the pod so far, and those not answered yet. */
+let [asked, waiting] = [0, 0];
+function watched(pod: StorageClient): StorageClient {
+  return Object.fromEntries(
+    Object.entries(pod).map(([name, member]) => [
+      name,
+      typeof member !== "function"
+        ? member
+        : (...args: unknown[]) => {
+            const answer = (member as (...args: unknown[]) => unknown)(...args);
+            if (!(answer instanceof Promise)) return answer;
+            asked++;
+            waiting++;
+            return answer.finally(() => {
+              waiting--;
+            });
+          },
+    ]),
+  ) as unknown as StorageClient;
+}
+/** Until the pod has had no request for a while: a fixed wait was too short on a busy machine. */
 async function settle() {
-  for (let turn = 0; turn < 40; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+  for (let quiet = 0, seen = asked; quiet < 40; quiet++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (waiting || asked !== seen) quiet = 0;
+    seen = asked;
+  }
 }
 const flight = { kind: "FlightReservation", number: "EX 9", provider: "Example Air" } as const;
 const stay = { kind: "LodgingReservation", title: "Casa Azul" } as const;
 
 /** A trip with two bookings, opened by one page; `other` is the same pod on another device. */
 async function setup(protocol: "solid" | "lws" = "solid", kept?: Partial<Trip>) {
-  const pod = createMemoryStorage({ protocol, root });
+  const pod = watched(createMemoryStorage({ protocol, root }));
   const storage: StorageClient = { ...pod };
   const open = (client: StorageClient) =>
     createTripsStore({

@@ -105,8 +105,9 @@ export function SharedNoteEditor({
       },
     },
     onUpdate: ({ editor }) => {
+      const shown = typed.current;
       typed.current = editor.getHTML();
-      handler.current({ body: typed.current });
+      handler.current({ body: typed.current }, shown);
     },
   });
   useEffect(() => {

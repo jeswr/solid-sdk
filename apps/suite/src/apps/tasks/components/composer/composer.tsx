@@ -84,7 +84,6 @@ import { useDictation } from "./use-dictation";
 export const TASK_PLACEHOLDER = "Add a task… e.g. Pay rent Friday 5pm p2";
 const SUBTASK_PLACEHOLDER = "Add a sub-task… e.g. Buy paint Friday p2";
 type TaskSave = () => Promise<{ task: StoredTask; project: StoredProject } | undefined>;
-const NO_MEMBERS: readonly string[] = [];
 interface PasteBatch {
   entries: PasteEntry[];
   index: number;
@@ -112,6 +111,7 @@ interface DraftSave {
   kept: Record<string, string>;
   /** The words as typed, which name the draft this save makes unnecessary. */
   typed: { title: string; description: string };
+  controls: ComposeOverrides;
   draft: ComposeResult;
   save?: TaskSave | undefined;
 }
@@ -265,6 +265,24 @@ export function Composer({
   };
   const editText = (next: string) => {
     revision.current++;
+    const sending = busyRef.current && !batch ? preparedSave.current : undefined;
+    if (sending?.typed.title === text) {
+      // The words on their way are replaced by the next task, which starts with nothing of theirs.
+      const fresh = { ...ctx, keepText: new Set<ChipId>() };
+      delete fresh.projectUrl;
+      setKeepText(fresh.keepText);
+      if (description === sending.typed.description) setDescription("");
+      if (controls === sending.controls)
+        try {
+          setControls(preferTyped(initial, parseQuickAdd("", fresh), parseQuickAdd(next, fresh)));
+        } catch {
+          setControls(initial);
+        }
+      setAdded("");
+      setNow(new Date());
+      setText(next);
+      return;
+    }
     try {
       setKeepText(rebaseKeepText(text, next, keepText, ctx));
       // What was typed last wins over a choice made earlier with a button.
@@ -443,6 +461,7 @@ export function Composer({
         preparedSave.current = {
           revision: revision.current,
           typed: { title: text, description },
+          controls,
           kept,
           draft: description.trim() ? { ...draft, description: description.trim() } : draft,
         };
@@ -481,8 +500,13 @@ export function Composer({
     setDiscard(false);
     setNow(new Date());
   }
-  /** The form was closed and its save failed: the next one opened there starts with the words. */
+  /**
+   * The form was closed, or holds the next task, and the save failed: the next form opened there
+   * starts with the words.
+   */
   function returnWords(prepared: DraftSave) {
+    if (mounted.current && revision.current !== prepared.revision)
+      writeDraft(unsavedKey, prepared.kept);
     // After signing out nothing more is written for the account.
     if (closedDuringSave.current !== "sent" || tasks.groupSession?.active?.() === false) return;
     writeDraft(unsavedKey, prepared.kept);
@@ -505,6 +529,8 @@ export function Composer({
         reset();
         setAdded(prepared.draft.title);
       }
+      // Tried again from its message, after the form took the next task.
+      if (saved && mounted.current) dropSentDraft(unsavedKey, prepared.typed);
       if (!saved) returnWords(prepared);
       else if (!mounted.current && closedDuringSave.current !== "sent")
         for (const key of [storageKey, unsavedKey]) dropSentDraft(key, prepared.typed);

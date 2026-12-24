@@ -110,6 +110,51 @@ const titles = (items: readonly { task: { title?: string | undefined } }[]) =>
   items.map(({ task }) => task.title).sort();
 
 describe("tasks already read", () => {
+  // The old copy was kept under the folder's new time, so the change never showed here.
+  it("are asked for again after a request for one was dropped", async () => {
+    const { pod, inbox, items, first } = await seeded();
+    const folder = inbox.tracker.stateStore as string;
+    const list = () => first.store.listTasks(folder, { reuse: true });
+    await list();
+    const one = items[0] as (typeof items)[number];
+    pod.seed(one.url, (pod.files.get(one.url)?.body ?? "").replace("One", "Uno"));
+    pod.modified.set(one.url, new Date(hourAgo.getTime() + 1000));
+    const answer = pod.fetch;
+    const dropped = vi
+      .spyOn(pod, "fetch")
+      .mockImplementation((input, init) =>
+        String(input) === one.url ? Promise.reject(new TypeError("dropped")) : answer(input, init),
+      );
+    expect(titles(await list())).toEqual(["One", "Three", "Two"]);
+    dropped.mockRestore();
+    expect(titles(await list())).toEqual(["Three", "Two", "Uno"]);
+  });
+  // Leaving Tasks with no saved copies in the record looked like a sign-out, and dropped them.
+  it("stay deleted when that was done offline just before leaving Tasks", async () => {
+    const { pod, items } = await seeded();
+    const values = new Map<string, string>();
+    const { offline, store, connect } = await visit(pod, values);
+    const leave = offline.open();
+    await settle();
+    connect(false);
+    const one = items[0] as (typeof items)[number];
+    leave();
+    await store.deleteTask(one);
+    await settle();
+    const documents = JSON.parse(values.get(cacheKey(webId, storage)) ?? "{}").documents;
+    expect(documents[one.url]).toMatchObject({ local: true, deleted: true });
+    // A sign-out after that empties the record, and nothing puts the documents back.
+    purgeCacheKey(
+      {
+        getItem: (name) => values.get(name) ?? null,
+        setItem: (name, value) => void values.set(name, value),
+        removeItem: (name) => void values.delete(name),
+      },
+      cacheKey(webId, storage),
+    );
+    offline.confirm(one.url, "a", "b");
+    expect(JSON.parse(values.get(cacheKey(webId, storage)) ?? "{}").documents ?? {}).toEqual({});
+  });
   it("are fetched once, and again only when their folder says they changed", async () => {
     const { pod, inbox, items, first } = await seeded();
     const folder = inbox.tracker.stateStore as string;
